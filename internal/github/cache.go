@@ -2,7 +2,10 @@ package github
 
 import "sync"
 
-const maxCachedResponses = 2000
+const (
+	maxCachedResponses = 2000
+	maxCachedBytes     = 1 << 20
+)
 
 type cachedResponse struct {
 	etag string
@@ -36,7 +39,9 @@ func (c *conditionalCache) load(address string) (cachedResponse, bool) {
 func (c *conditionalCache) store(address string, entry cachedResponse) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	c.put(address, entry)
+	if len(entry.body) <= maxCachedBytes {
+		c.put(address, entry)
+	}
 }
 
 func (c *conditionalCache) put(address string, entry cachedResponse) {

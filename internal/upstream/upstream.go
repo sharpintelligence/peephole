@@ -48,6 +48,8 @@ type Endpoints struct {
 	GoProxy   string
 	GoSum     string
 	DockerHub string
+
+	GitHubArchives string
 }
 
 // PublicEndpoints returns the well-known public registries.
@@ -55,6 +57,7 @@ func PublicEndpoints() Endpoints {
 	return Endpoints{
 		NPM: "https://registry.npmjs.org", PyPI: "https://pypi.org", Crates: "https://crates.io",
 		GoProxy: "https://proxy.golang.org", GoSum: "https://sum.golang.org", DockerHub: "https://hub.docker.com",
+		GitHubArchives: "https://codeload.github.com",
 	}
 }
 

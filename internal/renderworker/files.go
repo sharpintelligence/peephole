@@ -1,0 +1,159 @@
+package renderworker
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/render"
+)
+
+const (
+	directoryMode   = 0o700
+	fileMode        = 0o600
+	remotePrefix    = ".peephole-remote-"
+	maxArchiveBytes = 64 << 20
+	maxArchiveFiles = 20000
+)
+
+type failure struct {
+	code   facts.RollbackCode
+	detail string
+}
+
+func (f failure) Error() string {
+	return f.detail
+}
+
+func failed(code facts.RollbackCode, format string, values ...any) error {
+	return failure{code: code, detail: fmt.Sprintf(format, values...)}
+}
+
+type fileSet struct {
+	files       map[string][]byte
+	directories map[string]bool
+	remotes     map[string]string
+}
+
+func newFileSet(source render.Source) (*fileSet, error) {
+	if len(source.Files) > render.MaxFiles {
+		return nil, failed(facts.RenderTooLarge, "more than %d files are needed", render.MaxFiles)
+	}
+	set := &fileSet{files: map[string][]byte{}, directories: map[string]bool{".": true}, remotes: map[string]string{}}
+	for _, file := range source.Files {
+		if err := set.add(file.Path, file.Content); err != nil {
+			return nil, err
+		}
+	}
+	for index, remote := range source.Remotes {
+		parsed, pinned := render.ParseRemote(remote.Entry)
+		if !pinned {
+			return nil, failed(facts.SourceUnpinned, "%s does not name a commit", remote.Entry)
+		}
+		root := fmt.Sprintf("%s%d", remotePrefix, index)
+		if err := set.extract(root, remote.Archive); err != nil {
+			return nil, err
+		}
+		set.remotes[remote.Entry] = path.Join(root, parsed.Directory)
+	}
+	return set, nil
+}
+
+func (s *fileSet) add(name string, content []byte) error {
+	_, taken := s.files[name]
+	if !filepath.IsLocal(name) || path.Clean(name) != name || strings.ContainsAny(name, "\\\x00") || taken || s.directories[name] {
+		return failed(facts.PathUnsafe, "the path %s is not usable", name)
+	}
+	for parent := path.Dir(name); !s.directories[parent]; parent = path.Dir(parent) {
+		if _, isFile := s.files[parent]; isFile {
+			return failed(facts.PathUnsafe, "the path %s is below a file", name)
+		}
+		s.directories[parent] = true
+	}
+	s.files[name] = content
+	return nil
+}
+
+func (s *fileSet) has(name string) bool {
+	_, found := s.files[name]
+	return found
+}
+
+func (s *fileSet) below(directory string) []string {
+	var found []string
+	for name := range s.files {
+		if strings.HasPrefix(name, directory+"/") {
+			found = append(found, name)
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+func (s *fileSet) extract(root string, archive []byte) error {
+	unreadable := func(err error) error {
+		return failed(facts.SourceUnavailable, "a downloaded archive cannot be read: %v", err)
+	}
+	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return unreadable(err)
+	}
+	limited := &io.LimitedReader{R: unpacked, N: maxArchiveBytes}
+	reader := tar.NewReader(limited)
+	for range maxArchiveFiles {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) && limited.N > 0 {
+			return nil
+		}
+		if limited.N <= 0 {
+			break
+		}
+		if err != nil {
+			return unreadable(err)
+		}
+		_, name, nested := strings.Cut(header.Name, "/")
+		if header.Typeflag != tar.TypeReg || !nested {
+			continue
+		}
+		content, err := io.ReadAll(reader)
+		if limited.N <= 0 {
+			break
+		}
+		if err != nil {
+			return unreadable(err)
+		}
+		if !filepath.IsLocal(name) {
+			return failed(facts.PathUnsafe, "the path %s is not usable", name)
+		}
+		if err := s.add(root+"/"+name, content); err != nil {
+			return err
+		}
+	}
+	return failed(facts.RenderTooLarge, "a downloaded archive is too large")
+}
+
+func (s *fileSet) write(directory string) error {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for name, content := range s.files {
+		if err := root.MkdirAll(path.Dir(name), directoryMode); err != nil {
+			return err
+		}
+		if err := root.WriteFile(name, content, fileMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}

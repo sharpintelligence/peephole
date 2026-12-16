@@ -115,7 +115,7 @@ func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 	return facts.Snapshot{
 		Subject: facts.Subject{Repository: repository, Number: pull.Number, HeadSHA: pull.HeadSHA, BaseBranch: pull.BaseBranch},
 		Title:   pull.Title, URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
-		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author,
+		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author, Labels: pull.Labels,
 	}
 }
 

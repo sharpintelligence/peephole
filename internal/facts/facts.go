@@ -46,6 +46,8 @@ type Snapshot struct {
 	Updates        []Update        `json:"updates"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
+	Labels         []string        `json:"labels,omitempty"`
+	Rollback       *RollbackReport `json:"rollback,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
 }
 

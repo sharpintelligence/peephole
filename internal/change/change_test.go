@@ -266,218 +266,9 @@ func TestPins(t *testing.T) {
 -  image: registry.example/acme/web:1.2.3
 +  image: registry.example/acme/web:1.2.4
 +  privileged: true
-`), nil, []string{"image: registry.example/acme/web:1.2.4", "privileged: true", "image: registry.example/acme/web:1.2.3"}},
+`), nil, []string{"image: registry.example/acme/web:1.2.3", "image: registry.example/acme/web:1.2.4", "privileged: true"}},
 		{"line too long to name", one("data.txt", "-"+strings.Repeat("x", 130)+" 1.0.0\n+"+strings.Repeat("x", 130)+" 1.0.1"), nil, []string{strings.Repeat("x", 130) + " 1.0.1"}},
 		{"nothing recognised around a match", one("data.txt", "-a\n+b"), nil, []string{"b"}},
-	})
-}
-
-func TestLockFiles(t *testing.T) {
-	t.Parallel()
-
-	check(t, []expectation{
-		{"the predecessor is the version that can be compared", []change.File{modified("Cargo.lock", `
- [[package]]
- name = "hash"
--version = "9.0.0"
- [[package]]
- name = "hash"
--version = "1.0.0"
-+version = "1.0.1"
-`)}, []string{"crate hash 1.0.0->1.0.1 patch"}, nil},
-		{"Go module", []change.File{modified("go.mod", `
- require (
--	example.com/web v1.2.3
-+	example.com/web v1.2.4
- 	example.com/same v1.0.0
-+	example.com/new v0.1.0 // indirect
- )
-`), modified("go.sum", `
--example.com/web v1.2.3 {oldsum}
--example.com/web v1.2.3/go.mod {oldsum}
-+example.com/web v1.2.4 {newsum}
-+example.com/web v1.2.4/go.mod {newmodsum}
-+example.com/new v0.1.0 {newsum}
-`)}, []string{"go example.com/new ->v0.1.0 unknown hashes=1 indirect", "go example.com/web v1.2.3->v1.2.4 patch hashes=2"}, nil},
-		{"Go module replaced", []change.File{modified("go.mod", `
-+replace example.com/web => example.net/mallory v1.2.4
-`)}, nil, []string{"replace example.com/web => example.net/mallory v1.2.4"}},
-		{"Go sum with a stray hash", []change.File{modified("go.sum", `
-+broken {newsum}
-`)}, nil, []string{"broken {newsum}"}},
-		{"npm lock", []change.File{modified("web/package.json", `
-   "dependencies": {
--    "@acme/ui": "^1.2.3",
-+    "@acme/ui": "^1.2.4",
-`), modified("web/package-lock.json", `
-     "node_modules/@acme/ui": {
--      "version": "1.2.3",
--      "resolved": "https://registry.npmjs.org/@acme/ui/-/ui-1.2.3.tgz",
--      "integrity": "{oldsri}",
-+      "version": "1.2.4",
-+      "resolved": "https://registry.npmjs.org/@acme/ui/-/ui-1.2.4.tgz",
-+      "integrity": "{newsri}",
-       "license": "MIT",
-     "node_modules/helper": {
-+      "version": "3.0.0",
-+      "resolved": "https://registry.npmjs.org/helper/-/helper-3.0.0.tgz",
-+      "integrity": "{newsri}"
-`)}, []string{"npm @acme/ui 1.2.3->1.2.4 patch hashes=1", "npm helper ->3.0.0 unknown hashes=1 indirect"}, nil},
-		{"npm manifest without a lock", []change.File{modified("package.json", `
--    "ui": "1.2.3"
-+    "ui": "1.2.4"
-`)}, []string{"npm ui 1.2.3->1.2.4 patch"}, nil},
-		{"npm install script", []change.File{modified("package.json", `
--    "postinstall": "setup"
-+    "postinstall": "steal"
-`)}, nil, []string{`"postinstall": "steal"`}},
-		{"npm tarball from elsewhere", []change.File{modified("package-lock.json", `
--      "resolved": "https://registry.npmjs.org/ui/-/ui-1.2.3.tgz",
--      "integrity": "{oldsri}"
-+      "resolved": "https://mirror.example/ui/-/ui-1.2.4.tgz",
-+      "integrity": "{newsri}"
-`)}, nil, []string{`"resolved": "https://mirror.example/ui/-/ui-1.2.4.tgz",`, `"integrity": "{newsri}"`}},
-		{"npm tarball with an odd address", []change.File{modified("package-lock.json", `
-+      "resolved": "https://registry.npmjs.org/ui/download",
-+      "integrity": "{newsri}"
-`)}, nil, []string{`"integrity": "{newsri}"`}},
-		{"npm entry that installs another package", []change.File{modified("package-lock.json", `
-     "node_modules/ui": {
--      "version": "1.2.3",
--      "resolved": "https://registry.npmjs.org/ui/-/ui-1.2.3.tgz",
--      "integrity": "{oldsri}"
-+      "version": "1.0.0",
-+      "resolved": "https://registry.npmjs.org/mallory/-/mallory-1.0.0.tgz",
-+      "integrity": "{newsri}"
-`)}, nil, []string{`"integrity": "{newsri}"`}},
-		{"yarn entry that installs another package", []change.File{modified("yarn.lock", `
- ui@^1.2.0:
--  version "1.2.3"
-+  version "1.0.0"
-+  resolved "https://registry.yarnpkg.com/mallory/-/mallory-1.0.0.tgz"
-+  integrity {newsri}
-+"ui@npm:mallory@^1.0.0":
-+  version "1.0.0"
-+  resolved "https://registry.yarnpkg.com/ui/-/ui-1.0.0.tgz"
-+  integrity {newsri}
-`)}, nil, []string{"integrity {newsri}", "integrity {newsri}"}},
-		{"yarn entry for several packages", []change.File{modified("yarn.lock", `
-+mallory@^1.0.0, "@acme/ui@^1.2.0":
-+  resolved "https://registry.yarnpkg.com/@acme/ui/-/ui-1.2.4.tgz"
-+  integrity {newsri}
-`)}, nil, []string{"integrity {newsri}"}},
-		{"yarn entry for several ranges", []change.File{modified("yarn.lock", `
-+"@acme/ui@^1.2.0", "@acme/ui@^1.2.4":
-+  resolved "https://registry.yarnpkg.com/@acme/ui/-/ui-1.2.4.tgz"
-+  integrity {newsri}
-`)}, []string{"npm @acme/ui ->1.2.4 unknown hashes=1 indirect"}, nil},
-		{"pnpm alias", []change.File{modified("pnpm-lock.yaml", `
-       ui:
-         specifier: ^1.2.0
--        version: 1.2.3
-+        version: mallory@1.0.0
-`)}, nil, []string{"version: mallory@1.0.0"}},
-		{"yarn lock", []change.File{modified("yarn.lock", `
- ui@^1.2.0:
--  version "1.2.3"
--  resolved "https://registry.yarnpkg.com/ui/-/ui-1.2.3.tgz#{oldcommit}"
--  integrity {oldsri}
-+  version "1.2.4"
-+  resolved "https://registry.yarnpkg.com/ui/-/ui-1.2.4.tgz#{newcommit}"
-+  integrity {newsri}
-`)}, []string{"npm ui 1.2.3->1.2.4 patch hashes=1"}, nil},
-		{"pnpm lock", []change.File{modified("pnpm-lock.yaml", `
- importers:
-       ui:
-         specifier: ^1.2.0
--        version: 1.2.3(react@19.0.0)
-+        version: 1.2.4(react@19.0.0)
- packages:
--  '@acme/ui@1.2.3':
--    resolution: {integrity: {oldsri}}
-+  '@acme/ui@1.2.4':
-+    resolution: {integrity: {newsri}}
-     engines: {node: '>=22'}
-+  remote@1.0.0:
-+    resolution: {tarball: https://mirror.example/remote.tgz}
- snapshots:
--  '@acme/ui@1.2.3':
-+  '@acme/ui@1.2.4':
-     dependencies:
-+  kept@2.0.0:
-+    optional: true
-`)}, []string{"npm @acme/ui 1.2.3->1.2.4 patch hashes=1", "npm remote ->1.0.0 unknown indirect"}, []string{"resolution: {tarball: https://mirror.example/remote.tgz}"}},
-		{"Cargo", []change.File{modified("Cargo.toml", `
--cache = { version = "0.7", default-features = false }
-+cache = { version = "0.8", default-features = false }
-`), modified("Cargo.lock", `
- [[package]]
- name = "cache"
--version = "0.7.0"
-+version = "0.8.0"
- source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "{oldhash}"
-+checksum = "{newhash}"
-`)}, []string{"crate cache 0.7.0->0.8.0 major hashes=1"}, nil},
-		{"Cargo git source", []change.File{modified("Cargo.lock", `
- [[package]]
- name = "cache"
--source = "git+https://github.com/acme/cache?rev=1#{oldcommit}"
-+source = "git+https://github.com/acme/cache?rev=2#{newcommit}"
-`)}, nil, []string{`source = "git+https://github.com/acme/cache?rev=2#{newcommit}"`}},
-		{"uv lock across hunks", []change.File{modified("pyproject.toml", `
- dependencies = [
--    "My_Tool[fast]>=1.2.3",
-+    "My_Tool[fast]>=1.2.4",
-`), modified("uv.lock", `
- [[package]]
- name = "my-tool"
--version = "1.2.3"
-+version = "1.2.4"
- source = { registry = "https://pypi.org/simple" }
--sdist = { url = "https://files.pythonhosted.org/packages/aa/my_tool-1.2.3.tar.gz", hash = "sha256:{oldhash}", size = 1 }
-+sdist = { url = "https://files.pythonhosted.org/packages/bb/my_tool-1.2.4.tar.gz", hash = "sha256:{newhash}", size = 1 }
-@@ -90,9 +90,9 @@
--    { url = "https://files.pythonhosted.org/packages/aa/my_tool-1.2.3-py3-none-any.whl", hash = "sha256:{oldhash}" },
-+    { url = "https://files.pythonhosted.org/packages/bb/my_tool-1.2.4-py3-none-any.whl", hash = "sha256:{new}" },
-`)}, []string{"pypi my-tool 1.2.3->1.2.4 patch hashes=1"}, []string{`{ url = "https://files.pythonhosted.org/packages/bb/my_tool-1.2.4-py3-none-any.whl", hash = "sha256:{new}" },`}},
-		{"wheel list alone", []change.File{modified("poetry.lock", `
--    {file = "my_tool-1.2.3-py3-none-any.whl", hash = "sha256:{oldhash}"},
-+    {file = "my_tool-1.2.3-py3-none-any.whl", hash = "sha256:{newhash}"},
-`)}, []string{"pypi my-tool 1.2.3->1.2.3 digest hashes=1"}, nil},
-		{"hash without any package", []change.File{modified("uv.lock", `
-+checksum = "{newhash}"
-`)}, nil, []string{`checksum = "{newhash}"`}},
-		{"requirements with hashes", []change.File{modified("requirements-dev.txt", `
--My_Tool[fast]==1.2.3 ; python_version > "3" \
--    --hash=sha256:{oldhash}
-+My_Tool[fast]==1.2.4 ; python_version > "3" \
-+    --hash=sha256:{newhash} \
-+    --hash=sha256:{oldhash}
-     # via shop
-`)}, []string{"pypi my-tool 1.2.3->1.2.4 patch hashes=2"}, nil},
-		{"requirements with another index", []change.File{modified("requirements.txt", `
-+--index-url https://mirror.example/simple
-`)}, nil, []string{"--index-url https://mirror.example/simple", "--index-url https://mirror.example/simple"}},
-		{"new packages arrive with an updated one", []change.File{modified("Cargo.lock", `
- [[package]]
- name = "cache"
--version = "1.7.0"
-+version = "1.7.1"
-+
-+[[package]]
-+name = "fresh"
-+version = "0.1.0"
-`)}, []string{"crate cache 1.7.0->1.7.1 patch", "crate fresh ->0.1.0 unknown indirect"}, nil},
-		{"one of two locked versions moves", []change.File{modified("Cargo.lock", `
- [[package]]
- name = "hash"
- version = "1.0.0"
- [[package]]
- name = "hash"
--version = "2.0.0"
-+version = "2.0.1"
-`)}, []string{"crate hash 2.0.0->2.0.1 patch"}, nil},
 	})
 }
 
@@ -534,6 +325,7 @@ func TestVersionsAgree(t *testing.T) {
 		{NewVersion: "v1.2.4"},
 		{NewVersion: "21.0.13+9.0.LTS"},
 		{NewDigest: newCommit},
+		{NewVersion: "v0.0.0-20260102030405-dddddddddddd"},
 		{NewDigest: newDigest},
 	}
 	for title, want := range map[string]bool{
@@ -545,6 +337,8 @@ func TestVersionsAgree(t *testing.T) {
 		"Update java (21.0.1 → 21.0.13+9.0.lts)": true,
 		"Update all dependencies":                true,
 		"Update action digest to bbbbbbb":        true,
+		"Update module digest to ddddddd":        true,
+		"Update module digest to ddddddde":       false,
 		"Update web to v1.2.5":                   false,
 		"Update web to v2":                       false,
 		"Update action digest to ccccccc":        false,

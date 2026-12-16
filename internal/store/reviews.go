@@ -85,7 +85,7 @@ func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subje
 
 // AddReview offers a change to runners. The snapshot must have been saved and hold its pushes.
 func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, material review.Material) error {
-	encoded, err := json.Marshal(material)
+	encoded, err := encode(material)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,7 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 // the runner, the review and the claim. live must have been read from GitHub
 // just before; when it names another head or base, the review becomes void.
 func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (time.Time, error) {
-	encoded, err := json.Marshal(report)
+	encoded, err := encode(report)
 	if err != nil {
 		return time.Time{}, err
 	}

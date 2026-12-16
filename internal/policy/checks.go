@@ -127,7 +127,7 @@ func one(failed bool, format string, values ...any) []string {
 	return []string{fmt.Sprintf(format, values...)}
 }
 
-func matching(names, patterns []string) []string {
+func matchingPaths(names, patterns []string) []string {
 	lowered := make([]string, len(patterns))
 	for index, pattern := range patterns {
 		lowered[index] = strings.ToLower(pattern)
@@ -201,11 +201,11 @@ func (e examination) unverifiedCommit() []string {
 }
 
 func (e examination) workflowChange() []string {
-	return matching(e.snapshot.Files, workflowPaths)
+	return matchingPaths(e.snapshot.Files, workflowPaths)
 }
 
 func (e examination) secretChange() []string {
-	found := matching(e.snapshot.Files, secretPaths)
+	found := matchingPaths(e.snapshot.Files, secretPaths)
 	for _, file := range e.snapshot.SecretFiles {
 		if !slices.Contains(found, file) {
 			found = append(found, file)
@@ -219,7 +219,7 @@ func (e examination) protectedPath() []string {
 	for _, component := range e.policy.Protected.components() {
 		patterns = append(patterns, component.Paths...)
 	}
-	return matching(e.snapshot.Files, patterns)
+	return matchingPaths(e.snapshot.Files, patterns)
 }
 
 func (e examination) protectedPackage() []string {
@@ -227,11 +227,13 @@ func (e examination) protectedPackage() []string {
 	for _, component := range e.policy.Protected.components() {
 		patterns = append(patterns, component.Packages...)
 	}
-	var names []string
+	var found []string
 	for _, update := range e.snapshot.Updates {
-		names = append(names, update.Package)
+		if matchesPackage(patterns, update) || len(matchingPaths([]string{update.Package}, patterns)) > 0 {
+			found = append(found, update.Package)
+		}
 	}
-	return matching(names, patterns)
+	return found
 }
 
 func (e examination) unexpectedChange() []string {
@@ -254,10 +256,11 @@ func (e examination) direct() []facts.Update {
 	return slices.DeleteFunc(slices.Clone(e.snapshot.Updates), func(update facts.Update) bool { return update.Indirect })
 }
 
+// unknownKind also looks at indirect updates: a downgrade is never routine.
 func (e examination) unknownKind() []string {
 	var found []string
-	for _, update := range e.direct() {
-		if update.Kind == version.Unknown || update.Kind == "" {
+	for _, update := range e.snapshot.Updates {
+		if update.Kind == version.Unknown || update.Kind == "" || update.Kind == version.Added && !update.Indirect {
 			found = append(found, describe(update))
 		}
 	}
@@ -265,38 +268,47 @@ func (e examination) unknownKind() []string {
 }
 
 func (e examination) notAllowed() []string {
-	var found, paths []string
+	var found, paths, covered []string
 	for _, update := range e.direct() {
 		rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update)
 		if !allowed {
-			found = append(found, "no rule allows "+describe(update))
+			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
 			continue
 		}
 		paths = append(paths, rule.Paths...)
+		covered = append(covered, update.Files...)
 	}
 	if len(found) > 0 {
 		return found
 	}
 	for _, file := range e.snapshot.Files {
-		if !pathglob.MatchAny(paths, file) {
+		if !slices.Contains(covered, file) && !pathglob.MatchAny(paths, file) {
 			found = append(found, "no matching rule covers the path "+file)
 		}
 	}
 	return found
 }
 
+func (e examination) applicableChecks() []RequiredCheck {
+	return slices.DeleteFunc(slices.Clone(e.policy.requiredChecks(e.snapshot.Subject.Repository)), func(required RequiredCheck) bool {
+		return len(required.Paths) > 0 && !slices.ContainsFunc(e.snapshot.Files, func(file string) bool { return pathglob.MatchAny(required.Paths, file) })
+	})
+}
+
 func (e examination) checksUnconfigured() []string {
-	return one(len(e.policy.requiredChecks(e.snapshot.Subject.Repository)) == 0, "the policy names no required checks for this repository")
+	return one(len(e.applicableChecks()) == 0, "the policy names no required check for what this change touches")
 }
 
 func (e examination) checkMissing() []string {
 	var found []string
-	for _, required := range e.policy.requiredChecks(e.snapshot.Subject.Repository) {
-		applies := len(required.Paths) == 0 || slices.ContainsFunc(e.snapshot.Files, func(file string) bool { return pathglob.MatchAny(required.Paths, file) })
+	if !slices.ContainsFunc(e.snapshot.Checks, func(check facts.Check) bool { return check.State == facts.CheckPassed }) {
+		found = append(found, "no check has passed for this commit")
+	}
+	for _, required := range e.applicableChecks() {
 		passed := slices.ContainsFunc(e.snapshot.Checks, func(check facts.Check) bool {
 			return check.Name == required.Name && check.AppID == required.AppID && check.State == facts.CheckPassed
 		})
-		if applies && !passed {
+		if !passed {
 			found = append(found, fmt.Sprintf("%s has not passed, or was not reported by App %d", required.Name, required.AppID))
 		}
 	}
@@ -357,8 +369,12 @@ func releasesThat(problem releaseProblem) func(examination) []string {
 func (e examination) soaking() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		end := update.Release.SoakStart().Add(e.soakFor(update))
-		if update.Release.FirstSeenAt.IsZero() || e.now.Before(end) {
+		start, started := update.Release.SoakStart()
+		if !started {
+			found = append(found, describe(update)+": starts when the registry serves this content")
+			continue
+		}
+		if end := start.Add(e.soakFor(update)); e.now.Before(end) {
 			found = append(found, fmt.Sprintf("%s until %s", describe(update), end.UTC().Format(time.RFC3339)))
 		}
 	}
@@ -384,7 +400,7 @@ func (e examination) fixesNamedSeverity(update facts.Update) bool {
 		return false
 	}
 	return slices.ContainsFunc(e.snapshot.Advisories.Fixed, func(advisory facts.Advisory) bool {
-		return advisory.Package == update.Package && slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
+		return update.Datasource.SamePackage(advisory.Package, update.Package) && slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
 	})
 }
 

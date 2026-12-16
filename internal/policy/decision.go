@@ -61,13 +61,29 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	}
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {
-		expiry := now.Add(approvalLifetime)
+		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
 		if verdict.ExpiresAt.Before(expiry) {
 			expiry = verdict.ExpiresAt
 		}
 		decision.ExpiresAt = &expiry
 	}
 	return decision
+}
+
+// oldestAnswer makes an approval expire with the oldest fact it rests on. An
+// answer remembered for longer than approvalLifetime gives an approval that
+// has already expired, so whoever acts on it has to ask again first.
+func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
+	oldest := now
+	if snapshot.CollectedAt.Before(oldest) {
+		oldest = snapshot.CollectedAt
+	}
+	for _, update := range snapshot.Updates {
+		if update.Release.CheckedAt.Before(oldest) {
+			oldest = update.Release.CheckedAt
+		}
+	}
+	return oldest
 }
 
 func worst(reasons []Reason) Outcome {

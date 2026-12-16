@@ -133,6 +133,9 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		_, _ = fmt.Fprintf(&update, "%s %s: %s %s -> %s %s in %s\n", change.Datasource, change.Package,
 			change.OldVersion, change.OldDigest, change.NewVersion, change.NewDigest, strings.Join(change.Files, ", "))
 	}
+	for _, name := range snapshot.Removed {
+		_, _ = fmt.Fprintf(&update, "removed: %s\n", name)
+	}
 	for _, file := range material.Diff {
 		_, _ = fmt.Fprintf(&diff, "file: %s\n%s\n", file.Path, file.Patch)
 	}

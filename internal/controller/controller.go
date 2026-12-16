@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/comment"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -86,7 +87,7 @@ func New(options Options) *Controller {
 		options: options,
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now,
+			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),

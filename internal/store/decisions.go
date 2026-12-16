@@ -16,8 +16,9 @@ import (
 )
 
 // Record appends a decision with its evidence to the log and returns its
-// number. A decision equal to the latest one for the pull request is not
-// repeated, unless that one was an approval that has expired.
+// number. A refusal equal to the latest decision for the pull request is not
+// repeated. An approval always is, so that the log holds the evidence and the
+// expiry of every approval anyone can act on.
 func (s *Store) Record(ctx context.Context, lease Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (id int64, recorded bool, err error) {
 	entry, err := newEntry(decision, snapshot, build)
 	if err != nil {
@@ -25,14 +26,13 @@ func (s *Store) Record(ctx context.Context, lease Lease, decision policy.Decisio
 	}
 	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		var latest string
-		var current bool
 		lookupErr := transaction.QueryRow(ctx, `
-			SELECT id, fingerprint, coalesce(expires_at > clock_timestamp(), true) FROM decisions
-			WHERE repository = $1 AND number = $2 ORDER BY id DESC LIMIT 1`, decision.Subject.Repository, decision.Subject.Number).Scan(&id, &latest, &current)
+			SELECT id, fingerprint FROM decisions
+			WHERE repository = $1 AND number = $2 ORDER BY id DESC LIMIT 1`, decision.Subject.Repository, decision.Subject.Number).Scan(&id, &latest)
 		if lookupErr != nil && !errors.Is(lookupErr, pgx.ErrNoRows) {
 			return lookupErr
 		}
-		if latest == entry.fingerprint && current {
+		if latest == entry.fingerprint && decision.Outcome != policy.Merge {
 			return nil
 		}
 		recorded = true
@@ -63,15 +63,16 @@ func newEntry(decision policy.Decision, snapshot facts.Snapshot, build string) (
 	if decision.Reasons == nil {
 		decision.Reasons = []policy.Reason{}
 	}
-	if encoded.reasons, err = json.Marshal(decision.Reasons); err != nil {
+	if encoded.reasons, err = encode(decision.Reasons); err != nil {
 		return entry{}, err
 	}
-	if encoded.facts, err = json.Marshal(snapshot); err != nil {
+	if encoded.facts, err = encode(snapshot); err != nil {
 		return entry{}, err
 	}
 	if decision.Verdict != nil {
-		encoded.model = &decision.Verdict.Model
-		if encoded.verdict, err = json.Marshal(decision.Verdict); err != nil {
+		model := clean(decision.Verdict.Model)
+		encoded.model = &model
+		if encoded.verdict, err = encode(decision.Verdict); err != nil {
 			return entry{}, err
 		}
 	}

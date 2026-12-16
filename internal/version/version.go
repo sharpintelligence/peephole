@@ -4,6 +4,7 @@ package version
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -11,9 +12,11 @@ import (
 // Kind says how far apart two versions are.
 type Kind string
 
-// Kinds of update. Unknown covers downgrades, changed flavours and anything that cannot be compared.
+// Kinds of update. Added is a package that was not there before. Unknown
+// covers downgrades, changed flavours and anything that cannot be compared.
 const (
 	Digest  Kind = "digest"
+	Added   Kind = "added"
 	Patch   Kind = "patch"
 	Minor   Kind = "minor"
 	Major   Kind = "major"
@@ -30,6 +33,7 @@ const (
 
 var (
 	pattern    = regexp.MustCompile(`^[vV]?(\d{1,18}(?:\.\d{1,18}){0,3})([-+._]?[0-9A-Za-z][0-9A-Za-z.+_-]*)?$`)
+	pseudo     = regexp.MustCompile(`^(v\d+\.\d+\.\d+-(?:.*\.)?)(\d{14})-[0-9a-f]{12}$`)
 	digits     = regexp.MustCompile(`\d+`)
 	prerelease = regexp.MustCompile(`(?i)^[-._]?(?:(?:a|b|c|rc|alpha|beta|dev|pre|preview|canary|next|nightly|snapshot)[-.]?\d*(?:[-.+]|$)|0\.\d|\d{14}-)`)
 )
@@ -38,6 +42,15 @@ var (
 type Version struct {
 	numbers [componentLimit]int64
 	suffix  string
+}
+
+// Worse returns the kind that deserves more caution.
+func Worse(first, second Kind) Kind {
+	order := []Kind{Digest, Added, Patch, Minor, Major, Unknown}
+	if slices.Index(order, second) > slices.Index(order, first) {
+		return second
+	}
+	return first
 }
 
 // Parse reads a version, ignoring range operators in front of it.
@@ -87,19 +100,36 @@ func (v Version) SameFlavour(other Version) bool {
 	return digits.ReplaceAllString(v.suffix, "") == digits.ReplaceAllString(other.suffix, "")
 }
 
+// pseudoTimes returns the commit times of two Go pseudo-versions that differ
+// in nothing but their commit.
+func pseudoTimes(from, to string) (before, after string, ok bool) {
+	first, second := pseudo.FindStringSubmatch(from), pseudo.FindStringSubmatch(to)
+	if first == nil || second == nil || first[1] != second[1] {
+		return "", "", false
+	}
+	return first[2], second[2], true
+}
+
 // Classify says what kind of update leads from one version to the next. While
 // the major version is 0 a new minor version may break anything, so it counts
-// as major.
+// as major, and so does a later commit of a module without releases.
 func Classify(from, to string) Kind {
 	if from == to {
 		return Digest
+	}
+	if older, newer, ok := pseudoTimes(from, to); ok {
+		if older < newer {
+			return Major
+		}
+		return Unknown
 	}
 	before, beforeValid := Parse(from)
 	after, afterValid := Parse(to)
 	if !beforeValid || !afterValid {
 		return Unknown
 	}
-	if after.suffix != "" && !after.SameFlavour(before) {
+	becameFinal := after.suffix == "" && before.Prerelease()
+	if !becameFinal && !after.SameFlavour(before) {
 		return Unknown
 	}
 	order := after.Compare(before)

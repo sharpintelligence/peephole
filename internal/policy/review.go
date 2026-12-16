@@ -25,5 +25,5 @@ func (d Decision) AwaitsReview() bool {
 
 // HoldsSecrets reports whether a path looks like one that secrets are kept in.
 func HoldsSecrets(path string) bool {
-	return len(matching([]string{path}, secretPaths)) > 0
+	return len(matchingPaths([]string{path}, secretPaths)) > 0
 }

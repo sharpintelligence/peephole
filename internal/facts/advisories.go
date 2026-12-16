@@ -80,14 +80,17 @@ type UpdateAdvisories struct {
 	Unchanged  []Advisory `json:"unchanged,omitempty"`
 }
 
-// For returns the entry for an update.
+// For returns the entry for an update, however its package name is spelled.
 func (r *AdvisoryReport) For(update Update) (UpdateAdvisories, bool) {
 	if r == nil {
 		return UpdateAdvisories{}, false
 	}
 	for _, entry := range r.Updates {
-		if entry.Update == update.Key() {
-			return entry, true
+		if wanted := update.Key(); wanted.Datasource.SamePackage(entry.Update.Package, wanted.Package) {
+			wanted.Package = entry.Update.Package
+			if entry.Update == wanted {
+				return entry, true
+			}
 		}
 	}
 	return UpdateAdvisories{}, false

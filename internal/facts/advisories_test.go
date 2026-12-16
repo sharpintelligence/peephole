@@ -27,6 +27,11 @@ func TestAdvisoryReportFor(t *testing.T) {
 	if entry, found := report.For(update); !found || entry.Scanner != "test" {
 		t.Errorf("entry = %+v, found %t", entry, found)
 	}
+	spelled := update
+	spelled.Package = "UI"
+	if _, found := report.For(spelled); !found {
+		t.Error("another spelling of the package has no entry")
+	}
 	var missing *facts.AdvisoryReport
 	if _, found := missing.For(update); found {
 		t.Error("a missing report has an entry")

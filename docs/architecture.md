@@ -25,6 +25,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |
 | `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `report` | The weekly report built from the decision log, and its one-time publishing |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it

@@ -1,0 +1,55 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/config"
+)
+
+func TestReportIsOffByDefault(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Report.Enabled || parsed.ReportHour() != 7 || parsed.Report.Issue.Repository != "" || parsed.Report.Webhook.URL != "" {
+		t.Errorf("report = %+v", parsed.Report)
+	}
+}
+
+func TestReportAcceptsEveryOutput(t *testing.T) {
+	t.Parallel()
+
+	for _, report := range []string{
+		"report: {enabled: true, hour: 0, issue: {repository: acme/reports}}",
+		"report: {enabled: true, hour: 23, webhook: {url: \"https://chat.example/hook\", token_file: /run/secrets/hook}}",
+		"report: {enabled: true, issue: {repository: acme/reports}, webhook: {url: \"https://chat.example/hook\"}}",
+		"report: {issue: {repository: acme/reports}}",
+	} {
+		if _, err := config.Parse([]byte(configText + report + "\n")); err != nil {
+			t.Errorf("%s: %v", report, err)
+		}
+	}
+}
+
+func TestReportRefuses(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ report, want string }{
+		{"report: {enabled: true}", "needs report.issue.repository or report.webhook.url"},
+		{"report: {hour: 24}", "report.hour"},
+		{"report: {hour: -1}", "report.hour"},
+		{"report: {issue: {repository: reports}}", "report.issue.repository"},
+		{"report: {webhook: {url: \"http://chat.example/hook\"}}", "https URL"},
+		{"report: {webhook: {url: \"https://user:pass@chat.example/hook\"}}", "https URL"},
+		{"report: {webhook: {token_file: /token}}", "needs report.webhook.url"},
+		{"report: {webhook: {url: \"https://chat.example\", token: abc}}", "token"},
+	} {
+		_, err := config.Parse([]byte(configText + test.report + "\n"))
+		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "pass@") {
+			t.Errorf("%s: %v", test.report, err)
+		}
+	}
+}

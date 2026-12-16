@@ -185,7 +185,7 @@ func (r Report) writeDeployments(text *strings.Builder) {
 		})
 	case DeploymentsFailed:
 		_, _ = fmt.Fprintf(text, "## Merged, failed or rolled back\n\nThe deployment history could not be read: %s\n\n", safetext.Code(r.Deployments.Error, errorLimit))
-	default:
+	case DeploymentsUnavailable:
 		text.WriteString("## Merged, failed or rolled back\n\nUnavailable: nothing records deployments yet, so this section cannot say what was merged.\n\n")
 	}
 }

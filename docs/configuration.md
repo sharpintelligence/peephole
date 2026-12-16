@@ -32,6 +32,7 @@ comments:
 | `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
+| `report.*` | off | The weekly report: an issue and a webhook. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
 ### GitHub credentials
@@ -69,6 +70,8 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Contents | read | Commits, changed files, who pushed to the branch |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
+
+The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions).
 
 Never give peephole write access to contents. It has no use for it.
 

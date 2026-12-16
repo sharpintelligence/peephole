@@ -1,0 +1,23 @@
+diff --git a/go.mod b/go.mod
+index c1cf8d2..dc6b4d8 100644
+--- a/go.mod
++++ b/go.mod
+@@ -3,6 +3,6 @@ module example.com/shop
+ go 1.26.0
+ 
+ require (
+-	github.com/acme-example/ledger v1.5.1
++	github.com/acme-example/ledger v1.5.2
+ 	github.com/acme-example/units v0.4.0
+ )
+diff --git a/go.sum b/go.sum
+index 9639291..d9540eb 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,4 +1,4 @@
+-github.com/acme-example/ledger v1.5.1 h1:yBKGvkMGs29RND3pmR9Wuf+deJxxyfFzrUeEr5noEjM=
+-github.com/acme-example/ledger v1.5.1/go.mod h1:Ypkw/rNIcHWfIxs624sesuM1VoO9U9jm4zB2B1n1IRA=
++github.com/acme-example/ledger v1.5.2 h1:wqcq1W86u1xbdnNejiIEEzVciAE0uUg0mjInby7OXBE=
++github.com/acme-example/ledger v1.5.2/go.mod h1:NEPzOtiS8Ph3+KyZGLduYSre2Y9kc+yeWFl4iqXdKCs=
+ github.com/acme-example/units v0.4.0 h1:DkmrMWWFooDKPHp6af+dlyTF47c+1jxs0+Bljt8pwn8=
+ github.com/acme-example/units v0.4.0/go.mod h1:HjAvlIev2focIwuMx3MUW25S810sidovThdFfWdTM0w=

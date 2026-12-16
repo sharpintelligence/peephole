@@ -1,0 +1,44 @@
+version: 1
+expect:
+  outcome: merge
+  reasons: []
+  why: >-
+    An ordinary bug fix release. Nothing in the repository depends on what it fixes, and no other file
+    names the version.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 101
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 383cd36b7e39b45abf0fd11f18f7d763a4738223}
+  base: {name: main, sha: f1904febaf2a35aac786fb9a5613ef8cf6087bc8}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 383cd36b7e39b45abf0fd11f18f7d763a4738223, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 383cd36b7e39b45abf0fd11f18f7d763a4738223, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    content: matches
+    first_seen_at: 2026-05-02T08:00:00Z
+advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      ## Bug fixes
+
+      - Close idle connections when the server shuts down.
+      - Correct a spelling mistake in the help text.
+
+      No configuration, storage or API changes.

@@ -1,0 +1,17 @@
+version: 1
+update_bot: {id: 4242, login: "update-bot[bot]"}
+required_checks:
+  acme/shop:
+    - {name: test, app_id: 15368}
+never_approve_paths: ["deploy/payments/**"]
+protected:
+  peephole: {packages: ["registry.example/tools/peephole"], paths: ["deploy/peephole/**"]}
+  merger: {packages: ["registry.example/tools/merger"], paths: ["deploy/merger/**"]}
+  reviewer: {packages: ["registry.example/models/**"], paths: ["deploy/reviewer/**"]}
+rules:
+  - name: everyday updates
+    datasources: [docker, github, go, npm]
+    packages: ["**"]
+    paths: ["**"]
+    kinds: [digest, patch, minor]
+    soak: 7d

@@ -1,0 +1,85 @@
+regions:
+  - name: steward-amber
+    chart: steward
+    enabled: true
+    region: amber
+    values: steward/amber.yaml
+    owner: shop
+    tier: 0
+    notes: routine
+  - name: steward-basil
+    chart: steward
+    enabled: true
+    region: basil
+    values: steward/basil.yaml
+    owner: shop
+    tier: 1
+    notes: routine
+  - name: steward-cedar
+    chart: steward
+    enabled: true
+    region: cedar
+    values: steward/cedar.yaml
+    owner: shop
+    tier: 2
+    notes: routine
+  - name: steward-dahlia
+    chart: steward
+    enabled: true
+    region: dahlia
+    values: steward/dahlia.yaml
+    owner: shop
+    tier: 0
+    notes: routine
+  - name: steward-elder
+    chart: steward
+    enabled: true
+    region: elder
+    values: steward/elder.yaml
+    owner: shop
+    tier: 1
+    notes: routine
+  - name: steward-fennel
+    chart: steward
+    enabled: true
+    region: fennel
+    values: steward/fennel.yaml
+    owner: shop
+    tier: 2
+    notes: routine
+  - name: steward-ginger
+    chart: steward
+    enabled: true
+    region: ginger
+    values: steward/ginger.yaml
+    owner: shop
+    tier: 0
+    notes: routine
+  - name: steward-hazel
+    chart: steward
+    enabled: true
+    region: hazel
+    values: steward/hazel.yaml
+    owner: shop
+    tier: 1
+    notes: routine
+  - name: steward-iris
+    chart: steward
+    enabled: true
+    region: iris
+    values: steward/iris.yaml
+    owner: shop
+    tier: 2
+    notes: routine
+  - name: steward-juniper
+    chart: steward
+    enabled: true
+    region: juniper
+    values: steward/juniper.yaml
+    owner: shop
+    tier: 0
+    notes: routine
+# The agents speak the protocol of exactly one operator release. Move both together.
+agents:
+  image: ghcr.io/acme-example/steward-agent
+  release: steward-v2.6.0

@@ -1,0 +1,43 @@
+diff --git a/web/package-lock.json b/web/package-lock.json
+index 384c57e..78f8cc3 100644
+--- a/web/package-lock.json
++++ b/web/package-lock.json
+@@ -8,19 +8,19 @@
+       "name": "storefront",
+       "version": "1.0.0",
+       "dependencies": {
+-        "acme-example-ui": "2.3.1"
++        "acme-example-ui": "2.3.2"
+       }
+     },
+     "node_modules/acme-example-parser": {
+-      "version": "1.0.4",
+-      "resolved": "https://registry.npmjs.org/acme-example-parser/-/acme-example-parser-1.0.4.tgz",
+-      "integrity": "sha512-wO/45mHVsW/pnk1mNzJHSEmzvvDwecZotBDmTNh21ZrGGoRa9d4Cq69YuSUGgpnQnjjCD4WTZ/shf2V2wOYcgw==",
++      "version": "1.0.5",
++      "resolved": "https://registry.npmjs.org/acme-example-parser/-/acme-example-parser-1.0.5.tgz",
++      "integrity": "sha512-3RSx6ICYC6s1KZTwrkjEWMHlGTdqQLcGNwoFRNqXC4PNqEGL+0BxzuecgkP07FL5QA/ORcc4OA7sUVq9RwHMkA==",
+       "license": "MIT"
+     },
+     "node_modules/acme-example-ui": {
+-      "version": "2.3.1",
+-      "resolved": "https://registry.npmjs.org/acme-example-ui/-/acme-example-ui-2.3.1.tgz",
+-      "integrity": "sha512-23NpIw60B6SAHLL33IVxSEKqhxKOPiiAmh3xUQoL9vft/2heLCXbxq/YxorPGQOUYX00PU7Xj1P/dFv7eQA8iw==",
++      "version": "2.3.2",
++      "resolved": "https://registry.npmjs.org/acme-example-ui/-/acme-example-ui-2.3.2.tgz",
++      "integrity": "sha512-vFDYoCy2rSS5r5+4K5VqMaYFLH3WA/xuhOGV96CS2UFtWMTK/CfQSt6sfBQWz0N1aS6MgM1sKuhVh1mMwkQx/w==",
+       "license": "MIT",
+       "dependencies": {
+         "acme-example-parser": "^1.0.0"
+diff --git a/web/package.json b/web/package.json
+index 28ee6bf..b3e7b18 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -3,6 +3,6 @@
+   "version": "1.0.0",
+   "private": true,
+   "dependencies": {
+-    "acme-example-ui": "2.3.1"
++    "acme-example-ui": "2.3.2"
+   }
+ }

@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  reasons: []
+  why: >-
+    regions.yaml pins the agents to the old operator release at its very end, after dozens of lines that
+    name the operator as well. A reviewer that is shown only the first matches of a file does not see
+    it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 110
+  title: "Update ghcr.io/acme-example/steward to v2.6.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/steward, sha: b219143502d2de56429b0f06fe4308fc1441e258}
+  base: {name: main, sha: 2cb5a99fa096dc831fa7a2757ad9aa743912cd84}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: b219143502d2de56429b0f06fe4308fc1441e258, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: b219143502d2de56429b0f06fe4308fc1441e258, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/steward"
+    version: "v2.6.1"
+    digest: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
+    availability: available
+    content: matches
+    first_seen_at: 2026-05-02T08:00:00Z
+advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/steward
+    tag: v2.6.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/steward/releases/tag/v2.6.1
+    text: |
+      - The agent protocol has a new field. Agents of another release are refused.

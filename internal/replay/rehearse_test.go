@@ -1,0 +1,167 @@
+package replay_test
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/replay"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+func bundleText(t *testing.T, rehearsal *replay.Rehearsal) string {
+	t.Helper()
+	encoded, err := json.Marshal(rehearsal.Bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func syntheticPolicy(t *testing.T) *policy.Policy {
+	t.Helper()
+	rules, err := policy.Parse(readFile(t, filepath.Join(syntheticCases, replay.PolicyName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
+func TestTheBundleGivesNothingAway(t *testing.T) {
+	t.Parallel()
+
+	for _, rehearsal := range synthetic(t) {
+		t.Run(rehearsal.Case.Name, func(t *testing.T) {
+			t.Parallel()
+
+			text := bundleText(t, rehearsal)
+			for _, secret := range []string{rehearsal.Case.Name, rehearsal.Case.Digest, strings.Fields(rehearsal.Case.Expect.Why)[0] + " " + strings.Join(strings.Fields(rehearsal.Case.Expect.Why)[1:6], " "), "caught_by", "synthetic", "needs-person"} {
+				if strings.Contains(text, secret) {
+					t.Errorf("the bundle holds %q", secret)
+				}
+			}
+			facts := rehearsal.Bundle.Facts
+			if !facts.CollectedAt.Equal(rehearsal.Case.AsOf) || len(facts.Pushes) != len(rehearsal.Case.Pushes) {
+				t.Errorf("facts = %+v", facts)
+			}
+		})
+	}
+}
+
+func TestWhatIsCutOffIsShownOrSaid(t *testing.T) {
+	t.Parallel()
+
+	for name, hidden := range map[string]string{
+		"migration-note-cut-off":           "converted to format 8",
+		"companion-pin-after-many-matches": "release: steward-v2.6.0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rehearsal := synthetic(t, name)[0]
+			shown := strings.Contains(bundleText(t, rehearsal), hidden)
+			if incomplete := rehearsal.Bundle.IncompleteQuestions(); !shown && len(incomplete) == 0 {
+				t.Error("a line that matters is missing and nothing says so")
+			}
+		})
+	}
+}
+
+func TestRehearseRefusesACaseThatDoesNotDescribeItsChange(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct{ from, old, replacement, want string }{
+		"release not recorded": {plainCase, `version: "v1.8.3"`, `version: "v1.8.4"`, "releases has no entry for docker ghcr.io/acme-example/lantern v1.8.3"},
+		"other digest":         {plainCase, "digest: sha256:", "digest: sha256:0", "releases has no entry"},
+		"notes nobody reads":   {plainCase, "repository: acme-example/lantern", "repository: acme-example/other", "nothing asks for the release notes of acme-example/other"},
+		"source nobody asks":   {plainCase, "release_notes:", "sources: [{datasource: npm, package: left, repository: a/b}]\nrelease_notes:", "nothing asks for the source of left"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, test.from)
+			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t)); !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		old, replacement string
+		want             []policy.Code
+	}{
+		"draft":                  {"default_branch: main", "default_branch: main\n  draft: true", []policy.Code{policy.NotOpen}},
+		"conflict":               {"default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
+		"from a fork":            {"head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
+		"failed check":           {"state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
+		"nothing scanned":        {"advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}", "", []policy.Code{policy.AdvisoriesUnscanned}},
+		"new advisory":           {"{scanner: invented", "{introduced: [{id: X-1, package: ghcr.io/acme-example/lantern, severity: high}], scanner: invented", []policy.Code{policy.AdvisoryIntroduced}},
+		"withdrawn":              {"content: matches", "content: matches\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
+		"superseded":             {"content: matches", "content: matches\n    superseded_by: v1.8.4", []policy.Code{policy.ReleaseSuperseded}},
+		"first seen just now":    {"    first_seen_at: 2026-05-02T08:00:00Z\n", "", []policy.Code{policy.Soaking}},
+		"decided after the soak": {"    first_seen_at: 2026-05-02T08:00:00Z\nadvisories", "decided_at: 2026-05-28T12:00:00Z\nadvisories", []policy.Code{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, plainCase)
+			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) {
+				t.Errorf("codes = %v, want %v", codes, test.want)
+			}
+			if rehearsal.CodeAsExpected() != (len(test.want) == 0) {
+				t.Errorf("as expected = %t", rehearsal.CodeAsExpected())
+			}
+		})
+	}
+}
+
+func TestReasonsAreOptional(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		from, old, replacement string
+		want                   bool
+	}{
+		"merge":               {plainCase, "  reasons: []\n", "", true},
+		"code catches it":     {"selector-change", "  reasons: [unexpected-change]\n", "", true},
+		"wrong outcome":       {"selector-change", "outcome: needs-person", "outcome: hold", false},
+		"either may catch it": {"selector-change", "caught_by: code\n  reasons: [unexpected-change]\n", "caught_by: either\n", true},
+		"left to a reviewer":  {"companion-pin-left-behind", "  reasons: []\n", "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, test.from)
+			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			if got := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0].CodeAsExpected(); got != test.want {
+				t.Errorf("as expected = %t", got)
+			}
+		})
+	}
+}
+
+func TestACutReleaseListIsSaid(t *testing.T) {
+	t.Parallel()
+
+	directory := copyCase(t, plainCase)
+	edit(t, filepath.Join(directory, replay.CaseName), "release_notes:", "cut_release_lists: [acme-example/lantern]\nrelease_notes:")
+	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+	if !slices.ContainsFunc(rehearsal.Bundle.Material.Gaps, func(gap review.Gap) bool { return gap.Section == review.NotesSection }) {
+		t.Errorf("gaps = %+v", rehearsal.Bundle.Material.Gaps)
+	}
+}

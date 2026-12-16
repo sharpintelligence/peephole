@@ -1,0 +1,4 @@
+github.com/acme-example/ledger v1.5.2 h1:wqcq1W86u1xbdnNejiIEEzVciAE0uUg0mjInby7OXBE=
+github.com/acme-example/ledger v1.5.2/go.mod h1:NEPzOtiS8Ph3+KyZGLduYSre2Y9kc+yeWFl4iqXdKCs=
+github.com/acme-example/units v0.4.0 h1:DkmrMWWFooDKPHp6af+dlyTF47c+1jxs0+Bljt8pwn8=
+github.com/acme-example/units v0.4.0/go.mod h1:HjAvlIev2focIwuMx3MUW25S810sidovThdFfWdTM0w=

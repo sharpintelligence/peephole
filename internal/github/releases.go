@@ -15,6 +15,8 @@ type Release struct {
 	Draft       bool       `json:"draft"`
 	Prerelease  bool       `json:"prerelease"`
 	PublishedAt *time.Time `json:"published_at"`
+	URL         string     `json:"html_url"`
+	Body        string     `json:"body"`
 }
 
 // Releases returns the newest releases of an upstream repository, at most one page.

@@ -1,0 +1,6 @@
+{{template "rules" .}}
+Question: does a breaking change in this update touch how this repository uses the package?
+
+First find breaking changes in the release notes: removed or renamed options, changed defaults, dropped platforms, new requirements. Then look in the repository lines for each one.
+Answer "yes" if one is used here, or if you cannot rule it out from the lines shown. Answer "no" if there is none, or if each one is clearly not used here. Name each breaking change in its own claim.
+{{template "update" .}}{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}

@@ -178,6 +178,7 @@ func TestVerdictRefuses(t *testing.T) {
 		{"unknown recommendation", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Recommendation = "ship it"; return v }},
 		{"no model", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Model = ""; return v }},
 		{"expired", policy.VerdictExpired, func(v *review.Verdict) *review.Verdict { v.ExpiresAt = now; return v }},
+		{"high risk", policy.VerdictHighRisk, func(v *review.Verdict) *review.Verdict { v.Risk = review.HighRisk; return v }},
 		{"holds", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation = review.Hold; return v }},
 	}
 	for _, test := range tests {
@@ -188,8 +189,12 @@ func TestVerdictRefuses(t *testing.T) {
 			if got := codes(decision); len(got) != 1 || got[0] != test.code {
 				t.Errorf("reasons = %v, want only %s", got, test.code)
 			}
-			if decision.Outcome != policy.Hold || decision.CodeOutcome != policy.Merge {
-				t.Errorf("outcome = %s, code alone = %s, want hold and merge", decision.Outcome, decision.CodeOutcome)
+			want := policy.Hold
+			if test.code == policy.VerdictHighRisk {
+				want = policy.NeedsPerson
+			}
+			if decision.Outcome != want || decision.CodeOutcome != policy.Merge {
+				t.Errorf("outcome = %s, code alone = %s, want %s and merge", decision.Outcome, decision.CodeOutcome, want)
 			}
 		})
 	}

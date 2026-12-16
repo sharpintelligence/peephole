@@ -14,6 +14,7 @@ const (
 	idleTimeout       = time.Minute
 	shutdownTimeout   = 10 * time.Second
 	readyTimeout      = 5 * time.Second
+	maxHeaderBytes    = 16 << 10
 )
 
 // Handler serves /healthz, which only says that the process runs, /readyz,
@@ -44,7 +45,7 @@ func answer(writer http.ResponseWriter, status int, text string) {
 
 // Serve answers on listener until ctx ends, then lets running requests finish.
 func Serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeaderBytes}
 	finished := make(chan error, 1)
 	go func() { finished <- server.Serve(listener) }()
 	select {

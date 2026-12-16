@@ -8,9 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
@@ -22,7 +19,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
-	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -44,11 +40,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, build buildi
 }
 
 func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, logger *slog.Logger, build buildinfo.Info) error {
-	databaseURL, err := os.ReadFile(filepath.Clean(settings.Database.URLFile))
-	if err != nil {
-		return fmt.Errorf("read database URL: %w", err)
-	}
-	database, err := store.Open(ctx, strings.TrimSpace(string(databaseURL)))
+	database, err := openDatabase(ctx, settings)
 	if err != nil {
 		return err
 	}
@@ -67,8 +59,14 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	registry := &metrics.Registry{}
+	handler := server.Handler(database.Ping, registry)
+	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
+	if settings.Reviews.Enabled {
+		handler = withRunnerAPI(handler, settings.Reviews, database, gitHub, registry, logger)
+		desk, verdicts = newDesk(database, gitHub), database
+	}
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
+		GitHub: gitHub, Store: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
 		Releases:     upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
@@ -86,7 +84,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		defer close(finished)
 		watcher.Run(ctx)
 	}()
-	err = server.Serve(ctx, listener, server.Handler(database.Ping, registry))
+	err = server.Serve(ctx, listener, handler)
 	cancel()
 	<-finished
 	return err

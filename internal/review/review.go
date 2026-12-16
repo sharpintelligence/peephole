@@ -11,10 +11,22 @@ import (
 // Recommendation is the reviewer's conclusion.
 type Recommendation string
 
-// Recommendations. Anything else is malformed.
+// Recommendations. Anything else is malformed. Approve only means that the
+// reviewer does not object; the code checks still decide.
 const (
-	Approve Recommendation = "approve"
+	Approve Recommendation = "merge"
 	Hold    Recommendation = "hold"
+)
+
+// Risk is what the reviewer thinks an update can break. It can only add a
+// reason to refuse.
+type Risk string
+
+// Risks a reviewer can report.
+const (
+	LowRisk    Risk = "low"
+	MediumRisk Risk = "medium"
+	HighRisk   Risk = "high"
 )
 
 // Verdict is a reviewer's conclusion, bound to one Subject until it expires.
@@ -24,6 +36,11 @@ type Verdict struct {
 	Summary        string         `json:"summary"`
 	Model          string         `json:"model"`
 	ExpiresAt      time.Time      `json:"expires_at"`
+	Risk           Risk           `json:"risk,omitempty"`
+	ReviewID       int64          `json:"review_id,omitempty"`
+	Runner         string         `json:"runner,omitempty"`
+	Questions      int            `json:"questions_version,omitempty"`
+	Report         *Report        `json:"report,omitempty"`
 }
 
 // Source supplies verdicts. It returns nil when there is none for the subject.

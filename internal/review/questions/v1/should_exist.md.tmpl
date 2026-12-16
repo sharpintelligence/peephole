@@ -1,0 +1,6 @@
+{{template "rules" .}}
+Question: should this update exist at all?
+
+Answer "no" if the release was withdrawn or replaced, if a comment in the repository says the version is held back or follows something else, if the update belongs inside another one, or if it moves to another edition or variant.
+Answer "yes" if it is an ordinary move to a newer version that nothing above speaks against.
+{{template "update" .}}{{template "mentions" .}}{{template "notes" .}}{{template "answer" .}}

@@ -56,6 +56,7 @@ const (
 	VerdictMalformed Code = "verdict-malformed"
 	VerdictExpired   Code = "verdict-expired"
 	VerdictHolds     Code = "verdict-holds"
+	VerdictHighRisk  Code = "verdict-high-risk"
 )
 
 type examination struct {

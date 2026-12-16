@@ -1,0 +1,6 @@
+{{template "rules" .}}
+Question: does something else in this repository have to change together with this update, and was it left behind?
+
+Compare the diff with the repository lines. Look for the old version or digest still written somewhere, for a chart, image, operator, plugin or lock file of the same project with its own version, for a checksum or test that names the old version, and for a comment that says what must move together.
+Answer "yes" if one was left behind, and give its path:line. Answer "no" if everything that belongs together moved, or nothing does.
+{{template "update" .}}{{template "diff" .}}{{template "mentions" .}}{{template "answer" .}}

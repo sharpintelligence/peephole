@@ -38,6 +38,11 @@ Usage:
 Commands:
   serve --config <file>             watch pull requests and report decisions
   config validate --config <file>   check the configuration and its policy file
+  token create --config <file> <name>   create a runner token and print it once
+  token list --config <file>        list runner tokens without their secrets
+  token revoke --config <file> <id> end a runner token at once
+  run-reviewer --url <address> --token-file <file> -- <command>
+                                    claim reviews and run a command for each
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -46,7 +51,7 @@ This build runs in shadow mode only: it decides and reports, and cannot merge.
 
 // Run executes the command line in args, which must not include the program
 // name, writes results to stdout and diagnostics to stderr, and returns the
-// process exit code. The serve command runs until ctx ends.
+// process exit code. The serve and run-reviewer commands run until ctx ends.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build buildinfo.Info) int {
 	if len(args) == 0 {
 		return usageError(stderr, "missing command")
@@ -59,6 +64,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runServe(ctx, rest, stderr, build)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
+	case tokenCommand:
+		return runToken(ctx, rest, stdout, stderr)
+	case reviewerCommand:
+		return runReviewer(ctx, rest, stderr)
 	case helpCommand, shortHelpFlag, longHelpFlag:
 		return runHelp(rest, stdout, stderr)
 	default:

@@ -96,6 +96,8 @@ func refuseVerdict(verdict *review.Verdict, subject facts.Subject, now time.Time
 		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
 	case verdict.Recommendation == review.Hold:
 		return refuse(VerdictHolds, "%s", verdict.Summary)
+	case verdict.Risk == review.HighRisk:
+		return Reason{Code: VerdictHighRisk, Outcome: NeedsPerson, Detail: verdict.Summary}, true
 	default:
 		return Reason{}, false
 	}

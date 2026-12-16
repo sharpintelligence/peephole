@@ -1,0 +1,180 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+// Environment variables the command receives.
+const (
+	EnvBundle  = "PEEPHOLE_BUNDLE_DIR"
+	EnvVerdict = "PEEPHOLE_VERDICT_FILE"
+	EnvHead    = "PEEPHOLE_HEAD_SHA"
+)
+
+const (
+	submitReserve    = time.Minute
+	terminationDelay = 5 * time.Second
+	verdictName      = "verdict.json"
+	bundleName       = "bundle.json"
+	schemaName       = "verdict.schema.json"
+	questionsName    = "questions"
+	bundleDirectory  = "bundle"
+	resultDirectory  = "result"
+	privateDirectory = 0o700
+	privateFile      = 0o600
+)
+
+var (
+	// ErrNothingToReview means no review could be claimed.
+	ErrNothingToReview = errors.New("no update waits for a review")
+	// ErrTokenInEnvironment means a variable meant for the command holds the runner token.
+	ErrTokenInEnvironment = errors.New("a variable passed to the command holds the runner token")
+
+	errNoVerdict = errors.New("the command wrote no usable verdict file")
+
+	passedByDefault = []string{"PATH", "HOME", "USER", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"}
+)
+
+// Options configure a Runner. PassEnv names variables the command gets on top
+// of a short list of harmless ones; nothing else of the environment reaches it.
+type Options struct {
+	Client   *Client
+	Command  []string
+	PassEnv  []string
+	Timeout  time.Duration
+	Interval time.Duration
+	Output   io.Writer
+	Logger   *slog.Logger
+}
+
+// Runner reviews one update at a time.
+type Runner struct {
+	options     Options
+	environment []string
+}
+
+// New returns a Runner.
+func New(options Options) (*Runner, error) {
+	runner := &Runner{options: options}
+	for _, name := range append(slices.Clone(passedByDefault), options.PassEnv...) {
+		value, set := os.LookupEnv(name)
+		if !set {
+			continue
+		}
+		if strings.Contains(value, options.Client.token) {
+			return nil, fmt.Errorf("%w: %s", ErrTokenInEnvironment, name)
+		}
+		runner.environment = append(runner.environment, name+"="+value)
+	}
+	return runner, nil
+}
+
+// Run reviews updates until ctx ends or the runner's token is refused.
+func (r *Runner) Run(ctx context.Context) error {
+	for ctx.Err() == nil {
+		err := r.Once(ctx)
+		if refusedWith(err, review.Unauthorized) {
+			return err
+		}
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, ErrNothingToReview) && ctx.Err() == nil {
+			r.options.Logger.ErrorContext(ctx, "review failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.options.Interval):
+		}
+	}
+	return nil
+}
+
+// Once claims the oldest review it can get, runs the command and submits its
+// verdict. A claim that comes to nothing expires by itself.
+func (r *Runner) Once(ctx context.Context) error {
+	offers, err := r.options.Client.Offers(ctx)
+	if err != nil {
+		return fmt.Errorf("list reviews: %w", err)
+	}
+	for _, offer := range offers {
+		assignment, err := r.options.Client.Claim(ctx, offer.ID)
+		if refusedWith(err, review.ReviewTaken) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("claim review %d: %w", offer.ID, err)
+		}
+		return r.review(ctx, assignment)
+	}
+	return ErrNothingToReview
+}
+
+func refusedWith(err error, code review.RefusalCode) bool {
+	var refusal *review.Refusal
+	return errors.As(err, &refusal) && refusal.Code == code
+}
+
+func (r *Runner) review(ctx context.Context, assignment review.Assignment) error {
+	logger := r.options.Logger.With("review", assignment.ReviewID, "repository", assignment.Subject.Repository, "number", assignment.Subject.Number, "head", assignment.Subject.HeadSHA)
+	logger.InfoContext(ctx, "reviewing", "expires_at", assignment.ExpiresAt)
+	workspace, err := os.MkdirTemp("", "peephole-review-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(workspace) }()
+	if err := writeBundle(workspace, assignment.Bundle); err != nil {
+		return err
+	}
+	if err := r.execute(ctx, workspace, assignment); err != nil {
+		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
+	}
+	document, err := readVerdict(workspace)
+	if err != nil {
+		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
+	}
+	receipt, err := r.options.Client.Submit(ctx, assignment, document)
+	if err != nil {
+		return fmt.Errorf("submit verdict for review %d: %w", assignment.ReviewID, err)
+	}
+	logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked)
+	return nil
+}
+
+func (r *Runner) execute(ctx context.Context, workspace string, assignment review.Assignment) error {
+	deadline := time.Now().Add(r.options.Timeout)
+	if latest := assignment.ExpiresAt.Add(-submitReserve); latest.Before(deadline) {
+		deadline = latest
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	command := exec.CommandContext(ctx, r.options.Command[0], r.options.Command[1:]...) //nolint:gosec // the operator chooses the command
+	command.Dir = filepath.Join(workspace, bundleDirectory)
+	command.Env = append(slices.Clone(r.environment),
+		EnvBundle+"="+command.Dir,
+		EnvVerdict+"="+filepath.Join(workspace, resultDirectory, verdictName),
+		EnvHead+"="+assignment.Subject.HeadSHA)
+	command.Stdout, command.Stderr = r.options.Output, r.options.Output
+	command.WaitDelay = terminationDelay
+	defer killWholeGroup(command)()
+	err := command.Run()
+	if ctx.Err() != nil {
+		return fmt.Errorf("the command was stopped: %w", ctx.Err())
+	}
+	if err != nil {
+		return fmt.Errorf("the command failed: %w", err)
+	}
+	return nil
+}

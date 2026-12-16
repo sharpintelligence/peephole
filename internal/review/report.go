@@ -1,0 +1,212 @@
+package review
+
+import (
+	_ "embed"
+	"encoding/json/v2"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/sharpintelligence/peephole/internal/safetext"
+)
+
+const (
+	// ReportVersion is the verdict schema this build accepts.
+	ReportVersion = 1
+	// MaxReportBytes limits the size of a submitted verdict.
+	MaxReportBytes = 256 << 10
+
+	maxModelLength     = 120
+	maxSummaryLength   = 600
+	maxClaimLength     = 600
+	maxSourceLength    = 600
+	maxClaims          = 20
+	maxSources         = 10
+	maxUnchecked       = 50
+	secureScheme       = "https"
+	noUsableSourceNote = "no usable source: "
+)
+
+// ReportSchema is the JSON Schema of a verdict.
+//
+//go:embed verdict.schema.json
+var ReportSchema []byte
+
+var (
+	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	fileLine   = regexp.MustCompile(`^([^:\\]+):[1-9][0-9]{0,6}(-[1-9][0-9]{0,6})?$`)
+)
+
+// Question is one thing every verdict must answer.
+type Question string
+
+// The required questions, in the order they are asked.
+const (
+	ShouldExist     Question = "should_exist"
+	Migrations      Question = "migrations"
+	BreakingChanges Question = "breaking_changes"
+	SecurityFixes   Question = "security_fixes"
+	CompanionPins   Question = "companion_pins"
+)
+
+// RequiredQuestions lists every question in the order they are asked.
+func RequiredQuestions() []Question {
+	return []Question{ShouldExist, Migrations, BreakingChanges, SecurityFixes, CompanionPins}
+}
+
+// Reply is the short form of an answer.
+type Reply string
+
+// Replies to a question.
+const (
+	Yes     Reply = "yes"
+	No      Reply = "no"
+	Unknown Reply = "unknown"
+)
+
+var repliesThatAllowMerge = map[Question][]Reply{
+	ShouldExist:     {Yes},
+	Migrations:      {No},
+	BreakingChanges: {No},
+	SecurityFixes:   {Yes, No},
+	CompanionPins:   {No},
+}
+
+// Claim is one statement and where it can be verified: an https URL or a
+// path:line in the repository.
+type Claim struct {
+	Text    string   `json:"text"`
+	Sources []string `json:"sources"`
+}
+
+// Answer is the reply to one question and the claims behind it.
+type Answer struct {
+	Reply  Reply   `json:"answer"`
+	Claims []Claim `json:"claims"`
+}
+
+func (a Answer) checked() bool {
+	return a.Reply != Unknown && len(a.Claims) > 0 && !slices.ContainsFunc(a.Claims, func(claim Claim) bool { return len(claim.Sources) == 0 })
+}
+
+// Report is the verdict document a reviewer writes.
+type Report struct {
+	Version        int                 `json:"schema_version"`
+	HeadSHA        string              `json:"head_sha"`
+	Recommendation Recommendation      `json:"recommendation"`
+	Risk           Risk                `json:"risk"`
+	Model          string              `json:"model"`
+	Summary        string              `json:"summary"`
+	Answers        map[Question]Answer `json:"answers"`
+	Unchecked      []string            `json:"unchecked"`
+}
+
+// ParseReport reads a verdict document. Unknown, repeated and missing fields
+// are refused as Malformed, and a recommendation to merge that the answers do
+// not support as UnsupportedMerge. Sources that are neither an https URL nor
+// path:line are dropped, and what they should have supported is added to
+// Unchecked.
+func ParseReport(data []byte) (Report, error) {
+	var report Report
+	if len(data) > MaxReportBytes {
+		return Report{}, Refuse(TooLarge, fmt.Sprintf("a verdict has at most %d bytes", MaxReportBytes))
+	}
+	if err := json.Unmarshal(data, &report, json.RejectUnknownMembers(true)); err != nil {
+		return Report{}, Refuse(Malformed, safetext.Line(err.Error(), maxSummaryLength))
+	}
+	if problems := report.problems(); len(problems) > 0 {
+		return Report{}, Refuse(Malformed, strings.Join(problems, "; "))
+	}
+	report.normalise()
+	if gaps := report.gaps(); report.Recommendation == Approve && len(gaps) > 0 {
+		return Report{}, Refuse(UnsupportedMerge, strings.Join(gaps, "; "))
+	}
+	return report, nil
+}
+
+func (r *Report) problems() []string {
+	var found []string
+	require := func(valid bool, format string, values ...any) {
+		if !valid {
+			found = append(found, fmt.Sprintf(format, values...))
+		}
+	}
+	text := func(value string, limit int) bool {
+		return safetext.Line(value, limit) != "" && len([]rune(value)) <= limit
+	}
+	require(r.Version == ReportVersion, "schema_version must be %d", ReportVersion)
+	require(commitHash.MatchString(r.HeadSHA), "head_sha must be a full commit hash")
+	require(r.Recommendation == Approve || r.Recommendation == Hold, "recommendation must be %s or %s", Approve, Hold)
+	require(slices.Contains([]Risk{LowRisk, MediumRisk, HighRisk}, r.Risk), "risk must be %s, %s or %s", LowRisk, MediumRisk, HighRisk)
+	require(text(r.Model, maxModelLength), "model needs 1 to %d characters", maxModelLength)
+	require(text(r.Summary, maxSummaryLength), "summary needs 1 to %d characters", maxSummaryLength)
+	require(r.Unchecked != nil && len(r.Unchecked) <= maxUnchecked, "unchecked must be a list of at most %d entries", maxUnchecked)
+	for _, entry := range r.Unchecked {
+		require(text(entry, maxClaimLength), "each entry of unchecked needs 1 to %d characters", maxClaimLength)
+	}
+	require(len(r.Answers) == len(RequiredQuestions()), "answers must hold exactly the %d required questions", len(RequiredQuestions()))
+	for _, question := range RequiredQuestions() {
+		answer := r.Answers[question]
+		require(slices.Contains([]Reply{Yes, No, Unknown}, answer.Reply), "answers.%s.answer must be %s, %s or %s", question, Yes, No, Unknown)
+		require(answer.Claims != nil && len(answer.Claims) <= maxClaims, "answers.%s.claims must be a list of at most %d claims", question, maxClaims)
+		for _, claim := range answer.Claims {
+			require(text(claim.Text, maxClaimLength), "each claim of %s needs a text of 1 to %d characters", question, maxClaimLength)
+			require(claim.Sources != nil && len(claim.Sources) <= maxSources, "each claim of %s needs a list of at most %d sources", question, maxSources)
+		}
+	}
+	return found
+}
+
+func (r *Report) normalise() {
+	r.Model = safetext.Line(r.Model, maxModelLength)
+	r.Summary = safetext.Line(r.Summary, maxSummaryLength)
+	for index, entry := range r.Unchecked {
+		r.Unchecked[index] = safetext.Line(entry, maxClaimLength)
+	}
+	for _, question := range RequiredQuestions() {
+		for index, claim := range r.Answers[question].Claims {
+			claim.Text = safetext.Line(claim.Text, maxClaimLength)
+			claim.Sources = slices.DeleteFunc(slices.Clone(claim.Sources), func(source string) bool { return !ValidSource(source) })
+			r.Answers[question].Claims[index] = claim
+			if len(claim.Sources) == 0 {
+				r.Unchecked = append(r.Unchecked, fmt.Sprintf("%s: %s%s", question, noUsableSourceNote, claim.Text))
+			}
+		}
+	}
+}
+
+func (r *Report) gaps() []string {
+	var found []string
+	for _, question := range RequiredQuestions() {
+		answer := r.Answers[question]
+		switch {
+		case !answer.checked():
+			found = append(found, fmt.Sprintf("%s is unchecked: it needs an answer whose every claim has a source", question))
+		case !slices.Contains(repliesThatAllowMerge[question], answer.Reply):
+			found = append(found, fmt.Sprintf("%s is answered with %s", question, answer.Reply))
+		}
+	}
+	return found
+}
+
+// ValidSource reports whether a source is an https URL or a path:line inside
+// the repository. It does not check that the source exists.
+func ValidSource(source string) bool {
+	if source == "" || len(source) > maxSourceLength || strings.ContainsFunc(source, func(character rune) bool { return unicode.IsSpace(character) || !unicode.IsPrint(character) }) {
+		return false
+	}
+	if strings.Contains(source, "://") {
+		parsed, err := url.Parse(source)
+		return err == nil && parsed.Scheme == secureScheme && parsed.Hostname() != "" && parsed.User == nil
+	}
+	match := fileLine.FindStringSubmatch(source)
+	if match == nil {
+		return false
+	}
+	file := match[1]
+	return path.Clean(file) == file && !path.IsAbs(file) && file != "." && file != ".." && !strings.HasPrefix(file, "../")
+}

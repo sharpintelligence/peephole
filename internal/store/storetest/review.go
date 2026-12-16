@@ -1,0 +1,67 @@
+package storetest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
+)
+
+// Head is the head commit of the changes made by Snapshot.
+const Head = "1111111111111111111111111111111111111111"
+
+// Snapshot describes an open pull request of acme/shop.
+func Snapshot(number int) facts.Snapshot {
+	bot := facts.Account{ID: 4242, Login: "update-bot[bot]"}
+	return facts.Snapshot{
+		Subject: facts.Subject{Repository: "acme/shop", Number: number, HeadSHA: Head, BaseBranch: "main"},
+		Title:   "Update web to v1.2.4", URL: "https://github.example/7", Author: bot, Open: true, CollectedAt: time.Now(),
+		Pushes:  []facts.Push{{Actor: bot, Action: "branch_creation", After: Head, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}},
+		Updates: []facts.Update{{Datasource: facts.Container, Package: "registry.example/acme/web", OldVersion: "1.2.3", NewVersion: "1.2.4", Files: []string{"deploy/web.yaml"}}},
+	}
+}
+
+// Lease takes the lease of acme/shop.
+func Lease(tb testing.TB, database *store.Store) store.Lease {
+	tb.Helper()
+	lease, held, err := database.Acquire(tb.Context(), "repository:acme/shop", "test", time.Hour)
+	if err != nil || !held {
+		tb.Fatalf("lease: %t, %v", held, err)
+	}
+	return lease
+}
+
+// Offer saves a snapshot and offers it for review.
+func Offer(tb testing.TB, database *store.Store, snapshot facts.Snapshot) {
+	tb.Helper()
+	lease := Lease(tb, database)
+	if _, err := database.SaveSnapshot(tb.Context(), lease, snapshot); err != nil {
+		tb.Fatal(err)
+	}
+	missing, err := database.SetOffered(tb.Context(), lease, snapshot.Subject, true)
+	if err != nil || !missing {
+		tb.Fatalf("review missing = %t, %v", missing, err)
+	}
+	material := review.Material{
+		Diff:         []review.FileDiff{{Path: "deploy/web.yaml", Patch: "-image: web:1.2.3\n+image: web:1.2.4"}},
+		ReleaseNotes: []review.ReleaseNote{{Package: "web", Version: "1.2.4", URL: "https://github.com/acme/web/releases/tag/1.2.4", Text: "Fixes a crash."}},
+		Mentions:     []review.Mention{{Path: "deploy/web.yaml", Line: 1, Text: "image: web:1.2.4"}},
+		Unavailable:  []string{},
+	}
+	if err := database.AddReview(tb.Context(), lease, snapshot, material); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// Report is a verdict document that supports a merge of Snapshot.
+func Report() map[string]any {
+	answer := func(reply string) map[string]any {
+		return map[string]any{"answer": reply, "claims": []any{map[string]any{"text": "The release notes say so.", "sources": []string{"https://github.com/acme/web/releases/tag/1.2.4", "deploy/web.yaml:1"}}}}
+	}
+	return map[string]any{
+		"schema_version": 1, "head_sha": Head, "recommendation": "merge", "risk": "low", "model": "test-model", "summary": "Looks fine.", "unchecked": []string{},
+		"answers": map[string]any{"should_exist": answer("yes"), "migrations": answer("no"), "breaking_changes": answer("no"), "security_fixes": answer("no"), "companion_pins": answer("no")},
+	}
+}

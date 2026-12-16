@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "peephole verdict",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "head_sha", "recommendation", "risk", "model", "summary", "answers", "unchecked"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "head_sha": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "recommendation": {"enum": ["merge", "hold"]},
+    "risk": {"enum": ["low", "medium", "high"]},
+    "model": {"type": "string", "minLength": 1, "maxLength": 120},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 600},
+    "answers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["should_exist", "migrations", "breaking_changes", "security_fixes", "companion_pins"],
+      "properties": {
+        "should_exist": {"$ref": "#/$defs/answer", "description": "Should this update exist at all?"},
+        "migrations": {"$ref": "#/$defs/answer", "description": "Does it need a migration or another step that cannot be undone?"},
+        "breaking_changes": {"$ref": "#/$defs/answer", "description": "Does a breaking change touch this repository's configuration?"},
+        "security_fixes": {"$ref": "#/$defs/answer", "description": "Does it fix a security problem?"},
+        "companion_pins": {"$ref": "#/$defs/answer", "description": "Does another pin have to move with it and was left behind?"}
+      }
+    },
+    "unchecked": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 1, "maxLength": 600}
+    }
+  },
+  "$defs": {
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "claims"],
+      "properties": {
+        "answer": {"enum": ["yes", "no", "unknown"]},
+        "claims": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "sources"],
+            "properties": {
+              "text": {"type": "string", "minLength": 1, "maxLength": 600},
+              "sources": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {"type": "string", "description": "An https URL, or path:line in the repository"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,32 +1,32 @@
 # peephole
 
-Reviews dependency update pull requests and decides which are safe to merge. Works with doorstep.
+Reviews dependency update pull requests and decides which are safe to merge.
 
-## Setup
+## Relation to doorstep
 
-Install the Go version in `go.mod` and [golangci-lint](https://golangci-lint.run/welcome/install/), then:
-```bash
-go run .
+[doorstep](https://github.com/sharpintelligence/doorstep) deploys what has been merged. peephole works upstream of it: it looks at a dependency update before it is merged and decides whether it is safe, so that doorstep only has to deploy changes that passed review.
+
+## Status
+
+Early. peephole cannot review anything yet: the only command is `peephole version`. Do not rely on it.
+
+## Build and test
+
+Tools are pinned with [mise](https://mise.jdx.dev); recipes are in the `justfile`.
+
+```sh
+mise trust ./mise.toml && mise install
+just check      # format, vet, lint, actionlint, tidy, tests
+just coverage   # tests with the 95% coverage gate CI enforces
+just build      # writes bin/peephole
+just image      # container image, needs docker
+just vuln       # govulncheck
 ```
 
-## Contributing
-
-### Setup Git Hooks (Optional)
-
-All linting is done in CI, however, if you want to run it locally, you can use prek as documented below.
-
-```bash
-uvx prek install
+```sh
+bin/peephole version
 ```
 
-### Running Tests
-```bash
-go test -race ./...
-```
-CI fails if coverage drops below 95%; check it with `go test -cover ./...`.
+## Contributing and security
 
-### Linting
-```bash
-go vet ./...
-golangci-lint run
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Licensed under [Apache-2.0](LICENSE).

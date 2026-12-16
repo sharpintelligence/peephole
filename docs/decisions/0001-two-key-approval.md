@@ -1,11 +1,11 @@
 # 0001: Two independent keys approve a merge
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 
 ## Context
 
-Dependency update bots open more pull requests than a maintainer can review well. Most are safe, but some leave a companion pin behind, change an immutable field, carry a withdrawn release or should not exist at all, and CI often passes anyway. peephole reviews these pull requests and decides which are safe to merge without a person.
+Dependency update bots open more pull requests than a maintainer can review well. Most are safe, but some leave a companion pin behind, change an immutable field, carry a withdrawn release or should not exist at all, and CI often passes anyway. peephole reviews these pull requests and decides which are safe to merge without a person. The goal is that its decision is the one a senior engineer would make. That comes from checks and guardrails, not from a person in the loop, and it depends on a language model as little as possible.
 
 A merge is the gate to production. Whatever approves it in a person's place is a target and a single point of failure, so the approval model comes before any feature. These inputs cannot be trusted:
 
@@ -23,11 +23,12 @@ peephole decides; it never merges. An approval is a request to a separate merger
 
 Code checks are: the soak period has passed, no known advisory or bad-release signal, every check run and status finished and green, the origin of every commit, the paths and lines changed, and whether the pinned content is what the named version published. Nothing shortens the soak: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-1. **Code checks and a reviewer verdict are both required** before peephole asks for a merge. A verdict can hold a pull request and never overrides a failed check. A reviewer can raise the risk of an update and never lower it.
+1. **Code checks carry the decision, and a reviewer verdict is required as well** before peephole asks for a merge. Whatever code can establish is a check, not a question for the reviewer. A verdict can hold a pull request and never overrides a failed check. A reviewer can raise the risk of an update and never lower it.
 2. **Absence is refusal.** A missing, stale, malformed or unsourced input means no approval. An update that no rule allows goes to a person.
 3. **An approval names one change.** It is bound to the exact head SHA and the base branch, and it expires. A push or a new base branch voids the approval, the pending review and the review's token. Every fact that can change is read again immediately before the merge is requested, and the merger gives the forge the same head SHA to merge, so a head that moves in between is refused.
 4. **Only the configured update bot's work qualifies.** The pull request and every commit on its branch must come from it, established by what the forge verifies. The author field of a commit can be written by anyone and proves nothing.
-5. **Some changes always need a person:** CI workflows, encrypted secrets, updates to peephole or the merger, the configuration and policy of either, and updates to whatever the reviewer runs on, such as its runner, agent, sandbox and model server. Workflows and secrets are recognised by compiled-in rules. The rest have names only an installation knows, so peephole refuses to leave shadow mode until they are listed. Configuration can extend the list and cannot shorten it.
+5. **What the checks cannot judge yet goes to a person.** Today that includes CI workflows, encrypted secrets and package lock files. No kind of change is excluded for good: a kind becomes approvable once a check exists that would catch its known failures. What is approvable is compiled in as a list of what is known to be safe, so an unknown kind is never approved by default.
+   peephole and the merger are held to the same rules as everything else. The released version that is running judges its own update, with its own rules and configuration, never those of the candidate. The merger then deploys it behind health checks and rolls it back if they fail.
 6. **Reviewers plug in through a runner interface.** A runner lists pending reviews, claims one and submits a verdict. Its credential allows nothing else. Each claim issues a one-time token, bound to one review and one head SHA, with an expiry. Pull request comments are never read as verdicts. Text a reviewer writes is escaped and limited in length before it reaches a comment or a commit message.
 7. **The agent that reads untrusted text holds nothing worth stealing.** It may hold its one-time token. It never holds a runner credential, a GitHub credential that can merge, or the merger's token.
 8. **Every decision is recorded before it is acted on,** in an append-only log: head SHA, facts and their sources, verdict, policy version and model. The merge commit names the approver, the policy version and the evidence.
@@ -45,12 +46,13 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 | A stolen runner credential | It can only list and claim reviews and submit verdicts for its claims | Attacker-written verdicts, which still need the code checks |
 | A stolen peephole token for the merger | The merger verifies author, paths, checks and head itself, and its allowlist revokes the token at once | Merges within the merger's limits that peephole never approved, until revoked |
 | The merger's own forge credential is stolen | Nothing in peephole | Outside this design: that credential can already merge without peephole |
+| A bad release of peephole approves further bad changes | The merger's limits, health checks and rollback; the running version judges the next one | Harm that health checks do not show until someone notices |
 | A forged or missing check result | Required checks are named, with the application that must report them; an absent or unfinished check is a refusal | A compromised CI system |
 | The update's code runs in CI before any approval | Nothing in peephole: CI must give pull requests of the bot no secrets worth stealing | Outside this design, and documented for operators |
 
 ## Options considered
 
-### peephole decides, a separate merger verifies and merges
+### peephole decides, a separate merger verifies and merges (chosen)
 
 **Pros**
 
@@ -142,7 +144,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 - The proposer approves its own proposal.
 - Checks CI and age, and neither catches a forgotten companion pin or an update that should not exist.
 
-The separate merger is chosen. Untrusted text has to be read to review an update well, so the part that reads it must not be able to merge, and a second system with its own limits bounds what a mistake or a stolen token costs. Duplicate checks and a second system are an acceptable price for that. Advice without merging is what shadow mode gives, so that option remains available to anyone who prefers it.
+**Chosen: peephole decides, a separate merger verifies and merges.** Reviewing an update well means reading untrusted text, so the part that reads it must not be able to merge, and a second system with its own limits bounds what a mistake or a stolen token costs. Duplicate checks and a second system are an acceptable price for that. Shadow mode covers the option where peephole advises and a person merges, for anyone who prefers it.
 
 ## Consequences
 
@@ -151,4 +153,5 @@ The separate merger is chosen. Untrusted text has to be read to review an update
 - Any agent can be a reviewer, because the runner interface carries no assumption about the model or where it runs.
 - Good updates wait when a registry has no release date, a check is missing or a reviewer is offline. That delay is accepted.
 - A release that is malicious and undetected for the whole soak period can still be approved. Soak and rollback limit the damage; they do not remove it.
-- Changes to peephole always cost a person's time.
+- peephole is deployed and updated through its own gate, so a weakness in its judgement shows on itself first. A bad release that approves its own successor is limited by the merger's checks and rollback.
+- Work goes into checks that widen what can be approved, not into people approving more.

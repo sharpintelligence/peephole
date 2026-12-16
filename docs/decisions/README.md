@@ -6,7 +6,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Proposed | 2026-12-16 |
+| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-16 |
 
 ## When to write one
 

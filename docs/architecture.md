@@ -8,7 +8,7 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 4. appends the decision and its evidence to the log, if it differs from the last one,
 5. updates its comment, if comments are enabled.
 
-There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. ADR 0001 explains why.
+There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
 In this version no code can merge, approve or push. Missing data is always a reason to refuse.
 
@@ -43,10 +43,12 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Only updates of **container images pinned by tag and digest**, in YAML files and in the `FROM` lines of Dockerfiles. Everything else needs a person:
+Only updates of **container images pinned by tag and digest**, in YAML files and in the `FROM` lines of Dockerfiles. This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
+
 
 - **Package manifests and lock files of every language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
+- CI workflows and encrypted secrets.
 - Any other file or line, and added, removed, renamed or copied files.
 
 Support for a lock file format can come back on its own, with its own threat analysis.

@@ -92,11 +92,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return failure(stderr, err)
 	}
-	text := fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest())
-	if err := rules.ReadyToApprove(); err != nil {
-		text += fmt.Sprintf("note: %v\n", err)
-	}
-	return write(stdout, stderr, text)
+	return write(stdout, stderr, fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest()))
 }
 
 func configPath(args []string) (string, bool) {

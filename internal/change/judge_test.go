@@ -18,7 +18,6 @@ const judgePolicy = `
 version: 1
 update_bot: {id: 1, login: bot}
 required_checks: {acme/shop: [{name: test, app_id: 2}]}
-security_soak: {severities: [high], soak: 0s}
 rules:
   - {name: small, datasources: [docker], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
 `

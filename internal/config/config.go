@@ -108,7 +108,7 @@ func Load(path string) (*Config, *policy.Policy, error) {
 		return nil, nil, fmt.Errorf("%s: %w", policyPath, err)
 	}
 	if parsed.Mode != Shadow {
-		return nil, nil, errors.Join(parsedPolicy.ReadyToApprove(), ErrModeUnsupported)
+		return nil, nil, ErrModeUnsupported
 	}
 	return parsed, parsedPolicy, nil
 }

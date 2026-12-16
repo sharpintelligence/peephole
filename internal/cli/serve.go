@@ -58,9 +58,6 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	logger.InfoContext(ctx, "database is ready", "applied_migrations", applied)
-	if err := rules.ReadyToApprove(); err != nil {
-		logger.WarnContext(ctx, "the policy does not name everything that needs a person", "error", err)
-	}
 
 	gitHub, err := github.New(github.Options{APIURL: settings.GitHub.APIURL, Credentials: credentials(settings)})
 	if err != nil {

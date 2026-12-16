@@ -106,17 +106,11 @@ func compiledRefusals() []refusal {
 		{"Jenkinsfile in any case", policy.WorkflowChange, policy.NeedsPerson, files("deploy/Jenkinsfile")},
 		{"encrypted file name", policy.SecretChange, policy.NeedsPerson, files("deploy/Database.SOPS.yaml")},
 		{"encrypted content", policy.SecretChange, policy.NeedsPerson, func(s *facts.Snapshot) { s.SecretFiles = []string{"deploy/web.yaml"} }},
-		{"path from the never-approve list", policy.ProtectedPath, policy.NeedsPerson, files("deploy/payments/api.yaml")},
-		{"peephole's own configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/peephole/policy.yaml")},
-		{"the merger's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/merger/config.yaml")},
-		{"the reviewer's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/reviewer/model.yaml")},
-		{"peephole itself without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/sharpintelligence/peephole" }},
-		{"the default merger without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/SharpIntelligence/doorstep" }},
-		{"the configured merger", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/tools/merger" }},
-		{"official image protected by its short name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "Docker.io/library/Guard" }},
-		{"image protected by its full name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ollama/ollama" }},
-		{"image protected by an alias of Docker Hub", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry-1.docker.io/ollama/ollama" }},
-		{"what the reviewer runs on", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
+		{"path from the never-approve list", policy.NeverApprovePath, policy.NeedsPerson, files("deploy/payments/api.yaml")},
+		{"official image listed by its short name", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "Docker.io/library/Guard" }},
+		{"image listed by its full name", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ollama/ollama" }},
+		{"listed image under an alias of Docker Hub", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry-1.docker.io/ollama/ollama" }},
+		{"package from the never-approve list", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
 		{"lock file", policy.PackageFile, policy.NeedsPerson, files("web/package-lock.json")},
 		{"package file written in YAML", policy.PackageFile, policy.NeedsPerson, files("app/pubspec.yaml")},
 		{"line that is not a pin", policy.UnexpectedChange, policy.NeedsPerson, func(s *facts.Snapshot) {
@@ -234,10 +228,6 @@ func TestVerdictRefuses(t *testing.T) {
 func TestEvaluateSoak(t *testing.T) {
 	t.Parallel()
 
-	advisory := func(severity facts.Severity, name string) *facts.AdvisoryReport {
-		return &facts.AdvisoryReport{Fixed: []facts.Advisory{{ID: "CVE-0000-0002", Severity: severity, Package: name}}}
-	}
-	const web = "registry.example/acme/web"
 	tests := []struct {
 		name    string
 		age     time.Duration
@@ -246,10 +236,9 @@ func TestEvaluateSoak(t *testing.T) {
 	}{
 		{"exactly the rule's soak", 7 * day, func(*facts.Snapshot) {}, false},
 		{"one second short", 7*day - time.Second, func(*facts.Snapshot) {}, true},
-		{"fixes a named severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, web) }, false},
-		{"fixes a named severity under another spelling", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, "Registry.example/acme/WEB") }, false},
-		{"fixes a lesser severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Moderate, web) }, true},
-		{"fixes another package", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Critical, "other") }, true},
+		{"says it fixes a critical advisory", time.Hour, func(s *facts.Snapshot) {
+			s.Advisories.Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Critical, Package: s.Updates[0].Package}}
+		}, true},
 		{"every update soaks", 10 * day, func(s *facts.Snapshot) {
 			young := s.Updates[0]
 			young.Package, young.Release.FirstSeenAt = "registry.example/acme/api", now.Add(-day)
@@ -309,6 +298,33 @@ func TestTheBotsWordsDecideNothing(t *testing.T) {
 		first, second := parse(t, policyText).Evaluate(quiet, goodVerdict(), now), parse(t, policyText).Evaluate(loud, goodVerdict(), now)
 		if first.Outcome != second.Outcome || !slices.Equal(first.Reasons, second.Reasons) {
 			t.Errorf("%+v became %+v", first.Reasons, second.Reasons)
+		}
+	}
+}
+
+// TestNobodyIsSpecial checks that peephole and its merger are judged like everything else.
+func TestNobodyIsSpecial(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"ghcr.io/sharpintelligence/peephole", "ghcr.io/sharpintelligence/doorstep"} {
+		snapshot := goodSnapshot()
+		snapshot.Files = []string{"deploy/peephole/app.yaml"}
+		snapshot.Updates[0].Package, snapshot.Updates[0].Files = name, snapshot.Files
+		if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
+			t.Errorf("%s: %+v", name, decision.Reasons)
+		}
+	}
+}
+
+func TestReasonsSayThatACheckIsMissing(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Files = []string{".github/workflows/ci.yml", "deploy/a.sops.yaml", "go.mod"}
+	snapshot.Unexpected = []facts.Line{{Path: "install.sh", Text: "x"}}
+	for _, reason := range parse(t, policyText).Evaluate(snapshot, goodVerdict(), now).Reasons {
+		if !strings.Contains(reason.Detail, "no check covers") {
+			t.Errorf("%s: %s", reason.Code, reason.Detail)
 		}
 	}
 }

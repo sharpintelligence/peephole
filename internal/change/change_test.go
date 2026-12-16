@@ -190,9 +190,10 @@ func TestFilesAreJudgedOnTheirOwn(t *testing.T) {
 	}
 }
 
-// TestSecurityUpdateDoesNotExcuseWhatElseMoves covers an update whose title
-// and advisory name one image, while another one moves to a release from yesterday.
-func TestSecurityUpdateDoesNotExcuseWhatElseMoves(t *testing.T) {
+// TestSecurityUpdateWaitsLikeEverythingElse covers an update whose title and
+// advisory name one image, while another one moves as well. Each young image
+// is named as a reason to wait, also the one that fixes something.
+func TestSecurityUpdateWaitsLikeEverythingElse(t *testing.T) {
 	t.Parallel()
 
 	files := []change.File{
@@ -200,15 +201,18 @@ func TestSecurityUpdateDoesNotExcuseWhatElseMoves(t *testing.T) {
 		edited("b.yaml", "image: "+image("acme-core", "2.0.0"), "image: "+image("acme-core", "2.0.1")),
 	}
 	const day = 24 * time.Hour
-	for age, want := range map[time.Duration]string{day: "acme-core 2.0.1 until 2026-05-26T00:00:00Z", 8 * day: ""} {
+	for name, test := range map[string]struct {
+		forms, core time.Duration
+		want        string
+	}{
+		"only the other one is young": {8 * day, day, "acme-core 2.0.1 until 2026-05-26T00:00:00Z"},
+		"both are young":              {day, day, "acme-core 2.0.1 until 2026-05-26T00:00:00Z; acme-forms 1.2.4 until 2026-05-26T00:00:00Z"},
+		"both have soaked":            {8 * day, 8 * day, ""},
+	} {
 		decision, _ := judgeWith(t, files, func(snapshot *facts.Snapshot) {
-			snapshot.Advisories.Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.High, Package: "docker.io/library/acme-forms"}}
-			for index := range snapshot.Updates {
-				seen := judgedAt.Add(-time.Hour)
-				if snapshot.Updates[index].Package == "acme-core" {
-					seen = judgedAt.Add(-age)
-				}
-				snapshot.Updates[index].Release.FirstSeenAt = seen
+			snapshot.Advisories.Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.Critical, Package: "acme-forms"}}
+			for index, age := range []time.Duration{test.core, test.forms} {
+				snapshot.Updates[index].Release.FirstSeenAt = judgedAt.Add(-age)
 			}
 		})
 		var soaking []string
@@ -217,8 +221,8 @@ func TestSecurityUpdateDoesNotExcuseWhatElseMoves(t *testing.T) {
 				soaking = append(soaking, reason.Detail)
 			}
 		}
-		if strings.Join(soaking, "; ") != want || (decision.CodeOutcome == policy.Merge) != (want == "") {
-			t.Errorf("age %s: outcome = %s, soaking = %q, want %q", age, decision.CodeOutcome, soaking, want)
+		if strings.Join(soaking, "; ") != test.want || (decision.CodeOutcome == policy.Merge) != (test.want == "") {
+			t.Errorf("%s: outcome = %s, soaking = %q, want %q", name, decision.CodeOutcome, soaking, test.want)
 		}
 	}
 }

@@ -27,8 +27,8 @@ const (
 	UnverifiedCommit    Code = "unverified-commit"
 	WorkflowChange      Code = "workflow-change"
 	SecretChange        Code = "secret-change"
-	ProtectedPath       Code = "protected-path"
-	ProtectedPackage    Code = "protected-package"
+	NeverApprovePath    Code = "never-approve-path"
+	NeverApprovePackage Code = "never-approve-package"
 	PackageFile         Code = "package-file"
 	UnexpectedChange    Code = "unexpected-change"
 	NoUpdate            Code = "no-update"
@@ -83,8 +83,8 @@ var compiledChecks = []compiledCheck{
 	{UnverifiedCommit, NeedsPerson, examination.unverifiedCommit},
 	{WorkflowChange, NeedsPerson, examination.workflowChange},
 	{SecretChange, NeedsPerson, examination.secretChange},
-	{ProtectedPath, NeedsPerson, examination.protectedPath},
-	{ProtectedPackage, NeedsPerson, examination.protectedPackage},
+	{NeverApprovePath, NeedsPerson, examination.neverApprovePath},
+	{NeverApprovePackage, NeedsPerson, examination.neverApprovePackage},
 	{PackageFile, NeedsPerson, examination.packageFile},
 	{UnexpectedChange, NeedsPerson, examination.unexpectedChange},
 	{NoUpdate, NeedsPerson, examination.noUpdate},
@@ -129,9 +129,6 @@ var (
 		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
 		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
 		"**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
-	}
-	protectedPackages = []string{
-		"**/sharpintelligence/peephole", "sharpintelligence/peephole", "**/sharpintelligence/doorstep", "sharpintelligence/doorstep",
 	}
 )
 
@@ -215,50 +212,46 @@ func (e examination) unverifiedCommit() []string {
 	return found
 }
 
-func (e examination) workflowChange() []string {
-	return matchingPaths(e.snapshot.Files, workflowPaths)
-}
-
-func (e examination) secretChange() []string {
-	found := matchingPaths(e.snapshot.Files, secretPaths)
-	for _, file := range e.snapshot.SecretFiles {
-		if !slices.Contains(found, file) {
-			found = append(found, file)
-		}
+// uncovered says why a file needs a person: there is no check that could judge it yet.
+func uncovered(files []string, what string) []string {
+	var found []string
+	for _, file := range files {
+		found = append(found, file+": no check covers "+what+" yet")
 	}
 	return found
 }
 
-func (e examination) protectedPath() []string {
-	patterns := slices.Clone(e.policy.NeverApprove)
-	for _, component := range e.policy.Protected.components() {
-		patterns = append(patterns, component.Paths...)
-	}
-	return matchingPaths(e.snapshot.Files, patterns)
+func (e examination) workflowChange() []string {
+	return uncovered(matchingPaths(e.snapshot.Files, workflowPaths), "CI workflows")
 }
 
-func (e examination) protectedPackage() []string {
-	patterns := slices.Clone(protectedPackages)
-	for _, component := range e.policy.Protected.components() {
-		patterns = append(patterns, component.Packages...)
-	}
+func (e examination) secretChange() []string {
+	files := append(matchingPaths(e.snapshot.Files, secretPaths), e.snapshot.SecretFiles...)
+	return uncovered(files, "secrets")
+}
+
+func (e examination) packageFile() []string {
+	return uncovered(matchingPaths(e.snapshot.Files, packageFiles), "package manifests and lock files")
+}
+
+func (e examination) neverApprovePath() []string {
+	return matchingPaths(e.snapshot.Files, e.policy.NeverPaths)
+}
+
+func (e examination) neverApprovePackage() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if matchesPackage(patterns, update) || len(matchingPaths([]string{update.Package}, patterns)) > 0 {
+		if matchesPackage(e.policy.NeverPackages, update) {
 			found = append(found, update.Package)
 		}
 	}
 	return found
 }
 
-func (e examination) packageFile() []string {
-	return matchingPaths(e.snapshot.Files, packageFiles)
-}
-
 func (e examination) unexpectedChange() []string {
 	var found []string
 	for _, changed := range e.snapshot.Unexpected {
-		found = append(found, changed.Path+": "+changed.Text)
+		found = append(found, changed.Path+": no check covers this change yet: "+changed.Text)
 	}
 	return found
 }
@@ -383,10 +376,9 @@ func (e examination) soaking() []string {
 	return found
 }
 
+// soakFor returns the soak of the matching rule. An update without a rule
+// needs a person anyway; its soak is shown as the longest there is.
 func (e examination) soakFor(update facts.Update) time.Duration {
-	if e.fixesNamedSeverity(update) {
-		return time.Duration(*e.policy.SecuritySoak.Soak)
-	}
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)
 	}
@@ -395,15 +387,6 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 		longest = max(longest, time.Duration(*rule.Soak))
 	}
 	return longest
-}
-
-func (e examination) fixesNamedSeverity(update facts.Update) bool {
-	if e.policy.SecuritySoak == nil || e.snapshot.Advisories == nil {
-		return false
-	}
-	return slices.ContainsFunc(e.snapshot.Advisories.Fixed, func(advisory facts.Advisory) bool {
-		return update.Datasource.SamePackage(advisory.Package, update.Package) && slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
-	})
 }
 
 func (e examination) advisoriesUnscanned() []string {

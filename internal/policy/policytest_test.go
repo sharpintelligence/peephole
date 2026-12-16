@@ -28,11 +28,7 @@ required_checks:
   acme/paths:
     - {name: images, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
-protected:
-  peephole: {packages: ["registry.example/tools/peephole"], paths: ["deploy/peephole/**"]}
-  merger: {packages: ["registry.example/tools/merger"], paths: ["deploy/merger/**"]}
-  reviewer: {packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard], paths: ["deploy/reviewer/**"]}
-security_soak: {severities: [critical, high], soak: 0s}
+never_approve_packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard]
 rules:
   - name: images
     repositories: [acme/shop]

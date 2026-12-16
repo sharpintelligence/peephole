@@ -46,7 +46,7 @@ func TestConfigValidate(t *testing.T) {
 		output string
 	}{
 		{"valid", []string{"config", "validate", "--config", filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid, policy sha256:"},
-		{"valid with a gap", []string{"config", "validate", "--config=" + filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "note: shadow mode cannot end"},
+		{"valid with an equals sign", []string{"config", "validate", "--config=" + filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid"},
 		{"invalid", []string{"config", "validate", "--config", filepath.Join(directory, "bad.yaml")}, cli.ExitFailure, "version must be 1"},
 		{"no file", []string{"config", "validate"}, cli.ExitUsage, "needs --config"},
 		{"no action", []string{"config"}, cli.ExitUsage, "needs the action"},

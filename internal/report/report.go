@@ -136,6 +136,9 @@ func Build(ctx context.Context, options Options, period Period) (Report, error) 
 		return Report{}, err
 	}
 	known := knownPulls(pulls, watched)
+	for index := range health {
+		health[index].URL = repositoryURL(health[index].Repository, known)
+	}
 	during = keepWatched(during, watched)
 	report := Report{
 		Period: period, GeneratedAt: now, Repositories: slices.Clone(options.Repositories),
@@ -325,4 +328,16 @@ func readDeployments(ctx context.Context, history DeploymentHistory, period Peri
 	default:
 		return Deployments{State: DeploymentsKnown, Items: deployed}
 	}
+}
+
+func repositoryURL(repository string, known map[pullKey]store.PullRequestState) string {
+	for key, pull := range known {
+		if key.repository != repository {
+			continue
+		}
+		if base, _, found := strings.Cut(pull.URL, pullPathSegment); found {
+			return base
+		}
+	}
+	return ""
 }

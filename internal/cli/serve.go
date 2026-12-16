@@ -20,6 +20,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/report"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -67,11 +68,12 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	registry := &metrics.Registry{}
+	owner := rand.Text()
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
+		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: review.None{},
 		Releases:     upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
-		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
+		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Listen)
 	if err != nil {
@@ -86,10 +88,43 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		defer close(finished)
 		watcher.Run(ctx)
 	}()
+	if settings.Report.Enabled {
+		reporting := make(chan struct{})
+		defer func() { <-reporting }()
+		go func() {
+			defer close(reporting)
+			reporter(settings, database, gitHub, owner, logger).Run(ctx)
+		}()
+	}
 	err = server.Serve(ctx, listener, server.Handler(database.Ping, registry))
 	cancel()
 	<-finished
 	return err
+}
+
+func reportRepository(settings *config.Config) string {
+	if settings.Report.Enabled {
+		return settings.Report.Issue.Repository
+	}
+	return ""
+}
+
+func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {
+	publisher := &report.Publisher{Claims: database, Owner: owner, Logger: logger}
+	if settings.Report.Issue.Repository != "" {
+		publisher.Issues = gitHub
+		publisher.IssueRepository = settings.Report.Issue.Repository
+	}
+	if settings.Report.Webhook.URL != "" {
+		publisher.Webhook = &report.Webhook{URL: settings.Report.Webhook.URL, TokenFile: settings.Report.Webhook.TokenFile}
+	}
+	return &report.Scheduler{
+		Hour: settings.ReportHour(), Publisher: publisher, Logger: logger,
+		Options: report.Options{
+			Source: database, Deployments: report.NoDeployments{}, Repositories: settings.Repositories,
+			PollInterval: settings.Interval(), Now: time.Now,
+		},
+	}
 }
 
 func credentials(settings *config.Config) github.Credentials {
@@ -98,7 +133,7 @@ func credentials(settings *config.Config) github.Credentials {
 	case settings.GitHub.App != nil:
 		return &github.App{
 			ID: settings.GitHub.App.ID, PrivateKeyFile: settings.GitHub.App.PrivateKeyFile, APIURL: settings.GitHub.APIURL,
-			CanComment: settings.Comments.Enabled, HTTPClient: client, Now: time.Now,
+			CanComment: settings.Comments.Enabled, ReportRepository: reportRepository(settings), HTTPClient: client, Now: time.Now,
 		}
 	case settings.GitHub.TokenEndpoint != nil:
 		return &github.TokenEndpoint{

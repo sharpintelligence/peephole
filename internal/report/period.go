@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	hoursPerDay   = 24
 	daysPerWeek   = 7
 	isoWeekOneDay = 4
 	maxISOWeek    = 53

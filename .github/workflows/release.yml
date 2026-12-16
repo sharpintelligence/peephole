@@ -32,7 +32,13 @@ jobs:
       - name: Validate tag and record commit time
         env:
           TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF -- "$TAG" <<<"$published"; then
+            echo "release $TAG is already published; its image must not be rebuilt" >&2
+            exit 1
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "tag $TAG is not a semantic version tag" >&2
             exit 1
@@ -213,10 +219,6 @@ jobs:
           NOTES
       - name: Create release
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
-            exit 0
-          fi
           flags=()
           if [[ "$TAG" == *-* ]]; then
             flags+=(--prerelease)

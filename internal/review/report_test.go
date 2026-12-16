@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,20 @@ func TestParseReportAcceptsASupportedMerge(t *testing.T) {
 
 	report, err := review.ParseReport(encode(t, document()))
 	if err != nil || report.Recommendation != review.Approve || len(report.Unchecked) != 0 || len(report.Answers) != len(review.RequiredQuestions()) {
+		t.Errorf("report = %+v, %v", report, err)
+	}
+}
+
+func TestDocumentedVerdictIsValid(t *testing.T) {
+	t.Parallel()
+
+	documentation, err := os.ReadFile("../../docs/runners.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, example, _ := strings.Cut(string(documentation), "## Verdict\n\n```json\n")
+	example, _, _ = strings.Cut(example, "```")
+	if report, err := review.ParseReport([]byte(example)); err != nil || report.Recommendation != review.Hold {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 }

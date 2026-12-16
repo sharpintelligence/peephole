@@ -1,0 +1,195 @@
+# Runners
+
+A runner lets something outside peephole review an update: a model, an agent in a sandbox, a script. It lists pending reviews, claims one, and submits a verdict. [How peephole decides](architecture.md#when-a-reviewer-is-asked) says which updates are offered.
+
+A verdict cannot merge anything. It can hold an update or stop objecting to one that the code checks already accept.
+
+## Quick start
+
+Set `reviews.enabled: true` in `config.yaml`, then:
+
+```sh
+peephole token create --config config.yaml builder > runner-token
+peephole run-reviewer --url http://peephole:8080 --token-file runner-token -- ./review.sh
+```
+
+`token create` prints the token once. peephole keeps only its SHA-256. `token list` shows names and dates. `token revoke --config config.yaml <id>` ends a token at once: the runner is refused, claims it holds cannot be submitted, and verdicts it already delivered stop counting, so those updates are reviewed again.
+
+## `run-reviewer`
+
+It claims one review at a time, runs the command, and submits the file the command wrote.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--url` | required | Address of peephole |
+| `--token-file` | required | File with the runner token, read once at start |
+| `--timeout` | `30m` | Ends the command and everything it started. It also ends one minute before the claim expires. |
+| `--interval` | `1m` | Pause when there is nothing to review or something failed |
+| `--once` | off | Try one review, then exit |
+| `--pass-env NAME` | none | Give the command this variable as well. Repeatable. |
+
+The command starts in a temporary directory that is removed afterwards:
+
+| File | Content |
+| --- | --- |
+| `bundle.json` | Everything below and all facts, as returned by the API |
+| `questions/1-should_exist.md` … `5-companion_pins.md` | One self-contained prompt for each required question |
+| `verdict.schema.json` | JSON Schema of the verdict |
+
+| Variable | Content |
+| --- | --- |
+| `PEEPHOLE_BUNDLE_DIR` | That directory |
+| `PEEPHOLE_VERDICT_FILE` | Where to write the verdict: a regular file of at most 256 KiB |
+| `PEEPHOLE_HEAD_SHA` | The commit under review |
+
+Besides these it gets only `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and what `--pass-env` names. No token is in its environment, arguments or directory. If the command fails, is stopped or writes no file, nothing is submitted and the claim expires.
+
+`run-reviewer` is not a sandbox. The command runs as the same user, so it could read the token file by its path. If it runs an agent, let it start that agent in a container or another account without access to that file or to any credential worth stealing.
+
+### A small review script
+
+This asks a model one question at a time. `ask-model` stands for a program that reads a prompt and prints the JSON object the prompt asks for.
+
+```sh
+#!/bin/sh
+set -eu
+answers='{}'
+for question in should_exist migrations breaking_changes security_fixes companion_pins; do
+  answer=$(cat questions/*-"$question".md | ask-model | jq -ce 'select(.answer and .claims) | {answer, claims}') ||
+    answer='{"answer": "unknown", "claims": []}'
+  answers=$(printf '%s' "$answers" | jq -c --arg q "$question" --argjson a "$answer" '.[$q] = $a')
+done
+printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
+  (.should_exist.answer == "yes" and .migrations.answer == "no" and .breaking_changes.answer == "no"
+    and .companion_pins.answer == "no" and .security_fixes.answer != "unknown"
+    and all(.[]; (.claims | length) > 0 and all(.claims[]; (.sources | length) > 0))) as $fine
+  | {schema_version: 1, head_sha: $head, recommendation: (if $fine then "merge" else "hold" end),
+     risk: (if $fine then "low" else "medium" end), model: "my-model",
+     summary: (if $fine then "Nothing speaks against this update." else "At least one answer is open or speaks against it." end),
+     answers: ., unchecked: []}' > "$PEEPHOLE_VERDICT_FILE"
+```
+
+## Verdict
+
+```json
+{
+  "schema_version": 1,
+  "head_sha": "1111111111111111111111111111111111111111",
+  "recommendation": "hold",
+  "risk": "medium",
+  "model": "my-model",
+  "summary": "The operator moved and its chart did not.",
+  "answers": {
+    "should_exist": {"answer": "yes", "claims": [{"text": "An ordinary patch release.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
+    "migrations": {"answer": "no", "claims": [{"text": "The notes list two bug fixes.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
+    "breaking_changes": {"answer": "unknown", "claims": []},
+    "security_fixes": {"answer": "no", "claims": [{"text": "The notes name no advisory.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
+    "companion_pins": {"answer": "yes", "claims": [{"text": "The chart still installs 1.2.3.", "sources": ["deploy/operator/chart.yaml:14"]}]}
+  },
+  "unchecked": ["Did not start the new image."]
+}
+```
+
+| Field | Values |
+| --- | --- |
+| `schema_version` | `1` |
+| `head_sha` | The full commit hash that was reviewed |
+| `recommendation` | `merge` or `hold` |
+| `risk` | `low`, `medium` or `high`. `high` sends the update to a person even with `merge`. |
+| `model` | What produced the verdict, up to 120 characters |
+| `summary` | Up to 600 characters |
+| `answers` | Exactly the five questions, each with `answer` (`yes`, `no`, `unknown`) and up to 20 `claims` |
+| `claims` | `text`, up to 600 characters, and up to 10 `sources` |
+| `unchecked` | What could not be checked: up to 50 entries. May be empty, must be present. |
+
+| Question | Allows a merge |
+| --- | --- |
+| `should_exist`: should this update exist at all? | `yes` |
+| `migrations`: does it need a migration or another step that cannot be undone? | `no` |
+| `breaking_changes`: does a breaking change touch this repository's configuration? | `no` |
+| `security_fixes`: does it fix a security problem? | `yes` or `no` |
+| `companion_pins`: must another pin move with it and was left behind? | `no` |
+
+The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
+
+A source is an `https` URL or `path:line` (or `path:first-last`) in the repository. Anything else is dropped. A claim left without a source counts as unchecked and is added to `unchecked`. A question is checked when it has an answer other than `unknown` and at least one claim, and every claim has a source. `merge` is refused unless all five questions are checked and allow it. `hold` needs no sources. peephole checks the form of a source, not whether it says what the claim says.
+
+## API
+
+All requests carry `Authorization: Bearer <token>`. peephole speaks plain HTTP, so put TLS in front of it when the network is not trusted.
+
+| Request | Token | Answer |
+| --- | --- | --- |
+| `GET /runner/v1/reviews` | runner | `200` with up to 100 reviews that can be claimed, oldest first |
+| `POST /runner/v1/reviews/{id}/claim` | runner | `200` with the bundle and a verdict token |
+| `POST /runner/v1/reviews/{id}/verdict` | verdict | `201` with a receipt. The body is the verdict. |
+
+```json
+{"reviews": [{"id": 12, "subject": {"repository": "acme/shop", "number": 7, "head_sha": "1111…", "base_branch": "main"}, "created_at": "2026-01-02T03:04:05Z", "attempts": 0}]}
+```
+
+```json
+{
+  "review_id": 12,
+  "subject": {"repository": "acme/shop", "number": 7, "head_sha": "1111…", "base_branch": "main"},
+  "verdict_token": "peephole_verdict_…",
+  "expires_at": "2026-01-02T03:49:05Z",
+  "bundle": {
+    "bundle_version": 1,
+    "questions_version": 1,
+    "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
+    "material": {
+      "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
+      "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
+      "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
+      "unavailable": ["no release notes were found for …"]
+    },
+    "questions": [{"question": "should_exist", "prompt": "…"}]
+  }
+}
+```
+
+```json
+{"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
+```
+
+`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository near the package's name, its old version or its old digest. Files that usually hold secrets are left out of `mentions`. `unavailable` names what is missing or was cut.
+
+A refusal changes nothing, except that `head-moved` also voids the review:
+
+```json
+{"error": {"code": "token-used", "message": "the token has already delivered its verdict"}}
+```
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 401 | `unauthorized` | Token unknown, revoked or of the wrong kind |
+| 403 | `wrong-review` | The verdict token belongs to another review |
+| 403 | `token-expired` | The claim ended |
+| 404 | `review-unknown` | No such review |
+| 409 | `review-unavailable` | Claimed by a runner, finished, withdrawn or out of attempts. Try the next one. |
+| 409 | `too-many-claims` | The runner holds as many reviews as it may |
+| 409 | `token-used` | A verdict was already recorded with this token |
+| 409 | `wrong-commit` | `head_sha` is not the commit under review |
+| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed |
+| 413 | `too-large` | More than 256 KiB |
+| 422 | `malformed` | The verdict does not fit the schema |
+| 422 | `unsupported-merge` | `merge` without a checked answer that allows it |
+| 429 | `too-many-failures` | Ten wrong tokens from this address within a minute. Wait for `Retry-After`. |
+| 500 | `internal` | See peephole's log |
+| 503 | `busy`, `head-unknown` | Too many requests at once, or GitHub did not answer. Try again. |
+
+The verdict token stays valid after a refusal until it expires, so a malformed verdict can be corrected. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
+
+Wrong tokens are counted by network address. Runners behind one proxy or NAT share a count, so an agent that guesses tokens can delay them for a minute.
+
+## Writing a runner
+
+1. List the reviews, claim one, and go on to the next when the answer is `review-unavailable`. Stop when it is `unauthorized`.
+2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
+3. Give the reviewer no credential that can write to the repository, and none for the merger.
+4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.
+5. Ask one question at a time. Each prompt holds only what its question needs, which helps small models.
+6. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
+
+`questions_version` changes when the prompts are reworded, and is stored with each verdict. `bundle_version` and `schema_version` change when a format does.

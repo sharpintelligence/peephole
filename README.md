@@ -8,7 +8,7 @@ Reviews dependency update pull requests and decides which are safe to merge.
 
 ## Status
 
-Early, and in shadow mode only. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing: no code path exists for it. There is no reviewer and no advisory scan yet, and both are required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
+Early, and in shadow mode only. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing: no code path exists for it. A [runner](docs/runners.md) can have any program or model review an update. There is no advisory scan yet, and one is required, so every decision is currently "hold" or "needs a person" and no update is offered for review. The comment lists each reason, so you can see what else stands in the way.
 
 ## Use
 
@@ -17,7 +17,7 @@ peephole config validate --config config.yaml
 peephole serve --config config.yaml
 ```
 
-It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md) and [how it decides](docs/architecture.md).
+It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md), [how to run a reviewer](docs/runners.md) and [how it decides](docs/architecture.md).
 
 ## Build and test
 

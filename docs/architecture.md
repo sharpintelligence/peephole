@@ -6,7 +6,8 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 2. reads the pull request again and starts over later if it moved,
 3. applies the compiled checks and the policy,
 4. appends the decision and its evidence to the log, if it differs from the last one,
-5. updates its comment, if comments are enabled.
+5. offers the change to a reviewer, if only a verdict is missing,
+6. updates its comment, if comments are enabled.
 
 There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. ADR 0001 explains why.
 
@@ -23,8 +24,11 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
-| `review` | The reviewer's verdict and where it comes from |
-| `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `review` | Verdict schema, review questions, the bundle a reviewer gets |
+| `material` | Collects the diff, release notes and mentions for that bundle |
+| `runnerapi` | HTTP interface for runners |
+| `runner` | Reference runner behind `peephole run-reviewer` |
+| `store` | Postgres: leases, soak ledger, snapshots, decision log, runner tokens, reviews and verdicts |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -75,6 +79,14 @@ All check runs, commit statuses and workflow runs of the head commit must be fin
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
 
+## When a reviewer is asked
+
+A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
+
+The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its verdict. That includes a push that puts an earlier commit back. A verdict that expired leads to a new review.
+
+A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-risk` when the reviewer recommends a merge and still calls the risk high, which needs a person. The verdict of a runner whose token was revoked no longer counts. [Runners](runners.md) describes the interface.
+
 ## The comment
 
 peephole stores the identifier of the comment it created and edits only that one. It never reads or searches comments, so a look-alike has no effect. If the database is lost, it writes a new comment. Text from the pull request, a registry or a reviewer is shortened and placed in a code span, where mentions, links and HTML do nothing.
@@ -87,4 +99,5 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
+| `peephole_verdicts_total` | Verdicts submitted by runners by `result`: `recorded` or the code of the refusal |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |

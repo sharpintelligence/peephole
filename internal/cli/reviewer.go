@@ -62,7 +62,12 @@ func runReviewer(ctx context.Context, args []string, stderr io.Writer) int {
 	if *once {
 		work = reviewer.Once
 	}
-	if err := work(ctx); err != nil {
+	err = work(ctx)
+	if errors.Is(err, runner.ErrNothingToReview) {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", programName, err)
+		return ExitSuccess
+	}
+	if err != nil {
 		return failure(stderr, err)
 	}
 	return ExitSuccess

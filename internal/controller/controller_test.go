@@ -21,6 +21,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
@@ -590,5 +591,78 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 	controller.New(f.options).Run(ctx)
 	if f.gitHub.reads != 1 {
 		t.Errorf("%d reads during the wait, want one", f.gitHub.reads)
+	}
+}
+
+type offers struct {
+	awaiting []bool
+	err      error
+}
+
+func (o *offers) Offer(_ context.Context, _ store.Lease, decision policy.Decision, _ facts.Snapshot) error {
+	o.awaiting = append(o.awaiting, decision.AwaitsReview())
+	return o.err
+}
+
+func TestDecisionsAreOfferedForReview(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	offered := &offers{}
+	f.options.Reviews = offered
+	watcher := controller.New(f.options)
+	for _, state := range []facts.CheckState{facts.CheckPassed, facts.CheckPending} {
+		f.gitHub.checks[0].State = state
+		if err := watcher.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(offered.awaiting, []bool{true, false}) {
+		t.Errorf("awaiting = %v", offered.awaiting)
+	}
+	offered.err = errDown
+	f.gitHub.checks[0].State = facts.CheckFailed
+	if err := watcher.Poll(t.Context()); !errors.Is(err, errDown) || len(f.decisions(t)) != 3 || !strings.Contains(f.gitHub.comments[101], "check-failed") {
+		t.Errorf("error = %v; the decision must still be recorded and reported", err)
+	}
+}
+
+func TestARestoredCommitLosesItsVerdictBeforeItIsDecided(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	database := f.options.Store.(*store.Store)
+	f.options.Verdicts = database
+	watcher := controller.New(f.options)
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lease := store.Lease{Name: "repository:" + repository, Owner: f.options.Owner}
+	subject := facts.Subject{Repository: repository, Number: 7, HeadSHA: head, BaseBranch: "main"}
+	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, review.Material{}); err != nil {
+		t.Fatal(err)
+	}
+	runner, _, err := database.CreateRunnerToken(t.Context(), "runner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment, err := database.Claim(t.Context(), runner.ID, 1, store.ClaimLimits{Lifetime: time.Minute, MaxAttempts: 1, PerRunner: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := review.Report{HeadSHA: head, Recommendation: review.Approve, Model: "test", Risk: review.LowRisk}
+	if _, err := database.SubmitVerdict(t.Context(), assignment.VerdictToken, 1, report, store.LiveHead{HeadSHA: head, BaseBranch: "main", Open: true}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.gitHub.pushes = append([]facts.Push{{Actor: f.gitHub.pushes[0].Actor, Action: "force_push", After: head, At: f.gitHub.pushes[0].At.Add(time.Hour)}}, f.gitHub.pushes...)
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.decisions(t)
+	if len(got) != 3 || got[1].outcome != policy.Merge || got[2].outcome != policy.Hold || got[2].codes != "verdict-missing" {
+		t.Errorf("decisions = %+v, want the verdict gone after the push", got)
 	}
 }

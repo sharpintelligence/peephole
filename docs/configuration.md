@@ -29,9 +29,14 @@ comments:
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
-| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and, with `reviews.enabled`, the [runner API](runners.md) |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
+| `reviews.enabled` | `false` | Offer updates to [runners](runners.md) and use their verdicts |
+| `reviews.claim_lifetime` | `45m` | How long a runner may work on one review, `5m` to `4h` |
+| `reviews.verdict_lifetime` | `14d` | How long a verdict counts, `1h` to `60d`. It should outlast your longest soak. |
+| `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
+| `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
 ### GitHub credentials
@@ -66,7 +71,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Permission | Access | Used for |
 | --- | --- | --- |
 | Metadata | read | Always needed |
-| Contents | read | Commits, changed files, who pushed to the branch |
+| Contents | read | Commits, changed files, who pushed to the branch; with `reviews.enabled` the files at the head commit |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 

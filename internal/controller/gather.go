@@ -12,9 +12,13 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
-const maxUpdates = 200
+const (
+	maxUpdates         = 200
+	maxRememberedDiffs = 1000
+)
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
@@ -24,6 +28,7 @@ type GitHub interface {
 	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
+	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
 	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
@@ -33,7 +38,7 @@ type GitHub interface {
 
 // Releases looks up what a registry says about an update.
 type Releases interface {
-	Resolve(ctx context.Context, repository string, update facts.Update) (facts.Release, error)
+	Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
 // Ledger remembers when a version with some content was first seen.
@@ -55,6 +60,7 @@ type gatherer struct {
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
+	diffs     map[string]change.Result
 }
 
 func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
@@ -128,8 +134,12 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	for _, file := range comparison.Files {
 		snapshot.Files = append(snapshot.Files, file.Path)
 	}
-	found := change.Analyze(comparison.Files)
-	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = found.Updates, found.Unexpected, found.SecretFiles
+	found, err := g.analyze(ctx, snapshot.Subject, comparison)
+	if err != nil {
+		return err
+	}
+	snapshot.Updates, snapshot.Removed = slices.Clone(found.Updates), found.Removed
+	snapshot.Unexpected, snapshot.SecretFiles = found.Unexpected, found.SecretFiles
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
 	if !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
@@ -139,6 +149,35 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 			github.ErrIncomplete, pull.Commits, pull.ChangedFiles, len(comparison.Commits), len(comparison.Files))
 	}
 	return nil
+}
+
+// analyze reads the files that must be read in full and works out the
+// updates. The result depends only on two commits, so it is remembered.
+func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (change.Result, error) {
+	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
+	if known, found := g.diffs[key]; found {
+		return known, nil
+	}
+	files := slices.Clone(comparison.Files)
+	for index := range files {
+		file := &files[index]
+		if !change.NeedsContent(*file) {
+			continue
+		}
+		var err error
+		if file.Before, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, comparison.MergeBase); err != nil {
+			return change.Result{}, err
+		}
+		if file.After, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, subject.HeadSHA); err != nil {
+			return change.Result{}, err
+		}
+	}
+	result := change.Analyze(files)
+	if len(g.diffs) >= maxRememberedDiffs {
+		clear(g.diffs)
+	}
+	g.diffs[key] = result
+	return result, nil
 }
 
 func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -163,16 +202,18 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, snapshot.Subject.Repository, *update)
+		release, err := g.releases.Resolve(ctx, snapshot.Subject.Repository, *update, upstream.PollAnswerAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
-		release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update, contentKey(*update))
-		if err != nil {
-			return err
+		if release.Availability == facts.Available && release.Content == facts.ContentMatches {
+			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update, contentKey(*update))
+			if err != nil {
+				return err
+			}
 		}
 		update.Release = release
 	}

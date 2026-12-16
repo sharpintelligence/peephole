@@ -44,6 +44,7 @@ type Snapshot struct {
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
 	Updates        []Update        `json:"updates"`
+	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
 	Labels         []string        `json:"labels,omitempty"`
@@ -164,24 +165,32 @@ const (
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
 // have chosen is kept in ClaimedAt and never counts towards the soak.
+// FirstSeenAt is when peephole first saw the registry serve exactly this
+// content for this version, and is zero until then. CheckedAt is when the
+// registry was asked.
 type Release struct {
 	Availability Availability `json:"availability"`
 	Source       string       `json:"source,omitempty"`
 	PublishedAt  *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt    *time.Time   `json:"claimed_at,omitempty"`
 	FirstSeenAt  time.Time    `json:"first_seen_at"`
+	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
 	SupersededBy string       `json:"superseded_by,omitempty"`
 	Content      ContentState `json:"content"`
 }
 
-// SoakStart is when the soak began: the registry's publish date, or else the
-// first time peephole saw this version and content.
-func (r Release) SoakStart() time.Time {
-	if r.PublishedAt != nil && r.PublishedAt.Before(r.FirstSeenAt) {
-		return *r.PublishedAt
+// SoakStart is when the soak began: the later of the registry's publish date
+// and the first time it was seen to serve this content. It reports false
+// until both the registry and the content are confirmed.
+func (r Release) SoakStart() (start time.Time, started bool) {
+	if r.FirstSeenAt.IsZero() || r.Availability != Available || r.Content != ContentMatches {
+		return time.Time{}, false
 	}
-	return r.FirstSeenAt
+	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {
+		return *r.PublishedAt, true
+	}
+	return r.FirstSeenAt, true
 }
 
 // Severity of an advisory.

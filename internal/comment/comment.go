@@ -89,7 +89,10 @@ func describe(update facts.Update) string {
 	if before == "" {
 		before = "new"
 	}
-	dated := "first seen " + update.Release.FirstSeenAt.UTC().Format(time.DateOnly)
+	dated := "not confirmed by its registry"
+	if !update.Release.FirstSeenAt.IsZero() {
+		dated = "first seen " + update.Release.FirstSeenAt.UTC().Format(time.DateOnly)
+	}
 	if update.Release.PublishedAt != nil {
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -20,7 +19,7 @@ type Comment struct {
 // SaveSnapshot stores the pull request, its head and the facts about it, and
 // returns the comment recorded for it.
 func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Snapshot) (Comment, error) {
-	encoded, err := json.Marshal(snapshot)
+	encoded, err := encode(snapshot)
 	if err != nil {
 		return Comment{}, err
 	}
@@ -33,7 +32,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Sn
 			ON CONFLICT (repository, number) DO UPDATE SET title = excluded.title, url = excluded.url,
 				author_id = excluded.author_id, author_login = excluded.author_login, open = true, last_seen_at = now()
 			RETURNING id, coalesce(comment_id, 0), coalesce(comment_digest, '')`,
-			subject.Repository, subject.Number, snapshot.Title, snapshot.URL, snapshot.Author.ID, snapshot.Author.Login).Scan(&id, &comment.ID, &comment.Digest)
+			subject.Repository, subject.Number, clean(snapshot.Title), clean(snapshot.URL), snapshot.Author.ID, clean(snapshot.Author.Login)).Scan(&id, &comment.ID, &comment.Digest)
 		if err != nil {
 			return err
 		}
@@ -81,7 +80,7 @@ func (s *Store) FirstSeen(ctx context.Context, update facts.Update, content stri
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO soak_ledger (datasource, registry, package, version, content) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET first_seen_at = soak_ledger.first_seen_at
-		RETURNING first_seen_at`, update.Datasource, update.Registry, update.Package, update.NewVersion, content).Scan(&seen)
+		RETURNING first_seen_at`, update.Datasource, clean(update.Registry), clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion), clean(content)).Scan(&seen)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read soak ledger: %w", err)
 	}

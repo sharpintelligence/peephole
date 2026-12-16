@@ -1,10 +1,15 @@
-// Package change reads a pull request's diff and works out which packages it
-// moves to which versions, and which lines no pin or lock format explains.
+// Package change works out which packages a pull request moves from which
+// version to which, and what it changes besides.
+//
+// Nothing is dropped. Every difference ends up in exactly one place: an
+// update, a removed package, or an unexpected line. Lock files are read in
+// full and compared as data, other files line by line.
 package change
 
 import (
-	"cmp"
+	"bytes"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -17,49 +22,97 @@ const (
 	wholeFile      = "(whole file)"
 )
 
-// File is one changed file as GitHub reports it.
+// File is one changed file as GitHub reports it. Before and After hold the
+// whole content of the files NeedsContent asks for.
 type File struct {
 	Path      string
 	Status    string
 	Additions int
 	Deletions int
 	Patch     string
+	Before    []byte
+	After     []byte
 }
 
-// Result is what the diff says.
+// Result is what the change says.
 type Result struct {
 	Updates     []facts.Update
+	Removed     []string
 	Unexpected  []facts.Line
 	SecretFiles []string
 	Incomplete  []string
 }
 
+// NeedsContent reports whether a file can only be read with its whole content.
+func NeedsContent(file File) bool {
+	_, isLock := lockParserFor(file.Path)
+	return file.Status == statusModified && (isLock || isGoFile(file.Path))
+}
+
 type pin struct {
+	version    string
+	digest     string
+	constraint string
+	hashes     []facts.Hash
+}
+
+type subject struct {
 	datasource facts.Datasource
 	registry   string
 	name       string
-	version    string
-	digest     string
-	hashes     []facts.Hash
-	indirect   bool
-	manifest   bool
-	changed    bool
-	path       string
 }
 
-type pinChange struct {
-	before []pin
-	after  []pin
+// move is one package going from one pin to another in one file. Before is
+// nil when the package was not there.
+type move struct {
+	subject
+	before   *pin
+	after    pin
+	path     string
+	indirect bool
+}
+
+type findings struct {
+	moves      []move
+	manifests  []move
+	removed    []string
+	unexpected []string
 }
 
 // Analyze reads every changed file. Files it cannot read in full are reported
 // in Incomplete.
 func Analyze(files []File) Result {
 	var result Result
-	var changes pinChange
+	var moves, manifests []move
+	locks := map[string][]lock{}
+	collect := func(filePath string, found findings) {
+		moves = append(moves, found.moves...)
+		manifests = append(manifests, found.manifests...)
+		result.Removed = append(result.Removed, found.removed...)
+		for _, text := range found.unexpected {
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: filePath, Text: text})
+		}
+	}
 	for _, file := range files {
 		if file.Status != statusModified {
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: wholeFile + " " + file.Status})
+			continue
+		}
+		if NeedsContent(file) {
+			if len(file.Before) == 0 || len(file.After) == 0 {
+				result.Incomplete = append(result.Incomplete, "content of "+file.Path)
+				continue
+			}
+			if secretMarker.Match(file.After) || secretMarker.Match(file.Before) {
+				result.SecretFiles = append(result.SecretFiles, file.Path)
+			}
+			if isGoFile(file.Path) {
+				continue
+			}
+			parse, _ := lockParserFor(file.Path)
+			before, after := parse(file.Before), parse(file.After)
+			collect(file.Path, withoutBlindSpot(file, compareLocks(file.Path, before, after)))
+			locks[path.Dir(file.Path)] = append(locks[path.Dir(file.Path)], after)
 			continue
 		}
 		hunks, err := parsePatch(file)
@@ -70,147 +123,119 @@ func Analyze(files []File) Result {
 		if holdsSecret(hunks) {
 			result.SecretFiles = append(result.SecretFiles, file.Path)
 		}
-		found, unexpected := readerFor(file.Path)(file.Path, hunks)
-		for _, text := range unexpected {
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: text})
-		}
-		changes.before = append(changes.before, found.before...)
-		changes.after = append(changes.after, found.after...)
+		collect(file.Path, readPins(file.Path, hunks))
 	}
-	result.Updates = combine(changes)
+	for _, file := range files {
+		if found, read := readGoModule(file, files); read {
+			collect(file.Path, withoutBlindSpot(file, found))
+		}
+	}
+	for _, manifest := range manifests {
+		moves = append(moves, resolveManifest(manifest, locks)...)
+	}
+	result.Updates = toUpdates(moves)
+	slices.Sort(result.Removed)
+	slices.SortFunc(result.Unexpected, func(first, second facts.Line) int {
+		return strings.Compare(first.Path+"\x00"+first.Text, second.Path+"\x00"+second.Text)
+	})
 	return result
 }
 
-func (p pin) identity() string {
-	return string(p.datasource) + "\x00" + p.registry + "\x00" + p.name
+// withoutBlindSpot reports a file whose text changed although the comparison
+// found nothing, so that a part no parser looks at cannot change unseen.
+func withoutBlindSpot(file File, found findings) findings {
+	explained := len(found.moves) + len(found.manifests) + len(found.removed) + len(found.unexpected)
+	if explained == 0 && !bytes.Equal(file.Before, file.After) {
+		found.unexpected = append(found.unexpected, wholeFile+" changed, but not in anything peephole understands")
+	}
+	return found
 }
 
-func combine(changes pinChange) []facts.Update {
-	before := groupPins(joinSplitPins(changes.before))
-	after := groupPins(joinSplitPins(changes.after))
-	hasManifest := slices.ContainsFunc(changes.after, func(p pin) bool { return p.manifest && !p.indirect })
-
-	var updates []facts.Update
-	for _, identity := range sortedKeys(after) {
-		candidates := after[identity]
-		direct := !hasManifest || slices.ContainsFunc(candidates, func(p pin) bool { return p.manifest && !p.indirect })
-		for _, current := range resolved(candidates) {
-			if unchanged(before[identity], current) {
+// resolveManifest finds what the nearest lock file installs for a changed
+// manifest entry. Without such an entry the update keeps no hashes, so its
+// content cannot be verified.
+func resolveManifest(manifest move, locks map[string][]lock) []move {
+	for directory := path.Dir(manifest.path); ; directory = path.Dir(directory) {
+		governed := false
+		for _, candidate := range locks[directory] {
+			if candidate.datasource != manifest.datasource {
 				continue
 			}
-			previous := predecessor(resolved(before[identity]), current)
-			arrivedWithOthers := !hasManifest && previous.name == ""
-			updates = append(updates, newUpdate(previous, current, !direct || arrivedWithOthers, candidates))
+			governed = true
+			var resolved []move
+			for _, installed := range candidate.packages {
+				if installed.name == manifest.name && !installed.local && version.Satisfies(manifest.after.constraint, installed.version, manifest.datasource == facts.Crates) {
+					entry := manifest
+					entry.after.version, entry.after.hashes = installed.version, installed.hashes
+					resolved = append(resolved, entry)
+				}
+			}
+			if len(resolved) > 0 {
+				return resolved
+			}
+		}
+		if governed || directory == "." || directory == "/" {
+			return []move{manifest}
 		}
 	}
+}
+
+func (m move) kind() version.Kind {
+	if m.before == nil {
+		return version.Added
+	}
+	kind := version.Classify(m.before.version, m.after.version)
+	if m.after.constraint != "" {
+		kind = version.Worse(kind, version.Classify(version.Trim(m.before.constraint), version.Trim(m.after.constraint)))
+	}
+	return kind
+}
+
+func toUpdates(moves []move) []facts.Update {
+	var updates []facts.Update
+	for _, entry := range moves {
+		next := facts.Update{
+			Datasource: entry.datasource, Package: entry.name, Registry: entry.registry,
+			NewVersion: entry.after.version, NewDigest: entry.after.digest, Hashes: entry.after.hashes,
+			Kind: entry.kind(), Indirect: entry.indirect, Files: []string{entry.path},
+		}
+		if entry.before != nil {
+			next.OldVersion, next.OldDigest = entry.before.version, entry.before.digest
+		}
+		index := slices.IndexFunc(updates, func(known facts.Update) bool { return sameMove(known, next) })
+		if index < 0 {
+			next.Hashes = slices.Clone(next.Hashes)
+			updates = append(updates, next)
+			continue
+		}
+		updates[index] = merge(updates[index], next)
+	}
+	slices.SortFunc(updates, func(first, second facts.Update) int { return strings.Compare(sortKey(first), sortKey(second)) })
 	return updates
 }
 
-func groupPins(pins []pin) map[string][]pin {
-	groups := map[string][]pin{}
-	for _, candidate := range pins {
-		identity := candidate.identity()
-		groups[identity] = append(groups[identity], candidate)
-	}
-	return groups
+func sameMove(first, second facts.Update) bool {
+	return first.Datasource == second.Datasource && first.Registry == second.Registry && first.Package == second.Package &&
+		first.OldVersion == second.OldVersion && first.NewVersion == second.NewVersion &&
+		first.OldDigest == second.OldDigest && first.NewDigest == second.NewDigest && (len(first.Hashes) == 0) == (len(second.Hashes) == 0)
 }
 
-func joinSplitPins(pins []pin) []pin {
-	var joined []pin
-	for _, candidate := range pins {
-		index := slices.IndexFunc(joined, func(existing pin) bool {
-			return existing.identity() == candidate.identity() && existing.path == candidate.path && complementary(existing, candidate)
-		})
-		if index < 0 {
-			joined = append(joined, candidate)
-			continue
-		}
-		joined[index].version = cmp.Or(joined[index].version, candidate.version)
-		joined[index].digest = cmp.Or(joined[index].digest, candidate.digest)
-	}
-	return joined
-}
-
-func complementary(first, second pin) bool {
-	versionOnly := first.version != "" && first.digest == "" && second.version == "" && second.digest != ""
-	digestOnly := first.version == "" && first.digest != "" && second.version != "" && second.digest == ""
-	return versionOnly || digestOnly
-}
-
-func resolved(candidates []pin) []pin {
-	locked := slices.ContainsFunc(candidates, func(p pin) bool { return !p.manifest })
-	var merged []pin
-	for _, candidate := range candidates {
-		if candidate.manifest && locked {
-			continue
-		}
-		index := slices.IndexFunc(merged, func(existing pin) bool {
-			return existing.version == candidate.version && existing.digest == candidate.digest
-		})
-		if index < 0 {
-			candidate.hashes = slices.Clone(candidate.hashes)
-			merged = append(merged, candidate)
-			continue
-		}
-		merged[index].changed = merged[index].changed || candidate.changed
-		for _, hash := range candidate.hashes {
-			if !slices.Contains(merged[index].hashes, hash) {
-				merged[index].hashes = append(merged[index].hashes, hash)
-			}
+func merge(known, next facts.Update) facts.Update {
+	known.Kind = version.Worse(known.Kind, next.Kind)
+	known.Indirect = known.Indirect && next.Indirect
+	for _, file := range next.Files {
+		if !slices.Contains(known.Files, file) {
+			known.Files = append(known.Files, file)
 		}
 	}
-	return merged
-}
-
-func unchanged(before []pin, current pin) bool {
-	if !current.changed {
-		return true
-	}
-	return slices.ContainsFunc(resolved(before), func(previous pin) bool {
-		return previous.version == current.version && previous.digest == current.digest && containsAll(previous.hashes, current.hashes)
-	})
-}
-
-func containsAll(known, wanted []facts.Hash) bool {
-	return !slices.ContainsFunc(wanted, func(hash facts.Hash) bool { return !slices.Contains(known, hash) })
-}
-
-func predecessor(before []pin, current pin) pin {
-	var best pin
-	for _, candidate := range before {
-		if candidate.changed && (best.name == "" || version.Classify(best.version, current.version) == version.Unknown) {
-			best = candidate
+	for _, hash := range next.Hashes {
+		if !slices.Contains(known.Hashes, hash) {
+			known.Hashes = append(known.Hashes, hash)
 		}
 	}
-	if index := slices.IndexFunc(before, func(candidate pin) bool { return candidate.version == current.version }); best.name == "" && index >= 0 {
-		return before[index]
-	}
-	return best
+	return known
 }
 
-func newUpdate(previous, current pin, indirect bool, sources []pin) facts.Update {
-	update := facts.Update{
-		Datasource: current.datasource, Package: current.name, Registry: current.registry,
-		OldVersion: previous.version, NewVersion: current.version,
-		OldDigest: previous.digest, NewDigest: current.digest,
-		Hashes: current.hashes, Indirect: indirect, Kind: version.Unknown,
-	}
-	if previous.name != "" {
-		update.Kind = version.Classify(previous.version, current.version)
-	}
-	for _, source := range sources {
-		if !slices.Contains(update.Files, source.path) {
-			update.Files = append(update.Files, source.path)
-		}
-	}
-	return update
-}
-
-func sortedKeys(groups map[string][]pin) []string {
-	keys := make([]string, 0, len(groups))
-	for key := range groups {
-		keys = append(keys, key)
-	}
-	slices.SortFunc(keys, strings.Compare)
-	return keys
+func sortKey(update facts.Update) string {
+	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}, "\x00")
 }

@@ -162,7 +162,12 @@ func (p *Policy) problems() []string {
 	if p.UpdateBot.ID <= 0 || p.UpdateBot.Login == "" {
 		found.add("update_bot needs id and login")
 	}
+	seen := map[string]bool{}
 	for repository, checks := range p.RequiredChecks {
+		if seen[strings.ToLower(repository)] {
+			found.add("required_checks: %s is listed twice in different case", strings.ToLower(repository))
+		}
+		seen[strings.ToLower(repository)] = true
 		if !github.ValidRepository(repository) {
 			found.add("required_checks: %q is not owner/name", repository)
 		}
@@ -232,9 +237,16 @@ func (r Rule) problems(found *problemList) {
 }
 
 func (r Rule) allows(repository string, update facts.Update) bool {
+	covered := !slices.ContainsFunc(update.Files, func(file string) bool { return !pathglob.MatchAny(r.Paths, file) })
 	inRepository := len(r.Repositories) == 0 || slices.ContainsFunc(r.Repositories, func(name string) bool { return strings.EqualFold(name, repository) })
-	return inRepository && slices.Contains(r.Datasources, update.Datasource) && slices.Contains(r.Kinds, update.Kind) &&
-		pathglob.MatchAny(r.Packages, update.Package)
+	return inRepository && covered && slices.Contains(r.Datasources, update.Datasource) && slices.Contains(r.Kinds, update.Kind) &&
+		matchesPackage(r.Packages, update)
+}
+
+// matchesPackage compares canonical names, so that every spelling of a package is the same package.
+func matchesPackage(patterns []string, update facts.Update) bool {
+	name := update.Datasource.Canonical(update.Package)
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return pathglob.Match(update.Datasource.Canonical(pattern), name) })
 }
 
 func (p *Policy) ruleFor(repository string, update facts.Update) (Rule, bool) {

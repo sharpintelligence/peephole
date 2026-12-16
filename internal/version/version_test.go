@@ -34,6 +34,13 @@ func TestClassify(t *testing.T) {
 		{"1.2.3.4", "1.2.3.5", version.Patch},
 		{"2.0.2-0.20261015065741-010543cac1a0", "2.1.0", version.Minor},
 		{"1.2.3", "1.2.4-rc.1", version.Unknown},
+		{"1.2.4-rc.1", "1.2.4", version.Minor},
+		{"v0.0.0-20260102030405-abcdefabcdef", "v0.0.0-20260202030405-123456abcdef", version.Major},
+		{"v0.0.0-20260202030405-abcdefabcdef", "v0.0.0-20260102030405-123456abcdef", version.Unknown},
+		{"v1.2.4-0.20260102030405-abcdefabcdef", "v1.2.4-0.20260202030405-123456abcdef", version.Major},
+		{"v0.0.0-20260102030405-abcdefabcdef", "v1.2.4-0.20260202030405-123456abcdef", version.Unknown},
+		{"1.3.0-rootless", "1.3.1", version.Unknown},
+		{"18.1-alpine", "18.2", version.Unknown},
 		{"99999999999999999999", "1", version.Unknown},
 	}
 	for _, test := range tests {

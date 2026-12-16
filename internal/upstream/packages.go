@@ -169,7 +169,11 @@ func (r *Resolver) githubTag(ctx context.Context, repository string, update fact
 	if published.PublishedAt == nil {
 		return release, nil
 	}
-	release.PublishedAt = published.PublishedAt
+	if published.Immutable {
+		release.PublishedAt = published.PublishedAt
+	} else {
+		release.ClaimedAt = published.PublishedAt
+	}
 	newest, err := r.github.Releases(ctx, repository, update.Package)
 	if err != nil {
 		return release, err

@@ -14,6 +14,7 @@ type Release struct {
 	Tag         string     `json:"tag_name"`
 	Draft       bool       `json:"draft"`
 	Prerelease  bool       `json:"prerelease"`
+	Immutable   bool       `json:"immutable"`
 	PublishedAt *time.Time `json:"published_at"`
 }
 

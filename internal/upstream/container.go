@@ -19,7 +19,6 @@ import (
 const (
 	hubHost         = "docker.io"
 	hubRegistry     = "registry-1.docker.io"
-	hubLibrary      = "library/"
 	digestHeader    = "Docker-Content-Digest"
 	authenticate    = "WWW-Authenticate"
 	secureScheme    = "https://"
@@ -34,18 +33,8 @@ type imageName struct {
 }
 
 func parseImageName(name string) imageName {
-	first, rest, found := strings.Cut(name, "/")
-	if !found || !strings.ContainsAny(first, ".:") && first != "localhost" {
-		first, rest = hubHost, name
-	}
-	switch first {
-	case hubHost, "index." + hubHost, hubRegistry:
-		first = hubHost
-		if !strings.Contains(rest, "/") {
-			rest = hubLibrary + rest
-		}
-	}
-	return imageName{registry: first, repository: rest}
+	registry, repository, _ := strings.Cut(facts.Container.Canonical(name), "/")
+	return imageName{registry: registry, repository: repository}
 }
 
 func (n imageName) host() string {

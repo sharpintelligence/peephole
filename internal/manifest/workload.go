@@ -174,7 +174,7 @@ func versions(candidate pair) []finding {
 			found = append(found, finding{facts.MajorVersion, fmt.Sprintf("image %s to %s", previous, current)})
 		case version.Unknown:
 			found = append(found, finding{facts.VersionUnclear, fmt.Sprintf("image %s to %s cannot be compared", previous, current)})
-		case version.Digest, version.Patch, version.Minor:
+		case version.Digest, version.Added, version.Patch, version.Minor:
 		}
 	}
 	return found

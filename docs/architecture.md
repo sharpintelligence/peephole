@@ -46,41 +46,55 @@ The title and description can be edited by others. The description is not used. 
 
 ## What changed
 
-Only changed lines count. A line must differ from the one it replaces in nothing but a version or digest, or belong to a known lock file format: `go.mod`, `go.sum`, `package-lock.json`, `yarn.lock` (version 1), `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `requirements*.txt`. Everything else needs a person: other lines, added or removed files, a content hash that belongs to no recognised package, a download from a host the file did not use before, an npm entry that installs another package under its name.
+Every difference must end up in one of three places: an update that is checked under its own rule, a removed package in the log, or a line that needs a person. Nothing is dropped.
 
-A package that is new in a lock file is treated as a dependency of what was updated. It must be what its registry published and must have soaked, but peephole cannot tell whether the update needed it. A compromised bot could add a genuine, older package this way.
+**Lock files and Go modules** are read in full at the merge base and at the head commit, and compared entry by entry: `go.mod` with `go.sum`, `package-lock.json` (lockfileVersion 3), `pnpm-lock.yaml` (9.0), `yarn.lock` (version 1), `Cargo.lock`, `uv.lock`, `poetry.lock` and `requirements*.txt`. A changed entry that peephole does not fully understand needs a person, for example one with another source, an alias, a download that belongs to another package, or an unknown field. So does an entry that changed without a new version, and an added or removed direct dependency.
 
-GitHub does not report a changed file mode, and leaves out the diff of very large files. The first is not detected; the second is held as incomplete.
+Every package that moves is recorded with its own old and new version, per file. Several old versions of one new version are several updates. A downgrade always needs a person, also when it only happens because a nested copy appeared or an entry now points at an older version.
+
+A package counts as **indirect** only if the lock file itself lists what the repository asks for and this package is not on that list, before or after. `yarn.lock`, `poetry.lock` and `requirements*.txt` do not have such a list, so everything in them counts as direct. Indirect updates need no rule for their kind, but they must be genuine and must have soaked.
+
+**Other files** are read line by line. Each changed line must replace a line that differs in nothing but the version or digest of the same package. Entries of `package.json`, `Cargo.toml` and `pyproject.toml` are tied to the version that the nearest changed lock file installs for them. Without one, their content is unverified.
+
+Everything else needs a person, including added, removed and renamed files.
+
+Two limits: GitHub does not report a changed file mode, so it is not detected. A new indirect package must be what its registry published, but peephole cannot tell whether the update needed it, so a compromised bot could add a genuine, older package to a lock file. Changes to what an updated entry says about its own dependencies are not compared with the registry; the packages installed for them are.
 
 ## Is the content genuine
 
 A compromised bot could pin a digest that has nothing to do with the version next to it, so each pinned digest or hash is compared with what the registry serves for that version.
 
-| Datasource | Compared | Soak starts |
+| Datasource | Compared | Publish date used |
 | --- | --- | --- |
-| `docker` | Digest of the tag | Docker Hub: last push of the tag. Others: first seen |
+| `docker` | Digest of the tag | Docker Hub: last push of the tag |
 | `npm` | Integrity hash | Publish time |
 | `pypi` | SHA-256 of each file | Upload of the newest file |
 | `crate` | Checksum | Publish time |
-| `github` | Commit of the tag | Publish time of the release, else first seen |
-| `go` | Hashes in the checksum database | First seen |
-| `helm` | Nothing | First seen |
+| `github` | Commit of the tag | Only of immutable releases |
+| `go` | Hashes in the checksum database | None |
+| `helm` | Nothing | None |
 
 Where there is nothing to compare, a person is needed. That includes every Helm chart from a chart repository, an image pinned by tag only, and tools peephole cannot look up. A tag that moved after the pull request was opened counts as a mismatch.
 
-The soak uses a date only if the registry's own clock set it. The time in a Go module, a chart index or an image is chosen by its publisher, who could backdate it, so peephole uses the moment it first saw that version with that content. A new version or a new digest starts again.
+The soak starts at the later of two moments: the publish date, and the first time peephole saw the registry serve exactly this content for this version. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A date its publisher could choose, such as the time in a Go module, a chart index or a release that can still be changed, is logged and never used.
+
+So updates that were already open when peephole starts for the first time wait for a full soak.
 
 A version is also held when the registry no longer has it, when it was yanked, deprecated, retracted or marked as a pre-release, or when the next patch release followed within three days.
 
 ## Checks
 
-All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
+All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
 
 ## Can it be rolled back
 
 peephole renders what an update changes before and after, in a separate worker without credentials, and looks for changes that stay after a rollback. The result is the `rollback` field of the facts. It does not decide whether an update may merge. Whoever requests or performs the merge must treat everything except `reversible`, including a missing result, as not reversible. See [Which updates cannot be rolled back](rollback.md).
+
+## How long facts last
+
+Registry answers are reused for up to 30 minutes between polls, and each one records when it was given. An approval expires 15 minutes after its oldest fact, so one that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
 
 ## The comment
 

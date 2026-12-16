@@ -23,9 +23,15 @@ import (
 const (
 	userAgent         = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxResponseBytes  = 32 << 20
-	answerLifetime    = 30 * time.Minute
 	quickReplacement  = 72 * time.Hour
 	maxCachedReleases = 5000
+)
+
+// How old a registry's answer may be. A poll accepts one it got recently.
+// Before a merge is requested every answer has to be new.
+const (
+	PollAnswerAge  = 30 * time.Minute
+	MergeAnswerAge = 0
 )
 
 var (
@@ -69,40 +75,37 @@ type Resolver struct {
 	now       func() time.Time
 
 	mutex   sync.Mutex
-	answers map[string]answer
-}
-
-type answer struct {
-	release   facts.Release
-	expiresAt time.Time
+	answers map[string]facts.Release
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, gitHub GitHub, endpoints Endpoints, now func() time.Time) *Resolver {
-	return &Resolver{http: client, github: gitHub, endpoints: endpoints, now: now, answers: map[string]answer{}}
+	return &Resolver{http: client, github: gitHub, endpoints: endpoints, now: now, answers: map[string]facts.Release{}}
 }
 
-// Resolve describes the release an update moves to. The returned release
-// always says how far the lookup got; the error is for the operator's log.
-// FirstSeenAt is left for the caller.
-func (r *Resolver) Resolve(ctx context.Context, repository string, update facts.Update) (facts.Release, error) {
+// Resolve describes the release an update moves to, from an answer no older
+// than maxAge. The returned release always says how far the lookup got; the
+// error is for the operator's log. FirstSeenAt is left for the caller.
+func (r *Resolver) Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	key := cacheKey(repository, update)
 	r.mutex.Lock()
 	cached, found := r.answers[key]
 	r.mutex.Unlock()
-	if found && r.now().Before(cached.expiresAt) {
-		return cached.release, nil
+	asked := r.now()
+	if found && asked.Sub(cached.CheckedAt) < maxAge {
+		return cached, nil
 	}
 	release, err := r.lookup(ctx, repository, update)
+	release.CheckedAt = asked
 	switch {
 	case err == nil:
 		release.Availability = facts.Available
 	case errors.Is(err, errMissing), errors.Is(err, github.ErrNotFound):
-		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified}
+		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
-		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified}, nil
+		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, nil
 	default:
-		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	}
 	r.remember(key, release)
 	return release, nil
@@ -114,7 +117,7 @@ func (r *Resolver) remember(key string, release facts.Release) {
 	if len(r.answers) >= maxCachedReleases {
 		clear(r.answers)
 	}
-	r.answers[key] = answer{release: release, expiresAt: r.now().Add(answerLifetime)}
+	r.answers[key] = release
 }
 
 func cacheKey(repository string, update facts.Update) string {

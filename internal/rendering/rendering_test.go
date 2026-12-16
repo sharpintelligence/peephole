@@ -384,6 +384,7 @@ func TestVersionsRaiseTheRisk(t *testing.T) {
 		"major update":               {files{"deploy/web/values.yaml": "x"}, update(version.Major), []facts.RollbackCode{facts.MajorVersion}, facts.NotReversible},
 		"unknown update":             {files{"deploy/web/values.yaml": "x"}, update(version.Unknown), []facts.RollbackCode{facts.VersionUnclear}, facts.Undetermined},
 		"a kind from the future":     {files{"deploy/web/values.yaml": "x"}, update("epoch"), []facts.RollbackCode{facts.VersionUnclear}, facts.Undetermined},
+		"new package":                {files{"deploy/web/values.yaml": "x"}, update(version.Added), nil, facts.Reversible},
 		"minor update":               {files{"deploy/web/values.yaml": "x"}, update(version.Minor), nil, facts.Reversible},
 		"another chart takes over": {files{
 			"deploy/web/Chart.yaml": strings.Replace(base["deploy/web/Chart.yaml"], "name: db", "name: sql", 1), "deploy/web/Chart.lock": strings.Replace(base["deploy/web/Chart.lock"], "name: db", "name: sql", 1),

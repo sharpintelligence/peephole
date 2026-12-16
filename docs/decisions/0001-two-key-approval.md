@@ -21,7 +21,7 @@ Deploying and rolling back are separate problems, already solved by deployment t
 
 peephole decides; it never merges. An approval is a request to a separate merger, which checks for itself that the request is allowed and performs the merge. The merger limits what can be merged; it does not judge again whether the update is safe.
 
-Code checks are: the soak period has passed, no known advisory or bad-release signal, every check run and status finished and green, the origin of every commit, the paths and lines changed, and whether the pinned content is what the named version published. Only an advisory fixed by the update, at a severity the policy names, shortens the soak.
+Code checks are: the soak period has passed, no known advisory or bad-release signal, every check run and status finished and green, the origin of every commit, the paths and lines changed, and whether the pinned content is what the named version published. Nothing shortens the soak: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
 1. **Code checks and a reviewer verdict are both required** before peephole asks for a merge. A verdict can hold a pull request and never overrides a failed check. A reviewer can raise the risk of an update and never lower it.
 2. **Absence is refusal.** A missing, stale, malformed or unsourced input means no approval. An update that no rule allows goes to a person.

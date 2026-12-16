@@ -1,6 +1,7 @@
 package change
 
 import (
+	"cmp"
 	"net/netip"
 	"path"
 	"regexp"
@@ -15,6 +16,7 @@ const (
 	chartLock         = "Chart.lock"
 	ociScheme         = "oci://"
 	annotationReach   = 2
+	secureScheme      = "https://"
 	tokenMark         = "\x00"
 	maxNameLength     = 120
 	imageName         = `[A-Za-z0-9][A-Za-z0-9.-]*(?::\d+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+|[a-z0-9]+(?:[._-]+[a-z0-9]+)*`
@@ -33,9 +35,9 @@ var (
 	annotation    = regexp.MustCompile(`renovate:\s*(.*)$`)
 	token         = regexp.MustCompile(`sha256:[0-9a-f]{64}|\b[0-9a-f]{64}\b|\b[0-9a-f]{40}\b|[vV]?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*[0-9A-Za-z])?|\bv\d+\b`)
 	yamlKeyLine   = regexp.MustCompile(`^(\s*(?:-\s+)?)["']?([A-Za-z_][\w.-]*)["']?:\s*["']?([^"'#\s]*)["']?\s*(?:#.*)?$`)
-	jsonPair      = regexp.MustCompile(`^\s*"(@?[^"\s]+)":\s*"[\^~>=<v]*\d[^"\s]*",?$`)
-	tomlPair      = regexp.MustCompile(`^\s*"?([A-Za-z0-9][\w.-]*)"?\s*=\s*(?:"|\{.*\bversion\s*=\s*")`)
-	pythonPin     = regexp.MustCompile(`^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*[~>=<!]+[^"]*",?$`)
+	jsonPair      = regexp.MustCompile(`^\s*"(@?[^"\s]+)":\s*"([\^~>=<v]*\d[^"\s]*)",?$`)
+	tomlPair      = regexp.MustCompile(`^\s*"?([A-Za-z0-9][\w.-]*)"?\s*=\s*(?:|\{.*\bversion\s*=\s*)"([^"]*)"`)
+	pythonPin     = regexp.MustCompile(`^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*([~>=<!]+[^"]*)",?$`)
 	assignmentKey = regexp.MustCompile(`^\s*(?:(?:ARG|ENV|export|-)\s+)*["']?([\w.@/-]+)["']?\s*[?:]?[=:]`)
 	pythonDivider = regexp.MustCompile(`[-_.]+`)
 
@@ -50,19 +52,28 @@ var (
 	}
 )
 
-type recognizer func(filePath string, lines hunk, index int, text string) (found pin, skeleton string, ok bool)
+// linePin is the one pin a line holds. Skeleton is the rest of the line.
+type linePin struct {
+	subject
+	pin
+	manifest bool
+	skeleton string
+}
 
-func readPins(filePath string, hunks []hunk) (pinChange, []string) {
-	var found pinChange
-	var unexpected []string
+type recognizer func(filePath string, lines hunk, index int, text string) (linePin, bool)
+
+// readPins explains each changed line by the line it replaces. Both must hold
+// the same package and differ in nothing but its version and digest.
+func readPins(filePath string, hunks []hunk) findings {
+	var found findings
 	for _, lines := range hunks {
 		for _, block := range lines.changedBlocks() {
 			if len(block.added) != len(block.removed) {
 				for _, index := range block.added {
-					unexpected = append(unexpected, lines[index].text)
+					found.unexpected = append(found.unexpected, lines[index].text)
 				}
 				for _, index := range block.removed {
-					unexpected = append(unexpected, lines[index].text)
+					found.unexpected = append(found.unexpected, lines[index].text)
 				}
 				continue
 			}
@@ -71,80 +82,102 @@ func readPins(filePath string, hunks []hunk) (pinChange, []string) {
 				if path.Base(filePath) == chartLock && chartLockNoise.MatchString(lines[added].text) && chartLockNoise.MatchString(lines[removed].text) {
 					continue
 				}
-				before, after, ok := readPair(filePath, lines, removed, added)
+				entry, isManifest, ok := readPair(filePath, lines, removed, added)
 				if !ok {
-					unexpected = append(unexpected, lines[added].text)
+					found.unexpected = append(found.unexpected, lines[added].text)
 					continue
 				}
-				found.before = append(found.before, before)
-				found.after = append(found.after, after)
+				if isManifest {
+					found.manifests = append(found.manifests, entry)
+					continue
+				}
+				found.moves = joinSplitPin(found.moves, entry)
 			}
 		}
 	}
-	return found, unexpected
+	return found
 }
 
-func readPair(filePath string, lines hunk, removed, added int) (before, after pin, ok bool) {
-	for _, recognize := range []recognizer{recognizeAction, recognizeImage, recognizeToken} {
-		before, beforeSkeleton, beforeOK := recognize(filePath, lines, removed, lines[removed].text)
-		after, afterSkeleton, afterOK := recognize(filePath, lines, added, lines[added].text)
-		if beforeOK && afterOK && beforeSkeleton == afterSkeleton && before.identity() == after.identity() {
-			before.path, after.path = filePath, filePath
-			before.changed, after.changed = true, true
-			return before, after, true
+// joinSplitPin puts a version and a digest that stand on separate lines back together.
+func joinSplitPin(moves []move, next move) []move {
+	for index := range moves {
+		known := &moves[index]
+		if known.subject == next.subject && complementary(*known.before, *next.before) && complementary(known.after, next.after) {
+			known.before.version, known.before.digest = cmp.Or(known.before.version, next.before.version), cmp.Or(known.before.digest, next.before.digest)
+			known.after.version, known.after.digest = cmp.Or(known.after.version, next.after.version), cmp.Or(known.after.digest, next.after.digest)
+			return moves
 		}
 	}
-	return pin{}, pin{}, false
+	return append(moves, next)
 }
 
-func recognizeAction(_ string, _ hunk, _ int, text string) (pin, string, bool) {
+func complementary(first, second pin) bool {
+	versionOnly := first.version != "" && first.digest == "" && second.version == "" && second.digest != ""
+	digestOnly := first.version == "" && first.digest != "" && second.version != "" && second.digest == ""
+	return versionOnly || digestOnly
+}
+
+func readPair(filePath string, lines hunk, removed, added int) (entry move, isManifest, ok bool) {
+	for _, recognize := range []recognizer{recognizeAction, recognizeImage, recognizeToken} {
+		before, beforeOK := recognize(filePath, lines, removed, lines[removed].text)
+		after, afterOK := recognize(filePath, lines, added, lines[added].text)
+		if beforeOK && afterOK && before.skeleton == after.skeleton && before.subject == after.subject {
+			return move{subject: after.subject, before: &before.pin, after: after.pin, path: filePath}, after.manifest, true
+		}
+	}
+	return move{}, false, false
+}
+
+func recognizeAction(_ string, _ hunk, _ int, text string) (linePin, bool) {
 	match := actionLine.FindStringSubmatch(text)
 	if match == nil {
-		return pin{}, "", false
+		return linePin{}, false
 	}
-	found := pin{datasource: facts.GitHub, name: match[2], version: match[6]}
+	found := linePin{subject: subject{datasource: facts.GitHub, name: match[2]}, pin: pin{version: match[6]}, skeleton: match[1] + match[3] + match[5]}
 	if isCommitHash(match[4]) {
 		found.digest = match[4]
 	} else {
 		found.version = match[4]
 	}
-	return found, match[1] + match[3] + match[5], true
+	return found, true
 }
 
-func recognizeImage(_ string, _ hunk, _ int, text string) (pin, string, bool) {
+func recognizeImage(_ string, _ hunk, _ int, text string) (linePin, bool) {
 	match := imageLine.FindStringSubmatch(text)
 	if match == nil {
 		match = pinnedImage.FindStringSubmatch(text)
 	}
 	if match == nil || match[3] == "" && match[4] == "" {
-		return pin{}, "", false
+		return linePin{}, false
 	}
-	return pin{datasource: facts.Container, name: match[2], version: match[3], digest: match[4]}, match[1] + tokenMark + match[5], true
+	return linePin{
+		subject: subject{datasource: facts.Container, name: match[2]}, pin: pin{version: match[3], digest: match[4]}, skeleton: match[1] + tokenMark + match[5],
+	}, true
 }
 
-func recognizeToken(filePath string, lines hunk, index int, text string) (pin, string, bool) {
+func recognizeToken(filePath string, lines hunk, index int, text string) (linePin, bool) {
 	found, ok := describe(filePath, lines, index, text)
 	if !ok {
-		return pin{}, "", false
+		return linePin{}, false
 	}
-	skeleton := text
+	found.skeleton = text
 	for _, candidate := range tokens(text) {
-		skeleton = strings.Replace(skeleton, candidate, tokenMark, 1)
+		found.skeleton = strings.Replace(found.skeleton, candidate, tokenMark, 1)
 		if digest, isDigest := asDigest(candidate); isDigest {
 			if found.digest != "" && found.digest != digest {
-				return pin{}, "", false
+				return linePin{}, false
 			}
 			found.digest = digest
 			continue
 		}
 		if found.version != "" && strings.TrimPrefix(found.version, "v") != strings.TrimPrefix(candidate, "v") {
-			return pin{}, "", false
+			return linePin{}, false
 		}
 		if found.version == "" {
 			found.version = candidate
 		}
 	}
-	return found, skeleton, found.version != "" || found.digest != ""
+	return found, found.version != "" || found.digest != ""
 }
 
 func tokens(text string) []string {
@@ -168,22 +201,22 @@ func isCommitHash(text string) bool {
 	return len(text) == commitHashLength && strings.Trim(text, "0123456789abcdef") == ""
 }
 
-func describe(filePath string, lines hunk, index int, text string) (pin, bool) {
+func describe(filePath string, lines hunk, index int, text string) (linePin, bool) {
 	if found, ok := annotated(lines, index); ok {
 		return found, true
 	}
 	switch path.Base(filePath) {
 	case "package.json":
 		if match := jsonPair.FindStringSubmatch(text); match != nil {
-			return pin{datasource: facts.NPM, name: match[1], manifest: true}, true
+			return linePin{subject: subject{datasource: facts.NPM, name: match[1]}, pin: pin{constraint: match[2]}, manifest: true}, true
 		}
 	case "Cargo.toml":
 		if match := tomlPair.FindStringSubmatch(text); match != nil {
-			return pin{datasource: facts.Crates, name: match[1], manifest: true}, true
+			return linePin{subject: subject{datasource: facts.Crates, name: match[1]}, pin: pin{constraint: match[2]}, manifest: true}, true
 		}
 	case "pyproject.toml":
 		if match := pythonPin.FindStringSubmatch(text); match != nil {
-			return pin{datasource: facts.PyPI, name: normalizePython(match[1]), manifest: true}, true
+			return linePin{subject: subject{datasource: facts.PyPI, name: normalizePython(match[1])}, pin: pin{constraint: match[2]}, manifest: true}, true
 		}
 	}
 	if found, ok := describeYAML(lines, index, text); ok {
@@ -196,12 +229,12 @@ func describe(filePath string, lines hunk, index int, text string) (pin, bool) {
 		name = token.ReplaceAllString(name, "*")
 	}
 	if len(name) > maxNameLength {
-		return pin{}, false
+		return linePin{}, false
 	}
-	return pin{datasource: facts.Unrecognised, name: filePath + ": " + name}, true
+	return linePin{subject: subject{datasource: facts.Unrecognised, name: filePath + ": " + name}}, true
 }
 
-func annotated(lines hunk, index int) (pin, bool) {
+func annotated(lines hunk, index int) (linePin, bool) {
 	for above, seen := index-1, 0; above >= 0 && seen < annotationReach; above-- {
 		if lines[above].operation != contextLine {
 			continue
@@ -223,17 +256,17 @@ func annotated(lines hunk, index int) (pin, bool) {
 			name = attributes["depName"]
 		}
 		if !known || name == "" {
-			return pin{}, false
+			return linePin{}, false
 		}
-		return pin{datasource: datasource, name: name}, true
+		return linePin{subject: subject{datasource: datasource, name: name}}, true
 	}
-	return pin{}, false
+	return linePin{}, false
 }
 
-func describeYAML(lines hunk, index int, text string) (pin, bool) {
+func describeYAML(lines hunk, index int, text string) (linePin, bool) {
 	match := yamlKeyLine.FindStringSubmatch(text)
 	if match == nil {
-		return pin{}, false
+		return linePin{}, false
 	}
 	siblings := siblingValues(lines, index, len(match[1]))
 	switch {
@@ -242,11 +275,11 @@ func describeYAML(lines hunk, index int, text string) (pin, bool) {
 	case slices.Contains(versionKeys, match[2]):
 		return describeVersionKey(siblings)
 	default:
-		return pin{}, false
+		return linePin{}, false
 	}
 }
 
-func describeImageKey(siblings map[string]string) (pin, bool) {
+func describeImageKey(siblings map[string]string) (linePin, bool) {
 	for _, key := range []string{"newName", "repository", "image", "url", "name"} {
 		name := strings.TrimPrefix(siblings[key], ociScheme)
 		if name == "" || strings.Contains(name, "://") {
@@ -255,12 +288,12 @@ func describeImageKey(siblings map[string]string) (pin, bool) {
 		if registry := siblings["registry"]; registry != "" {
 			name = registry + "/" + name
 		}
-		return pin{datasource: facts.Container, name: name}, true
+		return linePin{subject: subject{datasource: facts.Container, name: name}}, true
 	}
-	return pin{}, false
+	return linePin{}, false
 }
 
-func describeVersionKey(siblings map[string]string) (pin, bool) {
+func describeVersionKey(siblings map[string]string) (linePin, bool) {
 	repository := siblings["repoURL"]
 	if repository == "" {
 		repository = siblings["repository"]
@@ -272,15 +305,15 @@ func describeVersionKey(siblings map[string]string) (pin, bool) {
 	trimmed := strings.TrimSuffix(repository, "/")
 	switch {
 	case repository == "" && siblings["chart"] == "":
-		return pin{}, false
+		return linePin{}, false
 	case strings.HasPrefix(trimmed, ociScheme) && chart != "":
-		return pin{datasource: facts.Container, name: strings.TrimPrefix(trimmed, ociScheme) + "/" + chart}, true
+		return linePin{subject: subject{datasource: facts.Container, name: strings.TrimPrefix(trimmed, ociScheme) + "/" + chart}}, true
 	case strings.HasPrefix(trimmed, secureScheme+githubHost) && siblings["chart"] == "":
-		return pin{datasource: facts.GitHub, name: strings.TrimSuffix(strings.TrimPrefix(trimmed, secureScheme+githubHost), ".git")}, true
+		return linePin{subject: subject{datasource: facts.GitHub, name: strings.TrimSuffix(strings.TrimPrefix(trimmed, secureScheme+githubHost), ".git")}}, true
 	case chart != "":
-		return pin{datasource: facts.Helm, registry: trimmed, name: chart}, true
+		return linePin{subject: subject{datasource: facts.Helm, registry: trimmed, name: chart}}, true
 	default:
-		return pin{}, false
+		return linePin{}, false
 	}
 }
 

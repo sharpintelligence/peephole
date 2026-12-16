@@ -22,6 +22,7 @@ import (
 const (
 	apiVersion         = "2022-11-28"
 	mediaType          = "application/vnd.github+json"
+	rawMediaType       = "application/vnd.github.raw+json"
 	userAgent          = "peephole"
 	requestTimeout     = 30 * time.Second
 	maxResponseBytes   = 32 << 20
@@ -230,11 +231,11 @@ func exchange(ctx context.Context, client *http.Client, method, address, bearer 
 	if err != nil {
 		return answer{}, err
 	}
+	request.Header.Set("Accept", mediaType)
 	for name, values := range header {
 		request.Header[name] = values
 	}
 	request.Header.Set("Authorization", "Bearer "+bearer)
-	request.Header.Set("Accept", mediaType)
 	request.Header.Set("X-GitHub-Api-Version", apiVersion)
 	request.Header.Set("User-Agent", userAgent)
 	response, err := client.Do(request)

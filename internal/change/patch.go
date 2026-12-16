@@ -32,7 +32,7 @@ var (
 	errMalformed     = errors.New("malformed diff")
 	errCountMismatch = errors.New("diff is cut short")
 
-	secretMarker = regexp.MustCompile(`ENC\[[A-Z0-9_]+,|\$ANSIBLE_VAULT;|-----BEGIN [A-Z ]+-----|^\s*(?:"?sops"?):\s*\{?\s*$|kind:\s*["']?(?:Sealed)?Secret["']?\s*$|AGE-SECRET-KEY-`)
+	secretMarker = regexp.MustCompile(`(?m)ENC\[[A-Z0-9_]+,|\$ANSIBLE_VAULT;|-----BEGIN [A-Z ]+-----|^\s*(?:"?sops"?):\s*\{?\s*$|kind:\s*["']?(?:Sealed)?Secret["']?\s*$|AGE-SECRET-KEY-`)
 )
 
 func parsePatch(file File) ([]hunk, error) {
@@ -78,16 +78,6 @@ func holdsSecret(hunks []hunk) bool {
 		}
 	}
 	return false
-}
-
-func (h hunk) side(changed operation) hunk {
-	var side hunk
-	for _, candidate := range h {
-		if candidate.operation == contextLine || candidate.operation == changed {
-			side = append(side, candidate)
-		}
-	}
-	return side
 }
 
 func (h hunk) changedBlocks() []changedBlock {

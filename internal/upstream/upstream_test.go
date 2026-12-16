@@ -153,7 +153,7 @@ func TestPackageRegistries(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := describe(source.resolver().Resolve(t.Context(), repository, test.update)); got != test.want {
+			if got := describe(source.resolver().Resolve(t.Context(), repository, test.update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -164,7 +164,7 @@ func TestPyPIPublishDateIsTheNewestFile(t *testing.T) {
 	t.Parallel()
 
 	source := newRegistry(t, map[string]string{"/pypi/tool/json": pypiDocument})
-	release, err := source.resolver().Resolve(t.Context(), repository, facts.Update{Datasource: facts.PyPI, Package: "tool", NewVersion: "1.0.0"})
+	release, err := source.resolver().Resolve(t.Context(), repository, facts.Update{Datasource: facts.PyPI, Package: "tool", NewVersion: "1.0.0"}, upstream.PollAnswerAge)
 	if err != nil || release.PublishedAt == nil || release.PublishedAt.Day() != 3 {
 		t.Errorf("published at %v, %v; want the upload of the last file", release.PublishedAt, err)
 	}
@@ -226,7 +226,7 @@ func TestGoModules(t *testing.T) {
 
 			source := newRegistry(t, goRegistry(test.change))
 			update := facts.Update{Datasource: facts.Go, Package: "example.com/Tool", NewVersion: test.version, Hashes: test.hashes}
-			if got := describe(source.resolver().Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(source.resolver().Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -258,7 +258,7 @@ func TestContainerRegistry(t *testing.T) {
 			t.Parallel()
 
 			update := facts.Update{Datasource: facts.Container, Package: source.host + "/" + test.image, NewVersion: test.tag, NewDigest: test.pin}
-			if got := describe(source.resolver().Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(source.resolver().Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -311,7 +311,7 @@ func TestContainerRegistryWithAnonymousTokens(t *testing.T) {
 			t.Cleanup(server.Close)
 			source := registry{server: server, host: strings.TrimPrefix(server.URL, "https://")}
 			update := facts.Update{Datasource: facts.Container, Package: source.host + "/acme/web", NewVersion: "1.2.4", NewDigest: digest}
-			if got := describe(source.resolver().Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(source.resolver().Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -361,7 +361,7 @@ func TestDockerHubPushDate(t *testing.T) {
 			})}}
 			resolver := upstream.New(client, fakeGitHub{}, upstream.PublicEndpoints(), func() time.Time { return now })
 			update := facts.Update{Datasource: facts.Container, Package: test.image, NewVersion: "8-alpine", NewDigest: digest}
-			if got := describe(resolver.Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(resolver.Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -392,7 +392,7 @@ func TestHelm(t *testing.T) {
 			t.Parallel()
 
 			update := facts.Update{Datasource: facts.Helm, Registry: test.registry, Package: "db", NewVersion: test.version}
-			if got := describe(source.resolver().Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(source.resolver().Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
@@ -403,7 +403,7 @@ func TestGitHubTags(t *testing.T) {
 	t.Parallel()
 
 	soon := published.Add(time.Hour)
-	release := github.Release{Tag: "v1.0.0", PublishedAt: &published}
+	release := github.Release{Tag: "v1.0.0", PublishedAt: &published, Immutable: true}
 	down := errors.New("down")
 	tests := []struct {
 		name    string
@@ -413,6 +413,7 @@ func TestGitHubTags(t *testing.T) {
 		want    outcome
 	}{
 		{"matches and was replaced", fakeGitHub{commit: "c1", release: release, releases: []github.Release{release, {Tag: "v1.0.1", PublishedAt: &soon}, {Tag: "v1.0.2", Draft: true, PublishedAt: &soon}}}, "v1.0.0", "c1", outcome{availability: facts.Available, content: facts.ContentMatches, published: true, superseded: "v1.0.1"}},
+		{"release that can be changed later", fakeGitHub{commit: "c1", release: github.Release{Tag: "v1.0.0", PublishedAt: &published}}, "v1.0.0", "c1", outcome{availability: facts.Available, content: facts.ContentMatches, claimed: true}},
 		{"tag moved or commit forged", fakeGitHub{commit: "c2", release: release}, "v1.0.0", "c1", outcome{availability: facts.Available, content: facts.ContentDiffers, published: true}},
 		{"tag without a release", fakeGitHub{commit: "c1", releaseErr: github.ErrNotFound}, "v1.0.0", "c1", outcome{availability: facts.Available, content: facts.ContentMatches}},
 		{"release without a date", fakeGitHub{commit: "c1", release: github.Release{Prerelease: true}}, "v1.0.0", "c1", outcome{availability: facts.Available, content: facts.ContentMatches, withdrawn: "marked as a pre-release"}},
@@ -428,13 +429,13 @@ func TestGitHubTags(t *testing.T) {
 
 			resolver := upstream.New(http.DefaultClient, test.gitHub, upstream.PublicEndpoints(), func() time.Time { return now })
 			update := facts.Update{Datasource: facts.GitHub, Package: "up/tool", NewVersion: test.version, NewDigest: test.pin}
-			if got := describe(resolver.Resolve(t.Context(), repository, update)); got != test.want {
+			if got := describe(resolver.Resolve(t.Context(), repository, update, upstream.PollAnswerAge)); got != test.want {
 				t.Errorf("got  %+v\nwant %+v", got, test.want)
 			}
 		})
 	}
 	resolver := upstream.New(http.DefaultClient, fakeGitHub{}, upstream.PublicEndpoints(), func() time.Time { return now })
-	if got := describe(resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.GitHub, Package: "../../user", NewVersion: "v1"})); got != unsupported {
+	if got := describe(resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.GitHub, Package: "../../user", NewVersion: "v1"}, upstream.PollAnswerAge)); got != unsupported {
 		t.Errorf("a name that is no repository: %+v", got)
 	}
 }
@@ -451,7 +452,7 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	current := now
 	resolver := upstream.New(server.Client(), fakeGitHub{}, upstream.Endpoints{NPM: server.URL}, func() time.Time { return current })
 	ask := func(hash string) facts.ContentState {
-		release, err := resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.NPM, Package: "ui", NewVersion: "1.2.4", Hashes: hashes(hash)})
+		release, err := resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.NPM, Package: "ui", NewVersion: "1.2.4", Hashes: hashes(hash)}, upstream.PollAnswerAge)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -465,9 +466,18 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	if ask("sha512-forged") != facts.ContentDiffers {
 		t.Error("another hash got the remembered answer")
 	}
-	current = now.Add(time.Hour)
+	current = now.Add(20 * time.Minute)
+	release, err := resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.NPM, Package: "ui", NewVersion: "1.2.4", Hashes: hashes("sha512-good")}, upstream.PollAnswerAge)
+	if err != nil || !release.CheckedAt.Equal(now) || requests.Load() != 2 {
+		t.Errorf("a remembered answer says it was checked at %v after %d requests, %v", release.CheckedAt, requests.Load(), err)
+	}
+	release, err = resolver.Resolve(t.Context(), repository, facts.Update{Datasource: facts.NPM, Package: "ui", NewVersion: "1.2.4", Hashes: hashes("sha512-good")}, upstream.MergeAnswerAge)
+	if err != nil || !release.CheckedAt.Equal(current) || requests.Load() != 3 {
+		t.Errorf("before a merge the answer is from %v after %d requests, %v", release.CheckedAt, requests.Load(), err)
+	}
+	current = current.Add(time.Hour)
 	ask("sha512-good")
-	if requests.Load() != 3 {
+	if requests.Load() != 4 {
 		t.Errorf("%d requests, want a new one after the answer expired", requests.Load())
 	}
 }

@@ -168,7 +168,7 @@ func judgeWith(t *testing.T, policyText string, files []change.File, adjust func
 	result := change.Analyze(files)
 	advisories := &facts.AdvisoryReport{}
 	for index := range result.Updates {
-		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: result.Updates[index].Key(), DataFrom: now})
+		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: result.Updates[index].Key(), DataFrom: judgedAt})
 		result.Updates[index].Release = facts.Release{Availability: facts.Available, PublishedAt: &long, FirstSeenAt: long, Content: genuine(result.Updates[index])}
 	}
 	mergeable := true

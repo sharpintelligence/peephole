@@ -26,7 +26,11 @@ func TestSecurityUpdateDoesNotExcuseWhatElseTheLockMoves(t *testing.T) {
 	evaluate := func(coreAge time.Duration) policy.Decision {
 		decision, result := judgeWith(t, securityPolicy, sources, func(snapshot *facts.Snapshot) {
 			snapshot.Title = "Update dependency acme-forms to v1.2.4 [SECURITY]"
-			snapshot.Advisories.Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.High, Package: "Acme_Forms"}}
+			for index := range snapshot.Advisories.Updates {
+				if scan := &snapshot.Advisories.Updates[index]; scan.Update.Package == "acme-forms" {
+					scan.Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.High, Package: "Acme_Forms"}}
+				}
+			}
 			for index := range snapshot.Updates {
 				update := &snapshot.Updates[index]
 				published := judgedAt.Add(-time.Hour)

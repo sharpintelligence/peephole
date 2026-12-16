@@ -22,6 +22,7 @@ const (
 	npmRegistry  = "registry.npmjs.org"
 	yarnRegistry = "registry.yarnpkg.com"
 	secureScheme = "https://"
+	npmAlias     = "npm:"
 )
 
 var (
@@ -48,6 +49,10 @@ var (
 	goSumLine       = regexp.MustCompile(`^(\S+) (v[^\s/]+)(/go\.mod)? (h1:[A-Za-z0-9+/]{43}=)$`)
 	resolvedLine    = regexp.MustCompile(`^\s*"?resolved"?:? "?(https://[^"#\s]+)(?:#[0-9a-f]{40})?"?,?$`)
 	integrityLine   = regexp.MustCompile(`^\s*"?integrity"?:? "?(sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*)"?,?$`)
+	npmLockKey      = regexp.MustCompile(`^\s*"(?:[^"]*/)?node_modules/((?:@[^/"]+/)?[^/"]+)": \{$`)
+	yarnLockKey     = regexp.MustCompile(`^["@A-Za-z0-9].*@.*:$`)
+	yarnSpecifier   = regexp.MustCompile(`^(@?[^@]+)@(.*)$`)
+	pnpmAlias       = regexp.MustCompile(`^\s+\S+: ['"]?@?[A-Za-z][^\s@():]*@\d`)
 	npmTarball      = regexp.MustCompile(`^/((?:@[^/]+/)?([^/]+))/-/([^/]+)\.tgz$`)
 	pnpmKey         = regexp.MustCompile(`^ {2}'?/?(@?[^@'\s]+)@(\d[^:'(\s]*)'?:$`)
 	pnpmSource      = regexp.MustCompile(`^ {4}resolution:`)
@@ -91,17 +96,14 @@ func lockReader(entries lockEntries) reader {
 				if candidate.operation != addedLine {
 					continue
 				}
-				if strayHash(candidate.text) && !slices.Contains(attributed, index) || foreignHost(candidate.text, hosts) {
+				stray := contentHash.MatchString(candidate.text) && !slices.Contains(attributed, index)
+				if stray || foreignHost(candidate.text, hosts) || pnpmAlias.MatchString(candidate.text) {
 					unexpected = append(unexpected, candidate.text)
 				}
 			}
 		}
 		return found, unexpected
 	}
-}
-
-func strayHash(text string) bool {
-	return contentHash.MatchString(text)
 }
 
 func hostsBefore(hunks []hunk) []string {
@@ -148,12 +150,16 @@ func goSumEntries(filePath string, side hunk) (pins []pin, attributed []int) {
 }
 
 func npmLockEntries(filePath string, side hunk) (pins []pin, attributed []int) {
-	current := -1
+	current, holder := -1, ""
 	for index, candidate := range side {
 		changed := candidate.operation != contextLine
+		if name, ok := npmEntryName(candidate.text); ok {
+			current, holder = -1, name
+			continue
+		}
 		if match := resolvedLine.FindStringSubmatch(candidate.text); match != nil {
 			current = -1
-			if entry, ok := npmTarballPin(match[1]); ok {
+			if entry, ok := npmTarballPin(match[1]); ok && entry.name == holder {
 				entry.path, entry.changed = filePath, changed
 				pins = append(pins, entry)
 				current = len(pins) - 1
@@ -169,6 +175,25 @@ func npmLockEntries(filePath string, side hunk) (pins []pin, attributed []int) {
 		}
 	}
 	return pins, attributed
+}
+
+// npmEntryName returns the name an entry is installed under. It is empty when
+// the entry stands for another package or for several.
+func npmEntryName(text string) (name string, isEntry bool) {
+	if match := npmLockKey.FindStringSubmatch(text); match != nil {
+		return match[1], true
+	}
+	if !yarnLockKey.MatchString(text) {
+		return "", false
+	}
+	for specifier := range strings.SplitSeq(strings.TrimSuffix(text, ":"), ", ") {
+		match := yarnSpecifier.FindStringSubmatch(strings.Trim(specifier, `"`))
+		if match == nil || name != "" && match[1] != name || strings.HasPrefix(match[2], npmAlias) {
+			return "", true
+		}
+		name = match[1]
+	}
+	return name, true
 }
 
 func npmTarballPin(raw string) (pin, bool) {

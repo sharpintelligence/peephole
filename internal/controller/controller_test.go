@@ -326,7 +326,7 @@ func TestHashesInALockFileStartTheirOwnSoak(t *testing.T) {
 		hash := "sha512-" + strings.Repeat(letter, 86) + "=="
 		f.gitHub.comparison.Files = []change.File{{
 			Path: "yarn.lock", Status: "modified", Additions: 2,
-			Patch: "@@ -1 +1 @@\n+  resolved \"https://registry.yarnpkg.com/ui/-/ui-1.2.4.tgz\"\n+  integrity " + hash,
+			Patch: "@@ -1 +1 @@\n ui@^1.2.0:\n+  resolved \"https://registry.yarnpkg.com/ui/-/ui-1.2.4.tgz\"\n+  integrity " + hash,
 		}}
 		if err := controller.New(f.options).Poll(t.Context()); err != nil {
 			t.Fatal(err)

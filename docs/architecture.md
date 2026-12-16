@@ -43,7 +43,9 @@ The title and description can be edited by others. The description is not used. 
 
 ## What changed
 
-Only changed lines count. A line must differ from the one it replaces in nothing but a version or digest, or belong to a known lock file format: `go.mod`, `go.sum`, `package-lock.json`, `yarn.lock` (version 1), `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `requirements*.txt`. Everything else needs a person: other lines, added or removed files, a content hash that belongs to no recognised package, a download from a host the file did not use before.
+Only changed lines count. A line must differ from the one it replaces in nothing but a version or digest, or belong to a known lock file format: `go.mod`, `go.sum`, `package-lock.json`, `yarn.lock` (version 1), `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `requirements*.txt`. Everything else needs a person: other lines, added or removed files, a content hash that belongs to no recognised package, a download from a host the file did not use before, an npm entry that installs another package under its name.
+
+A package that is new in a lock file is treated as a dependency of what was updated. It must be what its registry published and must have soaked, but peephole cannot tell whether the update needed it. A compromised bot could add a genuine, older package this way.
 
 GitHub does not report a changed file mode, and leaves out the diff of very large files. The first is not detected; the second is held as incomplete.
 

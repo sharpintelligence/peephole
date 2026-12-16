@@ -341,6 +341,42 @@ func TestLockFiles(t *testing.T) {
 +      "resolved": "https://registry.npmjs.org/ui/download",
 +      "integrity": "{newsri}"
 `)}, nil, []string{`"integrity": "{newsri}"`}},
+		{"npm entry that installs another package", []change.File{modified("package-lock.json", `
+     "node_modules/ui": {
+-      "version": "1.2.3",
+-      "resolved": "https://registry.npmjs.org/ui/-/ui-1.2.3.tgz",
+-      "integrity": "{oldsri}"
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/mallory/-/mallory-1.0.0.tgz",
++      "integrity": "{newsri}"
+`)}, nil, []string{`"integrity": "{newsri}"`}},
+		{"yarn entry that installs another package", []change.File{modified("yarn.lock", `
+ ui@^1.2.0:
+-  version "1.2.3"
++  version "1.0.0"
++  resolved "https://registry.yarnpkg.com/mallory/-/mallory-1.0.0.tgz"
++  integrity {newsri}
++"ui@npm:mallory@^1.0.0":
++  version "1.0.0"
++  resolved "https://registry.yarnpkg.com/ui/-/ui-1.0.0.tgz"
++  integrity {newsri}
+`)}, nil, []string{"integrity {newsri}", "integrity {newsri}"}},
+		{"yarn entry for several packages", []change.File{modified("yarn.lock", `
++mallory@^1.0.0, "@acme/ui@^1.2.0":
++  resolved "https://registry.yarnpkg.com/@acme/ui/-/ui-1.2.4.tgz"
++  integrity {newsri}
+`)}, nil, []string{"integrity {newsri}"}},
+		{"yarn entry for several ranges", []change.File{modified("yarn.lock", `
++"@acme/ui@^1.2.0", "@acme/ui@^1.2.4":
++  resolved "https://registry.yarnpkg.com/@acme/ui/-/ui-1.2.4.tgz"
++  integrity {newsri}
+`)}, []string{"npm @acme/ui ->1.2.4 unknown hashes=1 indirect"}, nil},
+		{"pnpm alias", []change.File{modified("pnpm-lock.yaml", `
+       ui:
+         specifier: ^1.2.0
+-        version: 1.2.3
++        version: mallory@1.0.0
+`)}, nil, []string{"version: mallory@1.0.0"}},
 		{"yarn lock", []change.File{modified("yarn.lock", `
  ui@^1.2.0:
 -  version "1.2.3"

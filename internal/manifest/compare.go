@@ -158,7 +158,7 @@ func generatedName(full identity) (identity, bool) {
 }
 
 func removed(candidate pair) []finding {
-	if candidate.after != nil || candidate.before.recreated() {
+	if candidate.after != nil || candidate.before.recreated() || isDefinition(candidate.identity()) {
 		return nil
 	}
 	return []finding{{facts.ResourceRemoved, "it is no longer there"}}

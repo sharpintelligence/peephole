@@ -20,6 +20,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/render"
+	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -67,9 +69,10 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	registry := &metrics.Registry{}
+	releases := upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now)
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
-		Releases:     upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now),
+		Releases: releases, Enrichers: enrichers(settings, gitHub, releases, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
@@ -90,6 +93,16 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	cancel()
 	<-finished
 	return err
+}
+
+func enrichers(settings *config.Config, gitHub *github.Client, releases *upstream.Resolver, logger *slog.Logger) []controller.Enricher {
+	if settings.Rendering == nil {
+		return nil
+	}
+	return []controller.Enricher{rendering.New(rendering.Options{
+		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{}},
+		Rules: settings.Rendering.Repositories, Label: settings.Rendering.NotReversibleLabel, Logger: logger,
+	})}
 }
 
 func credentials(settings *config.Config) github.Credentials {

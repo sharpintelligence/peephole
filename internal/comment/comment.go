@@ -56,8 +56,23 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s\n", describe(update))
 		}
 	}
+	writeRollback(write, snapshot.Rollback)
 	write("\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", logNumber, shorten(decision.PolicyVersion))
 	return text.String()
+}
+
+func writeRollback(write func(string, ...any), report *facts.RollbackReport) {
+	if report == nil {
+		return
+	}
+	write("\n**Rollback**: %s\n\n", report.Result)
+	for index, reason := range report.Reasons {
+		if index == listLimit {
+			write("- and %d more\n", len(report.Reasons)-listLimit)
+			return
+		}
+		write("- %s: %s\n", reason.Code, safetext.Code(strings.TrimPrefix(reason.Source+": "+reason.Detail, ": "), detailLimit))
+	}
 }
 
 // Digest identifies a rendered comment, so that an unchanged one is not written again.

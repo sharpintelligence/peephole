@@ -52,33 +52,34 @@ type Worker struct {
 	Kustomize string
 	Limits    sandbox.Limits
 	turn      chan struct{}
+	versions  map[render.Kind]string
 }
 
 // New returns a Worker that uses the programs at the given paths.
 func New(helm, kustomize string) *Worker {
-	return &Worker{Helm: helm, Kustomize: kustomize, Limits: sandbox.Limits{Memory: memoryLimit, Time: timeLimit, Output: outputLimit}, turn: make(chan struct{}, 1)}
+	return &Worker{Helm: helm, Kustomize: kustomize, Limits: sandbox.Limits{Memory: memoryLimit, Time: timeLimit, Output: outputLimit}, turn: make(chan struct{}, 1), versions: map[render.Kind]string{}}
 }
 
 // Check runs both programs in the sandbox and returns their versions.
+// It has to be called before the first request.
 func (w *Worker) Check(ctx context.Context) ([]string, error) {
 	directory, err := os.MkdirTemp("", "peephole-check-")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	var versions []string
-	for _, program := range []sandbox.Program{
-		{Path: w.Helm, Arguments: []string{"version", "--template", "helm {{.Version}}"}},
-		{Path: w.Kustomize, Arguments: []string{"version"}},
+	for kind, program := range map[render.Kind]sandbox.Program{
+		render.Chart:         {Path: w.Helm, Arguments: []string{"version", "--template", "{{.Version}}"}},
+		render.Kustomization: {Path: w.Kustomize, Arguments: []string{"version"}},
 	} {
 		program.Directory, program.Environment = directory, environment(directory)
 		output, err := sandbox.Run(ctx, program, w.Limits)
 		if err != nil {
 			return nil, fmt.Errorf("start %s: %w", path.Base(program.Path), err)
 		}
-		versions = append(versions, strings.TrimSpace(string(output)))
+		w.versions[kind] = path.Base(program.Path) + " " + strings.TrimSpace(string(output))
 	}
-	return versions, nil
+	return slices.Sorted(maps.Values(w.versions)), nil
 }
 
 func environment(directory string) []string {
@@ -123,7 +124,7 @@ func (w *Worker) serve(writer http.ResponseWriter, request *http.Request) {
 // Compare renders both versions and compares them. The error is a problem of
 // the worker itself; everything wrong with the content is a reason in the response.
 func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Response, error) {
-	response := render.Response{Reasons: []facts.RollbackReason{}, Tool: string(request.Unit.Kind)}
+	response := render.Response{Reasons: []facts.RollbackReason{}, Tool: w.versions[request.Unit.Kind]}
 	directory, err := os.MkdirTemp("", "peephole-render-")
 	if err != nil {
 		return response, err
@@ -297,7 +298,7 @@ func conclude(request render.Request, before, after *side, response *render.Resp
 	if len(before.resources) == 0 && len(after.resources) == 0 {
 		raise(facts.RenderEmpty, "nothing was rendered")
 	}
-	if encrypted := append(before.encrypted, after.encrypted...); len(encrypted) > 0 {
+	if encrypted := slices.Concat(before.encrypted, after.encrypted); len(encrypted) > 0 {
 		raise(facts.SecretLeftOut, "the values in "+encrypted[0]+" are encrypted, so the rendering is not what would be installed")
 	}
 	omitted := maps.Clone(before.inspected.leftOut)

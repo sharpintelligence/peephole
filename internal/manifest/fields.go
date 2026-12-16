@@ -41,8 +41,15 @@ func sameValue(before, after any) bool {
 
 func differences(before, after any) []difference {
 	var found []difference
-	collect(nil, before, after, &found)
+	collect(nil, absentIfEmpty(before), absentIfEmpty(after), &found)
 	return found
+}
+
+func absentIfEmpty(value any) any {
+	if fields, isObject := value.(object); isObject && len(fields) == 0 {
+		return nil
+	}
+	return value
 }
 
 func collect(path []string, before, after any, found *[]difference) {

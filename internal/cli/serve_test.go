@@ -145,6 +145,7 @@ func TestServe(t *testing.T) {
 
 			directory := writeFiles(t, map[string]string{"policy.yaml": policyText, "db": storetest.DatabaseURL(t) + "\n", "token": "secret"})
 			text := configText("127.0.0.1:0", gitHub.URL, filepath.Join(directory, "db"), strings.ReplaceAll(test.credentials, "TOKEN", filepath.Join(directory, "token")))
+			text += "rendering: {worker_url: \"http://127.0.0.1:1\"}\n"
 			path := filepath.Join(directory, "config.yaml")
 			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 				t.Fatal(err)

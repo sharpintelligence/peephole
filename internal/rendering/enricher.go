@@ -1,0 +1,380 @@
+package rendering
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/render"
+	"github.com/sharpintelligence/peephole/internal/safetext"
+	"github.com/sharpintelligence/peephole/internal/version"
+)
+
+const (
+	analysisTime     = 2 * time.Minute
+	maxUnits         = 20
+	maxReportBytes   = 48 << 10
+	maxCachedReports = 500
+	maxNamedFiles    = 5
+)
+
+var passingCodes = []facts.RollbackCode{facts.WorkerUnavailable, facts.SourceUnavailable, facts.RenderTimedOut, facts.ToolMissing}
+
+// Repository reads files of the repository under review at exact commits.
+type Repository interface {
+	MergeBase(ctx context.Context, repository, base, head string) (string, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
+}
+
+// Sources downloads public content at a fixed version. It must be safe to use
+// with addresses taken from a pull request.
+type Sources interface {
+	Chart(ctx context.Context, repository, name, chartVersion string) ([]byte, error)
+	SourceArchive(ctx context.Context, repository, commit string) ([]byte, error)
+}
+
+// Renderer compares two versions of a unit.
+type Renderer interface {
+	Render(ctx context.Context, request render.Request) (render.Response, error)
+}
+
+// Options configure an Enricher. Label may be empty.
+type Options struct {
+	Repository Repository
+	Sources    Sources
+	Renderer   Renderer
+	Rules      map[string][]Rule
+	Label      string
+	Logger     *slog.Logger
+}
+
+// Enricher adds the rollback report to a snapshot.
+type Enricher struct {
+	options Options
+	mutex   sync.Mutex
+	reports map[string]*facts.RollbackReport
+}
+
+// New returns an Enricher.
+func New(options Options) *Enricher {
+	return &Enricher{options: options, reports: map[string]*facts.RollbackReport{}}
+}
+
+// Name implements controller.Enricher.
+func (e *Enricher) Name() string {
+	return "rollback analysis"
+}
+
+// Enrich sets snapshot.Rollback. A failed analysis is a report that says so,
+// because it raises the risk of the update and does not have to hold it.
+// Only errors that stop the whole poll are returned.
+func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
+	key := strings.Join([]string{snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA}, "\x00")
+	report, err := e.remembered(ctx, key, snapshot)
+	if err != nil {
+		return err
+	}
+	for _, update := range snapshot.Updates {
+		report.Raise(judgeVersion(update.Package, update.OldVersion, update.NewVersion, update.Kind)...)
+	}
+	if e.options.Label != "" && slices.ContainsFunc(snapshot.Labels, func(label string) bool { return strings.EqualFold(label, e.options.Label) }) {
+		report.Raise(facts.RollbackReason{Code: facts.RaisedByLabel, Detail: "the pull request has the label " + e.options.Label})
+	}
+	snapshot.Rollback = report
+	return nil
+}
+
+func judgeVersion(name, from, to string, kind version.Kind) []facts.RollbackReason {
+	detail := safetext.Line(fmt.Sprintf("%s %s to %s", name, from, to), render.MaxDetailBytes)
+	switch kind {
+	case version.Major:
+		return []facts.RollbackReason{{Code: facts.MajorVersion, Detail: detail}}
+	case version.Digest, version.Patch, version.Minor:
+		return nil
+	case version.Unknown:
+		return []facts.RollbackReason{{Code: facts.VersionUnclear, Detail: detail}}
+	default:
+		return []facts.RollbackReason{{Code: facts.VersionUnclear, Detail: detail}}
+	}
+}
+
+func (e *Enricher) remembered(ctx context.Context, key string, snapshot *facts.Snapshot) (*facts.RollbackReport, error) {
+	e.mutex.Lock()
+	known := e.reports[key]
+	e.mutex.Unlock()
+	if known != nil {
+		return known.Clone(), nil
+	}
+	current := &analysis{enricher: e, snapshot: snapshot, report: facts.NewRollbackReport()}
+	limited, cancel := context.WithTimeout(ctx, analysisTime)
+	defer cancel()
+	if err := current.run(limited); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if stopsPolling(err) {
+			return nil, err
+		}
+		current.raise("", current.explain(limited, err))
+	}
+	if !slices.ContainsFunc(current.report.Reasons, func(reason facts.RollbackReason) bool { return slices.Contains(passingCodes, reason.Code) }) {
+		e.mutex.Lock()
+		defer e.mutex.Unlock()
+		if len(e.reports) >= maxCachedReports {
+			clear(e.reports)
+		}
+		e.reports[key] = current.report
+	}
+	return current.report.Clone(), nil
+}
+
+func stopsPolling(err error) bool {
+	var limited *github.RateLimitError
+	return errors.As(err, &limited) || errors.Is(err, github.ErrCredentials)
+}
+
+type analysis struct {
+	enricher *Enricher
+	snapshot *facts.Snapshot
+	report   *facts.RollbackReport
+	before   revision
+	after    revision
+}
+
+func (a *analysis) raise(source string, reason problem) {
+	a.report.Raise(facts.RollbackReason{Code: reason.code, Source: source, Detail: safetext.Line(reason.detail, render.MaxDetailBytes)})
+}
+
+func (a *analysis) explain(ctx context.Context, err error) problem {
+	var known problem
+	switch {
+	case ctx.Err() != nil:
+		return problem{facts.RenderTimedOut, "the analysis took too long"}
+	case errors.As(err, &known):
+		return known
+	default:
+		a.log(ctx, "repository content", err)
+		return problem{facts.SourceUnavailable, "the files of the repository could not be read"}
+	}
+}
+
+func (a *analysis) unavailable(ctx context.Context, what string, err error) error {
+	a.log(ctx, what, err)
+	return problemf(facts.SourceUnavailable, "%s could not be downloaded", what)
+}
+
+func (a *analysis) log(ctx context.Context, what string, err error) {
+	subject := a.snapshot.Subject
+	a.enricher.options.Logger.WarnContext(ctx, "rollback analysis is incomplete", "repository", subject.Repository, "number", subject.Number, "missing", what, "error", err)
+}
+
+func (a *analysis) run(ctx context.Context) error {
+	repository := a.snapshot.Subject.Repository
+	rules := a.enricher.rules(repository)
+	if len(rules) == 0 {
+		return problemf(facts.NotCovered, "no chart or kustomization is configured for this repository")
+	}
+	source := a.enricher.options.Repository
+	start, err := source.MergeBase(ctx, repository, a.snapshot.BaseSHA, a.snapshot.Subject.HeadSHA)
+	if err != nil {
+		return err
+	}
+	contents := &blobs{repository: repository, source: source, known: map[string][]byte{}}
+	for commit, side := range map[string]*revision{start: &a.before, a.snapshot.Subject.HeadSHA: &a.after} {
+		entries, err := source.Tree(ctx, repository, commit)
+		if err != nil {
+			return err
+		}
+		*side = newRevision(entries, contents)
+	}
+	changed := changedPaths(a.before, a.after)
+	covered := map[string]bool{}
+	affected := 0
+	for _, unit := range a.units(rules) {
+		taking, err := a.affected(ctx, unit, changed)
+		if stopsPolling(err) {
+			return err
+		}
+		if err == nil && len(taking) == 0 {
+			continue
+		}
+		if affected++; affected > maxUnits {
+			return problemf(facts.RenderTooLarge, "it changes more than %d charts and kustomizations", maxUnits)
+		}
+		unused, err := a.examine(ctx, unit, err)
+		if err != nil {
+			return err
+		}
+		for _, file := range taking {
+			covered[file] = covered[file] || !slices.Contains(unused, file)
+		}
+	}
+	a.nameUncovered(slices.DeleteFunc(changed, func(file string) bool { return covered[file] }))
+	return nil
+}
+
+func (e *Enricher) rules(repository string) []Rule {
+	for name, rules := range e.options.Rules {
+		if strings.EqualFold(name, repository) {
+			return rules
+		}
+	}
+	return nil
+}
+
+func (a *analysis) units(rules []Rule) []render.Unit {
+	kinds := map[string]render.Kind{render.ChartFile: render.Chart}
+	for _, name := range render.KustomizationNames {
+		kinds[name] = render.Kustomization
+	}
+	var units []render.Unit
+	for _, side := range []revision{a.before, a.after} {
+		for file := range side.entries {
+			kind, isRoot := kinds[path.Base(file)]
+			directory := path.Dir(file)
+			known := slices.ContainsFunc(units, func(unit render.Unit) bool { return unit.Kind == kind && unit.Directory == directory })
+			if !isRoot || known {
+				continue
+			}
+			if index := slices.IndexFunc(rules, func(rule Rule) bool { return rule.covers(kind, directory) }); index >= 0 {
+				units = append(units, rules[index].unit(kind, directory))
+			}
+		}
+	}
+	slices.SortFunc(units, func(first, second render.Unit) int {
+		return strings.Compare(first.Directory+string(first.Kind), second.Directory+string(second.Kind))
+	})
+	return units
+}
+
+func (a *analysis) affected(ctx context.Context, unit render.Unit, changed []string) ([]string, error) {
+	before, beforeErr := a.before.inputs(ctx, unit)
+	after, afterErr := a.after.inputs(ctx, unit)
+	taking := slices.DeleteFunc(slices.Clone(changed), func(file string) bool { return !before.contain(file) && !after.contain(file) })
+	return taking, errors.Join(beforeErr, afterErr)
+}
+
+func (a *analysis) nameUncovered(files []string) {
+	if len(files) == 0 {
+		return
+	}
+	named := strings.Join(files[:min(len(files), maxNamedFiles)], ", ")
+	if len(files) > maxNamedFiles {
+		named += fmt.Sprintf(" and %d more", len(files)-maxNamedFiles)
+	}
+	a.raise("", problem{facts.NotCovered, "no rendering shows the effect of " + named})
+}
+
+// examine renders one unit and adds what it finds to the report. It returns
+// the changed files that the rendering does not use.
+func (a *analysis) examine(ctx context.Context, unit render.Unit, err error) ([]string, error) {
+	summary := facts.RenderedSource{Path: unit.Directory}
+	var response render.Response
+	if err == nil {
+		response, err = a.compare(ctx, unit, &summary)
+	}
+	if stopsPolling(err) {
+		return nil, err
+	}
+	if err != nil {
+		a.raise(unit.Directory, a.explain(ctx, err))
+		return nil, nil
+	}
+	summary.Added, summary.Changed, summary.Removed, summary.LeftOut = response.Added, response.Changed, response.Removed, response.LeftOut
+	a.report.Rendered = append(a.report.Rendered, summary)
+	for _, reason := range response.Reasons {
+		a.raise(unit.Directory, problem{reason.Code, reason.Detail})
+	}
+	if response.Tool != "" && !slices.Contains(a.report.Tools, response.Tool) {
+		a.report.Tools = append(a.report.Tools, response.Tool)
+	}
+	a.addDiff(unit, response)
+	return response.Unused, nil
+}
+
+func (a *analysis) addDiff(unit render.Unit, response render.Response) {
+	a.report.DiffTruncated = a.report.DiffTruncated || response.DiffTruncated
+	if response.Diff == "" {
+		return
+	}
+	section := fmt.Sprintf("# %s %s\n%s", unit.Kind, unit.Directory, response.Diff)
+	if len(a.report.Diff)+len(section) > maxReportBytes {
+		a.report.DiffTruncated = true
+		return
+	}
+	a.report.Diff += section
+}
+
+func (a *analysis) compare(ctx context.Context, unit render.Unit, summary *facts.RenderedSource) (render.Response, error) {
+	if !a.before.holds(unit) || !a.after.holds(unit) {
+		return render.Response{}, problemf(facts.LayoutUnsupported, "it exists only before or only after the update")
+	}
+	request := render.Request{Unit: unit}
+	var versions [][]dependency
+	for _, side := range []struct {
+		revision revision
+		source   *render.Source
+	}{{a.before, &request.Before}, {a.after, &request.After}} {
+		needed, err := a.collect(ctx, unit, side.revision, side.source, summary)
+		if err != nil {
+			return render.Response{}, err
+		}
+		versions = append(versions, needed)
+	}
+	for _, current := range versions[1] {
+		previous := previousVersion(versions[0], current)
+		if previous != "" && !a.alreadyListed(current) {
+			a.report.Raise(judgeVersion("chart "+current.Name, previous, current.Version, version.Classify(previous, current.Version))...)
+		}
+	}
+	response, err := a.enricher.options.Renderer.Render(ctx, request)
+	if err != nil && ctx.Err() == nil {
+		a.log(ctx, "rendering of "+unit.Directory, err)
+		return response, problemf(facts.WorkerUnavailable, "the render worker did not answer as expected")
+	}
+	return response, err
+}
+
+func (a *analysis) alreadyListed(current dependency) bool {
+	return slices.ContainsFunc(a.snapshot.Updates, func(update facts.Update) bool {
+		return update.NewVersion == current.Version && (update.Package == current.Name || strings.HasSuffix(update.Package, "/"+current.Name))
+	})
+}
+
+func (a *analysis) collect(ctx context.Context, unit render.Unit, side revision, source *render.Source, summary *facts.RenderedSource) ([]dependency, error) {
+	needed, err := side.inputs(ctx, unit)
+	if err != nil {
+		return nil, err
+	}
+	source.Files, err = side.load(ctx, needed.files)
+	if err != nil {
+		return nil, err
+	}
+	var dependencies []dependency
+	var used []facts.ArchiveUsed
+	if unit.Kind == render.Chart {
+		if dependencies, err = side.dependencies(ctx, unit.Directory); err != nil {
+			return nil, err
+		}
+		var charts []render.File
+		charts, used, err = a.downloadCharts(ctx, unit.Directory, dependencies)
+		source.Files = append(source.Files, charts...)
+	} else {
+		source.Remotes, used, err = a.downloadRemotes(ctx, needed.remotes)
+	}
+	for _, archive := range used {
+		if !slices.Contains(summary.Archives, archive) {
+			summary.Archives = append(summary.Archives, archive)
+		}
+	}
+	return dependencies, err
+}

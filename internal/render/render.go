@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -97,6 +98,8 @@ type Response struct {
 // ErrMalformed means the worker's answer does not follow the contract.
 var ErrMalformed = errors.New("malformed answer from the render worker")
 
+var reasonCode = regexp.MustCompile(`^[a-z][a-z-]{0,39}$`)
+
 // Client sends requests to a worker.
 type Client struct {
 	URL  string
@@ -143,7 +146,7 @@ func parseResponse(body []byte) (Response, error) {
 		return Response{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	negative := min(response.Added, response.Changed, response.Removed) < 0
-	unnamed := slices.ContainsFunc(response.Reasons, func(reason facts.RollbackReason) bool { return reason.Code == "" })
+	unnamed := slices.ContainsFunc(response.Reasons, func(reason facts.RollbackReason) bool { return !reasonCode.MatchString(string(reason.Code)) })
 	if response.Reasons == nil || negative || unnamed || len(response.Reasons) > MaxReasons+1 || len(response.Diff) > MaxDiffBytes {
 		return Response{}, ErrMalformed
 	}

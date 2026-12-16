@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 )
 
 const (
@@ -147,7 +148,7 @@ func (r *Resolver) crates(ctx context.Context, update facts.Update) (facts.Relea
 
 func (r *Resolver) githubTag(ctx context.Context, repository string, update facts.Update) (facts.Release, error) {
 	release := facts.Release{Source: "https://github.com/" + update.Package + "/releases/tag/" + url.PathEscape(update.NewVersion)}
-	if update.NewVersion == "" {
+	if update.NewVersion == "" || !github.ValidRepository(update.Package) {
 		return release, errUnsupported
 	}
 	commit, err := r.github.TagCommit(ctx, repository, update.Package, update.NewVersion)

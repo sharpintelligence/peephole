@@ -178,16 +178,12 @@ func containsAll(known, wanted []facts.Hash) bool {
 func predecessor(before []pin, current pin) pin {
 	var best pin
 	for _, candidate := range before {
-		if candidate.changed && (best.name == "" || version.Classify(best.version, candidate.version) != version.Unknown) {
+		if candidate.changed && (best.name == "" || version.Classify(best.version, current.version) == version.Unknown) {
 			best = candidate
 		}
 	}
-	if best.name == "" {
-		for _, candidate := range before {
-			if candidate.version == current.version {
-				return candidate
-			}
-		}
+	if index := slices.IndexFunc(before, func(candidate pin) bool { return candidate.version == current.version }); best.name == "" && index >= 0 {
+		return before[index]
 	}
 	return best
 }

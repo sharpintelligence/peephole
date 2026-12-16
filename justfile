@@ -4,6 +4,8 @@ version := env("PEEPHOLE_VERSION", "dev")
 image_name := env("PEEPHOLE_IMAGE", "peephole")
 govulncheck_version := "v1.10.0"
 buildinfo_package := "github.com/sharpintelligence/peephole/internal/buildinfo"
+test_database_port := env("PEEPHOLE_TEST_DATABASE_PORT", "55432")
+test_database_image := "mirror.gcr.io/library/postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
 ldflags := "-s -w -X " + buildinfo_package + ".version=" + version
 
 default:
@@ -33,6 +35,14 @@ test *args:
 coverage:
     go test -race -coverprofile=coverage.out ./...
     go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'
+
+# start a throwaway Postgres for the tests and print the variable that selects it
+database:
+    docker run -d --rm --name peephole-test-database -e POSTGRES_PASSWORD=peephole -e POSTGRES_DB=peephole_test -p 127.0.0.1:{{test_database_port}}:5432 {{test_database_image}} -c max_connections=500
+    @echo "export PEEPHOLE_TEST_DATABASE_URL='postgres://postgres:peephole@127.0.0.1:{{test_database_port}}/peephole_test?sslmode=disable'"
+
+database-stop:
+    docker stop peephole-test-database
 
 build:
     CGO_ENABLED=0 go build -trimpath -ldflags {{quote(ldflags)}} -o bin/peephole ./cmd/peephole

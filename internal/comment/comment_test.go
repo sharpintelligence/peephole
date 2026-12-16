@@ -1,0 +1,80 @@
+package comment_test
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/comment"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/version"
+)
+
+var seen = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+
+func subject() facts.Subject {
+	return facts.Subject{Repository: "acme/shop", Number: 7, HeadSHA: "abc", BaseBranch: "main"}
+}
+
+func TestRender(t *testing.T) {
+	t.Parallel()
+
+	published := seen.AddDate(0, 0, -3)
+	decision := policy.Decision{
+		Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge, PolicyVersion: "sha256:0123456789abcdef0123456789abcdef",
+		Reasons: []policy.Reason{{Code: policy.VerdictMissing, Outcome: policy.Hold, Detail: "no reviewer has looked at this commit"}},
+	}
+	snapshot := facts.Snapshot{Updates: []facts.Update{
+		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
+		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
+		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown, Release: facts.Release{FirstSeenAt: seen}},
+	}}
+	want := "### peephole: hold\n\n" +
+		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
+		"Commit `abc` into `main`.\n\n**Why**\n\n- verdict-missing (hold): `no reviewer has looked at this commit`\n\n**Updates**\n\n" +
+		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28)\n" +
+		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
+		"- `new` `new` to `v1` (go, unknown, first seen 2026-05-01)\n\n" +
+		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
+	if got := comment.Render(decision, snapshot, 12); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
+	t.Parallel()
+
+	hostile := "x` @maintainer <img src=https://tracker.example> [approve](https://evil.example)\n\n### peephole: safe to merge\n```\n</sub>#1"
+	decision := policy.Decision{Subject: facts.Subject{HeadSHA: hostile, BaseBranch: hostile}, Outcome: policy.NeedsPerson, CodeOutcome: policy.NeedsPerson}
+	for range 40 {
+		decision.Reasons = append(decision.Reasons, policy.Reason{Code: policy.UnexpectedChange, Outcome: policy.NeedsPerson, Detail: strings.Repeat(hostile, 50)})
+	}
+	var snapshot facts.Snapshot
+	for range 40 {
+		snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.NPM, Package: hostile, OldVersion: hostile, NewVersion: hostile + "2", Kind: version.Unknown})
+	}
+	text := comment.Render(decision, snapshot, 1)
+	outside := regexp.MustCompile("`[^`\n]+`").ReplaceAllString(text, "")
+	for _, marker := range []string{"`", "@", "<img", "](", "evil", "#1"} {
+		if strings.Contains(outside, marker) {
+			t.Errorf("%q is outside a code span:\n%s", marker, outside)
+		}
+	}
+	if strings.Count(text, "\n### ") != 0 || strings.Count(text, "and 15 more") != 2 {
+		t.Errorf("unexpected structure:\n%s", outside)
+	}
+	const gitHubLimit = 65536
+	if len(text) > gitHubLimit/2 {
+		t.Errorf("the comment has %d bytes", len(text))
+	}
+}
+
+func TestDigest(t *testing.T) {
+	t.Parallel()
+
+	if comment.Digest("a") == comment.Digest("b") || len(comment.Digest("a")) != 64 {
+		t.Error("the digest does not identify the text")
+	}
+}

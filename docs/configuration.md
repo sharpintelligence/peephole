@@ -1,0 +1,130 @@
+# Configuration
+
+Two YAML files: `config.yaml` says how peephole is connected, `policy.yaml` says what may merge. Both are strict. An unknown or repeated field, a missing `version` or a second document is an error. Check them with:
+
+```sh
+peephole config validate --config config.yaml
+```
+
+Neither file holds a secret. Secrets are read from files named in `config.yaml`.
+
+## config.yaml
+
+```yaml
+version: 1
+policy_file: policy.yaml
+repositories: [acme/shop]
+database:
+  url_file: /run/secrets/database-url
+github:
+  token_file: /run/secrets/github-token
+comments:
+  enabled: true
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `version` | required | `1` |
+| `mode` | `shadow` | The only supported value. `approve` is refused. |
+| `policy_file` | required | Relative to `config.yaml`, or absolute |
+| `repositories` | required | `owner/name` of each repository to watch |
+| `database.url_file` | required | File with a `postgres://` URL |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `poll_interval` | `5m` | Between `1m` and `1h` |
+| `comments.enabled` | `false` | Keep one comment on each pull request |
+| `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
+
+### GitHub credentials
+
+Set exactly one.
+
+```yaml
+github:
+  token_file: /run/secrets/github-token
+```
+
+The file is read again for every request, so the token can be rotated.
+
+```yaml
+github:
+  app:
+    app_id: "12345"
+    private_key_file: /run/secrets/app.pem
+```
+
+Each token is issued for one repository with only the permissions below.
+
+```yaml
+github:
+  token_endpoint:
+    url: https://tokens.example/github
+    bearer_file: /run/secrets/bearer
+```
+
+peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content of bearer_file>` and expects `{"token": "...", "expires_at": "2026-01-02T03:04:05Z"}`. The bearer is read again for every call. Redirects are not followed.
+
+| Permission | Access | Used for |
+| --- | --- | --- |
+| Metadata | read | Always needed |
+| Contents | read | Commits, changed files, who pushed to the branch |
+| Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
+| Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
+
+Never give peephole write access to contents. It has no use for it.
+
+### Database
+
+Postgres with a database or schema of its own. `serve` applies its migrations at start. Several replicas can run: one of them works on a repository at a time.
+
+The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
+
+## policy.yaml
+
+```yaml
+version: 1
+update_bot:
+  id: 29139614
+  login: renovate[bot]
+required_checks:
+  acme/shop:
+    - {name: test, app_id: 15368}
+    - {name: build image, app_id: 15368, paths: ["images/**"]}
+never_approve_paths: ["deploy/payments/**"]
+protected:
+  peephole:
+    packages: ["registry.example/tools/peephole"]
+    paths: ["deploy/peephole/**"]
+  merger:
+    packages: ["registry.example/tools/merger"]
+    paths: ["deploy/merger/**"]
+  reviewer:
+    packages: ["registry.example/models/**"]
+    paths: ["deploy/reviewer/**"]
+security_soak:
+  severities: [critical, high]
+  soak: 0s
+rules:
+  - name: everyday images
+    datasources: [docker]
+    packages: ["**"]
+    paths: ["deploy/**"]
+    kinds: [digest, patch, minor]
+    soak: 7d
+```
+
+| Field | Meaning |
+| --- | --- |
+| `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
+| `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A repository without any is held. |
+| `never_approve_paths` | More paths that always need a person |
+| `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
+| `security_soak` | Replaces the soak for a package in which the update fixes an advisory of a named severity. Without it, nothing shortens a soak. |
+| `rules` | What may merge. The default is nothing. |
+
+A rule matches a package update when its `datasources`, `packages`, `kinds` and, if set, `repositories` all match. The first match counts. Every update in a pull request needs a rule, and every changed file must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Packages that only appear in a lock file wait for the longest soak of all rules.
+
+- `datasources`: `docker`, `github`, `go`, `helm`, `npm`, `pypi`, `crate`.
+- `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
+- In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
+
+The policy version in the log and in comments is the SHA-256 of the file.

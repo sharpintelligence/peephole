@@ -369,9 +369,16 @@ func VersionsAgree(title string, updates []facts.Update) bool {
 	}
 	announced := strings.TrimPrefix(version.Trim(match[1]), "v")
 	return slices.ContainsFunc(updates, func(update facts.Update) bool {
+		if commit := goCommit.FindStringSubmatch(update.NewVersion); commit != nil && strings.HasPrefix(announced, commit[1][:shortestCommit]) {
+			return strings.HasPrefix(commit[1], announced) || strings.HasPrefix(announced, commit[1])
+		}
 		return announces(announced, strings.TrimPrefix(strings.ToLower(update.NewVersion), "v")) || announces(announced, strings.TrimPrefix(update.NewDigest, digestAlgorithm))
 	})
 }
+
+const shortestCommit = 7
+
+var goCommit = regexp.MustCompile(`-([0-9a-f]{12})$`)
 
 var announcedVersion = regexp.MustCompile(`(?:\bto|→|➔|➜)\s+([\^~>=]*v?\d[\w.+-]*|[0-9a-f]{7,40})\b`)
 

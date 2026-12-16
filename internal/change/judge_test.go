@@ -153,12 +153,18 @@ func genuine(update facts.Update) facts.ContentState {
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
 	t.Helper()
-	rules, err := policy.Parse([]byte(judgePolicy))
+	return judgeWith(t, judgePolicy, files, func(*facts.Snapshot) {})
+}
+
+var judgedAt = time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
+
+func judgeWith(t *testing.T, policyText string, files []change.File, adjust func(*facts.Snapshot)) (policy.Decision, change.Result) {
+	t.Helper()
+	rules, err := policy.Parse([]byte(policyText))
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
-	long := now.AddDate(0, -2, 0)
+	long := judgedAt.AddDate(0, -2, 0)
 	result := change.Analyze(files)
 	for index := range result.Updates {
 		result.Updates[index].Release = facts.Release{Availability: facts.Available, PublishedAt: &long, FirstSeenAt: long, Content: genuine(result.Updates[index])}
@@ -174,7 +180,8 @@ func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
 	for _, file := range files {
 		snapshot.Files = append(snapshot.Files, file.Path)
 	}
-	return rules.Evaluate(snapshot, nil, now), result
+	adjust(&snapshot)
+	return rules.Evaluate(snapshot, nil, judgedAt), result
 }
 
 func explain(result change.Result) string {

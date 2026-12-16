@@ -7,6 +7,7 @@
 package change
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"slices"
@@ -110,7 +111,7 @@ func Analyze(files []File) Result {
 			}
 			parse, _ := lockParserFor(file.Path)
 			before, after := parse(file.Before), parse(file.After)
-			collect(file.Path, compareLocks(file.Path, before, after))
+			collect(file.Path, withoutBlindSpot(file, compareLocks(file.Path, before, after)))
 			locks[path.Dir(file.Path)] = append(locks[path.Dir(file.Path)], after)
 			continue
 		}
@@ -124,8 +125,10 @@ func Analyze(files []File) Result {
 		}
 		collect(file.Path, readPins(file.Path, hunks))
 	}
-	for filePath, found := range readGoModules(files) {
-		collect(filePath, found)
+	for _, file := range files {
+		if found, read := readGoModule(file, files); read {
+			collect(file.Path, withoutBlindSpot(file, found))
+		}
 	}
 	for _, manifest := range manifests {
 		moves = append(moves, resolveManifest(manifest, locks)...)
@@ -136,6 +139,16 @@ func Analyze(files []File) Result {
 		return strings.Compare(first.Path+"\x00"+first.Text, second.Path+"\x00"+second.Text)
 	})
 	return result
+}
+
+// withoutBlindSpot reports a file whose text changed although the comparison
+// found nothing, so that a part no parser looks at cannot change unseen.
+func withoutBlindSpot(file File, found findings) findings {
+	explained := len(found.moves) + len(found.manifests) + len(found.removed) + len(found.unexpected)
+	if explained == 0 && !bytes.Equal(file.Before, file.After) {
+		found.unexpected = append(found.unexpected, wholeFile+" changed, but not in anything peephole understands")
+	}
+	return found
 }
 
 // resolveManifest finds what the nearest lock file installs for a changed

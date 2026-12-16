@@ -1,0 +1,189 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+)
+
+const maxUpdates = 200
+
+// errMoved means the pull request changed while it was examined, so the facts belong to nothing.
+var errMoved = errors.New("the pull request changed while it was examined")
+
+// GitHub is what the controller needs from the GitHub client.
+type GitHub interface {
+	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
+	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
+	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
+	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
+	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
+	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
+	UpdateComment(ctx context.Context, repository string, id int64, text string) error
+	Remaining() int
+}
+
+// Releases looks up what a registry says about an update.
+type Releases interface {
+	Resolve(ctx context.Context, repository string, update facts.Update) (facts.Release, error)
+}
+
+// Ledger remembers when a version with some content was first seen.
+type Ledger interface {
+	FirstSeen(ctx context.Context, update facts.Update, content string) (time.Time, error)
+}
+
+// Enricher adds facts another component established, such as an advisory
+// scan. When it fails, the snapshot is marked incomplete and holds.
+type Enricher interface {
+	Name() string
+	Enrich(ctx context.Context, snapshot *facts.Snapshot) error
+}
+
+type gatherer struct {
+	gitHub    GitHub
+	releases  Releases
+	ledger    Ledger
+	enrichers []Enricher
+	logger    *slog.Logger
+	now       func() time.Time
+}
+
+func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
+	pull, err := g.gitHub.PullRequest(ctx, repository, number)
+	if err != nil {
+		return facts.Snapshot{}, err
+	}
+	snapshot := describePull(repository, pull)
+	for _, step := range []struct {
+		name string
+		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
+	}{
+		{"commits and files", g.addChange},
+		{"push history", g.addPushes},
+		{"checks", g.addChecks},
+	} {
+		if err := step.run(ctx, pull, &snapshot); err != nil {
+			if mustStop(ctx, err) {
+				return facts.Snapshot{}, err
+			}
+			g.markIncomplete(ctx, &snapshot, step.name, err)
+		}
+	}
+	if err := g.addReleases(ctx, &snapshot); err != nil {
+		return facts.Snapshot{}, err
+	}
+	for _, enricher := range g.enrichers {
+		if err := enricher.Enrich(ctx, &snapshot); err != nil {
+			if mustStop(ctx, err) {
+				return facts.Snapshot{}, err
+			}
+			g.markIncomplete(ctx, &snapshot, enricher.Name(), err)
+		}
+	}
+	latest, err := g.gitHub.PullRequest(ctx, repository, number)
+	if err != nil {
+		return facts.Snapshot{}, err
+	}
+	if latest.HeadSHA != pull.HeadSHA || latest.BaseBranch != pull.BaseBranch || latest.BaseSHA != pull.BaseSHA {
+		return facts.Snapshot{}, errMoved
+	}
+	snapshot.Open, snapshot.Draft, snapshot.Mergeable = latest.Open, latest.Draft, latest.Mergeable
+	snapshot.CollectedAt = g.now()
+	return snapshot, nil
+}
+
+func mustStop(ctx context.Context, err error) bool {
+	var limited *github.RateLimitError
+	return ctx.Err() != nil || errors.As(err, &limited) || errors.Is(err, github.ErrCredentials)
+}
+
+func (g gatherer) markIncomplete(ctx context.Context, snapshot *facts.Snapshot, name string, err error) {
+	g.logger.WarnContext(ctx, "facts are incomplete", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "missing", name, "error", err)
+	snapshot.Incomplete = append(snapshot.Incomplete, name+" could not be read in full")
+}
+
+func describePull(repository string, pull github.PullRequest) facts.Snapshot {
+	return facts.Snapshot{
+		Subject: facts.Subject{Repository: repository, Number: pull.Number, HeadSHA: pull.HeadSHA, BaseBranch: pull.BaseBranch},
+		Title:   pull.Title, URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
+		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author,
+	}
+}
+
+func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
+	comparison, err := g.gitHub.Compare(ctx, snapshot.Subject.Repository, pull.BaseSHA, pull.HeadSHA)
+	if err != nil {
+		return err
+	}
+	snapshot.Commits = comparison.Commits
+	for _, file := range comparison.Files {
+		snapshot.Files = append(snapshot.Files, file.Path)
+	}
+	found := change.Analyze(comparison.Files)
+	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = found.Updates, found.Unexpected, found.SecretFiles
+	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
+	if !change.VersionsAgree(pull.Title, found.Updates) {
+		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
+	}
+	if len(comparison.Commits) != pull.Commits || len(comparison.Files) != pull.ChangedFiles {
+		return fmt.Errorf("%w: the pull request has %d commits and %d files, the comparison %d and %d",
+			github.ErrIncomplete, pull.Commits, pull.ChangedFiles, len(comparison.Commits), len(comparison.Files))
+	}
+	return nil
+}
+
+func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
+	if !strings.EqualFold(pull.HeadRepository, snapshot.Subject.Repository) {
+		return nil
+	}
+	pushes, err := g.gitHub.Pushes(ctx, snapshot.Subject.Repository, pull.HeadBranch)
+	snapshot.Pushes = pushes
+	return err
+}
+
+func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
+	checks, err := g.gitHub.Checks(ctx, snapshot.Subject.Repository, pull.HeadSHA)
+	snapshot.Checks = checks
+	return err
+}
+
+func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) error {
+	if len(snapshot.Updates) > maxUpdates {
+		snapshot.Incomplete = append(snapshot.Incomplete, fmt.Sprintf("the change has %d updates, more than the %d that are looked up", len(snapshot.Updates), maxUpdates))
+		return nil
+	}
+	for index := range snapshot.Updates {
+		update := &snapshot.Updates[index]
+		release, err := g.releases.Resolve(ctx, snapshot.Subject.Repository, *update)
+		if err != nil {
+			if mustStop(ctx, err) {
+				return err
+			}
+			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
+		}
+		release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update, contentKey(*update))
+		if err != nil {
+			return err
+		}
+		update.Release = release
+	}
+	return nil
+}
+
+func contentKey(update facts.Update) string {
+	parts := []string{update.NewDigest}
+	for _, hash := range update.Hashes {
+		parts = append(parts, hash.Label+":"+hash.Value)
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, " ")
+}

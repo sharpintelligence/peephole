@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func TestRun(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
-			code := cli.Run(test.args, &stdout, &stderr, testBuild)
+			code := cli.Run(t.Context(), test.args, &stdout, &stderr, testBuild)
 			if code != test.wantCode {
 				t.Errorf("exit code = %d, want %d", code, test.wantCode)
 			}
@@ -90,7 +91,7 @@ func TestRunHelp(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
-			code := cli.Run([]string{flag}, &stdout, &stderr, testBuild)
+			code := cli.Run(t.Context(), []string{flag}, &stdout, &stderr, testBuild)
 			if code != cli.ExitSuccess {
 				t.Errorf("exit code = %d, want %d", code, cli.ExitSuccess)
 			}
@@ -135,7 +136,7 @@ func TestRunWriteFailures(t *testing.T) {
 			t.Parallel()
 
 			stderr := test.stderr()
-			code := cli.Run(test.args, test.stdout(), stderr, testBuild)
+			code := cli.Run(t.Context(), test.args, test.stdout(), stderr, testBuild)
 			if code != cli.ExitFailure {
 				t.Errorf("exit code = %d, want %d", code, cli.ExitFailure)
 			}
@@ -148,7 +149,7 @@ func TestRunWriteFailures(t *testing.T) {
 
 func ExampleRun() {
 	var stdout, stderr bytes.Buffer
-	code := cli.Run([]string{"version"}, &stdout, &stderr, testBuild)
+	code := cli.Run(context.Background(), []string{"version"}, &stdout, &stderr, testBuild)
 	fmt.Print(stdout.String())
 	fmt.Println(code)
 	// Output:

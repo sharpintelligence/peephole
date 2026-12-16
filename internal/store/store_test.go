@@ -163,20 +163,54 @@ func TestRecordSkipsRepetition(t *testing.T) {
 	approval := decision("a")
 	approval.Outcome, approval.CodeOutcome = policy.Merge, policy.Merge
 	approval.Verdict = &review.Verdict{Model: "test-model"}
-	for _, expiry := range []time.Duration{-time.Second, time.Hour} {
+	for _, expiry := range []time.Duration{-time.Second, time.Hour, 2 * time.Hour} {
 		at := time.Now().Add(expiry)
 		approval.ExpiresAt = &at
 		if _, recorded := record(approval, build); !recorded {
-			t.Error("an approval was not recorded although the latest one had expired")
+			t.Error("an approval was not recorded")
 		}
 	}
-	if _, recorded := record(approval, build); recorded {
-		t.Error("an approval that is still valid was recorded again")
+	var latestExpiry time.Time
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT expires_at FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&latestExpiry); err != nil || time.Until(latestExpiry) < time.Hour {
+		t.Errorf("the log says the approval expires at %v, %v; want the renewed expiry", latestExpiry, err)
 	}
 	var model, policyVersion string
 	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT model, policy_version FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&model, &policyVersion); err != nil || model != "test-model" || policyVersion != "sha256:p" {
 		t.Errorf("model %q, policy %q, %v", model, policyVersion, err)
 	}
+}
+
+func TestZeroCharactersDoNotKeepADecisionOutOfTheLog(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	lease := acquire(t, database)
+	const hostile = "a\x00b \\u0000 \\"
+	facts := snapshot(7, "a")
+	facts.Title, facts.Author.Login, facts.Unexpected = hostile, hostile, append(facts.Unexpected, line(hostile))
+	refusal := decision("a", policy.Reason{Code: policy.ReleaseWithdrawn, Outcome: policy.Hold, Detail: hostile})
+	refusal.Verdict = &review.Verdict{Model: hostile, Summary: hostile}
+	if _, err := database.SaveSnapshot(t.Context(), lease, facts); err != nil {
+		t.Error(err)
+	}
+	if _, recorded, err := database.Record(t.Context(), lease, refusal, facts, build); err != nil || !recorded {
+		t.Errorf("recorded = %t, %v", recorded, err)
+	}
+	if _, err := database.FirstSeen(t.Context(), updateOf(hostile), hostile); err != nil {
+		t.Error(err)
+	}
+	var detail, title string
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT reasons->0->>'detail', facts->>'title' FROM decisions`).Scan(&detail, &title); err != nil || detail != "a\uFFFDb \\u0000 \\" || title != detail {
+		t.Errorf("detail %q, title %q, %v", detail, title, err)
+	}
+}
+
+func line(text string) facts.Line {
+	return facts.Line{Path: text, Text: text}
+}
+
+func updateOf(name string) facts.Update {
+	return facts.Update{Datasource: facts.NPM, Registry: name, Package: name, NewVersion: name}
 }
 
 func TestLeases(t *testing.T) {

@@ -1,342 +1,424 @@
 package change
 
 import (
-	"net/url"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
-type reader func(filePath string, hunks []hunk) (pinChange, []string)
-
-// lockEntries reads one side of a hunk. It returns the pins it found and the
-// indexes of lines whose hashes belong to one of them.
-type lockEntries func(filePath string, side hunk) (pins []pin, attributed []int)
-
-const (
-	goModuleHash = "module"
-	goFileHash   = "go.mod"
-	npmRegistry  = "registry.npmjs.org"
-	yarnRegistry = "registry.yarnpkg.com"
-	secureScheme = "https://"
-	npmAlias     = "npm:"
-)
-
-var (
-	readers = map[string]reader{
-		"go.mod":              readGoMod,
-		"go.sum":              lockReader(goSumEntries),
-		"package-lock.json":   lockReader(npmLockEntries),
-		"npm-shrinkwrap.json": lockReader(npmLockEntries),
-		"yarn.lock":           lockReader(npmLockEntries),
-		"pnpm-lock.yaml":      lockReader(pnpmLockEntries),
-		"Cargo.lock":          lockReader(tomlLockEntries(facts.Crates)),
-		"uv.lock":             lockReader(tomlLockEntries(facts.PyPI)),
-		"poetry.lock":         lockReader(tomlLockEntries(facts.PyPI)),
-	}
-
-	knownHosts = []string{
-		npmRegistry, yarnRegistry, "pypi.org", "files.pythonhosted.org", "crates.io", "index.crates.io", "static.crates.io",
-	}
-
-	requirementsFile = regexp.MustCompile(`(?i)requirements[^/]*\.(?:txt|in)$`)
-	contentHash      = regexp.MustCompile(`\bsha(?:1|256|384|512)-[A-Za-z0-9+/]{20,}=*|\bh1:[A-Za-z0-9+/]{43}=|\b[0-9a-f]{40,}\b`)
-	address          = regexp.MustCompile(`[a-z][a-z0-9+]*://[^\s"'<>,)}\]]+`)
-
-	goSumLine       = regexp.MustCompile(`^(\S+) (v[^\s/]+)(/go\.mod)? (h1:[A-Za-z0-9+/]{43}=)$`)
-	resolvedLine    = regexp.MustCompile(`^\s*"?resolved"?:? "?(https://[^"#\s]+)(?:#[0-9a-f]{40})?"?,?$`)
-	integrityLine   = regexp.MustCompile(`^\s*"?integrity"?:? "?(sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*)"?,?$`)
-	npmLockKey      = regexp.MustCompile(`^\s*"(?:[^"]*/)?node_modules/((?:@[^/"]+/)?[^/"]+)": \{$`)
-	yarnLockKey     = regexp.MustCompile(`^["@A-Za-z0-9].*@.*:$`)
-	yarnSpecifier   = regexp.MustCompile(`^(@?[^@]+)@(.*)$`)
-	pnpmAlias       = regexp.MustCompile(`^\s+\S+: ['"]?@?[A-Za-z][^\s@():]*@\d`)
-	npmTarball      = regexp.MustCompile(`^/((?:@[^/]+/)?([^/]+))/-/([^/]+)\.tgz$`)
-	pnpmKey         = regexp.MustCompile(`^ {2}'?/?(@?[^@'\s]+)@(\d[^:'(\s]*)'?:$`)
-	pnpmSource      = regexp.MustCompile(`^ {4}resolution:`)
-	pnpmResolution  = regexp.MustCompile(`^ {4}resolution: \{integrity: (sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*)\}$`)
-	tomlTable       = regexp.MustCompile(`^\[\[?[^\]]+\]\]?$`)
-	tomlName        = regexp.MustCompile(`^name = "([^"]+)"$`)
-	tomlVersion     = regexp.MustCompile(`^version = "([^"]+)"$`)
-	tomlChecksum    = regexp.MustCompile(`^checksum = "([0-9a-f]{64})"$`)
-	tomlFileHash    = regexp.MustCompile(`hash = "sha256:([0-9a-f]{64})"`)
-	pythonFile      = regexp.MustCompile(`(?:/|file = ")([A-Za-z0-9][A-Za-z0-9._]*)-(\d[A-Za-z0-9.!+_]*)(?:-[^"/]+\.whl|\.tar\.gz)"`)
-	requirementLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\#]+)\s*(?:;[^\\#]*)?(?:#.*)?\\?$`)
-	requirementHash = regexp.MustCompile(`^\s+--hash=sha256:([0-9a-f]{64})\s*\\?$`)
-	requirementNote = regexp.MustCompile(`^\s*(?:#.*)?$`)
-	goRequirement   = regexp.MustCompile(`^\s*(?:require\s+)?([^\s"]+\.[^\s"]+)\s+(v\d\S*)(?:\s*//\s*(indirect))?$`)
-	goModStructure  = regexp.MustCompile(`^\s*(?:require \(|\))?\s*$`)
-)
-
-func readerFor(filePath string) reader {
-	base := path.Base(filePath)
-	if known, found := readers[base]; found {
-		return known
-	}
-	if requirementsFile.MatchString(base) {
-		return readRequirements
-	}
-	return readPins
+// lock is a lock file as data. Whatever a parser does not fully understand
+// goes to problems with its content, so that a change to it is seen.
+type lock struct {
+	datasource facts.Datasource
+	packages   []lockedPackage
+	roots      map[string]root
+	listsRoots bool
+	direct     map[string]bool
+	rest       map[string]string
+	problems   []string
+	visible    func(slot string) (lockedPackage, bool)
 }
 
-func lockReader(entries lockEntries) reader {
-	return func(filePath string, hunks []hunk) (pinChange, []string) {
-		var found pinChange
-		var unexpected []string
-		hosts := hostsBefore(hunks)
-		for _, lines := range hunks {
-			before, _ := entries(filePath, lines.side(removedLine))
-			side := lines.side(addedLine)
-			after, attributed := entries(filePath, side)
-			found.before = append(found.before, before...)
-			found.after = append(found.after, after...)
-			for index, candidate := range side {
-				if candidate.operation != addedLine {
-					continue
-				}
-				stray := contentHash.MatchString(candidate.text) && !slices.Contains(attributed, index)
-				if stray || foreignHost(candidate.text, hosts) || pnpmAlias.MatchString(candidate.text) {
-					unexpected = append(unexpected, candidate.text)
-				}
-			}
+// lockedPackage is one installed package. Slot is the exact place it is
+// installed for, where the format has one. Fixed holds everything that only
+// a new version may change.
+type lockedPackage struct {
+	name    string
+	version string
+	slot    string
+	hashes  []facts.Hash
+	refs    map[string][]string
+	fixed   string
+	local   bool
+}
+
+// root is a dependency the repository itself asks for.
+type root struct {
+	name       string
+	constraint string
+	version    string
+}
+
+type lockParser func(content []byte) lock
+
+const localSlot = "(local)"
+
+var requirementsFile = regexp.MustCompile(`(?i)requirements[^/]*\.(?:txt|in)$`)
+
+func lockParserFor(filePath string) (lockParser, bool) {
+	switch base := path.Base(filePath); {
+	case base == "package-lock.json", base == "npm-shrinkwrap.json":
+		return parseNPMLock, true
+	case base == "pnpm-lock.yaml":
+		return parsePNPMLock, true
+	case base == "yarn.lock":
+		return parseYarnLock, true
+	case base == "Cargo.lock":
+		return parseCargoLock, true
+	case base == "uv.lock":
+		return parseUVLock, true
+	case base == "poetry.lock":
+		return parsePoetryLock, true
+	case requirementsFile.MatchString(base):
+		return parseRequirements, true
+	default:
+		return nil, false
+	}
+}
+
+func newLock(datasource facts.Datasource) lock {
+	return lock{datasource: datasource, roots: map[string]root{}, direct: map[string]bool{}, rest: map[string]string{}}
+}
+
+func (l *lock) problem(format string, values ...any) {
+	l.problems = append(l.problems, fmt.Sprintf(format, values...))
+}
+
+func canonical(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	return string(encoded)
+}
+
+func (l lock) versions(name string) []string {
+	var found []string
+	for _, installed := range l.packages {
+		if installed.name == name && !slices.Contains(found, installed.version) {
+			found = append(found, installed.version)
 		}
-		return found, unexpected
+	}
+	return found
+}
+
+func (l lock) hashesOf(name, release string) []facts.Hash {
+	var found []facts.Hash
+	for _, installed := range l.packages {
+		if installed.name == name && installed.version == release {
+			found = append(found, installed.hashes...)
+		}
+	}
+	return found
+}
+
+func (p lockedPackage) content() string {
+	hashes := make([]string, len(p.hashes))
+	for index, hash := range p.hashes {
+		hashes[index] = hash.Label + ":" + hash.Value
+	}
+	slices.Sort(hashes)
+	return strings.Join(hashes, " ")
+}
+
+func (p lockedPackage) same(other lockedPackage) bool {
+	return p.name == other.name && p.version == other.version && p.content() == other.content() && p.fixed == other.fixed && canonical(p.refs) == canonical(other.refs)
+}
+
+type comparison struct {
+	findings
+	path   string
+	before lock
+	after  lock
+}
+
+func compareLocks(filePath string, before, after lock) findings {
+	c := comparison{path: filePath, before: before, after: after}
+	c.compareTexts(before.problems, after.problems)
+	for _, key := range slices.Sorted(maps.Keys(union(before.rest, after.rest))) {
+		if before.rest[key] != after.rest[key] {
+			c.unexpected = append(c.unexpected, key+": "+after.rest[key])
+		}
+	}
+	c.compareRoots()
+	c.comparePackages()
+	return c.findings
+}
+
+func union[Value any](first, second map[string]Value) map[string]Value {
+	all := maps.Clone(first)
+	maps.Copy(all, second)
+	return all
+}
+
+func (c *comparison) compareTexts(before, after []string) {
+	remaining := slices.Clone(before)
+	for _, text := range after {
+		if index := slices.Index(remaining, text); index >= 0 {
+			remaining = slices.Delete(remaining, index, index+1)
+			continue
+		}
+		c.unexpected = append(c.unexpected, text)
+	}
+	for _, text := range remaining {
+		c.unexpected = append(c.unexpected, "removed: "+text)
 	}
 }
 
-func hostsBefore(hunks []hunk) []string {
-	hosts := slices.Clone(knownHosts)
-	for _, lines := range hunks {
-		for _, candidate := range lines {
-			if candidate.operation == addedLine {
+func (c *comparison) compareRoots() {
+	for _, slot := range slices.Sorted(maps.Keys(union(c.before.roots, c.after.roots))) {
+		old, existed := c.before.roots[slot]
+		next, exists := c.after.roots[slot]
+		switch {
+		case !existed || !exists:
+			c.unexpected = append(c.unexpected, "dependency "+slot+" added or removed")
+			continue
+		case old == next:
+			continue
+		case old.constraint != next.constraint && version.Trim(old.constraint) == version.Trim(next.constraint):
+			c.unexpected = append(c.unexpected, next.name+": "+old.constraint+" became "+next.constraint)
+			continue
+		}
+		if old.constraint != next.constraint {
+			entry := c.move(next.name, &pin{version: version.Trim(old.constraint), constraint: old.constraint}, pin{version: version.Trim(next.constraint), constraint: next.constraint})
+			c.manifests = append(c.manifests, entry)
+		}
+		if old.version != next.version {
+			c.moves = append(c.moves, c.move(next.name, &pin{version: old.version}, c.installed(next.name, next.version)))
+		}
+	}
+}
+
+func (c *comparison) move(name string, before *pin, after pin) move {
+	return move{subject: subject{datasource: c.after.datasource, name: name}, before: before, after: after, path: c.path, indirect: c.provenIndirect(name)}
+}
+
+// remove records a package that is gone. Only a package the repository
+// provably does not ask for itself may disappear along with an update.
+func (c *comparison) remove(old lockedPackage) {
+	note := old.name + " " + old.version + " in " + c.path
+	if !c.provenIndirect(old.name) {
+		c.unexpected = append(c.unexpected, "removed: "+note)
+		return
+	}
+	c.removed = append(c.removed, note)
+}
+
+func (c *comparison) provenIndirect(name string) bool {
+	return c.before.listsRoots && c.after.listsRoots && !c.before.direct[name] && !c.after.direct[name]
+}
+
+func (c *comparison) installed(name, release string) pin {
+	return pin{version: release, hashes: c.after.hashesOf(name, release)}
+}
+
+func (c *comparison) record(old *lockedPackage, next lockedPackage) {
+	var before *pin
+	if old != nil {
+		before = &pin{version: old.version, hashes: old.hashes}
+	}
+	c.moves = append(c.moves, c.move(next.name, before, pin{version: next.version, hashes: next.hashes}))
+}
+
+// comparePackages pairs what is installed in the same place first, then what
+// is left by name.
+func (c *comparison) comparePackages() {
+	before := slices.Clone(c.before.packages)
+	var fresh []lockedPackage
+	for _, next := range c.after.packages {
+		index := slices.IndexFunc(before, func(old lockedPackage) bool {
+			return old.name == next.name && old.slot == next.slot && (next.slot != "" || old.same(next))
+		})
+		if index < 0 {
+			fresh = append(fresh, next)
+			continue
+		}
+		old := before[index]
+		before = slices.Delete(before, index, index+1)
+		c.compareInPlace(old, next)
+	}
+	names := map[string]bool{}
+	for _, entry := range slices.Concat(before, fresh) {
+		names[entry.name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		named := func(entries []lockedPackage) []lockedPackage {
+			return slices.DeleteFunc(slices.Clone(entries), func(entry lockedPackage) bool { return entry.name != name })
+		}
+		c.compareByName(name, named(before), named(fresh))
+	}
+}
+
+func (c *comparison) compareInPlace(old, next lockedPackage) {
+	if old.local || next.local {
+		if old.version != next.version || old.fixed != next.fixed || old.local != next.local || old.content() != next.content() {
+			c.unexpected = append(c.unexpected, next.name+": a local package changed")
+			return
+		}
+	}
+	if old.version != next.version || old.content() != next.content() {
+		c.record(&old, next)
+		return
+	}
+	if old.fixed != next.fixed {
+		c.unexpected = append(c.unexpected, next.name+" "+next.version+": the entry changed without a new version: "+next.fixed)
+	}
+	c.compareRefs(old, next)
+}
+
+// compareRefs looks at which versions an otherwise unchanged package is tied to.
+func (c *comparison) compareRefs(old, next lockedPackage) {
+	for _, name := range slices.Sorted(maps.Keys(union(old.refs, next.refs))) {
+		before, existed := old.refs[name]
+		after, exists := next.refs[name]
+		if existed != exists {
+			c.unexpected = append(c.unexpected, next.name+" "+next.version+": dependency "+name+" added or removed")
+			continue
+		}
+		gone, fresh := without(before, after), without(after, before)
+		for _, step := range pairVersions(gone, fresh, after) {
+			if !slices.Contains(c.after.versions(name), step.to) {
+				c.unexpected = append(c.unexpected, next.name+" "+next.version+": depends on "+name+" "+step.to+", which is not in the file")
 				continue
 			}
-			for _, raw := range address.FindAllString(candidate.text, -1) {
-				if parsed, err := url.Parse(raw); err == nil {
-					hosts = append(hosts, parsed.Host)
-				}
-			}
+			c.moves = append(c.moves, c.move(name, &pin{version: step.from}, c.installed(name, step.to)))
 		}
 	}
-	return hosts
 }
 
-func foreignHost(text string, hosts []string) bool {
-	return slices.ContainsFunc(address.FindAllString(text, -1), func(raw string) bool {
-		parsed, err := url.Parse(raw)
-		return err != nil || !slices.Contains(hosts, parsed.Host)
-	})
-}
-
-func goSumEntries(filePath string, side hunk) (pins []pin, attributed []int) {
-	for index, candidate := range side {
-		match := goSumLine.FindStringSubmatch(candidate.text)
-		if match == nil {
+func (c *comparison) compareByName(name string, gone, fresh []lockedPackage) {
+	if slices.ContainsFunc(slices.Concat(gone, fresh), func(entry lockedPackage) bool { return entry.local }) {
+		c.unexpected = append(c.unexpected, name+": a local package was added or removed")
+		return
+	}
+	gone, fresh = c.compareVisible(gone, fresh)
+	for index := 0; index < len(fresh); index++ {
+		next := fresh[index]
+		sameVersion := slices.IndexFunc(gone, func(old lockedPackage) bool { return old.version == next.version })
+		if sameVersion < 0 {
 			continue
 		}
-		label := goModuleHash
-		if match[3] != "" {
-			label = goFileHash
-		}
-		attributed = append(attributed, index)
-		pins = append(pins, pin{
-			datasource: facts.Go, name: match[1], version: match[2], path: filePath,
-			hashes: []facts.Hash{{Label: label, Value: match[4]}}, changed: candidate.operation != contextLine,
-		})
+		old := gone[sameVersion]
+		gone = slices.Delete(gone, sameVersion, sameVersion+1)
+		fresh = slices.Delete(fresh, index, index+1)
+		index--
+		c.compareInPlace(old, next)
 	}
-	return pins, attributed
-}
-
-func npmLockEntries(filePath string, side hunk) (pins []pin, attributed []int) {
-	current, holder := -1, ""
-	for index, candidate := range side {
-		changed := candidate.operation != contextLine
-		if name, ok := npmEntryName(candidate.text); ok {
-			current, holder = -1, name
+	used := map[int]bool{}
+	for _, step := range pairVersions(versionsOf(gone), versionsOf(fresh), c.after.versions(name)) {
+		index := slices.IndexFunc(fresh, func(entry lockedPackage) bool { return entry.version == step.to })
+		if index < 0 {
+			c.moves = append(c.moves, c.move(name, &pin{version: step.from}, c.installed(name, step.to)))
 			continue
 		}
-		if match := resolvedLine.FindStringSubmatch(candidate.text); match != nil {
-			current = -1
-			if entry, ok := npmTarballPin(match[1]); ok && entry.name == holder {
-				entry.path, entry.changed = filePath, changed
-				pins = append(pins, entry)
-				current = len(pins) - 1
-				attributed = append(attributed, index)
-			}
+		used[index] = true
+		c.record(&lockedPackage{version: step.from}, fresh[index])
+	}
+	for index, next := range fresh {
+		if !used[index] {
+			c.record(c.earlier(next), next)
+		}
+	}
+	if len(c.after.versions(name)) == 0 {
+		for _, old := range gone {
+			c.remove(old)
+		}
+	}
+}
+
+// compareVisible handles formats in which a place without its own entry falls
+// back to one further up: adding or removing an entry there changes what the
+// packages around it get, even when every version was already in the file.
+func (c *comparison) compareVisible(gone, fresh []lockedPackage) (restGone, restFresh []lockedPackage) {
+	for _, next := range fresh {
+		old, found := c.before.seenFrom(next.slot)
+		if !found {
+			restFresh = append(restFresh, next)
 			continue
 		}
-		if match := integrityLine.FindStringSubmatch(candidate.text); match != nil && current >= 0 {
-			pins[current].hashes = append(pins[current].hashes, facts.Hash{Value: match[1]})
-			pins[current].changed = pins[current].changed || changed
-			attributed = append(attributed, index)
-			current = -1
-		}
+		c.compareInPlace(old, next)
 	}
-	return pins, attributed
-}
-
-// npmEntryName returns the name an entry is installed under. It is empty when
-// the entry stands for another package or for several.
-func npmEntryName(text string) (name string, isEntry bool) {
-	if match := npmLockKey.FindStringSubmatch(text); match != nil {
-		return match[1], true
-	}
-	if !yarnLockKey.MatchString(text) {
-		return "", false
-	}
-	for specifier := range strings.SplitSeq(strings.TrimSuffix(text, ":"), ", ") {
-		match := yarnSpecifier.FindStringSubmatch(strings.Trim(specifier, `"`))
-		if match == nil || name != "" && match[1] != name || strings.HasPrefix(match[2], npmAlias) {
-			return "", true
-		}
-		name = match[1]
-	}
-	return name, true
-}
-
-func npmTarballPin(raw string) (pin, bool) {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host != npmRegistry && parsed.Host != yarnRegistry {
-		return pin{}, false
-	}
-	match := npmTarball.FindStringSubmatch(parsed.Path)
-	if match == nil {
-		return pin{}, false
-	}
-	release, found := strings.CutPrefix(match[3], match[2]+"-")
-	return pin{datasource: facts.NPM, name: match[1], version: release}, found
-}
-
-func pnpmLockEntries(filePath string, side hunk) (pins []pin, attributed []int) {
-	for index, candidate := range side {
-		match := pnpmKey.FindStringSubmatch(candidate.text)
-		if match == nil || index+1 == len(side) || !pnpmSource.MatchString(side[index+1].text) {
+	for _, old := range gone {
+		next, found := c.after.seenFrom(old.slot)
+		if !found {
+			restGone = append(restGone, old)
 			continue
 		}
-		entry := pin{datasource: facts.NPM, name: match[1], version: match[2], path: filePath, changed: candidate.operation != contextLine}
-		if resolution := pnpmResolution.FindStringSubmatch(side[index+1].text); resolution != nil {
-			entry.hashes = []facts.Hash{{Value: resolution[1]}}
-			entry.changed = entry.changed || side[index+1].operation != contextLine
-			attributed = append(attributed, index+1)
-		}
-		pins = append(pins, entry)
+		c.remove(old)
+		c.compareInPlace(old, next)
 	}
-	return pins, attributed
+	return restGone, restFresh
 }
 
-func tomlLockEntries(datasource facts.Datasource) lockEntries {
-	return func(filePath string, side hunk) (pins []pin, attributed []int) {
-		name, current := "", -1
-		for index, candidate := range side {
-			changed := candidate.operation != contextLine
-			switch {
-			case tomlTable.MatchString(candidate.text):
-				name, current = "", -1
-			case tomlName.MatchString(candidate.text):
-				name = tomlName.FindStringSubmatch(candidate.text)[1]
-			case tomlVersion.MatchString(candidate.text) && name != "":
-				pins = append(pins, pin{
-					datasource: datasource, name: name, version: tomlVersion.FindStringSubmatch(candidate.text)[1],
-					path: filePath, changed: changed,
-				})
-				current = len(pins) - 1
-			default:
-				hashes := tomlHashes(candidate.text)
-				if len(hashes) == 0 {
-					continue
-				}
-				if current < 0 {
-					entry, ok := pythonFilePin(candidate.text)
-					if !ok {
-						continue
-					}
-					entry.path = filePath
-					pins = append(pins, entry)
-					current = len(pins) - 1
-				}
-				pins[current].hashes = append(pins[current].hashes, hashes...)
-				pins[current].changed = pins[current].changed || changed
-				attributed = append(attributed, index)
-			}
-		}
-		return pins, attributed
+func (l lock) seenFrom(slot string) (lockedPackage, bool) {
+	if l.visible == nil {
+		return lockedPackage{}, false
 	}
+	return l.visible(slot)
 }
 
-func pythonFilePin(text string) (pin, bool) {
-	match := pythonFile.FindStringSubmatch(text)
-	if match == nil {
-		return pin{}, false
+// earlier returns the closest version of a newly installed package that was
+// already in the file.
+func (c *comparison) earlier(next lockedPackage) *lockedPackage {
+	known := c.before.versions(next.name)
+	if len(known) == 0 {
+		return nil
 	}
-	return pin{datasource: facts.PyPI, name: normalizePython(match[1]), version: match[2]}, true
+	return &lockedPackage{version: closest(next.version, known)}
 }
 
-func tomlHashes(text string) []facts.Hash {
-	var hashes []facts.Hash
-	if match := tomlChecksum.FindStringSubmatch(text); match != nil {
-		hashes = append(hashes, facts.Hash{Value: match[1]})
+func versionsOf(entries []lockedPackage) []string {
+	var found []string
+	for _, entry := range entries {
+		if !slices.Contains(found, entry.version) {
+			found = append(found, entry.version)
+		}
 	}
-	for _, match := range tomlFileHash.FindAllStringSubmatch(text, -1) {
-		hashes = append(hashes, facts.Hash{Value: match[1]})
-	}
-	return hashes
+	return found
 }
 
-func readRequirements(filePath string, hunks []hunk) (pinChange, []string) {
-	found, unexpected := lockReader(requirementEntries)(filePath, hunks)
-	for _, lines := range hunks {
-		for _, candidate := range lines {
-			if candidate.operation != contextLine && !requirementLine.MatchString(candidate.text) &&
-				!requirementHash.MatchString(candidate.text) && !requirementNote.MatchString(candidate.text) {
-				unexpected = append(unexpected, candidate.text)
-			}
-		}
-	}
-	return found, unexpected
+func without(values, excluded []string) []string {
+	return slices.DeleteFunc(slices.Clone(values), func(value string) bool { return slices.Contains(excluded, value) })
 }
 
-func requirementEntries(filePath string, side hunk) (pins []pin, attributed []int) {
-	current := -1
-	for index, candidate := range side {
-		changed := candidate.operation != contextLine
-		if match := requirementLine.FindStringSubmatch(candidate.text); match != nil {
-			pins = append(pins, pin{datasource: facts.PyPI, name: normalizePython(match[1]), version: match[2], path: filePath, changed: changed})
-			current = len(pins) - 1
-			continue
-		}
-		if match := requirementHash.FindStringSubmatch(candidate.text); match != nil && current >= 0 {
-			pins[current].hashes = append(pins[current].hashes, facts.Hash{Value: match[1]})
-			pins[current].changed = pins[current].changed || changed
-			attributed = append(attributed, index)
-		}
-	}
-	return pins, attributed
+type step struct {
+	from string
+	to   string
 }
 
-func readGoMod(filePath string, hunks []hunk) (pinChange, []string) {
-	var found pinChange
-	var unexpected []string
-	for _, lines := range hunks {
-		for _, candidate := range lines {
-			match := goRequirement.FindStringSubmatch(candidate.text)
-			switch {
-			case candidate.operation == contextLine:
-			case match != nil:
-				entry := pin{
-					datasource: facts.Go, name: match[1], version: match[2], indirect: match[3] != "",
-					manifest: true, changed: true, path: filePath,
-				}
-				if candidate.operation == addedLine {
-					found.after = append(found.after, entry)
-				} else {
-					found.before = append(found.before, entry)
-				}
-			case !goModStructure.MatchString(candidate.text):
-				unexpected = append(unexpected, candidate.text)
-			}
+// pairVersions says where each version that is gone went: to the closest new
+// version that is not older, else to the closest one that was already there,
+// else to the newest older one. Only when none is left did it go nowhere.
+func pairVersions(gone, fresh, left []string) []step {
+	var steps []step
+	for _, from := range gone {
+		notOlder := func(candidates []string) []string {
+			return slices.DeleteFunc(slices.Clone(candidates), func(to string) bool { return older(to, from) })
+		}
+		switch {
+		case len(notOlder(fresh)) > 0:
+			steps = append(steps, step{from, slices.MinFunc(notOlder(fresh), compareVersions)})
+		case len(notOlder(left)) > 0:
+			steps = append(steps, step{from, slices.MinFunc(notOlder(left), compareVersions)})
+		case len(left) > 0:
+			steps = append(steps, step{from, slices.MaxFunc(left, compareVersions)})
 		}
 	}
-	return found, unexpected
+	return steps
+}
+
+func closest(release string, known []string) string {
+	notNewer := slices.DeleteFunc(slices.Clone(known), func(candidate string) bool { return older(release, candidate) })
+	if len(notNewer) > 0 {
+		return slices.MaxFunc(notNewer, compareVersions)
+	}
+	return slices.MinFunc(known, compareVersions)
+}
+
+func older(first, second string) bool {
+	return compareVersions(first, second) < 0
+}
+
+func compareVersions(first, second string) int {
+	one, _ := version.Parse(first)
+	other, _ := version.Parse(second)
+	return cmp.Or(one.Compare(other), strings.Compare(first, second))
 }

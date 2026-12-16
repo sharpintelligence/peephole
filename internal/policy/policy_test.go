@@ -24,6 +24,7 @@ func TestParseRefuses(t *testing.T) {
 		{"repeated field", "version: 1\n", "version: 1\nversion: 1\n", "already defined"},
 		{"no bot id", "id: 4242, ", "", "update_bot needs id"},
 		{"bad repository", "  acme/shop:", "  acme:", "not owner/name"},
+		{"repository twice in different case", "  acme/paths:", "  Acme/Shop:", "listed twice in different case"},
 		{"check without application", "{name: test, app_id: 15368}", "{name: test}", "each check needs name and app_id"},
 		{"bad check path", `["images/**"]`, `["/images"]`, "required_checks of acme/shop"},
 		{"bad never-approve path", `["deploy/payments/**"]`, `["../x"]`, "never_approve_paths"},
@@ -83,7 +84,7 @@ func TestReadyToApproveNeedsTheWholeProtectedList(t *testing.T) {
 		t.Errorf("complete list: %v", err)
 	}
 	for _, missing := range []string{
-		`packages: ["registry.example/tools/peephole"], `, `packages: ["registry.example/tools/merger"], `, `packages: ["registry.example/models/**"], `,
+		`packages: ["registry.example/tools/peephole"], `, `packages: ["registry.example/tools/merger"], `, `packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], `,
 		`, paths: ["deploy/peephole/**"]`, `, paths: ["deploy/merger/**"]`, `, paths: ["deploy/reviewer/**"]`,
 	} {
 		t.Run(missing, func(t *testing.T) {

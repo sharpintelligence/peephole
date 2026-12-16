@@ -25,11 +25,13 @@ required_checks:
   acme/shop:
     - {name: test, app_id: 15368}
     - {name: images, app_id: 15368, paths: ["images/**"]}
+  acme/paths:
+    - {name: images, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
 protected:
   peephole: {packages: ["registry.example/tools/peephole"], paths: ["deploy/peephole/**"]}
   merger: {packages: ["registry.example/tools/merger"], paths: ["deploy/merger/**"]}
-  reviewer: {packages: ["registry.example/models/**"], paths: ["deploy/reviewer/**"]}
+  reviewer: {packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], paths: ["deploy/reviewer/**"]}
 security_soak: {severities: [critical, high], soak: 0s}
 rules:
   - name: images
@@ -66,15 +68,15 @@ func goodSnapshot() facts.Snapshot {
 	published := now.Add(-30 * day)
 	bot := facts.Account{ID: botID, Login: "update-bot[bot]"}
 	snapshot := facts.Snapshot{
-		Subject: facts.Subject{Repository: "acme/shop", Number: 7, HeadSHA: headSHA, BaseBranch: "main"},
-		Title:   "Update web to v1.2.4", DefaultBranch: "main", HeadRepository: "acme/shop", Open: true, Mergeable: pointer(true), Author: bot,
+		CollectedAt: now, Subject: facts.Subject{Repository: "acme/shop", Number: 7, HeadSHA: headSHA, BaseBranch: "main"},
+		Title: "Update web to v1.2.4", DefaultBranch: "main", HeadRepository: "acme/shop", Open: true, Mergeable: pointer(true), Author: bot,
 		Commits: []facts.Commit{{SHA: headSHA, Verified: true, Origin: facts.OriginForge, Author: botID}},
 		Pushes:  []facts.Push{{Actor: bot, Action: "branch_creation", After: headSHA, At: now.Add(-day)}},
 		Files:   []string{"deploy/web.yaml"},
 		Updates: []facts.Update{{
 			Datasource: facts.Container, Package: "registry.example/acme/web", OldVersion: "1.2.3", NewVersion: "1.2.4", NewDigest: "sha256:new",
 			Kind: version.Patch, Files: []string{"deploy/web.yaml"},
-			Release: facts.Release{Availability: facts.Available, PublishedAt: &published, FirstSeenAt: now.Add(-day), Content: facts.ContentMatches},
+			Release: facts.Release{Availability: facts.Available, PublishedAt: &published, FirstSeenAt: now.Add(-20 * day), CheckedAt: now, Content: facts.ContentMatches},
 		}},
 		Checks: []facts.Check{{Name: "test", AppID: ciApp, State: facts.CheckPassed}, {Name: "docs", AppID: ciApp, State: facts.CheckSkipped}},
 	}

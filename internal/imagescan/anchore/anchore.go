@@ -44,6 +44,9 @@ var (
 	// maintained data about a distribution has entries for one of them.
 	probeNames = []string{"curl", "expat", "glibc", "openssl"}
 
+	// spellings lists the kinds of package whose name can be written in several ways.
+	spellings = map[string]facts.Datasource{"python": facts.PyPI, "rust-crate": facts.Crates}
+
 	severities = map[string]facts.Severity{
 		"critical": facts.Critical, "high": facts.High, "medium": facts.Moderate, "low": facts.Low, "negligible": facts.Low,
 	}
@@ -254,7 +257,7 @@ func (m matches) findings() ([]advisory.Finding, error) {
 			return nil, errors.New("a match has no vulnerability or no package")
 		}
 		finding := advisory.Finding{
-			ID: found.Vulnerability.ID, Package: found.Artifact.Type + ":" + found.Artifact.Name, Severity: severityOf(found),
+			ID: found.Vulnerability.ID, Package: packageName(found.Artifact.Type, found.Artifact.Name), Severity: severityOf(found),
 		}
 		if strings.HasPrefix(found.Vulnerability.Source, webScheme) {
 			finding.URL = found.Vulnerability.Source
@@ -267,6 +270,13 @@ func (m matches) findings() ([]advisory.Finding, error) {
 		findings = append(findings, finding)
 	}
 	return findings, nil
+}
+
+func packageName(kind, name string) string {
+	if datasource, known := spellings[kind]; known {
+		name = datasource.Canonical(name)
+	}
+	return kind + ":" + name
 }
 
 // severityOf prefers what the distribution says, because it knows how the package was built.

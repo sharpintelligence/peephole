@@ -206,7 +206,7 @@ func TestCompareEstablishesWhoMadeEachCommit(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			comparison, err := compareWith(t, `{"total_commits":1,"commits":[`+commitJSON(head, test.author, test.committer, test.verified, test.reason)+`],"files":[{"filename":"a","status":"modified","additions":1,"patch":"@@"}]}`)
+			comparison, err := compareWith(t, `{"merge_base_commit":{"sha":"fork"},"total_commits":1,"commits":[`+commitJSON(head, test.author, test.committer, test.verified, test.reason)+`],"files":[{"filename":"a","status":"modified","additions":1,"patch":"@@"}]}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -226,14 +226,15 @@ func TestCompareRefusesPartialAnswers(t *testing.T) {
 
 	first, last := commitJSON("older", botID, webFlow, true, "valid"), commitJSON(head, botID, webFlow, true, "valid")
 	file := `{"filename":"a","status":"modified"}`
-	if comparison, err := compareWith(t, `2|{"total_commits":2,"commits":[`+first+`],"files":[`+file+`]}`, `{"total_commits":2,"commits":[`+last+`],"files":[`+file+`]}`); err != nil || len(comparison.Commits) != 2 || len(comparison.Files) != 1 {
+	if comparison, err := compareWith(t, `2|{"merge_base_commit":{"sha":"fork"},"total_commits":2,"commits":[`+first+`],"files":[`+file+`]}`, `{"merge_base_commit":{"sha":"fork"},"total_commits":2,"commits":[`+last+`],"files":[`+file+`]}`); err != nil || len(comparison.Commits) != 2 || len(comparison.Files) != 1 {
 		t.Errorf("two pages: %+v, %v", comparison, err)
 	}
 	for name, body := range map[string]string{
-		"commits missing":                       `{"total_commits":2,"commits":[` + last + `]}`,
-		"no commits":                            `{"total_commits":0,"commits":[]}`,
-		"head is not the last one":              `{"total_commits":1,"commits":[` + first + `]}`,
-		"as many files as GitHub lists at most": `{"total_commits":1,"commits":[` + last + `],"files":[` + strings.TrimSuffix(strings.Repeat(file+",", 300), ",") + `]}`,
+		"commits missing":                       `{"merge_base_commit":{"sha":"fork"},"total_commits":2,"commits":[` + last + `]}`,
+		"no commits":                            `{"merge_base_commit":{"sha":"fork"},"total_commits":0,"commits":[]}`,
+		"no merge base":                         strings.Replace(`{"merge_base_commit":{"sha":"fork"},"total_commits":1,"commits":[`+last+`]}`, "fork", "", 1),
+		"head is not the last one":              `{"merge_base_commit":{"sha":"fork"},"total_commits":1,"commits":[` + first + `]}`,
+		"as many files as GitHub lists at most": `{"merge_base_commit":{"sha":"fork"},"total_commits":1,"commits":[` + last + `],"files":[` + strings.TrimSuffix(strings.Repeat(file+",", 300), ",") + `]}`,
 	} {
 		if _, err := compareWith(t, body); !errors.Is(err, github.ErrIncomplete) {
 			t.Errorf("%s: error = %v, want ErrIncomplete", name, err)
@@ -241,6 +242,36 @@ func TestCompareRefusesPartialAnswers(t *testing.T) {
 	}
 	if _, err := newClient(t, routes{}).Compare(t.Context(), repository, base, head); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestFileContent(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Accept") != "application/vnd.github.raw+json" || request.URL.Query().Get("ref") != head {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch request.URL.EscapedPath() {
+		case "/repos/acme/shop/contents/a%20b/uv.lock":
+			writer.Header().Set("Content-Type", "application/vnd.github.raw+json; charset=utf-8")
+			_, _ = io.WriteString(writer, "content")
+		case "/repos/acme/shop/contents/folder":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(writer, "[]")
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	if got, err := client.FileContent(t.Context(), repository, "a b/uv.lock", head); err != nil || string(got) != "content" {
+		t.Errorf("content = %q, %v", got, err)
+	}
+	if _, err := client.FileContent(t.Context(), repository, "folder", head); !errors.Is(err, github.ErrIncomplete) {
+		t.Errorf("a folder: %v", err)
+	}
+	if _, err := client.FileContent(t.Context(), repository, "none", head); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("a missing file: %v", err)
 	}
 }
 

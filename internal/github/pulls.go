@@ -118,13 +118,17 @@ func (c *Client) PullRequest(ctx context.Context, repository string, number int)
 
 // Comparison is the difference between two exact commits.
 type Comparison struct {
-	Commits []facts.Commit
-	Files   []change.File
+	MergeBase string
+	Commits   []facts.Commit
+	Files     []change.File
 }
 
 type comparisonResponse struct {
 	TotalCommits int `json:"total_commits"`
-	Commits      []struct {
+	MergeBase    struct {
+		SHA string `json:"sha"`
+	} `json:"merge_base_commit"`
+	Commits []struct {
 		SHA       string         `json:"sha"`
 		Author    *facts.Account `json:"author"`
 		Committer *facts.Account `json:"committer"`
@@ -153,6 +157,7 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "compare", base+"..."+head)...)
 	err := eachPage(ctx, c, repository, address, func(page comparisonResponse) bool {
 		total = page.TotalCommits
+		comparison.MergeBase = page.MergeBase.SHA
 		for _, commit := range page.Commits {
 			entry := facts.Commit{SHA: commit.SHA, Origin: facts.OriginNone}
 			if commit.Author != nil {
@@ -180,8 +185,8 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 	if len(comparison.Commits) != total || total == 0 || len(comparison.Files) >= maxComparedFiles {
 		return Comparison{}, fmt.Errorf("compare commits: %w: %d of %d commits, %d files", ErrIncomplete, len(comparison.Commits), total, len(comparison.Files))
 	}
-	if comparison.Commits[total-1].SHA != head {
-		return Comparison{}, fmt.Errorf("compare commits: %w: the last commit is not the head", ErrIncomplete)
+	if comparison.Commits[total-1].SHA != head || comparison.MergeBase == "" {
+		return Comparison{}, fmt.Errorf("compare commits: %w: the head or the merge base is missing", ErrIncomplete)
 	}
 	return comparison, nil
 }
@@ -195,6 +200,19 @@ func signatureOrigin(committer, author int64) facts.Origin {
 	default:
 		return facts.OriginNone
 	}
+}
+
+// FileContent returns a whole file as it is in a commit.
+func (c *Client) FileContent(ctx context.Context, repository, path, commit string) ([]byte, error) {
+	address := c.endpoint(url.Values{"ref": {commit}}, append(repositoryEndpoint(repository, "contents"), strings.Split(path, "/")...)...)
+	received, err := c.send(ctx, repository, http.MethodGet, address, http.Header{"Accept": {rawMediaType}}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read file: %w", err)
+	}
+	if !strings.HasPrefix(received.header.Get("Content-Type"), rawMediaType) {
+		return nil, fmt.Errorf("read file: %w: %s is not a file", ErrIncomplete, path)
+	}
+	return received.body, nil
 }
 
 type activityResponse struct {

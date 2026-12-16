@@ -15,12 +15,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
 const (
 	hubHost          = "docker.io"
 	hubRegistry      = "registry-1.docker.io"
-	hubLibrary       = "library/"
 	userAgent        = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxDocumentBytes = 4 << 20
 	maxLayers        = 500
@@ -102,18 +103,11 @@ type name struct {
 }
 
 func parseName(text string) name {
-	first, rest, found := strings.Cut(text, "/")
-	if !found || !strings.ContainsAny(first, ".:") && first != "localhost" {
-		first, rest = hubHost, text
+	host, repository, _ := strings.Cut(facts.Container.Canonical(text), "/")
+	if host == hubHost {
+		host = hubRegistry
 	}
-	switch strings.ToLower(first) {
-	case hubHost, "index." + hubHost, hubRegistry:
-		first = hubRegistry
-		if !strings.Contains(rest, "/") {
-			rest = hubLibrary + rest
-		}
-	}
-	return name{host: first, repository: rest}
+	return name{host: host, repository: repository}
 }
 
 // Resolve reads the manifest with the given digest and returns the image for

@@ -293,7 +293,7 @@ func TestSource(t *testing.T) {
 	t.Parallel()
 
 	asked := target()
-	change := facts.Update{Datasource: facts.Container, Package: asked.Image, OldDigest: asked.OldDigest, NewDigest: asked.NewDigest}
+	change := facts.Update{Datasource: facts.Container, Package: "Registry.example/WEB", OldDigest: asked.OldDigest, NewDigest: asked.NewDigest}
 	report := &imagescan.Report{Scanner: "test", DatabaseBuiltAt: now, Old: []advisory.Finding{{ID: "CVE-1"}}}
 	scans := &wanted{state: imagescan.State{Report: report, ScannedAt: now, Failure: imagescan.PullFailed}}
 	scan, err := (&imagescan.Source{Scans: scans, Platforms: asked.Platforms}).Scan(t.Context(), "acme/shop", change)

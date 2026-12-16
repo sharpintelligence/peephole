@@ -4,6 +4,7 @@ package version
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -11,9 +12,11 @@ import (
 // Kind says how far apart two versions are.
 type Kind string
 
-// Kinds of update. Unknown covers downgrades, changed flavours and anything that cannot be compared.
+// Kinds of update. Added is a package that was not there before. Unknown
+// covers downgrades, changed flavours and anything that cannot be compared.
 const (
 	Digest  Kind = "digest"
+	Added   Kind = "added"
 	Patch   Kind = "patch"
 	Minor   Kind = "minor"
 	Major   Kind = "major"
@@ -38,6 +41,15 @@ var (
 type Version struct {
 	numbers [componentLimit]int64
 	suffix  string
+}
+
+// Worse returns the kind that deserves more caution.
+func Worse(first, second Kind) Kind {
+	order := []Kind{Digest, Added, Patch, Minor, Major, Unknown}
+	if slices.Index(order, second) > slices.Index(order, first) {
+		return second
+	}
+	return first
 }
 
 // Parse reads a version, ignoring range operators in front of it.
@@ -104,7 +116,8 @@ func Classify(from, to string) Kind {
 	if !beforeValid || !afterValid {
 		return Unknown
 	}
-	if after.suffix != "" && !after.SameFlavour(before) {
+	becameFinal := after.suffix == "" && before.Prerelease()
+	if !becameFinal && !after.SameFlavour(before) {
 		return Unknown
 	}
 	order := after.Compare(before)

@@ -225,7 +225,7 @@ func TestResolveRefusesNames(t *testing.T) {
 	t.Parallel()
 
 	client := &registry.Client{HTTP: &http.Client{Transport: failing{}}}
-	for _, name := range []string{"", "Web", "registry.example/a/../../b", "registry.example/a?b", "user@registry.example/a", "registry.example:x/a"} {
+	for _, name := range []string{"", "registry.example/a/../../b", "registry.example/a?b", "user@registry.example/a", "registry.example:x/a"} {
 		if _, err := client.Resolve(t.Context(), name, "sha256:"+strings.Repeat("a", 64), both); !errors.Is(err, registry.ErrUnsupported) {
 			t.Errorf("%q: error = %v", name, err)
 		}
@@ -244,7 +244,7 @@ func TestShortNamesMeanDockerHub(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	client := &registry.Client{HTTP: &http.Client{Transport: failing{}}}
 	for name, want := range map[string]string{
-		"nginx": "registry-1.docker.io/v2/library/nginx", "docker.io/nginx": "registry-1.docker.io/v2/library/nginx", "Docker.IO/acme/web": "registry-1.docker.io/v2/acme/web",
+		"nginx": "registry-1.docker.io/v2/library/nginx", "docker.io/nginx": "registry-1.docker.io/v2/library/nginx", "Docker.IO/acme/web": "registry-1.docker.io/v2/acme/web", "index.docker.io/Web": "registry-1.docker.io/v2/library/web",
 		"acme/web": "registry-1.docker.io/v2/acme/web", "ghcr.io/acme/web": "ghcr.io/v2/acme/web", "localhost/web": "localhost/v2/web",
 	} {
 		if _, err := client.Resolve(t.Context(), name, digest, both); err == nil || !strings.Contains(err.Error(), "https://"+want+"/manifests/"+digest) {

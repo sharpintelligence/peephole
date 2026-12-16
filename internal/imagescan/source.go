@@ -43,7 +43,7 @@ func (s *Source) Scan(ctx context.Context, _ string, update facts.Update) (advis
 	if !digestPattern.MatchString(update.OldDigest) || !digestPattern.MatchString(update.NewDigest) {
 		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNoDigest}
 	}
-	state, err := s.Scans.WantScan(ctx, Target{Image: update.Package, OldDigest: update.OldDigest, NewDigest: update.NewDigest, Platforms: s.Platforms})
+	state, err := s.Scans.WantScan(ctx, Target{Image: update.Datasource.Canonical(update.Package), OldDigest: update.OldDigest, NewDigest: update.NewDigest, Platforms: s.Platforms})
 	if err != nil {
 		return advisory.Scan{}, err
 	}

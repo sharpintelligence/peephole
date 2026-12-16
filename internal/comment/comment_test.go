@@ -30,14 +30,14 @@ func TestRender(t *testing.T) {
 	snapshot := facts.Snapshot{Updates: []facts.Update{
 		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
 		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
-		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown, Release: facts.Release{FirstSeenAt: seen}},
+		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
 		"Commit `abc` into `main`.\n\n**Why**\n\n- verdict-missing (hold): `no reviewer has looked at this commit`\n\n**Updates**\n\n" +
 		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28)\n" +
 		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
-		"- `new` `new` to `v1` (go, unknown, first seen 2026-05-01)\n\n" +
+		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot, 12); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)

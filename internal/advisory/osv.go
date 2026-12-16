@@ -22,7 +22,7 @@ const (
 	userAgent        = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxResponseBytes = 32 << 20
 	maxPages         = 20
-	answerLifetime   = 30 * time.Minute
+	answerLifetime   = 10 * time.Minute
 	maxAnswers       = 5000
 )
 
@@ -104,7 +104,11 @@ func (o *OSV) lookup(ctx context.Context, update facts.Update, wanted string) (o
 	if _, valid := version.Parse(wanted); !valid || version.Trim(wanted) != wanted {
 		return osvAnswer{}, &UnscannedError{Reason: reasonNoVersion}
 	}
-	query := osvQuery{Package: osvPackage{Name: update.Package, Ecosystem: ecosystems[update.Datasource]}, Version: strings.TrimPrefix(wanted, "v")}
+	name := update.Package
+	if update.Datasource == facts.PyPI {
+		name = update.Datasource.Canonical(name)
+	}
+	query := osvQuery{Package: osvPackage{Name: name, Ecosystem: ecosystems[update.Datasource]}, Version: strings.TrimPrefix(wanted, "v")}
 	o.mutex.Lock()
 	known, found := o.answers[query]
 	o.mutex.Unlock()

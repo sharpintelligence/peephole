@@ -21,7 +21,7 @@ const (
 		{"vulnerability": {"id": "CVE-1", "severity": "Unknown", "namespace": "debian:distro:debian:12", "dataSource": "https://security.example/CVE-1"},
 		 "relatedVulnerabilities": [{"id": "CVE-1", "severity": "High"}, {"id": "GHSA-1", "severity": "Low"}], "artifact": {"name": "openssl", "type": "deb"}},
 		{"vulnerability": {"id": "CVE-2", "severity": "Negligible", "dataSource": "http://plain.example"}, "artifact": {"name": "openssl", "type": "deb"}},
-		{"vulnerability": {"id": "CVE-3", "severity": ""}, "artifact": {"name": "ui", "type": "npm"}}
+		{"vulnerability": {"id": "CVE-3", "severity": ""}, "artifact": {"name": "Py_YAML", "type": "python"}}
 	], "distro": {"name": "debian"}}`
 )
 
@@ -121,7 +121,7 @@ func TestScan(t *testing.T) {
 	if first.ID != "CVE-1" || first.Severity != facts.High || first.Package != "deb:openssl" || !slices.Equal(first.Aliases, []string{"GHSA-1"}) || first.URL == "" {
 		t.Errorf("first = %+v", first)
 	}
-	if findings[1].Severity != facts.Low || findings[1].URL != "" || findings[2].Severity != facts.Unrated || findings[2].Package != "npm:ui" {
+	if findings[1].Severity != facts.Low || findings[1].URL != "" || findings[2].Severity != facts.Unrated || findings[2].Package != "python:py-yaml" {
 		t.Errorf("others = %+v", findings[1:])
 	}
 	environment, err := os.ReadFile(filepath.Join(made.directory, "environment"))

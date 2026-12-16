@@ -40,17 +40,19 @@ rules:
 var errDown = errors.New("down")
 
 type fakeGitHub struct {
-	mutex      sync.Mutex
-	pulls      []github.PullRequest
-	comparison github.Comparison
-	pushes     []facts.Push
-	checks     []facts.Check
-	comments   map[int64]string
-	created    int
-	updated    int
-	reads      int
-	afterRead  func(reads int, pull *github.PullRequest)
-	failures   map[string]error
+	mutex        sync.Mutex
+	pulls        []github.PullRequest
+	comparison   github.Comparison
+	pushes       []facts.Push
+	checks       []facts.Check
+	comments     map[int64]string
+	created      int
+	updated      int
+	reads        int
+	afterRead    func(reads int, pull *github.PullRequest)
+	failures     map[string]error
+	contents     map[string]string
+	contentReads int
 }
 
 func newGitHub() *fakeGitHub {
@@ -66,7 +68,8 @@ func newGitHub() *fakeGitHub {
 			{Number: 8, Title: "A person's work", Open: true, Author: facts.Account{ID: 777, Login: "person"}},
 		},
 		comparison: github.Comparison{
-			Commits: []facts.Commit{{SHA: head, Verified: true, Origin: facts.OriginForge, Author: botID}},
+			MergeBase: "fork",
+			Commits:   []facts.Commit{{SHA: head, Verified: true, Origin: facts.OriginForge, Author: botID}},
 			Files: []change.File{{
 				Path: "deploy/web.yaml", Status: "modified", Additions: 1, Deletions: 1,
 				Patch: "@@ -1 +1 @@\n-image: registry.example/web:1.2.3" + digest("a") + "\n+image: registry.example/web:1.2.4" + digest("b"),
@@ -100,6 +103,14 @@ func (f *fakeGitHub) PullRequest(_ context.Context, _ string, number int) (githu
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {
 	return f.comparison, f.failures["compare"]
+}
+
+func (f *fakeGitHub) FileContent(_ context.Context, _, path, commit string) ([]byte, error) {
+	if err := f.failures["content "+commit]; err != nil {
+		return nil, err
+	}
+	f.contentReads++
+	return []byte(f.contents[commit+" "+path]), nil
 }
 
 func (f *fakeGitHub) Pushes(context.Context, string, string) ([]facts.Push, error) {
@@ -139,7 +150,7 @@ type fakeReleases struct {
 	err     error
 }
 
-func (f *fakeReleases) Resolve(context.Context, string, facts.Update) (facts.Release, error) {
+func (f *fakeReleases) Resolve(context.Context, string, facts.Update, time.Duration) (facts.Release, error) {
 	return f.release, f.err
 }
 
@@ -184,7 +195,7 @@ func newFixture(t *testing.T) *fixture {
 	published := time.Now().Add(-30 * 24 * time.Hour)
 	f := &fixture{
 		gitHub:   newGitHub(),
-		releases: &fakeReleases{release: facts.Release{Availability: facts.Available, PublishedAt: &published, Content: facts.ContentMatches}},
+		releases: &fakeReleases{release: facts.Release{Availability: facts.Available, PublishedAt: &published, CheckedAt: time.Now().Add(time.Hour), Content: facts.ContentMatches}},
 		registry: &metrics.Registry{},
 		pool:     storetest.Pool(t, databaseURL),
 	}
@@ -194,6 +205,26 @@ func newFixture(t *testing.T) *fixture {
 		Logger: slog.New(slog.DiscardHandler), Metrics: f.registry, Now: time.Now,
 	}
 	return f
+}
+
+// soaked makes everything the ledger knows old enough.
+func (f *fixture) soaked(t *testing.T) {
+	t.Helper()
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE soak_ledger SET first_seen_at = now() - interval '8 days'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) latest(t *testing.T) logged {
+	t.Helper()
+	all := f.decisions(t)
+	if len(all) == 0 {
+		t.Fatal("no decision was recorded")
+	}
+	return all[len(all)-1]
 }
 
 type logged struct {
@@ -228,13 +259,16 @@ func TestShadowModeShowsWhatTheCodeConcluded(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
+	f.options.Comment = false
+	f.soaked(t)
+	f.options.Comment, f.options.Metrics = true, f.registry
 	watcher := controller.New(f.options)
 	for range 3 {
 		if err := watcher.Poll(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []logged{{7, policy.Hold, policy.Merge, "verdict-missing"}}
+	want := []logged{{7, policy.Hold, policy.Hold, "soaking verdict-missing"}, {7, policy.Hold, policy.Merge, "verdict-missing"}}
 	if got := f.decisions(t); !slices.Equal(got, want) {
 		t.Errorf("decisions = %+v, want only %+v", got, want)
 	}
@@ -262,16 +296,17 @@ func TestBothKeysAreRecordedButNothingIsMerged(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
+	f.soaked(t)
 	f.options.Verdicts = verdicts{recommendation: review.Approve}
 	if err := controller.New(f.options).Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.decisions(t); len(got) != 1 || got[0].outcome != policy.Merge {
-		t.Errorf("decisions = %+v, want one merge", got)
+	if got := f.latest(t); got.outcome != policy.Merge {
+		t.Errorf("decision = %+v, want merge", got)
 	}
 	var model string
 	var facts int
-	if err := f.pool.QueryRow(t.Context(), `SELECT model, jsonb_array_length(facts->'commits') FROM decisions`).Scan(&model, &facts); err != nil || model != "test-model" || facts != 1 {
+	if err := f.pool.QueryRow(t.Context(), `SELECT model, jsonb_array_length(facts->'commits') FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&model, &facts); err != nil || model != "test-model" || facts != 1 {
 		t.Errorf("model %q, %d commits, %v", model, facts, err)
 	}
 	if !strings.Contains(f.gitHub.comments[101], "peephole merges nothing") {
@@ -321,16 +356,38 @@ func manyUpdates(gitHub *fakeGitHub) {
 	gitHub.comparison.Files[0].Additions, gitHub.comparison.Files[0].Deletions = count, count
 }
 
+func yarnLock(version, letter string) string {
+	return "ui@^1.2.0:\n  version \"" + version + "\"\n  resolved \"https://registry.yarnpkg.com/ui/-/ui-" + version + ".tgz\"\n  integrity sha512-" + strings.Repeat(letter, 86) + "==\n"
+}
+
+func useLock(gitHub *fakeGitHub, letter string) {
+	gitHub.pulls[0].Title = "Update ui"
+	gitHub.comparison.Files = []change.File{{Path: "yarn.lock", Status: "modified"}}
+	gitHub.contents = map[string]string{"fork yarn.lock": yarnLock("1.2.3", "z"), head + " yarn.lock": yarnLock("1.2.4", letter)}
+}
+
+func TestLockFilesAreReadInFullOnce(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	useLock(f.gitHub, "a")
+	watcher := controller.New(f.options)
+	for range 3 {
+		if err := watcher.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.latest(t); f.gitHub.contentReads != 2 || strings.Contains(got.codes, "incomplete") || strings.Contains(got.codes, "unexpected") {
+		t.Errorf("%d reads, decision %+v", f.gitHub.contentReads, got)
+	}
+}
+
 func TestHashesInALockFileStartTheirOwnSoak(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
 	for _, letter := range []string{"a", "b"} {
-		hash := "sha512-" + strings.Repeat(letter, 86) + "=="
-		f.gitHub.comparison.Files = []change.File{{
-			Path: "yarn.lock", Status: "modified", Additions: 2,
-			Patch: "@@ -1 +1 @@\n ui@^1.2.0:\n+  resolved \"https://registry.yarnpkg.com/ui/-/ui-1.2.4.tgz\"\n+  integrity " + hash,
-		}}
+		useLock(f.gitHub, letter)
 		if err := controller.New(f.options).Poll(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -338,6 +395,48 @@ func TestHashesInALockFileStartTheirOwnSoak(t *testing.T) {
 	var entries int
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger WHERE package = 'ui' AND version = '1.2.4'`).Scan(&entries); err != nil || entries != 2 {
 		t.Errorf("%d ledger entries for two different contents, %v", entries, err)
+	}
+}
+
+func TestSoakStartsWhenTheRegistryServesTheContent(t *testing.T) {
+	t.Parallel()
+
+	genuine := newFixture(t).releases.release
+	for name, early := range map[string]facts.Release{
+		"missing":       {Availability: facts.Missing, Content: facts.ContentUnverified},
+		"unreachable":   {Availability: facts.Unreachable, Content: facts.ContentUnverified},
+		"other content": {Availability: facts.Available, Content: facts.ContentDiffers},
+		"not compared":  {Availability: facts.Available, Content: facts.ContentUnverified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.releases.release = early
+			f.soaked(t)
+			f.releases.release = genuine
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); !strings.Contains(got.codes, "soaking") {
+				t.Errorf("decision = %+v, want a soak that has just begun", got)
+			}
+		})
+	}
+}
+
+func TestPublishingLaterThanFirstSightRestartsTheSoak(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	recently := time.Now().Add(-time.Hour)
+	f.releases.release.PublishedAt = &recently
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); !strings.Contains(got.codes, "soaking") {
+		t.Errorf("decision = %+v, want soaking", got)
 	}
 }
 
@@ -498,7 +597,7 @@ func TestCommentIsEditedInPlace(t *testing.T) {
 	}
 	delete(f.gitHub.failures, "update")
 	poll()
-	if !strings.Contains(f.gitHub.comments[102], "safe to merge") {
+	if strings.Contains(f.gitHub.comments[102], "check-pending") {
 		t.Errorf("the failed edit was not repeated: %s", f.gitHub.comments[102])
 	}
 }

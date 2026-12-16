@@ -41,9 +41,10 @@ type Store interface {
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
 
-// Reviews offers changes to reviewers.
+// Reviews offers changes to reviewers. Offer returns the decision to record,
+// which differs when a change cannot be reviewed. It is usable even with an error.
 type Reviews interface {
-	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) error
+	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be nil.
@@ -224,6 +225,10 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 		verdict = nil
 	}
 	decision := c.options.Policy.Evaluate(snapshot, verdict, c.options.Now())
+	var offering error
+	if c.options.Reviews != nil {
+		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
+	}
 	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
 	if err != nil {
 		return "", err
@@ -233,13 +238,10 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 		c.options.Logger.InfoContext(ctx, "decided", "repository", repository, "number", number, "head", snapshot.Subject.HeadSHA,
 			"outcome", decision.Outcome, "code_outcome", decision.CodeOutcome, "decision", logNumber)
 	}
-	if c.options.Reviews != nil {
-		err = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
-	}
 	if c.options.Comment {
-		err = errors.Join(err, c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber)))
+		err = c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
 	}
-	return decision.Outcome, err
+	return decision.Outcome, errors.Join(offering, err)
 }
 
 // report edits only the comment whose identifier peephole stored when it

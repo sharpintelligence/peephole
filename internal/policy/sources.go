@@ -1,0 +1,126 @@
+package policy
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+)
+
+const (
+	versionMark      = "{version}"
+	anyText          = "*"
+	patternCharacter = anyText + "?[]{}"
+	versionLetter    = "v"
+)
+
+var (
+	plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	tagPattern   = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
+)
+
+// ReleaseSource names the repository in which an image's releases are
+// published. The operator writes it, because it decides what a reviewer
+// believes about an image. ImageTag and ReleaseTag say where the version is in
+// a tag, such as {version}-alpine and v{version}. Without them both tags are
+// the version, with or without a leading v.
+type ReleaseSource struct {
+	Image      string `yaml:"image" json:"image"`
+	Repository string `yaml:"repository" json:"repository"`
+	ImageTag   string `yaml:"image_tag" json:"image_tag"`
+	ReleaseTag string `yaml:"release_tag" json:"release_tag"`
+}
+
+// VersionOfImage returns the version in an image tag, or false when the tag
+// does not have the form of this source or does not name a plain version.
+func (s ReleaseSource) VersionOfImage(tag string) (string, bool) {
+	return versionIn(s.ImageTag, tag)
+}
+
+// VersionOfRelease is VersionOfImage for a release tag.
+func (s ReleaseSource) VersionOfRelease(tag string) (string, bool) {
+	return versionIn(s.ReleaseTag, tag)
+}
+
+// ReleasePrefixes returns what release tags start with whose version starts
+// with the given text.
+func (s ReleaseSource) ReleasePrefixes(version string) []string {
+	if s.ReleaseTag == "" {
+		return []string{version, versionLetter + version}
+	}
+	before, _, _ := strings.Cut(s.ReleaseTag, versionMark)
+	return []string{before + version}
+}
+
+func versionIn(pattern, tag string) (string, bool) {
+	if pattern == "" {
+		found := strings.TrimPrefix(tag, versionLetter)
+		return found, plainVersion.MatchString(found)
+	}
+	before, after, _ := strings.Cut(pattern, versionMark)
+	rest, found := strings.CutPrefix(tag, before)
+	if !found {
+		return "", false
+	}
+	if ending, open := strings.CutSuffix(after, anyText); open {
+		length := len(rest) - len(strings.TrimLeft(rest, "0123456789."))
+		version := strings.TrimRight(rest[:length], ".")
+		return version, strings.HasPrefix(rest[len(version):], ending) && plainVersion.MatchString(version)
+	}
+	version, found := strings.CutSuffix(rest, after)
+	return version, found && plainVersion.MatchString(version)
+}
+
+// ReleaseSource returns the source the operator named for an image.
+func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
+	name := facts.Container.Canonical(image)
+	for _, source := range p.ReleaseSources {
+		if source.Image == name {
+			return source, true
+		}
+	}
+	return ReleaseSource{}, false
+}
+
+// ReleaseSourcesDigest identifies the list of sources, so that reviews made
+// with another list can be told apart.
+func (p *Policy) ReleaseSourcesDigest() (string, error) {
+	encoded, err := json.Marshal(p.ReleaseSources)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return versionPrefix + hex.EncodeToString(sum[:]), nil
+}
+
+func (p *Policy) releaseSourceProblems(found *problemList) {
+	seen := map[string]bool{}
+	for _, source := range p.ReleaseSources {
+		canonical := facts.Container.Canonical(source.Image)
+		if source.Image == "" || source.Image != canonical || strings.ContainsAny(source.Image, patternCharacter) {
+			found.add("release_sources: image %q must be a full name in canonical form, such as docker.io/library/nginx", source.Image)
+		}
+		if seen[canonical] {
+			found.add("release_sources: %s is listed twice", canonical)
+		}
+		seen[canonical] = true
+		if !github.ValidRepository(source.Repository) {
+			found.add("release_sources of %s: repository %q is not owner/name", source.Image, source.Repository)
+		}
+		if (source.ImageTag == "") != (source.ReleaseTag == "") {
+			found.add("release_sources of %s: image_tag and release_tag belong together", source.Image)
+		}
+		for field, pattern := range map[string]string{"image_tag": source.ImageTag, "release_tag": source.ReleaseTag} {
+			if pattern != "" && (!tagPattern.MatchString(pattern) || strings.Count(pattern, versionMark) != 1) {
+				found.add("release_sources of %s: %s needs {version} once, and may end in *", source.Image, field)
+			}
+		}
+		if strings.HasSuffix(source.ReleaseTag, anyText) {
+			found.add("release_sources of %s: release_tag must not end in *", source.Image)
+		}
+	}
+}

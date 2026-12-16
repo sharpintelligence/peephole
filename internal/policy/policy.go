@@ -40,6 +40,7 @@ type Policy struct {
 	Protected      Protected                  `yaml:"protected"`
 	SecuritySoak   *SecuritySoak              `yaml:"security_soak"`
 	Rules          []Rule                     `yaml:"rules"`
+	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
 }
@@ -186,6 +187,7 @@ func (p *Policy) problems() []string {
 	if p.SecuritySoak != nil {
 		p.SecuritySoak.problems(&found)
 	}
+	p.releaseSourceProblems(&found)
 	names := map[string]bool{}
 	for index, rule := range p.Rules {
 		if rule.Name == "" || names[rule.Name] {

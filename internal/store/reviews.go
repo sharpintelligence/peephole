@@ -16,6 +16,7 @@ import (
 
 const (
 	attemptsRenewAfter = 24 * time.Hour
+	obstaclesLifetime  = 6 * time.Hour
 	maxListedReviews   = 100
 
 	activeClaim    = `c.used_at IS NULL AND c.voided_at IS NULL AND c.expires_at > clock_timestamp()`
@@ -70,11 +71,20 @@ func lastPush(snapshot facts.Snapshot) *time.Time {
 	return &snapshot.Pushes[0].At
 }
 
+// ReviewState says what a change still needs before a runner can review it.
+// Missing means that it has no review yet. Obstacles say why it cannot have one.
+type ReviewState struct {
+	Missing   bool
+	Obstacles []string
+}
+
 // SetOffered says whether runners may claim the pending review of a change.
-// It reports true when the change needs a review and has neither a pending
-// one nor a verdict. The caller's decision can be older than the verdict.
-func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subject, offered bool) (missing bool, err error) {
-	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
+// The caller's decision can be older than the latest verdict, so a change that
+// has one needs no review. Obstacles are forgotten after some hours, because
+// upstream may publish what was missing.
+func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subject, offered bool) (ReviewState, error) {
+	var state ReviewState
+	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		tag, err := transaction.Exec(ctx, `
 			UPDATE reviews r SET offered = $5 FROM pull_requests p
 			WHERE p.id = r.pull_request_id AND p.repository = $1 AND p.number = $2 AND `+currentSubject+` AND r.state = 'pending'`,
@@ -83,24 +93,48 @@ func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subje
 			return err
 		}
 		verdict, err := findVerdict(ctx, transaction, subject)
-		missing = verdict == nil
+		if verdict != nil || err != nil {
+			return err
+		}
+		err = transaction.QueryRow(ctx, `
+			SELECT r.obstacles FROM reviews r JOIN pull_requests p ON p.id = r.pull_request_id
+			WHERE p.repository = $1 AND p.number = $2 AND `+currentSubject+` AND r.state = 'impossible' AND r.created_at > clock_timestamp() - $5::interval
+			ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, obstaclesLifetime).Scan(&state.Obstacles)
+		if errors.Is(err, pgx.ErrNoRows) {
+			state.Missing = true
+			return nil
+		}
 		return err
 	})
 	if err != nil {
-		return false, fmt.Errorf("offer review: %w", err)
+		return ReviewState{}, fmt.Errorf("offer review: %w", err)
 	}
-	return missing, nil
+	return state, nil
 }
 
 // AddReview offers a change to runners, unless a verdict arrived in the
-// meantime. The snapshot must have been saved and hold its pushes.
-func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, material review.Material) error {
+// meantime. The snapshot must have been saved and hold its pushes. sources
+// identifies the list of release sources the material was collected with.
+func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, material review.Material, sources string) error {
 	encoded, err := encode(material)
 	if err != nil {
 		return err
 	}
+	return s.insertReview(ctx, lease, snapshot, "pending", encoded, []string{}, sources)
+}
+
+// AddObstacles records that a change cannot be reviewed, and why.
+func (s *Store) AddObstacles(ctx context.Context, lease Lease, snapshot facts.Snapshot, obstacles []string, sources string) error {
+	cleaned := make([]string, len(obstacles))
+	for index, obstacle := range obstacles {
+		cleaned[index] = clean(obstacle)
+	}
+	return s.insertReview(ctx, lease, snapshot, "impossible", nil, cleaned, sources)
+}
+
+func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, state string, material []byte, obstacles []string, sources string) error {
 	subject := snapshot.Subject
-	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
+	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `SELECT 1 FROM pull_requests WHERE repository = $1 AND number = $2 FOR UPDATE`, subject.Repository, subject.Number); err != nil {
 			return err
 		}
@@ -108,13 +142,26 @@ func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snaps
 			return err
 		}
 		_, err := transaction.Exec(ctx, `
-			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, material)
-			SELECT id, $3, $4, $5, $6 FROM pull_requests WHERE repository = $1 AND number = $2`,
-			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), encoded)
+			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources)
+			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9 FROM pull_requests WHERE repository = $1 AND number = $2`,
+			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, obstacles, sources)
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("add review: %w", err)
+	}
+	return nil
+}
+
+// VoidOtherSources ends every review whose material was collected with
+// another list of release sources, with its claims and its approval. Holds stay.
+func (s *Store) VoidOtherSources(ctx context.Context, sources string) error {
+	_, err := s.pool.Exec(ctx, `
+		WITH gone AS (
+			UPDATE reviews SET state = 'void', offered = false, material = NULL WHERE state <> 'void' AND sources <> $1 RETURNING id)
+		UPDATE review_claims SET voided_at = clock_timestamp() WHERE voided_at IS NULL AND review_id IN (SELECT id FROM gone)`, sources)
+	if err != nil {
+		return fmt.Errorf("void reviews with other release sources: %w", err)
 	}
 	return nil
 }

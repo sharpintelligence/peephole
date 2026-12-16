@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 )
 
-const maxTagDepth = 3
+const (
+	maxTagDepth  = 3
+	tagReference = "refs/tags/"
+)
 
 // Release is a published GitHub release. PublishedAt comes from GitHub's clock.
 type Release struct {
@@ -58,4 +62,23 @@ func (c *Client) TagCommit(ctx context.Context, credentialRepository, upstream, 
 		address = c.endpoint(nil, repositoryEndpoint(upstream, "git", "tags", found.Object.SHA)...)
 	}
 	return "", fmt.Errorf("read tag: %w", ErrIncomplete)
+}
+
+// Tags lists the tags of an upstream repository that start with prefix.
+func (c *Client) Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]string, error) {
+	type reference struct {
+		Ref string `json:"ref"`
+	}
+	var tags []string
+	address := c.endpoint(paged(nil), repositoryEndpoint(upstream, "git", "matching-refs", "tags", prefix)...)
+	err := eachPage(ctx, c, credentialRepository, address, func(page []reference) bool {
+		for _, found := range page {
+			tags = append(tags, strings.TrimPrefix(found.Ref, tagReference))
+		}
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	return tags, nil
 }

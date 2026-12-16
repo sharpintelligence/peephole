@@ -220,3 +220,43 @@ func TestServeFailsWhenTheRunnerAddressIsTaken(t *testing.T) {
 		t.Errorf("result = %+v", got)
 	}
 }
+
+func TestServeChecksThatReleaseSourcesArePublic(t *testing.T) {
+	t.Parallel()
+
+	gitHub := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/repos/acme/open":
+			_, _ = io.WriteString(writer, `{"private": false, "visibility": "public"}`)
+		case "/repos/acme/closed":
+			_, _ = io.WriteString(writer, `{"private": true, "visibility": "private"}`)
+		case "/repos/acme/down":
+			writer.WriteHeader(http.StatusBadGateway)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(gitHub.Close)
+	for name, starts := range map[string]bool{"open": true, "down": true, "closed": false, "absent": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := writeFiles(t, map[string]string{
+				"policy.yaml": policyText + "release_sources: [{image: quay.io/acme/web, repository: acme/" + name + "}]\n", "db": storetest.DatabaseURL(t), "token": "secret",
+			})
+			path := filepath.Join(directory, "config.yaml")
+			text := configText("127.0.0.1:0", gitHub.URL, filepath.Join(directory, "db"), "token_file: "+filepath.Join(directory, "token")) + "reviews: {listen: \"127.0.0.1:0\", enabled: true}\n"
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if starts {
+				_, stop := startServe(t, path)
+				stop()
+				return
+			}
+			if got := run(t, "serve", "--config", path); got.code != cli.ExitFailure || !strings.Contains(got.stderr, "acme/"+name+" is not a public repository") {
+				t.Errorf("result = %+v", got)
+			}
+		})
+	}
+}

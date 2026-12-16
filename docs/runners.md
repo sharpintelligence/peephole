@@ -144,9 +144,10 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
-      "gaps": [{"section": "release_notes", "reason": "no release was found for an update", "detail": "ghcr.io/acme/web v1.2.4"}]
+      "gaps": [],
+      "findings": []
     },
-    "questions": [{"question": "should_exist", "prompt": "…", "incomplete": ["the release notes: no release was found for an update"]}]
+    "questions": [{"question": "should_exist", "prompt": "…", "incomplete": []}]
   }
 }
 ```
@@ -159,7 +160,9 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 ### When something is missing
 
-Everything known to be missing or cut is listed in `gaps`, for the section `diff`, `release_notes` or `mentions`. That includes files that may hold secrets, files that are not text, long files, submodules, and updates without a public source of release notes. Each question names the gaps that concern it in `incomplete`, and its prompt says the same outside the untrusted text. A question with an entry in `incomplete` cannot support `merge`, whatever the answer. Such an update can only be held, so a person has to merge it.
+An update is not offered at all when its material can never be complete, because a reviewer could only hold it. It goes to a person with the reason `review-impossible`, and peephole looks again after six hours. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+
+`gaps` lists what is missing, and each question names what concerns it in `incomplete`. Both are empty in a review that is offered, unless something changed since. A question with an entry in `incomplete` cannot support `merge`, and its prompt says so outside the untrusted text.
 
 | Question | Depends on |
 | --- | --- |
@@ -167,7 +170,9 @@ Everything known to be missing or cut is listed in `gaps`, for the section `diff
 | `migrations`, `security_fixes` | `release_notes` |
 | `companion_pins` | `diff`, `mentions` |
 
-Images outside `ghcr.io`, for example, have no known source of release notes. If a registry or GitHub does not answer, nothing is offered until it does.
+`findings` lists what peephole established and the reviewer can rely on, for example that an image only changes its digest and so has no new release. The prompts state it outside the untrusted text as well.
+
+If GitHub does not answer, nothing is offered until it does.
 
 ### Refusals
 

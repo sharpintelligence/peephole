@@ -37,11 +37,11 @@ func TestAHoldDeliveredDuringAPollOpensNoSecondReview(t *testing.T) {
 	if err := d.deliver(t, d.claim(t), review.Hold, review.LowRisk); err != nil {
 		t.Fatal(err)
 	}
-	missing, err := d.database.SetOffered(t.Context(), lease, snapshot.Subject, true)
-	if err != nil || missing {
-		t.Errorf("missing = %t, %v; the poll decided before the hold arrived", missing, err)
+	state, err := d.database.SetOffered(t.Context(), lease, snapshot.Subject, true)
+	if err != nil || state.Missing {
+		t.Errorf("state = %+v, %v; the poll decided before the hold arrived", state, err)
 	}
-	if err := d.database.AddReview(t.Context(), lease, snapshot, review.Material{}); err != nil {
+	if err := d.database.AddReview(t.Context(), lease, snapshot, review.Material{}, storetest.Sources); err != nil {
 		t.Errorf("error = %v", err)
 	}
 	if offers := d.offers(t); len(offers) != 0 {
@@ -101,8 +101,8 @@ func TestAHoldIsFinalForItsCommit(t *testing.T) {
 				after(t, d)
 				subject := storetest.Snapshot(7).Subject
 				d.wantHeld(t, subject)
-				if missing, err := d.database.SetOffered(t.Context(), storetest.Lease(t, d.database), subject, true); err != nil || missing {
-					t.Errorf("missing = %t, %v", missing, err)
+				if state, err := d.database.SetOffered(t.Context(), storetest.Lease(t, d.database), subject, true); err != nil || state.Missing {
+					t.Errorf("state = %+v, %v", state, err)
 				}
 			})
 		}
@@ -190,5 +190,67 @@ func TestRevokingARunnerFreesItsReviews(t *testing.T) {
 	}
 	if offers := held.offers(t); len(offers) != 1 || offers[0].Attempts != 0 {
 		t.Errorf("offers = %+v, want the claimed review back", offers)
+	}
+}
+
+func TestAnotherListOfSourcesVoidsReviewsButNoHold(t *testing.T) {
+	t.Parallel()
+
+	for recommendation, kept := range map[review.Recommendation]bool{review.Approve: false, review.Hold: true} {
+		d := newDesk(t)
+		if err := d.deliver(t, d.claim(t), recommendation, review.LowRisk); err != nil {
+			t.Fatal(err)
+		}
+		subject := storetest.Snapshot(7).Subject
+		if err := d.database.VoidOtherSources(t.Context(), storetest.Sources); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, err := d.database.Verdict(t.Context(), subject); err != nil || verdict == nil {
+			t.Errorf("%s: verdict = %+v, %v with the same sources", recommendation, verdict, err)
+		}
+		if err := d.database.VoidOtherSources(t.Context(), "changed"); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, err := d.database.Verdict(t.Context(), subject); err != nil || (verdict != nil) != kept {
+			t.Errorf("%s: verdict = %+v, %v with other sources", recommendation, verdict, err)
+		}
+	}
+	d := newDesk(t)
+	assignment := d.claim(t)
+	if err := d.database.VoidOtherSources(t.Context(), "changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.submit(t, assignment); !refusedWith(err, review.ReviewVoid) {
+		t.Errorf("error = %v, want void", err)
+	}
+}
+
+func TestObstaclesAreRememberedForAWhile(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	lease, snapshot := storetest.Lease(t, database), storetest.Snapshot(7)
+	if _, err := database.SaveSnapshot(t.Context(), lease, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AddObstacles(t.Context(), lease, snapshot, []string{"no notes\x00"}, storetest.Sources); err != nil {
+		t.Fatal(err)
+	}
+	state, err := database.SetOffered(t.Context(), lease, snapshot.Subject, true)
+	if err != nil || state.Missing || len(state.Obstacles) != 1 {
+		t.Errorf("state = %+v, %v", state, err)
+	}
+	if offers, err := database.Offers(t.Context(), limits); err != nil || len(offers) != 0 {
+		t.Errorf("offers = %+v, %v", offers, err)
+	}
+	if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), `UPDATE reviews SET created_at = created_at - interval '7 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := database.SetOffered(t.Context(), lease, snapshot.Subject, true); err != nil || !state.Missing {
+		t.Errorf("state = %+v, %v, want a new look after some hours", state, err)
+	}
+	database.Close()
+	if err := database.VoidOtherSources(t.Context(), "x"); err == nil {
+		t.Error("no error without a database")
 	}
 }

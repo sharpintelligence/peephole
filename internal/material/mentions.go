@@ -62,6 +62,9 @@ func needlesFor(updates []facts.Update) needles {
 			continue
 		}
 		add(namedInFull, update.Package)
+		if registry, rest, found := strings.Cut(update.Package, "/"); found && strings.Contains(registry, ".") && strings.Contains(rest, "/") {
+			add(namedInFull, rest)
+		}
 		if update.OldDigest != "" {
 			add(namesOldContent, update.OldDigest)
 		}

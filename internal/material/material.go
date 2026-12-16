@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -34,43 +33,58 @@ type GitHub interface {
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
 	Archive(ctx context.Context, repository, sha string) ([]byte, error)
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
-	Releases(ctx context.Context, credentialRepository, upstream string) ([]github.Release, error)
+	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]string, error)
 	Public(ctx context.Context, credentialRepository, name string) (bool, error)
 }
 
 // Store keeps the reviews.
 type Store interface {
-	SetOffered(ctx context.Context, lease store.Lease, subject facts.Subject, offered bool) (missing bool, err error)
-	AddReview(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, material review.Material) error
+	SetOffered(ctx context.Context, lease store.Lease, subject facts.Subject, offered bool) (store.ReviewState, error)
+	AddReview(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, material review.Material, sources string) error
+	AddObstacles(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, obstacles []string, sources string) error
 }
 
-// Desk offers changes to reviewers once their code checks have passed. HTTP
-// must be safe to use with addresses taken from a pull request.
+// Desk offers changes to reviewers once their code checks have passed.
 type Desk struct {
-	GitHub    GitHub
-	Store     Store
-	HTTP      *http.Client
-	Endpoints Endpoints
+	GitHub  GitHub
+	Store   Store
+	Policy  *policy.Policy
+	Sources string
 }
 
 // Offer makes a change available to runners if only a verdict is missing, and
-// withdraws it otherwise. The material is collected once for each review.
-func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) error {
-	missing, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, decision.AwaitsReview())
-	if err != nil || !missing {
-		return err
+// withdraws it otherwise. The material is collected once for each review. When
+// it can never be complete, no reviewer is asked and the returned decision
+// sends the change to a person. The decision is usable even with an error.
+func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
+	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, decision.AwaitsReview())
+	if err != nil {
+		return decision, err
+	}
+	if len(state.Obstacles) > 0 {
+		return decision.ReviewImpossible(state.Obstacles), nil
+	}
+	if !state.Missing {
+		return decision, nil
 	}
 	material, err := d.collect(ctx, snapshot)
 	if err != nil {
-		return fmt.Errorf("collect review material: %w", err)
+		return decision, fmt.Errorf("collect review material: %w", err)
 	}
-	return d.Store.AddReview(ctx, lease, snapshot, material)
+	bundle, err := review.NewBundle(snapshot, material)
+	if err != nil {
+		return decision, err
+	}
+	if obstacles := bundle.Obstacles(); len(obstacles) > 0 {
+		return decision.ReviewImpossible(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
+	}
+	return decision, d.Store.AddReview(ctx, lease, snapshot, material, d.Sources)
 }
 
 // collect fails when something may work next time, such as a registry that
 // does not answer. What will stay missing becomes a gap.
 func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
-	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}}
+	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
 		return review.Material{}, err

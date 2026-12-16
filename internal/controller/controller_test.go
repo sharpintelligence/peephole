@@ -694,13 +694,17 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 }
 
 type offers struct {
-	awaiting []bool
-	err      error
+	awaiting  []bool
+	obstacles []string
+	err       error
 }
 
-func (o *offers) Offer(_ context.Context, _ store.Lease, decision policy.Decision, _ facts.Snapshot) error {
+func (o *offers) Offer(_ context.Context, _ store.Lease, decision policy.Decision, _ facts.Snapshot) (policy.Decision, error) {
 	o.awaiting = append(o.awaiting, decision.AwaitsReview())
-	return o.err
+	if len(o.obstacles) > 0 {
+		decision = decision.ReviewImpossible(o.obstacles)
+	}
+	return decision, o.err
 }
 
 func TestDecisionsAreOfferedForReview(t *testing.T) {
@@ -736,7 +740,7 @@ func TestARestoredCommitLosesItsVerdictBeforeItIsDecided(t *testing.T) {
 	f.soaked(t)
 	lease := store.Lease{Name: "repository:" + repository, Owner: f.options.Owner}
 	subject := facts.Subject{Repository: repository, Number: 7, HeadSHA: head, BaseBranch: "main"}
-	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, review.Material{}); err != nil {
+	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, review.Material{}, storetest.Sources); err != nil {
 		t.Fatal(err)
 	}
 	runner, _, err := database.CreateRunnerToken(t.Context(), "runner")
@@ -760,5 +764,22 @@ func TestARestoredCommitLosesItsVerdictBeforeItIsDecided(t *testing.T) {
 	}
 	if got := f.latest(t); got.outcome != policy.Hold || got.codes != "verdict-missing" {
 		t.Errorf("decision = %+v, want the verdict gone after the push", got)
+	}
+}
+
+func TestAChangeThatCannotBeReviewedIsRecordedForAPerson(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	f.options.Reviews = &offers{obstacles: []string{"the release notes: none are known"}}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "review-impossible verdict-missing" {
+		t.Errorf("decision = %+v", got)
+	}
+	if text := f.gitHub.comments[101]; !strings.Contains(text, "none are known") {
+		t.Errorf("comment = %s", text)
 	}
 }

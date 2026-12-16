@@ -2,6 +2,7 @@ package change_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +58,7 @@ func lockCases() []lockCase {
 		{"npm: entry that is no object", "package-lock.json", npmTree(app), npmTree(appNext, `    "node_modules/x": 1`), policy.NeedsPerson, []string{"npm app 1.0.0->1.0.1 patch hashes=1"}},
 		{"npm: direct dependency added", "package-lock.json", npmTree(app), strings.Replace(npmTree(appNext), `"app": "^1.0.0"`, `"app": "^1.0.0", "evil": "^1.0.0"`, 1), policy.NeedsPerson, []string{"npm app 1.0.0->1.0.1 patch hashes=1"}},
 		{"npm: only the range operator changed", "package-lock.json", npmTree(app), strings.Replace(npmTree(appNext), "^1.0.0", ">=1.0.0", 1), policy.NeedsPerson, []string{"npm app 1.0.0->1.0.1 patch hashes=1"}},
+		{"npm: package asked for under another name is direct", "package-lock.json", strings.Replace(npmTree(app, helperTwo), "\"app\": \"^1.0.0\"", "\"app\": \"^1.0.0\", \"tool\": \"npm:helper@^2.0.0\"", 1), strings.Replace(npmTree(appNext, npmEntry("node_modules/helper", "helper", "2.0.1")), "\"app\": \"^1.0.0\"", "\"app\": \"^1.0.0\", \"tool\": \"npm:helper@^2.0.0\"", 1), policy.Merge, []string{"npm app 1.0.0->1.0.1 patch hashes=1", "npm helper 2.0.0->2.0.1 patch hashes=1"}},
 		{"npm: tarball with a query", "package-lock.json", npmTree(app), strings.Replace(npmTree(appNext), "app-1.0.1.tgz", "app-1.0.1.tgz?x=1", 1), policy.NeedsPerson, nil},
 
 		{"pnpm: importer reference to another package", "pnpm-lock.yaml", pnpmLock, replace(pnpmLock, "version: 1.2.3(react@19.0.0)", "version: helper@3.0.0"), policy.NeedsPerson, nil},
@@ -71,6 +73,8 @@ func lockCases() []lockCase {
 			[]string{"npm helper 3.0.0->2.0.0 unknown hashes=1 indirect", "npm ui 1.2.3->1.2.4 patch hashes=1"},
 		},
 		{"pnpm: catalog", "pnpm-lock.yaml", replace(pnpmLock, "importers:", "catalogs:\n  default:\n    ui:\n      specifier: ^1.2.3\n      version: 1.2.3\n\nimporters:"), uiBump(replace(pnpmLock, "importers:", "catalogs:\n  default:\n    ui:\n      specifier: ^1.2.3\n      version: 1.2.3\n\nimporters:")), policy.Merge, []string{"npm ui 1.2.3->1.2.4 patch hashes=1"}},
+		{"pnpm: second document changed", "pnpm-lock.yaml", pnpmTools + strings.TrimPrefix(pnpmLock, "\n"), replace(pnpmTools+strings.TrimPrefix(pnpmLock, "\n"), "12.0.0", "12.0.1"), policy.Merge, []string{"npm pnpm 12.0.0->12.0.1 patch hashes=1"}},
+		{"only a comment changed", "pnpm-lock.yaml", pnpmLock, "# approved\n" + pnpmLock, policy.NeedsPerson, nil},
 		{"pnpm: snapshot with an unknown field", "pnpm-lock.yaml", pnpmLock, replace(uiBump(pnpmLock), "  helper@3.0.0: {}", "  helper@3.0.0:\n    patched: true"), policy.NeedsPerson, []string{"npm ui 1.2.3->1.2.4 patch hashes=1"}},
 
 		{"yarn: second version removed in favour of the first", "yarn.lock", yarnLock + "\nui@^1.3.0:\n  version \"1.3.0\"\n  resolved \"https://registry.yarnpkg.com/ui/-/ui-1.3.0.tgz\"\n  integrity {npm:ui@1.3.0}\n", yarnLock, policy.NeedsPerson, []string{"npm ui 1.3.0->1.2.3 unknown hashes=2"}},
@@ -170,6 +174,12 @@ func TestLocksNeedTheirContent(t *testing.T) {
 	}
 }
 
+func sameFiles(first, second []source) bool {
+	return slices.ContainsFunc(first, func(one source) bool {
+		return slices.ContainsFunc(second, func(other source) bool { return one.path == other.path })
+	})
+}
+
 func TestChangesOfSeveralEcosystemsDoNotExcuseEachOther(t *testing.T) {
 	t.Parallel()
 
@@ -180,7 +190,7 @@ func TestChangesOfSeveralEcosystemsDoNotExcuseEachOther(t *testing.T) {
 				continue
 			}
 			combined := files(append(append([]source{}, sources...), others...))
-			if decision, result := judge(t, combined); decision.CodeOutcome != policy.Merge && !strings.HasPrefix(name+other, "npmpnpm") && !strings.HasPrefix(name+other, "poetryuv") {
+			if decision, result := judge(t, combined); decision.CodeOutcome != policy.Merge && !sameFiles(sources, others) {
 				t.Errorf("%s with %s: %+v\n%s", name, other, decision.Reasons, explain(result))
 			}
 			major := edited("other.yaml", "a:\n"+image("api", "1.0.0"), "a:\n"+image("api", "2.0.0"))

@@ -1,9 +1,13 @@
 package change
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"slices"
@@ -44,9 +48,11 @@ var (
 		"hasInstallScript", "hasShrinkwrap", "bundleDependencies", "inBundle",
 	}
 	pnpmFixedFields      = []string{"engines", "os", "cpu", "libc", "hasBin", "peerDependencies", "peerDependenciesMeta", "bundledDependencies"}
+	pnpmToolFields       = []string{"configDependencies", "packageManagerDependencies"}
 	pnpmReferenceFields  = []string{"dependencies", "optionalDependencies"}
 	pnpmSnapshotFields   = []string{"transitivePeerDependencies", "optional"}
 	npmTarball           = regexp.MustCompile(`^/((?:@[^/]+/)?([^/]+))/-/([^/]+)\.tgz$`)
+	aliasTarget          = regexp.MustCompile(`^(?:npm:)?(@?[A-Za-z][^@]*)@`)
 	npmIntegrity         = regexp.MustCompile(`^sha(?:1|256|384|512)-[A-Za-z0-9+/]+=*$`)
 	pnpmKey              = regexp.MustCompile(`^(@?[^@()]+)@(\d[^()]*)$`)
 	yarnField            = regexp.MustCompile(`^ {2}(version|resolved|integrity) "?([^"\s]+)"?$`)
@@ -101,12 +107,21 @@ func (l *lock) addNPMRoot(slot string, entry object) {
 			continue
 		}
 		for name, constraint := range dependencies {
-			l.direct[name] = true
 			text, _ := constraint.(string)
+			l.markDirect(name, text)
 			l.roots[slot+slotSeparator+field+slotSeparator+name] = root{name: name, constraint: text}
 		}
 	}
 	l.rest["package "+slot] = canonical(remaining)
+}
+
+// markDirect notes a dependency the repository asks for, and the package it
+// really is when that has another name.
+func (l *lock) markDirect(name, target string) {
+	l.direct[name] = true
+	if match := aliasTarget.FindStringSubmatch(target); match != nil {
+		l.direct[match[1]] = true
+	}
 }
 
 func (l *lock) addNPMPackage(slot string, entry object) {
@@ -186,60 +201,74 @@ func only(entry object, fields []string) object {
 	return selected
 }
 
+// parsePNPMLock reads every document of the file: pnpm keeps its own version
+// in one and the packages of the repository in another.
 func parsePNPMLock(content []byte) lock {
 	result := newLock(facts.NPM)
 	result.listsRoots = true
-	var document object
-	if err := yaml.Unmarshal(content, &document); err != nil || canonical(document[lockVersionField]) != pnpmLockVersion {
-		result.problem("only valid files with lockfileVersion %s are understood: %s", pnpmLockVersion, content)
-		return result
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	for number := 1; ; number++ {
+		var document object
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			return result
+		}
+		if err != nil || canonical(document[lockVersionField]) != pnpmLockVersion {
+			result.problem("only valid documents with lockfileVersion %s are understood: %s", pnpmLockVersion, content)
+			return result
+		}
+		result.addPNPMDocument(fmt.Sprintf("document %d%s", number, slotSeparator), document)
 	}
+}
+
+func (l *lock) addPNPMDocument(slot string, document object) {
 	for key, value := range document {
 		if !slices.Contains([]string{packagesField, snapshotsField, importersField, catalogsField}, key) {
-			result.rest[key] = canonical(value)
+			l.rest[slot+key] = canonical(value)
 		}
 	}
 	snapshots, _ := document[snapshotsField].(object)
-	result.addPNPMRoots(document, snapshots)
-	references := result.pnpmReferences(snapshots)
+	l.addPNPMRoots(slot, document, snapshots)
+	references := l.pnpmReferences(snapshots)
 	packages, _ := document[packagesField].(object)
 	for key, value := range packages {
 		entry, _ := value.(object)
 		resolution, _ := entry[resolutionField].(object)
 		integrity, _ := resolution[integrityField].(string)
 		match := pnpmKey.FindStringSubmatch(key)
-		if match == nil || len(resolution) != 1 || !npmIntegrity.MatchString(integrity) || len(unknownFields(entry, pnpmFixedFields, npmNotedFields, []string{resolutionField})) > 0 {
-			result.problem("%s: %s", key, canonical(value))
+		if _, tied := references[key]; match == nil || !tied || len(resolution) != 1 || !npmIntegrity.MatchString(integrity) || len(unknownFields(entry, pnpmFixedFields, npmNotedFields, []string{resolutionField})) > 0 {
+			l.problem("%s: %s", key, canonical(value))
+			delete(references, key)
 			continue
 		}
-		result.packages = append(result.packages, lockedPackage{
+		l.packages = append(l.packages, lockedPackage{
 			name: match[1], version: match[2], hashes: []facts.Hash{{Value: integrity}}, fixed: canonical(only(entry, pnpmFixedFields)), refs: references[key],
 		})
 		delete(references, key)
 	}
 	for key, value := range references {
-		result.problem("snapshot %s: %s", key, canonical(value))
+		l.problem("snapshot %s: %s", key, canonical(value))
 	}
-	return result
 }
 
-func (l *lock) addPNPMRoots(document, snapshots object) {
+func (l *lock) addPNPMRoots(slot string, document, snapshots object) {
 	importers, _ := document[importersField].(object)
 	for directory, value := range importers {
 		sections, _ := value.(object)
 		remaining := object{}
 		for section, dependencies := range sections {
-			if slices.Contains(npmDependencyFields, section) {
-				l.addPNPMRootSection(directory+slotSeparator+section, dependencies, snapshots)
+			if slices.Contains(npmDependencyFields, section) || slices.Contains(pnpmToolFields, section) {
+				l.addPNPMRootSection(slot+directory+slotSeparator+section, dependencies, snapshots)
+				remaining[section] = "see above"
 				continue
 			}
 			remaining[section] = dependencies
 		}
-		l.rest["importer "+directory] = canonical(remaining)
+		l.rest[slot+"importer "+directory] = canonical(remaining)
 	}
 	catalogs, _ := document[catalogsField].(object)
 	for name, dependencies := range catalogs {
-		l.addPNPMRootSection("catalog "+name, dependencies, nil)
+		l.addPNPMRootSection(slot+"catalog "+name, dependencies, nil)
 	}
 }
 
@@ -250,11 +279,11 @@ func (l *lock) addPNPMRootSection(slot string, value any, snapshots object) {
 		constraint, hasConstraint := entry[specifierField].(string)
 		installed, hasVersion := entry[versionField].(string)
 		release, plain := pnpmVersion(installed)
+		l.markDirect(name, installed)
 		if _, present := snapshots[name+"@"+installed]; !hasConstraint || !hasVersion || len(entry) != 2 || !plain || snapshots != nil && !present {
 			l.problem("%s%s%s: %s", slot, slotSeparator, name, canonical(value))
 			continue
 		}
-		l.direct[name] = true
 		l.roots[slot+slotSeparator+name] = root{name: name, constraint: constraint, version: release}
 	}
 }

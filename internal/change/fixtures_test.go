@@ -50,6 +50,30 @@ snapshots:
     dependencies:
       react: 19.0.0
 `
+	pnpmTools = `
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.0.0
+        version: 12.0.0
+
+packages:
+
+  pnpm@12.0.0:
+    resolution: {integrity: {npm:pnpm@12.0.0}}
+
+snapshots:
+
+  pnpm@12.0.0: {}
+
+---
+`
 	cargoManifest = `
 [package]
 name = "shop"
@@ -222,10 +246,11 @@ func (s source) file() change.File {
 func genuineChanges() map[string][]source {
 	bump := func(path, text string, pairs ...string) source { return source{path, text, replace(text, pairs...)} }
 	return map[string][]source{
-		"npm":  {bump("package.json", npmManifest, "1.2.3", "1.2.4"), bump("package-lock.json", npmLock, "1.2.3", "1.2.4")},
-		"pnpm": {bump("package.json", npmManifest, "1.2.3", "1.2.4"), bump("pnpm-lock.yaml", pnpmLock, "1.2.3", "1.2.4")},
-		"yarn": {bump("web/yarn.lock", yarnLock, "1.2.3", "1.2.4")},
-		"go":   {bump("go.mod", goModule, "tool v1.4.0", "tool v1.4.1"), bump("go.sum", goSums, "v1.4.0", "v1.4.1")},
+		"npm":                       {bump("package.json", npmManifest, "1.2.3", "1.2.4"), bump("package-lock.json", npmLock, "1.2.3", "1.2.4")},
+		"pnpm":                      {bump("package.json", npmManifest, "1.2.3", "1.2.4"), bump("pnpm-lock.yaml", pnpmLock, "1.2.3", "1.2.4")},
+		"pnpm with its own version": {bump("package.json", npmManifest, "1.2.3", "1.2.4"), bump("pnpm-lock.yaml", pnpmTools+strings.TrimPrefix(pnpmLock, "\n"), "1.2.3", "1.2.4")},
+		"yarn":                      {bump("web/yarn.lock", yarnLock, "1.2.3", "1.2.4")},
+		"go":                        {bump("go.mod", goModule, "tool v1.4.0", "tool v1.4.1"), bump("go.sum", goSums, "v1.4.0", "v1.4.1")},
 		"cargo": {
 			bump("native/Cargo.toml", cargoManifest, "1.2.3", "1.2.4"),
 			bump("native/Cargo.lock", cargoLock, "1.2.3", "1.2.4"),

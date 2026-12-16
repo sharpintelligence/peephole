@@ -21,10 +21,13 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `change` | Reads the diff: package updates and lines nothing explains |
 | `upstream` | Asks registries about a version |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
+| `advisory` | Compares the advisories of both versions; asks OSV and upstream repositories |
+| `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
+| `registry` | Downloads images by digest, in the worker |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |
-| `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -69,6 +72,12 @@ The soak uses a date only if the registry's own clock set it. The time in a Go m
 
 A version is also held when the registry no longer has it, when it was yanked, deprecated, retracted or marked as a pre-release, or when the next patch release followed within three days.
 
+## Known vulnerabilities
+
+Every update needs a comparison of the advisories for its old and new version, made with recent data. See [advisories and image scans](scanning.md).
+
+Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
+
 ## Checks
 
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
@@ -87,4 +96,6 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
+| `peephole_image_scans_total` | Answers of scan workers by `result` |
+| `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |

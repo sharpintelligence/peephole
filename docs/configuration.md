@@ -29,7 +29,7 @@ comments:
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
-| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and the scan API |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
@@ -72,6 +72,16 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 
 Never give peephole write access to contents. It has no use for it.
 
+### Scan worker
+
+```yaml
+scan:
+  token_hashes: ["sha256:..."]
+  platforms: [linux/amd64, linux/arm64]
+```
+
+Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. `platforms` are the ones images run on in your installation; both are the default. See [image scans](scanning.md).
+
 ### Database
 
 Postgres with a database or schema of its own. `serve` applies its migrations at start. Several replicas can run: one of them works on a repository at a time. If it crashes, another takes over within `poll_interval` plus ten minutes.
@@ -103,6 +113,9 @@ protected:
 security_soak:
   severities: [critical, high]
   soak: 0s
+advisories:
+  hold_introduced: low
+  max_database_age: 5d
 rules:
   - name: everyday images
     datasources: [docker]
@@ -119,6 +132,8 @@ rules:
 | `never_approve_paths` | More paths that always need a person |
 | `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
 | `security_soak` | Replaces the soak for a package in which the update fixes an advisory of a named severity. Without it, nothing shortens a soak. |
+| `advisories.hold_introduced` | The lowest severity at which an advisory the update introduces holds it: `low` (default), `moderate`, `high` or `critical`. An unknown severity always holds. |
+| `advisories.max_database_age` | Advisory data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `rules` | What may merge. The default is nothing. |
 
 A rule matches a package update when its `datasources`, `packages`, `kinds` and, if set, `repositories` all match. The first match counts. Every update in a pull request needs a rule, and every changed file must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Packages that only appear in a lock file wait for the longest soak of all rules.

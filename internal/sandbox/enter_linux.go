@@ -22,6 +22,8 @@ const (
 
 	syscallNumberOffset = 0
 	architectureOffset  = 4
+	firstArgumentOffset = 16
+	toAllow             = 3
 	foreignSyscallBit   = 0x40000000
 	loadWord            = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 	jumpEqual           = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
@@ -35,7 +37,8 @@ var (
 	architectures  = map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}
 	deniedSyscalls = []uint32{
 		unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_CONNECT, unix.SYS_BIND, unix.SYS_LISTEN, unix.SYS_IO_URING_SETUP,
-		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_OPEN, unix.SYS_PIDFD_GETFD, unix.SYS_KILL,
+		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_OPEN, unix.SYS_PIDFD_GETFD, unix.SYS_PIDFD_SEND_SIGNAL,
+		unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO,
 		unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_MOUNT, unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD,
 		unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_MEMFD_CREATE,
 	}
@@ -49,7 +52,7 @@ func enter(wanted confinement) error {
 	if err := restrictFiles(wanted); err != nil {
 		return err
 	}
-	filter, err := syscallFilter(runtime.GOARCH)
+	filter, err := syscallFilter(runtime.GOARCH, uint32(os.Getpid()))
 	if err != nil {
 		return err
 	}
@@ -116,7 +119,7 @@ func allow(ruleset uintptr, path string, access uint64) error {
 	return nil
 }
 
-func syscallFilter(architecture string) ([]unix.SockFilter, error) {
+func syscallFilter(architecture string, process uint32) ([]unix.SockFilter, error) {
 	expected, known := architectures[architecture]
 	if !known {
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, architecture)
@@ -133,5 +136,11 @@ func syscallFilter(architecture string) ([]unix.SockFilter, error) {
 	for _, number := range deniedSyscalls {
 		filter = append(filter, unix.SockFilter{Code: jumpEqual, K: number, Jf: 1}, unix.SockFilter{Code: answer, K: refuse})
 	}
-	return append(filter, unix.SockFilter{Code: answer, K: unix.SECCOMP_RET_ALLOW}), nil
+	return append(filter,
+		unix.SockFilter{Code: jumpEqual, K: unix.SYS_TGKILL, Jf: toAllow},
+		unix.SockFilter{Code: loadWord, K: firstArgumentOffset},
+		unix.SockFilter{Code: jumpEqual, K: process, Jt: 1},
+		unix.SockFilter{Code: answer, K: refuse},
+		unix.SockFilter{Code: answer, K: unix.SECCOMP_RET_ALLOW},
+	), nil
 }

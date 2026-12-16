@@ -17,7 +17,7 @@ peephole config validate --config config.yaml
 peephole serve --config config.yaml
 ```
 
-It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md) and [how it decides](docs/architecture.md).
+It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md), [how it decides](docs/architecture.md) and [which updates cannot be rolled back](docs/rollback.md).
 
 ## Build and test
 

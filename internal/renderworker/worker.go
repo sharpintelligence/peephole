@@ -30,6 +30,7 @@ const (
 	memoryLimit  = 1 << 30
 	timeLimit    = 30 * time.Second
 	outputLimit  = 16 << 20
+	receiveTime  = time.Minute
 	sopsField    = "sops"
 	valuesFile   = "values.yaml"
 	sideBefore   = "before"
@@ -105,6 +106,7 @@ func (w *Worker) serve(writer http.ResponseWriter, request *http.Request) {
 	case <-request.Context().Done():
 		return
 	}
+	_ = http.NewResponseController(writer).SetReadDeadline(time.Now().Add(receiveTime))
 	var wanted render.Request
 	decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, render.MaxRequestBytes))
 	decoder.DisallowUnknownFields()

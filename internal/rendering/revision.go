@@ -33,7 +33,6 @@ func problemf(code facts.RollbackCode, format string, values ...any) error {
 	return problem{code: code, detail: fmt.Sprintf(format, values...)}
 }
 
-// blobs reads files by their hash and keeps them for one analysis.
 type blobs struct {
 	repository string
 	source     Repository

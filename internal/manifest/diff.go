@@ -51,7 +51,11 @@ func (w *diffWriter) add(candidate pair) {
 	lines := []string{fmt.Sprintf("%s %s", mark, shortened(candidate.identity().String()))}
 	switch {
 	case candidate.before != nil && candidate.after != nil && isDefinition(candidate.identity()):
-		for _, change := range definitionChanges(candidate) {
+		changes := definitionChanges(candidate)
+		if len(changes) == 0 {
+			changes = []string{"only descriptions, labels or annotations changed"}
+		}
+		for _, change := range changes {
 			lines = append(lines, "    "+shortened(change))
 		}
 	case candidate.after != nil && !isDefinition(candidate.identity()):

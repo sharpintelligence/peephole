@@ -39,7 +39,6 @@ type dependencyList struct {
 	Dependencies []dependency `yaml:"dependencies"`
 }
 
-// dependencies returns the exact versions a chart needs and does not bring along.
 func (r revision) dependencies(ctx context.Context, directory string) ([]dependency, error) {
 	if r.has(path.Join(directory, legacyDependencies)) {
 		return nil, problemf(facts.LayoutUnsupported, "it lists its dependencies in %s", legacyDependencies)

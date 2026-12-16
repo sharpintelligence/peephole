@@ -32,6 +32,7 @@ comments:
 | `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
+| `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
 ### GitHub credentials
@@ -66,7 +67,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Permission | Access | Used for |
 | --- | --- | --- |
 | Metadata | read | Always needed |
-| Contents | read | Commits, changed files, who pushed to the branch |
+| Contents | read | Commits, changed files, who pushed to the branch, charts and manifests to render |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 

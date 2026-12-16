@@ -37,6 +37,8 @@ func main() {
 		err = exec.Command(target).Run()
 	case "kill":
 		err = syscall.Kill(os.Getppid(), syscall.SIGTERM)
+	case "kill-thread":
+		err = syscall.Tgkill(os.Getppid(), os.Getppid(), syscall.SIGTERM)
 	case "trace":
 		err = syscall.PtraceAttach(os.Getppid())
 	case "grow":

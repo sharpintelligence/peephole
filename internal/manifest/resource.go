@@ -151,15 +151,19 @@ func normalise(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
+			if child == nil {
+				delete(typed, key)
+				continue
+			}
 			typed[key] = normalise(child)
 		}
 		return typed
 	case map[any]any:
 		converted := make(object, len(typed))
 		for key, child := range typed {
-			converted[fmt.Sprint(key)] = normalise(child)
+			converted[fmt.Sprint(key)] = child
 		}
-		return converted
+		return normalise(converted)
 	case []any:
 		for index, child := range typed {
 			typed[index] = normalise(child)

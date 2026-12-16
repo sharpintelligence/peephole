@@ -83,6 +83,7 @@ func TestAHostileProgramIsConfined(t *testing.T) {
 		"resolves a name":           {[]string{"resolve", "registry.example"}, "stopped"},
 		"starts another program":    {[]string{"execute", "/bin/sh"}, "permission denied"},
 		"signals its parent":        {[]string{"kill", "-"}, "operation not permitted"},
+		"signals a thread of it":    {[]string{"kill-thread", "-"}, "operation not permitted"},
 		"traces its parent":         {[]string{"trace", "-"}, "operation not permitted"},
 		"exhausts the memory":       {[]string{"grow", "-"}, "out of memory"},
 	} {

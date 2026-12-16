@@ -148,7 +148,6 @@ func pairUp(before, after []Resource) []pair {
 	return pairs
 }
 
-// generatedName strips the content hash kustomize appends to the names of ConfigMaps and Secrets.
 func generatedName(full identity) (identity, bool) {
 	if full.group != "" || full.kind != configMapKind && full.kind != secretKind || !generatedSuffix.MatchString(full.name) {
 		return identity{}, false

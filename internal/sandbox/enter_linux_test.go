@@ -69,11 +69,11 @@ func TestHandledAccessFollowsTheKernel(t *testing.T) {
 func TestTheFilterNeedsAKnownArchitecture(t *testing.T) {
 	t.Parallel()
 
-	if _, err := syscallFilter("sparc"); !errors.Is(err, ErrUnsupported) {
+	if _, err := syscallFilter("sparc", 1); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("error = %v, want ErrUnsupported", err)
 	}
 	for architecture := range architectures {
-		if filter, err := syscallFilter(architecture); err != nil || len(filter) < len(deniedSyscalls) {
+		if filter, err := syscallFilter(architecture, 1); err != nil || len(filter) < len(deniedSyscalls) {
 			t.Errorf("%s: %d instructions, %v", architecture, len(filter), err)
 		}
 	}

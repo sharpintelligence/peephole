@@ -274,8 +274,6 @@ func (a *analysis) nameUncovered(files []string) {
 	a.raise("", problem{facts.NotCovered, "no rendering shows the effect of " + named})
 }
 
-// examine renders one unit and adds what it finds to the report. It returns
-// the changed files that the rendering does not use.
 func (a *analysis) examine(ctx context.Context, unit render.Unit, err error) ([]string, error) {
 	summary := facts.RenderedSource{Path: unit.Directory}
 	var response render.Response

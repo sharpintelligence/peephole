@@ -30,6 +30,15 @@ func TestDiffShowsWhatChanged(t *testing.T) {
 	}
 }
 
+func TestDiffOfWhatMeansNothing(t *testing.T) {
+	t.Parallel()
+
+	result := compare(t, schema("{description: a}")+"---\n"+resource("v1", "Service", "spec: {selector: null}"), schema("{description: b}")+"---\n"+resource("v1", "Service", "spec: {}"))
+	if result.Changed != 1 || len(result.Reasons) > 0 || !strings.Contains(result.Diff, "only descriptions") || strings.Contains(result.Diff, "Service") {
+		t.Errorf("result = %+v", result)
+	}
+}
+
 func TestDiffOfLongText(t *testing.T) {
 	t.Parallel()
 
@@ -84,7 +93,7 @@ func TestDiffHidesSecrets(t *testing.T) {
 		"in a text":     {"", resource("v1", "ConfigMap", "data: {file: \"user: a\\npassword: "+hidden+"\"}")},
 		"line of text":  {resource("v1", "ConfigMap", "data: {file: \"a\\nb\"}"), resource("v1", "ConfigMap", "data: {file: \"a\\napi_key = "+hidden+"\"}")},
 		"in an address": {"", resource("v1", "ConfigMap", "data: {file: 'postgres://user:"+hidden+"@db/shop'}")},
-		"key file":      {"", resource("v1", "ConfigMap", "data: {file: \"-----BEGIN " + "PRIVATE KEY-----\\n"+hidden+"\"}")},
+		"key file":      {"", resource("v1", "ConfigMap", "data: {file: \"-----BEGIN "+"PRIVATE KEY-----\\n"+hidden+"\"}")},
 		"nested at once": {
 			resource("a.example/v1", "Login", "spec: {login: none}"), resource("a.example/v1", "Login", "spec: {login: {password: "+hidden+"}}"),
 		},

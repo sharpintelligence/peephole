@@ -22,6 +22,9 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `upstream` | Asks registries about a version |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `facts` | The data passed between all of these |
+| `rendering` | Finds the charts and kustomizations an update changes and what they need |
+| `render`, `renderworker`, `sandbox` | The contract with the render worker, the worker, and how it confines helm and kustomize |
+| `manifest` | Compares rendered resources |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |
 | `store` | Postgres: leases, soak ledger, snapshots, decision log |
@@ -74,6 +77,10 @@ A version is also held when the registry no longer has it, when it was yanked, d
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
+
+## Can it be rolled back
+
+peephole renders what an update changes before and after, in a separate worker without credentials, and looks for changes that stay after a rollback. The result is the `rollback` field of the facts. It does not decide whether an update may merge. Whoever requests or performs the merge must treat everything except `reversible`, including a missing result, as not reversible. See [Which updates cannot be rolled back](rollback.md).
 
 ## The comment
 

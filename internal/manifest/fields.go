@@ -110,7 +110,6 @@ func keyed(items []any) object {
 	return indexed
 }
 
-// withoutNoise drops labels and annotations that change with every chart version and mean nothing.
 func withoutNoise(value any) any {
 	switch typed := value.(type) {
 	case object:

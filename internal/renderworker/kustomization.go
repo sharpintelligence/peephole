@@ -32,7 +32,6 @@ var (
 
 var errNotObject = errors.New("not an object")
 
-// inspection is what is known about one version before it is rendered.
 type inspection struct {
 	files    *fileSet
 	used     map[string]bool
@@ -45,9 +44,6 @@ func newInspection(files *fileSet) *inspection {
 	return &inspection{files: files, used: map[string]bool{}, leftOut: map[string]string{}, settings: map[string]string{}, visited: map[string]bool{}}
 }
 
-// kustomization follows every local and downloaded base of the directory,
-// takes out generators that need a plugin and points remote entries at their
-// downloaded copy.
 func (i *inspection) kustomization(directory string) error {
 	if i.visited[directory] {
 		return nil
@@ -94,7 +90,6 @@ func (i *inspection) kustomization(directory string) error {
 	return nil
 }
 
-// edits are applied to the parsed text, so that everything else keeps its exact spelling.
 type edits struct {
 	moved   map[string]string
 	dropped map[string]bool

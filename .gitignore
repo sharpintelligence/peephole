@@ -33,3 +33,5 @@ coverage.out
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+/bin/
+coverage.out

@@ -101,11 +101,18 @@ func goodFinding() object {
 	return object{"id": "CVE-2026-1", "aliases": []string{"GHSA-aaaa-bbbb-cccc"}, "severity": "high", "package": "deb:openssl", "url": "https://advisories.example/1"}
 }
 
+func goodImage(platform string) object {
+	packages := []object{{"name": "deb:openssl", "version": "3.0", "origin": "openssl"}, {"name": "go-module:a", "version": ""}}
+	return object{
+		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}},
+	}
+}
+
 func goodResult() object {
 	wanted := target()
 	return object{
 		"id": 7, "claim": "claim", "image": wanted.Image, "old_digest": wanted.OldDigest, "new_digest": wanted.NewDigest, "platforms": wanted.Platforms,
-		"scanner": "syft 1, grype 2", "database_built_at": now.Add(-time.Hour), "old": []object{goodFinding()}, "new": []object{},
+		"scanner": "syft 1, grype 2", "database_built_at": now.Add(-time.Hour), "images": []object{goodImage("linux/amd64"), goodImage("linux/arm64/v9")},
 	}
 }
 
@@ -133,7 +140,7 @@ func TestClaimAndFinish(t *testing.T) {
 	if finished := server.post(t, server.token, resultPath, encode(t, goodResult())); finished.Code != http.StatusNoContent {
 		t.Fatalf("status %d", finished.Code)
 	}
-	if len(server.finished) != 1 || server.finished[0].Old[0].ID != "CVE-2026-1" || server.finished[0].Failure != "" {
+	if len(server.finished) != 1 || server.finished[0].Images[0].Old.Findings[0].ID != "CVE-2026-1" || server.finished[0].Failure != "" {
 		t.Errorf("stored = %+v", server.finished)
 	}
 	if empty := server.post(t, server.token, claimPath, ""); empty.Code != http.StatusNoContent {
@@ -155,7 +162,7 @@ func TestEveryFailureIsStored(t *testing.T) {
 	} {
 		server := newAPI()
 		body := goodResult()
-		for _, field := range []string{"scanner", "database_built_at", "old", "new"} {
+		for _, field := range []string{"scanner", "database_built_at", "images"} {
 			delete(body, field)
 		}
 		body["failure"] = failure
@@ -192,13 +199,15 @@ func TestResultIsRefused(t *testing.T) {
 	t.Parallel()
 
 	set := func(field string, value any) func(object) { return func(body object) { body[field] = value } }
-	found := func(field string, value any) func(object) {
-		return func(body object) {
-			finding := goodFinding()
-			finding[field] = value
-			body["new"] = []object{finding}
-		}
+	contents := func(field string, value any) func(object) {
+		return func(body object) { body["images"].([]object)[1]["new"].(object)[field] = value }
 	}
+	found := func(field string, value any) func(object) {
+		finding := goodFinding()
+		finding[field] = value
+		return contents("findings", []object{finding})
+	}
+	listed := func(entry object) func(object) { return contents("packages", []object{entry}) }
 	for name, test := range map[string]struct {
 		change func(object)
 		status int
@@ -211,21 +220,30 @@ func TestResultIsRefused(t *testing.T) {
 		"no claim":                     {set("claim", ""), http.StatusUnprocessableEntity},
 		"unknown field":                {set("approve", true), http.StatusUnprocessableEntity},
 		"failure and report":           {set("failure", "timed-out"), http.StatusUnprocessableEntity},
-		"old list missing":             {set("old", nil), http.StatusUnprocessableEntity},
-		"new list missing":             {func(body object) { delete(body, "new") }, http.StatusUnprocessableEntity},
+		"no images":                    {set("images", []object{}), http.StatusUnprocessableEntity},
+		"too many images":              {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 9)), http.StatusUnprocessableEntity},
+		"same platform twice":          {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 2)), http.StatusUnprocessableEntity},
+		"platform nobody asked for":    {set("images", []object{goodImage("linux/s390x")}), http.StatusUnprocessableEntity},
+		"old image missing":            {func(body object) { delete(body["images"].([]object)[0], "old") }, http.StatusUnprocessableEntity},
+		"no list of findings":          {contents("findings", nil), http.StatusUnprocessableEntity},
+		"no packages":                  {contents("packages", []object{}), http.StatusUnprocessableEntity},
+		"too many packages":            {contents("packages", slices.Repeat([]object{{"name": "deb:a"}}, 20_001)), http.StatusUnprocessableEntity},
+		"package without a kind":       {listed(object{"name": "openssl"}), http.StatusUnprocessableEntity},
+		"version with control":         {listed(object{"name": "deb:a", "version": "1\n2"}), http.StatusUnprocessableEntity},
+		"origin with control":          {listed(object{"name": "deb:a", "origin": "a\x00"}), http.StatusUnprocessableEntity},
+		"finding for another package":  {found("package", "deb:curl"), http.StatusUnprocessableEntity},
 		"no scanner":                   {set("scanner", ""), http.StatusUnprocessableEntity},
 		"no database date":             {func(body object) { delete(body, "database_built_at") }, http.StatusUnprocessableEntity},
 		"database from the future":     {set("database_built_at", now.Add(time.Hour)), http.StatusUnprocessableEntity},
-		"too many findings":            {set("new", slices.Repeat([]object{goodFinding()}, 10_001)), http.StatusUnprocessableEntity},
+		"too many findings":            {contents("findings", slices.Repeat([]object{goodFinding()}, 10_001)), http.StatusUnprocessableEntity},
 		"oversized":                    {set("scanner", strings.Repeat("x", 9<<20)), http.StatusRequestEntityTooLarge},
 		"finding without an id":        {found("id", ""), http.StatusUnprocessableEntity},
 		"finding with markup":          {found("id", "CVE-1](https://evil.example)"), http.StatusUnprocessableEntity},
 		"alias with markup":            {found("aliases", []string{"<img>"}), http.StatusUnprocessableEntity},
 		"too many aliases":             {found("aliases", slices.Repeat([]string{"CVE-1"}, 501)), http.StatusUnprocessableEntity},
 		"unknown severity name":        {found("severity", "harmless"), http.StatusUnprocessableEntity},
-		"package without a name":       {found("package", ""), http.StatusUnprocessableEntity},
-		"package with control":         {found("package", "a\u202eb"), http.StatusUnprocessableEntity},
-		"package name too long":        {found("package", strings.Repeat("x", 201)), http.StatusUnprocessableEntity},
+		"package with control":         {listed(object{"name": "deb:a\u202eb"}), http.StatusUnprocessableEntity},
+		"package name too long":        {listed(object{"name": "deb:" + strings.Repeat("x", 500)}), http.StatusUnprocessableEntity},
 		"link that is not a web page":  {found("url", "javascript:alert(1)"), http.StatusUnprocessableEntity},
 		"link with a user and a trick": {found("url", "https://github.com@evil.example/"), http.StatusUnprocessableEntity},
 	} {
@@ -294,10 +312,10 @@ func TestSource(t *testing.T) {
 
 	asked := target()
 	change := facts.Update{Datasource: facts.Container, Package: "Registry.example/WEB", OldDigest: asked.OldDigest, NewDigest: asked.NewDigest}
-	report := &imagescan.Report{Scanner: "test", DatabaseBuiltAt: now, Old: []advisory.Finding{{ID: "CVE-1"}}}
+	report := &imagescan.Report{Scanner: "test", DatabaseBuiltAt: now, Images: []advisory.Image{{Platform: "linux/amd64"}}}
 	scans := &wanted{state: imagescan.State{Report: report, ScannedAt: now, Failure: imagescan.PullFailed}}
-	scan, err := (&imagescan.Source{Scans: scans, Platforms: asked.Platforms}).Scan(t.Context(), "acme/shop", change)
-	if err != nil || !scan.DataFrom.Equal(now) || len(scan.Before) != 1 || scan.Scanner != "test" {
+	scan, err := (&imagescan.Source{Scans: scans, Platforms: asked.Platforms}).Scan(t.Context(), change)
+	if err != nil || !scan.DataFrom.Equal(now) || len(scan.Images) != 1 || scan.Scanner != "test" {
 		t.Errorf("scan = %+v, error = %v", scan, err)
 	}
 	if fmt.Sprint(scans.asked) != fmt.Sprint([]imagescan.Target{asked}) {
@@ -313,7 +331,7 @@ func TestSourceGivesAReasonForEveryUnscannedImage(t *testing.T) {
 	reasons := map[string]bool{}
 	reason := func(source *imagescan.Source, change facts.Update) {
 		t.Helper()
-		_, err := source.Scan(t.Context(), "acme/shop", change)
+		_, err := source.Scan(t.Context(), change)
 		var unscanned *advisory.UnscannedError
 		if !errors.As(err, &unscanned) || unscanned.Error() == "" {
 			t.Errorf("error = %v", err)
@@ -332,7 +350,7 @@ func TestSourceGivesAReasonForEveryUnscannedImage(t *testing.T) {
 	if len(reasons) != 12 {
 		t.Errorf("%d different reasons: %v", len(reasons), slices.Collect(maps.Keys(reasons)))
 	}
-	if _, err := (&imagescan.Source{Scans: &wanted{err: errors.New("down")}}).Scan(t.Context(), "acme/shop", pinned); err == nil {
+	if _, err := (&imagescan.Source{Scans: &wanted{err: errors.New("down")}}).Scan(t.Context(), pinned); err == nil {
 		t.Error("no error")
 	}
 }

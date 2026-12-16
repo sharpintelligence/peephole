@@ -36,7 +36,7 @@ type Source struct {
 }
 
 // Scan implements advisory.Source.
-func (s *Source) Scan(ctx context.Context, _ string, update facts.Update) (advisory.Scan, error) {
+func (s *Source) Scan(ctx context.Context, update facts.Update) (advisory.Scan, error) {
 	if s.Scans == nil {
 		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNotConfigured}
 	}
@@ -52,7 +52,7 @@ func (s *Source) Scan(ctx context.Context, _ string, update facts.Update) (advis
 	}
 	return advisory.Scan{
 		Scanner: state.Report.Scanner, ScannedAt: state.ScannedAt, DataFrom: state.Report.DatabaseBuiltAt,
-		Before: state.Report.Old, After: state.Report.New,
+		Images: state.Report.Images,
 	}, nil
 }
 

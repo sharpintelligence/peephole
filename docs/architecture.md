@@ -21,7 +21,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `change` | Reads the diff: package updates and lines nothing explains |
 | `upstream` | Asks registries about a version |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
-| `advisory` | Compares the advisories of both versions; asks OSV and upstream repositories |
+| `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
 | `registry` | Downloads images by digest, in the worker |
 | `facts` | The data passed between all of these |
@@ -84,7 +84,7 @@ A version is also held when the registry no longer has it, when it was yanked, d
 
 ## Known vulnerabilities
 
-Every update needs a comparison of the advisories for its old and new version, made with recent data. See [advisories and image scans](scanning.md).
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md).
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

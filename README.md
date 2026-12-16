@@ -17,7 +17,7 @@ peephole config validate --config config.yaml
 peephole serve --config config.yaml
 ```
 
-It needs a Postgres database and read access to the repositories. Container images are scanned by a separate worker. See the [configuration reference](docs/configuration.md), [how it decides](docs/architecture.md) and [advisories and image scans](docs/scanning.md).
+It needs a Postgres database and read access to the repositories. Container images are scanned by a separate worker. See the [configuration reference](docs/configuration.md), [how it decides](docs/architecture.md) and [image scans](docs/scanning.md).
 
 ## Build and test
 

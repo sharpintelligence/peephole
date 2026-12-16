@@ -1,43 +1,48 @@
-# Advisories and image scans
+# Image scans
 
-For every package update peephole compares the known vulnerabilities of the old and the new version and records three lists: fixed, introduced and unchanged. Each entry has its identifiers, a severity, the vulnerable package and a link to its source. The lists are part of the evidence in the decision log.
+For every image update a scanner lists the packages and known vulnerabilities of the old and the new image, and peephole compares them. The result is part of the evidence in the decision log, with identifiers, severity, package and a link to the source.
 
-- An advisory that the update **fixes** shortens the soak, if its severity is named in `security_soak`.
-- An advisory that the update **introduces** holds it, from the severity in `advisories.hold_introduced`.
-- An update that was **not scanned** holds, and its soak is not shortened.
+These hold the update:
 
-## What is scanned
+- A vulnerability the new image **introduces**, from the severity in `advisories.hold_introduced`. An unknown severity always holds.
+- An image that was **not scanned**.
+- A package the scanner could judge in the old image and **cannot judge** in the new one.
 
-| Update | Source | Compared |
-| --- | --- | --- |
-| npm, PyPI, crates.io, Go | [OSV](https://osv.dev) | Advisories for the exact old and new version |
-| GitHub repository | Advisories published by its maintainers | The affected version ranges |
-| Container image | The scan worker, with Syft and Grype | Packages inside both images, for each platform |
-
-The names and versions of packages are sent to OSV, and those of upstream repositories to GitHub. That includes the names of private packages.
+Vulnerabilities that are reported as **fixed** are information only. They are what the scanner reports, not proof: the list of packages comes from the new image, so whoever publishes it can make any vulnerability disappear. A fix never shortens the soak. A person can merge an urgent one early.
 
 ## What is not scanned
 
-These updates hold with the reason `advisories-unscanned`:
+Only container images are scanned. An image update holds with the reason `advisories-unscanned` if:
 
-- Helm charts and anything peephole cannot look up.
-- A version that is not exact, such as `^1.2`.
-- A GitHub repository with an advisory whose affected versions cannot be compared with the tag. Their authors write them as free text.
-- An image that is not pinned by digest before and after, or that needs a login to pull.
-- An image without any package the scanner recognises.
-- An image whose operating system is unknown, out of support or missing from the vulnerability database. Grype reports no vulnerability for such an image, which looks the same as a clean one, so the worker checks that the database has entries for that system.
-- An image that is too large, takes too long, or is not available for the same platforms before and after.
-- Advisory data older than `advisories.max_database_age`.
+- an image is not pinned by digest before and after, or needs a login to pull,
+- no package is recognised in it,
+- its operating system is unknown, out of support or missing from the vulnerability database. Grype reports no vulnerability for such an image, which looks the same as a clean one, so the worker checks that the database has entries for that system,
+- it leaves open which image a runtime would choose: several entries for one platform and variant, an entry without a platform, or a manifest whose media type and content disagree,
+- it is not offered for the same platforms and variants before and after,
+- it is too large or takes too long,
+- the vulnerability data is older than `advisories.max_database_age`.
+
+Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run.
 
 A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. A good result is renewed every day while the pull request is open. If renewing fails, the last result counts until its data is too old.
 
-A clean result means that no advisory is known. It does not cover malware nobody has reported, software copied into an image without package metadata, or configuration.
+A clean result means that no vulnerability is known. It does not cover malware nobody has reported, software copied into an image without package metadata, or configuration.
 
-## How advisories are compared
+## What the scanner cannot judge
+
+A scanner lists a package even if it cannot read its version, and then reports no vulnerability for it. An update holds with the reason `packages-unjudged` if, on any platform:
+
+- a package has no usable version in the new image, unless the old one had the same problem. Empty, `UNKNOWN`, `(devel)` and commit hashes are not usable,
+- a package of the distribution is gone and no new package was built from the same source,
+- the new image lists fewer packages of another kind, such as Go modules or npm packages, than the old one.
+
+The last two also happen in honest updates. A person then has to look. Packages without a usable version before and after are listed in the log and the comment as not judged.
+
+## How vulnerabilities are compared
 
 - **One vulnerability, many names.** GHSA, CVE, Go, Rust and other identifiers that refer to each other count as one. An advisory that covers several CVEs is split into them, so that it cannot hide a new one.
-- **Fixed** means that no package in the new version has the vulnerability any more. If it only moved to another package, it is not fixed.
-- **Severity.** If databases disagree, a fix counts with the lowest severity and a new advisory with the highest. If none gives a severity, a fix does not shorten the soak and a new advisory holds. OSV entries that only carry a CVSS vector count as unknown. Grype's `negligible` counts as `low`.
+- **Introduced** means new in a package on at least one platform. **Fixed** means that no package has it any more on any platform.
+- **Severity.** If databases disagree, the highest severity counts for something new and the lowest for a fix. The distribution's own rating comes before others. Grype's `negligible` counts as `low`.
 
 ## The scan worker
 
@@ -75,7 +80,7 @@ The worker needs HTTPS to the internet, and access to peephole. It downloads ima
 
 ### What a stolen scan token can do
 
-Claim scans and answer them. A false answer can hide a new vulnerability, or claim a fix that shortens a soak. It cannot approve anything: every other check and the reviewer's verdict are still required. Leave out `security_soak` if you do not want to rely on the worker for the soak.
+Claim scans and answer them. A false answer can hide a new vulnerability. It cannot approve anything or shorten a soak: every other check and the reviewer's verdict are still required.
 
 ### Scan API
 
@@ -101,10 +106,18 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
 ```json
 {
   "scanner": "syft 1.57.2, grype 0.122.1", "database_built_at": "2026-01-05T06:00:00Z",
-  "old": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "package": "deb:openssl", "url": "https://..."}],
-  "new": []
+  "images": [{
+    "platform": "linux/amd64",
+    "old": {
+      "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
+      "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "package": "deb:libssl3", "url": "https://..."}]
+    },
+    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []}
+  }]
 }
 ```
+
+There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package.
 
 `severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `unsupported-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
 

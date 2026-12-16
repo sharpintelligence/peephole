@@ -5,6 +5,7 @@ package anchore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,9 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -38,7 +41,7 @@ const (
 )
 
 var (
-	systemPackages = []string{"alpm", "apk", "deb", "portage", "rpm"}
+	sourceArchive = regexp.MustCompile(`^(.+)-[^-]+-[^-]+\.src\.rpm$`)
 
 	// probeNames are packages so common and so often vulnerable that any
 	// maintained data about a distribution has entries for one of them.
@@ -110,29 +113,70 @@ type inventory struct {
 }
 
 // Scan implements imagescan.Scanner.
-func (s *Scanner) Scan(ctx context.Context, layout, scratch string) ([]advisory.Finding, error) {
+func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (advisory.Contents, error) {
 	inventoryPath := filepath.Join(scratch, inventoryFile)
 	if _, err := s.run(ctx, scratch, s.Syft, "scan", "oci-dir:"+layout, "--quiet", "--output", "syft-json="+inventoryPath); err != nil {
-		return nil, err
+		return advisory.Contents{}, err
 	}
-	var packages inventory
-	if err := readJSON(inventoryPath, &packages.content); err != nil {
-		return nil, err
+	var listed inventory
+	if err := readJSON(inventoryPath, &listed.content); err != nil {
+		return advisory.Contents{}, err
 	}
-	if err := json.Unmarshal(packages.content["artifacts"], &packages.artifacts); err != nil {
-		return nil, fmt.Errorf("inventory: %w", err)
+	if err := json.Unmarshal(listed.content["artifacts"], &listed.artifacts); err != nil {
+		return advisory.Contents{}, fmt.Errorf("inventory: %w", err)
 	}
-	if len(packages.artifacts) == 0 {
-		return nil, imagescan.ErrUnknownFormat
+	packages, err := listed.packages()
+	if err != nil {
+		return advisory.Contents{}, err
 	}
 	matched, err := s.match(ctx, scratch, inventoryPath, matchesFile)
 	if err != nil {
-		return nil, err
+		return advisory.Contents{}, err
 	}
-	if err := s.checkDistribution(ctx, scratch, packages, matched); err != nil {
-		return nil, err
+	if err := s.checkDistribution(ctx, scratch, listed, matched); err != nil {
+		return advisory.Contents{}, err
 	}
-	return matched.findings()
+	findings, err := matched.findings()
+	if err != nil {
+		return advisory.Contents{}, err
+	}
+	return advisory.Contents{Packages: packages, Findings: findings}, nil
+}
+
+func (i inventory) packages() ([]advisory.Package, error) {
+	if len(i.artifacts) == 0 {
+		return nil, imagescan.ErrUnknownFormat
+	}
+	var packages []advisory.Package
+	for _, artifact := range i.artifacts {
+		kind, name, version := text(artifact, "type"), text(artifact, "name"), text(artifact, "version")
+		if kind == "" || name == "" {
+			return nil, errors.New("a package has no name or no kind")
+		}
+		if strings.ContainsFunc(version, func(character rune) bool { return !unicode.IsPrint(character) }) {
+			version = ""
+		}
+		entry := advisory.Package{Name: packageName(kind, name), Version: version}
+		if isSystemPackage(artifact) {
+			entry.Origin = originOf(artifact, name)
+		}
+		packages = append(packages, entry)
+	}
+	return packages, nil
+}
+
+// originOf returns the source package. Each distribution records it in its own field, and leaves it out if the name is the same.
+func originOf(artifact map[string]any, name string) string {
+	metadata, _ := artifact["metadata"].(map[string]any)
+	if match := sourceArchive.FindStringSubmatch(text(metadata, "sourceRpm")); match != nil {
+		return match[1]
+	}
+	return cmp.Or(text(metadata, "source"), text(metadata, "originPackage"), text(metadata, "basePackage"), name)
+}
+
+func text(fields map[string]any, name string) string {
+	value, _ := fields[name].(string)
+	return value
 }
 
 type matches struct {
@@ -208,8 +252,7 @@ func (s *Scanner) checkDistribution(ctx context.Context, scratch string, package
 }
 
 func isSystemPackage(artifact map[string]any) bool {
-	kind, _ := artifact["type"].(string)
-	return slices.Contains(systemPackages, kind)
+	return slices.Contains(advisory.SystemKinds, text(artifact, "type"))
 }
 
 func (m matches) hasDistributionAlert() bool {

@@ -66,9 +66,11 @@ type AdvisoryReport struct {
 	Updates []UpdateAdvisories `json:"updates"`
 }
 
-// UpdateAdvisories compares the advisories of the old and the new version. If
-// Unscanned is set it says why there is no result, and the lists mean
-// nothing. DataFrom is how recent the advisory data is.
+// UpdateAdvisories compares what a scanner reports for the old and the new
+// version. If Unscanned is set it says why there is no result, and the lists
+// mean nothing. DataFrom is how recent the advisory data is. Fixed is
+// information, not proof. Lost says what the scanner could judge in the old
+// version only. NotJudged names packages it can judge in neither.
 type UpdateAdvisories struct {
 	Update     UpdateKey  `json:"update"`
 	Unscanned  string     `json:"unscanned,omitempty"`
@@ -78,6 +80,8 @@ type UpdateAdvisories struct {
 	Fixed      []Advisory `json:"fixed,omitempty"`
 	Introduced []Advisory `json:"introduced,omitempty"`
 	Unchanged  []Advisory `json:"unchanged,omitempty"`
+	Lost       []string   `json:"lost,omitempty"`
+	NotJudged  []string   `json:"not_judged,omitempty"`
 }
 
 // For returns the entry for an update, however its package name is spelled.

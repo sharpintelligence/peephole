@@ -22,7 +22,7 @@ func scanTarget(letter string) imagescan.Target {
 }
 
 func scanReport() *imagescan.Report {
-	return &imagescan.Report{Scanner: "test", DatabaseBuiltAt: time.Now().UTC(), Old: []advisory.Finding{{ID: "CVE-1", Severity: facts.High, Package: "a"}}, New: []advisory.Finding{}}
+	return &imagescan.Report{Scanner: "test", DatabaseBuiltAt: time.Now().UTC(), Images: []advisory.Image{{Platform: "linux/amd64", Old: advisory.Contents{Findings: []advisory.Finding{{ID: "CVE-1", Severity: facts.High, Package: "a"}}}}}}
 }
 
 func want(t *testing.T, database *store.Store, target imagescan.Target) imagescan.State {
@@ -98,7 +98,7 @@ func TestImageScan(t *testing.T) {
 	if !finish(t, database, good) || finish(t, database, good) {
 		t.Error("a result must be stored exactly once")
 	}
-	if state := want(t, database, scanTarget("b")); state.Report == nil || state.Report.Old[0].ID != "CVE-1" || state.ScannedAt.IsZero() {
+	if state := want(t, database, scanTarget("b")); state.Report == nil || state.Report.Images[0].Old.Findings[0].ID != "CVE-1" || state.ScannedAt.IsZero() {
 		t.Errorf("state = %+v", state)
 	}
 	if state := want(t, database, scanTarget("c")); state.Report != nil {

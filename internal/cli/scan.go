@@ -16,8 +16,6 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/config"
-	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
@@ -134,15 +132,12 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 	}, nil
 }
 
-func advisoryScan(settings *config.Config, database *store.Store, gitHub *github.Client, logger *slog.Logger) *advisory.Enricher {
+func imageScan(settings *config.Config, database *store.Store, logger *slog.Logger) *advisory.Enricher {
 	images := &imagescan.Source{}
 	if settings.Scan != nil {
 		images.Scans, images.Platforms = database, settings.Scan.Platforms
 	}
-	sources := advisory.NewOSV(guardedhttp.NewClient(), advisory.PublicOSV, time.Now).Sources()
-	sources[facts.GitHub] = &advisory.Repositories{GitHub: gitHub, Now: time.Now}
-	sources[facts.Container] = images
-	return &advisory.Enricher{Sources: sources, Logger: logger}
+	return &advisory.Enricher{Images: images, Logger: logger}
 }
 
 func withScanAPI(base http.Handler, settings *config.Config, rules *policy.Policy, database *store.Store, registry *metrics.Registry, logger *slog.Logger) http.Handler {

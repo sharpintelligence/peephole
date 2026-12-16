@@ -80,11 +80,6 @@ func (v Version) Prerelease() bool {
 	return prerelease.MatchString(v.suffix)
 }
 
-// SameSuffix reports whether what follows the numbers is equal in both versions.
-func (v Version) SameSuffix(other Version) bool {
-	return v.suffix == other.suffix
-}
-
 // Compare orders versions by their numbers and ignores the suffix.
 func (v Version) Compare(other Version) int {
 	for index, number := range v.numbers {

@@ -32,7 +32,6 @@ protected:
   peephole: {packages: ["registry.example/tools/peephole"], paths: ["deploy/peephole/**"]}
   merger: {packages: ["registry.example/tools/merger"], paths: ["deploy/merger/**"]}
   reviewer: {packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], paths: ["deploy/reviewer/**"]}
-security_soak: {severities: [critical, high], soak: 0s}
 rules:
   - name: images
     repositories: [acme/shop]

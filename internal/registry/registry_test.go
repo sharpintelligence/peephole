@@ -19,6 +19,7 @@ import (
 
 const (
 	ociConfig   = "application/vnd.oci.image.config.v1+json"
+	ociIndex    = "application/vnd.oci.image.index.v1+json"
 	ociManifest = "application/vnd.oci.image.manifest.v1+json"
 	ociLayer    = "application/vnd.oci.image.layer.v1.tar+gzip"
 	limit       = 1000
@@ -29,14 +30,31 @@ var both = []string{"linux/amd64", "linux/arm64"}
 type fakeRegistry struct {
 	*httptest.Server
 	content map[string][]byte
+	types   map[string]string
 	private bool
 	realm   string
 	issued  string
 }
 
+func statedType(content []byte) string {
+	var stated struct {
+		MediaType string          `json:"mediaType"`
+		Manifests json.RawMessage `json:"manifests"`
+	}
+	_ = json.Unmarshal(content, &stated)
+	switch {
+	case stated.MediaType != "":
+		return stated.MediaType
+	case stated.Manifests != nil:
+		return ociIndex
+	default:
+		return ociManifest
+	}
+}
+
 func newRegistry(t *testing.T) *fakeRegistry {
 	t.Helper()
-	fake := &fakeRegistry{content: map[string][]byte{}, issued: `{"token": "anonymous"}`}
+	fake := &fakeRegistry{content: map[string][]byte{}, types: map[string]string{}, issued: `{"token": "anonymous"}`}
 	fake.Server = httptest.NewTLSServer(fake)
 	fake.realm = fake.URL + "/token?account=none"
 	t.Cleanup(fake.Close)
@@ -61,6 +79,11 @@ func (f *fakeRegistry) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 	if !found {
 		writer.WriteHeader(http.StatusNotFound)
 		return
+	}
+	if kind := f.types[request.URL.Path]; kind != "" {
+		writer.Header().Set("Content-Type", kind)
+	} else if strings.Contains(request.URL.Path, "/manifests/") {
+		writer.Header().Set("Content-Type", statedType(content))
 	}
 	_, _ = writer.Write(content)
 }
@@ -109,6 +132,10 @@ func entry(digest, architecture string) object {
 	return object{"mediaType": ociManifest, "digest": digest, "platform": object{"os": "linux", "architecture": architecture}}
 }
 
+func entryFor(digest, system, architecture, variant string) object {
+	return object{"mediaType": ociManifest, "digest": digest, "platform": object{"os": system, "architecture": architecture, "variant": variant}}
+}
+
 func platforms(images []registry.Image) []string {
 	var names []string
 	for _, image := range images {
@@ -124,7 +151,7 @@ func TestResolveAndDownload(t *testing.T) {
 	fake.private = true
 	amd64, arm64 := fake.addImage(t, "amd64", nil), fake.addImage(t, "arm64", nil)
 	index := fake.addJSON(t, "manifests", object{"manifests": []object{
-		{"digest": "attestation"}, entry(arm64, "arm64"), entry(amd64, "amd64"), entry("unused", "s390x"),
+		entryFor("attestation", "unknown", "unknown", ""), entry(arm64, "arm64"), entry(amd64, "amd64"), entry("unused", "s390x"),
 	}})
 	images, err := fake.client().Resolve(t.Context(), fake.name(), index, both)
 	if err != nil || !slices.Equal(platforms(images), both) {
@@ -141,6 +168,20 @@ func TestResolveAndDownload(t *testing.T) {
 	written, err := os.ReadFile(filepath.Clean(filepath.Join(directory, "index.json")))
 	if err != nil || !strings.Contains(string(written), amd64) || strings.Contains(string(written), arm64) {
 		t.Errorf("index = %s, error %v", written, err)
+	}
+}
+
+func TestResolveReturnsEveryVariant(t *testing.T) {
+	t.Parallel()
+
+	fake := newRegistry(t)
+	amd64, arm64 := fake.addImage(t, "amd64", nil), fake.addImage(t, "arm64", nil)
+	index := fake.addJSON(t, "manifests", object{"manifests": []object{
+		entryFor(amd64, "linux", "amd64", "v4"), entryFor(arm64, "linux", "arm64", "v8"), entryFor(amd64, "linux", "amd64", "v2"), entry(amd64, "amd64"), entryFor(amd64, "windows", "amd64", ""),
+	}})
+	images, err := fake.client().Resolve(t.Context(), fake.name(), index, both)
+	if want := []string{"linux/amd64", "linux/amd64/v2", "linux/amd64/v4", "linux/arm64"}; err != nil || !slices.Equal(platforms(images), want) {
+		t.Errorf("platforms = %v, error = %v, want %v", platforms(images), err, want)
 	}
 }
 
@@ -167,6 +208,12 @@ func TestResolveRefuses(t *testing.T) {
 	}
 	layer := func(edit func(object)) func(*testing.T, *fakeRegistry) string {
 		return change(func(manifest object) { edit(manifest["layers"].([]object)[0]) })
+	}
+	index := func(entries func(amd64, arm64 string) []object) func(*testing.T, *fakeRegistry) string {
+		return func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			return fake.addJSON(t, "manifests", object{"manifests": entries(fake.addImage(t, "amd64", nil), fake.addImage(t, "arm64", nil))})
+		}
 	}
 	for name, test := range map[string]struct {
 		digest func(*testing.T, *fakeRegistry) string
@@ -204,6 +251,55 @@ func TestResolveRefuses(t *testing.T) {
 		"broken manifest in an index": {func(t *testing.T, fake *fakeRegistry) string {
 			t.Helper()
 			return fake.addJSON(t, "manifests", object{"manifests": []object{entry(fake.add("manifests", []byte("[]")), "amd64")}})
+		}, registry.ErrUnsupported},
+		"both index and manifest": {change(func(manifest object) { manifest["manifests"] = []object{} }), registry.ErrUnsupported},
+		"both in another case":    {change(func(manifest object) { manifest["Manifests"] = []object{} }), registry.ErrUnsupported},
+		"field given twice":       {change(func(manifest object) { manifest["Layers"] = []object{} }), registry.ErrUnsupported},
+		"index with layers": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			return fake.addJSON(t, "manifests", object{"manifests": []object{}, "layers": []object{}})
+		}, registry.ErrUnsupported},
+		"index without entries": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			return fake.addJSON(t, "manifests", object{"mediaType": ociIndex})
+		}, registry.ErrUnsupported},
+		"entries as text": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			return fake.addJSON(t, "manifests", object{"manifests": "many"})
+		}, registry.ErrUnsupported},
+		"media type is not text": {change(func(manifest object) { manifest["mediaType"] = 1 }), registry.ErrUnsupported},
+		"served as something else": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			digest := fake.addImage(t, "amd64", nil)
+			fake.types["/v2/acme/web/manifests/"+digest] = ociIndex
+			return digest
+		}, registry.ErrUnsupported},
+		"served without a type": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			digest := fake.addImage(t, "amd64", nil)
+			fake.types["/v2/acme/web/manifests/"+digest] = "text/plain"
+			return digest
+		}, registry.ErrUnsupported},
+		"two images for one platform": {index(func(amd64, _ string) []object { return []object{entry(amd64, "amd64"), entry(amd64, "amd64")} }), registry.ErrUnsupported},
+		"two names for one platform": {index(func(amd64, _ string) []object {
+			return []object{entry(amd64, "amd64"), entryFor(amd64, "Linux", "x86_64", "v1")}
+		}), registry.ErrUnsupported},
+		"default variant twice": {index(func(_, arm64 string) []object {
+			return []object{entry(arm64, "arm64"), entryFor(arm64, "linux", "aarch64", "v8")}
+		}), registry.ErrUnsupported},
+		"entry without a platform": {index(func(amd64, _ string) []object {
+			return []object{entry(amd64, "amd64"), {"mediaType": ociManifest, "digest": amd64}}
+		}), registry.ErrUnsupported},
+		"index in an index": {index(func(amd64, _ string) []object {
+			nested := entry(amd64, "amd64")
+			nested["mediaType"] = ociIndex
+			return []object{nested}
+		}), registry.ErrUnsupported},
+		"variant of another image": {func(t *testing.T, fake *fakeRegistry) string {
+			t.Helper()
+			config := fake.addJSON(t, "blobs", object{"os": "linux", "architecture": "amd64", "variant": "v3"})
+			digest := fake.addImage(t, "amd64", func(manifest object) { manifest["config"] = object{"mediaType": ociConfig, "digest": config} })
+			return fake.addJSON(t, "manifests", object{"manifests": []object{entryFor(digest, "linux", "amd64", "v2")}})
 		}, registry.ErrUnsupported},
 		"digest in an index": {func(t *testing.T, fake *fakeRegistry) string {
 			t.Helper()

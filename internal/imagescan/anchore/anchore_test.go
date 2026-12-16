@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
@@ -113,7 +114,8 @@ func TestPrepare(t *testing.T) {
 func TestScan(t *testing.T) {
 	t.Setenv("PEEPHOLE_SECRET", "hunter2")
 	made := newTools(t, map[string]string{"inventory": debianInventory, "matches": debianMatch})
-	findings, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	contents, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	findings := contents.Findings
 	if err != nil || len(findings) != 3 {
 		t.Fatalf("findings = %+v, error = %v", findings, err)
 	}
@@ -134,7 +136,8 @@ func TestScanOfACleanImageProvesThatThereIsData(t *testing.T) {
 	t.Parallel()
 
 	made := newTools(t, map[string]string{"inventory": debianInventory, "matches": cleanDebian, "probe": debianMatch})
-	findings, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	contents, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	findings := contents.Findings
 	if err != nil || findings == nil || len(findings) != 0 {
 		t.Errorf("findings = %+v, error = %v", findings, err)
 	}
@@ -144,8 +147,8 @@ func TestScanOfACleanImageProvesThatThereIsData(t *testing.T) {
 	}
 
 	static := newTools(t, map[string]string{"inventory": `{"artifacts": [{"name": "example.org/app", "type": "go-module"}]}`, "matches": `{"matches": []}`})
-	if findings, err := static.scanner().Scan(t.Context(), "layout", t.TempDir()); err != nil || len(findings) != 0 {
-		t.Errorf("an image without a distribution: %+v, error %v", findings, err)
+	if contents, err := static.scanner().Scan(t.Context(), "layout", t.TempDir()); err != nil || len(contents.Findings) != 0 || contents.Packages[0].Origin != "" {
+		t.Errorf("an image without a distribution: %+v, error %v", contents, err)
 	}
 }
 
@@ -161,6 +164,7 @@ func TestScanRefusesWhatItCannotJudge(t *testing.T) {
 		"distribution out of support":  {map[string]string{"inventory": debianInventory, "matches": `{"matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`}, imagescan.ErrUnsupportedSystem},
 		"no data for the distribution": {map[string]string{"inventory": debianInventory, "matches": cleanDebian, "probe": cleanDebian}, imagescan.ErrUnsupportedSystem},
 		"probe fails":                  {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
+		"package without a name":       {map[string]string{"inventory": `{"artifacts": [{"type": "deb"}]}`}, nil},
 		"syft fails":                   {nil, nil},
 		"inventory is not JSON":        {map[string]string{"inventory": "hello"}, nil},
 		"inventory has no packages":    {map[string]string{"inventory": "{}"}, nil},
@@ -172,10 +176,30 @@ func TestScanRefusesWhatItCannotJudge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			findings, err := newTools(t, test.files).scanner().Scan(t.Context(), "layout", t.TempDir())
-			if err == nil || findings != nil || test.want != nil && !errors.Is(err, test.want) {
-				t.Errorf("findings = %v, error = %v, want %v", findings, err, test.want)
+			contents, err := newTools(t, test.files).scanner().Scan(t.Context(), "layout", t.TempDir())
+			if err == nil || contents.Findings != nil || contents.Packages != nil || test.want != nil && !errors.Is(err, test.want) {
+				t.Errorf("contents = %+v, error = %v, want %v", contents, err, test.want)
 			}
 		})
+	}
+}
+
+func TestScanListsPackages(t *testing.T) {
+	t.Parallel()
+
+	made := newTools(t, map[string]string{"matches": debianMatch, "inventory": `{"distro": {}, "artifacts": [
+		{"name": "libssl3", "version": "3.0", "type": "deb", "metadata": {"source": "openssl"}},
+		{"name": "bash", "version": "", "type": "deb", "metadata": {"source": ""}},
+		{"name": "libcrypto3", "version": "3.0", "type": "apk", "metadata": {"originPackage": "openssl"}},
+		{"name": "libcurl-minimal", "version": "8", "type": "rpm", "metadata": {"sourceRpm": "curl-8.0-1.el9.src.rpm"}},
+		{"name": "Py_YAML", "version": "6\u0000", "type": "python", "metadata": {"source": "x"}}
+	]}`})
+	contents, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	want := []advisory.Package{
+		{Name: "deb:libssl3", Version: "3.0", Origin: "openssl"}, {Name: "deb:bash", Origin: "bash"}, {Name: "apk:libcrypto3", Version: "3.0", Origin: "openssl"},
+		{Name: "rpm:libcurl-minimal", Version: "8", Origin: "curl"}, {Name: "python:py-yaml"},
+	}
+	if err != nil || !slices.Equal(contents.Packages, want) {
+		t.Errorf("packages = %+v, error = %v, want %+v", contents.Packages, err, want)
 	}
 }

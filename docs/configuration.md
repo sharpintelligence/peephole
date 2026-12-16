@@ -80,7 +80,7 @@ scan:
   platforms: [linux/amd64, linux/arm64]
 ```
 
-Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. `platforms` are the ones images run on in your installation; both are the default. See [image scans](scanning.md).
+Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. List in `platforms` every one that images run on in your installation; both are the default. See [image scans](scanning.md).
 
 ### Database
 
@@ -110,9 +110,6 @@ protected:
   reviewer:
     packages: ["registry.example/models/**"]
     paths: ["deploy/reviewer/**"]
-security_soak:
-  severities: [critical, high]
-  soak: 0s
 advisories:
   hold_introduced: low
   max_database_age: 5d
@@ -131,9 +128,8 @@ rules:
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `never_approve_paths` | More paths that always need a person |
 | `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
-| `security_soak` | Replaces the soak for a package in which the update fixes an advisory of a named severity. Without it, nothing shortens a soak. |
-| `advisories.hold_introduced` | The lowest severity at which an advisory the update introduces holds it: `low` (default), `moderate`, `high` or `critical`. An unknown severity always holds. |
-| `advisories.max_database_age` | Advisory data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
+| `advisories.hold_introduced` | The lowest severity at which a vulnerability the new image introduces holds the update: `low` (default), `moderate`, `high` or `critical`. An unknown severity always holds. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `rules` | What may merge. The default is nothing. |
 
 A rule matches a package update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this package changes. The first match counts. Every direct update in a pull request needs a rule, and changed files that belong to no update must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Indirect packages wait for the longest soak of all rules.

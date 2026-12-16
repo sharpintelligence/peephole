@@ -26,6 +26,8 @@ const (
 	maxDocumentBytes = 4 << 20
 	maxLayers        = 500
 	digestPrefix     = "sha256:"
+	manifestKind     = "manifests"
+	blobKind         = "blobs"
 )
 
 const (
@@ -73,19 +75,11 @@ type Descriptor struct {
 	Platform  *platform `json:"platform,omitempty"`
 }
 
-type platform struct {
-	OS           string `json:"os"`
-	Architecture string `json:"architecture"`
-}
-
-func (p platform) String() string {
-	return p.OS + "/" + p.Architecture
-}
-
 // Image is one image for one platform. Nothing but its manifest and
 // configuration has been downloaded.
 type Image struct {
 	Platform string
+	platform platform
 	name     name
 	manifest document
 	config   document
@@ -95,6 +89,7 @@ type Image struct {
 type document struct {
 	descriptor Descriptor
 	content    []byte
+	servedAs   string
 }
 
 type name struct {
@@ -110,71 +105,71 @@ func parseName(text string) name {
 	return name{host: host, repository: repository}
 }
 
-// Resolve reads the manifest with the given digest and returns the image for
-// each wanted platform that exists, in the order of platforms.
+// Resolve reads the manifest with the given digest and returns every image it
+// offers for the wanted platforms, each variant included, in a fixed order.
+// Each digest is read once, and Download fetches exactly what was read.
 func (c *Client) Resolve(ctx context.Context, imageName, digest string, platforms []string) ([]Image, error) {
 	source := &session{client: c.HTTP, name: parseName(imageName)}
 	if !hostPattern.MatchString(source.name.host) || !pathPattern.MatchString(source.name.repository) || strings.Contains(source.name.repository, "..") {
 		return nil, fmt.Errorf("%w: name %q", ErrUnsupported, imageName)
 	}
-	top, err := source.document(ctx, "manifests", Descriptor{Digest: digest})
+	top, err := source.document(ctx, manifestKind, Descriptor{Digest: digest})
 	if err != nil {
 		return nil, err
 	}
-	var index struct {
-		MediaType string       `json:"mediaType"`
-		Manifests []Descriptor `json:"manifests"`
+	if err := top.checkManifestType(); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(top.content, &index); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	if top.descriptor.MediaType == ociManifest || top.descriptor.MediaType == dockerManifest {
+		image, err := c.read(ctx, source, top)
+		if err != nil || !image.platform.among(platforms) {
+			return nil, err
+		}
+		return []Image{image}, nil
 	}
-	if len(index.Manifests) == 0 {
-		return c.single(ctx, source, top, platforms)
+	entries, err := top.entriesFor(platforms)
+	if err != nil {
+		return nil, err
 	}
 	var images []Image
-	for _, wanted := range platforms {
-		position := slices.IndexFunc(index.Manifests, func(entry Descriptor) bool { return entry.Platform != nil && entry.Platform.String() == wanted })
-		if position < 0 {
-			continue
-		}
-		manifest, err := source.document(ctx, "manifests", index.Manifests[position])
+	for _, entry := range entries {
+		image, err := c.readEntry(ctx, source, entry)
 		if err != nil {
 			return nil, err
-		}
-		image, err := c.read(ctx, source, manifest)
-		if err != nil {
-			return nil, err
-		}
-		if image.Platform != wanted {
-			return nil, fmt.Errorf("%w: the index says %s, the image %s", ErrUnsupported, wanted, image.Platform)
 		}
 		images = append(images, image)
 	}
 	return images, nil
 }
 
-func (c *Client) single(ctx context.Context, source *session, manifest document, platforms []string) ([]Image, error) {
-	image, err := c.read(ctx, source, manifest)
-	if err != nil || !slices.Contains(platforms, image.Platform) {
-		return nil, err
+func (c *Client) readEntry(ctx context.Context, source *session, entry Descriptor) (Image, error) {
+	announced := entry.Platform.normalized()
+	manifest, err := source.document(ctx, manifestKind, entry)
+	if err != nil {
+		return Image{}, err
 	}
-	return []Image{image}, nil
+	if err := manifest.checkManifestType(); err != nil {
+		return Image{}, err
+	}
+	image, err := c.read(ctx, source, manifest)
+	if err != nil {
+		return Image{}, err
+	}
+	sameVariant := announced.Variant == "" || image.platform.Variant == "" || announced.Variant == image.platform.Variant
+	if announced.family() != image.platform.family() || !sameVariant {
+		return Image{}, fmt.Errorf("%w: the index says %s, the image %s", ErrUnsupported, announced, image.platform)
+	}
+	image.Platform, image.platform = announced.String(), announced
+	return image, nil
 }
 
 func (c *Client) read(ctx context.Context, source *session, manifest document) (Image, error) {
 	var parsed struct {
-		MediaType string       `json:"mediaType"`
-		Config    Descriptor   `json:"config"`
-		Layers    []Descriptor `json:"layers"`
+		Config Descriptor   `json:"config"`
+		Layers []Descriptor `json:"layers"`
 	}
 	if err := json.Unmarshal(manifest.content, &parsed); err != nil {
 		return Image{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
-	}
-	if parsed.MediaType == "" {
-		parsed.MediaType = ociManifest
-	}
-	if parsed.MediaType != ociManifest && parsed.MediaType != dockerManifest {
-		return Image{}, fmt.Errorf("%w: manifest of type %q", ErrUnsupported, parsed.MediaType)
 	}
 	if parsed.Config.MediaType != ociConfig && parsed.Config.MediaType != dockerConfig {
 		return Image{}, fmt.Errorf("%w: configuration of type %q", ErrUnsupported, parsed.Config.MediaType)
@@ -192,7 +187,7 @@ func (c *Client) read(ctx context.Context, source *session, manifest document) (
 		}
 		remaining -= layer.Size
 	}
-	config, err := source.document(ctx, "blobs", parsed.Config)
+	config, err := source.document(ctx, blobKind, parsed.Config)
 	if err != nil {
 		return Image{}, err
 	}
@@ -200,8 +195,8 @@ func (c *Client) read(ctx context.Context, source *session, manifest document) (
 	if err := json.Unmarshal(config.content, &system); err != nil {
 		return Image{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
-	manifest.descriptor.MediaType = parsed.MediaType
-	return Image{Platform: system.String(), name: source.name, manifest: manifest, config: config, layers: parsed.Layers}, nil
+	system = system.normalized()
+	return Image{Platform: system.String(), platform: system, name: source.name, manifest: manifest, config: config, layers: parsed.Layers}, nil
 }
 
 type session struct {
@@ -214,12 +209,12 @@ func (s *session) document(ctx context.Context, kind string, wanted Descriptor) 
 	if !digestPattern.MatchString(wanted.Digest) {
 		return document{}, fmt.Errorf("%w: digest %q", ErrUnsupported, wanted.Digest)
 	}
-	body, err := s.open(ctx, kind, wanted.Digest)
+	response, err := s.open(ctx, kind, wanted.Digest)
 	if err != nil {
 		return document{}, err
 	}
-	defer func() { _ = body.Close() }()
-	content, err := io.ReadAll(io.LimitReader(body, maxDocumentBytes+1))
+	defer func() { _ = response.Body.Close() }()
+	content, err := io.ReadAll(io.LimitReader(response.Body, maxDocumentBytes+1))
 	if err != nil {
 		return document{}, err
 	}
@@ -231,10 +226,10 @@ func (s *session) document(ctx context.Context, kind string, wanted Descriptor) 
 		return document{}, ErrCorrupt
 	}
 	wanted.Size = int64(len(content))
-	return document{descriptor: wanted, content: content}, nil
+	return document{descriptor: wanted, content: content, servedAs: response.Header.Get("Content-Type")}, nil
 }
 
-func (s *session) open(ctx context.Context, kind, digest string) (io.ReadCloser, error) {
+func (s *session) open(ctx context.Context, kind, digest string) (*http.Response, error) {
 	address := "https://" + s.name.host + "/v2/" + s.name.repository + "/" + kind + "/" + digest
 	response, err := s.send(ctx, address)
 	if err != nil {
@@ -253,7 +248,7 @@ func (s *session) open(ctx context.Context, kind, digest string) (io.ReadCloser,
 		_ = response.Body.Close()
 		return nil, fmt.Errorf("the registry answered %d", response.StatusCode)
 	}
-	return response.Body, nil
+	return response, nil
 }
 
 func (s *session) send(ctx context.Context, address string) (*http.Response, error) {

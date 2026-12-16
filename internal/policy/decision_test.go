@@ -188,6 +188,9 @@ func compiledRefusals() []refusal {
 		{"brings a vulnerability of unknown severity", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Unrated, Package: "web"}}
 		}},
+		{"a package can no longer be judged", policy.PackagesUnjudged, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Lost = []string{"the new image for linux/amd64 no longer lists deb:openssl"}
+		}},
 		{"brings a vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
 		}},
@@ -255,11 +258,6 @@ func TestVerdictRefuses(t *testing.T) {
 func TestEvaluateSoak(t *testing.T) {
 	t.Parallel()
 
-	fixes := func(index int, severity facts.Severity) func(*facts.Snapshot) {
-		return func(s *facts.Snapshot) {
-			s.Advisories.Updates[index].Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: severity, Package: "deb:openssl"}}
-		}
-	}
 	tests := []struct {
 		name    string
 		age     time.Duration
@@ -268,23 +266,8 @@ func TestEvaluateSoak(t *testing.T) {
 	}{
 		{"exactly the rule's soak", 7 * day, func(*facts.Snapshot) {}, false},
 		{"one second short", 7*day - time.Second, func(*facts.Snapshot) {}, true},
-		{"fixes a named severity", time.Hour, fixes(0, facts.High), false},
-		{"fixes a lesser severity", time.Hour, fixes(0, facts.Moderate), true},
-		{"fixes an unknown severity", time.Hour, fixes(0, facts.Unrated), true},
-		{"another version of the package has the fix", time.Hour, func(s *facts.Snapshot) {
-			other := s.Updates[0]
-			other.NewVersion = "2.0.1"
-			s.Updates = append(s.Updates, other)
-			scanned(s)
-			fixes(1, facts.Critical)(s)
-		}, true},
-		{"unscanned although it lists a fix", time.Hour, func(s *facts.Snapshot) {
-			fixes(0, facts.Critical)(s)
-			s.Advisories.Updates[0].Unscanned = "the scanner failed"
-		}, true},
-		{"fix found with outdated data", time.Hour, func(s *facts.Snapshot) {
-			fixes(0, facts.Critical)(s)
-			s.Advisories.Updates[0].DataFrom = now.Add(-6 * day)
+		{"reported fixes do not shorten it", 7*day - time.Second, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Critical, Package: "deb:openssl"}}
 		}, true},
 		{"indirect update needs the longest soak", 10 * day, func(s *facts.Snapshot) {
 			indirect := s.Updates[0]

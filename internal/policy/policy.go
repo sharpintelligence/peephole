@@ -38,7 +38,6 @@ type Policy struct {
 	RequiredChecks map[string][]RequiredCheck `yaml:"required_checks"`
 	NeverApprove   []string                   `yaml:"never_approve_paths"`
 	Protected      Protected                  `yaml:"protected"`
-	SecuritySoak   *SecuritySoak              `yaml:"security_soak"`
 	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
 
@@ -70,13 +69,6 @@ type Protected struct {
 type Component struct {
 	Packages []string `yaml:"packages"`
 	Paths    []string `yaml:"paths"`
-}
-
-// SecuritySoak replaces a rule's soak for a package in which the update fixes
-// an advisory of one of these severities.
-type SecuritySoak struct {
-	Severities []facts.Severity     `yaml:"severities"`
-	Soak       *strictyaml.Duration `yaml:"soak"`
 }
 
 // Rule allows updates. Everything in it must match.
@@ -185,9 +177,6 @@ func (p *Policy) problems() []string {
 		found.patterns(component.name+".packages", component.Packages)
 		found.patterns(component.name+".paths", component.Paths)
 	}
-	if p.SecuritySoak != nil {
-		p.SecuritySoak.problems(&found)
-	}
 	p.Advisories.problems(&found)
 	names := map[string]bool{}
 	for index, rule := range p.Rules {
@@ -199,17 +188,6 @@ func (p *Policy) problems() []string {
 	}
 	slices.Sort(found)
 	return found
-}
-
-func (s *SecuritySoak) problems(found *problemList) {
-	if len(s.Severities) == 0 || s.Soak == nil || *s.Soak < 0 {
-		found.add("security_soak needs severities and soak")
-	}
-	for _, severity := range s.Severities {
-		if !slices.Contains([]facts.Severity{facts.Critical, facts.High, facts.Moderate, facts.Low}, severity) {
-			found.add("security_soak: unknown severity %q", severity)
-		}
-	}
 }
 
 func (r Rule) problems(found *problemList) {

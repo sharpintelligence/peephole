@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -61,21 +60,24 @@ func (e examination) scanOf(update facts.Update) (scan facts.UpdateAdvisories, p
 	}
 }
 
-func (e examination) fixesNamedSeverity(update facts.Update) bool {
-	if e.policy.SecuritySoak == nil {
-		return false
-	}
-	scan, problem := e.scanOf(update)
-	return problem == "" && slices.ContainsFunc(scan.Fixed, func(advisory facts.Advisory) bool {
-		return slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
-	})
-}
-
 func (e examination) advisoriesUnscanned() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
 		if _, problem := e.scanOf(update); problem != "" {
 			found = append(found, describe(update)+": "+problem)
+		}
+	}
+	return found
+}
+
+// packagesUnjudged refuses an image in which the scanner can no longer judge
+// something it could judge before. Its vulnerabilities would look fixed.
+func (e examination) packagesUnjudged() []string {
+	var found []string
+	for _, update := range e.snapshot.Updates {
+		scan, _ := e.scanOf(update)
+		for _, loss := range scan.Lost {
+			found = append(found, describe(update)+": "+loss)
 		}
 	}
 	return found

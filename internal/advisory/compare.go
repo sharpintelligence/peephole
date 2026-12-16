@@ -1,5 +1,6 @@
-// Package advisory works out which published vulnerabilities an update fixes,
-// introduces and leaves unchanged.
+// Package advisory works out which vulnerabilities a scanner no longer
+// reports, newly reports and still reports after an update, and whether the
+// scanner could judge the new version at all.
 package advisory
 
 import (
@@ -21,11 +22,36 @@ type Finding struct {
 	URL      string         `json:"url,omitempty"`
 }
 
-// Comparison is the difference between two sets of findings.
+// Package is one entry of the package list of an image. Origin is the source
+// package it was built from, if its distribution says so.
+type Package struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Origin  string `json:"origin,omitempty"`
+}
+
+// Contents is what a scanner found in one image.
+type Contents struct {
+	Packages []Package `json:"packages"`
+	Findings []Finding `json:"findings"`
+}
+
+// Image is the old and the new image for one platform.
+type Image struct {
+	Platform string   `json:"platform"`
+	Old      Contents `json:"old"`
+	New      Contents `json:"new"`
+}
+
+// Comparison is the difference between two sets of images. Lost says what
+// could be judged in the old images only, NotJudged names the packages that
+// can be judged in neither.
 type Comparison struct {
 	Fixed      []facts.Advisory
 	Introduced []facts.Advisory
 	Unchanged  []facts.Advisory
+	Lost       []string
+	NotJudged  []string
 }
 
 type problem struct {
@@ -35,36 +61,71 @@ type problem struct {
 
 type occurrences map[problem][]Finding
 
-// Compare matches findings by vulnerability and package, whatever name each
-// database uses for the vulnerability. A vulnerability counts as fixed only
-// if no package has it afterwards.
-func Compare(before, after []Finding) Comparison {
-	names := newNames(before, after)
-	old, current := names.group(before), names.group(after)
-	remaining := map[string]bool{}
-	for found := range current {
-		remaining[found.vulnerability] = true
+type state int
+
+const (
+	fixed state = iota
+	unchanged
+	introduced
+)
+
+type outcome struct {
+	state    state
+	findings []Finding
+}
+
+// Compare matches findings by vulnerability and package on each platform,
+// whatever name each database uses for the vulnerability. A vulnerability
+// counts as fixed only if no package has it afterwards on any platform, and as
+// introduced if it is new on one.
+func Compare(images []Image) Comparison {
+	var all []Finding
+	for _, image := range images {
+		all = append(all, slices.Concat(image.Old.Findings, image.New.Findings)...)
 	}
-	var result Comparison
-	for found, findings := range old {
-		switch {
-		case len(current[found]) > 0:
-			result.Unchanged = append(result.Unchanged, describe(found, slices.Concat(findings, current[found]), highest))
-		case remaining[found.vulnerability]:
-			result.Unchanged = append(result.Unchanged, describe(found, findings, highest))
-		default:
-			result.Fixed = append(result.Fixed, describe(found, findings, lowestRated))
+	names := newNames(all)
+	remaining := map[string]bool{}
+	for _, image := range images {
+		for found := range names.group(image.New.Findings) {
+			remaining[found.vulnerability] = true
 		}
 	}
-	for found, findings := range current {
-		if len(old[found]) == 0 {
-			result.Introduced = append(result.Introduced, describe(found, findings, highest))
+	outcomes := map[problem]outcome{}
+	for _, image := range images {
+		old, current := names.group(image.Old.Findings), names.group(image.New.Findings)
+		for found, findings := range old {
+			reached := fixed
+			if remaining[found.vulnerability] {
+				reached = unchanged
+			}
+			outcomes[found] = outcomes[found].add(reached, slices.Concat(findings, current[found]))
+		}
+		for found, findings := range current {
+			if len(old[found]) == 0 {
+				outcomes[found] = outcomes[found].add(introduced, findings)
+			}
+		}
+	}
+	var result Comparison
+	for found, reached := range outcomes {
+		switch reached.state {
+		case introduced:
+			result.Introduced = append(result.Introduced, describe(found, reached.findings, highest))
+		case unchanged:
+			result.Unchanged = append(result.Unchanged, describe(found, reached.findings, highest))
+		case fixed:
+			result.Fixed = append(result.Fixed, describe(found, reached.findings, lowestRated))
 		}
 	}
 	for _, list := range [][]facts.Advisory{result.Fixed, result.Introduced, result.Unchanged} {
 		slices.SortFunc(list, bySeverity)
 	}
+	result.Lost, result.NotJudged = comparePackages(images)
 	return result
+}
+
+func (o outcome) add(reached state, findings []Finding) outcome {
+	return outcome{state: max(o.state, reached), findings: slices.Concat(o.findings, findings)}
 }
 
 func bySeverity(first, second facts.Advisory) int {
@@ -144,9 +205,9 @@ type nameIndex struct {
 	linked map[string][]string
 }
 
-func newNames(sets ...[]Finding) nameIndex {
+func newNames(findings []Finding) nameIndex {
 	index := nameIndex{linked: map[string][]string{}}
-	for _, finding := range slices.Concat(sets...) {
+	for _, finding := range findings {
 		index.link(finding.names())
 	}
 	return index

@@ -51,7 +51,7 @@ type Scanner interface {
 	// built. It fails with ErrDatabaseOutdated if that was before notBefore.
 	Prepare(ctx context.Context, notBefore time.Time) (time.Time, error)
 	// Scan reads an image in the OCI layout. Everything it writes goes below scratch.
-	Scan(ctx context.Context, layout, scratch string) ([]advisory.Finding, error)
+	Scan(ctx context.Context, layout, scratch string) (advisory.Contents, error)
 }
 
 // Registry downloads images.
@@ -114,7 +114,7 @@ func (w *Worker) Once(ctx context.Context) (bool, error) {
 		result.Failure = failureOf(err)
 		w.Logger.WarnContext(ctx, "scan failed", "job", job.ID, "failure", result.Failure, "seconds", time.Since(started).Seconds(), "error", err)
 	} else {
-		w.Logger.InfoContext(ctx, "scan finished", "job", job.ID, "seconds", time.Since(started).Seconds(), "old_findings", len(report.Old), "new_findings", len(report.New))
+		w.Logger.InfoContext(ctx, "scan finished", "job", job.ID, "seconds", time.Since(started).Seconds(), "platforms", len(report.Images))
 	}
 	status, err = w.call(ctx, resultPath, result, nil)
 	if status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
@@ -212,41 +212,44 @@ func (w *Worker) compare(ctx context.Context, job Job, directory string) (*Repor
 		return nil, errPlatformsVary
 	}
 	report := &Report{Scanner: w.Scanner.Name(), DatabaseBuiltAt: builtAt}
-	if report.Old, err = w.scanImages(ctx, before, directory); err != nil {
-		return nil, fmt.Errorf("old image: %w", err)
-	}
-	if report.New, err = w.scanImages(ctx, after, directory); err != nil {
-		return nil, fmt.Errorf("new image: %w", err)
+	for index := range before {
+		scanned := advisory.Image{Platform: before[index].Platform}
+		if scanned.Old, err = w.scanImage(ctx, before[index], directory); err != nil {
+			return nil, fmt.Errorf("old image for %s: %w", scanned.Platform, err)
+		}
+		if scanned.New, err = w.scanImage(ctx, after[index], directory); err != nil {
+			return nil, fmt.Errorf("new image for %s: %w", scanned.Platform, err)
+		}
+		report.Images = append(report.Images, scanned)
 	}
 	return report, nil
 }
 
-func (w *Worker) scanImages(ctx context.Context, images []registry.Image, directory string) ([]advisory.Finding, error) {
-	findings := []advisory.Finding{}
-	for _, image := range images {
-		found, err := w.scanImage(ctx, image, directory)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", image.Platform, err)
-		}
-		findings = append(findings, found...)
-	}
-	return unique(findings), nil
-}
-
-func (w *Worker) scanImage(ctx context.Context, image registry.Image, directory string) (findings []advisory.Finding, err error) {
+func (w *Worker) scanImage(ctx context.Context, image registry.Image, directory string) (contents advisory.Contents, err error) {
 	own, err := os.MkdirTemp(directory, "image-")
 	if err != nil {
-		return nil, err
+		return advisory.Contents{}, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(own)) }()
 	layout, scratch := filepath.Join(own, "layout"), filepath.Join(own, "scratch")
 	if err := os.Mkdir(scratch, privateDirectory); err != nil {
-		return nil, err
+		return advisory.Contents{}, err
 	}
 	if err := w.Registry.Download(ctx, image, layout); err != nil {
-		return nil, fmt.Errorf("%w: %w", errPull, err)
+		return advisory.Contents{}, fmt.Errorf("%w: %w", errPull, err)
 	}
-	return w.Scanner.Scan(ctx, layout, scratch)
+	contents, err = w.Scanner.Scan(ctx, layout, scratch)
+	contents.Packages, contents.Findings = uniquePackages(contents.Packages), unique(contents.Findings)
+	return contents, err
+}
+
+func uniquePackages(packages []advisory.Package) []advisory.Package {
+	seen := map[advisory.Package]bool{}
+	return slices.DeleteFunc(packages, func(entry advisory.Package) bool {
+		repeated := seen[entry]
+		seen[entry] = true
+		return repeated
+	})
 }
 
 func unique(findings []advisory.Finding) []advisory.Finding {

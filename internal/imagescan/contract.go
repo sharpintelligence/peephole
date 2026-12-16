@@ -20,7 +20,9 @@ import (
 const (
 	maxFindings      = 10_000
 	maxAliases       = 500
-	maxNameLength    = 200
+	maxNameLength    = 500
+	maxPackages      = 20_000
+	maxImages        = 8
 	maxAddressLength = 2000
 	maxScannerLength = 100
 	clockTolerance   = 10 * time.Minute
@@ -35,7 +37,9 @@ var ErrInvalid = errors.New("invalid scan result")
 
 var (
 	digestPattern     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	platformPattern   = regexp.MustCompile(`^(linux/(?:amd64|arm64))(?:/v\d(?:\.\d)?)?$`)
 	identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$`)
+	packagePattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:.`)
 	severities        = []facts.Severity{facts.Critical, facts.High, facts.Moderate, facts.Low, facts.Unrated}
 )
 
@@ -96,12 +100,12 @@ type Result struct {
 	*Report
 }
 
-// Report is what a scanner found in both images, with the same database.
+// Report is what a scanner found, with one database, in the old and the new
+// image for each platform they offer.
 type Report struct {
-	Scanner         string             `json:"scanner"`
-	DatabaseBuiltAt time.Time          `json:"database_built_at"`
-	Old             []advisory.Finding `json:"old"`
-	New             []advisory.Finding `json:"new"`
+	Scanner         string           `json:"scanner"`
+	DatabaseBuiltAt time.Time        `json:"database_built_at"`
+	Images          []advisory.Image `json:"images"`
 }
 
 func (r Result) validate(now time.Time) error {
@@ -117,35 +121,61 @@ func (r Result) validate(now time.Time) error {
 		}
 		return nil
 	}
-	return r.Report.validate(now)
+	return r.Report.validate(now, r.Platforms)
 }
 
-func (r *Report) validate(now time.Time) error {
+func (r *Report) validate(now time.Time, platforms []string) error {
 	switch {
 	case !printable(r.Scanner, maxScannerLength):
 		return fmt.Errorf("%w: scanner", ErrInvalid)
 	case r.DatabaseBuiltAt.IsZero() || r.DatabaseBuiltAt.After(now.Add(clockTolerance)):
 		return fmt.Errorf("%w: database_built_at", ErrInvalid)
-	case r.Old == nil || r.New == nil:
-		return fmt.Errorf("%w: both images need a list of findings", ErrInvalid)
+	case len(r.Images) == 0 || len(r.Images) > maxImages:
+		return fmt.Errorf("%w: %d images", ErrInvalid, len(r.Images))
 	}
-	for _, findings := range [][]advisory.Finding{r.Old, r.New} {
-		if len(findings) > maxFindings {
-			return fmt.Errorf("%w: more than %d findings", ErrInvalid, maxFindings)
+	seen := map[string]bool{}
+	for _, image := range r.Images {
+		match := platformPattern.FindStringSubmatch(image.Platform)
+		if match == nil || !slices.Contains(platforms, match[1]) || seen[image.Platform] {
+			return fmt.Errorf("%w: platform", ErrInvalid)
 		}
-		for index, finding := range findings {
-			if !validFinding(finding) {
-				return fmt.Errorf("%w: finding %d", ErrInvalid, index+1)
+		seen[image.Platform] = true
+		for _, contents := range []advisory.Contents{image.Old, image.New} {
+			if err := validateContents(contents); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
 
+func validateContents(contents advisory.Contents) error {
+	if len(contents.Packages) == 0 || len(contents.Packages) > maxPackages || contents.Findings == nil || len(contents.Findings) > maxFindings {
+		return fmt.Errorf("%w: %d packages and %d findings", ErrInvalid, len(contents.Packages), len(contents.Findings))
+	}
+	listed := map[string]bool{}
+	for index, entry := range contents.Packages {
+		if !packagePattern.MatchString(entry.Name) || !printable(entry.Name, maxNameLength) || !optional(entry.Version) || !optional(entry.Origin) {
+			return fmt.Errorf("%w: package %d", ErrInvalid, index+1)
+		}
+		listed[entry.Name] = true
+	}
+	for index, finding := range contents.Findings {
+		if !validFinding(finding) || !listed[finding.Package] {
+			return fmt.Errorf("%w: finding %d", ErrInvalid, index+1)
+		}
+	}
+	return nil
+}
+
+func optional(text string) bool {
+	return text == "" || printable(text, maxNameLength)
+}
+
 func validFinding(finding advisory.Finding) bool {
 	return identifierPattern.MatchString(finding.ID) && len(finding.Aliases) <= maxAliases &&
 		!slices.ContainsFunc(finding.Aliases, func(alias string) bool { return !identifierPattern.MatchString(alias) }) &&
-		slices.Contains(severities, finding.Severity) && printable(finding.Package, maxNameLength) &&
+		slices.Contains(severities, finding.Severity) &&
 		(finding.URL == "" || validAddress(finding.URL))
 }
 

@@ -47,6 +47,7 @@ const (
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
+	PackagesUnjudged    Code = "packages-unjudged"
 )
 
 // Codes of the checks on a reviewer's verdict.
@@ -102,6 +103,7 @@ var compiledChecks = []compiledCheck{
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
+	{PackagesUnjudged, Hold, examination.packagesUnjudged},
 }
 
 var (
@@ -381,9 +383,6 @@ func (e examination) soaking() []string {
 }
 
 func (e examination) soakFor(update facts.Update) time.Duration {
-	if e.fixesNamedSeverity(update) {
-		return time.Duration(*e.policy.SecuritySoak.Soak)
-	}
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed && !update.Indirect {
 		return time.Duration(*rule.Soak)
 	}

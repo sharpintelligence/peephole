@@ -7,16 +7,12 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/github"
 )
 
 const (
-	enricherName    = "advisory scan"
-	maxUpdates      = 200
-	reasonNoSource  = "no advisory database covers this kind of package"
-	reasonTooMany   = "the change has too many updates to look up"
-	reasonNoAnswer  = "the advisory database did not answer"
-	reasonNoVersion = "the version is not exact, so it cannot be looked up"
+	enricherName     = "image scan"
+	reasonNotAnImage = "only container images are scanned"
+	reasonNoAnswer   = "the result of the image scan could not be read"
 )
 
 // UnscannedError says why an update has no result. Reason is shown to people
@@ -35,20 +31,19 @@ type Scan struct {
 	Scanner   string
 	ScannedAt time.Time
 	DataFrom  time.Time
-	Before    []Finding
-	After     []Finding
+	Images    []Image
 }
 
-// Source looks up what is known about the old and the new version of an
-// update. Any error means that the update is unscanned.
+// Source returns the scan of the old and the new image of an update. Any
+// error means that the update is unscanned.
 type Source interface {
-	Scan(ctx context.Context, repository string, update facts.Update) (Scan, error)
+	Scan(ctx context.Context, update facts.Update) (Scan, error)
 }
 
 // Enricher adds an advisory report to a snapshot. Every update gets an entry, with the reason if it has no result.
 type Enricher struct {
-	Sources map[facts.Datasource]Source
-	Logger  *slog.Logger
+	Images Source
+	Logger *slog.Logger
 }
 
 // Name says what is missing when Enrich fails.
@@ -56,25 +51,25 @@ func (e *Enricher) Name() string {
 	return enricherName
 }
 
-// Enrich looks up every update. It fails only if GitHub must not be asked
-// again or ctx ended; anything else leaves that update unscanned.
+// Enrich looks up every update. It fails only if ctx ended; anything else leaves that update unscanned.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	report := &facts.AdvisoryReport{}
 	for _, update := range snapshot.Updates {
 		entry := facts.UpdateAdvisories{Update: update.Key()}
-		scan, err := e.scan(ctx, snapshot, update)
+		scan, err := e.scan(ctx, update)
 		var unscanned *UnscannedError
 		switch {
 		case err == nil:
-			difference := Compare(scan.Before, scan.After)
+			found := Compare(scan.Images)
 			entry.Scanner, entry.ScannedAt, entry.DataFrom = scan.Scanner, scan.ScannedAt, scan.DataFrom
-			entry.Fixed, entry.Introduced, entry.Unchanged = difference.Fixed, difference.Introduced, difference.Unchanged
-		case stops(ctx, err):
+			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
+			entry.Lost, entry.NotJudged = found.Lost, found.NotJudged
+		case ctx.Err() != nil:
 			return err
 		case errors.As(err, &unscanned):
 			entry.Unscanned = unscanned.Reason
 		default:
-			e.Logger.WarnContext(ctx, "advisory lookup failed", "package", update.Package, "error", err)
+			e.Logger.WarnContext(ctx, "image scan not read", "package", update.Package, "error", err)
 			entry.Unscanned = reasonNoAnswer
 		}
 		report.Updates = append(report.Updates, entry)
@@ -83,18 +78,9 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	return nil
 }
 
-func stops(ctx context.Context, err error) bool {
-	var limited *github.RateLimitError
-	return ctx.Err() != nil || errors.As(err, &limited) || errors.Is(err, github.ErrCredentials)
-}
-
-func (e *Enricher) scan(ctx context.Context, snapshot *facts.Snapshot, update facts.Update) (Scan, error) {
-	if len(snapshot.Updates) > maxUpdates {
-		return Scan{}, &UnscannedError{Reason: reasonTooMany}
+func (e *Enricher) scan(ctx context.Context, update facts.Update) (Scan, error) {
+	if update.Datasource != facts.Container {
+		return Scan{}, &UnscannedError{Reason: reasonNotAnImage}
 	}
-	source, found := e.Sources[update.Datasource]
-	if !found {
-		return Scan{}, &UnscannedError{Reason: reasonNoSource}
-	}
-	return source.Scan(ctx, snapshot.Subject.Repository, update)
+	return e.Images.Scan(ctx, update)
 }

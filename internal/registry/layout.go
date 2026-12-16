@@ -60,17 +60,17 @@ func blobPath(blobs, digest string) string {
 }
 
 func (s *session) saveLayer(ctx context.Context, layer Descriptor, path string) error {
-	body, err := s.open(ctx, "blobs", layer.Digest)
+	response, err := s.open(ctx, blobKind, layer.Digest)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = body.Close() }()
+	defer func() { _ = response.Body.Close() }()
 	file, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileMode)
 	if err != nil {
 		return err
 	}
 	sum := sha256.New()
-	written, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(body, layer.Size+1))
+	written, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(response.Body, layer.Size+1))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}

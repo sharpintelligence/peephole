@@ -14,6 +14,10 @@ func finding(packageName string, severity facts.Severity, names ...string) advis
 	return advisory.Finding{ID: names[0], Aliases: names[1:], Severity: severity, Package: packageName, URL: "https://advisories.example/" + names[0]}
 }
 
+func compare(before, after []advisory.Finding) advisory.Comparison {
+	return advisory.Compare([]advisory.Image{{Platform: "linux/amd64", Old: advisory.Contents{Findings: before}, New: advisory.Contents{Findings: after}}})
+}
+
 func summary(list []facts.Advisory) string {
 	var parts []string
 	for _, entry := range list {
@@ -97,7 +101,7 @@ func TestCompare(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := advisory.Compare(test.before, test.after)
+			result := compare(test.before, test.after)
 			if got := summary(result.Fixed); got != test.fixed {
 				t.Errorf("fixed = %q, want %q", got, test.fixed)
 			}
@@ -114,9 +118,34 @@ func TestCompare(t *testing.T) {
 func TestCompareKeepsAliasesAndSource(t *testing.T) {
 	t.Parallel()
 
-	result := advisory.Compare(nil, []advisory.Finding{finding("a", facts.High, "GO-1", "CVE-1"), finding("a", facts.High, "GHSA-aaaa-bbbb-cccc", "CVE-1", "GO-1")})
+	result := compare(nil, []advisory.Finding{finding("a", facts.High, "GO-1", "CVE-1"), finding("a", facts.High, "GHSA-aaaa-bbbb-cccc", "CVE-1", "GO-1")})
 	got := result.Introduced[0]
 	if !slices.Equal(got.Aliases, []string{"GHSA-aaaa-bbbb-cccc", "GO-1"}) || got.URL != "https://advisories.example/GHSA-aaaa-bbbb-cccc" {
 		t.Errorf("advisory = %+v", got)
+	}
+}
+
+func TestCompareAcrossPlatforms(t *testing.T) {
+	t.Parallel()
+
+	contents := func(names ...string) advisory.Contents {
+		var found advisory.Contents
+		for _, name := range names {
+			found.Findings = append(found.Findings, finding("a", facts.High, name))
+		}
+		return found
+	}
+	result := advisory.Compare([]advisory.Image{
+		{Platform: "linux/amd64", Old: contents("CVE-1", "CVE-2", "CVE-3"), New: contents("CVE-3", "CVE-4")},
+		{Platform: "linux/arm64", Old: contents("CVE-1", "CVE-2", "CVE-4"), New: contents("CVE-2", "CVE-3", "CVE-4")},
+	})
+	if got := summary(result.Fixed); got != "CVE-1/a/high" {
+		t.Errorf("fixed = %q, want only what is gone everywhere", got)
+	}
+	if got := summary(result.Introduced); got != "CVE-3/a/high CVE-4/a/high" {
+		t.Errorf("introduced = %q, want what is new anywhere", got)
+	}
+	if got := summary(result.Unchanged); got != "CVE-2/a/high" {
+		t.Errorf("unchanged = %q", got)
 	}
 }

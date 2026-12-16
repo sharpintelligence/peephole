@@ -1,0 +1,28 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Git worktrees
+.worktrees/
+
+# Secrets
+.env
+
+# Editors
+.idea/
+.vscode
+.*.swp
+
+# Data
+/output/
+/data/
+/datasets/
+/plan/
+
+# Models
+/models/
+
+# Build and test output
+/bin/
+coverage.out
+*.test

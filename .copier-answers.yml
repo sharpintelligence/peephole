@@ -1,0 +1,10 @@
+# Changes here will be overwritten by Copier
+_commit: v0.6.1
+_src_path: https://github.com/msharp9/copy-pasta.git
+auto_update: true
+description: Reviews dependency update pull requests and decides which are safe to
+    merge. Works with doorstep.
+go_module: github.com/sharpintelligence/peephole
+name: peephole
+project_type: go
+use_beads: false

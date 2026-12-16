@@ -222,6 +222,7 @@ func TestVerdictRefuses(t *testing.T) {
 		{"no model", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Model = ""; return v }},
 		{"expired", policy.VerdictExpired, func(v *review.Verdict) *review.Verdict { v.ExpiresAt = now; return v }},
 		{"high risk", policy.VerdictHighRisk, func(v *review.Verdict) *review.Verdict { v.Risk = review.HighRisk; return v }},
+		{"held longer ago than a verdict counts", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation, v.ExpiresAt = review.Hold, now; return v }},
 		{"holds", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation = review.Hold; return v }},
 	}
 	for _, test := range tests {

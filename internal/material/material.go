@@ -60,16 +60,17 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	if err != nil || !missing {
 		return err
 	}
-	material, err := d.collect(ctx, snapshot)
+	material, err := d.Collect(ctx, snapshot)
 	if err != nil {
 		return fmt.Errorf("collect review material: %w", err)
 	}
 	return d.Store.AddReview(ctx, lease, snapshot, material)
 }
 
-// collect fails when something may work next time, such as a registry that
-// does not answer. What will stay missing becomes a gap.
-func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
+// Collect reads the material about a change. It fails when something
+// may work next time, such as a registry that does not answer. What will stay
+// missing becomes a gap.
+func (d *Desk) Collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
 	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {

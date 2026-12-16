@@ -16,6 +16,7 @@ type Release struct {
 	Prerelease  bool       `json:"prerelease"`
 	Immutable   bool       `json:"immutable"`
 	PublishedAt *time.Time `json:"published_at"`
+	UpdatedAt   *time.Time `json:"updated_at"`
 	URL         string     `json:"html_url"`
 	Body        string     `json:"body"`
 }

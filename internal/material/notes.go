@@ -49,7 +49,7 @@ type Endpoints struct {
 }
 
 func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
-	source, err := d.source(ctx, update)
+	source, err := d.Source(ctx, update)
 	if errors.Is(err, errNoSource) {
 		material.Miss(review.NotesSection, notesUnknown, describe(update))
 		return nil
@@ -142,7 +142,8 @@ func isRelease(tag, wanted string) bool {
 	return strings.TrimPrefix(tag, "v") == strings.TrimPrefix(wanted, "v")
 }
 
-func (d *Desk) source(ctx context.Context, update facts.Update) (string, error) {
+// Source returns the GitHub repository whose releases describe an update.
+func (d *Desk) Source(ctx context.Context, update facts.Update) (string, error) {
 	switch update.Datasource {
 	case facts.GitHub:
 		return repositoryIn(gitHubHost + update.Package)

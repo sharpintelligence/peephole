@@ -23,9 +23,11 @@ const (
 )
 
 // File is one changed file as GitHub reports it. Before and After hold the
-// whole content of the files NeedsContent asks for.
+// whole content of the files NeedsContent asks for. Previous is the path a
+// file was renamed or copied from.
 type File struct {
 	Path      string
+	Previous  string
 	Status    string
 	Additions int
 	Deletions int

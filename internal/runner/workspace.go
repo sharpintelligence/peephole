@@ -47,26 +47,26 @@ func writeBundle(workspace string, bundle review.Bundle) error {
 func readVerdict(result *os.Root) ([]byte, error) {
 	named, err := result.Lstat(verdictName)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+		return nil, fmt.Errorf("%w: %w", ErrNoVerdict, err)
 	}
 	file, err := result.OpenFile(verdictName, os.O_RDONLY|openWithoutWaiting, 0)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+		return nil, fmt.Errorf("%w: %w", ErrNoVerdict, err)
 	}
 	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+		return nil, fmt.Errorf("%w: %w", ErrNoVerdict, err)
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(named, opened) {
-		return nil, fmt.Errorf("%w: it must be a regular file", errNoVerdict)
+		return nil, fmt.Errorf("%w: it must be a regular file", ErrNoVerdict)
 	}
 	content, err := io.ReadAll(io.LimitReader(file, review.MaxReportBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+		return nil, fmt.Errorf("%w: %w", ErrNoVerdict, err)
 	}
 	if len(content) > review.MaxReportBytes {
-		return nil, fmt.Errorf("%w: it has more than %d bytes", errNoVerdict, review.MaxReportBytes)
+		return nil, fmt.Errorf("%w: it has more than %d bytes", ErrNoVerdict, review.MaxReportBytes)
 	}
 	return content, nil
 }

@@ -2,7 +2,9 @@ package change_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"reflect"
 	"regexp"
@@ -51,8 +53,15 @@ func meaning(filePath, text string) any {
 			return document
 		}
 	case ".yaml":
-		if yaml.Unmarshal([]byte(text), &document) == nil {
-			return document
+		var documents []any
+		for decoder := yaml.NewDecoder(strings.NewReader(text)); ; {
+			var next any
+			if err := decoder.Decode(&next); errors.Is(err, io.EOF) {
+				return documents
+			} else if err != nil {
+				return text
+			}
+			documents = append(documents, next)
 		}
 	case ".toml":
 		if toml.Unmarshal([]byte(text), &document) == nil {

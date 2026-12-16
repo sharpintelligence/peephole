@@ -45,32 +45,25 @@ type goSums struct {
 	other  []string
 }
 
-// readGoModules compares go.mod, which says exactly what is used, and go.sum,
-// which says what content that must have, for each directory.
-func readGoModules(files []File) map[string]findings {
-	found := map[string]findings{}
-	for _, file := range files {
-		if !NeedsContent(file) || !isGoFile(file.Path) || len(file.Before) == 0 || len(file.After) == 0 {
-			continue
-		}
-		directory := path.Dir(file.Path)
-		sums, hasSums := fileIn(files, path.Join(directory, goSumFile))
-		definition, hasDefinition := fileIn(files, path.Join(directory, goModuleFile))
-		if path.Base(file.Path) == goModuleFile {
-			installed := goSums{}
-			if hasSums {
-				installed = parseGoSums(sums.After)
-			}
-			found[file.Path] = compareGoDefinitions(file.Path, parseGoDefinition(file.Before), parseGoDefinition(file.After), installed)
-			continue
-		}
-		var before, after goDefinition
-		if hasDefinition {
-			before, after = parseGoDefinition(definition.Before), parseGoDefinition(definition.After)
-		}
-		found[file.Path] = compareGoSums(file.Path, parseGoSums(file.Before), parseGoSums(file.After), before, after)
+// readGoModule compares go.mod, which says exactly what is used, with go.sum
+// of the same directory, which says what content that must have.
+func readGoModule(file File, files []File) (found findings, read bool) {
+	if !NeedsContent(file) || !isGoFile(file.Path) || len(file.Before) == 0 || len(file.After) == 0 {
+		return findings{}, false
 	}
-	return found
+	directory := path.Dir(file.Path)
+	if path.Base(file.Path) == goModuleFile {
+		var installed goSums
+		if sums, found := fileIn(files, path.Join(directory, goSumFile)); found {
+			installed = parseGoSums(sums.After)
+		}
+		return compareGoDefinitions(file.Path, parseGoDefinition(file.Before), parseGoDefinition(file.After), installed), true
+	}
+	var before, after goDefinition
+	if definition, found := fileIn(files, path.Join(directory, goModuleFile)); found {
+		before, after = parseGoDefinition(definition.Before), parseGoDefinition(definition.After)
+	}
+	return compareGoSums(file.Path, parseGoSums(file.Before), parseGoSums(file.After), before, after), true
 }
 
 func fileIn(files []File, wanted string) (File, bool) {
@@ -173,18 +166,20 @@ func hasLabel(hashes []facts.Hash, label string) bool {
 	return slices.ContainsFunc(hashes, func(hash facts.Hash) bool { return hash.Label == label })
 }
 
-// compareGoSums records content that go.mod did not just move to. A version
-// go.mod does not name is only part of the module graph, but its content must
-// still be genuine.
+// compareGoSums records content. For a version go.mod just moved to, that is
+// the same update again. A version go.mod does not name is only part of the
+// module graph, but its content must still be genuine.
 func compareGoSums(filePath string, before, after goSums, oldDefinition, newDefinition goDefinition) findings {
 	c := comparison{path: filePath}
 	c.compareTexts(before.other, after.other)
 	for _, key := range slices.Sorted(maps.Keys(union(before.hashes, after.hashes))) {
 		module, release, _ := strings.Cut(key, " ")
 		known, fresh := before.hashes[key], after.hashes[key]
-		used := newDefinition.required[module].version == release
+		old, existed := oldDefinition.required[module]
+		next := newDefinition.required[module]
+		used := next.version == release
 		switch {
-		case slices.Equal(known, fresh), used && oldDefinition.required[module].version != release:
+		case slices.Equal(known, fresh):
 			continue
 		case used && slices.ContainsFunc(known, func(hash facts.Hash) bool { return !slices.Contains(fresh, hash) }):
 			c.unexpected = append(c.unexpected, "removed: sums of "+key)
@@ -197,7 +192,13 @@ func compareGoSums(filePath string, before, after goSums, oldDefinition, newDefi
 			subject: subject{datasource: facts.Go, name: module}, path: filePath, indirect: len(newDefinition.required) > 0 && !used,
 			after: pin{version: release, hashes: fresh},
 		}
-		if len(known) > 0 {
+		switch {
+		case used && old.version != release:
+			entry.indirect = next.indirect && (!existed || old.indirect)
+			if existed {
+				entry.before = &pin{version: old.version}
+			}
+		case len(known) > 0:
 			entry.before = &pin{version: release}
 		}
 		c.moves = append(c.moves, entry)

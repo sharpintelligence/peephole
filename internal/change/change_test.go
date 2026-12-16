@@ -325,6 +325,7 @@ func TestVersionsAgree(t *testing.T) {
 		{NewVersion: "v1.2.4"},
 		{NewVersion: "21.0.13+9.0.LTS"},
 		{NewDigest: newCommit},
+		{NewVersion: "v0.0.0-20260102030405-dddddddddddd"},
 		{NewDigest: newDigest},
 	}
 	for title, want := range map[string]bool{
@@ -336,6 +337,8 @@ func TestVersionsAgree(t *testing.T) {
 		"Update java (21.0.1 → 21.0.13+9.0.lts)": true,
 		"Update all dependencies":                true,
 		"Update action digest to bbbbbbb":        true,
+		"Update module digest to ddddddd":        true,
+		"Update module digest to ddddddde":       false,
 		"Update web to v1.2.5":                   false,
 		"Update web to v2":                       false,
 		"Update action digest to ccccccc":        false,

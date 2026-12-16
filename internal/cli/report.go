@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,14 +47,12 @@ func runReport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return failure(stderr, err)
 	}
 	defer database.Close()
-	built, err := report.Build(ctx, report.Options{
-		Source: database, Deployments: report.NoDeployments{}, Repositories: settings.Repositories,
-		PollInterval: settings.Interval(), Now: time.Now,
-	}, period)
+	delivery := publisherFor(settings, database, "", slog.New(slog.DiscardHandler))
+	built, err := report.Build(ctx, reportOptions(settings, database, delivery), period)
 	if err != nil {
 		return failure(stderr, err)
 	}
-	return write(stdout, stderr, built.Markdown())
+	return write(stdout, stderr, built.Markdown(report.RenderOptions{}))
 }
 
 func choosePeriod(week string, now time.Time, hour int) (report.Period, error) {

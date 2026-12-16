@@ -60,5 +60,4 @@ const (
 type Deployments struct {
 	State DeploymentsState
 	Items []Deployment
-	Error string
 }

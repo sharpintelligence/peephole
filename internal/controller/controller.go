@@ -4,12 +4,13 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/comment"
@@ -18,7 +19,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
-	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -30,14 +30,12 @@ const (
 	resultOK          = "ok"
 	resultFailed      = "failed"
 	resultElsewhere   = "held-elsewhere"
-	failureLimit      = 300
-	unnamedFailure    = "the poll failed"
 )
 
 // PollRecorder remembers how each poll ended, so that a report can say whether
 // peephole has been working.
 type PollRecorder interface {
-	RecordPoll(ctx context.Context, repository string, at time.Time, failure string) error
+	RecordPoll(ctx context.Context, repository string, at time.Time, outcome string) error
 }
 
 // Store is what the controller keeps in the database.
@@ -162,12 +160,47 @@ func (c *Controller) recordPoll(ctx context.Context, repository, result string, 
 	if c.options.Polls == nil || result == resultElsewhere {
 		return
 	}
-	failure := ""
-	if pollErr != nil {
-		failure = cmp.Or(safetext.Line(pollErr.Error(), failureLimit), unnamedFailure)
-	}
-	if err := c.options.Polls.RecordPoll(context.WithoutCancel(ctx), repository, c.options.Now(), failure); err != nil {
+	if err := c.options.Polls.RecordPoll(context.WithoutCancel(ctx), repository, c.options.Now(), pollOutcome(pollErr)); err != nil {
 		c.options.Logger.WarnContext(ctx, "poll result not recorded", "repository", repository, "error", err)
+	}
+}
+
+// Outcomes recorded for a poll. A failure is recorded as a fixed category and
+// never as the text of the error, which can hold addresses and credentials
+// of internal services; the log has the text.
+const (
+	OutcomeOK          = store.PollOK
+	OutcomeRateLimited = "rate limited"
+	OutcomeCredentials = "credentials"
+	OutcomeGitHubError = "GitHub error"
+	OutcomeTimeout     = "timeout"
+	OutcomeDatabase    = "database"
+	OutcomeLeaseLost   = "lease lost"
+	OutcomeOther       = "other"
+)
+
+func pollOutcome(err error) string {
+	var limited *github.RateLimitError
+	var status *github.StatusError
+	var database *pgconn.PgError
+	var connection *pgconn.ConnectError
+	switch {
+	case err == nil:
+		return OutcomeOK
+	case errors.As(err, &limited):
+		return OutcomeRateLimited
+	case errors.Is(err, github.ErrCredentials):
+		return OutcomeCredentials
+	case errors.Is(err, context.DeadlineExceeded):
+		return OutcomeTimeout
+	case errors.As(err, &status), errors.Is(err, github.ErrIncomplete), errors.Is(err, github.ErrNotFound):
+		return OutcomeGitHubError
+	case errors.As(err, &database), errors.As(err, &connection):
+		return OutcomeDatabase
+	case errors.Is(err, store.ErrLeaseLost):
+		return OutcomeLeaseLost
+	default:
+		return OutcomeOther
 	}
 }
 

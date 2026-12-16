@@ -3,10 +3,14 @@ package report
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 )
 
-const scheduleTick = 10 * time.Minute
+const (
+	scheduleTick = 10 * time.Minute
+	catchUpWeeks = 3
+)
 
 // Scheduler publishes the report of the latest finished week once its hour
 // has come. It checks regularly, so a peephole that was down on Monday still
@@ -37,13 +41,45 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-// Once publishes the due week, if it has not been published.
+// Once publishes the due week and the few before it that were missed, oldest
+// first, skipping weeks that ended before peephole first polled. A week that
+// was already published costs two reads.
 func (s *Scheduler) Once(ctx context.Context) {
-	period := DueWeek(s.Options.Now(), s.Hour)
-	err := s.Publisher.Publish(ctx, period, func(ctx context.Context) (Report, error) {
-		return Build(ctx, s.Options, period)
-	})
-	if err != nil {
-		s.Logger.ErrorContext(ctx, "report not published", "week", period.Key(), "error", err)
+	for _, period := range s.weeks(ctx) {
+		err := s.Publisher.Publish(ctx, period, func(ctx context.Context) (Report, error) {
+			return Build(ctx, s.Options, period)
+		})
+		if err != nil {
+			s.Logger.ErrorContext(ctx, "report not published", "week", period.Key(), "error", err)
+		}
 	}
+}
+
+func (s *Scheduler) weeks(ctx context.Context) []Period {
+	due := DueWeek(s.Options.Now(), s.Hour)
+	weeks := []Period{due}
+	firstPoll := s.firstPoll(ctx, due)
+	for range catchUpWeeks {
+		previous := weeks[0].Previous()
+		if firstPoll == nil || !firstPoll.Before(previous.End) {
+			break
+		}
+		weeks = slices.Insert(weeks, 0, previous)
+	}
+	return weeks
+}
+
+func (s *Scheduler) firstPoll(ctx context.Context, period Period) *time.Time {
+	var first *time.Time
+	for _, repository := range s.Options.Repositories {
+		polls, err := s.Options.Source.PollHealth(ctx, repository, period.Start, period.End)
+		if err != nil {
+			s.Logger.ErrorContext(ctx, "first poll not read", "repository", repository, "error", err)
+			return nil
+		}
+		if polls.FirstPollAt != nil && (first == nil || polls.FirstPollAt.Before(*first)) {
+			first = polls.FirstPollAt
+		}
+	}
+	return first
 }

@@ -30,7 +30,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Sn
 		err := transaction.QueryRow(ctx, `
 			INSERT INTO pull_requests (repository, number, title, url, author_id, author_login) VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (repository, number) DO UPDATE SET title = excluded.title, url = excluded.url,
-				author_id = excluded.author_id, author_login = excluded.author_login, open = true, last_seen_at = now()
+				author_id = excluded.author_id, author_login = excluded.author_login, open = true, closed_at = NULL, last_seen_at = now()
 			RETURNING id, coalesce(comment_id, 0), coalesce(comment_digest, '')`,
 			subject.Repository, subject.Number, clean(snapshot.Title), clean(snapshot.URL), snapshot.Author.ID, clean(snapshot.Author.Login)).Scan(&id, &comment.ID, &comment.Digest)
 		if err != nil {
@@ -64,7 +64,7 @@ func (s *Store) SaveComment(ctx context.Context, lease Lease, subject facts.Subj
 // CloseMissing marks every pull request of the repository that is not in open as closed.
 func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string, open []int) error {
 	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
-		_, err := transaction.Exec(ctx, `UPDATE pull_requests SET open = false WHERE repository = $1 AND open AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
+		_, err := transaction.Exec(ctx, `UPDATE pull_requests SET open = false, closed_at = clock_timestamp() WHERE repository = $1 AND open AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
 		return err
 	})
 	if err != nil {

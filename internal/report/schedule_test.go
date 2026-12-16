@@ -12,8 +12,13 @@ import (
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
-func quietSource() fakeSource {
-	return fakeSource{health: map[string]store.PollHealth{shop: {LastSuccessAt: ptr(publishedAt.Add(-time.Minute)), Successes: 5}}}
+func scheduler(database report.Claims, issues report.Issues, source report.Source, now time.Time) *report.Scheduler {
+	logger := slog.New(slog.DiscardHandler)
+	opts := options(source, nil)
+	opts.Now = func() time.Time { return now }
+	publisher := &report.Publisher{Claims: database, Issues: issues, IssueRepository: issueRepository, Owner: "me", Logger: logger}
+	opts.Delivery = publisher
+	return &report.Scheduler{Hour: 7, Options: opts, Logger: logger, Publisher: publisher}
 }
 
 func TestSchedulerPublishesTheDueWeekOnce(t *testing.T) {
@@ -21,40 +26,75 @@ func TestSchedulerPublishesTheDueWeekOnce(t *testing.T) {
 
 	database := storetest.Open(t)
 	issues := &fakeIssues{}
-	logger := slog.New(slog.DiscardHandler)
-	scheduler := &report.Scheduler{
-		Hour: 7, Options: options(quietSource(), nil), Logger: logger,
-		Publisher: &report.Publisher{Claims: database, Issues: issues, IssueRepository: issueRepository, Owner: "me", Logger: logger},
-	}
-	scheduler.Once(t.Context())
-	scheduler.Once(t.Context())
+	source := provenSource()
+	polls := healthyPolls()
+	polls.FirstPollAt = ptr(at(2026, time.December, 15, 0))
+	source.polls = map[string]store.PollHealth{shop: polls}
+	run := scheduler(database, issues, source, publishedAt)
+	run.Once(t.Context())
+	run.Once(t.Context())
 	if issues.count() != 1 || issues.created[0] != "peephole weekly report 2026-W51" {
-		t.Errorf("created = %v", issues.created)
-	}
-
-	early := *scheduler
-	early.Options.Now = func() time.Time { return at(2026, time.December, 28, 8) }
-	early.Once(t.Context())
-	if issues.count() != 2 || issues.created[1] != "peephole weekly report 2026-W52" {
 		t.Errorf("created = %v", issues.created)
 	}
 }
 
-func TestSchedulerLogsAFailureAndKeepsRunning(t *testing.T) {
+func TestAMissedWeekIsCaughtUpOldestFirst(t *testing.T) {
 	t.Parallel()
 
 	database := storetest.Open(t)
-	logger := slog.New(slog.DiscardHandler)
-	var asked atomic.Int32
-	scheduler := &report.Scheduler{
-		Hour: 7, Tick: time.Millisecond, Logger: logger, Options: options(fakeSource{err: context.DeadlineExceeded}, nil),
-		Publisher: &report.Publisher{Claims: countingClaims{database, &asked}, Issues: &fakeIssues{}, IssueRepository: issueRepository, Owner: "me", Logger: logger},
+	issues := &fakeIssues{}
+	source := provenSource()
+	polls := healthyPolls()
+	polls.FirstPollAt = ptr(at(2026, time.December, 10, 12))
+	source.polls = map[string]store.PollHealth{shop: polls}
+	scheduler(database, issues, source, at(2026, time.December, 14, 8)).Once(t.Context())
+	if len(issues.created) != 1 || issues.created[0] != "peephole weekly report 2026-W50" {
+		t.Fatalf("created = %v", issues.created)
 	}
+	scheduler(database, issues, source, at(2026, time.December, 29, 8)).Once(t.Context())
+	want := []string{"peephole weekly report 2026-W50", "peephole weekly report 2026-W51", "peephole weekly report 2026-W52"}
+	if len(issues.created) != len(want) {
+		t.Fatalf("created = %v", issues.created)
+	}
+	for index, title := range want {
+		if issues.created[index] != title {
+			t.Errorf("created[%d] = %s, want %s", index, issues.created[index], title)
+		}
+	}
+}
+
+func TestWeeksBeforeTheFirstPollAreNotMadeUp(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{}
+	source := provenSource()
+	polls := healthyPolls()
+	polls.FirstPollAt = ptr(at(2026, time.December, 20, 0))
+	source.polls = map[string]store.PollHealth{shop: polls}
+	scheduler(database, issues, source, publishedAt).Once(t.Context())
+	if len(issues.created) != 1 || issues.created[0] != "peephole weekly report 2026-W51" {
+		t.Errorf("created = %v", issues.created)
+	}
+	scheduler(database, issues, fakeSource{err: context.DeadlineExceeded}, at(2026, time.December, 28, 8)).Once(t.Context())
+	scheduler(database, issues, fakeSource{}, at(2026, time.December, 28, 8)).Once(t.Context())
+	if len(issues.created) != 1 {
+		t.Errorf("without a first poll only the due week is tried, and it fails to build: %v", issues.created)
+	}
+}
+
+func TestSchedulerKeepsRunningAfterAFailure(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	var asked atomic.Int32
+	run := scheduler(countingClaims{database, &asked}, &fakeIssues{}, fakeSource{err: context.DeadlineExceeded}, publishedAt)
+	run.Tick = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		scheduler.Run(ctx)
+		run.Run(ctx)
 	}()
 	for asked.Load() < 3 {
 		time.Sleep(time.Millisecond)
@@ -78,9 +118,7 @@ func TestSchedulerUsesItsDefaultTick(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	scheduler := &report.Scheduler{
-		Hour: 7, Options: options(quietSource(), nil), Logger: slog.New(slog.DiscardHandler),
-		Publisher: &report.Publisher{Logger: slog.New(slog.DiscardHandler)},
-	}
-	scheduler.Run(ctx)
+	run := scheduler(nil, nil, provenSource(), publishedAt)
+	run.Publisher = &report.Publisher{Logger: slog.New(slog.DiscardHandler)}
+	run.Run(ctx)
 }

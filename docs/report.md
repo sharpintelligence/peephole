@@ -1,6 +1,6 @@
 # The weekly report
 
-`peephole report` prints what peephole decided during one week. With `report.enabled`, `peephole serve` also publishes it once a week. The report is built by code from the decision log; no model writes it.
+`peephole report` prints what peephole decided during one week. With `report.enabled`, `peephole serve` also publishes it once a week. The report is built by code from the decision log and the poll record; no model writes it.
 
 ```sh
 peephole report --config config.yaml                    # the last finished week
@@ -8,26 +8,33 @@ peephole report --config config.yaml --week 2026-W51    # a named ISO week
 peephole report --config config.yaml --week current     # the week so far
 ```
 
-The command only reads the database. It needs the database that `peephole serve` has migrated. Weeks run from Monday 00:00 UTC to the next Monday.
+The command only reads the database, and prints the complete report without the limits that apply to the issue. It needs the database that `peephole serve` has migrated. Weeks run from Monday 00:00 UTC up to, not including, the next Monday; the boundaries are computed in UTC and passed to the database as instants.
 
-## What it says
+## Two parts
 
-| Section | Contents |
-| --- | --- |
-| Would have merged | Pull requests whose newest decision during the week was `merge`. While peephole runs in shadow mode, nothing is merged. |
-| Held, and why | Open pull requests whose newest decision is `hold`, with the first reasons |
-| Needs a person | Open pull requests whose newest decision is `needs-person`, with the first reasons |
-| Security fixes | Advisories that an update fixed, from the scan stored with the decision |
-| Oldest waiting | The ten open pull requests peephole has known longest |
-| What changed since last week | Pull requests opened or closed during the week, and those whose outcome differs from a week ago |
-| Merged, failed or rolled back | The merger's deployment history. It shows "unavailable" until a merger records deployments, so that an empty list never passes for a quiet week. |
-| Health | Per repository: last successful poll, polls that succeeded and failed during the week, the last error |
+**State at the end of the week.** Every pull request that was open at the end of the week is listed once, under the outcome of its newest decision recorded before then: would have merged, held, or needs a person. Because pull requests remember when they closed, a past week shows what was open then, not what is open now. Security fixes and oldest waiting are views of the same pull requests.
 
-A quiet week still produces a report. If the weekly report does not arrive, something broke.
+**Events of the week.** How many pull requests were decided and how many decisions differed from the one before (a refusal logged again unchanged counts once), which pull requests opened or closed, which changed outcome since the start of the week, and the merger's deployments (merged, failed or rolled back).
 
-Health is marked as a problem when no poll has ever succeeded, when the last success is older than three poll intervals, or when no poll succeeded during the week. peephole records every poll in the `poll_results` table, one row per repository and hour.
+The deployment section shows "unavailable" until a merger records its history, so that an empty list never passes for a quiet week. The security section covers image updates only. An image update that no advisory scan has reported on counts as "not scanned", never as "nothing found".
 
-Every line links to the pull request or advisory it is about and names the decision in the log (`decision 412`) that it rests on. Text that came from a pull request, a registry or a scanner is shortened and placed in a code span, so that mentions, links and HTML do nothing. A section shows at most twenty lines and counts the rest.
+The report reads only the rows and columns it needs: the newest decision of each open pull request with its reasons and the fixed advisories, never the facts of every decision.
+
+A quiet week still produces a report, and the counts of waiting work are always in it. If the weekly report does not arrive, something broke.
+
+Every line links to the pull request or advisory it is about and names the decision in the log (`decision 412`) that it rests on. Text that came from a pull request, a registry or a scanner is shortened and placed in a code span, so that mentions, links and HTML do nothing. In the issue a section shows at most twenty lines and counts the rest.
+
+## Health
+
+The first line under the title of the issue, and the first words after the week in the webhook text, say **healthy**, **not healthy** or **not known**, with the reasons. Healthy is only said when all of this holds:
+
+- every watched repository had a successful poll within the last three poll intervals,
+- at least 90 percent of the polls of the week succeeded,
+- a poll succeeded in at least 90 percent of the hours of the week (counted from the first recorded poll, for a new installation),
+- the previous week's report reached every configured output,
+- an advisory scanner, when one is configured, reported on every open image update, and the deployment history, when there is one, could be read.
+
+A repository without any recorded poll, or a previous delivery that cannot be checked, makes the health "not known". Failed polls are shown as a fixed category (`rate limited`, `credentials`, `GitHub error`, `timeout`, `database`, `lease lost`, `other`) and a count. The text of an error is never stored or published, because it can name internal addresses; it stays in the log. peephole records every poll in the `poll_results` table, one row per repository, hour and outcome.
 
 ## Configuration
 
@@ -45,7 +52,7 @@ report:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `report.enabled` | `false` | Publish the report of each finished week. Needs an issue repository, a webhook, or both. |
-| `report.hour` | `7` | Hour of Monday, UTC, from which the report of the week that just ended is published. A peephole that was down then publishes when it starts. |
+| `report.hour` | `7` | Hour of Monday, UTC, from which the report of the week that just ended is published |
 | `report.issue.repository` | none | `owner/name`: one issue per week is opened there. Without it no issue is created. |
 | `report.webhook.url` | none | An `https` URL that accepts a JSON `POST` |
 | `report.webhook.token_file` | none | File with a token, sent as `Authorization: Bearer <token>`. It is read again for every request. |
@@ -53,24 +60,27 @@ report:
 The webhook receives a short summary. Redirects are not followed, so the token only goes to the URL you configured.
 
 ```json
-{"text": "peephole 2026-W51: healthy, 2 would have merged, 1 held, 1 need a person, 1 security fixes, 3 decisions recorded. Full report: https://github.com/acme/reports/issues/17", "week": "2026-W51", "healthy": true, "url": "https://github.com/acme/reports/issues/17"}
+{"text": "peephole 2026-W51: Health: healthy. At the end of the week: 1 would have merged, 1 held, 1 need a person. During the week: 3 pull requests had 4 decisions that differed from the one before, and 3 pull requests were opened, closed or changed outcome. Full report: https://github.com/acme/reports/issues/17", "week": "2026-W51", "health": "healthy", "url": "https://github.com/acme/reports/issues/17"}
 ```
 
-`url` is left out when no issue was created.
+The summary and the issue are separate outputs with their own record. The summary links to the issue whenever there is one, waits while the issue is being created or retried, and says "The issue with the full report could not be published." when the issue has failed for good. `url` is left out then, and when no issue is configured.
 
-## Permissions
+## Permissions and privacy
 
 Opening an issue needs **Issues: write**, which peephole does not need for anything else. It is requested only when `report.enabled` is set with an issue repository, and with a GitHub App only for the token of that repository. With `token_file` or `token_endpoint`, grant it yourself, preferably to a credential that is limited to the issue repository. Without an issue repository peephole needs no extra permission, and the webhook needs none at all.
 
+The issue shows repository names and the titles of pull requests, so the issue repository should be at least as private as the repositories it watches.
+
 ## Once per week
 
-A week is published at most once per output, after a restart and with several replicas. The state lives in the database's `leases` table and in the issue itself, and needs no table of its own:
+Each output of a week is delivered at most once, after a restart and with several replicas. The state lives in the database's `leases` table and in the issue itself, and needs no table of its own:
 
-1. A short lease per week and output keeps two replicas from publishing at the same time.
-2. Before it creates the issue, a replica records that it started. After the issue exists, it records that the week is done, for a year.
+1. A short lock per week and output keeps two replicas from publishing at the same time.
+2. Before it creates the issue, a replica records that it started. After the issue exists, it records that the week is done, for a year. That record is written even while peephole shuts down.
 3. A replica that finds the week done sends nothing. One that finds an earlier start without a done record, because the process died between creating the issue and noting it, first looks through the repository's issues for the week's title and marker, and does not create another if it finds one.
+4. After a failure the output waits thirty minutes, and is given up on after six attempts. A receiver that is slow or failing is not sent the same summary again and again.
 
-A failing output is retried every ten minutes until it works, and does not hold up the other. A webhook cannot be asked whether it received a message, so a crash between its answer and the done record can send that summary once more.
+A week that was missed, because peephole was down or an output failed, is caught up at the next start or tick, oldest first, for up to three earlier weeks and never before the first recorded poll. A week that could not be delivered is named in the next report's health. A webhook cannot be asked whether it received a message, so a crash between its answer and the done record can send that summary once more.
 
 The marker is an HTML comment at the top of the issue body. Anyone who can open issues in that repository could write the same marker, so keep issue creation there limited to people you trust.
 
@@ -82,39 +92,45 @@ The week of 2026-W51, as the issue shows it:
 <!-- peephole-report:2026-W51 -->
 # peephole weekly report 2026-W51
 
+Health: healthy.
+
 From 2026-12-14 00:00 to 2026-12-20 23:59 UTC. Generated 2026-12-21 07:00 UTC. peephole runs in shadow mode: it decides and reports, and merges nothing.
 
-Healthy. 2 would have merged, 1 held, 1 need a person, 1 security fixes, 3 decisions recorded.
+At the end of the week: 1 would have merged, 1 held, 1 need a person. During the week: 3 pull requests had 4 decisions that differed from the one before, and 3 pull requests were opened, closed or changed outcome.
 
-## Would have merged (2)
+# State at the end of the week
 
-- [`acme/shop#41`](https://github.com/acme/shop/pull/41) `Update registry.example/web to v1.4.3`: `registry.example/web 1.4.2 to 1.4.3` (decision 412)
-- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update libexample to v2.0.2`: `libexample 2.0.1 to 2.0.2` (decision 418)
+Every open pull request is listed once, under the outcome of its newest decision.
+
+## Would have merged (1)
+
+- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update registry.example/web to v1.4.3` (decision 444)
 
 ## Held, and why (1)
 
-- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`: `postgres 17.6 to 17.7`. Why: soaking: `soaked 2d of 7d` (decision 415)
+- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`. Why: soaking: `soaked 2d of 7d` (decision 443)
 
 ## Needs a person (1)
 
-- [`acme/shop#38`](https://github.com/acme/shop/pull/38) `Update deploy tooling`. Why: unexpected-change: `deploy/web.yaml: line 12 changed` (decision 399)
+- [`acme/shop#38`](https://github.com/acme/shop/pull/38) `Update deploy tooling`. Why: unexpected-change: `deploy/web.yaml: line 12 changed` (decision 438)
 
 ## Security fixes (1)
 
-- [`GHSA-xxxx-yyyy-zzzz`](https://github.com/advisories/GHSA-xxxx-yyyy-zzzz) (high) in `libexample` fixed by [`acme/shop#44`](https://github.com/acme/shop/pull/44), would merge (decision 418)
+- [`GHSA-xxxx-yyyy-zzzz`](https://github.com/advisories/GHSA-xxxx-yyyy-zzzz) (high) in `libexample` fixed by [`acme/shop#44`](https://github.com/acme/shop/pull/44), would merge (decision 444)
 
-## Oldest waiting (4)
+## Oldest waiting (3)
 
-- [`acme/shop#38`](https://github.com/acme/shop/pull/38) `Update deploy tooling`: waiting 18 days, needs a person (decision 399)
-- [`acme/shop#41`](https://github.com/acme/shop/pull/41) `Update registry.example/web to v1.4.3`: waiting 12 days, would merge (decision 412)
-- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`: waiting 4 days, hold (decision 415)
-- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update libexample to v2.0.2`: waiting 3 days, would merge (decision 418)
+- [`acme/shop#38`](https://github.com/acme/shop/pull/38) `Update deploy tooling`: waiting 18 days, needs a person (decision 438)
+- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update registry.example/web to v1.4.3`: waiting 12 days, would merge (decision 444)
+- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`: waiting 4 days, hold (decision 443)
 
-## What changed since last week (3)
+# Events of the week
 
-- [`acme/shop#41`](https://github.com/acme/shop/pull/41) `Update registry.example/web to v1.4.3`: was hold, now would merge (decision 412)
-- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`: opened, now hold (decision 415)
-- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update libexample to v2.0.2`: opened, now would merge (decision 418)
+## What changed (3)
+
+- [`acme/shop#44`](https://github.com/acme/shop/pull/44) `Update registry.example/web to v1.4.3`: was hold, now would merge (decision 444)
+- [`acme/shop#43`](https://github.com/acme/shop/pull/43) `Update postgres to v17.7`: opened, now hold (decision 443)
+- [`acme/shop#40`](https://github.com/acme/shop/pull/40) `Update cache to v2`: closed, last decision: hold (decision 440)
 
 ## Merged, failed or rolled back
 
@@ -122,11 +138,11 @@ Unavailable: nothing records deployments yet, so this section cannot say what wa
 
 ## Health
 
-- [`acme/shop`](https://github.com/acme/shop): last successful poll 2026-12-21 06:59 UTC, 2010 polls succeeded and 2 failed this week, the last error was `GitHub answered 502: Bad Gateway`
+- [`acme/shop`](https://github.com/acme/shop): last successful poll 2026-12-21 06:59 UTC, 2010 polls succeeded this week, failed: `GitHub error` 2
 
-Repositories covered: 1. The numbers come from the poll record in peephole's database.
+Repositories covered: 1. The numbers come from the poll record in peephole's database. Failures are counted by category; the log has the details.
 ````
 
 The summary that goes to the webhook:
 
-> peephole 2026-W51: healthy, 2 would have merged, 1 held, 1 need a person, 1 security fixes, 3 decisions recorded. Full report: https://github.com/acme/reports/issues/17
+> peephole 2026-W51: Health: healthy. At the end of the week: 1 would have merged, 1 held, 1 need a person. During the week: 3 pull requests had 4 decisions that differed from the one before, and 3 pull requests were opened, closed or changed outcome. Full report: https://github.com/acme/reports/issues/17

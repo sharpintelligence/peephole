@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,13 +13,11 @@ import (
 const (
 	titleLimit       = 120
 	detailLimit      = 200
-	updateLimit      = 100
-	errorLimit       = 200
-	sectionLimit     = 20
+	categoryLimit    = 60
 	reasonLimit      = 3
-	updateShown      = 3
 	hoursPerDay      = 24
 	dateTimeLayout   = "2006-01-02 15:04"
+	issueSectionSize = 20
 	issueSizeLimit   = 60000
 	truncationNotice = "\n\nThe report was cut here because GitHub limits the size of an issue. `peephole report` prints all of it.\n"
 )
@@ -28,6 +27,15 @@ var outcomeText = map[policy.Outcome]string{
 	policy.Hold:        "hold",
 	policy.NeedsPerson: "needs a person",
 }
+
+// RenderOptions limit how much a rendering shows. Zero means no limit.
+type RenderOptions struct {
+	SectionLines int
+	Size         int
+}
+
+// IssueRendering is what fits in a GitHub issue. The command prints without limits.
+var IssueRendering = RenderOptions{SectionLines: issueSectionSize, Size: issueSizeLimit}
 
 // Title is the title of the issue for a week. A week has exactly one.
 func (r Report) Title() string {
@@ -39,67 +47,67 @@ func (r Report) Marker() string {
 	return "<!-- peephole-report:" + r.Period.Key() + " -->"
 }
 
-// Markdown renders the whole report. Every line names the pull request or
-// advisory it is about and links to it; text from upstream sits in code spans.
-func (r Report) Markdown() string {
+// Markdown renders the whole report. The first line under the title is the
+// health. Every other line names the pull request or advisory it is about
+// and links to it; text from upstream sits in code spans.
+func (r Report) Markdown(options RenderOptions) string {
 	var text strings.Builder
-	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
-
-	write("%s\n# %s\n\n", r.Marker(), r.Title())
-	write("From %s to %s UTC. Generated %s UTC. peephole runs in shadow mode: it decides and reports, and merges nothing.\n\n",
+	fmt.Fprintf(&text, "%s\n# %s\n\n%s\n\n", r.Marker(), r.Title(), r.Health.Line())
+	fmt.Fprintf(&text, "From %s to %s UTC. Generated %s UTC. peephole runs in shadow mode: it decides and reports, and merges nothing.\n\n",
 		r.Period.Start.Format(dateTimeLayout), r.Period.End.Add(-time.Minute).Format(dateTimeLayout), r.GeneratedAt.UTC().Format(dateTimeLayout))
-	write("%s\n\n", r.headline())
+	fmt.Fprintf(&text, "%s\n\n", r.counts())
+	if r.quiet() {
+		text.WriteString("A quiet week: no decision changed and no pull request opened or closed. This report is published anyway, so that a week without it means something broke.\n\n")
+	}
 
-	writeSection(&text, "Would have merged", len(r.WouldMerge), "Nothing was safe to merge.", func(index int) string {
+	text.WriteString("# State at the end of the week\n\nEvery open pull request is listed once, under the outcome of its newest decision.\n\n")
+	writeSection(&text, options, "Would have merged", len(r.WouldMerge), "Nothing is waiting to merge.", func(index int) string {
 		return entryLine(r.WouldMerge[index], false)
 	})
-	writeSection(&text, "Held, and why", len(r.Held), "Nothing is held.", func(index int) string {
+	writeSection(&text, options, "Held, and why", len(r.Held), "Nothing is held.", func(index int) string {
 		return entryLine(r.Held[index], true)
 	})
-	writeSection(&text, "Needs a person", len(r.NeedsPerson), "Nothing needs a person.", func(index int) string {
+	writeSection(&text, options, "Needs a person", len(r.NeedsPerson), "Nothing needs a person.", func(index int) string {
 		return entryLine(r.NeedsPerson[index], true)
 	})
-	writeSection(&text, "Security fixes", len(r.Security), "No update fixed a known advisory.", func(index int) string {
-		return securityLine(r.Security[index])
-	})
-	writeSection(&text, "Oldest waiting", len(r.Oldest), "No update is waiting.", func(index int) string {
+	r.writeSecurity(&text, options)
+	writeSection(&text, options, "Oldest waiting", len(r.Oldest), "No update is waiting.", func(index int) string {
 		return oldestLine(r.Oldest[index])
 	})
-	writeSection(&text, "What changed since last week", len(r.Changes), "Nothing changed.", func(index int) string {
+
+	text.WriteString("# Events of the week\n\n")
+	writeSection(&text, options, "What changed", len(r.Changes), "Nothing changed.", func(index int) string {
 		return changeLine(r.Changes[index])
 	})
-	r.writeDeployments(&text)
+	r.writeDeployments(&text, options)
 	r.writeHealth(&text)
-	return limitSize(text.String())
-}
-
-func (r Report) headline() string {
-	status := "Healthy."
-	if !r.Healthy() {
-		status = "**Not healthy: polling has a problem, see Health below.**"
-	}
-	if r.DecisionCount == 0 {
-		return status + " A quiet week: peephole recorded no decisions. This report is published anyway, so that a week without it means something broke."
-	}
-	return status + " " + r.counts()
+	return limitSize(text.String(), options.Size)
 }
 
 func (r Report) counts() string {
-	return fmt.Sprintf("%d would have merged, %d held, %d need a person, %d security fixes, %d decisions recorded.",
-		len(r.WouldMerge), len(r.Held), len(r.NeedsPerson), len(r.Security), r.DecisionCount)
+	return fmt.Sprintf("At the end of the week: %d would have merged, %d held, %d need a person. During the week: %d pull requests had %d decisions that differed from the one before, and %d pull requests were opened, closed or changed outcome.",
+		len(r.WouldMerge), len(r.Held), len(r.NeedsPerson), r.Activity.PullRequests, r.Activity.Changes, len(r.Changes))
 }
 
-func writeSection(text *strings.Builder, heading string, count int, empty string, line func(index int) string) {
-	_, _ = fmt.Fprintf(text, "## %s (%d)\n\n", heading, count)
+func (r Report) quiet() bool {
+	return r.Activity.Changes == 0 && len(r.Changes) == 0
+}
+
+func writeSection(text *strings.Builder, options RenderOptions, heading string, count int, empty string, line func(index int) string) {
+	fmt.Fprintf(text, "## %s (%d)\n\n", heading, count)
 	if count == 0 {
-		_, _ = fmt.Fprintf(text, "%s\n\n", empty)
+		fmt.Fprintf(text, "%s\n\n", empty)
 		return
 	}
-	for index := range min(count, sectionLimit) {
-		_, _ = fmt.Fprintf(text, "- %s\n", line(index))
+	shown := count
+	if options.SectionLines > 0 {
+		shown = min(count, options.SectionLines)
 	}
-	if count > sectionLimit {
-		_, _ = fmt.Fprintf(text, "- and %d more: `peephole report` prints them all\n", count-sectionLimit)
+	for index := range shown {
+		fmt.Fprintf(text, "- %s\n", line(index))
+	}
+	if count > shown {
+		fmt.Fprintf(text, "- and %d more: `peephole report` prints them all\n", count-shown)
 	}
 	text.WriteString("\n")
 }
@@ -110,9 +118,6 @@ func pullLink(entry Entry) string {
 
 func entryLine(entry Entry, withReasons bool) string {
 	line := fmt.Sprintf("%s %s", pullLink(entry), safetext.Code(entry.Title, titleLimit))
-	if updates := updateSummary(entry.Updates); updates != "" {
-		line += ": " + updates
-	}
 	if withReasons {
 		line += reasonSummary(entry.Reasons)
 	}
@@ -121,18 +126,6 @@ func entryLine(entry Entry, withReasons bool) string {
 
 func decisionNote(entry Entry) string {
 	return fmt.Sprintf(" (decision %d)", entry.DecisionID)
-}
-
-func updateSummary(updates []string) string {
-	shown := make([]string, 0, updateShown)
-	for _, update := range updates[:min(len(updates), updateShown)] {
-		shown = append(shown, safetext.Code(update, updateLimit))
-	}
-	summary := strings.Join(shown, ", ")
-	if len(updates) > updateShown {
-		summary += fmt.Sprintf(" and %d more", len(updates)-updateShown)
-	}
-	return summary
 }
 
 func reasonSummary(reasons []policy.Reason) string {
@@ -148,6 +141,24 @@ func reasonSummary(reasons []policy.Reason) string {
 		summary += fmt.Sprintf("; and %d more", len(reasons)-reasonLimit)
 	}
 	return summary
+}
+
+func (r Report) writeSecurity(text *strings.Builder, options RenderOptions) {
+	empty := "No open image update fixes a known advisory."
+	switch {
+	case r.Security.ImageUpdates == 0:
+		empty = "No open update is an image update, so there is nothing to scan."
+	case r.Security.Unscanned == r.Security.ImageUpdates:
+		empty = fmt.Sprintf("Not scanned: no advisory scan has reported on the %d open image updates, so nothing is known about their advisories.", r.Security.ImageUpdates)
+	case r.Security.Unscanned > 0:
+		empty = fmt.Sprintf("Not scanned for %d of %d open image updates.", r.Security.Unscanned, r.Security.ImageUpdates)
+	}
+	writeSection(text, options, "Security fixes", len(r.Security.Fixes), empty, func(index int) string {
+		return securityLine(r.Security.Fixes[index])
+	})
+	if len(r.Security.Fixes) > 0 && r.Security.Unscanned > 0 {
+		fmt.Fprintf(text, "Not scanned for %d of %d open image updates, which may fix more.\n\n", r.Security.Unscanned, r.Security.ImageUpdates)
+	}
 }
 
 func securityLine(fix SecurityFix) string {
@@ -167,72 +178,88 @@ func changeLine(change Change) string {
 	case ChangeOpened:
 		what = "opened, now " + outcomeText[change.Entry.Outcome]
 	case ChangeClosed:
-		what = "closed"
+		what = "closed, last decision: " + outcomeText[change.Entry.Outcome]
 	case ChangeOutcome:
 		what = fmt.Sprintf("was %s, now %s", outcomeText[change.Previous], outcomeText[change.Entry.Outcome])
 	}
 	return fmt.Sprintf("%s %s: %s%s", pullLink(change.Entry), safetext.Code(change.Entry.Title, titleLimit), what, decisionNote(change.Entry))
 }
 
-func (r Report) writeDeployments(text *strings.Builder) {
+func (r Report) writeDeployments(text *strings.Builder, options RenderOptions) {
+	const heading = "Merged, failed or rolled back"
 	switch r.Deployments.State {
 	case DeploymentsKnown:
-		writeSection(text, "Merged, failed or rolled back", len(r.Deployments.Items), "Nothing was deployed.", func(index int) string {
+		writeSection(text, options, heading, len(r.Deployments.Items), "Nothing was deployed.", func(index int) string {
 			deployment := r.Deployments.Items[index]
 			pull := safetext.Link(fmt.Sprintf("%s#%d", deployment.Repository, deployment.Number), deployment.URL, titleLimit)
 			evidence := safetext.Link("record", deployment.EvidenceURL, titleLimit)
 			return fmt.Sprintf("%s %s: %s at %s UTC (%s)", pull, safetext.Code(deployment.Title, titleLimit), deployment.Result, deployment.At.UTC().Format(dateTimeLayout), evidence)
 		})
 	case DeploymentsFailed:
-		_, _ = fmt.Fprintf(text, "## Merged, failed or rolled back\n\nThe deployment history could not be read: %s\n\n", safetext.Code(r.Deployments.Error, errorLimit))
+		fmt.Fprintf(text, "## %s\n\nNot known: the deployment history could not be read. The log has the reason.\n\n", heading)
 	case DeploymentsUnavailable:
-		text.WriteString("## Merged, failed or rolled back\n\nUnavailable: nothing records deployments yet, so this section cannot say what was merged.\n\n")
+		fmt.Fprintf(text, "## %s\n\nUnavailable: nothing records deployments yet, so this section cannot say what was merged.\n\n", heading)
 	}
 }
 
 func (r Report) writeHealth(text *strings.Builder) {
 	text.WriteString("## Health\n\n")
-	for _, health := range r.Health {
+	for _, health := range r.Health.Repositories {
 		name := safetext.Link(health.Repository, health.URL, titleLimit)
 		last := "never"
 		if health.LastSuccessAt != nil {
 			last = health.LastSuccessAt.UTC().Format(dateTimeLayout) + " UTC"
 		}
-		line := fmt.Sprintf("- %s: last successful poll %s, %d polls succeeded and %d failed this week", name, last, health.Successes, health.Failures)
-		if health.LastFailure != "" {
-			line += ", the last error was " + safetext.Code(health.LastFailure, errorLimit)
-		}
-		if health.Problem != "" {
-			line += ". **Problem: " + health.Problem + ".**"
-		}
-		text.WriteString(line + "\n")
+		fmt.Fprintf(text, "- %s: last successful poll %s, %d polls succeeded this week%s\n", name, last, health.Successes, failureSummary(health.Failures))
 	}
-	_, _ = fmt.Fprintf(text, "\nRepositories covered: %d. The numbers come from the poll record in peephole's database.\n", len(r.Health))
+	if len(r.Health.Reasons) > 0 {
+		fmt.Fprintf(text, "\n%s\n", r.Health.Line())
+	}
+	fmt.Fprintf(text, "\nRepositories covered: %d. The numbers come from the poll record in peephole's database. Failures are counted by category; the log has the details.\n", len(r.Health.Repositories))
 }
 
-func limitSize(text string) string {
-	if len(text) <= issueSizeLimit {
+func failureSummary(failures map[string]int) string {
+	if len(failures) == 0 {
+		return ", none failed"
+	}
+	categories := make([]string, 0, len(failures))
+	for category := range failures {
+		categories = append(categories, category)
+	}
+	slices.Sort(categories)
+	parts := make([]string, 0, len(categories))
+	for _, category := range categories {
+		parts = append(parts, fmt.Sprintf("%s %d", safetext.Code(category, categoryLimit), failures[category]))
+	}
+	return ", failed: " + strings.Join(parts, ", ")
+}
+
+func limitSize(text string, limit int) string {
+	if limit == 0 || len(text) <= limit {
 		return text
 	}
-	cut := text[:issueSizeLimit]
+	cut := text[:limit]
 	if newline := strings.LastIndex(cut, "\n"); newline > 0 {
 		cut = cut[:newline]
 	}
 	return cut + truncationNotice
 }
 
-// Summary is the short text sent to a webhook. It links to the issue when there is one.
-func (r Report) Summary(issueURL string) string {
-	status := "healthy"
-	if !r.Healthy() {
-		status = "NOT healthy"
-	}
-	text := fmt.Sprintf("peephole %s: %s, %s", r.Period.Key(), status, r.counts())
-	if r.DecisionCount == 0 {
-		text = fmt.Sprintf("peephole %s: %s. A quiet week: no decisions were recorded.", r.Period.Key(), status)
-	}
-	if issueURL != "" {
-		text += " Full report: " + issueURL
+// IssueNote says what became of the issue with the full report, for the summary.
+type IssueNote struct {
+	URL    string
+	Failed bool
+}
+
+// Summary is the short text sent to a webhook. It starts with the health,
+// always has the counts, and links to the issue or says that there is none.
+func (r Report) Summary(note IssueNote) string {
+	text := fmt.Sprintf("peephole %s: %s %s", r.Period.Key(), r.Health.Line(), r.counts())
+	switch {
+	case note.URL != "":
+		text += " Full report: " + note.URL
+	case note.Failed:
+		text += " The issue with the full report could not be published."
 	}
 	return text
 }

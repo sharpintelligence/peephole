@@ -71,7 +71,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 
-The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions).
+The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions-and-privacy).
 
 Never give peephole write access to contents. It has no use for it.
 

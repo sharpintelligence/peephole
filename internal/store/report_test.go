@@ -1,105 +1,198 @@
 package store_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
-func TestLatestDecisionsAndDecisionsBetween(t *testing.T) {
-	t.Parallel()
+var monday = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
-	database := storetest.Open(t)
-	lease := acquire(t, database)
-	first := snapshot(7, "aaaa")
-	first.Advisories = nil
-	other := decision("aaaa", policy.Reason{Code: policy.Soaking, Outcome: policy.Hold, Detail: "x\x00y"})
-	if _, _, err := database.Record(t.Context(), lease, other, first, build); err != nil {
-		t.Fatal(err)
-	}
-	second := decision("bbbb")
-	second.Outcome = policy.Merge
-	if _, _, err := database.Record(t.Context(), lease, second, snapshot(7, "bbbb"), build); err != nil {
-		t.Fatal(err)
-	}
-	elsewhere := decision("cccc")
-	elsewhere.Subject.Number = 8
-	if _, _, err := database.Record(t.Context(), lease, elsewhere, snapshot(8, "cccc"), build); err != nil {
-		t.Fatal(err)
-	}
+const imageFacts = `{"updates":[{"datasource":"docker","package":"web"}],"advisories":{"fixed":[{"id":"GHSA-1","severity":"high","package":"web","url":"https://advisories.example/1"}]}}`
 
-	future := time.Now().Add(time.Hour)
-	latest, err := database.LatestDecisions(t.Context(), future)
-	if err != nil || len(latest) != 2 || latest[0].Number != 7 || latest[0].HeadSHA != "bbbb" || latest[0].Outcome != policy.Merge || latest[1].Number != 8 {
-		t.Fatalf("latest = %+v, %v", latest, err)
-	}
-	if latest[0].Snapshot.Title != "Update web" {
-		t.Errorf("facts = %+v", latest[0].Snapshot)
-	}
-	none, err := database.LatestDecisions(t.Context(), time.Now().Add(-time.Hour))
-	if err != nil || len(none) != 0 {
-		t.Errorf("before anything: %+v, %v", none, err)
-	}
-	between, err := database.DecisionsBetween(t.Context(), time.Now().Add(-time.Hour), future)
-	if err != nil || len(between) != 3 || between[0].HeadSHA != "aaaa" || len(between[0].Reasons) != 1 || between[0].Reasons[0].Code != policy.Soaking {
-		t.Fatalf("between = %+v, %v", between, err)
-	}
-	if empty, err := database.DecisionsBetween(t.Context(), future, future.Add(time.Hour)); err != nil || len(empty) != 0 {
-		t.Errorf("later: %+v, %v", empty, err)
+func seedPull(t *testing.T, pool *pgxpool.Pool, number int, firstSeen time.Time, closedAt *time.Time) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO pull_requests (repository, number, title, url, author_id, author_login, open, first_seen_at, closed_at)
+		VALUES ($1, $2, $3, $4, 1, 'bot', $5, $6, $7)`,
+		repository, number, "Update "+strconv.Itoa(number), "https://github.example/acme/shop/pull/"+strconv.Itoa(number), closedAt == nil, firstSeen, closedAt)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestPullRequestsListsWhatWasSeen(t *testing.T) {
+func seedDecision(t *testing.T, pool *pgxpool.Pool, number int, recorded time.Time, outcome, fingerprint, factsJSON string) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO decisions (recorded_at, repository, number, head_sha, base_branch, outcome, code_outcome, reasons, facts, policy_version, peephole_version, fingerprint)
+		VALUES ($1, $2, $3, 'aaaa', 'main', $4, $4, '[{"code":"soaking","outcome":"hold","detail":"two days"}]', $5::jsonb, 'p', 'v', $6)`,
+		recorded, repository, number, outcome, factsJSON, fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func openedDatabase(t *testing.T) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
+	database, databaseURL := storetest.OpenWithURL(t)
+	return database, storetest.Pool(t, databaseURL)
+}
+
+func TestOpenAtReadsTheNewestDecisionBeforeTheInstant(t *testing.T) {
 	t.Parallel()
 
-	database := storetest.Open(t)
+	database, pool := openedDatabase(t)
+	seedPull(t, pool, 1, monday.Add(-72*time.Hour), nil)
+	seedDecision(t, pool, 1, monday.Add(-48*time.Hour), "hold", "a", `{}`)
+	seedDecision(t, pool, 1, monday.Add(-time.Hour), "needs-person", "b", imageFacts)
+	seedDecision(t, pool, 1, monday, "merge", "c", `{}`)
+	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
+	closedBefore := monday.Add(-time.Hour)
+	seedPull(t, pool, 3, monday.Add(-72*time.Hour), &closedBefore)
+	seedDecision(t, pool, 3, monday.Add(-2*time.Hour), "hold", "d", `{}`)
+	closedAfter := monday.Add(time.Hour)
+	seedPull(t, pool, 4, monday.Add(-72*time.Hour), &closedAfter)
+	seedDecision(t, pool, 4, monday.Add(-2*time.Hour), "hold", "e", `{}`)
+	seedPull(t, pool, 5, monday.Add(time.Hour), nil)
+	seedDecision(t, pool, 5, monday.Add(2*time.Hour), "hold", "f", `{}`)
+
+	open, err := database.OpenAt(t.Context(), monday)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 2 || open[0].Number != 1 || open[1].Number != 4 {
+		t.Fatalf("open = %+v", open)
+	}
+	first := open[0]
+	if first.Outcome != policy.NeedsPerson || !first.ImageUpdate || !first.Scanned || len(first.Fixed) != 1 || first.Fixed[0].ID != "GHSA-1" ||
+		len(first.Reasons) != 1 || first.Reasons[0].Code != policy.Soaking || first.ClosedAt != nil || first.Title == "" {
+		t.Errorf("first = %+v", first)
+	}
+	if open[1].ImageUpdate || open[1].Scanned || len(open[1].Fixed) != 0 || open[1].ClosedAt == nil {
+		t.Errorf("second = %+v", open[1])
+	}
+	later, err := database.OpenAt(t.Context(), monday.Add(7*24*time.Hour))
+	if err != nil || len(later) != 2 || later[1].Number != 5 {
+		t.Errorf("later = %+v, %v", later, err)
+	}
+}
+
+func TestClosedBetweenUsesTheDecisionBeforeTheClosing(t *testing.T) {
+	t.Parallel()
+
+	database, pool := openedDatabase(t)
+	closedInside := monday.Add(24 * time.Hour)
+	seedPull(t, pool, 1, monday.Add(-72*time.Hour), &closedInside)
+	seedDecision(t, pool, 1, monday.Add(-time.Hour), "hold", "a", `{}`)
+	seedDecision(t, pool, 1, monday.Add(48*time.Hour), "merge", "b", `{}`)
+	closedAtStart := monday
+	seedPull(t, pool, 2, monday.Add(-72*time.Hour), &closedAtStart)
+	seedDecision(t, pool, 2, monday.Add(-time.Hour), "hold", "c", `{}`)
+	closedAtEnd := monday.Add(7 * 24 * time.Hour)
+	seedPull(t, pool, 3, monday.Add(-72*time.Hour), &closedAtEnd)
+	seedDecision(t, pool, 3, monday.Add(-time.Hour), "hold", "d", `{}`)
+
+	closed, err := database.ClosedBetween(t.Context(), monday, monday.Add(7*24*time.Hour))
+	if err != nil || len(closed) != 2 || closed[0].Number != 1 || closed[0].Outcome != policy.Hold || closed[1].Number != 2 {
+		t.Errorf("closed = %+v, %v", closed, err)
+	}
+}
+
+func TestDecisionActivityCountsEachDistinctDecisionOnce(t *testing.T) {
+	t.Parallel()
+
+	database, pool := openedDatabase(t)
+	seedPull(t, pool, 1, monday.Add(-72*time.Hour), nil)
+	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
+	seedDecision(t, pool, 1, monday.Add(-time.Second), "hold", "before", `{}`)
+	for hour := range 50 {
+		seedDecision(t, pool, 1, monday.Add(time.Duration(hour)*time.Hour), "merge", "same", `{}`)
+	}
+	seedDecision(t, pool, 1, monday.Add(60*time.Hour), "needs-person", "other", `{}`)
+	seedDecision(t, pool, 2, monday.Add(time.Hour), "hold", "same", `{}`)
+	seedDecision(t, pool, 2, monday.Add(7*24*time.Hour), "hold", "after", `{}`)
+
+	activity, err := database.DecisionActivity(t.Context(), monday, monday.Add(7*24*time.Hour))
+	if err != nil || activity.Changes != 3 || activity.PullRequests != 2 {
+		t.Errorf("activity = %+v, %v", activity, err)
+	}
+}
+
+func TestClosingAndReopeningAPullRequestIsRemembered(t *testing.T) {
+	t.Parallel()
+
+	database, pool := openedDatabase(t)
 	lease := acquire(t, database)
 	if _, err := database.SaveSnapshot(t.Context(), lease, snapshot(7, "aaaa")); err != nil {
 		t.Fatal(err)
 	}
+	closedAt := func() *time.Time {
+		var moment *time.Time
+		if err := pool.QueryRow(t.Context(), `SELECT closed_at FROM pull_requests WHERE number = 7`).Scan(&moment); err != nil {
+			t.Fatal(err)
+		}
+		return moment
+	}
+	if closedAt() != nil {
+		t.Error("an open pull request has no closing time")
+	}
+	before := time.Now().Add(-time.Second)
 	if err := database.CloseMissing(t.Context(), lease, repository, nil); err != nil {
 		t.Fatal(err)
 	}
-	pulls, err := database.PullRequests(t.Context())
-	if err != nil || len(pulls) != 1 || pulls[0].Number != 7 || pulls[0].Open || pulls[0].Title != "Update web" || pulls[0].FirstSeenAt.IsZero() {
-		t.Errorf("pulls = %+v, %v", pulls, err)
+	if moment := closedAt(); moment == nil || moment.Before(before) {
+		t.Errorf("closed at %v", moment)
+	}
+	if _, err := database.SaveSnapshot(t.Context(), lease, snapshot(7, "aaaa")); err != nil {
+		t.Fatal(err)
+	}
+	if closedAt() != nil {
+		t.Error("a reopened pull request is open again")
 	}
 }
 
-func TestPollHealthCountsPollsPerHour(t *testing.T) {
+func TestPollsAreCountedInUTCHoursWhateverTheSessionZone(t *testing.T) {
 	t.Parallel()
 
-	database := storetest.Open(t)
-	hour := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	for _, poll := range []struct {
+	databaseURL := storetest.DatabaseURL(t) + "&timezone=Asia/Kolkata"
+	database, err := storetest.OpenAt(t, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	polls := []struct {
 		at      time.Time
-		failure string
+		outcome string
 	}{
-		{hour.Add(5 * time.Minute), ""},
-		{hour.Add(10 * time.Minute), "first failure"},
-		{hour.Add(15 * time.Minute), ""},
-		{hour.Add(20 * time.Minute), "second failure\x00"},
-		{hour.Add(25 * time.Minute), ""},
-		{hour.Add(26 * time.Hour), ""},
-	} {
-		if err := database.RecordPoll(t.Context(), repository, poll.at, poll.failure); err != nil {
+		{monday.Add(10 * time.Minute), store.PollOK},
+		{monday.Add(20 * time.Minute), "timeout"},
+		{monday.Add(30 * time.Minute), store.PollOK},
+		{monday.Add(-20 * time.Minute), store.PollOK},
+		{monday.Add(25 * time.Hour), "rate limited"},
+		{monday.Add(26 * time.Hour), "timeout\x00"},
+		{monday.Add(8 * 24 * time.Hour), store.PollOK},
+	}
+	for _, poll := range polls {
+		if err := database.RecordPoll(t.Context(), repository, poll.at, poll.outcome); err != nil {
 			t.Fatal(err)
 		}
 	}
-	health, err := database.PollHealth(t.Context(), repository, hour, hour.Add(24*time.Hour))
-	if err != nil || health.Successes != 3 || health.Failures != 2 || health.LastFailure != "second failure�" || health.LastSuccessAt == nil ||
-		!health.LastSuccessAt.Equal(hour.Add(26*time.Hour)) || health.LastFailureAt == nil || !health.LastFailureAt.Equal(hour.Add(20*time.Minute)) {
+	health, err := database.PollHealth(t.Context(), repository, monday, monday.Add(7*24*time.Hour))
+	if err != nil || health.Successes != 2 || health.HoursWithSuccess != 1 || health.Failures["timeout"] != 1 && health.Failures["timeout�"] != 1 ||
+		health.Failures["rate limited"] != 1 || len(health.Failures) != 3 {
 		t.Errorf("health = %+v, %v", health, err)
 	}
-	unseen, err := database.PollHealth(t.Context(), "acme/other", hour, hour.Add(24*time.Hour))
-	if err != nil || unseen.LastSuccessAt != nil || unseen.Successes != 0 || unseen.LastFailure != "" {
-		t.Errorf("unseen = %+v, %v", unseen, err)
+	if health.FirstPollAt == nil || !health.FirstPollAt.Equal(monday.Add(-time.Hour)) || health.LastSuccessAt == nil || !health.LastSuccessAt.Equal(monday.Add(8*24*time.Hour)) {
+		t.Errorf("first %v, last %v", health.FirstPollAt, health.LastSuccessAt)
 	}
-	quiet, err := database.PollHealth(t.Context(), repository, hour.Add(48*time.Hour), hour.Add(72*time.Hour))
-	if err != nil || quiet.Successes != 0 || quiet.LastSuccessAt == nil || quiet.LastFailure != "" {
-		t.Errorf("quiet = %+v, %v", quiet, err)
+	unseen, err := database.PollHealth(t.Context(), "acme/other", monday, monday.Add(7*24*time.Hour))
+	if err != nil || unseen.FirstPollAt != nil || unseen.LastSuccessAt != nil || unseen.Successes != 0 || len(unseen.Failures) != 0 {
+		t.Errorf("unseen = %+v, %v", unseen, err)
 	}
 }
 
@@ -138,16 +231,16 @@ func TestReportQueriesFailWithoutADatabase(t *testing.T) {
 	database := storetest.Open(t)
 	database.Close()
 	ctx := t.Context()
-	if _, err := database.LatestDecisions(ctx, time.Now()); err == nil {
-		t.Error("LatestDecisions")
+	if _, err := database.OpenAt(ctx, time.Now()); err == nil {
+		t.Error("OpenAt")
 	}
-	if _, err := database.DecisionsBetween(ctx, time.Now(), time.Now()); err == nil {
-		t.Error("DecisionsBetween")
+	if _, err := database.ClosedBetween(ctx, time.Now(), time.Now()); err == nil {
+		t.Error("ClosedBetween")
 	}
-	if _, err := database.PullRequests(ctx); err == nil {
-		t.Error("PullRequests")
+	if _, err := database.DecisionActivity(ctx, time.Now(), time.Now()); err == nil {
+		t.Error("DecisionActivity")
 	}
-	if err := database.RecordPoll(ctx, repository, time.Now(), ""); err == nil {
+	if err := database.RecordPoll(ctx, repository, time.Now(), store.PollOK); err == nil {
 		t.Error("RecordPoll")
 	}
 	if _, err := database.PollHealth(ctx, repository, time.Now(), time.Now()); err == nil {

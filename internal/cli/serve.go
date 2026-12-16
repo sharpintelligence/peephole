@@ -109,22 +109,25 @@ func reportRepository(settings *config.Config) string {
 	return ""
 }
 
-func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {
-	publisher := &report.Publisher{Claims: database, Owner: owner, Logger: logger}
-	if settings.Report.Issue.Repository != "" {
-		publisher.Issues = gitHub
-		publisher.IssueRepository = settings.Report.Issue.Repository
-	}
+func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {
+	publisher := &report.Publisher{Claims: claims, Owner: owner, Logger: logger, IssueRepository: settings.Report.Issue.Repository}
 	if settings.Report.Webhook.URL != "" {
 		publisher.Webhook = &report.Webhook{URL: settings.Report.Webhook.URL, TokenFile: settings.Report.Webhook.TokenFile}
 	}
-	return &report.Scheduler{
-		Hour: settings.ReportHour(), Publisher: publisher, Logger: logger,
-		Options: report.Options{
-			Source: database, Deployments: report.NoDeployments{}, Repositories: settings.Repositories,
-			PollInterval: settings.Interval(), Now: time.Now,
-		},
+	return publisher
+}
+
+func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
+	return report.Options{
+		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
+		PollInterval: settings.Interval(), Now: time.Now,
 	}
+}
+
+func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {
+	publisher := publisherFor(settings, database, owner, logger)
+	publisher.Issues = gitHub
+	return &report.Scheduler{Hour: settings.ReportHour(), Publisher: publisher, Logger: logger, Options: reportOptions(settings, database, publisher)}
 }
 
 func credentials(settings *config.Config) github.Credentials {

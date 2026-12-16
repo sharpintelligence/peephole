@@ -28,90 +28,73 @@ var (
 )
 
 type fakeSource struct {
-	decisions []store.LoggedDecision
-	pulls     []store.PullRequestState
-	health    map[string]store.PollHealth
-	err       error
+	atStart  []store.PullState
+	atEnd    []store.PullState
+	closed   []store.PullState
+	activity store.Activity
+	polls    map[string]store.PollHealth
+	err      error
 }
 
-func (f fakeSource) LatestDecisions(_ context.Context, asOf time.Time) ([]store.LoggedDecision, error) {
-	newest := map[string]store.LoggedDecision{}
-	for _, decision := range f.decisions {
-		key := decision.Repository + "#" + strconv.Itoa(decision.Number)
-		if !decision.RecordedAt.After(asOf) && decision.ID > newest[key].ID {
-			newest[key] = decision
-		}
+func (f fakeSource) OpenAt(_ context.Context, instant time.Time) ([]store.PullState, error) {
+	if instant.Equal(weekFiftyOne.Start) {
+		return f.atStart, f.err
 	}
-	var latest []store.LoggedDecision
-	for _, decision := range newest {
-		latest = append(latest, decision)
-	}
-	return latest, f.err
+	return f.atEnd, f.err
 }
 
-func (f fakeSource) DecisionsBetween(_ context.Context, from, to time.Time) ([]store.LoggedDecision, error) {
-	return slices.DeleteFunc(slices.Clone(f.decisions), func(decision store.LoggedDecision) bool {
-		return decision.RecordedAt.Before(from) || !decision.RecordedAt.Before(to)
-	}), f.err
+func (f fakeSource) ClosedBetween(context.Context, time.Time, time.Time) ([]store.PullState, error) {
+	return f.closed, f.err
 }
 
-func (f fakeSource) PullRequests(context.Context) ([]store.PullRequestState, error) {
-	return f.pulls, f.err
+func (f fakeSource) DecisionActivity(context.Context, time.Time, time.Time) (store.Activity, error) {
+	return f.activity, f.err
 }
 
 func (f fakeSource) PollHealth(_ context.Context, repository string, _, _ time.Time) (store.PollHealth, error) {
-	health := f.health[repository]
-	health.Repository = repository
-	return health, f.err
+	polls := f.polls[repository]
+	polls.Repository = repository
+	return polls, f.err
 }
 
-func pullURL(repository string, number int) string {
-	return "https://github.example/" + repository + "/pull/" + strconv.Itoa(number)
+type deliveries struct {
+	missing []string
+	err     error
 }
 
-func decision(id int64, number int, recorded time.Time, outcome policy.Outcome, reasons ...policy.Reason) store.LoggedDecision {
-	return store.LoggedDecision{
-		ID: id, RecordedAt: recorded, Repository: shop, Number: number, Outcome: outcome, Reasons: reasons,
-		Snapshot: facts.Snapshot{Updates: []facts.Update{{Package: "web", OldVersion: "1.0.0", NewVersion: "1.0.1"}}},
-	}
+func (d deliveries) Missing(context.Context, report.Period) ([]string, error) {
+	return d.missing, d.err
 }
 
-func pull(number int, title string, open bool, first, last time.Time) store.PullRequestState {
-	return store.PullRequestState{Repository: shop, Number: number, Title: title, URL: pullURL(shop, number), Open: open, FirstSeenAt: first, LastSeenAt: last}
+func pullURL(number int) string {
+	return "https://github.example/" + shop + "/pull/" + strconv.Itoa(number)
 }
 
-func busyWeek() fakeSource {
-	fixed := decision(6, 2, at(2026, time.December, 15, 9), policy.Hold,
-		policy.Reason{Code: policy.Soaking, Outcome: policy.Hold, Detail: hostileText})
-	fixed.Snapshot.Advisories = &facts.AdvisoryReport{Fixed: []facts.Advisory{{ID: "GHSA-1", Severity: facts.High, Package: "web", URL: "https://advisories.example/GHSA-1"}}}
-	other := decision(10, 1, at(2026, time.December, 16, 9), policy.Merge)
-	other.Repository = "other/place"
-	return fakeSource{
-		decisions: []store.LoggedDecision{
-			decision(1, 1, at(2026, time.December, 10, 9), policy.Hold),
-			decision(3, 3, at(2026, time.December, 5, 9), policy.NeedsPerson, policy.Reason{Code: policy.WorkflowChange, Outcome: policy.NeedsPerson, Detail: "a workflow changed"}),
-			decision(5, 1, at(2026, time.December, 15, 9), policy.Merge),
-			fixed,
-			decision(7, 4, at(2026, time.December, 16, 9), policy.Hold),
-			decision(9, 1, at(2026, time.December, 17, 9), policy.Merge),
-			other,
-		},
-		pulls: []store.PullRequestState{
-			pull(1, "Update web", true, at(2026, time.December, 1, 0), at(2026, time.December, 21, 6)),
-			pull(2, hostileText, true, at(2026, time.December, 15, 0), at(2026, time.December, 21, 6)),
-			pull(3, "Update db", true, at(2026, time.December, 2, 0), at(2026, time.December, 21, 6)),
-			pull(4, "Update cache", false, at(2026, time.December, 12, 0), at(2026, time.December, 17, 0)),
-		},
-		health: map[string]store.PollHealth{shop: {
-			LastSuccessAt: ptr(publishedAt.Add(-time.Minute)), Successes: 2000, Failures: 3, LastFailure: "boom", LastFailureAt: ptr(at(2026, time.December, 18, 6)),
-		}},
+func state(number int, title string, outcome policy.Outcome, firstSeen time.Time, reasons ...policy.Reason) store.PullState {
+	return store.PullState{
+		Repository: shop, Number: number, Title: title, URL: pullURL(number), FirstSeenAt: firstSeen,
+		DecisionID: int64(100 + number), Outcome: outcome, Reasons: reasons,
 	}
 }
 
 func ptr[Value any](value Value) *Value { return &value }
 
+func healthyPolls() store.PollHealth {
+	return store.PollHealth{
+		FirstPollAt: ptr(at(2026, time.November, 1, 0)), LastSuccessAt: ptr(publishedAt.Add(-time.Minute)),
+		Successes: 2000, HoursWithSuccess: 168, Failures: map[string]int{},
+	}
+}
+
+func provenSource() fakeSource {
+	return fakeSource{polls: map[string]store.PollHealth{shop: healthyPolls()}}
+}
+
 func options(source report.Source, history report.DeploymentHistory) report.Options {
-	return report.Options{Source: source, Deployments: history, Repositories: []string{shop}, PollInterval: pollEvery, Now: func() time.Time { return publishedAt }}
+	return report.Options{
+		Source: source, Deployments: history, Delivery: deliveries{}, Repositories: []string{shop},
+		PollInterval: pollEvery, Now: func() time.Time { return publishedAt },
+	}
 }
 
 func build(t *testing.T, source report.Source, history report.DeploymentHistory) report.Report {
@@ -131,31 +114,44 @@ func numbers(entries []report.Entry) []int {
 	return found
 }
 
-func TestBuildSortsEveryDecisionIntoItsSection(t *testing.T) {
+func busyWeek() fakeSource {
+	source := provenSource()
+	held := state(2, hostileText, policy.Hold, at(2026, time.December, 15, 0), policy.Reason{Code: policy.Soaking, Outcome: policy.Hold, Detail: hostileText})
+	source.atEnd = []store.PullState{
+		state(1, "Update web", policy.Merge, at(2026, time.December, 1, 0)),
+		held,
+		state(3, "Update db", policy.NeedsPerson, at(2026, time.December, 2, 0), policy.Reason{Code: policy.WorkflowChange, Outcome: policy.NeedsPerson, Detail: "a workflow changed"}),
+	}
+	source.atStart = []store.PullState{
+		state(1, "Update web", policy.Hold, at(2026, time.December, 1, 0)),
+		state(3, "Update db", policy.NeedsPerson, at(2026, time.December, 2, 0)),
+	}
+	closed := state(4, "Update cache", policy.Hold, at(2026, time.December, 12, 0))
+	closed.ClosedAt = ptr(at(2026, time.December, 17, 0))
+	source.closed = []store.PullState{closed}
+	source.activity = store.Activity{Changes: 4, PullRequests: 3}
+	return source
+}
+
+func TestEveryOpenPullRequestIsUnderExactlyOneOutcome(t *testing.T) {
 	t.Parallel()
 
 	built := build(t, busyWeek(), nil)
-	if !slices.Equal(numbers(built.WouldMerge), []int{1}) || built.WouldMerge[0].DecisionID != 9 {
-		t.Errorf("would merge = %+v", built.WouldMerge)
+	if !slices.Equal(numbers(built.WouldMerge), []int{1}) || !slices.Equal(numbers(built.Held), []int{2}) || !slices.Equal(numbers(built.NeedsPerson), []int{3}) {
+		t.Errorf("would merge %v, held %v, needs a person %v", numbers(built.WouldMerge), numbers(built.Held), numbers(built.NeedsPerson))
 	}
-	if !slices.Equal(numbers(built.Held), []int{2}) || !slices.Equal(numbers(built.NeedsPerson), []int{3}) {
-		t.Errorf("held = %v, needs a person = %v", numbers(built.Held), numbers(built.NeedsPerson))
-	}
-	if len(built.Security) != 1 || built.Security[0].Advisory.ID != "GHSA-1" || built.Security[0].Entry.Number != 2 {
-		t.Errorf("security = %+v", built.Security)
+	if built.WouldMerge[0].DecisionID != 101 {
+		t.Errorf("entry = %+v", built.WouldMerge[0])
 	}
 	if !slices.Equal(numbers(built.Oldest), []int{1, 3, 2}) {
 		t.Errorf("oldest = %v", numbers(built.Oldest))
 	}
-	if built.DecisionCount != 4 || !built.Healthy() {
-		t.Errorf("decisions = %d, healthy = %v", built.DecisionCount, built.Healthy())
-	}
-	if built.WouldMerge[0].Updates[0] != "web 1.0.0 to 1.0.1" {
-		t.Errorf("updates = %v", built.WouldMerge[0].Updates)
+	if built.Oldest[0].Waiting != 20*24*time.Hour {
+		t.Errorf("waiting is measured to the end of the week: %s", built.Oldest[0].Waiting)
 	}
 }
 
-func TestBuildSaysWhatChangedSinceLastWeek(t *testing.T) {
+func TestChangesAreOpenedClosedAndOutcomeChanged(t *testing.T) {
 	t.Parallel()
 
 	got := map[int]report.ChangeKind{}
@@ -173,60 +169,216 @@ func TestBuildSaysWhatChangedSinceLastWeek(t *testing.T) {
 	}
 }
 
-func TestBuildIgnoresRepositoriesThatAreNotWatched(t *testing.T) {
+func TestPullRequestsOfOtherRepositoriesAreIgnored(t *testing.T) {
 	t.Parallel()
 
-	for _, entry := range slices.Concat(build(t, busyWeek(), nil).WouldMerge) {
-		if entry.Repository != shop {
-			t.Errorf("entry from %s", entry.Repository)
-		}
+	source := busyWeek()
+	foreign := state(9, "Not ours", policy.NeedsPerson, at(2026, time.December, 1, 0))
+	foreign.Repository = "other/place"
+	source.atEnd = append(source.atEnd, foreign)
+	source.closed = append(source.closed, foreign)
+	if built := build(t, source, nil); len(built.NeedsPerson) != 1 {
+		t.Errorf("needs a person = %v", numbers(built.NeedsPerson))
 	}
 }
 
 func TestBuildReportsFailures(t *testing.T) {
 	t.Parallel()
 
-	failing := fakeSource{err: errors.New("database down")}
-	if _, err := report.Build(t.Context(), options(failing, nil), weekFiftyOne); err == nil {
+	if _, err := report.Build(t.Context(), options(fakeSource{err: errors.New("database down")}, nil), weekFiftyOne); err == nil {
 		t.Error("a source that fails must fail the report")
+	}
+	for _, failAt := range []string{"start", "closed", "activity", "polls"} {
+		source := &failingSource{fakeSource: provenSource(), failAt: failAt}
+		if _, err := report.Build(t.Context(), options(source, nil), weekFiftyOne); err == nil {
+			t.Errorf("a source that fails at %s must fail the report", failAt)
+		}
 	}
 }
 
-func TestQuietWeekStillProducesAReport(t *testing.T) {
+type failingSource struct {
+	fakeSource
+	failAt string
+}
+
+func (f *failingSource) OpenAt(ctx context.Context, instant time.Time) ([]store.PullState, error) {
+	if f.failAt == "start" && instant.Equal(weekFiftyOne.Start) {
+		return nil, errors.New("failed")
+	}
+	return f.fakeSource.OpenAt(ctx, instant)
+}
+
+func (f *failingSource) ClosedBetween(ctx context.Context, from, to time.Time) ([]store.PullState, error) {
+	if f.failAt == "closed" {
+		return nil, errors.New("failed")
+	}
+	return f.fakeSource.ClosedBetween(ctx, from, to)
+}
+
+func (f *failingSource) DecisionActivity(ctx context.Context, from, to time.Time) (store.Activity, error) {
+	if f.failAt == "activity" {
+		return store.Activity{}, errors.New("failed")
+	}
+	return f.fakeSource.DecisionActivity(ctx, from, to)
+}
+
+func (f *failingSource) PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error) {
+	if f.failAt == "polls" {
+		return store.PollHealth{}, errors.New("failed")
+	}
+	return f.fakeSource.PollHealth(ctx, repository, from, to)
+}
+
+func TestAQuietWeekWithWaitingWorkSaysSo(t *testing.T) {
 	t.Parallel()
 
-	source := fakeSource{health: map[string]store.PollHealth{shop: {LastSuccessAt: ptr(publishedAt.Add(-time.Minute)), Successes: 2016}}}
+	source := provenSource()
+	source.atEnd = []store.PullState{state(3, "Update db", policy.NeedsPerson, at(2026, time.November, 20, 0))}
+	source.atStart = source.atEnd
 	built := build(t, source, nil)
-	text := built.Markdown()
-	for _, want := range []string{"A quiet week", "Nothing is held.", "Nothing was safe to merge.", "## Health", "peephole-report:2026-W51"} {
+	for name, text := range map[string]string{"issue": built.Markdown(report.IssueRendering), "summary": built.Summary(report.IssueNote{})} {
+		if !strings.Contains(text, "1 need a person") {
+			t.Errorf("the %s drops the waiting work:\n%s", name, text)
+		}
+	}
+	if !strings.Contains(built.Markdown(report.IssueRendering), "A quiet week") {
+		t.Error("the issue does not say it was quiet")
+	}
+}
+
+func TestACompletelyQuietWeekStillProducesAReport(t *testing.T) {
+	t.Parallel()
+
+	built := build(t, provenSource(), nil)
+	text := built.Markdown(report.IssueRendering)
+	for _, want := range []string{"A quiet week", "Nothing is held.", "Nothing is waiting to merge.", "## Health", "peephole-report:2026-W51", "Health: healthy."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("a quiet report lacks %q:\n%s", want, text)
 		}
 	}
-	if summary := built.Summary(""); !strings.Contains(summary, "quiet week") || !strings.Contains(summary, "healthy") {
-		t.Errorf("summary = %q", summary)
+}
+
+func TestHealthIsOnlySaidWhenProven(t *testing.T) {
+	t.Parallel()
+
+	mutate := func(change func(*store.PollHealth)) store.PollHealth {
+		polls := healthyPolls()
+		change(&polls)
+		return polls
+	}
+	for _, test := range []struct {
+		name     string
+		polls    store.PollHealth
+		delivery report.Delivery
+		scan     bool
+		status   report.HealthStatus
+		reason   string
+	}{
+		{"proven", healthyPolls(), deliveries{}, false, report.Healthy, ""},
+		{"mostly failing", mutate(func(p *store.PollHealth) { p.Successes, p.Failures = 3, map[string]int{"timeout": 2000} }), deliveries{}, false, report.NotHealthy, "only 0% of the polls"},
+		{"down most of the week", mutate(func(p *store.PollHealth) { p.Successes, p.HoursWithSuccess = 3, 3 }), deliveries{}, false, report.NotHealthy, "in only 3 of 168 hours"},
+		{"stopped", mutate(func(p *store.PollHealth) { p.LastSuccessAt = ptr(publishedAt.Add(-2 * time.Hour)) }), deliveries{}, false, report.NotHealthy, "no successful poll in the last 3 poll intervals"},
+		{"never succeeded", mutate(func(p *store.PollHealth) { p.LastSuccessAt, p.Successes, p.HoursWithSuccess = nil, 0, 0 }), deliveries{}, false, report.NotHealthy, "no successful poll"},
+		{"never polled", store.PollHealth{}, deliveries{}, false, report.NotKnown, "no poll of acme/shop was recorded"},
+		{"previous report missing", healthyPolls(), deliveries{missing: []string{"webhook", "issue"}}, false, report.NotHealthy, "was not delivered to: issue, webhook"},
+		{"delivery unchecked", healthyPolls(), nil, false, report.NotKnown, "was not checked"},
+		{"delivery unreadable", healthyPolls(), deliveries{err: errors.New("down")}, false, report.NotKnown, "could not be checked"},
+		{"installed this week", mutate(func(p *store.PollHealth) {
+			p.FirstPollAt, p.HoursWithSuccess = ptr(at(2026, time.December, 19, 7)), 48
+		}), nil, false, report.Healthy, ""},
+	} {
+		source := provenSource()
+		source.polls = map[string]store.PollHealth{shop: test.polls}
+		source.atEnd = []store.PullState{imageUpdate(5, true)}
+		opts := options(source, nil)
+		opts.Delivery, opts.ScanConfigured = test.delivery, test.scan
+		built, err := report.Build(t.Context(), opts, weekFiftyOne)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if built.Health.Status != test.status || !strings.Contains(built.Health.Line(), test.reason) {
+			t.Errorf("%s: %s %v", test.name, built.Health.Status, built.Health.Reasons)
+		}
+		firstLine := func(text, after string) string {
+			_, rest, _ := strings.Cut(text, after)
+			line, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+			return line
+		}
+		if got := firstLine(built.Markdown(report.IssueRendering), "# peephole weekly report 2026-W51"); got != built.Health.Line() {
+			t.Errorf("%s: the issue starts with %q", test.name, got)
+		}
+		if !strings.Contains(built.Summary(report.IssueNote{}), "2026-W51: "+built.Health.Line()) {
+			t.Errorf("%s: the summary does not start with the health: %s", test.name, built.Summary(report.IssueNote{}))
+		}
 	}
 }
 
-func TestHealthNamesEveryProblem(t *testing.T) {
+func imageUpdate(number int, scanned bool, fixed ...facts.Advisory) store.PullState {
+	pull := state(number, "Update image", policy.Hold, at(2026, time.October, 1, 0))
+	pull.ImageUpdate, pull.Scanned, pull.Fixed = true, scanned, fixed
+	return pull
+}
+
+func TestAMissingScannerIsNotAnEmptyResult(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct {
-		name   string
-		health store.PollHealth
-		want   string
-	}{
-		{"never polled", store.PollHealth{}, "no poll has ever succeeded"},
-		{"stopped", store.PollHealth{LastSuccessAt: ptr(at(2026, time.December, 20, 0)), Successes: 5}, "poll intervals old"},
-		{"nothing this week", store.PollHealth{LastSuccessAt: ptr(publishedAt.Add(-time.Minute))}, "no poll succeeded during the week"},
-	} {
-		built := build(t, fakeSource{health: map[string]store.PollHealth{shop: test.health}}, nil)
-		if built.Healthy() || built.Health[0].Problem == "" || !strings.Contains(built.Health[0].Problem, test.want) {
-			t.Errorf("%s: %+v", test.name, built.Health)
+	source := provenSource()
+	source.atEnd = []store.PullState{imageUpdate(5, false), state(6, "Update library", policy.Hold, at(2026, time.October, 1, 0))}
+	text := build(t, source, nil).Markdown(report.IssueRendering)
+	if !strings.Contains(text, "Not scanned: no advisory scan has reported on the 1 open image updates") || strings.Contains(text, "fixes a known advisory") {
+		t.Errorf("unscanned image updates are not named:\n%s", text)
+	}
+	source.atEnd = []store.PullState{state(6, "Update library", policy.Hold, at(2026, time.October, 1, 0))}
+	if text := build(t, source, nil).Markdown(report.IssueRendering); !strings.Contains(text, "nothing to scan") {
+		t.Errorf("no image updates:\n%s", text)
+	}
+	source.atEnd = []store.PullState{imageUpdate(5, true)}
+	if text := build(t, source, nil).Markdown(report.IssueRendering); !strings.Contains(text, "No open image update fixes a known advisory.") {
+		t.Errorf("scanned and clean:\n%s", text)
+	}
+}
+
+func TestFixesThatAreStillWaitingStayInTheSecuritySection(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	advisory := facts.Advisory{ID: "GHSA-1", Severity: facts.Critical, Package: "web", URL: "https://advisories.example/GHSA-1"}
+	source.atEnd = []store.PullState{imageUpdate(5, true, advisory), imageUpdate(6, false)}
+	built := build(t, source, nil)
+	if len(built.Security.Fixes) != 1 || built.Security.Unscanned != 1 || built.Security.ImageUpdates != 2 {
+		t.Fatalf("security = %+v", built.Security)
+	}
+	text := built.Markdown(report.IssueRendering)
+	for _, want := range []string{"## Security fixes (1)", "[`GHSA-1`](https://advisories.example/GHSA-1) (critical)", "Not scanned for 1 of 2 open image updates, which may fix more."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
 		}
-		if text := built.Markdown(); !strings.Contains(text, "Not healthy") || !strings.Contains(built.Summary(""), "NOT healthy") {
-			t.Errorf("%s: the report does not say so:\n%s", test.name, text)
-		}
+	}
+}
+
+func TestAConfiguredScannerThatDidNotReportIsAProblem(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	source.atEnd = []store.PullState{imageUpdate(5, false)}
+	opts := options(source, nil)
+	opts.ScanConfigured = true
+	built, err := report.Build(t.Context(), opts, weekFiftyOne)
+	if err != nil || built.Health.Status != report.NotHealthy || !strings.Contains(built.Health.Line(), "advisory scan did not report on 1 image updates") {
+		t.Errorf("%+v, %v", built.Health, err)
+	}
+}
+
+func TestFailuresAreShownAsCategoriesAndCounts(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	polls := healthyPolls()
+	polls.Failures = map[string]int{"timeout": 2, "rate limited": 1}
+	source.polls = map[string]store.PollHealth{shop: polls}
+	text := build(t, source, nil).Markdown(report.IssueRendering)
+	if !strings.Contains(text, "2000 polls succeeded this week, failed: `rate limited` 1, `timeout` 2") {
+		t.Errorf("failures are not shown by category:\n%s", text)
 	}
 }
 
@@ -243,23 +395,25 @@ func TestDeploymentSectionStates(t *testing.T) {
 	t.Parallel()
 
 	deployed := report.Deployment{
-		Repository: shop, Number: 1, Title: "Update web", URL: pullURL(shop, 1), Result: report.RolledBack,
+		Repository: shop, Number: 1, Title: "Update web", URL: pullURL(1), Result: report.RolledBack,
 		At: at(2026, time.December, 18, 12), EvidenceURL: "https://merger.example/runs/4",
 	}
 	for _, test := range []struct {
 		name    string
 		history report.DeploymentHistory
 		want    string
+		status  report.HealthStatus
 	}{
-		{"default", nil, "Unavailable: nothing records deployments yet"},
-		{"none yet", report.NoDeployments{}, "Unavailable: nothing records deployments yet"},
-		{"known", history{items: []report.Deployment{deployed}}, "rolled back at 2026-12-18 12:00 UTC ([`record`](https://merger.example/runs/4))"},
-		{"empty", history{}, "Nothing was deployed."},
-		{"broken", history{err: errors.New("merger " + hostileText)}, "could not be read"},
+		{"default", nil, "Unavailable: nothing records deployments yet", report.Healthy},
+		{"none yet", report.NoDeployments{}, "Unavailable: nothing records deployments yet", report.Healthy},
+		{"known", history{items: []report.Deployment{deployed}}, "rolled back at 2026-12-18 12:00 UTC ([`record`](https://merger.example/runs/4))", report.Healthy},
+		{"empty", history{}, "Nothing was deployed.", report.Healthy},
+		{"broken", history{err: errors.New("merger " + hostileText)}, "could not be read. The log has the reason", report.NotHealthy},
 	} {
-		text := build(t, fakeSource{health: map[string]store.PollHealth{shop: {LastSuccessAt: ptr(publishedAt), Successes: 1}}}, test.history).Markdown()
-		if !strings.Contains(text, test.want) {
-			t.Errorf("%s: missing %q in\n%s", test.name, test.want, text)
+		built := build(t, provenSource(), test.history)
+		text := built.Markdown(report.IssueRendering)
+		if !strings.Contains(text, test.want) || built.Health.Status != test.status || strings.Contains(text, "evil.example") {
+			t.Errorf("%s: %s\n%s", test.name, built.Health.Status, text)
 		}
 	}
 }
@@ -269,9 +423,11 @@ var codeSpan = regexp.MustCompile("`[^`\n]*`")
 func TestEveryLineLinksToItsEvidenceAndStrangersStayInCodeSpans(t *testing.T) {
 	t.Parallel()
 
-	text := build(t, busyWeek(), history{items: []report.Deployment{{
-		Repository: shop, Number: 1, Title: hostileText, URL: pullURL(shop, 1), Result: report.Merged, At: publishedAt, EvidenceURL: "https://merger.example/1",
-	}}}).Markdown()
+	source := busyWeek()
+	source.atEnd = append(source.atEnd, imageUpdate(7, true, facts.Advisory{ID: "GHSA-9", Severity: facts.High, Package: hostileText, URL: "https://advisories.example/9"}))
+	text := build(t, source, history{items: []report.Deployment{{
+		Repository: shop, Number: 1, Title: hostileText, URL: pullURL(1), Result: report.Merged, At: publishedAt, EvidenceURL: "https://merger.example/1",
+	}}}).Markdown(report.IssueRendering)
 	for line := range strings.SplitSeq(text, "\n") {
 		if rest, isItem := strings.CutPrefix(line, "- "); isItem && !strings.HasPrefix(rest, "and ") && !strings.Contains(line, "](https://") {
 			t.Errorf("a line has no link: %s", line)
@@ -285,43 +441,67 @@ func TestEveryLineLinksToItsEvidenceAndStrangersStayInCodeSpans(t *testing.T) {
 	}
 }
 
-func TestLongSectionsAreCutAndCounted(t *testing.T) {
+func manyNeedingAPerson(count int) fakeSource {
+	source := provenSource()
+	for number := range count {
+		source.atEnd = append(source.atEnd, state(number+1, "Update "+strconv.Itoa(number), policy.NeedsPerson, at(2026, time.December, 1, 0)))
+	}
+	return source
+}
+
+func TestTheCommandPrintsEverythingTheIssueCuts(t *testing.T) {
 	t.Parallel()
 
-	source := busyWeek()
-	for number := 10; number < 60; number++ {
-		extra := decision(int64(100+number), 5, at(2026, time.December, 18, 9), policy.Merge)
-		extra.Number = number
-		source.decisions = append(source.decisions, extra)
+	built := build(t, manyNeedingAPerson(25), nil)
+	cut := built.Markdown(report.IssueRendering)
+	if !strings.Contains(cut, "- and 5 more: `peephole report` prints them all") || strings.Contains(cut, "pull/25)") {
+		t.Errorf("the issue should cut at 20:\n%s", cut)
 	}
-	text := build(t, source, nil).Markdown()
-	if !strings.Contains(text, "- and 31 more: `peephole report` prints them all") {
-		t.Errorf("overflow is not counted:\n%s", text)
+	full := built.Markdown(report.RenderOptions{})
+	if strings.Contains(full, "and 5 more") || !strings.Contains(full, "pull/25)") || strings.Contains(full, "The report was cut here") {
+		t.Errorf("the command must print all 25:\n%s", full)
+	}
+	if lines := strings.Count(full, "acme/shop#"); lines < 25 {
+		t.Errorf("only %d lines", lines)
 	}
 }
 
 func TestHugeReportsStayWithinWhatGitHubAccepts(t *testing.T) {
 	t.Parallel()
 
-	source := busyWeek()
-	source.health[shop] = store.PollHealth{LastSuccessAt: ptr(publishedAt), Successes: 1, LastFailure: strings.Repeat("x ", 100000)}
-	built := build(t, source, nil)
-	for index := range 500 {
-		built.Health = append(built.Health, report.RepositoryHealth{Repository: strings.Repeat("r", 100), LastFailure: strings.Repeat("y", 1000), Successes: index})
+	source := manyNeedingAPerson(400)
+	for index := range source.atEnd {
+		source.atEnd[index].Title = strings.Repeat("title ", 100)
+		source.atEnd[index].Reasons = []policy.Reason{{Code: policy.Soaking, Outcome: policy.Hold, Detail: strings.Repeat("detail ", 100)}}
 	}
-	text := built.Markdown()
+	built := build(t, source, nil)
+	built.Held = built.NeedsPerson
+	for range 200 {
+		built.Health.Repositories = append(built.Health.Repositories, report.RepositoryHealth{Repository: strings.Repeat("r", 100)})
+	}
+	text := built.Markdown(report.RenderOptions{SectionLines: 1000, Size: 60000})
 	if len(text) > 65000 || !strings.Contains(text, "The report was cut here") {
 		t.Errorf("size = %d", len(text))
 	}
 }
 
-func TestSummaryLinksToTheIssue(t *testing.T) {
+func TestSummaryAlwaysHasTheCountsAndSaysWhatBecameOfTheIssue(t *testing.T) {
 	t.Parallel()
 
-	summary := build(t, busyWeek(), nil).Summary("https://github.example/acme/shop/issues/9")
-	for _, want := range []string{"2026-W51", "1 would have merged", "1 held", "1 need a person", "1 security fixes", "https://github.example/acme/shop/issues/9"} {
-		if !strings.Contains(summary, want) {
-			t.Errorf("summary %q lacks %q", summary, want)
+	built := build(t, busyWeek(), nil)
+	for _, test := range []struct {
+		note report.IssueNote
+		want string
+	}{
+		{report.IssueNote{URL: "https://github.example/acme/reports/issues/9"}, "Full report: https://github.example/acme/reports/issues/9"},
+		{report.IssueNote{Failed: true}, "The issue with the full report could not be published."},
+		{report.IssueNote{}, "need a person."},
+	} {
+		summary := built.Summary(test.note)
+		for _, want := range []string{"2026-W51", "1 would have merged", "1 held", "1 need a person", test.want} {
+			if !strings.Contains(summary, want) {
+				t.Errorf("summary %q lacks %q", summary, want)
+			}
 		}
 	}
 }

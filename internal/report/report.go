@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,24 +16,33 @@ import (
 const (
 	pullPathSegment  = "/pull/"
 	maxOldestWaiting = 10
-	staleAfterPolls  = 3
 )
 
-// Source is what the report reads from the database.
+// Source is what the report reads from the database. Every method returns
+// only the rows and columns a report needs, never the facts of a decision.
 type Source interface {
-	LatestDecisions(ctx context.Context, asOf time.Time) ([]store.LoggedDecision, error)
-	DecisionsBetween(ctx context.Context, from, to time.Time) ([]store.LoggedDecision, error)
-	PullRequests(ctx context.Context) ([]store.PullRequestState, error)
+	OpenAt(ctx context.Context, instant time.Time) ([]store.PullState, error)
+	ClosedBetween(ctx context.Context, from, to time.Time) ([]store.PullState, error)
+	DecisionActivity(ctx context.Context, from, to time.Time) (store.Activity, error)
 	PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error)
 }
 
-// Options say what a report covers.
+// Delivery says which outputs of a week still lack their report.
+type Delivery interface {
+	Missing(ctx context.Context, period Period) ([]string, error)
+}
+
+// Options say what a report covers. Delivery may be nil, which makes the
+// health "not known". ScanConfigured says whether an advisory scanner is
+// expected to report on image updates.
 type Options struct {
-	Source       Source
-	Deployments  DeploymentHistory
-	Repositories []string
-	PollInterval time.Duration
-	Now          func() time.Time
+	Source         Source
+	Deployments    DeploymentHistory
+	Delivery       Delivery
+	Repositories   []string
+	PollInterval   time.Duration
+	ScanConfigured bool
+	Now            func() time.Time
 }
 
 // Entry is one pull request in a section. DecisionID is the number of the
@@ -47,21 +55,21 @@ type Entry struct {
 	DecisionID int64
 	Outcome    policy.Outcome
 	Reasons    []policy.Reason
-	Updates    []string
 	Waiting    time.Duration
 }
 
-// SecurityFix is an advisory that an update fixes.
+// SecurityFix is an advisory that an image update fixes.
 type SecurityFix struct {
 	Entry    Entry
 	Advisory facts.Advisory
 }
 
-// Change is something that differs from the week before.
-type Change struct {
-	Entry    Entry
-	Kind     ChangeKind
-	Previous policy.Outcome
+// Security is the security section. Unscanned counts open image updates that
+// no advisory scan has reported on, so that silence is never read as "nothing found".
+type Security struct {
+	Fixes        []SecurityFix
+	ImageUpdates int
+	Unscanned    int
 }
 
 // ChangeKind says how a pull request differs from the week before.
@@ -74,83 +82,79 @@ const (
 	ChangeOutcome ChangeKind = "outcome"
 )
 
-// RepositoryHealth says how polling a repository went.
-type RepositoryHealth struct {
-	Repository    string
-	URL           string
-	LastSuccessAt *time.Time
-	Successes     int
-	Failures      int
-	LastFailure   string
-	Problem       string
+// Change is something that happened to a pull request during the week.
+type Change struct {
+	Entry    Entry
+	Kind     ChangeKind
+	Previous policy.Outcome
 }
 
-// Report is everything the weekly report says.
+// Report has two parts. The state at the end of the week lists every open
+// pull request once, under exactly one of WouldMerge, Held and NeedsPerson,
+// from its newest decision before the end. The events of the week are
+// Activity, Changes and Deployments.
 type Report struct {
-	Period        Period
-	GeneratedAt   time.Time
-	Repositories  []string
-	DecisionCount int
-	WouldMerge    []Entry
-	Held          []Entry
-	NeedsPerson   []Entry
-	Security      []SecurityFix
-	Oldest        []Entry
-	Changes       []Change
-	Deployments   Deployments
-	Health        []RepositoryHealth
+	Period       Period
+	GeneratedAt  time.Time
+	Repositories []string
+	WouldMerge   []Entry
+	Held         []Entry
+	NeedsPerson  []Entry
+	Security     Security
+	Oldest       []Entry
+	Activity     store.Activity
+	Changes      []Change
+	Deployments  Deployments
+	Health       Health
 }
 
-// Healthy is false when polling a repository stopped or never worked.
-func (r Report) Healthy() bool {
-	return !slices.ContainsFunc(r.Health, func(health RepositoryHealth) bool { return health.Problem != "" })
-}
-
-// Build reads the decision log and assembles the report for a period.
+// Build reads the database and assembles the report for a period.
 func Build(ctx context.Context, options Options, period Period) (Report, error) {
 	now := options.Now()
-	asOfEnd := earlier(period.End, now)
-	asOfStart := earlier(period.Start, now)
+	endState := earlier(period.End, now)
+	startState := earlier(period.Start, now)
 	watched := map[string]bool{}
 	for _, repository := range options.Repositories {
 		watched[repository] = true
 	}
-	during, err := options.Source.DecisionsBetween(ctx, period.Start, asOfEnd)
+	atEnd, err := options.Source.OpenAt(ctx, endState)
 	if err != nil {
 		return Report{}, err
 	}
-	atEnd, err := options.Source.LatestDecisions(ctx, asOfEnd)
+	atStart, err := options.Source.OpenAt(ctx, startState)
 	if err != nil {
 		return Report{}, err
 	}
-	atStart, err := options.Source.LatestDecisions(ctx, asOfStart)
+	closed, err := options.Source.ClosedBetween(ctx, period.Start, endState)
 	if err != nil {
 		return Report{}, err
 	}
-	pulls, err := options.Source.PullRequests(ctx)
+	activity, err := options.Source.DecisionActivity(ctx, period.Start, endState)
 	if err != nil {
 		return Report{}, err
 	}
-	health, err := readHealth(ctx, options, period, now)
+	atEnd, atStart, closed = keepWatched(atEnd, watched), keepWatched(atStart, watched), keepWatched(closed, watched)
+
+	report := Report{Period: period, GeneratedAt: now, Repositories: slices.Clone(options.Repositories), Activity: activity}
+	report.Deployments = readDeployments(ctx, options.Deployments, period)
+	for _, state := range atEnd {
+		entry := entryOf(state, endState)
+		switch state.Outcome {
+		case policy.Merge:
+			report.WouldMerge = append(report.WouldMerge, entry)
+		case policy.Hold:
+			report.Held = append(report.Held, entry)
+		case policy.NeedsPerson:
+			report.NeedsPerson = append(report.NeedsPerson, entry)
+		}
+	}
+	report.Security = securityOf(atEnd, endState)
+	report.Oldest = oldest(atEnd, endState)
+	report.Changes = changes(period, atEnd, atStart, closed, endState)
+	report.Health, err = assess(ctx, options, period, now, report.Security, report.Deployments, repositoryURLs(atEnd, atStart, closed))
 	if err != nil {
 		return Report{}, err
 	}
-	known := knownPulls(pulls, watched)
-	for index := range health {
-		health[index].URL = repositoryURL(health[index].Repository, known)
-	}
-	during = keepWatched(during, watched)
-	report := Report{
-		Period: period, GeneratedAt: now, Repositories: slices.Clone(options.Repositories),
-		DecisionCount: len(during), Health: health, Deployments: readDeployments(ctx, options.Deployments, period),
-	}
-	report.WouldMerge = entries(latestPerPull(during, func(decision store.LoggedDecision) bool { return decision.Outcome == policy.Merge }), known, now)
-	report.Security = securityFixes(latestPerPull(during, always), known, now)
-	current := keepWatched(atEnd, watched)
-	report.Held = entries(openWith(current, policy.Hold, known), known, now)
-	report.NeedsPerson = entries(openWith(current, policy.NeedsPerson, known), known, now)
-	report.Oldest = oldest(current, known, now)
-	report.Changes = changes(period, current, keepWatched(atStart, watched), known, now)
 	return report, nil
 }
 
@@ -161,30 +165,41 @@ func earlier(first, second time.Time) time.Time {
 	return first
 }
 
-func always(store.LoggedDecision) bool { return true }
+func keepWatched(states []store.PullState, watched map[string]bool) []store.PullState {
+	return slices.DeleteFunc(slices.Clone(states), func(state store.PullState) bool { return !watched[state.Repository] })
+}
 
-func readHealth(ctx context.Context, options Options, period Period, now time.Time) ([]RepositoryHealth, error) {
-	var healths []RepositoryHealth
-	for _, repository := range options.Repositories {
-		polled, err := options.Source.PollHealth(ctx, repository, period.Start, period.End)
-		if err != nil {
-			return nil, err
-		}
-		health := RepositoryHealth{
-			Repository: repository, LastSuccessAt: polled.LastSuccessAt, Successes: polled.Successes,
-			Failures: polled.Failures, LastFailure: polled.LastFailure,
-		}
-		switch {
-		case polled.LastSuccessAt == nil:
-			health.Problem = "no poll has ever succeeded"
-		case now.Sub(*polled.LastSuccessAt) > staleAfterPolls*options.PollInterval:
-			health.Problem = fmt.Sprintf("the last successful poll is more than %d poll intervals old", staleAfterPolls)
-		case polled.Successes == 0 && period.Start.Before(now):
-			health.Problem = "no poll succeeded during the week"
-		}
-		healths = append(healths, health)
+func entryOf(state store.PullState, at time.Time) Entry {
+	return Entry{
+		Repository: state.Repository, Number: state.Number, Title: state.Title, URL: state.URL, DecisionID: state.DecisionID,
+		Outcome: state.Outcome, Reasons: state.Reasons, Waiting: max(0, at.Sub(state.FirstSeenAt)),
 	}
-	return healths, nil
+}
+
+func securityOf(open []store.PullState, at time.Time) Security {
+	var security Security
+	for _, state := range open {
+		if !state.ImageUpdate {
+			continue
+		}
+		security.ImageUpdates++
+		if !state.Scanned {
+			security.Unscanned++
+		}
+		for _, advisory := range state.Fixed {
+			security.Fixes = append(security.Fixes, SecurityFix{Entry: entryOf(state, at), Advisory: advisory})
+		}
+	}
+	return security
+}
+
+func oldest(open []store.PullState, at time.Time) []Entry {
+	waiting := make([]Entry, 0, len(open))
+	for _, state := range open {
+		waiting = append(waiting, entryOf(state, at))
+	}
+	slices.SortStableFunc(waiting, func(a, b Entry) int { return cmp.Compare(b.Waiting, a.Waiting) })
+	return waiting[:min(len(waiting), maxOldestWaiting)]
 }
 
 type pullKey struct {
@@ -192,127 +207,41 @@ type pullKey struct {
 	number     int
 }
 
-func keyOf(decision store.LoggedDecision) pullKey {
-	return pullKey{decision.Repository, decision.Number}
-}
-
-func knownPulls(pulls []store.PullRequestState, watched map[string]bool) map[pullKey]store.PullRequestState {
-	known := map[pullKey]store.PullRequestState{}
-	for _, pull := range pulls {
-		if watched[pull.Repository] {
-			known[pullKey{pull.Repository, pull.Number}] = pull
-		}
-	}
-	return known
-}
-
-func keepWatched(decisions []store.LoggedDecision, watched map[string]bool) []store.LoggedDecision {
-	return slices.DeleteFunc(slices.Clone(decisions), func(decision store.LoggedDecision) bool { return !watched[decision.Repository] })
-}
-
-func latestPerPull(decisions []store.LoggedDecision, wanted func(store.LoggedDecision) bool) []store.LoggedDecision {
-	newest := map[pullKey]store.LoggedDecision{}
-	for _, decision := range decisions {
-		if wanted(decision) && decision.ID >= newest[keyOf(decision)].ID {
-			newest[keyOf(decision)] = decision
-		}
-	}
-	return sortedDecisions(newest)
-}
-
-func sortedDecisions(byPull map[pullKey]store.LoggedDecision) []store.LoggedDecision {
-	sorted := make([]store.LoggedDecision, 0, len(byPull))
-	for _, decision := range byPull {
-		sorted = append(sorted, decision)
-	}
-	slices.SortFunc(sorted, func(a, b store.LoggedDecision) int {
-		return cmp.Or(strings.Compare(a.Repository, b.Repository), cmp.Compare(a.Number, b.Number))
-	})
-	return sorted
-}
-
-func openWith(decisions []store.LoggedDecision, outcome policy.Outcome, known map[pullKey]store.PullRequestState) []store.LoggedDecision {
-	return slices.DeleteFunc(slices.Clone(decisions), func(decision store.LoggedDecision) bool {
-		return decision.Outcome != outcome || !known[keyOf(decision)].Open
-	})
-}
-
-func entries(decisions []store.LoggedDecision, known map[pullKey]store.PullRequestState, now time.Time) []Entry {
-	built := make([]Entry, 0, len(decisions))
-	for _, decision := range decisions {
-		built = append(built, entryOf(decision, known, now))
-	}
-	return built
-}
-
-func entryOf(decision store.LoggedDecision, known map[pullKey]store.PullRequestState, now time.Time) Entry {
-	pull := known[keyOf(decision)]
-	entry := Entry{
-		Repository: decision.Repository, Number: decision.Number, Title: cmp.Or(pull.Title, decision.Snapshot.Title),
-		URL: cmp.Or(pull.URL, decision.Snapshot.URL), DecisionID: decision.ID, Outcome: decision.Outcome, Reasons: decision.Reasons,
-	}
-	if !pull.FirstSeenAt.IsZero() {
-		entry.Waiting = max(0, now.Sub(pull.FirstSeenAt))
-	}
-	for _, update := range decision.Snapshot.Updates {
-		entry.Updates = append(entry.Updates, describeUpdate(update))
-	}
-	return entry
-}
-
-func describeUpdate(update facts.Update) string {
-	before, after := update.OldVersion, update.NewVersion
-	if before == after {
-		before, after = update.OldDigest, update.NewDigest
-	}
-	return fmt.Sprintf("%s %s to %s", update.Package, cmp.Or(before, "new"), after)
-}
-
-func securityFixes(decisions []store.LoggedDecision, known map[pullKey]store.PullRequestState, now time.Time) []SecurityFix {
-	var fixes []SecurityFix
-	for _, decision := range decisions {
-		if decision.Snapshot.Advisories == nil {
-			continue
-		}
-		for _, advisory := range decision.Snapshot.Advisories.Fixed {
-			fixes = append(fixes, SecurityFix{Entry: entryOf(decision, known, now), Advisory: advisory})
-		}
-	}
-	return fixes
-}
-
-func oldest(current []store.LoggedDecision, known map[pullKey]store.PullRequestState, now time.Time) []Entry {
-	waiting := entries(slices.DeleteFunc(slices.Clone(current), func(decision store.LoggedDecision) bool {
-		return !known[keyOf(decision)].Open
-	}), known, now)
-	slices.SortStableFunc(waiting, func(a, b Entry) int { return cmp.Compare(b.Waiting, a.Waiting) })
-	return waiting[:min(len(waiting), maxOldestWaiting)]
-}
-
-func changes(period Period, current, previous []store.LoggedDecision, known map[pullKey]store.PullRequestState, now time.Time) []Change {
+func changes(period Period, atEnd, atStart, closed []store.PullState, at time.Time) []Change {
 	before := map[pullKey]policy.Outcome{}
-	for _, decision := range previous {
-		before[keyOf(decision)] = decision.Outcome
+	for _, state := range atStart {
+		before[pullKey{state.Repository, state.Number}] = state.Outcome
 	}
 	var changed []Change
-	for _, decision := range current {
-		pull := known[keyOf(decision)]
-		entry := entryOf(decision, known, now)
-		previousOutcome, seenBefore := before[keyOf(decision)]
+	for _, state := range atEnd {
+		previous, existed := before[pullKey{state.Repository, state.Number}]
 		switch {
-		case !pull.Open && within(period, pull.LastSeenAt):
-			changed = append(changed, Change{Entry: entry, Kind: ChangeClosed})
-		case pull.Open && within(period, pull.FirstSeenAt):
-			changed = append(changed, Change{Entry: entry, Kind: ChangeOpened})
-		case pull.Open && seenBefore && previousOutcome != decision.Outcome:
-			changed = append(changed, Change{Entry: entry, Kind: ChangeOutcome, Previous: previousOutcome})
+		case within(period, state.FirstSeenAt):
+			changed = append(changed, Change{Entry: entryOf(state, at), Kind: ChangeOpened})
+		case existed && previous != state.Outcome:
+			changed = append(changed, Change{Entry: entryOf(state, at), Kind: ChangeOutcome, Previous: previous})
 		}
+	}
+	for _, state := range closed {
+		changed = append(changed, Change{Entry: entryOf(state, *state.ClosedAt), Kind: ChangeClosed})
 	}
 	return changed
 }
 
 func within(period Period, moment time.Time) bool {
 	return !moment.Before(period.Start) && moment.Before(period.End)
+}
+
+func repositoryURLs(groups ...[]store.PullState) map[string]string {
+	urls := map[string]string{}
+	for _, group := range groups {
+		for _, state := range group {
+			if base, _, found := strings.Cut(state.URL, pullPathSegment); found && urls[state.Repository] == "" {
+				urls[state.Repository] = base
+			}
+		}
+	}
+	return urls
 }
 
 func readDeployments(ctx context.Context, history DeploymentHistory, period Period) Deployments {
@@ -324,20 +253,8 @@ func readDeployments(ctx context.Context, history DeploymentHistory, period Peri
 	case errors.Is(err, ErrDeploymentsUnavailable):
 		return Deployments{State: DeploymentsUnavailable}
 	case err != nil:
-		return Deployments{State: DeploymentsFailed, Error: err.Error()}
+		return Deployments{State: DeploymentsFailed}
 	default:
 		return Deployments{State: DeploymentsKnown, Items: deployed}
 	}
-}
-
-func repositoryURL(repository string, known map[pullKey]store.PullRequestState) string {
-	for key, pull := range known {
-		if key.repository != repository {
-			continue
-		}
-		if base, _, found := strings.Cut(pull.URL, pullPathSegment); found {
-			return base
-		}
-	}
-	return ""
 }

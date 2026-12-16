@@ -2,6 +2,7 @@ package comment_test
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,33 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	const gitHubLimit = 65536
 	if len(text) > gitHubLimit/2 {
 		t.Errorf("the comment has %d bytes", len(text))
+	}
+}
+
+func TestRenderAdvisories(t *testing.T) {
+	t.Parallel()
+
+	fixed := make([]facts.Advisory, 12)
+	for index := range fixed {
+		fixed[index] = facts.Advisory{ID: "CVE-1", Severity: facts.High}
+	}
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{Update: facts.UpdateKey{Package: "web"}, Fixed: fixed, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Unrated}}, Unchanged: fixed[:3]},
+		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
+		{Update: facts.UpdateKey{Package: "api"}},
+	}}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
+	for _, want := range []string{
+		"- `web`: 12 fixed (`CVE-1 (high)`, ", ", 2 more), 1 introduced (`x' @maintainer (unknown)`), 3 unchanged\n",
+		"- `ui` was not scanned: `the image scan took too long`\n", "- `api`: 0 fixed, 0 introduced, 0 unchanged\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in\n%s", want, text)
+		}
+	}
+	report.Updates = slices.Repeat(report.Updates, 10)
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1); !strings.Contains(text, "- and 5 more\n") {
+		t.Errorf("the list is not limited:\n%s", text)
 	}
 }
 

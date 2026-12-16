@@ -94,6 +94,7 @@ func compiledRefusals() []refusal {
 		{"the merger's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/merger/config.yaml")},
 		{"the reviewer's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/reviewer/model.yaml")},
 		{"peephole itself without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/sharpintelligence/peephole" }},
+		{"the scan worker without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/sharpintelligence/peephole-scan-worker" }},
 		{"the default merger without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/SharpIntelligence/doorstep" }},
 		{"the configured merger", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/tools/merger" }},
 		{"what the reviewer runs on", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
@@ -131,8 +132,21 @@ func compiledRefusals() []refusal {
 		{"publisher claims an old date", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.PublishedAt, r.ClaimedAt = nil, pointer(now.Add(-90*day)) })},
 		{"never seen", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = time.Time{} })},
 		{"not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories = nil }},
+		{"scan failed", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Unscanned = "the image scan took too long" }},
+		{"scan of another digest", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Update.NewDigest = "sha256:other" }},
+		{"one of two updates not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) {
+			other := s.Updates[0]
+			other.NewVersion = "1.2.5"
+			s.Updates = append(s.Updates, other)
+		}},
+		{"advisory data too old", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5*day - time.Second) }},
+		{"advisory data without a date", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = time.Time{} }},
+		{"advisory data from the future", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(day) }},
+		{"brings a vulnerability of unknown severity", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Unrated, Package: "web"}}
+		}},
 		{"brings a vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
-			s.Advisories.Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
 		}},
 	}
 }
@@ -198,10 +212,11 @@ func TestVerdictRefuses(t *testing.T) {
 func TestEvaluateSoak(t *testing.T) {
 	t.Parallel()
 
-	advisory := func(severity facts.Severity, name string) *facts.AdvisoryReport {
-		return &facts.AdvisoryReport{Fixed: []facts.Advisory{{ID: "CVE-0000-0002", Severity: severity, Package: name}}}
+	fixes := func(index int, severity facts.Severity) func(*facts.Snapshot) {
+		return func(s *facts.Snapshot) {
+			s.Advisories.Updates[index].Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: severity, Package: "deb:openssl"}}
+		}
 	}
-	const web = "registry.example/acme/web"
 	tests := []struct {
 		name    string
 		age     time.Duration
@@ -210,9 +225,24 @@ func TestEvaluateSoak(t *testing.T) {
 	}{
 		{"exactly the rule's soak", 7 * day, func(*facts.Snapshot) {}, false},
 		{"one second short", 7*day - time.Second, func(*facts.Snapshot) {}, true},
-		{"fixes a named severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, web) }, false},
-		{"fixes a lesser severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Moderate, web) }, true},
-		{"fixes another package", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Critical, "other") }, true},
+		{"fixes a named severity", time.Hour, fixes(0, facts.High), false},
+		{"fixes a lesser severity", time.Hour, fixes(0, facts.Moderate), true},
+		{"fixes an unknown severity", time.Hour, fixes(0, facts.Unrated), true},
+		{"another version of the package has the fix", time.Hour, func(s *facts.Snapshot) {
+			other := s.Updates[0]
+			other.NewVersion = "2.0.1"
+			s.Updates = append(s.Updates, other)
+			scanned(s)
+			fixes(1, facts.Critical)(s)
+		}, true},
+		{"unscanned although it lists a fix", time.Hour, func(s *facts.Snapshot) {
+			fixes(0, facts.Critical)(s)
+			s.Advisories.Updates[0].Unscanned = "the scanner failed"
+		}, true},
+		{"fix found with outdated data", time.Hour, func(s *facts.Snapshot) {
+			fixes(0, facts.Critical)(s)
+			s.Advisories.Updates[0].DataFrom = now.Add(-6 * day)
+		}, true},
 		{"indirect update needs the longest soak", 10 * day, func(s *facts.Snapshot) {
 			indirect := s.Updates[0]
 			indirect.Indirect = true
@@ -230,6 +260,23 @@ func TestEvaluateSoak(t *testing.T) {
 			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
 			if got := slices.Contains(codes(decision), policy.Soaking); got != test.soaking {
 				t.Errorf("soaking = %t, want %t: %+v", got, test.soaking, decision.Reasons)
+			}
+		})
+	}
+}
+
+func TestIntroducedAdvisoriesHoldFromTheThreshold(t *testing.T) {
+	t.Parallel()
+
+	for severity, holds := range map[facts.Severity]bool{facts.Moderate: false, facts.High: true, facts.Critical: true, facts.Unrated: true, "new": true} {
+		t.Run(string(severity), func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			snapshot.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0003", Severity: severity, Package: "npm:ui"}}
+			decision := parse(t, policyText+"advisories: {hold_introduced: high}\n").Evaluate(snapshot, goodVerdict(), now)
+			if got := slices.Contains(codes(decision), policy.AdvisoryIntroduced); got != holds {
+				t.Errorf("holds = %t, want %t", got, holds)
 			}
 		})
 	}

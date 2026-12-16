@@ -65,7 +65,7 @@ func pointer[T any](value T) *T {
 func goodSnapshot() facts.Snapshot {
 	published := now.Add(-30 * day)
 	bot := facts.Account{ID: botID, Login: "update-bot[bot]"}
-	return facts.Snapshot{
+	snapshot := facts.Snapshot{
 		Subject: facts.Subject{Repository: "acme/shop", Number: 7, HeadSHA: headSHA, BaseBranch: "main"},
 		Title:   "Update web to v1.2.4", DefaultBranch: "main", HeadRepository: "acme/shop", Open: true, Mergeable: pointer(true), Author: bot,
 		Commits: []facts.Commit{{SHA: headSHA, Verified: true, Origin: facts.OriginForge, Author: botID}},
@@ -76,11 +76,19 @@ func goodSnapshot() facts.Snapshot {
 			Kind: version.Patch, Files: []string{"deploy/web.yaml"},
 			Release: facts.Release{Availability: facts.Available, PublishedAt: &published, FirstSeenAt: now.Add(-day), Content: facts.ContentMatches},
 		}},
-		Checks:     []facts.Check{{Name: "test", AppID: ciApp, State: facts.CheckPassed}, {Name: "docs", AppID: ciApp, State: facts.CheckSkipped}},
-		Advisories: &facts.AdvisoryReport{Scanner: "test", ScannedAt: now},
+		Checks: []facts.Check{{Name: "test", AppID: ciApp, State: facts.CheckPassed}, {Name: "docs", AppID: ciApp, State: facts.CheckSkipped}},
 	}
+	scanned(&snapshot)
+	return snapshot
 }
 
 func goodVerdict() *review.Verdict {
 	return &review.Verdict{Subject: goodSnapshot().Subject, Recommendation: review.Approve, Model: "test-model", ExpiresAt: now.Add(time.Hour)}
+}
+
+func scanned(snapshot *facts.Snapshot) {
+	snapshot.Advisories = &facts.AdvisoryReport{}
+	for _, update := range snapshot.Updates {
+		snapshot.Advisories.Updates = append(snapshot.Advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), Scanner: "test", ScannedAt: now, DataFrom: now})
+	}
 }

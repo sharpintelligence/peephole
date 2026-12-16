@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
+	tokenHash     = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	policyText    = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 	protectedList = `protected:
   peephole: {packages: [a], paths: [a]}
@@ -37,6 +39,15 @@ func TestParseFillsInDefaults(t *testing.T) {
 	}
 	if parsed.Mode != config.Shadow || parsed.Listen != ":8080" || parsed.Interval() != 5*time.Minute || parsed.Comments.Enabled || parsed.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("config = %+v", parsed)
+	}
+}
+
+func TestParseScan(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "scan: {token_hashes: [" + tokenHash + "]}\n"))
+	if err != nil || !slices.Equal(parsed.Scan.Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Errorf("config = %+v, error = %v", parsed, err)
 	}
 }
 
@@ -73,6 +84,11 @@ func TestParseRefuses(t *testing.T) {
 		{"incomplete app", fileLogin, "{app: {app_id: \"1\"}}", "github.app needs"},
 		{"incomplete endpoint", fileLogin, "{token_endpoint: {url: \"https://a.example\"}}", "token_endpoint needs"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
+		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
+		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
+		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},
+		{"platform twice", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [linux/amd64, linux/amd64]}\n", "scan.platforms"},
+		{"no platforms", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: []}\n", "scan.platforms"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

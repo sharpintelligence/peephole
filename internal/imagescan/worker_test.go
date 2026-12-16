@@ -1,0 +1,213 @@
+package imagescan_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/registry"
+)
+
+type fakeScanner struct {
+	prepareErr error
+	scan       func(ctx context.Context, layout, scratch string) ([]advisory.Finding, error)
+}
+
+func (fakeScanner) Name() string { return "fake 1" }
+
+func (s fakeScanner) Prepare(context.Context, time.Time) (time.Time, error) {
+	return now, s.prepareErr
+}
+
+func (s fakeScanner) Scan(ctx context.Context, layout, scratch string) ([]advisory.Finding, error) {
+	return s.scan(ctx, layout, scratch)
+}
+
+type fakeImages struct {
+	old, new    []registry.Image
+	resolveErr  map[string]error
+	downloadErr error
+}
+
+func (f *fakeImages) Resolve(_ context.Context, _, digest string, _ []string) ([]registry.Image, error) {
+	if digest == target().OldDigest {
+		return f.old, f.resolveErr["old"]
+	}
+	return f.new, f.resolveErr["new"]
+}
+
+func (f *fakeImages) Download(_ context.Context, image registry.Image, directory string) error {
+	if f.downloadErr != nil {
+		return f.downloadErr
+	}
+	return os.WriteFile(directory, []byte(image.Platform), 0o600)
+}
+
+func found(id string) advisory.Finding {
+	return advisory.Finding{ID: id, Severity: facts.High, Package: "deb:openssl"}
+}
+
+func newWorker(t *testing.T, server *api) (worker *imagescan.Worker, scanner *fakeScanner, images *fakeImages) {
+	t.Helper()
+	listening := httptest.NewServer(server)
+	t.Cleanup(listening.Close)
+	both := []registry.Image{{Platform: "linux/amd64"}, {Platform: "linux/arm64"}}
+	images = &fakeImages{old: both, new: both, resolveErr: map[string]error{}}
+	scanner = &fakeScanner{scan: func(_ context.Context, layout, _ string) ([]advisory.Finding, error) {
+		platform, err := os.ReadFile(filepath.Clean(layout))
+		return []advisory.Finding{found("CVE-1"), found("CVE-" + strings.TrimPrefix(string(platform), "linux/"))}, err
+	}}
+	worker = &imagescan.Worker{
+		Server: listening.URL + "/", Token: server.token, HTTP: listening.Client(), Registry: images, Scanner: scanner,
+		WorkDirectory: t.TempDir(), MaxWorkBytes: 1 << 20, Timeout: time.Minute, Logger: slog.New(slog.DiscardHandler),
+	}
+	return worker, scanner, images
+}
+
+func TestWorker(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, _, _ := newWorker(t, server)
+	if worked, err := worker.Once(t.Context()); !worked || err != nil {
+		t.Fatalf("worked %t, error %v", worked, err)
+	}
+	result := server.finished[0]
+	if result.Failure != "" || result.Scanner != "fake 1" || !result.DatabaseBuiltAt.Equal(now) || len(result.Old) != 3 || len(result.New) != 3 {
+		t.Errorf("result = %+v", result)
+	}
+	if left, err := os.ReadDir(worker.WorkDirectory); err != nil || len(left) != 0 {
+		t.Errorf("%d files are left, error %v", len(left), err)
+	}
+	if worked, err := worker.Once(t.Context()); worked || err != nil {
+		t.Errorf("an empty queue: worked %t, error %v", worked, err)
+	}
+}
+
+func TestWorkerReportsWhyAnImageIsUnscanned(t *testing.T) {
+	t.Parallel()
+
+	type parts struct {
+		worker  *imagescan.Worker
+		scanner *fakeScanner
+		images  *fakeImages
+	}
+	failsWith := func(err error) func(*parts) {
+		return func(p *parts) {
+			p.scanner.scan = func(context.Context, string, string) ([]advisory.Finding, error) { return nil, err }
+		}
+	}
+	for name, test := range map[string]struct {
+		change func(*parts)
+		want   imagescan.Failure
+	}{
+		"old image gone":         {func(p *parts) { p.images.resolveErr["old"] = errors.New("404") }, imagescan.PullFailed},
+		"new image gone":         {func(p *parts) { p.images.resolveErr["new"] = errors.New("404") }, imagescan.PullFailed},
+		"download breaks":        {func(p *parts) { p.images.downloadErr = registry.ErrCorrupt }, imagescan.PullFailed},
+		"image too large":        {func(p *parts) { p.images.resolveErr["new"] = registry.ErrTooLarge }, imagescan.TooLarge},
+		"not an image":           {func(p *parts) { p.images.resolveErr["new"] = registry.ErrUnsupported }, imagescan.UnknownFormat},
+		"no wanted platform":     {func(p *parts) { p.images.old, p.images.new = nil, nil }, imagescan.PlatformsDiffer},
+		"a platform disappeared": {func(p *parts) { p.images.new = p.images.new[:1] }, imagescan.PlatformsDiffer},
+		"no packages":            {failsWith(imagescan.ErrUnknownFormat), imagescan.UnknownFormat},
+		"unknown system":         {failsWith(imagescan.ErrUnsupportedSystem), imagescan.UnsupportedSystem},
+		"scanner crashes":        {failsWith(errors.New("signal: killed")), imagescan.ScannerFailed},
+		"database too old":       {func(p *parts) { p.scanner.prepareErr = imagescan.ErrDatabaseOutdated }, imagescan.DatabaseOutdated},
+		"no work directory":      {func(p *parts) { p.worker.WorkDirectory = filepath.Join(p.worker.WorkDirectory, "missing") }, imagescan.ScannerFailed},
+		"result breaks the rules": {func(p *parts) {
+			p.scanner.scan = func(context.Context, string, string) ([]advisory.Finding, error) {
+				return []advisory.Finding{found("")}, nil
+			}
+		}, imagescan.ResultNotAccepted},
+		"scan takes too long": {func(p *parts) {
+			p.worker.Timeout = 10 * time.Millisecond
+			p.scanner.scan = func(ctx context.Context, _, _ string) ([]advisory.Finding, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}, imagescan.TimedOut},
+		"image unpacks without end": {func(p *parts) {
+			p.scanner.scan = func(ctx context.Context, _, scratch string) ([]advisory.Finding, error) {
+				if err := os.WriteFile(filepath.Join(scratch, "bomb"), make([]byte, 2<<20), 0o600); err != nil {
+					return nil, err
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}, imagescan.TooLarge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := newAPI()
+			worker, scanner, images := newWorker(t, server)
+			test.change(&parts{worker, scanner, images})
+			worked, err := worker.Once(t.Context())
+			if !worked || (err != nil) != (test.want == imagescan.ResultNotAccepted) {
+				t.Errorf("worked %t, error %v", worked, err)
+			}
+			if len(server.finished) != 1 || server.finished[0].Failure != test.want || server.finished[0].Report != nil {
+				t.Errorf("stored %+v, want %s", server.finished, test.want)
+			}
+		})
+	}
+}
+
+func TestWorkerStops(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, _ := newWorker(t, server)
+	ctx, stop := context.WithCancel(t.Context())
+	scanner.scan = func(context.Context, string, string) ([]advisory.Finding, error) {
+		stop()
+		return nil, nil
+	}
+	worker.Run(ctx)
+	if len(server.finished) != 0 {
+		t.Errorf("stored %+v", server.finished)
+	}
+}
+
+func TestWorkerSurvivesAServerThatFails(t *testing.T) {
+	t.Parallel()
+
+	for name, answer := range map[string]func(http.ResponseWriter){
+		"refuses": func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusUnauthorized) },
+		"redirects": func(writer http.ResponseWriter) {
+			writer.Header().Set("Location", "https://elsewhere.example/")
+			writer.WriteHeader(http.StatusFound)
+		},
+		"nonsense": func(writer http.ResponseWriter) { _, _ = io.WriteString(writer, "hello") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			worker, _, _ := newWorker(t, newAPI())
+			broken := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { answer(writer) }))
+			t.Cleanup(broken.Close)
+			worker.Server = broken.URL
+			worker.HTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			if worked, err := worker.Once(t.Context()); worked || err == nil {
+				t.Errorf("worked %t, error %v", worked, err)
+			}
+		})
+	}
+	for _, address := range []string{"http://127.0.0.1:1", "://"} {
+		worker, _, _ := newWorker(t, newAPI())
+		worker.Server = address
+		ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		worker.Run(ctx)
+		stop()
+	}
+}

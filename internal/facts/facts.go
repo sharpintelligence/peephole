@@ -181,30 +181,3 @@ func (r Release) SoakStart() time.Time {
 	}
 	return r.FirstSeenAt
 }
-
-// Severity of an advisory.
-type Severity string
-
-// Severities, as advisory databases name them.
-const (
-	Critical Severity = "critical"
-	High     Severity = "high"
-	Moderate Severity = "moderate"
-	Low      Severity = "low"
-)
-
-// Advisory is one published vulnerability.
-type Advisory struct {
-	ID       string   `json:"id"`
-	Severity Severity `json:"severity"`
-	Package  string   `json:"package"`
-	URL      string   `json:"url"`
-}
-
-// AdvisoryReport is the result of a finished scan. A nil report means nothing was scanned.
-type AdvisoryReport struct {
-	Scanner    string     `json:"scanner"`
-	ScannedAt  time.Time  `json:"scanned_at"`
-	Fixed      []Advisory `json:"fixed"`
-	Introduced []Advisory `json:"introduced"`
-}

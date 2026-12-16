@@ -1,0 +1,181 @@
+package anchore_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
+)
+
+const (
+	debianInventory = `{"artifacts": [{"id": "1", "name": "openssl", "version": "3.0", "type": "deb", "foundBy": "dpkg"}], "distro": {"id": "debian"}, "source": {}, "descriptor": {}, "schema": {}}`
+	cleanDebian     = `{"matches": [], "distro": {"name": "debian"}}`
+	debianMatch     = `{"matches": [
+		{"vulnerability": {"id": "CVE-1", "severity": "Unknown", "namespace": "debian:distro:debian:12", "dataSource": "https://security.example/CVE-1"},
+		 "relatedVulnerabilities": [{"id": "CVE-1", "severity": "High"}, {"id": "GHSA-1", "severity": "Low"}], "artifact": {"name": "openssl", "type": "deb"}},
+		{"vulnerability": {"id": "CVE-2", "severity": "Negligible", "dataSource": "http://plain.example"}, "artifact": {"name": "openssl", "type": "deb"}},
+		{"vulnerability": {"id": "CVE-3", "severity": ""}, "artifact": {"name": "ui", "type": "npm"}}
+	], "distro": {"name": "debian"}}`
+)
+
+type tools struct {
+	directory, syft, grype string
+}
+
+func newTools(t *testing.T, files map[string]string) tools {
+	t.Helper()
+	made := tools{directory: t.TempDir()}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(made.directory, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made.syft = made.script(t, "syft", `
+case "$1" in
+version) cat "$ANSWERS/syft-version" ;;
+scan) test -f "$ANSWERS/inventory" || { echo "cannot read image" >&2; exit 1; }; cp "$ANSWERS/inventory" "${5#syft-json=}" ;;
+esac`)
+	made.grype = made.script(t, "grype", `
+case "$1 $2" in
+"version --output") cat "$ANSWERS/grype-version" ;;
+"db update") test -f "$ANSWERS/update" ;;
+"db status") cat "$ANSWERS/status" ;;
+*) env > "$ANSWERS/environment"; case "$1" in *probe.json) cp "$ANSWERS/probe" "$6"; cp "${1#sbom:}" "$ANSWERS/probed" ;; *) cp "$ANSWERS/matches" "$6" ;; esac ;;
+esac`)
+	return made
+}
+
+func (m tools) script(t *testing.T, name, text string) string {
+	t.Helper()
+	path := filepath.Join(m.directory, name)
+	content := "#!/bin/sh\nset -e\nANSWERS='" + m.directory + "'\n" + text + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil { //nolint:gosec // the test runs this file
+		t.Fatal(err)
+	}
+	return path
+}
+
+func (m tools) scanner() *anchore.Scanner {
+	return &anchore.Scanner{Syft: m.syft, Grype: m.grype, DatabaseDirectory: m.directory}
+}
+
+func TestNewNamesTheVersions(t *testing.T) {
+	t.Parallel()
+
+	made := newTools(t, map[string]string{"syft-version": `{"version": "1.2.3"}`, "grype-version": `{"version": "4.5.6"}`})
+	scanner, err := anchore.New(t.Context(), made.syft, made.grype, made.directory)
+	if err != nil || scanner.Name() != "syft 1.2.3, grype 4.5.6" {
+		t.Errorf("scanner = %+v, error = %v", scanner, err)
+	}
+	silent := newTools(t, map[string]string{"syft-version": `{}`})
+	if _, err := anchore.New(t.Context(), silent.syft, silent.grype, silent.directory); err == nil {
+		t.Error("a tool without a version was accepted")
+	}
+	if _, err := anchore.New(t.Context(), filepath.Join(made.directory, "missing"), made.grype, made.directory); err == nil {
+		t.Error("a missing tool was accepted")
+	}
+}
+
+func TestPrepare(t *testing.T) {
+	t.Parallel()
+
+	notBefore := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  error
+	}{
+		"updated":               {map[string]string{"update": "", "status": `{"built": "2026-05-02T00:00:00Z", "valid": true}`}, nil},
+		"update fails, recent":  {map[string]string{"status": `{"built": "2026-05-02T00:00:00Z", "valid": true}`}, nil},
+		"update fails, too old": {map[string]string{"status": `{"built": "2026-04-30T00:00:00Z", "valid": true}`}, imagescan.ErrDatabaseOutdated},
+		"damaged":               {map[string]string{"update": "", "status": `{"built": "2026-05-02T00:00:00Z", "valid": false}`}, imagescan.ErrDatabaseOutdated},
+		"no date":               {map[string]string{"update": "", "status": `{"valid": true}`}, imagescan.ErrDatabaseOutdated},
+		"no answer":             {map[string]string{"update": "", "status": ""}, imagescan.ErrDatabaseOutdated},
+		"no database":           {map[string]string{}, imagescan.ErrDatabaseOutdated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			built, err := newTools(t, test.files).scanner().Prepare(t.Context(), notBefore)
+			if !errors.Is(err, test.want) || (err == nil) == built.IsZero() {
+				t.Errorf("built %v, error %v, want %v", built, err, test.want)
+			}
+		})
+	}
+}
+
+func TestScan(t *testing.T) {
+	t.Setenv("PEEPHOLE_SECRET", "hunter2")
+	made := newTools(t, map[string]string{"inventory": debianInventory, "matches": debianMatch})
+	findings, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	if err != nil || len(findings) != 3 {
+		t.Fatalf("findings = %+v, error = %v", findings, err)
+	}
+	first := findings[0]
+	if first.ID != "CVE-1" || first.Severity != facts.High || first.Package != "deb:openssl" || !slices.Equal(first.Aliases, []string{"GHSA-1"}) || first.URL == "" {
+		t.Errorf("first = %+v", first)
+	}
+	if findings[1].Severity != facts.Low || findings[1].URL != "" || findings[2].Severity != facts.Unrated || findings[2].Package != "npm:ui" {
+		t.Errorf("others = %+v", findings[1:])
+	}
+	environment, err := os.ReadFile(filepath.Join(made.directory, "environment"))
+	if err != nil || strings.Contains(string(environment), "hunter2") {
+		t.Errorf("the tools see the environment of the worker: %s, error %v", environment, err)
+	}
+}
+
+func TestScanOfACleanImageProvesThatThereIsData(t *testing.T) {
+	t.Parallel()
+
+	made := newTools(t, map[string]string{"inventory": debianInventory, "matches": cleanDebian, "probe": debianMatch})
+	findings, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	if err != nil || findings == nil || len(findings) != 0 {
+		t.Errorf("findings = %+v, error = %v", findings, err)
+	}
+	probed, err := os.ReadFile(filepath.Join(made.directory, "probed"))
+	if err != nil || !strings.Contains(string(probed), `"version":"0"`) || !strings.Contains(string(probed), `"distro":{"id":"debian"}`) {
+		t.Errorf("probe = %s, error %v", probed, err)
+	}
+
+	static := newTools(t, map[string]string{"inventory": `{"artifacts": [{"name": "example.org/app", "type": "go-module"}]}`, "matches": `{"matches": []}`})
+	if findings, err := static.scanner().Scan(t.Context(), "layout", t.TempDir()); err != nil || len(findings) != 0 {
+		t.Errorf("an image without a distribution: %+v, error %v", findings, err)
+	}
+}
+
+func TestScanRefusesWhatItCannotJudge(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  error
+	}{
+		"no packages":                  {map[string]string{"inventory": `{"artifacts": []}`}, imagescan.ErrUnknownFormat},
+		"distribution not recognised":  {map[string]string{"inventory": debianInventory, "matches": `{"matches": []}`}, imagescan.ErrUnsupportedSystem},
+		"distribution out of support":  {map[string]string{"inventory": debianInventory, "matches": `{"matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`}, imagescan.ErrUnsupportedSystem},
+		"no data for the distribution": {map[string]string{"inventory": debianInventory, "matches": cleanDebian, "probe": cleanDebian}, imagescan.ErrUnsupportedSystem},
+		"probe fails":                  {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
+		"syft fails":                   {nil, nil},
+		"inventory is not JSON":        {map[string]string{"inventory": "hello"}, nil},
+		"inventory has no packages":    {map[string]string{"inventory": "{}"}, nil},
+		"grype fails":                  {map[string]string{"inventory": debianInventory}, nil},
+		"matches are not JSON":         {map[string]string{"inventory": debianInventory, "matches": "hello"}, nil},
+		"no list of matches":           {map[string]string{"inventory": debianInventory, "matches": "{}"}, nil},
+		"match without a name":         {map[string]string{"inventory": debianInventory, "matches": `{"matches": [{"vulnerability": {"namespace": "a:distro:b"}}], "distro": {"name": "debian"}}`}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			findings, err := newTools(t, test.files).scanner().Scan(t.Context(), "layout", t.TempDir())
+			if err == nil || findings != nil || test.want != nil && !errors.Is(err, test.want) {
+				t.Errorf("findings = %v, error = %v, want %v", findings, err, test.want)
+			}
+		})
+	}
+}

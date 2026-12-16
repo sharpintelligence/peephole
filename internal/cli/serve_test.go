@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/cli"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
@@ -120,6 +121,21 @@ func fetch(t *testing.T, address string) string {
 	return string(body)
 }
 
+func claimScan(t *testing.T, base, token string) int {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/scan/v1/claim", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
 func TestServe(t *testing.T) {
 	t.Parallel()
 
@@ -144,7 +160,8 @@ func TestServe(t *testing.T) {
 			t.Parallel()
 
 			directory := writeFiles(t, map[string]string{"policy.yaml": policyText, "db": storetest.DatabaseURL(t) + "\n", "token": "secret"})
-			text := configText("127.0.0.1:0", gitHub.URL, filepath.Join(directory, "db"), strings.ReplaceAll(test.credentials, "TOKEN", filepath.Join(directory, "token")))
+			scanToken, scanHash := imagescan.NewToken()
+			text := "scan: {token_hashes: [\"" + scanHash + "\"]}\n" + configText("127.0.0.1:0", gitHub.URL, filepath.Join(directory, "db"), strings.ReplaceAll(test.credentials, "TOKEN", filepath.Join(directory, "token")))
 			path := filepath.Join(directory, "config.yaml")
 			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 				t.Fatal(err)
@@ -161,6 +178,11 @@ func TestServe(t *testing.T) {
 			})
 			if got := fetch(t, base+"/readyz"); got != "ready\n" {
 				t.Errorf("readyz = %q", got)
+			}
+			for token, want := range map[string]int{scanToken: http.StatusNoContent, "secret": http.StatusUnauthorized} {
+				if got := claimScan(t, base, token); got != want {
+					t.Errorf("claim answered %d, want %d", got, want)
+				}
 			}
 			stop()
 			if got := <-code; got != cli.ExitSuccess {

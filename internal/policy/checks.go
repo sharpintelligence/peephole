@@ -115,7 +115,7 @@ var (
 		"**/*.asc", "**/*.pem", "**/*.key", "**/*sealedsecret*", "**/*sealed-secret*", "**/*vault.yml", "**/*vault.yaml", "**/.env", "**/.env.*",
 	}
 	protectedPackages = []string{
-		"**/sharpintelligence/peephole", "sharpintelligence/peephole", "**/sharpintelligence/doorstep", "sharpintelligence/doorstep",
+		"**/sharpintelligence/peephole", "sharpintelligence/peephole", "**/sharpintelligence/peephole-scan-worker", "**/sharpintelligence/doorstep", "sharpintelligence/doorstep",
 	}
 )
 
@@ -376,30 +376,6 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 		longest = max(longest, time.Duration(*rule.Soak))
 	}
 	return longest
-}
-
-func (e examination) fixesNamedSeverity(update facts.Update) bool {
-	if e.policy.SecuritySoak == nil || e.snapshot.Advisories == nil {
-		return false
-	}
-	return slices.ContainsFunc(e.snapshot.Advisories.Fixed, func(advisory facts.Advisory) bool {
-		return advisory.Package == update.Package && slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
-	})
-}
-
-func (e examination) advisoriesUnscanned() []string {
-	return one(e.snapshot.Advisories == nil, "no advisory scan covers this update")
-}
-
-func (e examination) advisoryIntroduced() []string {
-	if e.snapshot.Advisories == nil {
-		return nil
-	}
-	var found []string
-	for _, advisory := range e.snapshot.Advisories.Introduced {
-		found = append(found, fmt.Sprintf("%s (%s) in %s", advisory.ID, advisory.Severity, advisory.Package))
-	}
-	return found
 }
 
 func describe(update facts.Update) string {

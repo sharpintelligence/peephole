@@ -38,6 +38,9 @@ Usage:
 Commands:
   serve --config <file>             watch pull requests and report decisions
   config validate --config <file>   check the configuration and its policy file
+  scan-token                        create a token for a scan worker
+  scan-worker --server <url> --token-file <file> --work-dir <directory>
+                                    scan container images for a peephole server
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -57,6 +60,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runVersion(rest, stdout, stderr, build)
 	case serveCommand:
 		return runServe(ctx, rest, stderr, build)
+	case scanTokenCommand:
+		return runScanToken(rest, stdout, stderr)
+	case scanWorkerCommand:
+		return runScanWorker(ctx, rest, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
 	case helpCommand, shortHelpFlag, longHelpFlag:

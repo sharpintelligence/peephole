@@ -56,6 +56,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s\n", describe(update))
 		}
 	}
+	text.WriteString(renderAdvisories(snapshot.Advisories))
 	write("\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", logNumber, shorten(decision.PolicyVersion))
 	return text.String()
 }

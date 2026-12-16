@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "peephole",
+  "project_id": "f158900c-f8f9-44ec-ab06-f03f0cba3468"
+}

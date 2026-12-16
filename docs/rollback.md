@@ -44,6 +44,7 @@ These codes mean `unknown`:
 
 - **A new storage format or default that the manifests do not show.** Only release notes say it. An operator or a workload on a `hostPath` volume can migrate data after a patch update.
 - **Everything outside the rendering:** commands a person runs, changes the new version makes to other systems, what an operator does with its own custom resources.
+- **How the update combines with newer commits on the base branch.** The comparison is between the start of the branch and its head.
 - **What depends on the cluster.** `lookup` finds nothing, and charts are rendered as a first installation for the Kubernetes version that helm assumes, unless you set `kube_version` and `api_versions`.
 - **Values that are set elsewhere,** such as in an Argo CD `Application` or a Flux `HelmRelease`. List them as files, or the rendering differs from what you run.
 - **A chart that was published again under the same version.** The report names the SHA-256 of every download.

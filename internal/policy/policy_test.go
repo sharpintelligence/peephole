@@ -36,7 +36,8 @@ func TestParseRefuses(t *testing.T) {
 		{"soak below the minimum", "soak: 14d", "soak: 23h", "soak of at least"},
 		{"no soak", "    soak: 14d\n", "", "soak of at least"},
 		{"bad rule repository", "repositories: [acme/shop]", "repositories: [shop]", "not owner/name"},
-		{"unknown datasource", "datasources: [go]", "datasources: [unknown]", "unknown datasource"},
+		{"chart datasource", "datasources: [docker]", "datasources: [helm]", "cannot be approved"},
+		{"package datasource", "datasources: [docker]", "datasources: [docker, npm]", "cannot be approved"},
 		{"unknown kind", "kinds: [patch]", "kinds: [unknown]", "unknown kind"},
 	}
 	for _, test := range tests {
@@ -81,7 +82,7 @@ func TestReadyToApproveNeedsTheWholeProtectedList(t *testing.T) {
 		t.Errorf("complete list: %v", err)
 	}
 	for _, missing := range []string{
-		`packages: ["registry.example/tools/peephole"], `, `packages: ["registry.example/tools/merger"], `, `packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], `,
+		`packages: ["registry.example/tools/peephole"], `, `packages: ["registry.example/tools/merger"], `, `packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard], `,
 		`, paths: ["deploy/peephole/**"]`, `, paths: ["deploy/merger/**"]`, `, paths: ["deploy/reviewer/**"]`,
 	} {
 		t.Run(missing, func(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
 )
@@ -38,12 +39,12 @@ type GitHub interface {
 
 // Releases looks up what a registry says about an update.
 type Releases interface {
-	Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error)
+	Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
 // Ledger remembers when a version with some content was first seen.
 type Ledger interface {
-	FirstSeen(ctx context.Context, update facts.Update, content string) (time.Time, error)
+	FirstSeen(ctx context.Context, update facts.Update) (time.Time, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -64,11 +65,13 @@ type gatherer struct {
 }
 
 func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
+	started := g.now()
 	pull, err := g.gitHub.PullRequest(ctx, repository, number)
 	if err != nil {
 		return facts.Snapshot{}, err
 	}
 	snapshot := describePull(repository, pull)
+	snapshot.CollectedAt = started
 	for _, step := range []struct {
 		name string
 		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
@@ -103,7 +106,6 @@ func (g gatherer) gather(ctx context.Context, repository string, number int) (fa
 		return facts.Snapshot{}, errMoved
 	}
 	snapshot.Open, snapshot.Draft, snapshot.Mergeable = latest.Open, latest.Draft, latest.Mergeable
-	snapshot.CollectedAt = g.now()
 	return snapshot, nil
 }
 
@@ -120,7 +122,7 @@ func (g gatherer) markIncomplete(ctx context.Context, snapshot *facts.Snapshot, 
 func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 	return facts.Snapshot{
 		Subject: facts.Subject{Repository: repository, Number: pull.Number, HeadSHA: pull.HeadSHA, BaseBranch: pull.BaseBranch},
-		Title:   pull.Title, URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
+		Title:   pull.Title, Description: shorten(pull.Description), URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
 		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author,
 	}
 }
@@ -138,10 +140,9 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	if err != nil {
 		return err
 	}
-	snapshot.Updates, snapshot.Removed = slices.Clone(found.Updates), found.Removed
-	snapshot.Unexpected, snapshot.SecretFiles = found.Unexpected, found.SecretFiles
+	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
-	if !change.VersionsAgree(pull.Title, found.Updates) {
+	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
 	}
 	if len(comparison.Commits) != pull.Commits || len(comparison.Files) != pull.ChangedFiles {
@@ -202,7 +203,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, snapshot.Subject.Repository, *update, upstream.PollAnswerAge)
+		release, err := g.releases.Resolve(ctx, *update, upstream.PollAnswerAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err
@@ -210,7 +211,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
 		if release.Availability == facts.Available && release.Content == facts.ContentMatches {
-			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update, contentKey(*update))
+			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update)
 			if err != nil {
 				return err
 			}
@@ -220,11 +221,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	return nil
 }
 
-func contentKey(update facts.Update) string {
-	parts := []string{update.NewDigest}
-	for _, hash := range update.Hashes {
-		parts = append(parts, hash.Label+":"+hash.Value)
-	}
-	slices.Sort(parts)
-	return strings.Join(parts, " ")
+// shorten keeps the beginning of a text.
+func shorten(text string) string {
+	return strings.ToValidUTF8(text[:min(len(text), maxDescription)], "")
 }

@@ -8,7 +8,11 @@ Reviews dependency update pull requests and decides which are safe to merge.
 
 ## Status
 
-Early, and in shadow mode only. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing: no code path exists for it. There is no reviewer and no advisory scan yet, and both are required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
+Early, and in shadow mode only. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing: no code path exists for it.
+
+Only container images pinned by tag and digest in YAML files and Dockerfiles can be approved. Changes to package manifests and lock files, chart versions and everything else always need a person.
+
+There is no reviewer and no advisory scan yet, and both are required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
 
 ## Use
 

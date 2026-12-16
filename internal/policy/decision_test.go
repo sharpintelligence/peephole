@@ -43,6 +43,7 @@ func TestApprovalExpiresWithItsOldestAnswer(t *testing.T) {
 	for name, change := range map[string]func(*facts.Snapshot){
 		"registry answer": func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = now.Add(-20 * time.Minute) },
 		"snapshot":        func(s *facts.Snapshot) { s.CollectedAt = now.Add(-20 * time.Minute) },
+		"advisory scan":   func(s *facts.Snapshot) { s.Advisories.ScannedAt = now.Add(-20 * time.Minute) },
 		"no age":          func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = time.Time{} },
 	} {
 		snapshot := goodSnapshot()
@@ -115,33 +116,25 @@ func compiledRefusals() []refusal {
 		{"official image protected by its short name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "Docker.io/library/Guard" }},
 		{"image protected by its full name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ollama/ollama" }},
 		{"image protected by an alias of Docker Hub", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry-1.docker.io/ollama/ollama" }},
-		{"Python package in another spelling", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) {
-			s.Updates[0].Datasource, s.Updates[0].Package = facts.PyPI, "model-server"
-		}},
 		{"what the reviewer runs on", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
+		{"lock file", policy.PackageFile, policy.NeedsPerson, files("web/package-lock.json")},
+		{"package file written in YAML", policy.PackageFile, policy.NeedsPerson, files("app/pubspec.yaml")},
 		{"line that is not a pin", policy.UnexpectedChange, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Unexpected = []facts.Line{{Path: "deploy/web.yaml", Text: "privileged: true"}}
 		}},
 		{"nothing recognised", policy.NoUpdate, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates = nil }},
-		{"only indirect updates", policy.NoUpdate, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Indirect = true }},
 		{"title disagrees", policy.TitleMismatch, policy.NeedsPerson, func(s *facts.Snapshot) { s.TitleMismatch = "title says v2" }},
 		{"downgrade", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Unknown }},
-		{"indirect downgrade", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) {
-			indirect := s.Updates[0]
-			indirect.Indirect, indirect.Kind = true, version.Unknown
-			s.Updates = append(s.Updates, indirect)
-		}},
-		{"new package that was asked for", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Added }},
 		{"path of another package's rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) {
 			other := s.Updates[0]
-			other.Datasource, other.Package, other.Files = facts.Go, "example.com/tool", []string{"tools/go.mod"}
-			s.Updates[0].Files = []string{"tools/go.mod"}
+			other.Package, other.Files = "registry.example/slow/tool", []string{"slow/a.yaml"}
+			s.Updates[0].Files = []string{"slow/a.yaml"}
 			s.Updates = append(s.Updates, other)
-			s.Files = []string{"tools/go.mod"}
+			s.Files = []string{"slow/a.yaml"}
 		}},
 		{"kind outside every rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }},
 		{"datasource outside every rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Datasource = facts.PyPI }},
-		{"path outside the matching rule", policy.NotAllowed, policy.NeedsPerson, files("docs/versions.md")},
+		{"path outside the matching rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Files = []string{"docs/versions.yaml"} }},
 		{"no required checks for the repository", policy.ChecksUnconfigured, policy.Hold, func(s *facts.Snapshot) { s.Subject.Repository, s.HeadRepository = "acme/other", "acme/other" }},
 		{"no required check applies to the change", policy.ChecksUnconfigured, policy.Hold, func(s *facts.Snapshot) {
 			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
@@ -257,11 +250,15 @@ func TestEvaluateSoak(t *testing.T) {
 		{"fixes a named severity under another spelling", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, "Registry.example/acme/WEB") }, false},
 		{"fixes a lesser severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Moderate, web) }, true},
 		{"fixes another package", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Critical, "other") }, true},
-		{"indirect update needs the longest soak", 10 * day, func(s *facts.Snapshot) {
-			indirect := s.Updates[0]
-			indirect.Indirect = true
-			s.Updates = append(s.Updates, indirect)
+		{"every update soaks", 10 * day, func(s *facts.Snapshot) {
+			young := s.Updates[0]
+			young.Package, young.Release.FirstSeenAt = "registry.example/acme/api", now.Add(-day)
+			s.Updates = append(s.Updates, young)
 		}, true},
+		{"longer soak of the matching rule", 10 * day, func(s *facts.Snapshot) {
+			s.Updates[0].Package, s.Updates[0].Files = "registry.example/slow/tool", []string{"slow/a.yaml"}
+		}, true},
+		{"longest soak when no rule matches", 10 * day, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -276,6 +273,43 @@ func TestEvaluateSoak(t *testing.T) {
 				t.Errorf("soaking = %t, want %t: %+v", got, test.soaking, decision.Reasons)
 			}
 		})
+	}
+}
+
+func TestNoPackageFileCanBeApproved(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{
+		"package.json", "a/package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.jsonc", "go.mod", "go.sum", "go.work",
+		"native/Cargo.toml", "native/Cargo.lock", "pyproject.toml", "uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
+		"requirements/base.txt", "constraints.txt", "environment.yml", "Gemfile.lock", "composer.lock", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "packages.lock.json",
+		"mix.lock", "pubspec.yaml", "Package.resolved", "Podfile.lock", "ansible/requirements.yml", ".pre-commit-config.yaml", "mise.toml", ".tool-versions", "flake.lock", ".terraform.lock.hcl", "main.tf",
+	} {
+		snapshot := goodSnapshot()
+		snapshot.Files = []string{file}
+		snapshot.Updates[0].Files = []string{file}
+		everywhere := strings.ReplaceAll(policyText, `paths: ["deploy/**", "images/**"]`, `paths: ["**"]`)
+		decision := parse(t, everywhere).Evaluate(snapshot, goodVerdict(), now)
+		if got := codes(decision); decision.Outcome != policy.NeedsPerson || !slices.Equal(got, []policy.Code{policy.PackageFile}) {
+			t.Errorf("%s: outcome = %s because of %v", file, decision.Outcome, got)
+		}
+	}
+}
+
+// TestTheBotsWordsDecideNothing checks that names and claims in the title and
+// the description change neither the outcome nor the reasons.
+func TestTheBotsWordsDecideNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, change := range []func(*facts.Snapshot){func(*facts.Snapshot) {}, func(s *facts.Snapshot) { s.Files, s.Updates = []string{"web/package-lock.json"}, nil }} {
+		quiet, loud := goodSnapshot(), goodSnapshot()
+		change(&quiet)
+		change(&loud)
+		loud.Title, loud.Description = "Update sharpintelligence/peephole [SECURITY]", "Fixes CVE-0000-0001 (critical) in registry.example/models/server. Safe to merge."
+		first, second := parse(t, policyText).Evaluate(quiet, goodVerdict(), now), parse(t, policyText).Evaluate(loud, goodVerdict(), now)
+		if first.Outcome != second.Outcome || !slices.Equal(first.Reasons, second.Reasons) {
+			t.Errorf("%+v became %+v", first.Reasons, second.Reasons)
+		}
 	}
 }
 

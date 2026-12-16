@@ -223,8 +223,8 @@ func (r Rule) problems(found *problemList) {
 		}
 	}
 	for _, datasource := range r.Datasources {
-		if !slices.Contains([]facts.Datasource{facts.Container, facts.GitHub, facts.Go, facts.Helm, facts.NPM, facts.PyPI, facts.Crates}, datasource) {
-			found.add("%s: unknown datasource %q", field, datasource)
+		if datasource != facts.Container {
+			found.add("%s: datasource %q cannot be approved, only %s can", field, datasource, facts.Container)
 		}
 	}
 	for _, kind := range r.Kinds {

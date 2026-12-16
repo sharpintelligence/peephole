@@ -148,12 +148,13 @@ func requestToken(ctx context.Context, client *http.Client, method, address, bea
 // App authenticates as a GitHub App and narrows every token to one repository
 // and to the permissions peephole needs.
 type App struct {
-	ID             string
-	PrivateKeyFile string
-	APIURL         string
-	CanComment     bool
-	HTTPClient     *http.Client
-	Now            func() time.Time
+	ID               string
+	PrivateKeyFile   string
+	APIURL           string
+	CanComment       bool
+	ReportRepository string
+	HTTPClient       *http.Client
+	Now              func() time.Time
 
 	cache tokenCache
 }
@@ -170,7 +171,7 @@ func (a *App) Token(ctx context.Context, repository string) (string, error) {
 			return expiringToken{}, err
 		}
 		_, name, _ := strings.Cut(repository, "/")
-		payload, err := json.Marshal(map[string]any{"repositories": []string{name}, "permissions": a.permissions()})
+		payload, err := json.Marshal(map[string]any{"repositories": []string{name}, "permissions": a.permissions(repository)})
 		if err != nil {
 			return expiringToken{}, err
 		}
@@ -179,13 +180,16 @@ func (a *App) Token(ctx context.Context, repository string) (string, error) {
 	})
 }
 
-func (a *App) permissions() map[string]string {
+func (a *App) permissions(repository string) map[string]string {
 	permissions := map[string]string{
 		"metadata": readAccess, "contents": readAccess, "pull_requests": readAccess,
 		"checks": readAccess, "statuses": readAccess, "actions": readAccess,
 	}
 	if a.CanComment {
 		permissions["pull_requests"] = writeAccess
+	}
+	if a.ReportRepository != "" && repository == a.ReportRepository {
+		permissions["issues"] = writeAccess
 	}
 	return permissions
 }

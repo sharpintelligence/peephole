@@ -4,6 +4,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -28,7 +30,15 @@ const (
 	resultOK          = "ok"
 	resultFailed      = "failed"
 	resultElsewhere   = "held-elsewhere"
+	failureLimit      = 300
+	unnamedFailure    = "the poll failed"
 )
+
+// PollRecorder remembers how each poll ended, so that a report can say whether
+// peephole has been working.
+type PollRecorder interface {
+	RecordPoll(ctx context.Context, repository string, at time.Time, failure string) error
+}
 
 // Store is what the controller keeps in the database.
 type Store interface {
@@ -46,6 +56,7 @@ type Options struct {
 	GitHub       GitHub
 	Releases     Releases
 	Store        Store
+	Polls        PollRecorder
 	Policy       *policy.Policy
 	Verdicts     review.Source
 	Enrichers    []Enricher
@@ -130,6 +141,7 @@ func (c *Controller) Poll(ctx context.Context) error {
 	for _, repository := range c.options.Repositories {
 		result, err := c.pollRepository(ctx, repository)
 		c.measured.polls.Increment(repository, result)
+		c.recordPoll(ctx, repository, result, err)
 		c.measured.remaining.Set(float64(c.options.GitHub.Remaining()))
 		if err == nil {
 			if result == resultOK {
@@ -144,6 +156,19 @@ func (c *Controller) Poll(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (c *Controller) recordPoll(ctx context.Context, repository, result string, pollErr error) {
+	if c.options.Polls == nil || result == resultElsewhere {
+		return
+	}
+	failure := ""
+	if pollErr != nil {
+		failure = cmp.Or(safetext.Line(pollErr.Error(), failureLimit), unnamedFailure)
+	}
+	if err := c.options.Polls.RecordPoll(context.WithoutCancel(ctx), repository, c.options.Now(), failure); err != nil {
+		c.options.Logger.WarnContext(ctx, "poll result not recorded", "repository", repository, "error", err)
+	}
 }
 
 func (c *Controller) acquire(ctx context.Context, repository string) (store.Lease, bool, error) {

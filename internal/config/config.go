@@ -24,6 +24,8 @@ const (
 	defaultPollInterval = 5 * time.Minute
 	minimumPollInterval = time.Minute
 	maximumPollInterval = time.Hour
+	defaultReportHour   = 7
+	lastHourOfDay       = 23
 )
 
 // ErrInvalid wraps every problem found in a configuration file.
@@ -50,6 +52,7 @@ type Config struct {
 	Repositories []string             `yaml:"repositories"`
 	PollInterval *strictyaml.Duration `yaml:"poll_interval"`
 	Comments     Comments             `yaml:"comments"`
+	Report       Report               `yaml:"report"`
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
 }
@@ -57,6 +60,26 @@ type Config struct {
 // Comments controls the comment on each pull request.
 type Comments struct {
 	Enabled bool `yaml:"enabled"`
+}
+
+// Report controls the weekly report. Nothing is published unless Enabled is
+// set and at least one output is configured.
+type Report struct {
+	Enabled bool          `yaml:"enabled"`
+	Hour    *int          `yaml:"hour"`
+	Issue   ReportIssue   `yaml:"issue"`
+	Webhook ReportWebhook `yaml:"webhook"`
+}
+
+// ReportIssue names the repository in which each week's report becomes an issue.
+type ReportIssue struct {
+	Repository string `yaml:"repository"`
+}
+
+// ReportWebhook is a URL that accepts a JSON POST, and the file with the token sent to it.
+type ReportWebhook struct {
+	URL       string `yaml:"url"`
+	TokenFile string `yaml:"token_file"`
 }
 
 // Database names the file that holds the Postgres URL.
@@ -126,6 +149,11 @@ func Parse(data []byte) (*Config, error) {
 	return &parsed, nil
 }
 
+// ReportHour is the hour of Monday, in UTC, from which the report of the week that just ended is published.
+func (c *Config) ReportHour() int {
+	return *c.Report.Hour
+}
+
 // Interval is the time between two polls.
 func (c *Config) Interval() time.Duration {
 	return time.Duration(*c.PollInterval)
@@ -141,6 +169,10 @@ func (c *Config) applyDefaults() {
 	if c.PollInterval == nil {
 		interval := strictyaml.Duration(defaultPollInterval)
 		c.PollInterval = &interval
+	}
+	if c.Report.Hour == nil {
+		hour := defaultReportHour
+		c.Report.Hour = &hour
 	}
 	if c.GitHub.APIURL == "" {
 		c.GitHub.APIURL = defaultAPIURL
@@ -166,7 +198,33 @@ func (c *Config) problems() []string {
 		require(!seen[strings.ToLower(repository)], "repositories: %q is listed twice", repository)
 		seen[strings.ToLower(repository)] = true
 	}
+	found = append(found, c.Report.problems()...)
 	return append(found, c.GitHub.problems()...)
+}
+
+func (r Report) problems() []string {
+	var found []string
+	if *r.Hour < 0 || *r.Hour > lastHourOfDay {
+		found = append(found, fmt.Sprintf("report.hour must be between 0 and %d", lastHourOfDay))
+	}
+	if r.Issue.Repository != "" && !github.ValidRepository(r.Issue.Repository) {
+		found = append(found, fmt.Sprintf("report.issue.repository: %q is not owner/name", r.Issue.Repository))
+	}
+	if r.Webhook.URL != "" && !validWebhook(r.Webhook.URL) {
+		found = append(found, "report.webhook.url must be an https URL without credentials")
+	}
+	if r.Webhook.URL == "" && r.Webhook.TokenFile != "" {
+		found = append(found, "report.webhook.token_file needs report.webhook.url")
+	}
+	if r.Enabled && r.Issue.Repository == "" && r.Webhook.URL == "" {
+		found = append(found, "report.enabled needs report.issue.repository or report.webhook.url")
+	}
+	return found
+}
+
+func validWebhook(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
 }
 
 func (g GitHub) problems() []string {

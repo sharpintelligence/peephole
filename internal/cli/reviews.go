@@ -15,17 +15,14 @@ import (
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
-func withRunnerAPI(base http.Handler, settings config.Reviews, database *store.Store, gitHub *github.Client, registry *metrics.Registry, logger *slog.Logger) http.Handler {
-	routes := http.NewServeMux()
-	routes.Handle("/", base)
-	routes.Handle(runnerapi.Prefix, runnerapi.New(runnerapi.Options{
+func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Client, registry *metrics.Registry, logger *slog.Logger) http.Handler {
+	return runnerapi.New(runnerapi.Options{
 		Store: database, GitHub: gitHub, Logger: logger, Metrics: registry, Now: time.Now,
 		Limits: store.ClaimLimits{
 			Lifetime: time.Duration(*settings.ClaimLifetime), MaxAttempts: *settings.MaxAttempts, PerRunner: *settings.ClaimsPerRunner,
 		},
 		VerdictLifetime: time.Duration(*settings.VerdictLifetime),
-	}))
-	return routes
+	})
 }
 
 func newDesk(database *store.Store, gitHub *github.Client) *material.Desk {

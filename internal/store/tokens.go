@@ -20,6 +20,7 @@ const (
 	runnerTokenPrefix  = "peephole_runner_"
 	verdictTokenPrefix = "peephole_verdict_"
 	uniqueViolation    = "23505"
+	secretLength       = 26
 )
 
 var (
@@ -43,6 +44,12 @@ type Token struct {
 func newSecret(prefix string) (secret string, digest []byte) {
 	secret = prefix + rand.Text()
 	return secret, digestOf(secret)
+}
+
+// wellFormed spares the database a lookup for what cannot be a token.
+func wellFormed(secret, prefix string) bool {
+	random, found := strings.CutPrefix(secret, prefix)
+	return found && len(random) == secretLength
 }
 
 func digestOf(secret string) []byte {
@@ -82,22 +89,39 @@ func (s *Store) Tokens(ctx context.Context) ([]Token, error) {
 	return tokens, nil
 }
 
-// RevokeToken ends a token at once. The claims it holds and the verdicts it
-// delivered stop counting.
+// RevokeToken ends a token at once. The reviews it holds become available
+// again without counting its attempts, and its approvals stop counting. Its
+// holds stay, because a hold is final for its commit.
 func (s *Store) RevokeToken(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE api_tokens SET revoked_at = clock_timestamp() WHERE id = $1 AND revoked_at IS NULL`, id)
+	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+		tag, err := transaction.Exec(ctx, `UPDATE api_tokens SET revoked_at = clock_timestamp() WHERE id = $1 AND revoked_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTokenUnknown
+		}
+		for _, statement := range []string{
+			`UPDATE reviews r SET attempts = greatest(0, r.attempts - c.count)
+			 FROM (SELECT review_id, count(*) FROM review_claims WHERE token_id = $1 AND used_at IS NULL GROUP BY review_id) c
+			 WHERE r.id = c.review_id AND r.state = 'pending'`,
+			`UPDATE review_claims SET voided_at = clock_timestamp() WHERE token_id = $1 AND used_at IS NULL AND voided_at IS NULL`,
+		} {
+			if _, err := transaction.Exec(ctx, statement, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("revoke token: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrTokenUnknown
 	}
 	return nil
 }
 
 // Runner returns the number of the active runner token with this secret.
 func (s *Store) Runner(ctx context.Context, secret string) (int64, error) {
-	if !strings.HasPrefix(secret, runnerTokenPrefix) {
+	if !wellFormed(secret, runnerTokenPrefix) {
 		return 0, errUnauthorized()
 	}
 	var id int64

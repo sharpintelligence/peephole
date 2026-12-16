@@ -143,7 +143,7 @@ func TestReviewSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reviews := parsed.Reviews; !reviews.Enabled || time.Duration(*reviews.ClaimLifetime) != time.Hour || time.Duration(*reviews.VerdictLifetime) != 14*24*time.Hour || *reviews.MaxAttempts != 3 || *reviews.ClaimsPerRunner != 4 {
+	if reviews := parsed.Reviews; !reviews.Enabled || reviews.Listen != ":8081" || time.Duration(*reviews.ClaimLifetime) != time.Hour || time.Duration(*reviews.VerdictLifetime) != 14*24*time.Hour || *reviews.MaxAttempts != 3 || *reviews.ClaimsPerRunner != 4 {
 		t.Errorf("reviews = %+v", reviews)
 	}
 	if parsed, err := config.Parse([]byte(configText)); err != nil || parsed.Reviews.Enabled || time.Duration(*parsed.Reviews.ClaimLifetime) != 45*time.Minute {

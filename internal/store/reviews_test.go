@@ -2,9 +2,12 @@ package store_test
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -155,7 +158,7 @@ func TestWithdrawnReviewReturns(t *testing.T) {
 	}
 }
 
-func TestAReviewedChangeCanBeReviewedAgain(t *testing.T) {
+func TestAnExpiredApprovalLeadsToANewReview(t *testing.T) {
 	t.Parallel()
 
 	d := newDesk(t)
@@ -164,6 +167,11 @@ func TestAReviewedChangeCanBeReviewedAgain(t *testing.T) {
 	}
 	if len(d.offers(t)) != 0 {
 		t.Error("a finished review is still offered")
+	}
+	for _, statement := range []string{`ALTER TABLE verdicts DISABLE TRIGGER USER`, `UPDATE verdicts SET expires_at = clock_timestamp()`} {
+		if _, err := d.pool.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	storetest.Offer(t, d.database, storetest.Snapshot(7))
 	if len(d.offers(t)) != 1 {
@@ -195,8 +203,10 @@ func TestUnreadableVerdictIsAnError(t *testing.T) {
 	if err := d.submit(t, d.claim(t)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.pool.Exec(t.Context(), `UPDATE verdicts SET report = '[]'`); err != nil {
-		t.Fatal(err)
+	for _, statement := range []string{`ALTER TABLE verdicts DISABLE TRIGGER USER`, `UPDATE verdicts SET report = '{"recommendation": "merge", "risk": 1}'`} {
+		if _, err := d.pool.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if verdict, err := d.database.Verdict(t.Context(), storetest.Snapshot(7).Subject); err == nil || verdict != nil {
 		t.Errorf("verdict = %+v, %v", verdict, err)
@@ -245,7 +255,7 @@ func TestReviewCallsFailWithoutADatabase(t *testing.T) {
 	d.database.Close()
 	_, _, created := d.database.CreateRunnerToken(t.Context(), "x")
 	_, listed := d.database.Tokens(t.Context())
-	_, authenticated := d.database.Runner(t.Context(), "peephole_runner_x")
+	_, authenticated := d.database.Runner(t.Context(), "peephole_runner_"+strings.Repeat("A", 26))
 	_, offered := d.database.Offers(t.Context(), limits)
 	_, verdict := d.database.Verdict(t.Context(), assignment.Subject)
 	_, checked := d.database.CheckVerdictToken(t.Context(), assignment.VerdictToken, assignment.ReviewID)
@@ -331,5 +341,42 @@ func TestSubmissionsAreCheckedByTheStoreItself(t *testing.T) {
 				t.Errorf("error = %v, want %s", err, test.code)
 			}
 		})
+	}
+}
+
+func TestVerdictsCannotBeRewritten(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	if err := d.deliver(t, d.claim(t), review.Hold, review.LowRisk); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`UPDATE verdicts SET holds = false, report = '{"recommendation": "merge"}'`, `DELETE FROM verdicts`, `TRUNCATE verdicts`,
+		`INSERT INTO verdicts (review_id, claim_id, pull_request_id, head_sha, holds, report, expires_at) SELECT review_id, claim_id + 1, pull_request_id, head_sha, false, '{"recommendation": "merge"}', expires_at FROM verdicts`,
+		`INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, material) SELECT pull_request_id, head_sha, base_branch, pushed_at, '{}' FROM reviews`,
+	} {
+		var failure *pgconn.PgError
+		if _, err := d.pool.Exec(t.Context(), statement); !errors.As(err, &failure) || failure.Code != "23001" {
+			t.Errorf("%s: error = %v, want it refused", statement, err)
+		}
+	}
+}
+
+func TestIncompleteMaterialCannotSupportAMerge(t *testing.T) {
+	t.Parallel()
+
+	for recommendation, want := range map[review.Recommendation]bool{review.Approve: true, review.Hold: false} {
+		d := newDesk(t)
+		if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET material = jsonb_set(material, '{gaps}', '[{"section": "mentions", "reason": "cut"}]')`); err != nil {
+			t.Fatal(err)
+		}
+		assignment := d.claim(t)
+		if got := assignment.Bundle.IncompleteQuestions(); !slices.Equal(got, []string{"should_exist", "breaking_changes", "companion_pins"}) {
+			t.Errorf("incomplete = %v", got)
+		}
+		if err := d.deliver(t, assignment, recommendation, review.LowRisk); refusedWith(err, review.UnsupportedMerge) != want || !want && err != nil {
+			t.Errorf("%s: error = %v", recommendation, err)
+		}
 	}
 }

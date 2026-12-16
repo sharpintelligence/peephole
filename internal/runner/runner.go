@@ -42,6 +42,7 @@ var (
 	// ErrTokenInEnvironment means a variable meant for the command holds the runner token.
 	ErrTokenInEnvironment = errors.New("a variable passed to the command holds the runner token")
 
+	errNoCommand = errors.New("a command is required")
 	errNoVerdict = errors.New("the command wrote no usable verdict file")
 
 	passedByDefault = []string{"PATH", "HOME", "USER", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"}
@@ -62,12 +63,24 @@ type Options struct {
 // Runner reviews one update at a time.
 type Runner struct {
 	options     Options
+	program     string
 	environment []string
 }
 
-// New returns a Runner.
+// New returns a Runner. A relative command is looked up from the current
+// directory now, because it later starts in the directory of the bundle.
 func New(options Options) (*Runner, error) {
-	runner := &Runner{options: options}
+	if len(options.Command) == 0 {
+		return nil, errNoCommand
+	}
+	program, err := exec.LookPath(options.Command[0])
+	if err != nil {
+		return nil, fmt.Errorf("find the command: %w", err)
+	}
+	if program, err = filepath.Abs(program); err != nil {
+		return nil, fmt.Errorf("find the command: %w", err)
+	}
+	runner := &Runner{options: options, program: program}
 	for _, name := range append(slices.Clone(passedByDefault), options.PassEnv...) {
 		value, set := os.LookupEnv(name)
 		if !set {
@@ -85,7 +98,7 @@ func New(options Options) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		err := r.Once(ctx)
-		if refusedWith(err, review.Unauthorized) {
+		if refusedWith(err, review.Unauthorized) || refusedWith(err, review.TooManyFailures) {
 			return err
 		}
 		if err == nil {
@@ -138,10 +151,15 @@ func (r *Runner) review(ctx context.Context, assignment review.Assignment) error
 	if err := writeBundle(workspace, assignment.Bundle); err != nil {
 		return err
 	}
+	result, err := os.OpenRoot(filepath.Join(workspace, resultDirectory))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = result.Close() }()
 	if err := r.execute(ctx, workspace, assignment); err != nil {
 		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
 	}
-	document, err := readVerdict(workspace)
+	document, err := readVerdict(result)
 	if err != nil {
 		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
 	}
@@ -160,7 +178,7 @@ func (r *Runner) execute(ctx context.Context, workspace string, assignment revie
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	command := exec.CommandContext(ctx, r.options.Command[0], r.options.Command[1:]...) //nolint:gosec // the operator chooses the command
+	command := exec.CommandContext(ctx, r.program, r.options.Command[1:]...) //nolint:gosec // the operator chooses the command
 	command.Dir = filepath.Join(workspace, bundleDirectory)
 	command.Env = append(slices.Clone(r.environment),
 		EnvBundle+"="+command.Dir,

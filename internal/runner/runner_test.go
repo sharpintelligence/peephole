@@ -211,7 +211,7 @@ func TestPassingTheTokenToTheCommandIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runner.New(runner.Options{Client: client, PassEnv: []string{"LEAK"}}); !errors.Is(err, runner.ErrTokenInEnvironment) || strings.Contains(err.Error(), "SECRET") {
+	if _, err := runner.New(runner.Options{Client: client, Command: []string{"true"}, PassEnv: []string{"LEAK"}}); !errors.Is(err, runner.ErrTokenInEnvironment) || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -227,9 +227,9 @@ func TestNothingIsSubmittedWithoutAUsableVerdict(t *testing.T) {
 		"command fails":      {`cp "$REPORT" "$PEEPHOLE_VERDICT_FILE"; exit 3`, time.Hour, "exit status 3"},
 		"no file":            {`true`, time.Hour, "no usable verdict"},
 		"result removed":     {`rm -rf ../result`, time.Hour, "no usable verdict"},
-		"link to elsewhere":  {`ln -s /etc/hosts "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "regular file"},
+		"link to elsewhere":  {`ln -s /etc/hosts "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "no usable verdict"},
 		"pipe":               {`mkfifo "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "regular file"},
-		"too large":          {`head -c 300000 /dev/zero > "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "regular file"},
+		"too large":          {`head -c 300000 /dev/zero > "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "more than"},
 		"unreadable":         {`touch "$PEEPHOLE_VERDICT_FILE"; chmod 000 "$PEEPHOLE_VERDICT_FILE"`, time.Hour, "no usable verdict"},
 		"claim about to end": {`sleep 30 & sleep 30`, time.Minute + 200*time.Millisecond, "was stopped"},
 	} {
@@ -334,5 +334,55 @@ func TestClientRefusesRedirectsAndOddAddresses(t *testing.T) {
 	}
 	if _, err := unreachable.Offers(t.Context()); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestARelativeCommandIsFoundFromTheStartDirectory(t *testing.T) {
+	directory := t.TempDir()
+	t.Chdir(directory)
+	script := "#!/bin/sh\ncp " + reportFile(t) + " \"$PEEPHOLE_VERDICT_FILE\"\n"
+	if err := os.WriteFile("review.sh", []byte(script), 0o700); err != nil { //nolint:gosec // the test runs it
+		t.Fatal(err)
+	}
+	api := &fakeAPI{offers: 1, claim: assign(time.Hour)}
+	reviewer, _ := newRunner(t, serve(t, api), runnerToken, "", func(o *runner.Options) { o.Command = []string{"./review.sh"} })
+	if err := reviewer.Once(t.Context()); err != nil || len(api.submitted) != 1 {
+		t.Errorf("error = %v, %d submitted", err, len(api.submitted))
+	}
+}
+
+func TestAMissingCommandFailsBeforeAnythingIsClaimed(t *testing.T) {
+	t.Parallel()
+
+	client, err := runner.NewClient("http://peephole.example", runnerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"./absent.sh", "no-such-command-anywhere"} {
+		if _, err := runner.New(runner.Options{Client: client, Command: []string{command}}); err == nil {
+			t.Errorf("%s: no error", command)
+		}
+	}
+	if _, err := runner.New(runner.Options{Client: client}); err == nil {
+		t.Error("no error without a command")
+	}
+}
+
+func TestAReplacedResultDirectoryIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "verdict.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{
+		"directory replaced": `rm -rf ../result; ln -s ` + outside + ` ../result`,
+		"link inside":        `echo {} > ../result/other; ln -s other ../result/verdict.json`,
+	} {
+		api := &fakeAPI{offers: 1, claim: assign(time.Hour)}
+		reviewer, _ := newRunner(t, serve(t, api), runnerToken, script, nil)
+		if err := reviewer.Once(t.Context()); err == nil || len(api.submitted) != 0 {
+			t.Errorf("%s: error = %v, submitted %v", name, err, api.submitted)
+		}
 	}
 }

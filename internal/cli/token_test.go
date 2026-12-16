@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ func reviewConfig(t *testing.T, databaseURL, enabled string) string {
 	t.Helper()
 	directory := writeFiles(t, map[string]string{"policy.yaml": policyText, "db": databaseURL})
 	path := filepath.Join(directory, "config.yaml")
-	text := configText("127.0.0.1:0", "http://127.0.0.1:1", filepath.Join(directory, "db"), "token_file: /token") + "reviews: {enabled: " + enabled + "}\n"
+	text := configText("127.0.0.1:0", "http://127.0.0.1:1", filepath.Join(directory, "db"), "token_file: /token") + "reviews: {listen: \"127.0.0.1:0\", enabled: " + enabled + "}\n"
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -134,36 +135,88 @@ func TestRunReviewerRefusesToPassItsToken(t *testing.T) {
 	}
 }
 
-func TestServeOffersTheRunnerInterface(t *testing.T) {
+func startServe(t *testing.T, path string) (logs *lockedBuffer, stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	logs = &lockedBuffer{}
+	code := make(chan int, 1)
+	go func() { code <- cli.Run(ctx, []string{"serve", "--config", path}, io.Discard, logs, testBuild) }()
+	eventually(t, "the listener", func() bool { return logs.listenAddress() != "" })
+	return logs, func() {
+		cancel()
+		if got := <-code; got != cli.ExitSuccess {
+			t.Errorf("exit code = %d\n%s", got, logs.String())
+		}
+	}
+}
+
+func (b *lockedBuffer) runnerAddresses() []string {
+	for line := range strings.Lines(b.String()) {
+		var entry struct {
+			Listen []string `json:"runner_listen"`
+		}
+		if json.Unmarshal([]byte(line), &entry) == nil && len(entry.Listen) > 0 {
+			return entry.Listen
+		}
+	}
+	return nil
+}
+
+func statusOf(t *testing.T, address string) int {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func TestTheRunnerInterfaceHasItsOwnListener(t *testing.T) {
 	t.Parallel()
 
-	for enabled, want := range map[string]int{"true": http.StatusUnauthorized, "false": http.StatusNotFound} {
-		t.Run(enabled, func(t *testing.T) {
-			t.Parallel()
+	logs, stop := startServe(t, tokenConfig(t, storetest.DatabaseURL(t)))
+	defer stop()
+	public, runners := "http://"+logs.listenAddress(), "http://"+logs.runnerAddresses()[0]
+	for address, want := range map[string]int{
+		public + "/metrics": http.StatusOK, public + "/runner/v1/reviews": http.StatusNotFound,
+		runners + "/runner/v1/reviews": http.StatusUnauthorized, runners + "/metrics": http.StatusNotFound, runners + "/healthz": http.StatusNotFound,
+	} {
+		if got := statusOf(t, address); got != want {
+			t.Errorf("%s = %d, want %d", address, got, want)
+		}
+	}
+}
 
-			path := reviewConfig(t, storetest.DatabaseURL(t), enabled)
-			ctx, stop := context.WithCancel(t.Context())
-			defer stop()
-			var logs lockedBuffer
-			code := make(chan int, 1)
-			go func() { code <- cli.Run(ctx, []string{"serve", "--config", path}, io.Discard, &logs, testBuild) }()
-			eventually(t, "the listener", func() bool { return logs.listenAddress() != "" })
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+logs.listenAddress()+"/runner/v1/reviews", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			response, err := http.DefaultClient.Do(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = response.Body.Close()
-			if response.StatusCode != want {
-				t.Errorf("status = %d, want %d", response.StatusCode, want)
-			}
-			stop()
-			if got := <-code; got != cli.ExitSuccess {
-				t.Errorf("exit code = %d\n%s", got, logs.String())
-			}
-		})
+func TestTheRunnerInterfaceIsOffByDefault(t *testing.T) {
+	t.Parallel()
+
+	logs, stop := startServe(t, reviewConfig(t, storetest.DatabaseURL(t), "false"))
+	defer stop()
+	if addresses := logs.runnerAddresses(); len(addresses) != 0 {
+		t.Errorf("listening on %v", addresses)
+	}
+}
+
+func TestServeFailsWhenTheRunnerAddressIsTaken(t *testing.T) {
+	t.Parallel()
+
+	path := tokenConfig(t, storetest.DatabaseURL(t))
+	taken := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(taken.Close)
+	text, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(text), "reviews: {listen: \"127.0.0.1:0\"", "reviews: {listen: \""+strings.TrimPrefix(taken.URL, "http://")+"\"", 1)
+	if err := os.WriteFile(filepath.Clean(path), []byte(changed), 0o600); err != nil { //nolint:gosec // a file of this test
+		t.Fatal(err)
+	}
+	if got := run(t, "serve", "--config", path); got.code != cli.ExitFailure || !strings.Contains(got.stderr, "in use") {
+		t.Errorf("result = %+v", got)
 	}
 }

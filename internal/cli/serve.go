@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
@@ -59,10 +61,10 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	registry := &metrics.Registry{}
-	handler := server.Handler(database.Ping, registry)
+	endpoints := []endpoint{{settings.Listen, server.Handler(database.Ping, registry)}}
 	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
 	if settings.Reviews.Enabled {
-		handler = withRunnerAPI(handler, settings.Reviews, database, gitHub, registry, logger)
+		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
 		desk, verdicts = newDesk(database, gitHub), database
 	}
 	watcher := controller.New(controller.Options{
@@ -71,23 +73,36 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Listen)
-	if err != nil {
-		return err
+	var listeners []net.Listener
+	var addresses []string
+	for _, endpoint := range endpoints {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", endpoint.address)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+		listeners, addresses = append(listeners, listener), append(addresses, listener.Addr().String())
 	}
-	logger.InfoContext(ctx, "watching in shadow mode", "listen", listener.Addr().String(), "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
+	logger.InfoContext(ctx, "watching in shadow mode", "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		watcher.Run(ctx)
-	}()
-	err = server.Serve(ctx, listener, handler)
-	cancel()
-	<-finished
-	return err
+	var running sync.WaitGroup
+	running.Go(func() { watcher.Run(ctx) })
+	failures := make([]error, len(endpoints))
+	for index, endpoint := range endpoints {
+		running.Go(func() {
+			defer cancel()
+			failures[index] = server.Serve(ctx, listeners[index], endpoint.handler)
+		})
+	}
+	running.Wait()
+	return errors.Join(failures...)
+}
+
+type endpoint struct {
+	address string
+	handler http.Handler
 }
 
 func credentials(settings *config.Config) github.Credentials {

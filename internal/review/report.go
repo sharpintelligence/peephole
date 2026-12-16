@@ -105,6 +105,12 @@ type Report struct {
 	Unchecked      []string            `json:"unchecked"`
 }
 
+// Holds reports whether the verdict stands in the way of a merge. A commit
+// for which that is true once can never be approved later.
+func (r Report) Holds() bool {
+	return r.Recommendation != Approve || r.Risk == HighRisk
+}
+
 // ParseReport reads a verdict document. Unknown, repeated and missing fields
 // are refused as Malformed, and a recommendation to merge that the answers do
 // not support as UnsupportedMerge. Sources that are neither an https URL nor

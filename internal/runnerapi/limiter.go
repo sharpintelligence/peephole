@@ -9,65 +9,92 @@ import (
 )
 
 const (
-	maxFailures         = 10
-	failureWindow       = time.Minute
-	maxTrackedAddresses = 4096
-	otherAddresses      = "other"
-	sharedIPv6Bits      = 64
+	maxFailures    = 10
+	maxPerMinute   = 120
+	window         = time.Minute
+	maxTrackedKeys = 4096
+	otherKeys      = "other"
+	sharedIPv6Bits = 64
 )
 
-type failureCount struct {
+// windowLimiter counts events by key in fixed windows. Once it tracks too
+// many keys, new ones share a count.
+type windowLimiter struct {
+	now    func() time.Time
+	limit  int
+	mutex  sync.Mutex
+	counts map[string]windowCount
+}
+
+type windowCount struct {
 	count  int
 	resets time.Time
 }
 
-// failureLimiter stops an address that keeps presenting wrong tokens. Once it
-// tracks too many addresses, new ones share a count.
-type failureLimiter struct {
-	now       func() time.Time
-	mutex     sync.Mutex
-	addresses map[string]failureCount
+func newWindowLimiter(now func() time.Time, limit int) *windowLimiter {
+	return &windowLimiter{now: now, limit: limit, counts: map[string]windowCount{}}
 }
 
-func newFailureLimiter(now func() time.Time) *failureLimiter {
-	return &failureLimiter{now: now, addresses: map[string]failureCount{}}
-}
-
-func (l *failureLimiter) key(address string) string {
-	if _, tracked := l.addresses[address]; !tracked && len(l.addresses) >= maxTrackedAddresses {
-		return otherAddresses
-	}
-	return address
-}
-
-func (l *failureLimiter) blockedFor(address string) time.Duration {
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-	entry := l.addresses[l.key(address)]
-	if entry.count < maxFailures {
-		return 0
-	}
-	return max(0, entry.resets.Sub(l.now()))
-}
-
-func (l *failureLimiter) record(address string) {
+// exceeded counts an event and reports whether there were too many, and for how long.
+func (l *windowLimiter) exceeded(key string) (wait time.Duration, over bool) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 	now := l.now()
-	if len(l.addresses) >= maxTrackedAddresses {
-		for tracked, entry := range l.addresses {
+	if _, tracked := l.counts[key]; !tracked && len(l.counts) >= maxTrackedKeys {
+		for known, entry := range l.counts {
 			if !now.Before(entry.resets) {
-				delete(l.addresses, tracked)
+				delete(l.counts, known)
 			}
 		}
+		if len(l.counts) >= maxTrackedKeys {
+			key = otherKeys
+		}
 	}
-	key := l.key(address)
-	entry := l.addresses[key]
+	entry := l.counts[key]
 	if !now.Before(entry.resets) {
-		entry = failureCount{resets: now.Add(failureWindow)}
+		entry = windowCount{resets: now.Add(window)}
 	}
 	entry.count++
-	l.addresses[key] = entry
+	l.counts[key] = entry
+	return entry.resets.Sub(now), entry.count > l.limit
+}
+
+type tokenLimit int
+
+const (
+	runnerLimit  tokenLimit = 4
+	verdictLimit tokenLimit = 1
+)
+
+// tokenLimiter limits what one token has running at a time and how many
+// requests it makes in a minute.
+type tokenLimiter struct {
+	rate    *windowLimiter
+	mutex   sync.Mutex
+	running map[string]tokenLimit
+}
+
+func newTokenLimiter(now func() time.Time) *tokenLimiter {
+	return &tokenLimiter{rate: newWindowLimiter(now, maxPerMinute), running: map[string]tokenLimit{}}
+}
+
+func (l *tokenLimiter) admit(token string, limit tokenLimit) (release func(), admitted bool) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	if l.running[token] >= limit {
+		return nil, false
+	}
+	if _, over := l.rate.exceeded(token); over {
+		return nil, false
+	}
+	l.running[token]++
+	return func() {
+		l.mutex.Lock()
+		defer l.mutex.Unlock()
+		if l.running[token]--; l.running[token] == 0 {
+			delete(l.running, token)
+		}
+	}, true
 }
 
 // clientAddress groups an IPv6 network, because one client can use all of it.

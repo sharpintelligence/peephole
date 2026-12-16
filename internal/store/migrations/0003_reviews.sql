@@ -35,6 +35,8 @@ CREATE TABLE review_claims (
     head_sha text NOT NULL,
     base_branch text NOT NULL,
     questions_version integer NOT NULL,
+    incomplete_questions text[] NOT NULL DEFAULT '{}',
+    submissions integer NOT NULL DEFAULT 0,
     claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
     used_at timestamptz,
@@ -48,9 +50,49 @@ CREATE TABLE verdicts (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id bigint NOT NULL REFERENCES reviews (id),
     claim_id bigint NOT NULL UNIQUE REFERENCES review_claims (id),
+    pull_request_id bigint NOT NULL REFERENCES pull_requests (id),
+    head_sha text NOT NULL,
+    holds boolean NOT NULL,
     report jsonb NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    expires_at timestamptz NOT NULL
+    expires_at timestamptz NOT NULL,
+    CHECK (holds = (report->>'recommendation' IS DISTINCT FROM 'merge' OR report->>'risk' IS NOT DISTINCT FROM 'high'))
 );
 
-CREATE INDEX verdicts_by_review ON verdicts (review_id);
+CREATE INDEX verdicts_by_commit ON verdicts (pull_request_id, head_sha, holds DESC, id DESC);
+
+CREATE FUNCTION refuse_merge_of_held_commit() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM pull_requests WHERE id = NEW.pull_request_id FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM verdicts WHERE pull_request_id = NEW.pull_request_id AND head_sha = NEW.head_sha AND holds) THEN
+        RAISE EXCEPTION 'a reviewer holds commit %, which is final', NEW.head_sha
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER verdicts_after_a_hold
+    BEFORE INSERT ON verdicts
+    FOR EACH ROW WHEN (NOT NEW.holds) EXECUTE FUNCTION refuse_merge_of_held_commit();
+
+CREATE TRIGGER reviews_after_a_hold
+    BEFORE INSERT ON reviews
+    FOR EACH ROW EXECUTE FUNCTION refuse_merge_of_held_commit();
+
+CREATE FUNCTION refuse_verdict_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'verdicts are final: % refused', TG_OP
+        USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+CREATE TRIGGER verdicts_refuse_row_change
+    BEFORE UPDATE OR DELETE ON verdicts
+    FOR EACH ROW EXECUTE FUNCTION refuse_verdict_change();
+
+CREATE TRIGGER verdicts_refuse_truncate
+    BEFORE TRUNCATE ON verdicts
+    FOR EACH STATEMENT EXECUTE FUNCTION refuse_verdict_change();

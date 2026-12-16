@@ -32,3 +32,20 @@ func TestArchiveKeepsTheRedirectAddressOutOfErrors(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func TestPublic(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, routes{
+		"/repos/acme/open": `{"private": false, "visibility": "public"}`, "/repos/acme/closed": `{"private": true, "visibility": "private"}`,
+		"/repos/acme/internal": `{"private": false, "visibility": "internal"}`, "/repos/acme/odd": `{}`,
+	})
+	for name, want := range map[string]bool{"acme/open": true, "acme/closed": false, "acme/internal": false, "acme/odd": false} {
+		if public, err := client.Public(t.Context(), "acme/shop", name); err != nil || public != want {
+			t.Errorf("%s: public = %t, %v", name, public, err)
+		}
+	}
+	if _, err := client.Public(t.Context(), "acme/shop", "acme/absent"); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("error = %v", err)
+	}
+}

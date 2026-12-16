@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -21,11 +20,19 @@ import (
 const (
 	userAgent         = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxMetadataBytes  = 32 << 20
-	maxNoteBytes      = 16 << 10
+	maxNoteBytes      = 32 << 10
 	maxNotesPerUpdate = 12
 	maxAllNotesBytes  = 128 << 10
 	gitHubHost        = "github.com/"
 	gitHubRegistry    = "ghcr.io/"
+	releasesPerPage   = 100
+
+	notesUnknown = "no public source of release notes is known for an update"
+	notesAbsent  = "no release was found for an update"
+	notesTooMany = "older releases between the two versions are left out"
+	notesTooOld  = "there may be more releases between the two versions than GitHub listed"
+	notesCut     = "the notes of a release are cut"
+	notesEmpty   = "a release has no notes"
 )
 
 var (
@@ -43,18 +50,25 @@ type Endpoints struct {
 
 func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
 	source, err := d.source(ctx, update)
-	var releases []github.Release
-	if err == nil {
-		releases, err = d.releases(ctx, repository, source, update)
+	if errors.Is(err, errNoSource) {
+		material.Miss(review.NotesSection, notesUnknown, describe(update))
+		return nil
 	}
-	if mustStop(ctx, err) {
+	if err != nil {
 		return err
 	}
+	releases, complete, err := d.releases(ctx, repository, source, update)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		material.Miss(review.NotesSection, notesTooOld, describe(update))
+	}
 	if len(releases) == 0 {
-		material.Unavailable = append(material.Unavailable, "no release notes were found for "+describe(update))
+		material.Miss(review.NotesSection, notesAbsent, describe(update))
 	}
 	if len(releases) > maxNotesPerUpdate {
-		material.Unavailable = append(material.Unavailable, fmt.Sprintf("only the newest %d of %d release notes of %s are included", maxNotesPerUpdate, len(releases), describe(update)))
+		material.Miss(review.NotesSection, notesTooMany, describe(update))
 		releases = releases[:maxNotesPerUpdate]
 	}
 	used := 0
@@ -62,47 +76,66 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 		used += len(note.Text)
 	}
 	for _, release := range releases {
+		name := update.Package + " " + release.Tag
 		text := review.Visible(release.Body)
+		if strings.TrimSpace(text) == "" {
+			material.Miss(review.NotesSection, notesEmpty, name)
+		}
 		limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used))
 		if len(text) > limit {
-			material.Unavailable = append(material.Unavailable, "the release notes of "+review.Visible(update.Package+" "+release.Tag)+" were cut")
+			material.Miss(review.NotesSection, notesCut, name)
 			text = review.Cut(text, limit)
 		}
 		used += len(text)
-		material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{Package: update.Package, Version: review.Visible(release.Tag), URL: release.URL, Text: text})
+		material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
+			Package: review.Visible(update.Package), Version: review.Visible(release.Tag), URL: review.Visible(release.URL), Text: text,
+		})
 	}
 	return nil
 }
 
-func (d *Desk) releases(ctx context.Context, repository, source string, update facts.Update) ([]github.Release, error) {
+// releases returns the releases after the old version up to the new one. It
+// reports false when GitHub's list may have ended before the old version.
+func (d *Desk) releases(ctx context.Context, repository, source string, update facts.Update) (found []github.Release, complete bool, err error) {
+	public, err := d.GitHub.Public(ctx, repository, source)
+	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
 	published, err := d.GitHub.Releases(ctx, repository, source)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	before, beforeKnown := version.Parse(update.OldVersion)
 	after, afterKnown := version.Parse(update.NewVersion)
-	var found []github.Release
+	reachedOld, hasNew := false, false
 	for _, release := range published {
 		if release.Draft {
 			continue
 		}
 		current, comparable := version.Parse(release.Tag)
+		reachedOld = reachedOld || beforeKnown && comparable && current.Compare(before) <= 0
 		between := beforeKnown && afterKnown && comparable && current.Compare(before) > 0 && current.Compare(after) <= 0
-		if between || isRelease(release.Tag, update.NewVersion) {
+		isNew := isRelease(release.Tag, update.NewVersion)
+		hasNew = hasNew || isNew
+		if between || isNew {
 			found = append(found, release)
 		}
 	}
-	if update.NewVersion == "" || slices.ContainsFunc(found, func(release github.Release) bool { return isRelease(release.Tag, update.NewVersion) }) {
-		return found, nil
+	complete = reachedOld || len(published) < releasesPerPage
+	if update.NewVersion == "" || hasNew {
+		return found, complete, nil
 	}
 	single, err := d.GitHub.Release(ctx, repository, source, update.NewVersion)
 	if errors.Is(err, github.ErrNotFound) {
-		return found, nil
+		return nil, complete, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return append(found, single), nil
+	return append(found, single), complete, nil
 }
 
 func isRelease(tag, wanted string) bool {
@@ -195,8 +228,14 @@ func (d *Desk) fetch(ctx context.Context, address string, out any) error {
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+		return errNoSource
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("the registry answered %d", response.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(response.Body, maxMetadataBytes)).Decode(out)
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxMetadataBytes)).Decode(out); err != nil {
+		return fmt.Errorf("%w: %w", errNoSource, err)
+	}
+	return nil
 }

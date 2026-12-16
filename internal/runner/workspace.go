@@ -40,25 +40,33 @@ func writeBundle(workspace string, bundle review.Bundle) error {
 	return nil
 }
 
-// readVerdict never follows a link out of the result directory, because the
-// command chooses what the file is.
-func readVerdict(workspace string) ([]byte, error) {
-	root, err := os.OpenRoot(filepath.Join(workspace, resultDirectory))
+// readVerdict reads the file through a directory that was opened before the
+// command ran, because the command can replace everything in its workspace. It
+// opens the file without waiting and checks what it opened, so that neither a
+// link nor a pipe gets in its way.
+func readVerdict(result *os.Root) ([]byte, error) {
+	named, err := result.Lstat(verdictName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
 	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(verdictName)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
-	}
-	if !info.Mode().IsRegular() || info.Size() > review.MaxReportBytes {
-		return nil, fmt.Errorf("%w: it must be a regular file of at most %d bytes", errNoVerdict, review.MaxReportBytes)
-	}
-	file, err := root.Open(verdictName)
+	file, err := result.OpenFile(verdictName, os.O_RDONLY|openWithoutWaiting, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
 	}
 	defer func() { _ = file.Close() }()
-	return io.ReadAll(io.LimitReader(file, review.MaxReportBytes+1))
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(named, opened) {
+		return nil, fmt.Errorf("%w: it must be a regular file", errNoVerdict)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, review.MaxReportBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errNoVerdict, err)
+	}
+	if len(content) > review.MaxReportBytes {
+		return nil, fmt.Errorf("%w: it has more than %d bytes", errNoVerdict, review.MaxReportBytes)
+	}
+	return content, nil
 }

@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	defaultReviewListen    = ":8081"
 	defaultClaimLifetime   = 45 * time.Minute
 	minimumClaimLifetime   = 5 * time.Minute
 	maximumClaimLifetime   = 4 * time.Hour
@@ -20,9 +21,11 @@ const (
 	maximumClaimsPerRunner = 100
 )
 
-// Reviews controls the interface through which runners review updates.
+// Reviews controls the interface through which runners review updates. It has
+// its own address, because metrics name the watched repositories to anyone.
 type Reviews struct {
 	Enabled         bool                 `yaml:"enabled"`
+	Listen          string               `yaml:"listen"`
 	ClaimLifetime   *strictyaml.Duration `yaml:"claim_lifetime"`
 	VerdictLifetime *strictyaml.Duration `yaml:"verdict_lifetime"`
 	MaxAttempts     *int                 `yaml:"max_attempts"`
@@ -30,6 +33,9 @@ type Reviews struct {
 }
 
 func (r *Reviews) applyDefaults() {
+	if r.Listen == "" {
+		r.Listen = defaultReviewListen
+	}
 	fillIn(&r.ClaimLifetime, strictyaml.Duration(defaultClaimLifetime))
 	fillIn(&r.VerdictLifetime, strictyaml.Duration(defaultVerdictLifetime))
 	fillIn(&r.MaxAttempts, defaultMaxAttempts)

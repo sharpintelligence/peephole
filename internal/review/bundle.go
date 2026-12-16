@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"fmt"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -18,9 +19,10 @@ const (
 	// QuestionsVersion identifies the wording of the prompts.
 	QuestionsVersion = 1
 
-	promptSectionLimit = 24 << 10
+	promptSectionLimit = 48 << 10
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
+	sectionCut         = "it was cut to fit this prompt"
 )
 
 //go:embed questions/v1/*.md.tmpl
@@ -49,19 +51,47 @@ type Mention struct {
 	Text string `json:"text"`
 }
 
-// Material is the text a reviewer reads. Strangers wrote most of it.
-// Unavailable says what could not be read or was cut.
+// Section is one part of the material.
+type Section string
+
+// Sections of the material.
+const (
+	DiffSection     Section = "diff"
+	NotesSection    Section = "release_notes"
+	MentionsSection Section = "mentions"
+)
+
+var sectionNames = map[Section]string{DiffSection: "the diff", NotesSection: "the release notes", MentionsSection: "the repository lines"}
+
+// Gap is something that was left out of the material. Reason is written by
+// peephole. Detail can repeat names chosen by strangers.
+type Gap struct {
+	Section Section `json:"section"`
+	Reason  string  `json:"reason"`
+	Detail  string  `json:"detail,omitempty"`
+}
+
+// Material is the text a reviewer reads. Strangers wrote most of it. Gaps
+// lists everything that is known to be missing from it.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
 	Mentions     []Mention     `json:"mentions"`
-	Unavailable  []string      `json:"unavailable"`
+	Gaps         []Gap         `json:"gaps"`
 }
 
-// Prompt is one question with everything needed to answer it.
+// Miss records a gap.
+func (m *Material) Miss(section Section, reason, detail string) {
+	m.Gaps = append(m.Gaps, Gap{Section: section, Reason: reason, Detail: Visible(detail)})
+}
+
+// Prompt is one question with everything needed to answer it. Incomplete says
+// what is missing from its material; while it is not empty the question
+// cannot support a merge.
 type Prompt struct {
-	Question Question `json:"question"`
-	Text     string   `json:"prompt"`
+	Question   Question `json:"question"`
+	Text       string   `json:"prompt"`
+	Incomplete []string `json:"incomplete"`
 }
 
 // Bundle is everything a reviewer is given about one change.
@@ -100,63 +130,139 @@ type Receipt struct {
 	ExpiresAt      time.Time      `json:"expires_at"`
 }
 
+// IncompleteQuestions lists the questions that cannot support a merge,
+// because something is missing from what they are about.
+func (b Bundle) IncompleteQuestions() []string {
+	questions := []string{}
+	for _, prompt := range b.Questions {
+		if len(prompt.Incomplete) > 0 {
+			questions = append(questions, string(prompt.Question))
+		}
+	}
+	return questions
+}
+
 // NewBundle adds the prompts to the facts and the material.
 func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Facts: snapshot, Material: material}
 	for _, question := range RequiredQuestions() {
 		var text strings.Builder
-		if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", newPromptData(question, snapshot, material)); err != nil {
+		data := newPromptData(question, snapshot, material)
+		if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
 			return Bundle{}, err
 		}
-		bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String()})
+		bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
 	}
 	return bundle, nil
 }
 
+var sectionsOf = map[Question][]Section{
+	ShouldExist:     {NotesSection, MentionsSection},
+	Migrations:      {NotesSection},
+	BreakingChanges: {NotesSection, MentionsSection},
+	SecurityFixes:   {NotesSection},
+	CompanionPins:   {DiffSection, MentionsSection},
+}
+
 type promptData struct {
-	Question    Question
-	Fence       string
-	Update      string
-	Diff        string
-	Notes       string
-	Mentions    string
-	Unavailable string
+	Fence      string
+	Update     string
+	Diff       string
+	Notes      string
+	Mentions   string
+	Missing    string
+	Incomplete []string
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
-	var update, diff, notes, mentions strings.Builder
-	_, _ = fmt.Fprintf(&update, "title: %s\n", snapshot.Title)
-	for _, change := range snapshot.Updates {
-		if change.Indirect {
-			continue
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}}
+	var missing strings.Builder
+	miss := func(section Section, reason string) {
+		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
+			data.Incomplete = append(data.Incomplete, entry)
 		}
-		_, _ = fmt.Fprintf(&update, "%s %s: %s %s -> %s %s in %s\n", change.Datasource, change.Package,
-			change.OldVersion, change.OldDigest, change.NewVersion, change.NewDigest, strings.Join(change.Files, ", "))
 	}
-	for _, name := range snapshot.Removed {
-		_, _ = fmt.Fprintf(&update, "removed: %s\n", name)
+	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material)}
+	for _, section := range sectionsOf[question] {
+		for _, gap := range material.Gaps {
+			if gap.Section == section {
+				miss(section, gap.Reason)
+				_, _ = fmt.Fprintf(&missing, "%s: %s\n", gap.Reason, gap.Detail)
+			}
+		}
+		text, whole := fit(texts[section])
+		if !whole {
+			miss(section, sectionCut)
+		}
+		texts[section] = text
 	}
-	for _, file := range material.Diff {
-		_, _ = fmt.Fprintf(&diff, "file: %s\n%s\n", file.Path, file.Patch)
+	update, whole := fit(describeUpdates(snapshot))
+	if !whole {
+		data.Incomplete = append(data.Incomplete, "the list of updates: "+sectionCut)
 	}
-	for _, note := range material.ReleaseNotes {
-		_, _ = fmt.Fprintf(&notes, "%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text)
-	}
-	for _, mention := range material.Mentions {
-		_, _ = fmt.Fprintf(&mentions, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
-	}
-	return promptData{
-		Question: question, Fence: rand.Text(), Update: section(update.String()), Diff: section(diff.String()), Notes: section(notes.String()),
-		Mentions: section(mentions.String()), Unavailable: section(strings.Join(material.Unavailable, "\n")),
-	}
+	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
+	data.Missing, _ = fit(missing.String())
+	return data
 }
 
-func section(text string) string {
+func describeUpdates(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
+	for _, update := range snapshot.Updates {
+		if update.Indirect {
+			continue
+		}
+		_, _ = fmt.Fprintf(&text, "%s %s: %s %s -> %s %s in %s\n", update.Datasource, update.Package,
+			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
+	}
+	for _, name := range snapshot.Removed {
+		_, _ = fmt.Fprintf(&text, "removed: %s\n", name)
+	}
+	return text.String()
+}
+
+func describeDiff(material Material) string {
+	var text strings.Builder
+	for _, file := range material.Diff {
+		_, _ = fmt.Fprintf(&text, "file: %s\n%s\n", file.Path, file.Patch)
+	}
+	return text.String()
+}
+
+func describeMentions(material Material) string {
+	var text strings.Builder
+	for _, mention := range material.Mentions {
+		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
+	}
+	return text.String()
+}
+
+// describeNotes gives every release an equal share when they do not all fit,
+// so that a padded one cannot push out the others.
+func describeNotes(material Material) string {
+	entries := make([]string, len(material.ReleaseNotes))
+	total := 0
+	for index, note := range material.ReleaseNotes {
+		entries[index] = Visible(fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text))
+		total += len(entries[index])
+	}
+	if total > promptSectionLimit {
+		for index, entry := range entries {
+			entries[index] = Cut(entry, promptSectionLimit/len(entries)) + "\n\n"
+		}
+	}
+	return strings.Join(entries, "")
+}
+
+// fit makes text readable and short enough for a prompt. It reports false
+// when anything was left out, here or before.
+func fit(text string) (fitted string, whole bool) {
 	text = strings.TrimSpace(Visible(text))
 	if text == "" {
-		return nothing
+		return nothing, true
 	}
-	return Cut(text, promptSectionLimit)
+	fitted = Cut(text, promptSectionLimit)
+	return fitted, !strings.Contains(fitted, cutNote)
 }
 
 // Cut shortens text to at most limit bytes of whole characters and says so.

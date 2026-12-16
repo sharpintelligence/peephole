@@ -4,16 +4,18 @@ A runner lets something outside peephole review an update: a model, an agent in 
 
 A verdict cannot merge anything. It can hold an update or stop objecting to one that the code checks already accept.
 
+A hold is final for its commit, and so is a verdict with `risk: high`. No later review, expiry, revoked token or restored branch undoes it. Only a new commit is reviewed again. If a person disagrees with a hold, they merge the update themselves or have the bot push a new commit.
+
 ## Quick start
 
 Set `reviews.enabled: true` in `config.yaml`, then:
 
 ```sh
 peephole token create --config config.yaml builder > runner-token
-peephole run-reviewer --url http://peephole:8080 --token-file runner-token -- ./review.sh
+peephole run-reviewer --url http://peephole:8081 --token-file runner-token -- ./review.sh
 ```
 
-`token create` prints the token once. peephole keeps only its SHA-256. `token list` shows names and dates. `token revoke --config config.yaml <id>` ends a token at once: the runner is refused, claims it holds cannot be submitted, and verdicts it already delivered stop counting, so those updates are reviewed again.
+`token create` prints the token once. peephole keeps only its SHA-256. `token list` shows names and dates. `token revoke --config config.yaml <id>` ends a token at once: the runner is refused, the reviews it holds are offered to others without counting its attempts, and its approvals stop counting, so those updates are reviewed again. Its holds stay.
 
 ## `run-reviewer`
 
@@ -23,7 +25,7 @@ It claims one review at a time, runs the command, and submits the file the comma
 | --- | --- | --- |
 | `--url` | required | Address of peephole |
 | `--token-file` | required | File with the runner token, read once at start |
-| `--timeout` | `30m` | Ends the command and everything it started. It also ends one minute before the claim expires. |
+| `--timeout` | `30m` | Ends the command and its process group. It also ends one minute before the claim expires. |
 | `--interval` | `1m` | Pause when there is nothing to review or something failed |
 | `--once` | off | Try one review, then exit |
 | `--pass-env NAME` | none | Give the command this variable as well. Repeatable. |
@@ -42,9 +44,9 @@ The command starts in a temporary directory that is removed afterwards:
 | `PEEPHOLE_VERDICT_FILE` | Where to write the verdict: a regular file of at most 256 KiB |
 | `PEEPHOLE_HEAD_SHA` | The commit under review |
 
-Besides these it gets only `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and what `--pass-env` names. No token is in its environment, arguments or directory. If the command fails, is stopped or writes no file, nothing is submitted and the claim expires.
+Besides these it gets only `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and what `--pass-env` names. A command with a relative path is looked up in the directory `run-reviewer` was started in. No token is in its environment, arguments or directory. If the command fails, is stopped or writes no file, nothing is submitted and the claim expires.
 
-`run-reviewer` is not a sandbox. The command runs as the same user, so it could read the token file by its path. If it runs an agent, let it start that agent in a container or another account without access to that file or to any credential worth stealing.
+`run-reviewer` is not a sandbox. The command runs as the same user, so it could read the token file by its path. A process that starts its own session (`setsid`) survives both the timeout and the end of the command; only a container or a cgroup can guarantee that nothing is left running. If it runs an agent, let it start that agent in a container or another account without access to that file or to any credential worth stealing.
 
 ### A small review script
 
@@ -112,11 +114,11 @@ printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
-A source is an `https` URL or `path:line` (or `path:first-last`) in the repository. Anything else is dropped. A claim left without a source counts as unchecked and is added to `unchecked`. A question is checked when it has an answer other than `unknown` and at least one claim, and every claim has a source. `merge` is refused unless all five questions are checked and allow it. `hold` needs no sources. peephole checks the form of a source, not whether it says what the claim says.
+A source is an `https` URL or `path:line` (or `path:first-last`) in the repository. Anything else is dropped. A claim left without a source counts as unchecked and is added to `unchecked`. A question is checked when it has an answer other than `unknown` and at least one claim, and every claim has a source. `merge` is refused unless all five questions are checked and allow it, and nothing is missing from the material they are about. `hold` needs no sources. peephole checks the form of a source, not whether it says what the claim says.
 
 ## API
 
-All requests carry `Authorization: Bearer <token>`. peephole speaks plain HTTP, so put TLS in front of it when the network is not trusted.
+All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.listen` (`:8081`), apart from `/metrics`, which names your repositories to anyone who can reach it.
 
 | Request | Token | Answer |
 | --- | --- | --- |
@@ -142,9 +144,9 @@ All requests carry `Authorization: Bearer <token>`. peephole speaks plain HTTP, 
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
-      "unavailable": ["no release notes were found for …"]
+      "gaps": [{"section": "release_notes", "reason": "no release was found for an update", "detail": "ghcr.io/acme/web v1.2.4"}]
     },
-    "questions": [{"question": "should_exist", "prompt": "…"}]
+    "questions": [{"question": "should_exist", "prompt": "…", "incomplete": ["the release notes: no release was found for an update"]}]
   }
 }
 ```
@@ -153,7 +155,21 @@ All requests carry `Authorization: Bearer <token>`. peephole speaks plain HTTP, 
 {"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
 ```
 
-`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository near the package's name, its old version or its old digest. Files that usually hold secrets are left out of `mentions`. `unavailable` names what is missing or was cut.
+`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository near the package's name, its old version or its old digest. Release notes are read only from public repositories.
+
+### When something is missing
+
+Everything known to be missing or cut is listed in `gaps`, for the section `diff`, `release_notes` or `mentions`. That includes files that may hold secrets, files that are not text, long files, submodules, and updates without a public source of release notes. Each question names the gaps that concern it in `incomplete`, and its prompt says the same outside the untrusted text. A question with an entry in `incomplete` cannot support `merge`, whatever the answer. Such an update can only be held, so a person has to merge it.
+
+| Question | Depends on |
+| --- | --- |
+| `should_exist`, `breaking_changes` | `release_notes`, `mentions` |
+| `migrations`, `security_fixes` | `release_notes` |
+| `companion_pins` | `diff`, `mentions` |
+
+Images outside `ghcr.io`, for example, have no known source of release notes. If a registry or GitHub does not answer, nothing is offered until it does.
+
+### Refusals
 
 A refusal changes nothing, except that `head-moved` also voids the review:
 
@@ -166,26 +182,47 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 401 | `unauthorized` | Token unknown, revoked or of the wrong kind |
 | 403 | `wrong-review` | The verdict token belongs to another review |
 | 403 | `token-expired` | The claim ended |
+| 403 | `too-many-submissions` | The claim has used up its ten tries. The review is offered again. |
 | 404 | `review-unknown` | No such review |
 | 409 | `review-unavailable` | Claimed by a runner, finished, withdrawn or out of attempts. Try the next one. |
 | 409 | `too-many-claims` | The runner holds as many reviews as it may |
 | 409 | `token-used` | A verdict was already recorded with this token |
 | 409 | `wrong-commit` | `head_sha` is not the commit under review |
-| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed |
+| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed, or the claim was ended |
+| 409 | `commit-held` | Another review already holds this commit |
 | 413 | `too-large` | More than 256 KiB |
 | 422 | `malformed` | The verdict does not fit the schema |
-| 422 | `unsupported-merge` | `merge` without a checked answer that allows it |
-| 429 | `too-many-failures` | Ten wrong tokens from this address within a minute. Wait for `Retry-After`. |
+| 422 | `unsupported-merge` | `merge` without a checked answer that allows it, or with incomplete material |
+| 429 | `too-many-failures` | A wrong token, after ten others from this address within a minute |
 | 500 | `internal` | See peephole's log |
-| 503 | `busy`, `head-unknown` | Too many requests at once, or GitHub did not answer. Try again. |
+| 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |
 
-The verdict token stays valid after a refusal until it expires, so a malformed verdict can be corrected. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
+The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
 
-Wrong tokens are counted by network address. Runners behind one proxy or NAT share a count, so an agent that guesses tokens can delay them for a minute.
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Requests at once | 1 for each verdict token, 4 for each runner token, 16 in all |
+| Requests a minute | 120 for each token |
+| Time for a request body to arrive | 5 seconds |
+| Tries for each claim | 10 |
+
+A token is checked before anything else is done for a request. A wrong token costs one database lookup and nothing more, and wrong tokens never cause a valid one to be refused.
+
+### Behind a proxy
+
+peephole speaks plain HTTP. If runners reach it over a network you do not trust, put a proxy in front that
+
+- ends TLS,
+- forwards only `/runner/v1/`,
+- limits requests and connections for each client, because peephole sees only the proxy's address and cannot tell clients apart. Without that, a flood of wrong tokens can slow down everyone,
+- limits bodies to 256 KiB and the time they may take,
+- passes on `Authorization` and does not log it.
 
 ## Writing a runner
 
-1. List the reviews, claim one, and go on to the next when the answer is `review-unavailable`. Stop when it is `unauthorized`.
+1. List the reviews, claim one, and go on to the next when the answer is `review-unavailable`. Stop when it is `unauthorized` or `too-many-failures`: both mean that the token is wrong.
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
 3. Give the reviewer no credential that can write to the repository, and none for the merger.
 4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.

@@ -93,9 +93,11 @@ CI runs the update's code before any of this. Give pull requests of the bot no s
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its verdict. That includes a push that puts an earlier commit back. A verdict that expired leads to a new review.
+The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
 
-A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-risk` when the reviewer recommends a merge and still calls the risk high, which needs a person. The verdict of a runner whose token was revoked no longer counts. [Runners](runners.md) describes the interface.
+A hold is different: it is final for its commit. The database refuses to open a review or record an approval for a commit that a reviewer has held, and a hold is always read before any approval.
+
+A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-risk` when the reviewer recommends a merge and still calls the risk high, which needs a person. The approvals of a runner whose token was revoked no longer count; its holds do. [Runners](runners.md) describes the interface.
 
 ## How long facts last
 

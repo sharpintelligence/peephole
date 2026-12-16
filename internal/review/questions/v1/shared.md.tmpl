@@ -27,15 +27,20 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "answer"}}
-What could not be read:
-BEGIN UNTRUSTED {{.Fence}}
-{{.Unavailable}}
-END UNTRUSTED {{.Fence}}
+{{if .Incomplete}}Something is missing from the text above:
+{{range .Incomplete}}- {{.}}
+{{end}}This question cannot support a merge. Answer "unknown", unless what you read already speaks against the update.
 
+Details of what is missing:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Missing}}
+END UNTRUSTED {{.Fence}}
+{{else}}Nothing is known to be missing from the text above.
+{{end}}
 Reply with one JSON object and nothing else:
 {"answer": "yes", "claims": [{"text": "one short sentence", "sources": ["https://... or path:line"]}]}
 
 - "answer" is "yes", "no" or "unknown".
 - Give at least one claim. Each claim needs a source you actually read: a URL shown above, or path:line.
-- If what you need is missing or cut, answer "unknown". A wrong "yes" or "no" is worse than "unknown".
+- If what you need is missing, answer "unknown". A wrong "yes" or "no" is worse than "unknown".
 {{end}}

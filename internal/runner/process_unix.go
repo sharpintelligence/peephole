@@ -7,8 +7,11 @@ import (
 	"syscall"
 )
 
-// killWholeGroup makes a timeout end everything the command started. The
-// returned function ends what is left once the command has finished.
+const openWithoutWaiting = syscall.O_NONBLOCK
+
+// killWholeGroup makes a timeout end the command and its process group. The
+// returned function ends what is left of the group once the command has
+// finished. A process that starts its own session is out of reach.
 func killWholeGroup(command *exec.Cmd) (cleanUp func()) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	kill := func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }

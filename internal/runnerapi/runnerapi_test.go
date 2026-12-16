@@ -17,7 +17,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -487,35 +486,45 @@ func TestWrongTokensAreSlowedDown(t *testing.T) {
 	}
 }
 
-func TestTooManyRequestsAtOnceAreRefused(t *testing.T) {
+func TestOneTokenCannotTakeEveryPlace(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, 7)
-	assignment := f.claim(t, f.offers(t, f.token)[0].ID)
-	const slots = 16
-	arrived, release := make(chan struct{}, slots), make(chan struct{})
-	blocking := &blockingStore{Store: f.database, arrived: arrived, release: release}
+	_, other := f.newToken(t, "other")
+	blocking := &blockingStore{Store: f.database, arrived: make(chan struct{}), release: make(chan struct{})}
 	handler := runnerapi.New(runnerapi.Options{
 		Store: blocking, GitHub: f.gitHub, Logger: slog.New(slog.DiscardHandler), Metrics: &metrics.Registry{}, Now: time.Now,
 	})
-	request := func() *httptest.ResponseRecorder {
+	request := func(ctx context.Context, token string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
-		incoming := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/runner/v1/reviews", nil)
-		incoming.Header.Set("Authorization", "Bearer "+assignment.VerdictToken)
+		incoming := httptest.NewRequestWithContext(ctx, http.MethodGet, "/runner/v1/reviews", nil)
+		incoming.Header.Set("Authorization", "Bearer "+token)
 		handler.ServeHTTP(recorder, incoming)
 		return recorder
 	}
 	var group sync.WaitGroup
-	for range slots {
-		group.Go(func() { request() })
+	occupy := func(token string) {
+		for range 4 {
+			group.Go(func() { request(t.Context(), token) })
+			<-blocking.arrived
+		}
 	}
-	for range slots {
-		<-arrived
-	}
-	if recorder := request(); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" {
+	occupy(f.token)
+	if recorder := request(t.Context(), f.token); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" {
 		t.Errorf("answer = %d %s", recorder.Code, recorder.Body.String())
 	}
-	close(release)
+	occupy(other)
+	for index := range 2 {
+		_, token := f.newToken(t, fmt.Sprintf("more-%d", index))
+		occupy(token)
+	}
+	_, waiting := f.newToken(t, "waiting")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if recorder := request(ctx, waiting); recorder.Code != http.StatusServiceUnavailable {
+		t.Errorf("answer = %d %s", recorder.Code, recorder.Body.String())
+	}
+	close(blocking.release)
 	group.Wait()
 }
 
@@ -525,14 +534,10 @@ type blockingStore struct {
 	release chan struct{}
 }
 
-func (b *blockingStore) Runner(context.Context, string) (int64, error) {
+func (b *blockingStore) Offers(context.Context, store.ClaimLimits) ([]review.Offer, error) {
 	b.arrived <- struct{}{}
 	<-b.release
-	return 0, errors.New("released")
-}
-
-func (b *blockingStore) CheckVerdictToken(context.Context, string, int64) (facts.Subject, error) {
-	return facts.Subject{}, errors.New("not used")
+	return nil, nil
 }
 
 func TestDatabaseFailureIsAnInternalError(t *testing.T) {

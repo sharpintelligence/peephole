@@ -19,10 +19,14 @@ import (
 )
 
 const (
-	maxDiffBytes       = 256 << 10
-	maxDirectUpdates   = 20
-	unavailableFiles   = "the files of the repository could not be searched"
-	unavailableUpdates = "only the first %d updates have release notes"
+	maxDiffBytes     = 256 << 10
+	maxDirectUpdates = 20
+
+	archiveTooLarge = "the repository is too large to search"
+	archiveBroken   = "the files of the repository could not be read"
+	diffCut         = "a file's diff is cut"
+	diffMissing     = "a file has no diff"
+	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 )
 
 // GitHub is the part of the GitHub client used here.
@@ -31,6 +35,7 @@ type GitHub interface {
 	Archive(ctx context.Context, repository, sha string) ([]byte, error)
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
 	Releases(ctx context.Context, credentialRepository, upstream string) ([]github.Release, error)
+	Public(ctx context.Context, credentialRepository, name string) (bool, error)
 }
 
 // Store keeps the reviews.
@@ -62,8 +67,10 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	return d.Store.AddReview(ctx, lease, snapshot, material)
 }
 
+// collect fails when something may work next time, such as a registry that
+// does not answer. What will stay missing becomes a gap.
 func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
-	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Unavailable: []string{}}
+	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
 		return review.Material{}, err
@@ -74,39 +81,37 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 		if update.Indirect {
 			continue
 		}
-		if direct == maxDirectUpdates {
-			material.Unavailable = append(material.Unavailable, fmt.Sprintf(unavailableUpdates, maxDirectUpdates))
-			break
+		if direct++; direct > maxDirectUpdates {
+			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
+			continue
 		}
-		direct++
 		if err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material); err != nil {
 			return review.Material{}, err
 		}
 	}
 	archive, err := d.GitHub.Archive(ctx, snapshot.Subject.Repository, snapshot.Subject.HeadSHA)
-	if err == nil {
-		err = addMentions(&material, archive, snapshot.Updates)
-	}
-	if mustStop(ctx, err) {
-		return review.Material{}, err
+	if errors.Is(err, github.ErrIncomplete) {
+		material.Miss(review.MentionsSection, archiveTooLarge, "")
+		return material, nil
 	}
 	if err != nil {
-		material.Unavailable = append(material.Unavailable, unavailableFiles)
+		return review.Material{}, err
+	}
+	if err := addMentions(&material, archive, snapshot.Updates); err != nil {
+		material.Miss(review.MentionsSection, archiveBroken, "")
 	}
 	return material, nil
-}
-
-func mustStop(ctx context.Context, err error) bool {
-	var limited *github.RateLimitError
-	return ctx.Err() != nil || errors.As(err, &limited) || errors.Is(err, github.ErrCredentials)
 }
 
 func addDiff(material *review.Material, files []change.File) {
 	left := maxDiffBytes
 	for _, file := range files {
 		patch := review.Visible(file.Patch)
+		if patch == "" {
+			material.Miss(review.DiffSection, diffMissing, file.Path)
+		}
 		if len(patch) > left {
-			material.Unavailable = append(material.Unavailable, "the diff was cut at "+review.Visible(file.Path))
+			material.Miss(review.DiffSection, diffCut, file.Path)
 			patch = review.Cut(patch, left)
 		}
 		left = max(0, left-len(patch))

@@ -222,6 +222,8 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 
 ## Writing a runner
 
+[Replay](replay.md) runs your command on recorded updates and counts what it misses.
+
 1. List the reviews, claim one, and go on to the next when the answer is `review-unavailable`. Stop when it is `unauthorized` or `too-many-failures`: both mean that the token is wrong.
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
 3. Give the reviewer no credential that can write to the repository, and none for the merger.

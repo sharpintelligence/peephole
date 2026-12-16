@@ -36,6 +36,10 @@ coverage:
     go test -race -coverprofile=coverage.out ./...
     go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'
 
+# check the code against the synthetic updates, or score a reviewer: just replay -- ./review.sh
+replay *args:
+    go run ./cmd/peephole replay run --cases cases/synthetic {{args}}
+
 # start a throwaway Postgres for the tests and print the variable that selects it
 database:
     docker run -d --rm --name peephole-test-database -e POSTGRES_PASSWORD=peephole -e POSTGRES_DB=peephole_test -p 127.0.0.1:{{test_database_port}}:5432 {{test_database_image}} -c max_connections=500

@@ -28,6 +28,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `material` | Collects the diff, release notes and mentions for that bundle |
 | `runnerapi` | HTTP interface for runners |
 | `runner` | Reference runner behind `peephole run-reviewer` |
+| `replay` | Recorded updates, and the scores of reviewers and code checks on them |
 | `store` | Postgres: leases, soak ledger, snapshots, decision log, runner tokens, reviews and verdicts |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 

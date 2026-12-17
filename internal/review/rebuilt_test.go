@@ -56,6 +56,9 @@ func TestARebuildWithoutNotesIsExplainedToTheReviewer(t *testing.T) {
 		if strings.Contains(outside, packages) {
 			t.Errorf("%s: the name of a package stands outside the fence", question)
 		}
+		if question == review.ShouldExist && (strings.Contains(prompt.Text, "named below") || strings.Contains(prompt.Text, "are listed")) {
+			t.Error("should_exist points to a list it does not show")
+		}
 		if strings.Contains(prompt.Text, review.RebuildExplained) {
 			t.Errorf("%s: a question that is asked says that nobody was asked", question)
 		}

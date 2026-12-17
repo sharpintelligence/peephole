@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Types of entry, as Syft names them. Others are devices and the like.
@@ -108,27 +109,45 @@ const (
 // package anywhere else, such as in /etc, changes how the system is set up.
 var programDirectories = regexp.MustCompile(`^/(?:usr|bin|sbin|lib|lib32|lib64|libx32)/`)
 
-// Add records a path of the image.
+// Add records a path of the image. Names that are not valid UTF-8 arrive with
+// a replacement character, which can hide that two names differ.
 func (i *Image) Add(name string, entry Entry) {
-	i.entries[path.Clean(name)] = entry
+	name = path.Clean(name)
+	_, twice := i.entries[name]
+	if twice || strings.ContainsRune(name+entry.Target, utf8.RuneError) {
+		i.unclear = true
+	}
+	i.entries[name] = entry
 	if entry.Type == Link {
 		i.AddLink(name, entry.Target)
 	}
 }
 
+// IsClear is false if two files may stand under one name, or if a name or the
+// target of a link cannot be told from another. Then nobody knows what differs.
+func (i *Image) IsClear() bool {
+	return !i.unclear
+}
+
 // reaches reports whether a path leads to something that is there.
 func (i *Image) reaches(name string) bool {
+	_, found := i.behind(name)
+	return found
+}
+
+// behind follows links to what a path leads to.
+func (i *Image) behind(name string) (entry Entry, found bool) {
 	for range maxLinks {
 		if entry, found := i.entries[name]; found && entry.Type != Link {
-			return true
+			return entry, true
 		}
 		next, linked := i.follow(name)
 		if !linked {
-			return false
+			return Entry{}, false
 		}
 		name = next
 	}
-	return false
+	return Entry{}, false
 }
 
 // claims are the packages that list a path, each with the checksum it lists.
@@ -351,7 +370,7 @@ func (p comparedPath) removed() ChangeKind {
 	if p.allMoved(p.before.owners) && len(p.after.owners) == 0 && p.before.entry.canBeCompared() {
 		return byUpdate
 	}
-	if old := p.before.entry; p.isDocumentation() && (old.Type == Link || old.isPlain()) {
+	if p.isDocumentation() && p.wasRead() {
 		return Documentation
 	}
 	return Removed
@@ -361,6 +380,14 @@ func (p comparedPath) removed() ChangeKind {
 // updated packages listed before and still list.
 func (p comparedPath) isDocumentation() bool {
 	return strings.HasPrefix(p.name, DocumentationDirectory) && p.allMoved(p.after.owners) && p.sameOwners()
+}
+
+// wasRead reports whether the old image had a file here that nobody can
+// execute, or a link to one or to nothing. A link to a directory would lead to
+// whatever is in there.
+func (p comparedPath) wasRead() bool {
+	target, found := p.before.image.behind(p.name)
+	return !found && p.before.entry.Type == Link || target.isPlain()
 }
 
 func (p comparedPath) sameOwners() bool {
@@ -374,7 +401,7 @@ func (p comparedPath) changed() ChangeKind {
 		return Redirected
 	case old.same(current):
 		return ""
-	case old.Type == Link && p.isDocumentation() && current.isPlain() && current.User == 0 && current.Group == 0 && current.isListed(p.after.owners):
+	case old.Type == Link && p.isDocumentation() && p.wasRead() && current.isPlain() && current.User == 0 && current.Group == 0 && current.isListed(p.after.owners):
 		return Documentation
 	case !old.sameProperties(current):
 		return OtherProperties

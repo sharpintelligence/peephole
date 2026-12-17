@@ -690,6 +690,10 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 			current.owned["hostname"], current.packages["hostname"] = append(current.owned["hostname"], changelog), "3.25-1"
 		}, "/" + changelog + " (properties)"},
 		"package was not updated":           {func(current *debianImage) { current.packages["libc6"] = "2.41-12+deb13u4" }, "/" + news + " (gone) /" + changelog + " (properties)"},
+		"changelog led to a program":        {func(*debianImage) {}, "/" + changelog + " (properties)"},
+		"news led to a program":             {func(*debianImage) {}, "/" + news + " (gone)"},
+		"news led to a program by links":    {func(*debianImage) {}, "/" + news + " (gone)"},
+		"changelog led to a directory":      {func(*debianImage) {}, "/" + changelog + " (properties)"},
 		"program in the documentation":      {func(*debianImage) {}, "/" + news + " (gone)"},
 		"something used the news":           {func(*debianImage) {}, "/usr/bin/reader (redirected)"},
 		"link outside of it becomes a file": {func(current *debianImage) { current.files[checker] = written }, "/" + checker + " (properties)"},
@@ -707,6 +711,17 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 			}
 			images[0].files[changelog], images[0].files[news] = imageFile{link: "../shared/changelog.gz"}, imageFile{link: "../shared/NEWS.gz"}
 			images[1].files[changelog] = written
+			switch name {
+			case "changelog led to a program":
+				images[0].files[changelog] = imageFile{link: "/usr/bin/hostname"}
+			case "news led to a program":
+				images[0].files[news] = imageFile{link: "../../../bin/hostname"}
+			case "news led to a program by links":
+				images[0].files[news], images[0].files["usr/share/doc/shared/y"] = imageFile{link: "../shared/y"}, imageFile{link: "/usr/bin/hostname"}
+				images[1].files["usr/share/doc/shared/y"] = imageFile{link: "/usr/bin/hostname"}
+			case "changelog led to a directory":
+				images[0].files[changelog] = imageFile{link: "/usr/bin"}
+			}
 			if name == "program in the documentation" {
 				images[0].files[news] = imageFile{content: library, mode: 0o755}
 			}
@@ -714,14 +729,47 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 				images[0].files[news+".real"] = written
 			}
 			test.change(images[1])
-			var names []string
+			var names, programs []string
 			for _, objection := range judged(t, images[0], images[1]).Against {
 				if objection.Kind == facts.FilesDiffer {
 					names = append(names, objection.Names...)
 				}
+				if objection.Kind == facts.ProgramsGone {
+					programs = append(programs, objection.Names...)
+				}
+			}
+			if path, _, _ := strings.Cut(test.want, " "); strings.Contains(name, "led to a program") && !slices.Contains(programs, path) {
+				t.Errorf("programs that are gone = %q, want %s", programs, path)
 			}
 			if got := strings.Join(names, " "); !strings.Contains(got, test.want) || (got == "") != (test.want == "") {
 				t.Errorf("against = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNamesThatAreNotValidText(t *testing.T) {
+	t.Parallel()
+
+	file := func(content string) imageFile { return imageFile{content: content, mode: 0o644} }
+	for name, test := range map[string]struct{ before, after map[string]imageFile }{
+		"one more":              {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xff": file("a"), "srv/a\xfe": file("a")}},
+		"another one":           {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xfe": file("a")}},
+		"the same":              {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xff": file("a")}},
+		"target of a link":      {map[string]imageFile{"srv/a": {link: "b\xff"}}, map[string]imageFile{"srv/a": {link: "b\xfe"}}},
+		"only in the old image": {map[string]imageFile{"srv/a\xff": file("a")}, nil},
+		"only in the new image": {nil, map[string]imageFile{"srv/a\xff": file("a")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u4")
+			maps.Copy(old.forged, test.before)
+			maps.Copy(current.forged, test.after)
+			rebuild := judged(t, old, current)
+			unknown := slices.ContainsFunc(rebuild.Against, func(objection facts.ImageChange) bool { return objection.Kind == facts.FilesUnknown })
+			if rebuild.Explained() || rebuild.Identical || !unknown {
+				t.Errorf("rebuild = %+v", rebuild)
 			}
 		})
 	}

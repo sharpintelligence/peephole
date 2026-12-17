@@ -77,7 +77,7 @@ Other packages without a usable version are listed as not judged.
 
 When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no release notes say what changed. The difference between the two images can. If newer packages explain all of it, the update needs no release notes, and code [settles the questions about migrations and breaking changes](runners.md#verdict), saying what stays unknown. Otherwise it goes to a person with the reason `review-impossible`, which names every difference that is not explained. If release notes or git tags already settle what the new content is, they count as before. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
 
-**If nothing differs at all**, there is nothing to explain. That happens when only a platform was built again that is not in `scan.platforms`. Every package, setting and file has to be known and the same, the date of the build too. Then it does not matter which distribution the image has, or whether peephole knows its settings. Platforms are judged each on its own.
+**If nothing differs at all**, there is nothing to explain. That happens when only a platform was built again that is not in `scan.platforms`. Every package, setting and file has to be known and the same, the date of the build too. Then it does not matter which distribution the image has, or whether peephole knows its settings. Platforms are judged each on its own. If the name of a file or the target of a link is not valid UTF-8, or two files arrive under one name, the files count as not known, because the scanner shows different names as the same.
 
 For everything else:
 
@@ -100,7 +100,7 @@ Being on the list is not enough. Apart from the exceptions in it, the file must 
 | Logs of `apk`, `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
 | What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
 | `/etc/debian_version`, if `base-files` was updated | text |
-| A file below `/usr/share/doc` that an updated package listed before and still lists | it took the place of a link, has its listed checksum, belongs to root and cannot be executed, or the image leaves it out now |
+| A file below `/usr/share/doc` that an updated package listed before and still lists | it took the place of a link, has its listed checksum, belongs to root and cannot be executed, or the image leaves it out now. What was there before could not be executed either: a link that led to a program or a directory counts. |
 | `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
 | `/var/cache/debconf/tmp.ci`, only if it comes or goes | an empty directory of root with the mode `0775` |
 | `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. **The rest is not checked.** Only `ldconfig` reads this file, to save time when it looks at libraries again. Programs are started and libraries loaded without it. It differs between builds of Ubuntu. |

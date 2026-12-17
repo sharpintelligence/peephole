@@ -168,7 +168,7 @@ func statusOf(t *testing.T, address string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := isolatedClient(t).Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -185,7 +185,8 @@ func TestOnlyTheSameDefinitionPasses(t *testing.T) {
 		"own image of another version":            {before: image("docker://ghcr.io/acme/tools:v1.2.3"), after: image("docker://ghcr.io/acme/tools:v1.2.5"), differs: `runs/image: "docker://ghcr.io/acme/tools:v1.2.3" -> "docker://ghcr.io/acme/tools:v1.2.5"`},
 		"keys that look like a path":              {before: "a/b: 1\n" + nodeAction, after: "a: {b: 1}\n" + nodeAction, differs: "a/b: (absent) -> \"1\"\na~1b: \"1\" -> (absent)"},
 		"a list became empty":                     {before: steps("{run: x}"), after: steps(""), differs: "runs/steps: (absent) -> \"\"\nruns/steps/0/run: \"x\" -> (absent)"},
-		"long text":                               {before: "a: 1\n" + nodeAction, after: "a: " + strings.Repeat("ä", 100) + "\n" + nodeAction, differs: `a: "1" -> ` + strings.Repeat("ä", 80) + "…"},
+		"long text":                               {before: "a: 1\n" + nodeAction, after: "a: " + strings.Repeat("ä", 100) + "\n" + nodeAction, differs: `a: "1" -> …"` + strings.Repeat("ä", 80) + `"…`},
+		"end of a long text":                      {before: steps("{run: " + strings.Repeat("x", 100) + "1}"), after: steps("{run: " + strings.Repeat("x", 100) + "2}"), differs: `runs/steps/0/run: …"` + strings.Repeat("x", 20) + `1"… -> …"` + strings.Repeat("x", 20) + `2"…`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

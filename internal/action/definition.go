@@ -28,6 +28,7 @@ const (
 	fieldDepth     = 3
 	absent         = "(absent)"
 	shownLength    = 80
+	shownBefore    = 20
 )
 
 var (
@@ -137,7 +138,7 @@ func compareDefinitions(before, after definition, update facts.Update) (added, d
 		case ofNewInput && next.harmless() && !setAlready(next.path[1], update.Uses):
 			added = append(added, next.path[1])
 		default:
-			differences = append(differences, fmt.Sprintf("%s: %s -> %s", name, shown(old, existed), shown(next, exists)))
+			differences = append(differences, fmt.Sprintf("%s: %s -> %s", name, shown(old, existed, next.text), shown(next, exists, old.text)))
 		}
 	}
 	added = slices.Compact(added)
@@ -170,14 +171,23 @@ func movedWithVersion(name, old, next string, update facts.Update) bool {
 	return slices.Contains(startedFiles, name) && own && strings.ReplaceAll(old, from, to) == next
 }
 
-func shown(found value, exists bool) string {
+// shown quotes a value. A long one is cut to the part where it starts to
+// differ from the other.
+func shown(found value, exists bool, other string) string {
 	if !exists {
 		return absent
 	}
-	if characters := []rune(found.text); len(characters) > shownLength {
-		return string(characters[:shownLength]) + "…"
+	characters, others := []rune(found.text), []rune(other)
+	if len(characters) <= shownLength {
+		return strconv.Quote(found.text)
 	}
-	return strconv.Quote(found.text)
+	start := 0
+	for start < min(len(characters), len(others)) && characters[start] == others[start] {
+		start++
+	}
+	start = max(0, start-shownBefore)
+	end := min(len(characters), start+shownLength)
+	return "…" + strconv.Quote(string(characters[start:end])) + "…"
 }
 
 // loads lists the other actions and images a definition runs.

@@ -35,6 +35,19 @@ func (p Package) kind() string {
 	return kind
 }
 
+// Moved returns the packages of a distribution that are new, gone or have
+// another version.
+func Moved(before, after []Package) map[string]bool {
+	old, current := versionsOf(before), versionsOf(after)
+	moved := map[string]bool{}
+	for _, entry := range slices.Concat(before, after) {
+		if isSystem(entry.Name) && old[entry.Name] != current[entry.Name] {
+			moved[entry.Name] = true
+		}
+	}
+	return moved
+}
+
 type packageList struct {
 	readable   map[string]bool
 	unreadable map[string]bool

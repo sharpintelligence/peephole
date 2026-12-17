@@ -73,6 +73,41 @@ Other packages without a usable version are listed as not judged.
 - **Introduced** means that the old image for the same platform has it in no package. One that moved to another package is unchanged. **Fixed** means that no package has it any more on any platform.
 - **Severity.** If databases disagree about a package, the distribution's own rating comes first. If packages or entries differ, the highest counts, for the old and the new image alike. Grype's `negligible` counts as `low`.
 
+## New content under the same tag
+
+When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say what changed, because there are none. The difference between the two images can. peephole records for every such update whether newer packages explain all of it. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
+
+| Part | Explained if |
+| --- | --- |
+| Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
+| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
+| Programs | None is gone |
+| Configuration | Every entry is the same, and peephole knows all of them in exactly this spelling. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
+| Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Type, mode and owner are the same as before. A file that is gone is not in the package database any more. Every file it lists is there, unless the same package already listed it without its being there, or it stands below `/usr/share/doc`, `man`, `info`, `locale` or `lintian`, which small images leave out. |
+| Links of updated packages | A new target is an ordinary file beside the link that the same package lists with its checksum, and its name begins with that of the link. The old target was a file of that package beside the link too. This is how `libz.so.1` moves from `libz.so.1.3.1` to `libz.so.1.3.2`. The target has to be written as the name alone, or as the directory of the link and the name. Any other way to write it counts, such as `../lib/libz.so.1.3.2` or `libz.so.1.3.2/`, because it can lead elsewhere. The same holds for a new link. |
+| Links | None leads nowhere that led somewhere before |
+| Devices, pipes and sockets | There are none. Nobody knows what is behind them. |
+| Other files | Every file is the same, or on the list below |
+
+Being on the list is not enough. Apart from the two exceptions in it, the file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
+
+| File | Expected |
+| --- | --- |
+| Logs of `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
+| What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
+| `/etc/debian_version`, if `base-files` was updated | text |
+| `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
+| `/var/cache/debconf/tmp.ci`, only if it comes or goes | an empty directory of root with the mode `0775` |
+| `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. **The rest is not checked.** Only `ldconfig` reads this file, to save time when it looks at libraries again. Programs are started and libraries loaded without it. It differs between builds of Ubuntu. |
+| `/etc/ld.so.cache` | every library, path and flag is the same, byte by byte. Only the version of `ldconfig` may differ. |
+| `/etc/shadow`, `/etc/shadow-`, `debian.sources` | the same, apart from days of password changes or comments |
+
+So an image needs a person if a package brings another installation script, or if any other log comes or goes. That is stricter than necessary for honest images, and it is meant to be.
+
+**What nobody can see here:** the package database is part of the image, so whoever publishes it can forge the list of packages, their files and the checksums together. Nothing is compared with what the distribution published, and what changed inside updated packages is not known. Extended attributes, such as the capabilities of a program, are not compared either.
+
+Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained.
+
 ## The scan worker
 
 Reading an image means parsing files written by strangers. The main process never does that. `peephole scan-worker` is a separate program with its own container image (`ghcr.io/sharpintelligence/peephole-scan-worker`), and holds only a scan token.
@@ -141,13 +176,41 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
       "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
       "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "known_exploited": false, "fix": "available", "package": "deb:libssl3", "url": "https://..."}]
     },
-    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []},
-    "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""}
+    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": [], "system": "debian 13.8", "settings": [{"path": ["config", "User"], "value": "\"app\""}]},
+    "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""},
+    "files": {"changed": [{"path": "/etc/ld.so.cache", "how": "generator"}], "total": 1, "replaced": 12}
   }]
 }
 ```
 
 There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. Platforms of the job that neither image offers must be named in `not_offered`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package. `old` has `"system_unsupported": true` if the data for its distribution is incomplete. `programs.gone` lists what the old image can start and the new one cannot, by name and path; `programs` is `null` if the scanner does not list files.
+
+These fields serve the comparison of [new content under the same tag](#new-content-under-the-same-tag). A scanner may leave them out, and then the answer is not known:
+
+- `system`: the distribution and its version.
+- `settings`: every entry of the image configuration, with its value as JSON. `path` holds the names on the way to it, such as `["config", "User"]`, so that no name can look like another. Each variable (`["config", "Env", "PATH"]`) and each label is an entry. Entries without a value are listed too. Left out are only `history`, `rootfs` and `container_config`, which record the build. At most 2000.
+- `files.changed`: every path that differs, at most 2000, with `total` for all. `replaced` counts the files that the update of their package explains, see below. `how` is one of these:
+
+  | `how` | Meaning |
+  | --- | --- |
+  | `added`, `gone`, `content` | New, missing, or with other content |
+  | `properties` | Another type, mode or owner |
+  | `claimed` | Belonged to another package or to none before, and now to one that has another version |
+  | `unlisted` | Belongs to a package that has another version, and does not have the checksum the package database lists |
+  | `redirected` | A link of an updated package that leads to anything but a file of the same package whose name begins with its own, or any link that leads nowhere now |
+  | `missing` | An updated package lists it, and neither image has it |
+  | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
+  | `archive`, `added-archive`, `gone-archive` | `/var/log/apt/eipp.log.xz` is an xz archive of text before and after, or where it exists |
+  | `added-empty`, `gone-empty` | `/var/cache/debconf/tmp.ci` comes or goes, as an empty directory with the owner and mode Debian gives it |
+  | `library-scan` | The notes of `ldconfig` about the libraries it saw, before and after |
+  | `generator` | The cache of `ldconfig`, and only the version of the program that wrote it differs |
+  | `dates`, `comments` | Only days of password changes in `/etc/shadow`, or only comments in `debian.sources` |
+
+  Those from `text` to `comments` are given only for files nobody can execute, and for files that stay only with the same mode and owner. An archive has to belong to root.
+
+A text that is too long or has characters nobody can see starts with `~` and is quoted, cut and followed by its hash.
+
+Update peephole before its workers: it refuses fields it does not know.
 
 `severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `fix` is `available`, `none`, `refused` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `no-packages`, `unsupported-system`, `expired-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
 

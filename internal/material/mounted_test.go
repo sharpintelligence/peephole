@@ -182,9 +182,10 @@ func TestThePromptNeverClaimsToShowFilesNobodyLookedFor(t *testing.T) {
 
 	for name, test := range map[string]struct {
 		mounted []review.MountedFile
+		update  facts.Datasource
 		looked  bool
-	}{"an earlier version": {nil, false}, "nothing found": {[]review.MountedFile{}, true}} {
-		bundle, err := review.NewBundle(facts.Snapshot{}, review.Material{Mounted: test.mounted})
+	}{"an earlier version": {nil, facts.Container, false}, "nothing found": {[]review.MountedFile{}, facts.Container, true}, "an action": {[]review.MountedFile{}, facts.GitHubActions, false}} {
+		bundle, err := review.NewBundle(facts.Snapshot{Updates: []facts.Update{{Datasource: test.update}}}, review.Material{Mounted: test.mounted})
 		if err != nil {
 			t.Fatal(err)
 		}

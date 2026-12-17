@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
@@ -136,6 +137,9 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	pull := recorded.PullRequest
 	if rules.Names(pull.Repository, facts.Go) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes Go modules, which the policy allows and a replay cannot judge yet")
+	}
+	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
+		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
 	}
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}

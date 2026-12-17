@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/render"
 )
@@ -55,7 +56,7 @@ type fields = map[string]any
 // kustomization may be nil.
 func Mounts(file string, content, kustomization []byte, update facts.Update) []Mount {
 	found := &mounts{file: file, directory: path.Dir(file), image: facts.Container.Canonical(update.Package)}
-	if documents, err := decodeAll(content); isYAML(file) && err == nil {
+	if documents, err := decodeAll(content); change.IsYAML(file) && err == nil {
 		for _, document := range documents {
 			found.composeProject(document)
 			found.workload(document)

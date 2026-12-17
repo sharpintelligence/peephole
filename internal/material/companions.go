@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -32,30 +33,42 @@ func numbersOf(tag string) string {
 }
 
 // oldPins finds what still pins an updated image to its old version, in any
-// spelling of its name, or to its old digest. The old hash of a Go module may
-// stay in go.sum, where it pins nothing.
+// spelling of its name, or to its old digest, which for an action is its
+// commit. The old hash of a Go module may stay in go.sum, where it pins nothing.
 func oldPins(name string, content []byte, updates []facts.Update) []review.Obstacle {
 	var found []review.Obstacle
 	report := func(line int, update facts.Update) {
-		obstacle := review.Obstacle{Kind: review.PinLeftBehind, Detail: review.Visible(fmt.Sprintf(stillPinned, name, line, update.Package))}
+		place := name
+		if line > 0 {
+			place += ":" + strconv.Itoa(line)
+		}
+		obstacle := review.Obstacle{Kind: review.PinLeftBehind, Detail: review.Visible(fmt.Sprintf(stillPinned, place, update.Package))}
 		if !slices.Contains(found, obstacle) {
 			found = append(found, obstacle)
 		}
 	}
 	pins := change.Pins(name, content)
+	lines := strings.Split(string(content), "\n")
 	for _, update := range updates {
 		for _, pin := range pins {
 			if pinsOldTag(pin, update) {
 				report(pin.Line, update)
 			}
 		}
+		if update.Datasource == facts.GitHubActions {
+			for number, line := range lines {
+				if namesOldAction(line, update) {
+					report(number+1, update)
+				}
+			}
+		}
 		if update.OldDigest == "" || update.OldDigest == update.NewDigest || update.Datasource == facts.Go {
 			continue
 		}
-		number, old := 0, hexOf(update.OldDigest)
-		for line := range strings.SplitSeq(string(content), "\n") {
-			if number++; strings.Contains(line, old) {
-				report(number, update)
+		old := hexOf(update.OldDigest)
+		for number, line := range lines {
+			if strings.Contains(line, old) {
+				report(number+1, update)
 			}
 		}
 	}
@@ -83,4 +96,11 @@ func pinsOldTag(pin change.Pin, update facts.Update) bool {
 		return false
 	}
 	return update.OldVersion != "" && !onlyDigest(update) && pin.Tag == update.OldVersion
+}
+
+// namesOldAction finds an action by its old tag, which other files and tools
+// use where no commit is needed.
+func namesOldAction(line string, update facts.Update) bool {
+	_, after, found := strings.Cut(strings.ToLower(line), strings.ToLower(update.Package+"@"+update.OldVersion))
+	return found && (after == "" || !strings.ContainsAny(after[:1], "0123456789.-"))
 }

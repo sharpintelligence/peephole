@@ -170,7 +170,42 @@ func (a analysis) run(ctx context.Context, change Change) (Result, error) {
 	if err := a.verifyChecksums(ctx, oldSums, newSums, after, newList); err != nil {
 		return Result{}, err
 	}
-	return a.compare(ctx, oldList, newList, oldSums, newSums)
+	result, err := a.compare(ctx, oldList, newList, oldSums, newSums)
+	for index := range result.Updates {
+		required, named := after.requires[result.Updates[index].Package]
+		result.Updates[index].Indirect = !named || required.indirect
+	}
+	markRaised(result.Updates, newList)
+	return result, err
+}
+
+// markRaised finds modules whose new version is exactly what another module of
+// the same change requires, so that this one chose it. Modules that require
+// each other, also through others, choose nothing for one another: then
+// somebody chose one of them.
+func markRaised(updates []facts.Update, list buildList) {
+	moved := map[module.Version]bool{}
+	for _, update := range updates {
+		moved[module.Version{Path: update.Package, Version: update.NewVersion}] = true
+	}
+	chosenBy := func(from module.Version) []module.Version {
+		reached := []module.Version{from}
+		for index := 0; index < len(reached); index++ {
+			for _, required := range list.loaded[reached[index]] {
+				if moved[required] && !slices.Contains(reached, required) {
+					reached = append(reached, required)
+				}
+			}
+		}
+		return reached
+	}
+	for index, update := range updates {
+		subject := module.Version{Path: update.Package, Version: update.NewVersion}
+		below := chosenBy(subject)
+		updates[index].Raised = slices.ContainsFunc(slices.Collect(maps.Keys(moved)), func(other module.Version) bool {
+			return slices.Contains(list.loaded[other], subject) && !slices.Contains(below, other)
+		})
+	}
 }
 
 // stillUsed refuses to lose the requirement of a module that stays in the
@@ -197,7 +232,7 @@ func (a analysis) verifyChecksums(ctx context.Context, before, after checksums, 
 			continue
 		}
 		selected := list.selected[subject.Path] == subject.Version
-		if !selected && (gained.Content != "" || !list.loaded[subject]) {
+		if !selected && (gained.Content != "" || !list.hasLoaded(subject)) {
 			return refuse("go.sum gains %s, which the build does not use", subject)
 		}
 		published, err := a.client.Hashes(ctx, subject)

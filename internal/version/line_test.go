@@ -102,3 +102,15 @@ func TestRecordedListsOfTags(t *testing.T) {
 		}
 	}
 }
+
+func TestLinePrefix(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]string{
+		"v1.2.4": "v1.2.", "1.2.4-alpine": "1.2.", "1.2.3.4": "1.2.", "18.6": "18.", "v4.1-x": "v4.", "v4": "", "main": "", "22.04": "", "V10.20.30": "V10.20.",
+	} {
+		if got := version.LinePrefix(text); got != want {
+			t.Errorf("%s: %q, want %q", text, got, want)
+		}
+	}
+}

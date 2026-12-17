@@ -246,6 +246,10 @@ func TestUpdates(t *testing.T) {
 				if update.OldVersion != "" && update.NewDigest == "" || update.Datasource != "go" {
 					t.Errorf("%s has no digest or another datasource: %+v", update.Package, update)
 				}
+				chosen := slices.ContainsFunc(append(slices.Clone(test.before), test.after...), func(required string) bool { return strings.HasPrefix(required, update.Package+" ") })
+				if test.approvable && update.Indirect == chosen {
+					t.Errorf("%s is indirect: %t", update.Package, update.Indirect)
+				}
 			}
 		})
 	}

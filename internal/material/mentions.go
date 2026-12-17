@@ -38,7 +38,7 @@ const (
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
-	mentionsSettings  = "a container that runs an updated image has more settings than are shown"
+	mentionsSettings  = "a changed file has more lines that can set up an updated image than are shown"
 	mentionsLeftOut   = "there are more files that mention an update than are shown"
 	mentionsLineCut   = "a line that has to be read is cut"
 	mentionsExcluded  = "the repository leaves files out of its archive"
@@ -110,14 +110,32 @@ type fileMentions struct {
 	path      string
 	relevance relevance
 	lines     []review.Mention
+	hidden    hiddenLines
+}
+
+// hiddenLines has lines with a secret, and how they are shown instead.
+type hiddenLines map[string]string
+
+// hideIn replaces the lines in the diff of their file, which shows some too.
+func (h hiddenLines) hideIn(patch string) string {
+	lines := strings.Split(patch, "\n")
+	for index, line := range lines {
+		if line == "" {
+			continue
+		}
+		if shown, found := h[line[1:]]; found {
+			lines[index] = line[:1] + shown
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // addMentions also returns the pins that still have the old content of an
-// updated image.
-func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, error) {
+// updated image, and the secrets in the changed files.
+func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, map[string]hiddenLines, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	limited := &io.LimitedReader{R: unpacked, N: maxUnpackedBytes}
 	files := tar.NewReader(limited)
@@ -125,6 +143,7 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 	nearby := withPublishers(wanted, snapshot.Updates)
 	var found []fileMentions
 	var leftBehind []review.Obstacle
+	hidden := map[string]hiddenLines{}
 	for {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
@@ -135,7 +154,7 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if header.Typeflag != tar.TypeReg {
 			continue
@@ -147,7 +166,7 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 		}
 		content, err := io.ReadAll(files)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		leftBehind = append(leftBehind, oldPins(name, content, snapshot.Updates)...)
 		looked := wanted
@@ -161,10 +180,13 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 		}
 		if mentions := search(material, name, content, looked, changed, settings); mentions.relevance > unrelated {
 			found = append(found, mentions)
+			if changed {
+				hidden[name] = mentions.hidden
+			}
 		}
 	}
 	keepMostRelevant(material, found)
-	return leftBehind, nil
+	return leftBehind, hidden, nil
 }
 
 func keepMostRelevant(material *review.Material, found []fileMentions) {
@@ -219,6 +241,11 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
+	found.hidden = hiddenLines{}
+	for number, text := range usage.HideSecrets(name, content) {
+		found.hidden[review.Visible(strings.TrimSuffix(lines[number-1], "\r"))] = review.Visible(text)
+		lines[number-1] = text
+	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
 		isSetting := slices.Contains(settings, index)
 		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
@@ -230,12 +257,15 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	return found
 }
 
-// settingsIn returns the indexes of the lines that set up containers with an
-// updated image.
+// settingsIn returns the indexes of the lines that can set up an image updated
+// in this file.
 func settingsIn(name string, content []byte, updates []facts.Update) []int {
 	var found []int
 	for _, update := range updates {
-		for _, line := range usage.Settings(name, content, update.Package) {
+		if !slices.Contains(update.Files, name) {
+			continue
+		}
+		for _, line := range usage.Settings(name, content, update) {
 			found = append(found, line-1)
 		}
 	}

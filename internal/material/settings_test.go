@@ -28,6 +28,7 @@ func TestSettingsOfAnUpdatedContainerAreShown(t *testing.T) {
 	gitHub, update := operator(&fakeGitHub{
 		archive: pack(t, map[string]string{"deploy/a.yaml": container, "deploy/b.yaml": container}), files: []change.File{{Path: "deploy/a.yaml", Patch: "+x"}},
 	})
+	update.Files = []string{"deploy/a.yaml"}
 	found := collect(t, gitHub, update)
 	if got, want := shownSettings(found), "deploy/a.yaml:2 deploy/a.yaml:4 deploy/a.yaml:7"; got != want || found.obstacles != "" {
 		t.Errorf("settings = %q, want %q, obstacles %q", got, want, found.obstacles)
@@ -43,16 +44,30 @@ func TestSettingsOfAnUpdatedContainerAreShown(t *testing.T) {
 	}
 }
 
+func TestSettingsComeOnlyFromFilesWithTheUpdatedImage(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{
+		archive: pack(t, map[string]string{"a.yaml": "image: ghcr.io/acme/operator:1.2.5\nargs: [x]", "b.yaml": "image: ghcr.io/acme/operator:1.0.0\nargs: [x]"}),
+		files:   []change.File{{Path: "a.yaml", Patch: "+x"}, {Path: "b.yaml", Patch: "+x"}},
+	})
+	update.Files = []string{"a.yaml"}
+	if got := shownSettings(collect(t, gitHub, update)); got != "a.yaml:2" {
+		t.Errorf("settings = %q", got)
+	}
+}
+
 func TestSettingsThatCannotAllBeShownAreAGap(t *testing.T) {
 	t.Parallel()
 
 	const container = "image: ghcr.io/acme/operator:1.2.5\nargs:\n"
 	for name, test := range map[string]struct{ text, want string }{
 		"as many as are shown": {container + strings.Repeat("  - x\n", 299), ""},
-		"one too many":         {container + strings.Repeat("  - x\n", 300), "has more settings than are shown (values.yaml)"},
+		"one too many":         {container + strings.Repeat("  - x\n", 300), "more lines that can set up an updated image than are shown (values.yaml)"},
 		"a line that is cut":   {container + "  - " + strings.Repeat("x", 1100), "a line that has to be read is cut (values.yaml)"},
 	} {
 		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": test.text}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
+		update.Files = []string{"values.yaml"}
 		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, test.want) || (test.want == "") != (found.obstacles == "") {
 			t.Errorf("%s: obstacles = %q, want %q", name, found.obstacles, test.want)
 		}
@@ -69,10 +84,84 @@ func TestSettingsAreOnlyInQuestionsAboutUse(t *testing.T) {
 	}
 	for _, prompt := range bundle.Questions {
 		shown := strings.Contains(prompt.Text, "a.yaml:2: args: [--spool]")
-		explained := strings.Contains(prompt.Text, "every line of a container that runs the image")
+		explained := strings.Contains(prompt.Text, "every line of the mapping around that key")
 		wanted := !slices.Contains([]review.Question{review.ShouldExist, review.CompanionPins}, prompt.Question) && strings.Contains(prompt.Text, "a.yaml:1: image: web")
 		if shown != wanted || explained != wanted || prompt.Question == review.BreakingChanges && !shown {
 			t.Errorf("%s: shown = %t, explained = %t", prompt.Question, shown, explained)
+		}
+	}
+}
+
+func TestAnImageUnderAnotherKeyShowsTheWholeDocument(t *testing.T) {
+	t.Parallel()
+
+	const pin = "{repository: ghcr.io/acme/operator, tag: 1.2.5}"
+	for name, test := range map[string]struct{ text, want string }{
+		"names of images":        {"images:\n  operator: " + pin + "\noperator:\n  args: [--spool]", "--spool"},
+		"key that ends in image": {"operatorImage: ghcr.io/acme/operator:1.2.5\nargs: [--spool]", "--spool"},
+		"below image":            {"image:\n  operator: " + pin + "\nargs: [--spool]", "--spool"},
+		"parts side by side":     {"web: " + pin + "\nargs: [--spool]", "--spool"},
+		"list":                   {"images: [ghcr.io/acme/operator:1.2.5]\nargs: [--spool]", "--spool"},
+		"kustomize":              {"images:\n  - {name: ghcr.io/acme/operator, newTag: 1.2.5}\npatches: [--spool]", "--spool"},
+		"one of two places":      {"web: {image: " + pin + "}\nside: " + pin + "\nargs: [--spool]", "--spool"},
+		"key image":              {"web:\n  image: " + pin + "\nargs: [--spool]", ""},
+		"another document":       {"web: " + pin + "\n---\nargs: [--spool]", ""},
+	} {
+		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": test.text}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
+		update.Files = []string{"values.yaml"}
+		found := collect(t, gitHub, update)
+		shown := ""
+		for _, mention := range found.Mentions {
+			if strings.Contains(mention.Text, "--spool") {
+				shown = "--spool"
+			}
+		}
+		if shown != test.want || found.obstacles != "" {
+			t.Errorf("%s: shown = %q, want %q, obstacles %q", name, shown, test.want, found.obstacles)
+		}
+	}
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": "web: " + pin + "\nargs:\n" + strings.Repeat("  - x\n", 300)}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
+	update.Files = []string{"values.yaml"}
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "more lines that can set up an updated image than are shown (values.yaml)") {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
+}
+
+func TestSecretsWrittenIntoSettingsAreHidden(t *testing.T) {
+	t.Parallel()
+
+	const text = "web:\n  image: ghcr.io/acme/operator:1.2.5\n  env:\n    - {name: DB_PASSWORD, value: \"hunter2\"}\n    - {name: PORT, value: \"8080\"}\n"
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": text}), files: []change.File{{Path: "values.yaml", Patch: "@@ -2,3 +2,3 @@\n-old\n+new\n     - {name: DB_PASSWORD, value: \"hunter2\"}"}}})
+	update.Files = []string{"values.yaml"}
+	found := collect(t, gitHub, update)
+	bundle, err := review.NewBundle(facts.Snapshot{}, found.Material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := fmt.Sprintf("%+v", bundle)
+	if strings.Contains(encoded, "hunter2") || !strings.Contains(encoded, "DB_PASSWORD") || !strings.Contains(encoded, "8080") || !strings.Contains(encoded, "hidden by peephole") {
+		t.Errorf("bundle = %s", encoded)
+	}
+	if !strings.Contains(found.Diff[0].Patch, `{name: DB_PASSWORD, value: "(hidden by peephole`) {
+		t.Errorf("diff = %s", found.Diff[0].Patch)
+	}
+}
+
+func TestThePromptSaysWhatIsNotShown(t *testing.T) {
+	t.Parallel()
+
+	bundle, err := review.NewBundle(facts.Snapshot{}, review.Material{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range bundle.Questions {
+		if prompt.Question != review.BreakingChanges {
+			continue
+		}
+		for _, want := range []string{"Services", "files this update does not change", "ConfigMaps", "Dockerfiles", "only if a line shown sets that option itself"} {
+			if !strings.Contains(prompt.Text, want) {
+				t.Errorf("%q is missing in\n%s", want, prompt.Text)
+			}
 		}
 	}
 }

@@ -116,6 +116,9 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 		return Preparation{}, fmt.Errorf("search the repository: %w", err)
 	}
 	material.Mentions = found.Mentions
+	for index, file := range material.Diff {
+		material.Diff[index].Patch = found.hidden[file.Path].hideIn(file.Patch)
+	}
 	material.Gaps = append(material.Gaps, found.Gaps...)
 	bundle, err := review.NewBundle(snapshot, material)
 	if err != nil {
@@ -196,6 +199,7 @@ type searched struct {
 	Gaps       []review.Gap
 	LeftBehind []review.Obstacle
 
+	hidden    map[string]hiddenLines
 	baseSHA   string
 	unchanged bool
 }
@@ -229,6 +233,7 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	}
 	found := review.Material{Mentions: []review.Mention{}}
 	var leftBehind []review.Obstacle
+	var hidden map[string]hiddenLines
 	archive, err := d.GitHub.Archive(ctx, subject.Repository, merged.SHA)
 	switch {
 	case errors.Is(err, github.ErrIncomplete):
@@ -236,11 +241,11 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	case err != nil:
 		return searched{}, err
 	default:
-		if leftBehind, err = addMentions(&found, archive, snapshot); err != nil {
+		if leftBehind, hidden, err = addMentions(&found, archive, snapshot); err != nil {
 			found.Miss(review.MentionsSection, archiveBroken, "")
 		}
 	}
-	return searched{Mentions: found.Mentions, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
+	return searched{Mentions: found.Mentions, Gaps: found.Gaps, LeftBehind: leftBehind, hidden: hidden, baseSHA: base}, nil
 }
 
 func addDiff(material *review.Material, files []change.File) {

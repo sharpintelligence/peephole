@@ -1,0 +1,13 @@
+diff --git a/deploy/values.yaml b/deploy/values.yaml
+index b00bd0b..6fcddec 100644
+--- a/deploy/values.yaml
++++ b/deploy/values.yaml
+@@ -1,7 +1,7 @@
+ images:
+   courier:
+     repository: ghcr.io/acme-example/courier
+-    tag: v5.3.2@sha256:c7d909fb5a12ff40af9b4a8927f76ff06fe59f7cd76530524cd363cc1678b799
++    tag: v5.3.3@sha256:2472027a7e59bbf8318aa1c0a235106823cdbc4fd2762620c083bbd028f969bb
+ courier:
+   replicas: 1
+   extraArgs:

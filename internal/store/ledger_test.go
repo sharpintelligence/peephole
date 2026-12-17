@@ -129,14 +129,14 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
 		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
 		`ALTER TABLE verdicts DROP COLUMN token_ids`,
-		`DELETE FROM schema_migrations WHERE name LIKE '%tag_sightings%' OR name LIKE '%checksum_log%' OR name LIKE '%poll_results%' OR name LIKE '%git_tag_proofs%' OR name LIKE '%tags_remembered%' OR name LIKE '%newer_tags%' OR name LIKE '%review_parts%'`,
+		`DELETE FROM schema_migrations WHERE number >= 4`,
 		fmt.Sprintf(`INSERT INTO soak_ledger VALUES ('docker', '', 'docker.io/library/web', '1.2.4', 'pinned', now() - interval '%d hours')`, int((9 * day).Hours())),
 	} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 7 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 8 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})

@@ -323,19 +323,17 @@ func TestTheSummaryFindsAnIssueThatWasPublishedEarlier(t *testing.T) {
 	}
 }
 
-func TestAnIssueThatFailedForGoodIsNamedInTheSummary(t *testing.T) {
+func TestAnIssueThatKeepsFailingIsNamedInTheSummaryAndKeepsBeingTried(t *testing.T) {
 	t.Parallel()
 
 	database := storetest.Open(t)
-	for attempt := 1; attempt <= 6; attempt++ {
-		claim(t, database, issueClaim+":attempt-"+strconv.Itoa(attempt))
+	for failure := 1; failure <= 6; failure++ {
+		claim(t, database, issueClaim+":failure-"+strconv.Itoa(failure))
 	}
-	issues, hook := &fakeIssues{}, newHook(t)
-	if err := newPublisher(database, "me", issues, hook.webhook()).Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err != nil {
-		t.Fatal(err)
-	}
+	issues, hook := &fakeIssues{failing: true}, newHook(t)
+	_ = newPublisher(database, "me", issues, hook.webhook()).Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build)
 	sent := hook.next(t)
-	if issues.attempts != 0 || sent.URL != "" || !strings.Contains(sent.Text, "The issue with the full report could not be published.") {
+	if issues.attempts != 1 || sent.URL != "" || !strings.Contains(sent.Text, "The issue with the full report could not be published.") {
 		t.Errorf("attempts = %d, payload = %+v", issues.attempts, sent)
 	}
 	if missing, _ := newPublisher(database, "me", issues, hook.webhook()).Missing(t.Context(), weekFiftyOne); len(missing) != 1 || missing[0] != "issue" {
@@ -343,7 +341,7 @@ func TestAnIssueThatFailedForGoodIsNamedInTheSummary(t *testing.T) {
 	}
 }
 
-func TestAFailingOutputIsRetriedWithADelayAndOnlyAFewTimes(t *testing.T) {
+func TestAFailingIssueIsRetriedWithADelayForAsLongAsTheWeekIsWanted(t *testing.T) {
 	t.Parallel()
 
 	database := storetest.Open(t)
@@ -360,15 +358,53 @@ func TestAFailingOutputIsRetriedWithADelayAndOnlyAFewTimes(t *testing.T) {
 	if issues.attempts != 1 {
 		t.Errorf("a failing issue was attempted %d times within the retry delay", issues.attempts)
 	}
-	for round := 2; round <= 8; round++ {
+	for range 9 {
 		if err := database.Release(t.Context(), store.Lease{Name: issueClaim + ":backoff", Owner: "me"}); err != nil {
 			t.Fatal(err)
 		}
 		_ = publisher.Publish(t.Context(), weekFiftyOne, counter.build)
 	}
-	if issues.attempts != 6 {
-		t.Errorf("attempts = %d, want the limit of 6", issues.attempts)
+	issues.mutex.Lock()
+	issues.failing = false
+	issues.mutex.Unlock()
+	if err := database.Release(t.Context(), store.Lease{Name: issueClaim + ":backoff", Owner: "me"}); err != nil {
+		t.Fatal(err)
 	}
+	if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil || issues.count() != 1 || issues.attempts != 11 {
+		t.Errorf("after the outage: %d issues, %d attempts, %v", issues.count(), issues.attempts, err)
+	}
+}
+
+func TestAFailingWebhookIsGivenUpOnAfterSixAttempts(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	hook := newHook(t)
+	hook.status.Store(http.StatusBadGateway)
+	publisher := newPublisher(database, "me", nil, hook.webhook())
+	for range 9 {
+		if err := database.Release(t.Context(), store.Lease{Name: "report:2026-W51:webhook:backoff", Owner: "me"}); err != nil {
+			t.Fatal(err)
+		}
+		_ = publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build)
+	}
+	if hook.received.Load() != 6 {
+		t.Errorf("the webhook was sent %d times, want the limit of 6", hook.received.Load())
+	}
+	if missing, _ := publisher.Missing(t.Context(), weekFiftyOne); len(missing) != 1 {
+		t.Errorf("missing = %v", missing)
+	}
+}
+
+type cancelAfterAnswer struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterAnswer) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := c.RoundTripper.RoundTrip(request)
+	c.cancel()
+	return response, err
 }
 
 func TestAShutdownAfterTheWebhookAnsweredStillRecordsIt(t *testing.T) {
@@ -377,9 +413,10 @@ func TestAShutdownAfterTheWebhookAnsweredStillRecordsIt(t *testing.T) {
 	database := storetest.Open(t)
 	hook := newHook(t)
 	ctx, shutdown := context.WithCancel(t.Context())
-	hook.onArrive = shutdown
-	publisher := newPublisher(database, "before", nil, hook.webhook())
-	_ = publisher.Publish(ctx, weekFiftyOne, (&buildCounter{}).build)
+	webhook := &report.Webhook{URL: hook.server.URL, Client: &http.Client{Transport: cancelAfterAnswer{hook.server.Client().Transport, shutdown}}}
+	if err := newPublisher(database, "before", nil, webhook).Publish(ctx, weekFiftyOne, (&buildCounter{}).build); err != nil {
+		t.Fatal(err)
+	}
 	if err := newPublisher(database, "after", nil, hook.webhook()).Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +463,7 @@ func TestPublishingReportsWhatGoesWrong(t *testing.T) {
 		t.Error("a report that cannot be built must be an error")
 	}
 	period := weekFiftyOne
-	for _, failOn := range []string{":done", ":started", ":lock", ":attempt-1"} {
+	for _, failOn := range []string{":done", ":started", ":lock"} {
 		period = period.Previous()
 		publisher := newPublisher(failingClaims{Store: database, failOn: failOn}, "me", &fakeIssues{}, nil)
 		if err := publisher.Publish(t.Context(), period, func(context.Context) (report.Report, error) { return quietReport(), nil }); err == nil {
@@ -552,5 +589,133 @@ func TestAFailureToRecordTheRetryDelayIsOnlyLogged(t *testing.T) {
 	}
 	if issues.attempts != 2 {
 		t.Errorf("attempts = %d", issues.attempts)
+	}
+}
+
+func TestAnOutageDoesNotUseUpTheAttemptsToPublish(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues, hook := &fakeIssues{}, newHook(t)
+	publisher := newPublisher(database, "me", issues, hook.webhook())
+	var builds int
+	outage := func(context.Context) (report.Report, error) {
+		builds++
+		if builds <= 10 {
+			return report.Report{}, errors.New("no data")
+		}
+		return quietReport(), nil
+	}
+	for range 11 {
+		for _, name := range []string{issueClaim + ":backoff", "report:2026-W51:webhook:backoff"} {
+			if err := database.Release(t.Context(), store.Lease{Name: name, Owner: "me"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = publisher.Publish(t.Context(), weekFiftyOne, outage)
+	}
+	if issues.count() != 1 || hook.received.Load() != 1 {
+		t.Errorf("issues = %d, webhooks = %d after the outage ended", issues.count(), hook.received.Load())
+	}
+}
+
+func TestStoppingTheProcessIsNotAFailureOfTheOutput(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{}
+	publisher := newPublisher(database, "me", issues, nil)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for range 8 {
+		_ = publisher.Publish(stopped, weekFiftyOne, (&buildCounter{}).build)
+	}
+	if err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err != nil || issues.count() != 1 {
+		t.Errorf("issues = %d, %v", issues.count(), err)
+	}
+}
+
+type failingHeld struct {
+	*store.Store
+	suffix string
+}
+
+func (f failingHeld) Held(ctx context.Context, name string) (bool, error) {
+	if strings.HasSuffix(name, f.suffix) {
+		return false, errors.New("database went away")
+	}
+	return f.Store.Held(ctx, name)
+}
+
+func TestAFailedReadOfTheRecordIsUnknownNotDone(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues, hook := &fakeIssues{}, newHook(t)
+	publisher := newPublisher(failingHeld{Store: database, suffix: ":" + issueRepository + ":done"}, "me", issues, hook.webhook())
+	if err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err == nil {
+		t.Error("the failed read must be reported")
+	}
+	if hook.received.Load() != 0 || issues.count() != 0 {
+		t.Errorf("issues = %d, webhooks = %d: a failed read must not count as done", issues.count(), hook.received.Load())
+	}
+}
+
+func TestEveryFailureOfTheClaimsIsReportedAndNeverCountsAsDone(t *testing.T) {
+	t.Parallel()
+
+	type wrap func(*store.Store) report.Claims
+	acquireFails := func(suffix string) wrap {
+		return func(database *store.Store) report.Claims { return failingClaims{Store: database, failOn: suffix} }
+	}
+	heldFails := func(suffix string) wrap {
+		return func(database *store.Store) report.Claims { return failingHeld{Store: database, suffix: suffix} }
+	}
+	for name, test := range map[string]struct {
+		claims         wrap
+		issueFailing   bool
+		webhookFailing bool
+		webhookOnly    bool
+	}{
+		"issue lock":              {claims: acquireFails(":lock")},
+		"issue started":           {claims: acquireFails(":started")},
+		"issue started read":      {claims: heldFails(":started")},
+		"issue delay read":        {claims: heldFails(":backoff")},
+		"issue delay record":      {claims: acquireFails(":backoff"), issueFailing: true},
+		"issue failure record":    {claims: acquireFails(":failure-1"), issueFailing: true},
+		"issue failure count":     {claims: heldFails(":failure-6"), issueFailing: true},
+		"issue failure read":      {claims: heldFails(":failure-1"), issueFailing: true},
+		"webhook attempt":         {claims: acquireFails(":attempt-1"), webhookOnly: true},
+		"webhook attempt read":    {claims: heldFails(":attempt-1"), webhookOnly: true},
+		"webhook delay record":    {claims: acquireFails(":backoff"), webhookOnly: true, webhookFailing: true},
+		"webhook done":            {claims: acquireFails(":done"), webhookOnly: true},
+		"webhook done read":       {claims: heldFails(":done"), webhookOnly: true},
+		"webhook lock":            {claims: acquireFails(":lock"), webhookOnly: true},
+		"webhook started":         {claims: acquireFails(":started"), webhookOnly: true},
+		"webhook delay read":      {claims: heldFails(":backoff"), webhookOnly: true},
+		"webhook started read":    {claims: heldFails(":started"), webhookOnly: true},
+		"webhook failure details": {claims: acquireFails(":attempt-2"), webhookOnly: true, webhookFailing: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			issues, hook := &fakeIssues{failing: test.issueFailing}, newHook(t)
+			if test.webhookFailing {
+				hook.status.Store(http.StatusBadGateway)
+			}
+			var issueOutput report.Issues = issues
+			if test.webhookOnly {
+				issueOutput = nil
+			}
+			publisher := newPublisher(test.claims(database), "me", issueOutput, hook.webhook())
+			err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build)
+			if err == nil && !test.webhookFailing && !strings.Contains(name, "failure") {
+				t.Error("the failure of the claims must be reported")
+			}
+			if missing, _ := newPublisher(database, "me", issueOutput, hook.webhook()).Missing(t.Context(), weekFiftyOne); !test.webhookFailing && len(missing) == 0 && err != nil {
+				t.Errorf("a failed publish must not leave the week done: %v", err)
+			}
+		})
 	}
 }

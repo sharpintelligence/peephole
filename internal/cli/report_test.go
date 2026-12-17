@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/cli"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -119,6 +120,17 @@ func TestServeStartsTheReportWhenAsked(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	seeded, err := store.Open(t.Context(), strings.TrimSpace(readFile(t, filepath.Join(directory, "db"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seeded.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := seeded.RecordPoll(t.Context(), "acme/shop", time.Now().Add(-30*24*time.Hour), store.PollOK); err != nil {
+		t.Fatal(err)
+	}
+	seeded.Close()
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	var logs lockedBuffer

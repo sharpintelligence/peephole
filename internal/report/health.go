@@ -12,7 +12,8 @@ import (
 
 const (
 	minimumSuccessRate  = 0.9
-	minimumHourCoverage = 0.9
+	minimumHourCoverage = 0.97
+	maximumGapHours     = 3
 	staleAfterPolls     = 3
 	percent             = 100
 )
@@ -36,6 +37,10 @@ type RepositoryHealth struct {
 	LastSuccessAt *time.Time
 	Successes     int
 	Failures      map[string]int
+
+	WindowHours      int
+	HoursWithSuccess int
+	LongestGapHours  int
 }
 
 // Health is the verdict with every reason for it.
@@ -71,14 +76,15 @@ func assess(ctx context.Context, options Options, period Period, now time.Time, 
 	health := Health{}
 	var firstPoll *time.Time
 	for _, repository := range options.Repositories {
-		polls, err := options.Source.PollHealth(ctx, repository, period.Start, period.End)
+		polls, err := options.Source.PollHealth(ctx, repository, period.Start, asOf)
 		if err != nil {
 			return Health{}, err
 		}
 		health.Repositories = append(health.Repositories, RepositoryHealth{
 			Repository: repository, URL: urls[repository], LastSuccessAt: polls.LastSuccessAt, Successes: polls.Successes, Failures: polls.Failures,
+			WindowHours: polls.WindowHours, HoursWithSuccess: polls.HoursWithSuccess, LongestGapHours: polls.LongestGapHours,
 		})
-		judgePolls(&verdict, options, polls, period, asOf, now)
+		judgePolls(&verdict, options, polls, asOf, now)
 		if polls.FirstPollAt != nil && (firstPoll == nil || polls.FirstPollAt.Before(*firstPoll)) {
 			firstPoll = polls.FirstPollAt
 		}
@@ -97,7 +103,7 @@ func assess(ctx context.Context, options Options, period Period, now time.Time, 
 	return health, nil
 }
 
-func judgePolls(verdict *judgement, options Options, polls store.PollHealth, period Period, asOf, now time.Time) {
+func judgePolls(verdict *judgement, options Options, polls store.PollHealth, asOf, now time.Time) {
 	repository := polls.Repository
 	if polls.FirstPollAt == nil || !polls.FirstPollAt.Before(asOf) {
 		verdict.note(NotKnown, "no poll of %s was recorded before the end of this period", repository)
@@ -113,13 +119,11 @@ func judgePolls(verdict *judgement, options Options, polls store.PollHealth, per
 	if total := polls.Successes + failures; total > 0 && float64(polls.Successes) < minimumSuccessRate*float64(total) {
 		verdict.note(NotHealthy, "only %.0f%% of the polls of %s succeeded, below %.0f%%", percent*float64(polls.Successes)/float64(total), repository, percent*minimumSuccessRate)
 	}
-	windowStart := *polls.FirstPollAt
-	if period.Start.After(windowStart) {
-		windowStart = period.Start
+	if float64(polls.HoursWithSuccess) < minimumHourCoverage*float64(polls.WindowHours) {
+		verdict.note(NotHealthy, "%s had a successful poll in only %d of %d hours", repository, polls.HoursWithSuccess, polls.WindowHours)
 	}
-	hours := max(1, int(asOf.Sub(windowStart).Round(time.Hour)/time.Hour))
-	if float64(polls.HoursWithSuccess) < minimumHourCoverage*float64(hours) {
-		verdict.note(NotHealthy, "%s had a successful poll in only %d of %d hours", repository, polls.HoursWithSuccess, hours)
+	if polls.LongestGapHours > maximumGapHours {
+		verdict.note(NotHealthy, "%s had no successful poll for %d hours in a row, more than %d", repository, polls.LongestGapHours, maximumGapHours)
 	}
 }
 

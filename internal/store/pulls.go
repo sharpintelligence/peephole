@@ -19,7 +19,7 @@ type Comment struct {
 // SaveSnapshot stores the pull request, its head and the facts about it, and
 // returns the comment recorded for it.
 func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Snapshot) (Comment, error) {
-	encoded, err := encode(snapshot)
+	encoded, err := encode(withLists(snapshot))
 	if err != nil {
 		return Comment{}, err
 	}

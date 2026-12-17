@@ -14,7 +14,7 @@ The command only reads the database, and prints the complete report without the 
 
 **State at the end of the week.** Every pull request that was open at the end of the week is listed once, under the outcome of its newest decision recorded before then: would have merged, held, or needs a person. Because pull requests remember when they closed, a past week shows what was open then, not what is open now. Security fixes and oldest waiting are views of the same pull requests.
 
-**Events of the week.** How many pull requests were decided and how many decisions differed from the one before (a refusal logged again unchanged counts once), which pull requests opened or closed, which changed outcome since the start of the week, and the merger's deployments (merged, failed or rolled back).
+**Events of the week.** How many pull requests were decided and how many decisions differed from the one before for the same pull request (an approval that is logged again unchanged is not a change, and a pull request that flips back and forth counts every flip; only watched repositories count), which pull requests opened or closed, which changed outcome since the start of the week, and the merger's deployments (merged, failed or rolled back).
 
 The deployment section shows "unavailable" until a merger records its history, so that an empty list never passes for a quiet week. The security section covers image updates only. An image update that no advisory scan has reported on counts as "not scanned", never as "nothing found".
 
@@ -30,9 +30,9 @@ The first line under the title of the issue, and the first words after the week 
 
 - every watched repository had a successful poll within the last three poll intervals,
 - at least 90 percent of the polls of the week succeeded,
-- a poll succeeded in at least 90 percent of the hours of the week (counted from the first recorded poll, for a new installation),
+- a poll succeeded in at least 97 percent of the hours of the week (counted from the first recorded poll, for a new installation), and no run of more than three hours went by without a successful poll. The Health section always prints the hours and the longest gap,
 - the previous week's report reached every configured output,
-- an advisory scanner, when one is configured, reported on every open image update, and the deployment history, when there is one, could be read.
+- an advisory scanner, when the controller has one, reported on every open image update, and the deployment history, when there is one, could be read.
 
 A repository without any recorded poll, or a previous delivery that cannot be checked, makes the health "not known". Failed polls are shown as a fixed category (`rate limited`, `credentials`, `GitHub error`, `timeout`, `database`, `lease lost`, `other`) and a count. The text of an error is never stored or published, because it can name internal addresses; it stays in the log. peephole records every poll in the `poll_results` table, one row per repository, hour and outcome.
 
@@ -78,9 +78,10 @@ Each output of a week is delivered at most once, after a restart and with severa
 1. A short lock per week and output keeps two replicas from publishing at the same time.
 2. Before it creates the issue, a replica records that it started. After the issue exists, it records that the week is done, for a year. That record is written even while peephole shuts down.
 3. A replica that finds the week done sends nothing. One that finds an earlier start without a done record, because the process died between creating the issue and noting it, first looks through the repository's issues for the week's title and marker, and does not create another if it finds one.
-4. After a failure the output waits thirty minutes, and is given up on after six attempts. A receiver that is slow or failing is not sent the same summary again and again.
+4. Creating the issue is safe to repeat, because an earlier one is found by its title and marker. After a failure it is retried every hour for as long as the week is within the catch-up window, whatever the cause: an outage, a rate limit, a missing permission that gets fixed. After six real failures the summary goes out without waiting, and says that the issue could not be published.
+5. A webhook send can be a duplicate, so it is limited: thirty minutes between attempts and six attempts at most, counted only when a request is really about to be sent. A report that could not be built, a failed read of the database or a stopping process never use up an attempt.
 
-A week that was missed, because peephole was down or an output failed, is caught up at the next start or tick, oldest first, for up to three earlier weeks and never before the first recorded poll. A week that could not be delivered is named in the next report's health. A webhook cannot be asked whether it received a message, so a crash between its answer and the done record can send that summary once more.
+A week that was missed, because peephole was down or an output failed, is caught up at the next start or tick, oldest first, for up to three earlier weeks. No week is reported that ended before the first recorded poll, so a new installation does not open an issue for a week in which it was not running. A week that could not be delivered is named in the next report's health. A webhook cannot be asked whether it received a message, so a crash between its answer and the done record can send that summary once more.
 
 The marker is an HTML comment at the top of the issue body. Anyone who can open issues in that repository could write the same marker, so keep issue creation there limited to people you trust.
 
@@ -138,7 +139,7 @@ Unavailable: nothing records deployments yet, so this section cannot say what wa
 
 ## Health
 
-- [`acme/shop`](https://github.com/acme/shop): last successful poll 2026-12-21 06:59 UTC, 2010 polls succeeded this week, failed: `GitHub error` 2
+- [`acme/shop`](https://github.com/acme/shop): last successful poll 2026-12-21 06:59 UTC, 2010 polls succeeded, a successful poll in 168 of 168 hours, longest gap 0 hours, failed: `GitHub error` 2
 
 Repositories covered: 1. The numbers come from the poll record in peephole's database. Failures are counted by category; the log has the details.
 ````

@@ -104,23 +104,38 @@ func TestClosedBetweenUsesTheDecisionBeforeTheClosing(t *testing.T) {
 	}
 }
 
-func TestDecisionActivityCountsEachDistinctDecisionOnce(t *testing.T) {
+func TestDecisionActivityCountsOnlyDecisionsThatDifferedFromTheOneBefore(t *testing.T) {
 	t.Parallel()
 
 	database, pool := openedDatabase(t)
+	week := 7 * 24 * time.Hour
 	seedPull(t, pool, 1, monday.Add(-72*time.Hour), nil)
-	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
-	seedDecision(t, pool, 1, monday.Add(-time.Second), "hold", "before", `{}`)
+	seedDecision(t, pool, 1, monday.Add(-time.Hour), "merge", "approved", `{}`)
 	for hour := range 50 {
-		seedDecision(t, pool, 1, monday.Add(time.Duration(hour)*time.Hour), "merge", "same", `{}`)
+		seedDecision(t, pool, 1, monday.Add(time.Duration(hour)*time.Hour), "merge", "approved", `{}`)
 	}
-	seedDecision(t, pool, 1, monday.Add(60*time.Hour), "needs-person", "other", `{}`)
-	seedDecision(t, pool, 2, monday.Add(time.Hour), "hold", "same", `{}`)
-	seedDecision(t, pool, 2, monday.Add(7*24*time.Hour), "hold", "after", `{}`)
+	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
+	seedDecision(t, pool, 2, monday.Add(-time.Hour), "hold", "a", `{}`)
+	for index, fingerprint := range []string{"b", "a", "b"} {
+		seedDecision(t, pool, 2, monday.Add(time.Duration(index+1)*time.Hour), "hold", fingerprint, `{}`)
+	}
+	seedPull(t, pool, 4, monday.Add(time.Hour), nil)
+	seedDecision(t, pool, 4, monday.Add(2*time.Hour), "hold", "first", `{}`)
+	seedDecision(t, pool, 4, monday.Add(3*time.Hour), "hold", "first", `{}`)
+	seedDecision(t, pool, 4, monday.Add(week), "merge", "after the week", `{}`)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO decisions (recorded_at, repository, number, head_sha, base_branch, outcome, code_outcome, reasons, facts, policy_version, peephole_version, fingerprint)
+		VALUES ($1, 'gone/away', 9, 'a', 'main', 'hold', 'hold', '[]', '{}', 'p', 'v', 'unwatched')`, monday.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 
-	activity, err := database.DecisionActivity(t.Context(), monday, monday.Add(7*24*time.Hour))
-	if err != nil || activity.Changes != 3 || activity.PullRequests != 2 {
+	activity, err := database.DecisionActivity(t.Context(), []string{repository}, monday, monday.Add(week))
+	if err != nil || activity.Changes != 4 || activity.PullRequests != 2 {
 		t.Errorf("activity = %+v, %v", activity, err)
+	}
+	none, err := database.DecisionActivity(t.Context(), nil, monday, monday.Add(week))
+	if err != nil || none.Changes != 0 {
+		t.Errorf("without repositories: %+v, %v", none, err)
 	}
 }
 
@@ -241,7 +256,7 @@ func TestReportQueriesFailWithoutADatabase(t *testing.T) {
 	if _, err := database.ClosedBetween(ctx, time.Now(), time.Now()); err == nil {
 		t.Error("ClosedBetween")
 	}
-	if _, err := database.DecisionActivity(ctx, time.Now(), time.Now()); err == nil {
+	if _, err := database.DecisionActivity(ctx, nil, time.Now(), time.Now()); err == nil {
 		t.Error("DecisionActivity")
 	}
 	if err := database.RecordPoll(ctx, repository, time.Now(), store.PollOK); err == nil {
@@ -252,5 +267,49 @@ func TestReportQueriesFailWithoutADatabase(t *testing.T) {
 	}
 	if _, err := database.Held(ctx, "x"); err == nil {
 		t.Error("Held")
+	}
+}
+
+func TestRowsWithNullUpdatesAreReadable(t *testing.T) {
+	t.Parallel()
+
+	database, pool := openedDatabase(t)
+	seedPull(t, pool, 1, monday.Add(-72*time.Hour), nil)
+	seedDecision(t, pool, 1, monday.Add(-time.Hour), "needs-person", "a", `{"updates":null,"advisories":null}`)
+	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
+	seedDecision(t, pool, 2, monday.Add(-time.Hour), "needs-person", "b", `{}`)
+	open, err := database.OpenAt(t.Context(), monday)
+	if err != nil || len(open) != 2 || open[0].ImageUpdate || open[1].ImageUpdate {
+		t.Errorf("open = %+v, %v", open, err)
+	}
+}
+
+func TestPollHealthCountsHoursAndTheLongestGap(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	for _, hour := range []int{0, 1, 2, 8, 9, 20} {
+		if err := database.RecordPoll(t.Context(), repository, monday.Add(time.Duration(hour)*time.Hour+10*time.Minute), store.PollOK); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.RecordPoll(t.Context(), repository, monday.Add(14*time.Hour), "timeout"); err != nil {
+		t.Fatal(err)
+	}
+	health, err := database.PollHealth(t.Context(), repository, monday, monday.Add(24*time.Hour))
+	if err != nil || health.WindowHours != 24 || health.HoursWithSuccess != 6 || health.LongestGapHours != 10 {
+		t.Errorf("health = %+v, %v", health, err)
+	}
+	partial, err := database.PollHealth(t.Context(), repository, monday, monday.Add(5*time.Hour+30*time.Minute))
+	if err != nil || partial.WindowHours != 6 || partial.HoursWithSuccess != 3 || partial.LongestGapHours != 3 {
+		t.Errorf("partial = %+v, %v", partial, err)
+	}
+	later, err := database.PollHealth(t.Context(), repository, monday.Add(-48*time.Hour), monday.Add(24*time.Hour))
+	if err != nil || later.WindowHours != 24 || later.LongestGapHours != 10 {
+		t.Errorf("the window starts at the first poll: %+v, %v", later, err)
+	}
+	before, err := database.PollHealth(t.Context(), repository, monday.Add(-48*time.Hour), monday.Add(-24*time.Hour))
+	if err != nil || before.WindowHours != 0 || before.HoursWithSuccess != 0 || before.LongestGapHours != 0 {
+		t.Errorf("before the first poll: %+v, %v", before, err)
 	}
 }

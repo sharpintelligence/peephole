@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -41,8 +40,8 @@ const pullStateSelect = `
 	FROM pull_requests p
 	JOIN LATERAL (
 		SELECT id, outcome, reasons,
-			EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(facts->'updates', '[]'::jsonb)) u WHERE u->>'datasource' = 'docker') AS image,
-			facts->'advisories' IS NOT NULL AS scanned,
+			facts @> '{"updates":[{"datasource":"docker"}]}'::jsonb AS image,
+			coalesce(jsonb_typeof(facts->'advisories') = 'object', false) AS scanned,
 			coalesce(facts #> '{advisories,fixed}', '[]'::jsonb) AS fixed
 		FROM decisions
 		WHERE repository = p.repository AND number = p.number AND recorded_at < %s
@@ -87,14 +86,26 @@ type Activity struct {
 	PullRequests int
 }
 
-// DecisionActivity counts, for decisions recorded from the first instant up
-// to, not including, the second, the pull requests decided and the distinct
-// decisions among them. A refusal that is logged again unchanged counts once.
-func (s *Store) DecisionActivity(ctx context.Context, from, to time.Time) (Activity, error) {
+// DecisionActivity counts the decisions recorded from the first instant up
+// to, not including, the second that differ from the decision before them
+// for the same pull request, and the pull requests they belong to. The
+// decision before the period is the starting point, so an approval that is
+// logged again unchanged counts for nothing.
+func (s *Store) DecisionActivity(ctx context.Context, repositories []string, from, to time.Time) (Activity, error) {
 	var activity Activity
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(DISTINCT (repository, number, fingerprint)), count(DISTINCT (repository, number))
-		FROM decisions WHERE recorded_at >= $1 AND recorded_at < $2`, from, to).Scan(&activity.Changes, &activity.PullRequests)
+		WITH starting AS (
+			SELECT DISTINCT ON (repository, number) id FROM decisions
+			WHERE recorded_at < $1 AND repository = ANY ($3) ORDER BY repository, number, id DESC),
+		scoped AS (
+			SELECT repository, number, fingerprint, recorded_at,
+				lag(fingerprint) OVER (PARTITION BY repository, number ORDER BY id) AS previous
+			FROM decisions
+			WHERE repository = ANY ($3) AND ((recorded_at >= $1 AND recorded_at < $2) OR id IN (SELECT id FROM starting))),
+		differing AS (
+			SELECT repository, number FROM scoped
+			WHERE recorded_at >= $1 AND recorded_at < $2 AND previous IS DISTINCT FROM fingerprint)
+		SELECT count(*)::integer, count(DISTINCT (repository, number))::integer FROM differing`, from, to, repositories).Scan(&activity.Changes, &activity.PullRequests)
 	if err != nil {
 		return Activity{}, fmt.Errorf("count decisions: %w", err)
 	}
@@ -117,13 +128,17 @@ func (s *Store) RecordPoll(ctx context.Context, repository string, at time.Time,
 
 // PollHealth summarises the polls of one repository. FirstPollAt and
 // LastSuccessAt are nil until a poll was recorded or succeeded, and ignore the
-// window. The other fields cover polls that ended in the window.
+// window. The other fields cover the window, which starts at the later of the
+// first instant asked for and the first poll: its length in hours, the hours
+// with a successful poll, and the longest run of hours without one.
 type PollHealth struct {
 	Repository       string
 	FirstPollAt      *time.Time
 	LastSuccessAt    *time.Time
 	Successes        int
+	WindowHours      int
 	HoursWithSuccess int
+	LongestGapHours  int
 	Failures         map[string]int
 }
 
@@ -138,28 +153,73 @@ func (s *Store) PollHealth(ctx context.Context, repository string, from, to time
 		return PollHealth{}, fmt.Errorf("read poll health: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT outcome, sum(polls)::integer, count(*)::integer FROM poll_results
+		SELECT outcome, sum(polls)::integer FROM poll_results
 		WHERE repository = $1 AND hour >= $2 AND hour < $3 GROUP BY outcome`, repository, from, to)
 	if err != nil {
 		return PollHealth{}, fmt.Errorf("read poll health: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var outcome string
-		var polls, hours int
-		if err := rows.Scan(&outcome, &polls, &hours); err != nil {
-			return PollHealth{}, fmt.Errorf("read poll health: %w", err)
-		}
-		if outcome == PollOK {
-			health.Successes, health.HoursWithSuccess = polls, hours
-			continue
-		}
-		health.Failures[outcome] = polls
-	}
-	if err := rows.Err(); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	counts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		Outcome string
+		Polls   int
+	}])
+	if err != nil {
 		return PollHealth{}, fmt.Errorf("read poll health: %w", err)
 	}
+	for _, count := range counts {
+		if count.Outcome == PollOK {
+			health.Successes = count.Polls
+			continue
+		}
+		health.Failures[count.Outcome] = count.Polls
+	}
+	if health.FirstPollAt == nil {
+		return health, nil
+	}
+	hours, err := s.successHours(ctx, repository, from, to)
+	if err != nil {
+		return PollHealth{}, err
+	}
+	health.WindowHours, health.HoursWithSuccess, health.LongestGapHours = hourStatistics(hours, from, *health.FirstPollAt, to)
 	return health, nil
+}
+
+func (s *Store) successHours(ctx context.Context, repository string, from, to time.Time) ([]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT hour FROM poll_results WHERE repository = $1 AND outcome = $2 AND hour >= $3 AND hour < $4 ORDER BY hour`, repository, PollOK, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("read poll health: %w", err)
+	}
+	hours, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return nil, fmt.Errorf("read poll health: %w", err)
+	}
+	return hours, nil
+}
+
+func hourStatistics(successes []time.Time, from, firstPoll, to time.Time) (window, withSuccess, longestGap int) {
+	start := from.UTC().Truncate(time.Hour)
+	if firstPoll.After(start) {
+		start = firstPoll.UTC().Truncate(time.Hour)
+	}
+	end := to.UTC().Truncate(time.Hour)
+	if end.Before(to) {
+		end = end.Add(time.Hour)
+	}
+	if !end.After(start) {
+		return 0, 0, 0
+	}
+	window = int(end.Sub(start) / time.Hour)
+	previous := start.Add(-time.Hour)
+	for _, hour := range successes {
+		if hour.Before(start) {
+			continue
+		}
+		withSuccess++
+		longestGap = max(longestGap, int(hour.Sub(previous)/time.Hour)-1)
+		previous = hour
+	}
+	longestGap = max(longestGap, int(end.Sub(previous)/time.Hour)-1)
+	return window, withSuccess, longestGap
 }
 
 // Held reports whether a lease with this name has not yet expired, without claiming it.

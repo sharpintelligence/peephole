@@ -23,7 +23,7 @@ const (
 type Source interface {
 	OpenAt(ctx context.Context, instant time.Time) ([]store.PullState, error)
 	ClosedBetween(ctx context.Context, from, to time.Time) ([]store.PullState, error)
-	DecisionActivity(ctx context.Context, from, to time.Time) (store.Activity, error)
+	DecisionActivity(ctx context.Context, repositories []string, from, to time.Time) (store.Activity, error)
 	PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error)
 }
 
@@ -129,7 +129,7 @@ func Build(ctx context.Context, options Options, period Period) (Report, error) 
 	if err != nil {
 		return Report{}, err
 	}
-	activity, err := options.Source.DecisionActivity(ctx, period.Start, endState)
+	activity, err := options.Source.DecisionActivity(ctx, options.Repositories, period.Start, endState)
 	if err != nil {
 		return Report{}, err
 	}

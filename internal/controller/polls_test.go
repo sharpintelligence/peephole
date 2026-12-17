@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -91,5 +92,26 @@ func TestARecorderThatFailsDoesNotFailThePoll(t *testing.T) {
 	f.options.Polls = recorder
 	if err := controller.New(f.options).Poll(t.Context()); err != nil || len(recorder.polls) != 1 {
 		t.Errorf("polls = %+v, %v", recorder.polls, err)
+	}
+}
+
+func TestAPullRequestWithoutImageUpdatesCanBeReported(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.gitHub.comparison.Files = []change.File{{
+		Path: "package.json", Status: "modified",
+		Patch: "@@ -1 +1 @@\n-  \"left-pad\": \"1.0.0\"\n+  \"left-pad\": \"1.0.1\"",
+	}}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := f.pool.QueryRow(t.Context(), `SELECT facts->'updates' FROM decisions LIMIT 1`).Scan(&stored); err != nil || stored != "[]" {
+		t.Errorf("updates are stored as %q, %v", stored, err)
+	}
+	open, err := f.database.OpenAt(t.Context(), time.Now().Add(time.Minute))
+	if err != nil || len(open) != 1 || open[0].ImageUpdate {
+		t.Fatalf("open = %+v, %v", open, err)
 	}
 }

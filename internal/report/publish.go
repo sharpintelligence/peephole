@@ -20,21 +20,24 @@ import (
 )
 
 const (
-	lockWindow       = 10 * time.Minute
-	retryDelay       = 30 * time.Minute
-	recordTimeout    = 10 * time.Second
-	maxAttempts      = 6
-	sentRetention    = 366 * 24 * time.Hour
-	webhookTimeout   = 30 * time.Second
-	maxWebhookAnswer = 4 << 10
-	claimPrefix      = "report:"
-	lockSuffix       = ":lock"
-	startedSuffix    = ":started"
-	doneSuffix       = ":done"
-	backoffSuffix    = ":backoff"
-	attemptSuffix    = ":attempt-"
-	issueTarget      = "issue"
-	webhookTarget    = "webhook"
+	lockWindow         = 10 * time.Minute
+	issueRetryDelay    = time.Hour
+	webhookRetryDelay  = 30 * time.Minute
+	failuresBeforeNote = 6
+	recordTimeout      = 10 * time.Second
+	maxWebhookAttempts = 6
+	sentRetention      = 366 * 24 * time.Hour
+	webhookTimeout     = 30 * time.Second
+	maxWebhookAnswer   = 4 << 10
+	claimPrefix        = "report:"
+	lockSuffix         = ":lock"
+	startedSuffix      = ":started"
+	doneSuffix         = ":done"
+	backoffSuffix      = ":backoff"
+	attemptSuffix      = ":attempt-"
+	failureSuffix      = ":failure-"
+	issueTarget        = "issue"
+	webhookTarget      = "webhook"
 )
 
 // Claims is the part of the database that makes a week publish once. A claim
@@ -112,10 +115,11 @@ func (p *Publisher) targets() []string {
 }
 
 // Publish builds the report lazily, only when an output still lacks it, and
-// sends it. The issue goes first and the summary links to it. While another
-// replica or a retry delay holds the issue back, the summary waits; once the
-// issue has failed for good, the summary says so. A failing output does not
-// stop the other one.
+// sends it. The issue goes first and the summary links to it. Creating the
+// issue is safe to repeat, because an earlier one is found by its title and
+// marker, so it is retried with a delay for as long as the caller asks for the
+// week. The summary waits for the issue until the issue has really failed
+// several times, and then says so. A failing output does not stop the other.
 func (p *Publisher) Publish(ctx context.Context, period Period, build func(context.Context) (Report, error)) error {
 	var built *Report
 	report := func() (Report, error) {
@@ -134,15 +138,12 @@ func (p *Publisher) Publish(ctx context.Context, period Period, build func(conte
 	if p.issueConfigured() {
 		url, result, err := p.publishIssue(ctx, period, report)
 		note.URL = url
-		switch result {
-		case stepBusy:
-			issueReady = false
-		case stepFailed:
-			note.Failed = true
-		case stepSent, stepAlready:
-		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("issue: %w", err))
+		}
+		if result == stepBusy {
+			note.Failed = p.issueGaveUp(ctx, period)
+			issueReady = note.Failed
 		}
 	}
 	if p.Webhook != nil && issueReady {
@@ -161,10 +162,18 @@ func (p *Publisher) name(period Period, target, suffix string) string {
 	return claimPrefix + period.Key() + ":" + scope + suffix
 }
 
+func (p *Publisher) issueGaveUp(ctx context.Context, period Period) bool {
+	gaveUp, err := p.Claims.Held(ctx, p.name(period, issueTarget, failureSuffix+strconv.Itoa(failuresBeforeNote)))
+	return err == nil && gaveUp
+}
+
 func (p *Publisher) publishIssue(ctx context.Context, period Period, report func() (Report, error)) (string, step, error) {
-	return p.once(ctx, period, issueTarget, func(started bool) (string, error) {
+	return p.once(ctx, period, issueTarget, func(started bool, begin func() error) (string, error) {
 		made, err := report()
 		if err != nil {
+			return "", err
+		}
+		if err := begin(); err != nil {
 			return "", err
 		}
 		if started {
@@ -185,7 +194,7 @@ func (p *Publisher) publishIssue(ctx context.Context, period Period, report func
 }
 
 func (p *Publisher) publishWebhook(ctx context.Context, period Period, note IssueNote, report func() (Report, error)) error {
-	_, _, err := p.once(ctx, period, webhookTarget, func(bool) (string, error) {
+	_, _, err := p.once(ctx, period, webhookTarget, func(_ bool, begin func() error) (string, error) {
 		made, err := report()
 		if err != nil {
 			return "", err
@@ -199,15 +208,20 @@ func (p *Publisher) publishWebhook(ctx context.Context, period Period, note Issu
 				note.URL = found.URL
 			}
 		}
+		if err := begin(); err != nil {
+			return "", err
+		}
 		return "", p.Webhook.Send(ctx, made, note)
 	})
 	return err
 }
 
-func (p *Publisher) once(ctx context.Context, period Period, target string, send func(started bool) (string, error)) (string, step, error) {
+var errGivenUp = errors.New("the output was given up on")
+
+func (p *Publisher) once(ctx context.Context, period Period, target string, send func(started bool, begin func() error) (string, error)) (string, step, error) {
 	done := p.name(period, target, doneSuffix)
 	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
-		return "", stepAlready, err
+		return "", doneOrUnknown(err), err
 	}
 	lock, locked, err := p.Claims.Acquire(ctx, p.name(period, target, lockSuffix), p.Owner, lockWindow)
 	if err != nil {
@@ -222,17 +236,10 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 		}
 	}()
 	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
-		return "", stepAlready, err
+		return "", doneOrUnknown(err), err
 	}
 	if waiting, err := p.Claims.Held(ctx, p.name(period, target, backoffSuffix)); err != nil || waiting {
 		return "", stepBusy, err
-	}
-	attempt, err := p.claimAttempt(ctx, period, target)
-	if err != nil {
-		return "", stepBusy, err
-	}
-	if attempt == 0 {
-		return "", stepFailed, nil
 	}
 	started, err := p.Claims.Held(ctx, p.name(period, target, startedSuffix))
 	if err != nil {
@@ -241,9 +248,30 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 	if _, _, err := p.Claims.Acquire(ctx, p.name(period, target, startedSuffix), p.Owner, sentRetention); err != nil {
 		return "", stepBusy, err
 	}
-	url, err := send(started)
+	reached := false
+	begin := func() error {
+		reached = true
+		if target != webhookTarget {
+			return nil
+		}
+		attempt, err := p.claimNext(ctx, period, target, attemptSuffix, maxWebhookAttempts)
+		if err != nil {
+			return err
+		}
+		if attempt == 0 {
+			return errGivenUp
+		}
+		return nil
+	}
+	url, err := send(started, begin)
+	if errors.Is(err, errGivenUp) {
+		p.Logger.ErrorContext(ctx, "report given up on", "week", period.Key(), "target", target, "attempts", maxWebhookAttempts)
+		return "", stepFailed, nil
+	}
 	if err != nil {
-		p.holdBack(ctx, period, target)
+		if ctx.Err() == nil {
+			p.failed(ctx, period, target, reached)
+		}
 		return "", stepBusy, err
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -251,13 +279,20 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 	if _, _, err := p.Claims.Acquire(recordCtx, done, p.Owner, sentRetention); err != nil {
 		return url, stepSent, err
 	}
-	p.Logger.InfoContext(ctx, "report published", "week", period.Key(), "target", target, "attempt", attempt)
+	p.Logger.InfoContext(ctx, "report published", "week", period.Key(), "target", target)
 	return url, stepSent, nil
 }
 
-func (p *Publisher) claimAttempt(ctx context.Context, period Period, target string) (int, error) {
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		name := p.name(period, target, attemptSuffix+strconv.Itoa(attempt))
+func doneOrUnknown(err error) step {
+	if err != nil {
+		return stepBusy
+	}
+	return stepAlready
+}
+
+func (p *Publisher) claimNext(ctx context.Context, period Period, target, suffix string, limit int) (int, error) {
+	for number := 1; number <= limit; number++ {
+		name := p.name(period, target, suffix+strconv.Itoa(number))
 		used, err := p.Claims.Held(ctx, name)
 		if err != nil {
 			return 0, err
@@ -268,14 +303,23 @@ func (p *Publisher) claimAttempt(ctx context.Context, period Period, target stri
 		if _, _, err := p.Claims.Acquire(ctx, name, p.Owner, sentRetention); err != nil {
 			return 0, err
 		}
-		return attempt, nil
+		return number, nil
 	}
-	p.Logger.ErrorContext(ctx, "report given up on", "week", period.Key(), "target", target, "attempts", maxAttempts)
 	return 0, nil
 }
 
-func (p *Publisher) holdBack(ctx context.Context, period Period, target string) {
-	if _, _, err := p.Claims.Acquire(context.WithoutCancel(ctx), p.name(period, target, backoffSuffix), p.Owner, retryDelay); err != nil {
+func (p *Publisher) failed(ctx context.Context, period Period, target string, reached bool) {
+	record := context.WithoutCancel(ctx)
+	delay := webhookRetryDelay
+	if target == issueTarget {
+		delay = issueRetryDelay
+		if reached {
+			if _, err := p.claimNext(record, period, target, failureSuffix, failuresBeforeNote); err != nil {
+				p.Logger.WarnContext(ctx, "report failure not recorded", "week", period.Key(), "error", err)
+			}
+		}
+	}
+	if _, _, err := p.Claims.Acquire(record, p.name(period, target, backoffSuffix), p.Owner, delay); err != nil {
 		p.Logger.WarnContext(ctx, "report retry delay not recorded", "week", period.Key(), "target", target, "error", err)
 	}
 }

@@ -83,12 +83,22 @@ func TestWeeksBeforeTheFirstPollAreNotMadeUp(t *testing.T) {
 	}
 }
 
+type countingSource struct {
+	fakeSource
+	asked *atomic.Int32
+}
+
+func (c countingSource) PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error) {
+	c.asked.Add(1)
+	return c.fakeSource.PollHealth(ctx, repository, from, to)
+}
+
 func TestSchedulerKeepsRunningAfterAFailure(t *testing.T) {
 	t.Parallel()
 
 	database := storetest.Open(t)
 	var asked atomic.Int32
-	run := scheduler(countingClaims{database, &asked}, &fakeIssues{}, fakeSource{err: context.DeadlineExceeded}, publishedAt)
+	run := scheduler(database, &fakeIssues{}, countingSource{fakeSource{err: context.DeadlineExceeded}, &asked}, publishedAt)
 	run.Tick = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -103,16 +113,6 @@ func TestSchedulerKeepsRunningAfterAFailure(t *testing.T) {
 	<-done
 }
 
-type countingClaims struct {
-	*store.Store
-	asked *atomic.Int32
-}
-
-func (c countingClaims) Held(ctx context.Context, name string) (bool, error) {
-	c.asked.Add(1)
-	return c.Store.Held(ctx, name)
-}
-
 func TestSchedulerUsesItsDefaultTick(t *testing.T) {
 	t.Parallel()
 
@@ -121,4 +121,27 @@ func TestSchedulerUsesItsDefaultTick(t *testing.T) {
 	run := scheduler(nil, nil, provenSource(), publishedAt)
 	run.Publisher = &report.Publisher{Logger: slog.New(slog.DiscardHandler)}
 	run.Run(ctx)
+}
+
+func TestAnEmptyDatabaseHasNoWeekToReport(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{}
+	scheduler(database, issues, fakeSource{}, publishedAt).Once(t.Context())
+	if issues.count() != 0 {
+		t.Errorf("created = %v: peephole was not running in that week", issues.created)
+	}
+}
+
+func TestPollsThatAllFailedStillMeanThereIsAWeekToReport(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{}
+	source := fakeSource{polls: map[string]store.PollHealth{shop: {FirstPollAt: ptr(at(2026, time.December, 15, 0)), Failures: map[string]int{"timeout": 90}}}}
+	scheduler(database, issues, source, publishedAt).Once(t.Context())
+	if issues.count() != 1 {
+		t.Errorf("created = %v", issues.created)
+	}
 }

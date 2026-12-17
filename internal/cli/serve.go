@@ -68,8 +68,8 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	owner := rand.Text()
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: review.None{},
-		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
-		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
+		Releases:  upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
+		Enrichers: enrichers(settings), Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Listen)
@@ -110,8 +110,16 @@ func publisherFor(settings *config.Config, claims report.Claims, owner string, l
 func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
 	return report.Options{
 		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
-		PollInterval: settings.Interval(), Now: time.Now,
+		PollInterval: settings.Interval(), ScanConfigured: len(enrichers(settings)) > 0, Now: time.Now,
 	}
+}
+
+// enrichers lists the advisory scanners that add to what the controller
+// knows about a pull request. Both the controller and the report read this
+// list, so a scanner that is added here is expected to report, and the report
+// says when it does not.
+func enrichers(*config.Config) []controller.Enricher {
+	return nil
 }
 
 func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {

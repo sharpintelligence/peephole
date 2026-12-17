@@ -210,7 +210,8 @@ func (r Report) writeHealth(text *strings.Builder) {
 		if health.LastSuccessAt != nil {
 			last = health.LastSuccessAt.UTC().Format(dateTimeLayout) + " UTC"
 		}
-		fmt.Fprintf(text, "- %s: last successful poll %s, %d polls succeeded this week%s\n", name, last, health.Successes, failureSummary(health.Failures))
+		fmt.Fprintf(text, "- %s: last successful poll %s, %d polls succeeded, a successful poll in %d of %d hours, longest gap %d hours%s\n",
+			name, last, health.Successes, health.HoursWithSuccess, health.WindowHours, health.LongestGapHours, failureSummary(health.Failures))
 	}
 	if len(r.Health.Reasons) > 0 {
 		fmt.Fprintf(text, "\n%s\n", r.Health.Line())

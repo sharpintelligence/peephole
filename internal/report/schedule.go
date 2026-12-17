@@ -57,11 +57,14 @@ func (s *Scheduler) Once(ctx context.Context) {
 
 func (s *Scheduler) weeks(ctx context.Context) []Period {
 	due := DueWeek(s.Options.Now(), s.Hour)
-	weeks := []Period{due}
 	firstPoll := s.firstPoll(ctx, due)
+	if firstPoll == nil || !firstPoll.Before(due.End) {
+		return nil
+	}
+	weeks := []Period{due}
 	for range catchUpWeeks {
 		previous := weeks[0].Previous()
-		if firstPoll == nil || !firstPoll.Before(previous.End) {
+		if !firstPoll.Before(previous.End) {
 			break
 		}
 		weeks = slices.Insert(weeks, 0, previous)

@@ -47,7 +47,7 @@ func (f fakeSource) ClosedBetween(context.Context, time.Time, time.Time) ([]stor
 	return f.closed, f.err
 }
 
-func (f fakeSource) DecisionActivity(context.Context, time.Time, time.Time) (store.Activity, error) {
+func (f fakeSource) DecisionActivity(context.Context, []string, time.Time, time.Time) (store.Activity, error) {
 	return f.activity, f.err
 }
 
@@ -82,7 +82,7 @@ func ptr[Value any](value Value) *Value { return &value }
 func healthyPolls() store.PollHealth {
 	return store.PollHealth{
 		FirstPollAt: ptr(at(2026, time.November, 1, 0)), LastSuccessAt: ptr(publishedAt.Add(-time.Minute)),
-		Successes: 2000, HoursWithSuccess: 168, Failures: map[string]int{},
+		Successes: 2000, WindowHours: 168, HoursWithSuccess: 168, Failures: map[string]int{},
 	}
 }
 
@@ -215,11 +215,11 @@ func (f *failingSource) ClosedBetween(ctx context.Context, from, to time.Time) (
 	return f.fakeSource.ClosedBetween(ctx, from, to)
 }
 
-func (f *failingSource) DecisionActivity(ctx context.Context, from, to time.Time) (store.Activity, error) {
+func (f *failingSource) DecisionActivity(ctx context.Context, repositories []string, from, to time.Time) (store.Activity, error) {
 	if f.failAt == "activity" {
 		return store.Activity{}, errors.New("failed")
 	}
-	return f.fakeSource.DecisionActivity(ctx, from, to)
+	return f.fakeSource.DecisionActivity(ctx, repositories, from, to)
 }
 
 func (f *failingSource) PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error) {
@@ -276,7 +276,10 @@ func TestHealthIsOnlySaidWhenProven(t *testing.T) {
 	}{
 		{"proven", healthyPolls(), deliveries{}, false, report.Healthy, ""},
 		{"mostly failing", mutate(func(p *store.PollHealth) { p.Successes, p.Failures = 3, map[string]int{"timeout": 2000} }), deliveries{}, false, report.NotHealthy, "only 0% of the polls"},
-		{"down most of the week", mutate(func(p *store.PollHealth) { p.Successes, p.HoursWithSuccess = 3, 3 }), deliveries{}, false, report.NotHealthy, "in only 3 of 168 hours"},
+		{"down most of the week", mutate(func(p *store.PollHealth) { p.Successes, p.HoursWithSuccess, p.LongestGapHours = 3, 3, 150 }), deliveries{}, false, report.NotHealthy, "in only 3 of 168 hours"},
+		{"sixteen hours without a poll", mutate(func(p *store.PollHealth) { p.HoursWithSuccess, p.LongestGapHours = 152, 16 }), deliveries{}, false, report.NotHealthy, "in only 152 of 168 hours"},
+		{"one long gap", mutate(func(p *store.PollHealth) { p.HoursWithSuccess, p.LongestGapHours = 164, 4 }), deliveries{}, false, report.NotHealthy, "no successful poll for 4 hours in a row, more than 3"},
+		{"a short gap", mutate(func(p *store.PollHealth) { p.HoursWithSuccess, p.LongestGapHours = 166, 2 }), deliveries{}, false, report.Healthy, ""},
 		{"stopped", mutate(func(p *store.PollHealth) { p.LastSuccessAt = ptr(publishedAt.Add(-2 * time.Hour)) }), deliveries{}, false, report.NotHealthy, "no successful poll in the last 3 poll intervals"},
 		{"never succeeded", mutate(func(p *store.PollHealth) { p.LastSuccessAt, p.Successes, p.HoursWithSuccess = nil, 0, 0 }), deliveries{}, false, report.NotHealthy, "no successful poll"},
 		{"never polled", store.PollHealth{}, deliveries{}, false, report.NotKnown, "no poll of acme/shop was recorded"},
@@ -284,7 +287,7 @@ func TestHealthIsOnlySaidWhenProven(t *testing.T) {
 		{"delivery unchecked", healthyPolls(), nil, false, report.NotKnown, "was not checked"},
 		{"delivery unreadable", healthyPolls(), deliveries{err: errors.New("down")}, false, report.NotKnown, "could not be checked"},
 		{"installed this week", mutate(func(p *store.PollHealth) {
-			p.FirstPollAt, p.HoursWithSuccess = ptr(at(2026, time.December, 19, 7)), 48
+			p.FirstPollAt, p.WindowHours, p.HoursWithSuccess = ptr(at(2026, time.December, 19, 7)), 48, 48
 		}), nil, false, report.Healthy, ""},
 	} {
 		source := provenSource()
@@ -377,7 +380,7 @@ func TestFailuresAreShownAsCategoriesAndCounts(t *testing.T) {
 	polls.Failures = map[string]int{"timeout": 2, "rate limited": 1}
 	source.polls = map[string]store.PollHealth{shop: polls}
 	text := build(t, source, nil).Markdown(report.IssueRendering)
-	if !strings.Contains(text, "2000 polls succeeded this week, failed: `rate limited` 1, `timeout` 2") {
+	if !strings.Contains(text, "2000 polls succeeded, a successful poll in 168 of 168 hours, longest gap 0 hours, failed: `rate limited` 1, `timeout` 2") {
 		t.Errorf("failures are not shown by category:\n%s", text)
 	}
 }

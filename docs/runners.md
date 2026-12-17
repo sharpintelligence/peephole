@@ -214,7 +214,7 @@ These files can add, replace or remove what is shown. The prompt says so, repeat
 - is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
 - is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
 
-If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the last line before the paragraph, which often introduces a list. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
+If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the paragraph before that one, which often introduces a list. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
 
 If there is no room, the paragraphs of all these lines are in `other_lines`, divided over [further parts](#reviews-in-parts) of the review, and `mentions` has only the lines that count, with their closest neighbours. No line is left out: if the paragraphs do not fit into the parts, the update goes to a person, with the number of lines.
 
@@ -233,15 +233,15 @@ Two things are divided into parts when they do not fit one prompt (48 KiB):
 
 Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 
-peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than eight reviews take. Different runners can review different parts.
+peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than ten reviews take. Different runners can review different parts.
 
 **A runner does not have to know about this.** One that claims what is listed and answers what the bundle asks, like `run-reviewer` with any command, reviews one part after the other. Only a runner that never claims a review twice leaves such an update unfinished.
 
 While you upgrade from a version without parts and a replica of it still runs, the database refuses its approvals of a part. If it hands out such a review itself, the notes are cut as before and the reviewer is told to answer `unknown`. That usually becomes a hold, which is final for the commit.
 
-An update that needs more than 4 parts for its release notes or 8 in all, or has a release that does not fit by itself, goes to a person.
+An update that needs more than 4 parts for its release notes or 10 in all, or has a release that does not fit by itself, goes to a person.
 
-**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 8 parts has 11 prompts, or 17 if 4 parts have release notes. A prompt with paragraphs has up to 96 KiB of them.
+**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 10 parts has 13 prompts, or 19 if 4 parts have release notes. A prompt with paragraphs has up to 96 KiB of them.
 
 ### When something is missing
 

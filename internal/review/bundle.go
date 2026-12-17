@@ -25,13 +25,12 @@ const (
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
-	maxParts           = 8
+	maxParts           = 10
 	maxNoteParts       = 4
 	moreAbove          = "[more lines stand directly above and are not shown]\n"
 	moreBelow          = "[more lines stand directly below and are not shown]\n"
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
-	cutLine            = "…"
 	sectionCut         = "it was cut to fit this prompt"
 	tooManyParts       = "they are too long to be asked about in parts"
 	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
@@ -61,6 +60,9 @@ type ReleaseNote struct {
 type More struct {
 	Above bool `json:"above,omitempty"`
 	Below bool `json:"below,omitempty"`
+
+	// Within means that the line itself is cut.
+	Within bool `json:"within,omitempty"`
 }
 
 // Mention is one line of the repository near a mention of what is updated.
@@ -317,12 +319,10 @@ func (b Bundle) Obstacles() []Obstacle {
 // update should be made and do not repeat the mentions of the first parts. With more than fits into all parts, all bundles have
 // a gap.
 func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
-	notes := divide(material.ReleaseNotes, describeNote, promptSectionLimit)
+	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
-		for _, part := range divide(paragraphsOf(material.OtherLines), describeParagraph, paragraphsLimit) {
-			lines = append(lines, slices.Concat(part...))
-		}
+		lines = divideParagraphs(material.OtherLines)
 	}
 	switch {
 	case len(notes) > maxNoteParts:
@@ -332,7 +332,7 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 	case len(notes)+len(lines) > maxParts:
 		lines = nil
 		material.Gaps = slices.Clone(material.Gaps)
-		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", len(material.OtherLines)))
+		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", countText(material.OtherLines)))
 	}
 	material.OtherLines = []Mention{}
 	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes)}
@@ -383,12 +383,12 @@ func newBundle(snapshot facts.Snapshot, material Material, questions []Question,
 // divide puts as many entries into each part as fit a prompt, in their order.
 // A release is never divided, because a heading can be about what stands far
 // below it. One that does not fit by itself is cut later.
-func divide[Entry any](entries []Entry, describe func(Entry) string, limit int) [][]Entry {
+func divide[Entry any](entries []Entry, describe func(Entry) string) [][]Entry {
 	parts := [][]Entry{nil}
 	used := 0
 	for _, entry := range entries {
 		size := len(readable(describe(entry)))
-		if used > 0 && used+size > limit {
+		if used > 0 && used+size > promptSectionLimit {
 			parts, used = append(parts, nil), 0
 		}
 		last := len(parts) - 1
@@ -479,7 +479,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		}
 	}
 	data.Cut = slices.ContainsFunc(slices.Concat(material.Mentions, material.OtherLines), func(line Mention) bool {
-		return line.More != (More{}) || strings.HasSuffix(line.Text, cutLine)
+		return line.More != (More{})
 	})
 	if len(material.OtherLines) > 0 {
 		var whole bool
@@ -616,44 +616,91 @@ func withMarks(line Mention, text string) string {
 	return text
 }
 
-// describeParagraph names the file once, which saves much of the room.
-func describeParagraph(lines []Mention) string {
+// describeOthers names a file only where its lines begin or leave some out,
+// which saves much of the room.
+func describeOthers(lines []Mention) string {
 	var text strings.Builder
-	_, _ = fmt.Fprintf(&text, "file: %s\n", lines[0].Path)
-	for _, line := range lines {
+	for index, line := range lines {
+		if index == 0 || !follows(lines[index-1], line) {
+			_, _ = fmt.Fprintf(&text, "file: %s\n", line.Path)
+		}
 		text.WriteString(withMarks(line, fmt.Sprintf("%d: %s\n", line.Line, line.Text)))
 	}
 	return text.String()
 }
 
-// paragraphsOf keeps lines together that follow each other, unless they are
-// too many for one prompt.
+func follows(before, line Mention) bool {
+	return before.Path == line.Path && before.Line+1 == line.Line
+}
+
+func isBlank(line Mention) bool { return strings.TrimSpace(line.Text) == "" }
+
+// paragraphsOf returns the paragraphs, each after the blank lines before it.
+// Those are there only if it belongs to the paragraph before.
 func paragraphsOf(lines []Mention) [][]Mention {
 	var found [][]Mention
-	size := 0
 	for index, line := range lines {
-		length := len(readable(describeParagraph([]Mention{line})))
-		follows := index > 0 && lines[index-1].Path == line.Path && lines[index-1].Line+1 == line.Line
-		if !follows || size+length > paragraphsLimit {
-			if last := len(found) - 1; follows {
-				found[last][len(found[last])-1].More.Below, line.More.Above = true, true
-			}
-			found, size = append(found, nil), 0
+		if index == 0 || !follows(lines[index-1], line) || isBlank(line) && !isBlank(lines[index-1]) {
+			found = append(found, nil)
 		}
 		last := len(found) - 1
 		found[last] = append(found[last], line)
-		size += length
 	}
 	return found
 }
 
-func describeOthers(lines []Mention) string {
-	var text strings.Builder
+// divideParagraphs puts as many paragraphs into each part as fit, in their
+// order. If one that belongs to the paragraph before begins a part, that is
+// repeated, so that it never stands without it. Where the two are too long for
+// one part, or one is, it says that more stands above.
+func divideParagraphs(lines []Mention) [][]Mention {
+	var parts [][]Mention
+	var before []Mention
+	used := paragraphsLimit
 	for _, paragraph := range paragraphsOf(lines) {
-		text.WriteString(describeParagraph(paragraph))
+		for index, piece := range piecesOf(paragraph) {
+			size := sizeOf(piece)
+			if used+size > paragraphsLimit {
+				parts, used = append(parts, nil), 0
+				isIntroduced := index == 0 && isBlank(piece[0])
+				switch repeated := sizeOf(before); {
+				case isIntroduced && repeated+size <= paragraphsLimit:
+					parts[len(parts)-1], used = slices.Clone(before), repeated
+				case isIntroduced:
+					piece = slices.Clone(piece)
+					piece[0].More.Above = true
+				}
+			}
+			last := len(parts) - 1
+			parts[last] = append(parts[last], piece...)
+			used += size
+		}
+		before = paragraph
 	}
-	return text.String()
+	return parts
 }
+
+// piecesOf divides a paragraph that is too long for one part.
+func piecesOf(paragraph []Mention) [][]Mention {
+	pieces := [][]Mention{nil}
+	used := 0
+	for _, line := range paragraph {
+		size, last := sizeOf([]Mention{line}), len(pieces)-1
+		if used > 0 && used+size > paragraphsLimit {
+			pieces[last][len(pieces[last])-1].More.Below, line.More.Above = true, true
+			pieces, used, last = append(pieces, nil), 0, last+1
+		}
+		pieces[last] = append(pieces[last], line)
+		used += size
+	}
+	return pieces
+}
+
+func countText(lines []Mention) int {
+	return len(slices.DeleteFunc(slices.Clone(lines), isBlank))
+}
+
+func sizeOf(lines []Mention) int { return len(readable(describeOthers(lines))) }
 
 func describeMentions(material Material, settings bool) string {
 	var text strings.Builder

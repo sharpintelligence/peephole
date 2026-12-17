@@ -58,7 +58,7 @@ END UNTRUSTED {{.Fence}}
 If something you read depends on one of them, answer "unknown", unless what you read already speaks against the update.
 {{end}}{{end}}
 {{define "others"}}{{if .OtherLines}}
-Paragraphs of this repository in which {{if .Images}}the image{{else}}the action{{end}} or a word of its name stands, the way they are once the update is merged. Each begins with its file, and every line with its number. Give a line as a source with both, as path:line. Up to forty lines before and after the name are shown, and the last line before the paragraph. Where a paragraph goes on, a text in brackets says so. This part and the other parts of this kind have every such paragraph. Most of them are about something else.
+Paragraphs of this repository in which {{if .Images}}the image{{else}}the action{{end}} or a word of its name stands, the way they are once the update is merged. Each begins with its file, and every line with its number. Give a line as a source with both, as path:line. Up to forty lines before and after the name are shown, and the paragraph before that one. Where a paragraph goes on, a text in brackets says so. This part and the other parts of this kind have every such paragraph. Most of them are about something else.
 
 Does anything here speak against this update now, or ask for something to be done before, with or after it? For example: the version is held back or must not change, the update has to wait for something, something has to be kept in step with it, or data has to be dumped or converted first. A rule of an update bot that only groups, schedules, labels or assigns updates is no reason against this one. A rule that turns this update off is one. A rule that limits the version is one only if it excludes the new version.
 

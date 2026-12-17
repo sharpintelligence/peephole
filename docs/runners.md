@@ -167,7 +167,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Some updates are not offered at all and go to a person:
 
-- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
+- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed) and in every way such a mapping can be read.
 - `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
 
 peephole looks again after six hours.

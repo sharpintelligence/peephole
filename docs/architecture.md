@@ -72,9 +72,21 @@ Support for a lock file format can come back on its own, with its own threat ana
 Both versions of a file are read in full, at the merge base and at the head commit. An update is recorded only where an image is written as:
 
 - one value with tag and digest, such as `image: registry.example/web:1.2.4@sha256:...`,
-- `repository` or `image` with `tag` and `digest` in the same mapping, optionally with `registry`,
-- `newName` or `name` with `newTag` and `digest` in the same mapping, as in kustomize,
+- `repository`, `image` or `name` with `tag` in the same mapping, optionally with `registry`,
+- `newName` or `name` with `newTag` in the same mapping, as in kustomize,
 - `FROM image:tag@sha256:...` in a Dockerfile, written literally.
+
+Where name and tag have keys of their own, the digest can stand in the tag, as in `tag: 1.2.4@sha256:...`, or in the key `digest`, with or without `sha256:`.
+
+What a chart does with such keys is not known, so a mapping counts only if it can be read in one way. A person is needed if
+
+- tag and `digest` name different digests,
+- `registry` stands beside a name that already starts with a registry, or beside a whole image,
+- `repository` and `image` name different things,
+- a tag or digest stands beside a whole image, or keys of kustomize beside those of a chart,
+- one of these values is not plain text.
+
+`name` counts only if nothing else in the mapping names the image, because it is mostly a label.
 
 Then peephole puts the recorded pins into the old text. **The result must equal the new text exactly**, character by character. If anything else differs, even a comment or a space, a person is needed. A tag and a digest count together only when they stand in the same value or the same mapping.
 

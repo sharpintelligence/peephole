@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	imageKey    = "image"
 	scriptStart = "#!"
 	scriptPlace = "a script"
 	here        = "./"
@@ -166,21 +165,7 @@ func pairs(node *yaml.Node) func(yield func(string, *yaml.Node) bool) {
 }
 
 func (s *search) startsImage(container *yaml.Node) bool {
-	for key, value := range pairs(container) {
-		if key != imageKey {
-			continue
-		}
-		name := value.Value
-		if value.Kind == yaml.MappingNode {
-			fields := map[string]string{}
-			for field, part := range pairs(value) {
-				fields[field] = part.Value
-			}
-			name = strings.TrimPrefix(fields["registry"]+"/"+fields["repository"], "/")
-		}
-		return name != "" && facts.Container.Canonical(withoutVersion(name)) == s.image
-	}
-	return false
+	return slices.ContainsFunc(change.Images(container), func(name string) bool { return facts.Container.Canonical(withoutVersion(name)) == s.image })
 }
 
 func withoutVersion(reference string) string {

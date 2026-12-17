@@ -25,7 +25,8 @@ var writtenImage = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-]|://)(` + namePatter
 // Pins finds every image in a text that is written with its tag or digest in
 // one piece, and in YAML also images whose name, tag and digest are separate
 // values of one mapping. It is meant for looking things up: it also returns
-// things that only look like images.
+// things that only look like images, and every way to read a mapping that can
+// be read in several.
 func Pins(filePath string, content []byte) []Pin {
 	var found []Pin
 	number := 0
@@ -52,20 +53,10 @@ func Pins(filePath string, content []byte) []Pin {
 func splitPins(node *yaml.Node) []Pin {
 	var found []Pin
 	if node.Kind == yaml.MappingNode {
-		values := entries(node)
-		for _, place := range splitImages {
-			pin := partsOf(values, place.pins)
-			if pin.version == "" && pin.digest == "" {
-				continue
-			}
-			for _, key := range place.names {
-				name := text(values, key)
-				if registry := text(values, registryKey); registry != "" && name != "" {
-					name = registry + "/" + name
-				}
-				if imageName.MatchString(name) {
-					found = append(found, Pin{Name: name, Tag: pin.version, Digest: pin.digest, Line: node.Line})
-				}
+		for _, reading := range partsOf(entries(node)).readings() {
+			if imageName.MatchString(reading.Name) {
+				reading.Line = node.Line
+				found = append(found, reading)
 			}
 		}
 	}

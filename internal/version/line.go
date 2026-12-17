@@ -45,12 +45,40 @@ func lineOf(text string) (line, Version, bool) {
 	return own, parsed, true
 }
 
+// WithoutMark returns a version without the v in front.
+func WithoutMark(text string) string {
+	return strings.TrimLeft(text, marks)
+}
+
+// SameLine reports whether two versions are releases of one line.
+func SameLine(first, second string) bool {
+	one, _, found := lineOf(first)
+	other, _, alsoFound := lineOf(second)
+	return found && alsoFound && one == other
+}
+
 // HasLine reports whether a version can name one release of a line, such as
 // 1.2.3, v1.2.3-alpine or 18.6. Others, such as 18, 22.04 or latest, have
 // nothing to compare.
 func HasLine(text string) bool {
 	_, _, found := lineOf(text)
 	return found
+}
+
+// LinePrefix is how every version starts that is in the line of text, and also
+// every one that shows that a version of two numbers moves. It is empty for
+// what has no line.
+func LinePrefix(text string) string {
+	own, _, found := lineOf(text)
+	if !found {
+		return ""
+	}
+	numbers := strings.SplitN(strings.TrimPrefix(text, own.prefix), dot, own.count)
+	shared := majorComponent + 1
+	if own.count > fewestComponents {
+		shared = minorComponent + 1
+	}
+	return own.prefix + strings.Join(numbers[:shared], dot) + dot
 }
 
 // NewerInLine returns the tags that are a higher release than current in the

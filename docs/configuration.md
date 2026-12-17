@@ -257,6 +257,8 @@ To refresh a pull request, tick its rebase checkbox or remove the label. [`"reba
 
 [`minimumReleaseAge`](https://docs.renovatebot.com/key-concepts/minimum-release-age/#digest-updates) does not replace this. On Docker Hub the age restarts with every push of the tag, and most other registries report no date, so by default such updates are never proposed. Use it only to have fewer pull requests.
 
+For actions GitHub has dates, so there the age works, but it defeats [the check for newer releases](architecture.md#is-there-a-newer-release-already): where patch releases come every few days, every release that is old enough has a successor, and peephole holds the update until a person merges it. For `jdx/mise-action` a patch followed within 7 days for 32 of 76 recent releases, for `anthropics/claude-code-action` for 98 of 99. Set no age for actions: peephole has its own soak.
+
 ### Dependabot
 
 By default Dependabot [rebases its open pull requests](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy--) when its schedule runs and when they conflict. It looks the digest up again when it does. Switch it off:

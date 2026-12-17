@@ -44,6 +44,11 @@ func TestTheAgeOfANewerTagIsKnownOnlyIfItWasOnceMissing(t *testing.T) {
 	if absent := list(other, 0, "1.2.5"); len(absent) != 0 {
 		t.Errorf("another version shares its lists: %v", absent)
 	}
+	module := web
+	module.Datasource, module.Package = facts.Go, canonical.Package
+	if absent := list(module, 0, "1.2.5"); len(absent) != 0 {
+		t.Errorf("a module of the same name shares the lists of the image: %v", absent)
+	}
 	database.Close()
 	if _, err := database.SeenWithout(t.Context(), web, nil, 0); err == nil {
 		t.Error("no error from a closed database")

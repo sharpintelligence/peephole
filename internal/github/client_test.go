@@ -638,6 +638,18 @@ func TestBlob(t *testing.T) {
 	}
 }
 
+func TestCompareSeesMergesOnTheBranch(t *testing.T) {
+	t.Parallel()
+
+	for parents, want := range map[string]bool{`[{"sha":"a"}]`: true, `[{"sha":"a"},{"sha":"b"}]`: false, `[]`: false} {
+		body := fmt.Sprintf(`{"total_commits":2,"merge_base_commit":{"sha":"m"},"commits":[{"sha":"x","parents":%s},{"sha":%q,"parents":[{"sha":"x"}]}],"files":[]}`, parents, head)
+		comparison, err := compareWith(t, body)
+		if err != nil || comparison.Linear != want {
+			t.Errorf("%s: linear = %t, %v", parents, comparison.Linear, err)
+		}
+	}
+}
+
 func TestPendingStatusesCarryTheAccountThatSetThem(t *testing.T) {
 	t.Parallel()
 

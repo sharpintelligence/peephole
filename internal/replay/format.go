@@ -17,6 +17,7 @@ const (
 	CaseName    = "case.yaml"
 	DiffName    = "change.diff"
 	BeforeName  = "before"
+	MovedName   = "moved"
 	ScansName   = "scans.json"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
@@ -92,11 +93,13 @@ type Account struct {
 }
 
 // Branch is a branch at one commit. Repository is set only for the head of a
-// pull request from another repository.
+// pull request from another repository, and MovedTo only for a base branch
+// that got other commits since the branch started from SHA.
 type Branch struct {
 	Name       string `yaml:"name"`
 	SHA        string `yaml:"sha"`
 	Repository string `yaml:"repository,omitempty"`
+	MovedTo    string `yaml:"moved_to,omitempty"`
 }
 
 // Commit is one commit of the pull request, oldest first.

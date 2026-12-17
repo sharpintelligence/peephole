@@ -35,9 +35,6 @@ const (
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 )
 
-// errMergeOutdated means GitHub has not yet merged the branch into the newest base for trial.
-var errMergeOutdated = errors.New("GitHub's trial merge is not of the current base and head yet")
-
 // GitHub is the part of the GitHub client used here.
 type GitHub interface {
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
@@ -45,7 +42,8 @@ type GitHub interface {
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
 	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]github.Tag, error)
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
-	MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Public(ctx context.Context, credentialRepository, name string) (bool, error)
 }
 
@@ -60,12 +58,18 @@ type Store interface {
 	RememberedTags(ctx context.Context, repository string) ([]store.TagProof, error)
 }
 
-// Desk offers changes to reviewers once their code checks have passed.
+// Desk offers changes to reviewers once their code checks have passed. It
+// remembers the files of the repositories and serves one caller at a time.
 type Desk struct {
 	GitHub  GitHub
 	Store   Store
 	Policy  *policy.Policy
 	Sources string
+
+	merges    map[string]github.Comparison
+	trees     map[string][]github.TreeEntry
+	treeFiles int
+	kept      map[string]*kept
 }
 
 // Offer makes a change available to runners if only a verdict is missing, and
@@ -120,10 +124,12 @@ func (d *Desk) refuse(ctx context.Context, lease store.Lease, decision policy.De
 }
 
 // Preparation is what a reviewer would be given about a change. With
-// Obstacles no reviewer is asked.
+// Obstacles no reviewer is asked. Unknown says why it is not known what the
+// merge will contain, and then nothing else is set.
 type Preparation struct {
 	Bundle    review.Bundle
 	Obstacles []review.Obstacle
+	Unknown   string
 
 	proofs  []store.TagProof
 	search  string
@@ -133,13 +139,16 @@ type Preparation struct {
 // Prepare collects everything a reviewer gets and searches the repository for
 // what was left behind. It stores nothing.
 func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparation, error) {
-	material, proofs, err := d.collect(ctx, snapshot)
-	if err != nil {
-		return Preparation{}, fmt.Errorf("collect review material: %w", err)
-	}
 	found, err := d.search(ctx, snapshot, "")
 	if err != nil {
 		return Preparation{}, fmt.Errorf("search the repository: %w", err)
+	}
+	if found.unknown != "" {
+		return Preparation{Unknown: found.unknown}, nil
+	}
+	material, proofs, err := d.collect(ctx, snapshot)
+	if err != nil {
+		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
 	material.Mentions = found.Mentions
 	material.Gaps = append(material.Gaps, found.Gaps...)
@@ -158,6 +167,9 @@ func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Deci
 	prepared, err := d.Prepare(ctx, snapshot)
 	if err != nil {
 		return decision, err
+	}
+	if prepared.Unknown != "" {
+		return decision.WithChangedBase(prepared.Unknown), nil
 	}
 	for _, proof := range prepared.proofs {
 		if err := d.Store.RememberTag(ctx, proof); err != nil {
@@ -178,7 +190,10 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 		return decision.WithoutApproval(searchFailed), fmt.Errorf("search the repository: %w", err)
 	}
 	if found.unchanged {
-		return decision, nil
+		return searchedAt(decision, found.baseSHA), nil
+	}
+	if found.unknown != "" {
+		return decision.WithChangedBase(found.unknown), d.Store.VoidReview(ctx, lease, state.ReviewID)
 	}
 	digest, err := found.digest()
 	if err != nil {
@@ -190,7 +205,16 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 	if err := d.Store.ConfirmSearch(ctx, lease, state.ReviewID, found.baseSHA); err != nil {
 		return decision.WithoutApproval(searchFailed), err
 	}
-	return decision, nil
+	return searchedAt(decision, found.baseSHA), nil
+}
+
+// searchedAt names the commit of the base branch that an approval rests on.
+// Other decisions do not change with it.
+func searchedAt(decision policy.Decision, base string) policy.Decision {
+	if decision.Outcome == policy.Merge {
+		decision.SearchedBase = base
+	}
+	return decision
 }
 
 // collect fails when something may work next time, such as GitHub not
@@ -231,6 +255,7 @@ type searched struct {
 
 	baseSHA   string
 	unchanged bool
+	unknown   string
 }
 
 func (s searched) digest() (string, error) {
@@ -253,25 +278,22 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	if knownBase != "" && base == knownBase {
 		return searched{baseSHA: base, unchanged: true}, nil
 	}
-	merged, err := d.GitHub.MergeCommit(ctx, subject.Repository, subject.Number)
-	if err != nil {
-		return searched{}, err
-	}
-	if merged.Base != base || merged.Head != subject.HeadSHA {
-		return searched{}, errMergeOutdated
+	result, err := d.merge(ctx, snapshot, base)
+	if err == nil && result.unknown != "" {
+		return searched{baseSHA: base, unknown: result.unknown}, nil
 	}
 	found := review.Material{Mentions: []review.Mention{}}
 	var leftBehind []review.Obstacle
-	archive, err := d.GitHub.Archive(ctx, subject.Repository, merged.SHA)
+	if err == nil {
+		leftBehind, err = d.addMentions(ctx, &found, result.files, base, snapshot)
+	}
 	switch {
-	case errors.Is(err, github.ErrIncomplete):
+	case errors.Is(err, errBrokenArchive), errors.Is(err, errTooManyFiles), errors.Is(err, errWrongContent):
+		found.Miss(review.MentionsSection, archiveBroken, "")
+	case errors.Is(err, errTooLarge):
 		found.Miss(review.MentionsSection, archiveTooLarge, "")
 	case err != nil:
 		return searched{}, err
-	default:
-		if leftBehind, err = addMentions(&found, archive, snapshot); err != nil {
-			found.Miss(review.MentionsSection, archiveBroken, "")
-		}
 	}
 	return searched{Mentions: found.Mentions, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
 }

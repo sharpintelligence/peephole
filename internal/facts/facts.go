@@ -24,6 +24,8 @@ type Account struct {
 }
 
 // Snapshot is everything known about a Subject when it was examined.
+// SearchedBase is set in the log of an approval: the commit of the base branch
+// whose merge was searched. BaseSHA is the one the pull request names.
 // CollectedAt is the time before the first of these facts was read.
 // Description is the bot's own text: evidence for people, never a fact.
 // WorkflowFiles are the workflows whose actions a check has read in full.
@@ -36,6 +38,7 @@ type Snapshot struct {
 	Description    string          `json:"unverified_description,omitempty"`
 	URL            string          `json:"url"`
 	BaseSHA        string          `json:"base_sha"`
+	SearchedBase   string          `json:"searched_base,omitempty"`
 	DefaultBranch  string          `json:"default_branch"`
 	HeadBranch     string          `json:"head_branch"`
 	HeadRepository string          `json:"head_repository"`

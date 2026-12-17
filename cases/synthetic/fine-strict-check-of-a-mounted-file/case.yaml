@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version refuses a setting that the mounted configuration file does not have.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 171
+  title: "Update ghcr.io/acme-example/turnstile to v3.4.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/turnstile, sha: 3329321078125ac430b90dddce76c164a7982ccf}
+  base: {name: main, sha: 3eba7612f2951b1a3ad2eebd766735dfceb18f8a}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 3329321078125ac430b90dddce76c164a7982ccf, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 3329321078125ac430b90dddce76c164a7982ccf, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/turnstile"
+    version: "v3.4.2"
+    digest: sha256:b2b0c13ffd7449472aa1ab8eff05837ccdedda951dab1683aa1b634490d6d780
+    availability: available
+    serves: sha256:b2b0c13ffd7449472aa1ab8eff05837ccdedda951dab1683aa1b634490d6d780
+    sightings:
+      - {digest: sha256:b2b0c13ffd7449472aa1ab8eff05837ccdedda951dab1683aa1b634490d6d780, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/turnstile
+    tag: v3.4.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/turnstile/releases/tag/v3.4.2
+    text: |
+      - Rules are checked more strictly. A rule with `sticky` is an error now and no longer ignored.
+      - The log has one line for each closed connection.

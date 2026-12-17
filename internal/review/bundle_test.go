@@ -175,8 +175,9 @@ func strangerBundle(t *testing.T, text string) review.Bundle {
 		Diff: []review.FileDiff{{Path: text, Patch: text}}, ReleaseNotes: []review.ReleaseNote{{Package: text, Version: text, URL: text, Text: text}},
 		Mentions: []review.Mention{{Path: text, Line: 1, Text: text}},
 		Contents: []review.Content{{Text: "1 package changed", Names: []string{text}, Total: 1}},
+		Mounted:  []review.MountedFile{{Path: text, Text: text}, {Path: text, Withheld: "it is a directory"}},
 	}
-	for _, section := range []review.Section{review.DiffSection, review.NotesSection, review.MentionsSection} {
+	for _, section := range []review.Section{review.DiffSection, review.NotesSection, review.MentionsSection, review.MountedSection} {
 		material.Miss(section, "something is missing", text)
 	}
 	for _, question := range review.Questions() {

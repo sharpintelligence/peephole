@@ -1,0 +1,5 @@
+services:
+  turnstile:
+    image: ghcr.io/acme-example/turnstile:v3.4.2@sha256:b2b0c13ffd7449472aa1ab8eff05837ccdedda951dab1683aa1b634490d6d780
+    volumes:
+      - ./rules.yaml:/etc/turnstile/rules.yaml:ro

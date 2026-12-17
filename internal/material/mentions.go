@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -13,7 +14,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
@@ -21,94 +21,67 @@ import (
 const (
 	maxMentionBytes    = 128 << 10
 	maxMentionsPerFile = 300
-	maxMentionLine     = 1000
+	maxContextLine     = 1000
 	contextLines       = 3
-	shortestName       = 4
-	versionComponents  = 3
+	paragraphSide      = 40
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
 	leftOutOfArchive   = "export-ignore"
 
-	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
-	mentionsTooLarge  = "a file is too large to search"
-	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
-	mentionsLines     = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
-	mentionsBinary    = "a file that mentions an update is not text and is not shown"
-	mentionsCut       = "a file mentions an update on more lines than are shown"
-	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
-	mentionsSettings  = "a changed file has more lines that can set up an updated image than are shown"
-	mentionsLeftOut   = "there are more files that mention an update than are shown"
-	mentionsLineCut   = "a line that has to be read is cut"
-	mentionsExcluded  = "the repository leaves files out of its archive"
-	mentionsSubmodule = "the files of a submodule were not searched"
+	nameNotClear        = "a name of a file is not clear, so another file can stand behind it"
+	mentionsTooLarge    = "a file is too large to search"
+	mentionsLines       = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
+	mentionsBinary      = "a file that mentions an update is not text and is not shown"
+	mentionsCut         = "a file mentions an update on more lines than are shown"
+	mentionsMerges      = "a file with the old version of an image merges YAML mappings in a way that is not searched"
+	mentionsSettings    = "a changed file has more lines that can set up an updated image than are shown"
+	mentionsLeftOut     = "there are more files that mention an update than are shown"
+	mentionsLineTooLong = "a line that has to be read is too long to show"
+	mentionsEncrypted   = "an encrypted file that mentions an update still has its old version where that can be read"
+	mentionsExcluded    = "the repository leaves files out of its archive"
+	mentionsSubmodule   = "the files of a submodule were not searched"
+
+	wordNotText = "it is not text and has a word of the name"
 
 	stillPinned = "%s still has the old version of %s"
 )
 
-// relevance orders lines: what still names the old version or digest is most
-// likely a pin that was left behind.
-type relevance int
+// encryptedValue is how SOPS writes a value, between keys that can be read.
+var encryptedValue = regexp.MustCompile(`ENC\[[^\]]*\]`)
 
-const (
-	unrelated relevance = iota
-	namedByPart
-	namedInFull
-	namesOldContent
-	besideAPin
-)
-
-type needles map[relevance][]string
-
-func needlesFor(updates []facts.Update) needles {
-	wanted := needles{}
-	add := func(level relevance, text string) { wanted[level] = append(wanted[level], strings.ToLower(text)) }
-	for _, update := range updates {
-		add(namedInFull, update.Package)
-		if registry, rest, found := strings.Cut(update.Package, "/"); found && strings.Contains(registry, ".") && strings.Contains(rest, "/") {
-			add(namedInFull, rest)
-		}
-		if update.OldDigest != "" && update.OldDigest != update.NewDigest {
-			add(namesOldContent, hexOf(update.OldDigest))
-		}
-		if name := path.Base(update.Package); len(name) >= shortestName {
-			add(namedByPart, name)
-		}
-		if old := numbersOf(update.OldVersion); !onlyDigest(update) && len(strings.Split(old, ".")) >= versionComponents {
-			add(namesOldContent, old)
-		}
-	}
-	return wanted
-}
-
-// withPublishers also looks for other images of the same publisher, which is
-// worth it only next to a changed file.
-func withPublishers(wanted needles, updates []facts.Update) needles {
-	extended := maps.Clone(wanted)
-	extended[namedByPart] = slices.Clone(wanted[namedByPart])
-	for _, update := range updates {
-		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
-		if publisher != officialImages {
-			extended[namedByPart] = append(extended[namedByPart], publisher+"/")
-		}
-	}
-	return extended
-}
-
-func (n needles) relevanceOf(text string) relevance {
-	text = strings.ToLower(text)
-	for level := namesOldContent; level > unrelated; level-- {
-		if slices.ContainsFunc(n[level], func(name string) bool { return strings.Contains(text, name) }) {
-			return level
-		}
-	}
-	return unrelated
-}
-
+// fileMentions has the lines that are always shown and, in order too, the
+// paragraphs of every line that has a name or a word of it.
 type fileMentions struct {
-	path      string
-	relevance relevance
-	lines     []review.Mention
+	path       string
+	relevance  relevance
+	lines      []review.Mention
+	paragraphs []review.Mention
+}
+
+// together returns all lines in order. One that is in a paragraph is no longer
+// only a setting.
+func (f fileMentions) together() fileMentions {
+	inParagraph := map[int]bool{}
+	for _, line := range f.paragraphs {
+		inParagraph[line.Line] = true
+	}
+	others := slices.DeleteFunc(slices.Clone(f.lines), func(line review.Mention) bool { return inParagraph[line.Line] })
+	f.lines = slices.Concat(others, f.paragraphs)
+	slices.SortFunc(f.lines, func(first, second review.Mention) int { return first.Line - second.Line })
+	f.lines = withoutInnerMarks(f.lines)
+	return f
+}
+
+// withoutInnerMarks removes the marks of a paragraph that goes on where the
+// next line is there too.
+func withoutInnerMarks(lines []review.Mention) []review.Mention {
+	for index := range len(lines) - 1 {
+		if lines[index].Line+1 == lines[index+1].Line {
+			lines[index].More.Below, lines[index+1].More.Above = false, false
+		}
+	}
+	return lines
 }
 
 // addMentions also returns the pins that still have the old content of an
@@ -157,7 +130,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
 			}
-			result.mentions = search(&result.gaps, name, content, looked, changed, settings)
+			result.mentions = search(&result.gaps, name, content, looked, snapshot.Updates, changed, settings)
 		}
 	})
 	if err != nil {
@@ -173,6 +146,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			material.Miss(review.MentionsSection, mentionsTooLarge, entry.Path)
 		}
 		material.Gaps = append(material.Gaps, result.gaps.Gaps...)
+		material.NotShown = append(material.NotShown, result.gaps.NotShown...)
 		leftBehind = append(leftBehind, result.leftBehind...)
 		if result.mentions.relevance > unrelated {
 			found = append(found, result.mentions)
@@ -189,10 +163,32 @@ type inFile struct {
 	mentions   fileMentions
 }
 
+// keepMostRelevant shows every line that has the name of an update or a word of
+// it with its paragraph, if one prompt can show all of them. Otherwise it shows
+// the lines that name an update in a place for an image or beside a version,
+// and all paragraphs are kept apart, to be read in parts of their own.
 func keepMostRelevant(material *review.Material, found []fileMentions) {
 	slices.SortStableFunc(found, func(first, second fileMentions) int {
 		return cmp.Or(cmp.Compare(second.relevance, first.relevance), strings.Compare(first.path, second.path))
 	})
+	together := make([]fileMentions, len(found))
+	for index, file := range found {
+		together[index] = file.together()
+	}
+	mentions, leftOut := choose(together)
+	if len(leftOut) > 0 || !review.MentionsFit(mentions) {
+		mentions, leftOut = choose(found)
+		for _, file := range found {
+			material.OtherLines = append(material.OtherLines, file.paragraphs...)
+		}
+	}
+	for _, path := range leftOut {
+		material.Miss(review.MentionsSection, mentionsLeftOut, path)
+	}
+	material.Mentions = append(material.Mentions, mentions...)
+}
+
+func choose(found []fileMentions) (mentions []review.Mention, leftOut []string) {
 	used := 0
 	for _, file := range found {
 		size := 0
@@ -200,15 +196,16 @@ func keepMostRelevant(material *review.Material, found []fileMentions) {
 			size += len(line.Path) + len(line.Text)
 		}
 		if used+size > maxMentionBytes {
-			material.Miss(review.MentionsSection, mentionsLeftOut, file.path)
+			leftOut = append(leftOut, file.path)
 			continue
 		}
 		used += size
-		material.Mentions = append(material.Mentions, file.lines...)
+		mentions = append(mentions, file.lines...)
 	}
+	return mentions, leftOut
 }
 
-func search(material *review.Material, name string, content []byte, wanted needles, changed bool, settings []int) fileMentions {
+func search(material *review.Material, name string, content []byte, wanted needles, updates []facts.Update, changed bool, settings []int) fileMentions {
 	found := fileMentions{path: name}
 	switch path.Base(name) {
 	case attributesFile:
@@ -218,28 +215,39 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	case modulesFile:
 		material.Miss(review.MentionsSection, mentionsSubmodule, name)
 	}
-	level := wanted.relevanceOf(string(content))
-	if changed {
-		level = besideAPin
-	}
-	if level == unrelated {
+	lowered := strings.ToLower(string(content))
+	if !changed && !wanted.anywhereIn(lowered) {
 		return found
 	}
-	if policy.HoldsSecrets(name) {
-		material.Miss(review.MentionsSection, mentionsSecret, name)
-		return found
+	lines := strings.Split(string(content), "\n")
+	named := wanted.namedIn(strings.Split(lowered, "\n"))
+	level := besideAPin
+	if !changed {
+		level = named.relevance()
 	}
-	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
+	isText := bytes.IndexByte(content, 0) < 0
+	switch {
+	case isEncrypted(content) && keepsOldVersion(string(content), updates):
+		material.Miss(review.MentionsSection, mentionsEncrypted, name)
+		return found
+	case isEncrypted(content):
+		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: encrypted})
+		return found
+	case !isText && !changed && !wanted.namesIn(lowered):
+		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: wordNotText})
+		return found
+	case !isText, !utf8.Valid(content):
 		material.Miss(review.MentionsSection, mentionsBinary, name)
 		return found
-	}
-	if change.IsYAML(name) && !change.LinesAgree(content) {
+	case change.IsYAML(name) && !change.LinesAgree(content):
 		material.Miss(review.MentionsSection, mentionsLines, name)
 		return found
 	}
+	if slices.Contains(named, tooLongToShow) {
+		material.Miss(review.MentionsSection, mentionsLineTooLong, name)
+	}
 	found.relevance = level
-	lines := strings.Split(string(content), "\n")
-	chosen := chooseLines(material, name, lines, wanted, changed)
+	chosen := chooseLines(material, name, lines, named, changed)
 	if change.IsWorkflow(name) {
 		chosen = inPlace(content, chosen)
 	}
@@ -248,15 +256,94 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
-		_, isSetting := slices.BinarySearch(settings, index)
-		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
-		if !whole && (isSetting || wanted.relevanceOf(lines[index]) > unrelated || changed && belongsTogether.MatchString(lines[index])) {
-			material.Miss(review.MentionsSection, mentionsLineCut, name)
-		}
-		found.lines = append(found.lines, review.Mention{Path: review.Visible(name), Line: index + 1, Text: text, Setting: isSetting})
+	paragraphs, goesOn := paragraphsWith(lines, named)
+	if change.IsWorkflow(name) {
+		paragraphs = inPlace(content, paragraphs)
 	}
+	mention := func(index int) review.Mention {
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
+		_, line.Setting = slices.BinarySearch(settings, index)
+		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
+			line.Text = clip(line.Text)
+		}
+		return line
+	}
+	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
+		found.lines = append(found.lines, mention(index))
+	}
+	for _, index := range paragraphs {
+		line := mention(index)
+		line.Setting, line.More = false, goesOn[index]
+		found.paragraphs = append(found.paragraphs, line)
+	}
+	withoutInnerMarks(found.paragraphs)
 	return found
+}
+
+// block is where a paragraph begins and ends, and the last line with text
+// before it, or -1.
+type block struct{ first, last, before int }
+
+func blocksOf(lines []string) []block {
+	blocks := make([]block, len(lines))
+	current, text := block{before: -1}, -1
+	for index, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			current = block{first: index + 1, before: text}
+			continue
+		}
+		blocks[index] = current
+		text = index
+	}
+	for index := len(lines) - 1; index >= 0; index-- {
+		blocks[index].last = index
+		if index+1 < len(lines) && strings.TrimSpace(lines[index+1]) != "" {
+			blocks[index].last = blocks[index+1].last
+		}
+	}
+	return blocks
+}
+
+// paragraphsWith returns the lines of every paragraph in which something is
+// named, each with the last line before it, which often introduces a list, in
+// order, and where a paragraph goes on that is too long to show.
+func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
+	blocks := blocksOf(lines)
+	goesOn = map[int]review.More{}
+	next := 0
+	show := func(first, last int) {
+		for index := max(first, next); index <= last; index++ {
+			shown = append(shown, index)
+		}
+		next = max(next, last+1)
+	}
+	for index, level := range named {
+		if level <= unrelated {
+			continue
+		}
+		around := blocks[index]
+		first, last := max(around.first, index-paragraphSide), min(around.last, index+paragraphSide)
+		if first > around.first {
+			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
+		} else if around.before >= 0 {
+			show(around.before, around.before)
+		}
+		if last < around.last {
+			goesOn[last] = review.More{Above: goesOn[last].Above, Below: true}
+		}
+		show(first, last)
+	}
+	return shown, goesOn
+}
+
+// keepsOldVersion reports whether the readable part of an encrypted file still
+// has the old version of an update. An old digest is found as a pin.
+func keepsOldVersion(content string, updates []facts.Update) bool {
+	readable := strings.ToLower(encryptedValue.ReplaceAllString(content, ""))
+	return slices.ContainsFunc(updates, func(update facts.Update) bool {
+		old := numbersOf(update.OldVersion)
+		return old != "" && !onlyDigest(update) && regexp.MustCompile(`(?:^|[^\d.])`+regexp.QuoteMeta(old)+`(?:$|[^\d.]|\.\D)`).MatchString(readable)
+	})
 }
 
 // settingsIn returns the indexes of the lines that can set up an image updated
@@ -302,7 +389,7 @@ func withoutBlank(lines []string, settings, chosen []int) []int {
 // chooseLines returns the numbers of the lines to show, in order. Lines that
 // name the update in full or its old content come with the lines around them.
 // Of a changed file, every line with a comment, a version or an image is shown.
-func chooseLines(material *review.Material, name string, lines []string, wanted needles, changed bool) []int {
+func chooseLines(material *review.Material, name string, lines []string, named namedLines, changed bool) []int {
 	byRelevance := map[relevance][]int{}
 	shown := map[int]bool{}
 	total := 0
@@ -312,7 +399,7 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 			total++
 			continue
 		}
-		if level := wanted.relevanceOf(line); level > unrelated {
+		if level := named[index]; level > onlyNamedByWord {
 			byRelevance[level] = append(byRelevance[level], index)
 			total++
 		}
@@ -321,10 +408,10 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 		material.Miss(review.MentionsSection, mentionsCut, name)
 	}
 	left := maxMentionsPerFile
-	for level := namesOldContent; level > unrelated; level-- {
+	for level := namesOldContent; level > onlyNamedByWord; level-- {
 		around := contextLines
 		if level == namedByPart {
-			around = 0
+			around = 1
 		}
 		hits := byRelevance[level]
 		hits = hits[:min(left, len(hits))]
@@ -335,17 +422,10 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 			}
 		}
 	}
-	chosen := make([]int, 0, len(shown))
-	for index := range shown {
-		chosen = append(chosen, index)
-	}
-	slices.Sort(chosen)
-	return chosen
+	return slices.Sorted(maps.Keys(shown))
 }
 
-func clip(line string) (clipped string, whole bool) {
-	if len(line) <= maxMentionLine {
-		return line, true
-	}
-	return strings.ToValidUTF8(line[:maxMentionLine], "") + "…", false
+// clip shortens a line that names nothing and is shown only for its place.
+func clip(line string) string {
+	return strings.ToValidUTF8(line[:maxContextLine], "") + "…"
 }

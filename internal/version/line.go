@@ -1,6 +1,7 @@
 package version
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,6 +80,27 @@ func LinePrefix(text string) string {
 		shared = minorComponent + 1
 	}
 	return own.prefix + strings.Join(numbers[:shared], dot) + dot
+}
+
+// LineName is the same for all versions of a line and different for others. It
+// is empty for what has no line.
+func LineName(text string) string {
+	own, _, found := lineOf(text)
+	if !found {
+		return ""
+	}
+	return fmt.Sprintf("%s*%s (%d numbers)", LinePrefix(text), own.suffix, own.count)
+}
+
+// InLine returns the tags in the line of current.
+func InLine(current string, tags []string) []string {
+	var found []string
+	for _, tag := range tags {
+		if SameLine(current, tag) {
+			found = append(found, tag)
+		}
+	}
+	return found
 }
 
 // NewerInLine returns the tags that are a higher release than current in the

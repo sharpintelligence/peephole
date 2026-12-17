@@ -98,7 +98,7 @@ func TestPermissionsAreShownWithTheirJob(t *testing.T) {
 	t.Parallel()
 
 	const workflow = "permissions:\n  contents: none\njobs:\n  publish:\n    permissions:\n      id-token: write\n    steps: [{run: make}]\n  test:\n    permissions:\n      contents: read\n    steps:\n      - run: make\n      - uses: acme/tools/setup@new # v1.2.5\n"
-	gitHub := publisher(t, map[string]string{"ci.yml": workflow})
+	gitHub := publisher(t, crowded("setup", map[string]string{"ci.yml": workflow}))
 	gitHub.files = []change.File{{Path: "ci.yml", Patch: "+x"}}
 	update := tools()
 	update.Files = []string{"ci.yml"}
@@ -141,7 +141,7 @@ func TestEveryLineOfAWorkflowStandsUnderItsJob(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			gitHub := publisher(t, map[string]string{path: start + test.job})
+			gitHub := publisher(t, crowded("setup", map[string]string{path: start + test.job}))
 			gitHub.files = []change.File{{Path: path, Patch: "+x"}}
 			update := tools()
 			update.Files = []string{path}
@@ -160,7 +160,7 @@ func TestANextStepIsNotPartOfTheOneBefore(t *testing.T) {
 
 	const path = ".github/workflows/ci.yml"
 	const workflow = "jobs:\n  test:\n    steps:\n      - name: Setup\n        uses: acme/tools/setup@new # v1.2.5\n        with:\n          fast: true\n      - name: Other\n        uses: acme/cache@main\n        with:\n          store: redis # shared\n      -\n        name: Last\n        env:\n          a: 1 # one\n"
-	gitHub := publisher(t, map[string]string{path: workflow})
+	gitHub := publisher(t, crowded("setup", map[string]string{path: workflow}))
 	gitHub.files = []change.File{{Path: path, Patch: "+x"}}
 	update := tools()
 	update.Files = []string{path}
@@ -172,9 +172,28 @@ func TestANextStepIsNotPartOfTheOneBefore(t *testing.T) {
 func TestALineOfAnotherWorkflowStandsUnderItsJobToo(t *testing.T) {
 	t.Parallel()
 
-	gitHub := publisher(t, map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n      X: 1\n      Y: 1\n      Z: 1\n      W: 1\n    steps:\n      - run: one\n      - run: two\n      - uses: acme/tools/setup@v1\n"})
+	gitHub := publisher(t, crowded("setup", map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n      X: 1\n      Y: 1\n      Z: 1\n      W: 1\n    steps:\n      - run: one\n      - run: two\n      - uses: acme/tools/setup@v1\n"}))
 	if got := shownLines(collect(t, gitHub, tools())); !slices.Equal(got, []int{2, 3, 9, 10, 11, 12, 13}) {
 		t.Errorf("lines = %v", got)
+	}
+}
+
+func TestAParagraphOfAWorkflowStandsUnderItsJob(t *testing.T) {
+	t.Parallel()
+
+	gitHub := publisher(t, crowded("setup", map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n" + strings.Repeat("      X: 1\n", 44) + "    steps:\n      - uses: acme/tools/setup@v1\n"}))
+	var lines []int
+	for _, line := range collect(t, gitHub, tools()).OtherLines {
+		if line.Path != "docs/many.md" {
+			lines = append(lines, line.Line)
+		}
+	}
+	want := []int{2, 3, 4}
+	for line := 10; line <= 50; line++ {
+		want = append(want, line)
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("lines = %v", lines)
 	}
 }
 
@@ -182,7 +201,7 @@ func TestAStepThatStartsWithADashOnItsOwnLine(t *testing.T) {
 	t.Parallel()
 
 	const path = ".github/workflows/ci.yml"
-	gitHub := publisher(t, map[string]string{path: "jobs:\n  test:\n    steps:\n      - run: make\n      -\n        uses: acme/tools/setup@new # v1.2.5\n"})
+	gitHub := publisher(t, crowded("setup", map[string]string{path: "jobs:\n  test:\n    steps:\n      - run: make\n      -\n        uses: acme/tools/setup@new # v1.2.5\n"}))
 	gitHub.files = []change.File{{Path: path, Patch: "+x"}}
 	update := tools()
 	update.Files, update.OldVersion = []string{path}, "v1.2.4"

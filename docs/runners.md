@@ -169,6 +169,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
+      "other_lines": [],
+      "not_shown": [{"path": "deploy/keys.yaml", "reason": "it is encrypted"}],
       "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/keys.yaml", "withheld": "it is encrypted"}],
       "gaps": [],
       "findings": [],
@@ -206,26 +208,47 @@ What was found and is not shown, or not followed, is listed with the reason in `
 
 These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
 
+`mentions` has every line outside the change that names an updated image or action in full, or its old digest, or its old version if that has three numbers. The last part of a name can be an everyday word, such as `postgres` or `checkout`. A line with only that part counts if the word
+
+- stands before a tag or a digest (`postgres:18`, `postgres@sha256:…`) or at the end of a path (`library/postgres`),
+- is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
+- is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
+
+If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the last line before the paragraph, which often introduces a list. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
+
+If there is no room, the paragraphs of all these lines are in `other_lines`, divided over [further parts](#reviews-in-parts) of the review, and `mentions` has only the lines that count, with their closest neighbours. No line is left out: if the paragraphs do not fit into the parts, the update goes to a person, with the number of lines.
+
+Lines with a name or the word are shown whole, whatever their length. A line around them is cut after 1,000 characters and then ends with "…". One with the name or the word and more than 48 KiB sends the update to a person.
+
+`not_shown` names files that mention an update and cannot be shown, each with the reason. A file encrypted with SOPS, age, git-crypt or Ansible Vault is one of them, recognised by the same marks as a mounted one and never by its name. Another is a file that is not text and has only the word. Both are still searched for old pins. The prompts repeat the list, and a reviewer answers `unknown` if something depends on such a file. An encrypted file in which the old version can still be read sends the update to a person.
+
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
-### Long release notes
+### Reviews in parts
 
-Release notes that do not fit one prompt (48 KiB) are divided into parts of whole releases. Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and the questions about release notes. `companion_pins` is asked only with the first part. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
+Two things are divided into parts when they do not fit one prompt (48 KiB):
 
-peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than four reviews take. Different runners can review different parts.
+- <a id="long-release-notes"></a>**Long release notes**, by whole releases. Every part has the questions about release notes. `companion_pins` is asked only with the first.
+- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 96 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before.
+
+Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
+
+peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than eight reviews take. Different runners can review different parts.
 
 **A runner does not have to know about this.** One that claims what is listed and answers what the bundle asks, like `run-reviewer` with any command, reviews one part after the other. Only a runner that never claims a review twice leaves such an update unfinished.
 
 While you upgrade from a version without parts and a replica of it still runs, the database refuses its approvals of a part. If it hands out such a review itself, the notes are cut as before and the reviewer is told to answer `unknown`. That usually becomes a hold, which is final for the commit.
 
-An update that needs more than 4 parts, or has a release that does not fit by itself, goes to a person.
+An update that needs more than 4 parts for its release notes or 8 in all, or has a release that does not fit by itself, goes to a person.
+
+**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 8 parts has 11 prompts, or 17 if 4 parts have release notes. A prompt with paragraphs has up to 96 KiB of them.
 
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that name the update in such a place but are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.

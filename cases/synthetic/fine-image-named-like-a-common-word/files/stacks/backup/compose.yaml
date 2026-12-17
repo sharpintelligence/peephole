@@ -1,0 +1,5 @@
+services:
+  dump:
+    # Works with every version of storage.
+    image: ghcr.io/acme-example/dumper:v4.6.1@sha256:d03c482c8a6dc47635cb567a976ba1029434796ee71f92f1dfc6cdc2d62dbb88
+    command: [dump, --every, 24h]

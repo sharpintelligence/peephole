@@ -61,7 +61,7 @@ type Modules interface {
 type Ledger interface {
 	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
-	SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error)
+	DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -374,22 +374,18 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	return nil
 }
 
-// dateNewer records which newer tags the registry listed, and notes when it was last seen without them.
+// dateNewer records the line of the update on the list, and notes what peephole saw of the newer tags before.
 func (g gatherer) dateNewer(ctx context.Context, update *facts.Update) error {
 	if !update.Release.TagsListed {
 		return nil
 	}
 	newer := slices.Clone(update.Release.Newer)
-	names := []string{}
-	for _, tag := range newer {
-		names = append(names, tag.Version)
-	}
-	absent, err := g.ledger.SeenWithout(ctx, *update, names, g.ageOf(update.Release.TagsListedAt))
+	seen, err := g.ledger.DateTags(ctx, *update, update.Release.LineTags, g.ageOf(update.Release.TagsListedAt))
 	if err != nil {
 		return err
 	}
 	for index := range newer {
-		newer[index].AbsentAt = absent[newer[index].Version]
+		newer[index].TagDates = seen[newer[index].Version]
 	}
 	update.Release.Newer = newer
 	return nil

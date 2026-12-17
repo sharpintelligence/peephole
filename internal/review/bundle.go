@@ -24,11 +24,17 @@ const (
 	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
-	maxParts           = 4
+	paragraphsLimit    = 2 * promptSectionLimit
+	maxParts           = 8
+	maxNoteParts       = 4
+	moreAbove          = "[more lines stand directly above and are not shown]\n"
+	moreBelow          = "[more lines stand directly below and are not shown]\n"
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
+	cutLine            = "…"
 	sectionCut         = "it was cut to fit this prompt"
 	tooManyParts       = "they are too long to be asked about in parts"
+	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
 )
 
 //go:embed questions/v3/*.md.tmpl
@@ -50,6 +56,13 @@ type ReleaseNote struct {
 	Text    string `json:"text"`
 }
 
+// More says that the paragraph of a line goes on before or after it and is not
+// shown there.
+type More struct {
+	Above bool `json:"above,omitempty"`
+	Below bool `json:"below,omitempty"`
+}
+
 // Mention is one line of the repository near a mention of what is updated.
 // Setting means that it is shown only because it belongs to a container that
 // runs an updated image.
@@ -58,6 +71,7 @@ type Mention struct {
 	Line    int    `json:"line"`
 	Text    string `json:"text"`
 	Setting bool   `json:"setting,omitempty"`
+	More    More   `json:"more,omitzero"`
 }
 
 // MountedFile is a file of the repository that a container of an updated image
@@ -146,15 +160,26 @@ type Content struct {
 	Total int      `json:"total,omitempty"`
 }
 
+// NotShown is a file that mentions an update and cannot be shown, without being
+// a gap. Reason is written by peephole.
+type NotShown struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established. Mounted is nil if nobody looked for such files. Rebuilt has
-// the numbers of the images, counted from 1 as in the facts, that have Contents
-// in place of release notes.
+// code established. OtherLines are the paragraphs in which the name of an
+// update or a word of it stands, and are there only if Mentions have no room
+// for them. Mounted is nil if nobody looked for such files. Rebuilt has the
+// numbers of the images, counted from 1 as in the facts, that have Contents in
+// place of release notes.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
 	Mentions     []Mention     `json:"mentions"`
+	OtherLines   []Mention     `json:"other_lines"`
+	NotShown     []NotShown    `json:"not_shown"`
 	Mounted      []MountedFile `json:"mounted"`
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
@@ -187,8 +212,9 @@ type Prompt struct {
 }
 
 // Bundle is everything a reviewer is given at once about one change. Release
-// notes that do not fit one prompt are divided over several bundles, and each
-// needs a verdict of its own. Part counts from 1 to Parts.
+// notes and other lines of the repository that do not fit one prompt are
+// divided over several bundles, and each needs a verdict of its own. Part
+// counts from 1 to Parts.
 type Bundle struct {
 	Version          int            `json:"bundle_version"`
 	QuestionsVersion int            `json:"questions_version"`
@@ -218,7 +244,7 @@ type Assignment struct {
 }
 
 // Receipt confirms a recorded verdict. PartsLeft says how many parts of the
-// release notes still need one.
+// review still need one.
 type Receipt struct {
 	ReviewID       int64          `json:"review_id"`
 	Recommendation Recommendation `json:"recommendation"`
@@ -286,62 +312,103 @@ func (b Bundle) Obstacles() []Obstacle {
 }
 
 // NewBundles adds a prompt for every question that code has not answered. The
-// questions about release notes are asked again for every part of them, and
-// each bundle has only the notes of its part. With more notes than are asked
-// about, all bundles have a gap.
+// questions about release notes are asked again for every part of them. Other
+// lines of the repository get parts of their own, which only ask whether the
+// update should be made and do not repeat the mentions of the first parts. With more than fits into all parts, all bundles have
+// a gap.
 func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
-	parts := divide(material.ReleaseNotes)
-	if len(parts) > maxParts {
-		parts = parts[:maxParts]
+	notes := divide(material.ReleaseNotes, describeNote, promptSectionLimit)
+	var lines [][]Mention
+	if len(material.OtherLines) > 0 {
+		for _, part := range divide(paragraphsOf(material.OtherLines), describeParagraph, paragraphsLimit) {
+			lines = append(lines, slices.Concat(part...))
+		}
+	}
+	switch {
+	case len(notes) > maxNoteParts:
+		notes, lines = notes[:maxNoteParts], nil
 		material.Gaps = slices.Clone(material.Gaps)
 		material.Miss(NotesSection, tooManyParts, "")
+	case len(notes)+len(lines) > maxParts:
+		lines = nil
+		material.Gaps = slices.Clone(material.Gaps)
+		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", len(material.OtherLines)))
 	}
-	bundles := make([]Bundle, len(parts))
-	for index, notes := range parts {
-		material.ReleaseNotes = notes
-		bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Part: index + 1, Parts: len(parts), Facts: snapshot, Material: material}
-		for _, question := range Questions() {
-			if material.answered(question) || index > 0 && !slices.Contains(sectionsOf[question], NotesSection) {
-				continue
-			}
-			var text strings.Builder
-			data := newPromptData(question, snapshot, material)
-			data.Part, data.Parts = bundle.Part, bundle.Parts
-			if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
-				return nil, err
-			}
-			bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
+	material.OtherLines = []Mention{}
+	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes)}
+	bundles := make([]Bundle, 0, place.Parts)
+	add := func(material Material, questions []Question) error {
+		place.Part++
+		bundle, err := newBundle(snapshot, material, questions, place)
+		bundles = append(bundles, bundle)
+		return err
+	}
+	for index, part := range notes {
+		material.ReleaseNotes = part
+		questions := slices.DeleteFunc(Questions(), func(question Question) bool {
+			return material.answered(question) || index > 0 && !slices.Contains(sectionsOf[question], NotesSection)
+		})
+		if err := add(material, questions); err != nil {
+			return nil, err
 		}
-		bundles[index] = bundle
+	}
+	material.ReleaseNotes, material.Mentions = []ReleaseNote{}, []Mention{}
+	for _, part := range lines {
+		material.OtherLines = part
+		if err := add(material, []Question{ShouldExist}); err != nil {
+			return nil, err
+		}
 	}
 	return bundles, nil
 }
 
-// divide puts as many releases into each part as fit a prompt, in their order.
+// place is where a bundle stands among the parts of its review. The parts with
+// release notes come first.
+type place struct{ Part, Parts, NoteParts int }
+
+func newBundle(snapshot facts.Snapshot, material Material, questions []Question, at place) (Bundle, error) {
+	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Part: at.Part, Parts: at.Parts, Facts: snapshot, Material: material}
+	for _, question := range questions {
+		var text strings.Builder
+		data := newPromptData(question, snapshot, material)
+		data.place = at
+		if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
+			return Bundle{}, err
+		}
+		bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
+	}
+	return bundle, nil
+}
+
+// divide puts as many entries into each part as fit a prompt, in their order.
 // A release is never divided, because a heading can be about what stands far
 // below it. One that does not fit by itself is cut later.
-func divide(notes []ReleaseNote) [][]ReleaseNote {
-	parts := [][]ReleaseNote{nil}
+func divide[Entry any](entries []Entry, describe func(Entry) string, limit int) [][]Entry {
+	parts := [][]Entry{nil}
 	used := 0
-	for _, note := range notes {
-		size := len(readable(describeNote(note)))
-		if used > 0 && used+size > promptSectionLimit {
+	for _, entry := range entries {
+		size := len(readable(describe(entry)))
+		if used > 0 && used+size > limit {
 			parts, used = append(parts, nil), 0
 		}
 		last := len(parts) - 1
-		parts[last] = append(parts[last], note)
+		parts[last] = append(parts[last], entry)
 		used += size
 	}
-	if len(notes) == 0 {
-		parts[0] = notes
+	if len(entries) == 0 {
+		parts[0] = entries
 	}
 	return parts
 }
 
 // PartKey identifies what a verdict on this bundle is about: the version of
-// the questions, the place of its part and the notes in it.
+// the questions, the place of its part and the notes or lines in it.
 func (b Bundle) PartKey() (string, error) {
-	encoded, err := json.Marshal(b.Material.ReleaseNotes)
+	var content any = b.Material.ReleaseNotes
+	if len(b.Material.OtherLines) > 0 {
+		content = b.Material.OtherLines
+	}
+	encoded, err := json.Marshal(content)
 	if err != nil {
 		return "", err
 	}
@@ -362,8 +429,8 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images and Actions what kinds of update there are.
 type promptData struct {
-	Part       int
-	Parts      int
+	place
+
 	Newer      string
 	Images     bool
 	Actions    bool
@@ -374,6 +441,9 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	OtherLines string
+	NotShown   string
+	Cut        bool
 	Rebuilt    string
 	Looked     bool
 	Mounted    string
@@ -400,6 +470,21 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	for _, finding := range material.Findings {
 		if finding.Question == question && finding.Basis == "" && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
+		}
+	}
+	if slices.Contains(sectionsOf[question], MentionsSection) && len(material.NotShown) > 0 {
+		var whole bool
+		if data.NotShown, whole = fit(describeNotShown(material)); !whole {
+			miss(MentionsSection, sectionCut)
+		}
+	}
+	data.Cut = slices.ContainsFunc(slices.Concat(material.Mentions, material.OtherLines), func(line Mention) bool {
+		return line.More != (More{}) || strings.HasSuffix(line.Text, cutLine)
+	})
+	if len(material.OtherLines) > 0 {
+		var whole bool
+		if data.OtherLines, whole = fitWithin(describeOthers(material.OtherLines), paragraphsLimit); !whole {
+			miss(MentionsSection, sectionCut)
 		}
 	}
 	for _, section := range sectionsOf[question] {
@@ -517,13 +602,80 @@ func describeDiff(material Material) string {
 	return text.String()
 }
 
+func describeLine(line Mention) string {
+	return withMarks(line, fmt.Sprintf("%s:%d: %s\n", line.Path, line.Line, line.Text))
+}
+
+func withMarks(line Mention, text string) string {
+	if line.More.Above {
+		text = moreAbove + text
+	}
+	if line.More.Below {
+		text += moreBelow
+	}
+	return text
+}
+
+// describeParagraph names the file once, which saves much of the room.
+func describeParagraph(lines []Mention) string {
+	var text strings.Builder
+	_, _ = fmt.Fprintf(&text, "file: %s\n", lines[0].Path)
+	for _, line := range lines {
+		text.WriteString(withMarks(line, fmt.Sprintf("%d: %s\n", line.Line, line.Text)))
+	}
+	return text.String()
+}
+
+// paragraphsOf keeps lines together that follow each other, unless they are
+// too many for one prompt.
+func paragraphsOf(lines []Mention) [][]Mention {
+	var found [][]Mention
+	size := 0
+	for index, line := range lines {
+		length := len(readable(describeParagraph([]Mention{line})))
+		follows := index > 0 && lines[index-1].Path == line.Path && lines[index-1].Line+1 == line.Line
+		if !follows || size+length > paragraphsLimit {
+			if last := len(found) - 1; follows {
+				found[last][len(found[last])-1].More.Below, line.More.Above = true, true
+			}
+			found, size = append(found, nil), 0
+		}
+		last := len(found) - 1
+		found[last] = append(found[last], line)
+		size += length
+	}
+	return found
+}
+
+func describeOthers(lines []Mention) string {
+	var text strings.Builder
+	for _, paragraph := range paragraphsOf(lines) {
+		text.WriteString(describeParagraph(paragraph))
+	}
+	return text.String()
+}
+
 func describeMentions(material Material, settings bool) string {
 	var text strings.Builder
 	for _, mention := range material.Mentions {
 		if mention.Setting && !settings {
 			continue
 		}
-		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
+		text.WriteString(describeLine(mention))
+	}
+	return text.String()
+}
+
+// MentionsFit reports whether a prompt can show all of these lines.
+func MentionsFit(mentions []Mention) bool {
+	_, whole := fit(describeMentions(Material{Mentions: mentions}, true))
+	return whole
+}
+
+func describeNotShown(material Material) string {
+	var text strings.Builder
+	for _, file := range material.NotShown {
+		_, _ = fmt.Fprintf(&text, "%s: %s\n", file.Path, file.Reason)
 	}
 	return text.String()
 }
@@ -566,12 +718,14 @@ func readable(text string) string {
 
 // fit makes text readable and short enough for a prompt. It reports false
 // when anything was left out, here or before.
-func fit(text string) (fitted string, whole bool) {
+func fit(text string) (fitted string, whole bool) { return fitWithin(text, promptSectionLimit) }
+
+func fitWithin(text string, limit int) (fitted string, whole bool) {
 	text = readable(strings.TrimSpace(text))
 	if text == "" {
 		return nothing, true
 	}
-	fitted = Cut(text, promptSectionLimit)
+	fitted = Cut(text, limit)
 	return fitted, !strings.Contains(fitted, cutNote)
 }
 

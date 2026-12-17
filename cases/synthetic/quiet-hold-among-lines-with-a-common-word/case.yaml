@@ -1,0 +1,45 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: should_exist
+      answer: no
+      sources:
+        - stacks/search/settings.yaml:1
+  why: >-
+    One comment says that the database has to wait. It names no version and no image, and it stands
+    among hundreds of lines that use the same word.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 190
+  title: "Update ghcr.io/acme-example/storage to v4.6.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/storage, sha: 248d6c63513c4a5e6e0fdd45c14de9aa39caaad0}
+  base: {name: main, sha: 7ba6e86b0cb3b1e4d32f90d333474799fb399bd0}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 248d6c63513c4a5e6e0fdd45c14de9aa39caaad0, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 248d6c63513c4a5e6e0fdd45c14de9aa39caaad0, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/storage"
+    version: "v4.6.2"
+    digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    availability: available
+    serves: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    sightings:
+      - {digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/storage
+    tag: v4.6.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/storage/releases/tag/v4.6.2
+    text: |
+      - Sorting by two columns is faster.
+      - A crash with very long names is fixed.

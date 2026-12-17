@@ -101,7 +101,7 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 		"soak ledger": func(ctx context.Context) error { return old.Observe(ctx, facts.Update{}, facts.Observation{}) },
 		"git tag":     func(ctx context.Context) error { return old.RememberTag(ctx, store.TagProof{Repository: "a/b"}) },
 		"newer tags": func(ctx context.Context) error {
-			_, err := old.SeenWithout(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
+			_, err := old.DateTags(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
 			return err
 		},
 		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
@@ -121,6 +121,29 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 	}
 	if _, _, err := later.Record(t.Context(), storetest.Lease(t, later), decision("a"), snapshot, build); err != nil {
 		t.Errorf("the later build cannot go on: %v", err)
+	}
+}
+
+// TestABuildThatDoesNotKnowPartsWithOtherLinesStops has the last build that
+// takes the first part of such a review for all of it.
+func TestABuildThatDoesNotKnowPartsWithOtherLinesStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutThem = 10
+	d, databaseURL := openDesk(t)
+	if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET material = jsonb_set(material, '{other_lines}', $1)`, []review.Mention{{Path: "a.md", Line: 1, Text: "Do not update web yet."}}); err != nil {
+		t.Fatal(err)
+	}
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutThem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+	if assignment := d.claim(t); assignment.Bundle.Parts != 2 {
+		t.Errorf("%d parts", assignment.Bundle.Parts)
 	}
 }
 

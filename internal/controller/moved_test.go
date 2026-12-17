@@ -62,7 +62,7 @@ func (s *tagStory) wait(duration time.Duration) {
 	if _, err := s.pool.Exec(s.t.Context(), `UPDATE soak_ledger SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval, pushed_at = pushed_at - $1::interval`, duration); err != nil {
 		s.t.Fatal(err)
 	}
-	for _, statement := range []string{`UPDATE tag_listings SET listed_at = listed_at - $1::interval`, `UPDATE newer_tags SET absent_at = absent_at - $1::interval`} {
+	for _, statement := range []string{`UPDATE listed_lines SET listed_at = listed_at - $1::interval`, `UPDATE listed_tags SET absent_at = absent_at - $1::interval, first_seen_at = first_seen_at - $1::interval`} {
 		if _, err := s.pool.Exec(s.t.Context(), statement, duration); err != nil {
 			s.t.Fatal(err)
 		}
@@ -104,6 +104,12 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.poll()
 			story.wait(8 * day)
 		}, policy.Hold, "newer-release verdict-missing"},
+		"newer release that is there for one soak": {func(story *tagStory) {
+			story.watch(3 * day)
+			story.Push(nextBuild, "1.2.5")
+			story.poll()
+			story.wait(10 * day)
+		}, policy.Merge, "verdict-missing"},
 		"newer release that has not soaked": {func(story *tagStory) {
 			story.watch(3 * day)
 			story.Push(nextBuild, "1.2.5")
@@ -114,7 +120,7 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.watch(3 * day)
 			story.Push(nextBuild, "1.2.5")
 			story.poll()
-			story.wait(7 * day)
+			story.wait(14 * day)
 		}, policy.Hold, "newer-release verdict-missing"},
 		"tags not listed": {func(story *tagStory) {
 			story.watch(8 * day)
@@ -467,7 +473,7 @@ func TestTheListOfTagsDatesOnlyNewerTags(t *testing.T) {
 	if err := controller.New(watched.options).Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for query, want := range map[string]time.Time{`SELECT max(last_seen_at) FROM soak_ledger`: asked, `SELECT max(listed_at) FROM tag_listings`: asked.Add(-4 * time.Minute)} {
+	for query, want := range map[string]time.Time{`SELECT max(last_seen_at) FROM soak_ledger`: asked, `SELECT max(listed_at) FROM listed_lines`: asked.Add(-4 * time.Minute)} {
 		var got time.Time
 		if err := watched.pool.QueryRow(t.Context(), query).Scan(&got); err != nil || got.Sub(want).Abs() > time.Minute {
 			t.Errorf("%s: %v, want %v, %v", query, got, want, err)

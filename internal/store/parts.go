@@ -12,13 +12,13 @@ import (
 )
 
 // Recorded says what became of a verdict. PartsLeft says how many parts of the
-// release notes still need one before the change has a verdict.
+// review still need one before the change has a verdict.
 type Recorded struct {
 	ExpiresAt time.Time
 	PartsLeft int
 }
 
-// partApproval is a verdict on one part of the release notes that has nothing
+// partApproval is a verdict on one part of a review that has nothing
 // against the change.
 type partApproval struct {
 	part    string

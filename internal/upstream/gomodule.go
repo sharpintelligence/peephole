@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"golang.org/x/mod/module"
 
@@ -71,11 +72,21 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 			return release, moduleError(err)
 		}
 		if withdrawn == "" {
+			newer.PublishedAt = dateOf(newer.Version, later)
 			kept = append(kept, newer)
 		}
 	}
 	release.Newer = kept
 	return release, nil
+}
+
+func dateOf(name string, candidates []candidate) *time.Time {
+	for _, other := range candidates {
+		if other.version == name && !other.at.IsZero() {
+			return &other.at
+		}
+	}
+	return nil
 }
 
 func laterPatches(current string, versions []string) []string {

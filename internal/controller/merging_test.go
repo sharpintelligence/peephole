@@ -260,6 +260,9 @@ func TestAMovedBaseIsAskedAgainAfterANewSearch(t *testing.T) {
 	m := newMerging(t)
 	m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: laterCommit})
 	m.mustPoll(t)
+	if got := m.latest(t); got.outcome != policy.Hold || got.codes != "merge-refused" {
+		t.Errorf("decision = %+v", got)
+	}
 	m.base = laterCommit
 	m.mustPoll(t)
 	if asked := m.doorstep.Asked(); len(asked) != 2 || asked[1].BaseSHA != laterCommit || m.requests(t) != "refused:refused base_moved; merged:merged" {

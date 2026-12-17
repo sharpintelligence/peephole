@@ -10,41 +10,82 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
-// SeenWithout records which newer tags the registry listed for the package of
-// an update, age ago. It returns for each when peephole last saw a list without
-// it. A tag that was in the first list is left out: nobody knows how old it is.
-func (s *Store) SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error) {
-	name, number := clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion)
+const (
+	// lineKeptFor is how long a line is remembered after its last list. While an
+	// open pull request has an image of the line, every poll lists it.
+	lineKeptFor = 90 * 24 * time.Hour
+
+	// maxLineTags is twice the longest line known when this was written.
+	maxLineTags = 2000
+)
+
+// DateTags records which tags of the line of an update the registry listed,
+// age ago. It returns what peephole saw of each before: when it last saw a list
+// of this line without it, and when it first saw one with it. A tag that was in
+// the first list of the line was never missing, so nobody knows how old it is.
+// All tags of the line have to be given, also those that are not newer, because
+// another update of the line can have a lower version. Of a line that is too
+// long nothing is recorded or returned.
+func (s *Store) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
+	seen := map[string]facts.TagDates{}
+	if len(line) > maxLineTags {
+		return seen, nil
+	}
+	name, lineName := clean(update.Datasource.Canonical(update.Package)), clean(update.Line())
 	if update.Datasource != facts.Container {
 		name = string(update.Datasource) + ":" + name
 	}
-	absent := map[string]time.Time{}
 	err := s.write(ctx, func(transaction pgx.Tx) error {
-		if _, err := transaction.Exec(ctx, `
-			INSERT INTO newer_tags (package, version, tag, absent_at)
-			SELECT $1, $2, tag, (SELECT listed_at FROM tag_listings WHERE package = $1 AND version = $2) FROM unnest($3::text[]) AS tag
-			ON CONFLICT DO NOTHING`, name, number, newer); err != nil {
+		if err := forgetLines(ctx, transaction); err != nil {
 			return err
 		}
 		if _, err := transaction.Exec(ctx, `
-			INSERT INTO tag_listings (package, version, listed_at) VALUES ($1, $2, now() - $3::interval)
-			ON CONFLICT (package, version) DO UPDATE SET listed_at = greatest(tag_listings.listed_at, excluded.listed_at)`, name, number, age); err != nil {
+			INSERT INTO listed_tags (package, tag, line, absent_at, first_seen_at)
+			SELECT $1, tag, $2, (SELECT listed_at FROM listed_lines WHERE package = $1 AND line = $2), now() - $4::interval FROM unnest($3::text[]) AS tag
+			ON CONFLICT (package, tag) DO UPDATE SET line = excluded.line WHERE listed_tags.line <> excluded.line`, name, lineName, line, age); err != nil {
 			return err
 		}
-		rows, err := transaction.Query(ctx, `SELECT tag, absent_at FROM newer_tags WHERE package = $1 AND version = $2 AND tag = ANY($3) AND absent_at IS NOT NULL`, name, number, newer)
+		if _, err := transaction.Exec(ctx, `
+			DELETE FROM listed_tags WHERE package = $1 AND line = $2 AND NOT tag = ANY($3)
+				AND (SELECT count(*) FROM listed_tags WHERE package = $1 AND line = $2) > $4`, name, lineName, line, maxLineTags); err != nil {
+			return err
+		}
+		if _, err := transaction.Exec(ctx, `
+			INSERT INTO listed_lines (package, line, listed_at) VALUES ($1, $2, now() - $3::interval)
+			ON CONFLICT (package, line) DO UPDATE SET listed_at = greatest(listed_lines.listed_at, excluded.listed_at)`, name, lineName, age); err != nil {
+			return err
+		}
+		rows, err := transaction.Query(ctx, `SELECT tag, absent_at, first_seen_at FROM listed_tags WHERE package = $1 AND tag = ANY($2)`, name, line)
 		if err != nil {
 			return err
 		}
 		var tag string
-		var at time.Time
-		_, err = pgx.ForEachRow(rows, []any{&tag, &at}, func() error {
-			absent[tag] = at
+		var absent *time.Time
+		var first time.Time
+		_, err = pgx.ForEachRow(rows, []any{&tag, &absent, &first}, func() error {
+			dates := facts.TagDates{FirstSeenAt: first}
+			if absent != nil {
+				dates.AbsentAt = *absent
+			}
+			seen[tag] = dates
 			return nil
 		})
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("remember newer tags: %w", err)
+		return nil, fmt.Errorf("remember the tags of a line: %w", err)
 	}
-	return absent, nil
+	return seen, nil
+}
+
+// forgetLines deletes the lines that were not listed for long, with their tags.
+// Lines that another replica is working on are left for the next time.
+func forgetLines(ctx context.Context, transaction pgx.Tx) error {
+	_, err := transaction.Exec(ctx, `
+		WITH gone AS (
+			DELETE FROM listed_lines WHERE (package, line) IN (
+				SELECT package, line FROM listed_lines WHERE listed_at < now() - $1::interval FOR UPDATE SKIP LOCKED)
+			RETURNING package, line)
+		DELETE FROM listed_tags USING gone WHERE listed_tags.package = gone.package AND listed_tags.line = gone.line`, lineKeptFor)
+	return err
 }

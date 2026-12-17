@@ -113,7 +113,7 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 		release.TagsUnlisted = isTooMany
 		return
 	}
-	release.TagsListed = true
+	release.TagsListed, release.LineTags = true, version.InLine(current, listed)
 	for _, name := range names {
 		release.Newer = append(release.Newer, facts.NewerTag{Version: name})
 	}

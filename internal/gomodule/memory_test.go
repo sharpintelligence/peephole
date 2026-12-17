@@ -18,3 +18,19 @@ func TestMemoryIsLimited(t *testing.T) {
 		t.Errorf("%d answers are remembered after the limit", len(answers.entries))
 	}
 }
+
+func TestHeldHeadIsReplacedOnlyByWhoKnowsIt(t *testing.T) {
+	t.Parallel()
+
+	held := &heldHeads{heads: map[string][]byte{"key": []byte("first")}}
+	for _, step := range []struct {
+		old   string
+		saved bool
+		head  string
+	}{{"other", false, "first"}, {"first", true, "next"}} {
+		saved, err := held.SaveLogHead(t.Context(), "key", []byte(step.old), []byte("next"))
+		if head, _ := held.LogHead(t.Context(), "key"); err != nil || saved != step.saved || string(head) != step.head {
+			t.Errorf("from %q: saved %t, head %q, error %v", step.old, saved, head, err)
+		}
+	}
+}

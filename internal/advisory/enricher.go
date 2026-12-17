@@ -94,6 +94,9 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			found := Compare(scan.Images)
 			entry.Scanner, entry.ScannedAt, entry.DataFrom = scan.Scanner, scan.ScannedAt, scan.DataFrom
 			entry.Balances, entry.Changes = found.Balances, Changes(scan.Images)
+			if update.OnlyDigest() {
+				entry.Rebuild = JudgeRebuild(scan.Images)
+			}
 			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
 			entry.Lost, entry.Unreadable, entry.NotJudged = found.Lost, found.Unreadable, found.NotJudged
 			for _, platform := range scan.NotOffered {

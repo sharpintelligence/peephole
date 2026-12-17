@@ -68,7 +68,6 @@ const (
 	firstStable     = 1
 	earliestYear    = 1900
 	epochSeparator  = ":"
-	releaseNumbers  = 2
 	noSystem        = "unknown"
 	systemSeparator = " "
 )
@@ -77,7 +76,13 @@ var (
 	// cLibraries break programs and stored data with a minor version.
 	cLibraries    = regexp.MustCompile(`^(?:deb:(?:libc6|libc-bin|musl)|apk:(?:musl|glibc)|rpm:glibc|alpm:glibc|portage:(?:sys-libs/)?(?:glibc|musl))$`)
 	versionNumber = regexp.MustCompile(`^[A-Za-z]{0,2}([0-9]+)(?:\.([0-9]+))?`)
+
+	// releaseNumbers says how many numbers of its version name a release of a
+	// distribution. The next one counts its updates, as in debian 13.8.
+	releaseNumbers = map[string]int{"alpine": 2, "debian": 1, "ubuntu": 2}
 )
+
+const usualReleaseNumbers = 2
 
 // jumps reports whether a package may have changed its behaviour: its major
 // version is another one, below 1.0 its minor version, and for a C library the
@@ -104,8 +109,8 @@ func withoutEpoch(version string) string {
 	return version
 }
 
-// compareSystems compares distributions by name and the first two numbers of
-// their version. Without a name or a version, an image with packages of a
+// compareSystems compares distributions by name and the numbers that name their
+// release. Without a name or a version, an image with packages of a
 // distribution is not understood.
 func compareSystems(image Image) (kind facts.ImageChangeKind, name string) {
 	before, after := releaseOf(image.Old.System), releaseOf(image.New.System)
@@ -122,7 +127,8 @@ func compareSystems(image Image) (kind facts.ImageChangeKind, name string) {
 func releaseOf(system string) string {
 	name, version, _ := strings.Cut(system, systemSeparator)
 	numbers := strings.Split(version, ".")
-	return name + systemSeparator + strings.Join(numbers[:min(len(numbers), releaseNumbers)], ".")
+	count := cmp.Or(releaseNumbers[name], usualReleaseNumbers)
+	return name + systemSeparator + strings.Join(numbers[:min(len(numbers), count)], ".")
 }
 
 // versionsOf joins the versions of a package that an image has several times.

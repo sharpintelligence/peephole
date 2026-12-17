@@ -121,6 +121,11 @@ func (u Update) Key() UpdateKey {
 	}
 }
 
+// OnlyDigest reports whether the same tag got new content.
+func (u Update) OnlyDigest() bool {
+	return u.OldVersion != "" && u.OldVersion == u.NewVersion
+}
+
 // AdvisoryReport holds one entry for each update that was looked at. An
 // update without an entry was not scanned.
 type AdvisoryReport struct {
@@ -143,6 +148,24 @@ const (
 	SystemUnknown   ImageChangeKind = "system-unknown"
 )
 
+// Kinds of difference that only a rebuild under the same tag is checked for.
+// PackagesNotOrdered are those whose versions differ or cannot be read, and
+// no order of a distribution says which one is higher. PackagesOtherSeries have
+// another major or minor version or another epoch, which a distribution release
+// keeps. SettingsUnfamiliar are entries that peephole does not know, whether
+// they changed or not.
+const (
+	PackagesLower       ImageChangeKind = "packages-lower"
+	PackagesNotOrdered  ImageChangeKind = "packages-not-ordered"
+	PackagesOtherSeries ImageChangeKind = "packages-other-series"
+	ProgramsUnknown     ImageChangeKind = "programs-unknown"
+	SettingsChanged     ImageChangeKind = "settings-changed"
+	SettingsUnknown     ImageChangeKind = "settings-unknown"
+	SettingsUnfamiliar  ImageChangeKind = "settings-unfamiliar"
+	FilesDiffer         ImageChangeKind = "files-differ"
+	FilesUnknown        ImageChangeKind = "files-unknown"
+)
+
 // Disruptive reports whether a change can break what runs in the image or
 // uses it, although the image still has the same version.
 func (k ImageChangeKind) Disruptive() bool {
@@ -158,6 +181,22 @@ type ImageChange struct {
 	Total     int             `json:"total"`
 }
 
+// Rebuild says whether new content under the same tag is explained by newer
+// packages of the same distribution release. Against lists every difference
+// that is not, and everything that is not known. Harmless lists the
+// differences that every build of an image makes. Replaced counts the files of
+// packages that have another version, on all platforms.
+type Rebuild struct {
+	Against  []ImageChange `json:"against,omitempty"`
+	Harmless []ImageChange `json:"harmless,omitempty"`
+	Replaced int           `json:"replaced"`
+}
+
+// Explained reports whether nothing speaks against it. Without a comparison nothing is explained.
+func (r *Rebuild) Explained() bool {
+	return r != nil && len(r.Against) == 0
+}
+
 // UpdateAdvisories compares what a scanner reports for the old and the new
 // version. If Unscanned is set it says why there is no result, and the lists
 // mean nothing; Final means that waiting does not change that. Changes lists
@@ -165,12 +204,13 @@ type ImageChange struct {
 // information, not proof. Lost is what disappeared from the image, as a fact.
 // Unreadable says what the scanner could judge in the old version only, and
 // Broken which program is missing although something starts it. NotJudged
-// says what could not be established.
+// says what could not be established. Rebuild is nil unless only the digest changed.
 type UpdateAdvisories struct {
 	Update     UpdateKey     `json:"update"`
 	Unscanned  string        `json:"unscanned,omitempty"`
 	Final      bool          `json:"final,omitempty"`
 	Changes    []ImageChange `json:"changes,omitempty"`
+	Rebuild    *Rebuild      `json:"rebuild,omitempty"`
 	Scanner    string        `json:"scanner,omitempty"`
 	ScannedAt  time.Time     `json:"scanned_at,omitzero"`
 	DataFrom   time.Time     `json:"data_from,omitzero"`

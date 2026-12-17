@@ -58,6 +58,11 @@ image:
 render-worker-image:
     docker build --target render-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-render-worker:{{version}} .
 
+# put the pinned Syft and Grype for Linux into bin/scan-tools and print the variable that selects Syft
+scan-tools:
+    docker build --target scan-tools --output type=local,dest=bin/scan-tools .
+    @echo "export PEEPHOLE_SYFT='$PWD/bin/scan-tools/syft'"
+
 # put the pinned helm and kustomize for Linux into bin/render-tools and print the variables that select them
 render-tools:
     docker build --target render-tools --output type=local,dest=bin/render-tools .

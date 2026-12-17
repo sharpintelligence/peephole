@@ -202,9 +202,11 @@ func (r *Rebuild) Explained() bool {
 	return r != nil && len(r.Against) == 0
 }
 
-// RebuildBasis identifies what an explanation of this update rests on: its
-// digests, everything the comparison found and the rules that judged it. It is
-// empty if nothing is explained.
+// RebuildBasis identifies what an explanation of this update rests on. It is a
+// hash of the digests, of every change by name and of the whole Rebuild, which
+// has the version of the rules in Rules. None of it may become a summary: a
+// result that differs in any part has to end what rests on the earlier one. It
+// is empty if nothing is explained.
 func (u UpdateAdvisories) RebuildBasis() string {
 	if !u.Rebuild.Explained() {
 		return ""

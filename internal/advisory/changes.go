@@ -1,8 +1,11 @@
 package advisory
 
 import (
+	"cmp"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -12,6 +15,7 @@ const (
 	maxChangedNames  = 100
 	versionSeparator = "@"
 	versionStep      = ".."
+	joinedVersions   = " and "
 )
 
 // Changes lists what differs between the contents of the old and the new
@@ -20,14 +24,18 @@ func Changes(images []Image) []facts.ImageChange {
 	var found []facts.ImageChange
 	for _, image := range images {
 		before, after := versionsOf(image.Old.Packages), versionsOf(image.New.Packages)
-		var added, removed, updated []string
+		var added, removed, updated, jumped []string
 		for name, version := range after {
 			old, known := before[name]
 			switch {
 			case !known:
 				added = append(added, name+versionSeparator+version)
 			case old != version:
-				updated = append(updated, name+versionSeparator+old+versionStep+version)
+				step := name + versionSeparator + old + versionStep + version
+				updated = append(updated, step)
+				if jumps(name, old, version) {
+					jumped = append(jumped, step)
+				}
 			}
 		}
 		for name, version := range before {
@@ -39,16 +47,82 @@ func Changes(images []Image) []facts.ImageChange {
 		if image.Programs != nil {
 			programs = slices.Clone(image.Programs.Gone)
 		}
-		for kind, names := range map[facts.ImageChangeKind][]string{facts.PackagesAdded: added, facts.PackagesRemoved: removed, facts.PackagesUpdated: updated, facts.ProgramsGone: programs} {
+		for kind, names := range map[facts.ImageChangeKind][]string{facts.PackagesAdded: added, facts.PackagesRemoved: removed, facts.PackagesUpdated: updated, facts.PackagesJumped: jumped, facts.ProgramsGone: programs} {
 			if len(names) > 0 {
 				found = addChange(found, image.Platform, kind, names)
 			}
+		}
+	}
+	for _, image := range images {
+		if kind, name := compareSystems(image); kind != "" {
+			found = addChange(found, image.Platform, kind, []string{name})
 		}
 	}
 	slices.SortStableFunc(found, func(first, second facts.ImageChange) int {
 		return strings.Compare(string(first.Kind)+first.Platforms[0], string(second.Kind)+second.Platforms[0])
 	})
 	return found
+}
+
+const (
+	firstStable     = 1
+	earliestYear    = 1900
+	epochSeparator  = ":"
+	releaseNumbers  = 2
+	noSystem        = "unknown"
+	systemSeparator = " "
+)
+
+var (
+	// cLibraries break programs and stored data with a minor version.
+	cLibraries    = regexp.MustCompile(`^(?:deb:(?:libc6|libc-bin|musl)|apk:(?:musl|glibc)|rpm:glibc|alpm:glibc|portage:(?:sys-libs/)?(?:glibc|musl))$`)
+	versionNumber = regexp.MustCompile(`^[A-Za-z]{0,2}([0-9]+)(?:\.([0-9]+))?`)
+)
+
+// jumps reports whether a package may have changed its behaviour: its major
+// version is another one, below 1.0 its minor version, and for a C library the
+// minor version as well. A version that cannot be read counts as a jump. One
+// that starts with a year is a date and does not.
+func jumps(name, old, current string) bool {
+	before, after := versionNumber.FindStringSubmatch(withoutEpoch(old)), versionNumber.FindStringSubmatch(withoutEpoch(current))
+	if before == nil || after == nil || strings.Contains(old+current, joinedVersions) {
+		return true
+	}
+	oldMajor, _ := strconv.Atoi(before[1])
+	newMajor, _ := strconv.Atoi(after[1])
+	if oldMajor >= earliestYear && newMajor >= earliestYear {
+		return false
+	}
+	minorCounts := oldMajor < firstStable || cLibraries.MatchString(name)
+	return oldMajor != newMajor || minorCounts && before[2] != after[2]
+}
+
+func withoutEpoch(version string) string {
+	if _, rest, found := strings.Cut(version, epochSeparator); found {
+		return rest
+	}
+	return version
+}
+
+// compareSystems compares distributions by name and the first two numbers of
+// their version. Without a name or a version, an image with packages of a
+// distribution is not understood.
+func compareSystems(image Image) (kind facts.ImageChangeKind, name string) {
+	before, after := releaseOf(image.Old.System), releaseOf(image.New.System)
+	switch {
+	case before != after:
+		return facts.SystemChanged, cmp.Or(image.Old.System, noSystem) + versionStep + cmp.Or(image.New.System, noSystem)
+	case strings.HasSuffix(after, systemSeparator) && slices.ContainsFunc(slices.Concat(image.Old.Packages, image.New.Packages), func(entry Package) bool { return isSystem(entry.Name) }):
+		return facts.SystemUnknown, cmp.Or(image.New.System, noSystem)
+	default:
+		return "", ""
+	}
+}
+
+func releaseOf(system string) string {
+	name, version, _ := strings.Cut(system, systemSeparator)
+	numbers := strings.Split(version, ".")
+	return name + systemSeparator + strings.Join(numbers[:min(len(numbers), releaseNumbers)], ".")
 }
 
 // versionsOf joins the versions of a package that an image has several times.
@@ -62,7 +136,7 @@ func versionsOf(packages []Package) map[string]string {
 	}
 	joined := map[string]string{}
 	for name, versions := range all {
-		joined[name] = strings.Join(slices.Sorted(maps.Keys(versions)), "+")
+		joined[name] = strings.Join(slices.Sorted(maps.Keys(versions)), joinedVersions)
 	}
 	return joined
 }

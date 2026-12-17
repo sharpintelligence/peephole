@@ -130,13 +130,24 @@ type AdvisoryReport struct {
 // ImageChangeKind says how the contents of an image changed.
 type ImageChangeKind string
 
-// Kinds of change.
+// Kinds of change. PackagesJumped repeats those of PackagesUpdated that have a
+// new major version, or a new minor version for a C library. SystemChanged
+// means another distribution or another release of it.
 const (
 	PackagesAdded   ImageChangeKind = "packages-added"
 	PackagesRemoved ImageChangeKind = "packages-removed"
 	PackagesUpdated ImageChangeKind = "packages-updated"
+	PackagesJumped  ImageChangeKind = "packages-jumped"
 	ProgramsGone    ImageChangeKind = "programs-gone"
+	SystemChanged   ImageChangeKind = "system-changed"
+	SystemUnknown   ImageChangeKind = "system-unknown"
 )
+
+// Disruptive reports whether a change can break what runs in the image or
+// uses it, although the image still has the same version.
+func (k ImageChangeKind) Disruptive() bool {
+	return k != PackagesAdded && k != PackagesUpdated
+}
 
 // ImageChange is one difference between the old and the new image. Names come
 // from inside the images and can be fewer than Total.

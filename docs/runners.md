@@ -110,9 +110,11 @@ What code can prove is a check and not a question. These remain:
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
 | `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
 | `migrations`: does it need a migration or another step that cannot be undone? | unless every image provably stays at its release | `no` | Only release notes say so |
-| `breaking_changes`: does a breaking change touch this repository's configuration? | unless every image provably stays at its release | `no` | It takes release notes and this repository's configuration together |
+| `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
 
-An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then.
+An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then. Any longer version, and any suffix that is not clearly a pre-release (`rc`, `beta` and similar words), means that nothing is proven.
+
+It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, and no package has a new major version. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
@@ -182,7 +184,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
-`contents` is what the [image scan](scanning.md) found when it compared the old and the new image: packages added, gone or with another version, programs that are gone, and the number of vulnerabilities. For a rebuild it takes the place of release notes. Prompts state it outside the untrusted text, without names that have unusual characters.
+`contents` is what the [image scan](scanning.md) found when it compared the old and the new image. `text` is written by peephole and holds only counts. `names` come from inside the image, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
 
 If GitHub does not answer, nothing is offered until it does.
 

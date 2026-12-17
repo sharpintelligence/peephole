@@ -34,6 +34,16 @@ func TestADigestIsTheSameVersionOnlyWhenProven(t *testing.T) {
 		"moving, git tags alone":     {image("quay.io/acme/web", "1.2", "1.2"), []string{"-v1.2", "-v1.2.1"}, "names no full version", false, 0},
 		"mapped, git tags alone":     {image("golang", "1.26.1-alpine3.22", "1.26.1-alpine3.22"), []string{"-go1.26.1", "-go1.26.10", "-go1.26rc1"}, "", false, 0},
 		"underscores":                {image("postgres", "18.1-alpine", "18.1-alpine"), []string{"-REL_18_1", "-REL_18_BETA1", "-REL_18_10"}, "", false, 0},
+		"longer, only with a suffix": {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.3.10-stable"}, "names no full version", false, 0},
+		"longer, build metadata":     {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.3.11+build"}, "names no full version", false, 0},
+		"longer candidate":           {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.3.1-rc1"}, "names no full version", false, 0},
+		"numbered builds":            {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.3-b11", "-v1.2.3-b12"}, "names no full version", false, 0},
+		"longer without a v":         {image("quay.io/acme/open", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-1.2.3.1"}, "names no full version", false, 0},
+		"its own candidates":         {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.3-rc.1", "-v1.2.3-beta2"}, "", false, 0},
+		"open pattern, nightly":      {image("quay.io/acme/open", "1.2.3-nightly", "1.2.3-nightly"), []string{"-v1.2.3"}, "names no full version", false, 0},
+		"open pattern, candidate":    {image("quay.io/acme/open", "1.2.3-rc", "1.2.3-rc"), []string{"-v1.2.3"}, "names no full version", false, 0},
+		"nightly in front":           {image("quay.io/acme/nightly", "nightly-1.2.3", "nightly-1.2.3"), []string{"-v1.2.3"}, "names no full version", false, 0},
+		"open pattern, flavour":      {image("quay.io/acme/open", "1.2.3-alpine", "1.2.3-alpine"), []string{"-v1.2.3"}, "", false, 0},
 		"no source, short":           {image("ubuntu", "24.04", "24.04"), nil, "names no full version", false, 0},
 		"no source, a name":          {image("docker.io/library/debian", "trixie-slim", "trixie-slim"), nil, "names no full version", false, 0},
 		"new version, git tags":      {image("golang", "1.26.1-alpine", "1.26.2-alpine"), []string{"-go1.26.1", "-go1.26.2"}, "no release for the new version", false, 0},
@@ -94,6 +104,7 @@ func TestLeftoversAreFoundInEverySpelling(t *testing.T) {
 		"split":              {"a/values.yaml", "web:\n  image:\n    repository: nginx\n    tag: 1.29.1-alpine", true},
 		"split, registry":    {"a/values.yaml", "image: {registry: docker.io, repository: library/nginx, tag: 1.29.1-alpine}", true},
 		"kustomize":          {"a/kustomization.yaml", "images:\n  - name: web\n    newName: nginx\n    newTag: 1.29.1-alpine", true},
+		"behind a scheme":    {"a/x.txt", "docker://nginx:1.29.1-alpine", true},
 		"quoted":             {"a/x.json", `{"image": "nginx:1.29.1-alpine"}`, true},
 		"new tag":            {"a/x.yaml", "image: nginx:1.29.2-alpine", false},
 		"other flavour":      {"a/x.yaml", "image: nginx:1.29.1", false},
@@ -154,34 +165,59 @@ func TestOtherImagesOfThePublisherAreShownNearby(t *testing.T) {
 	}
 }
 
+func TestOnlyAPlainRebuildIsAnsweredByCode(t *testing.T) {
+	t.Parallel()
+
+	update := image("golang", "1.26.1-alpine", "1.26.1-alpine")
+	for kind, asked := range map[facts.ImageChangeKind]bool{
+		"": false, facts.PackagesAdded: false, facts.PackagesUpdated: false,
+		facts.PackagesJumped: true, facts.PackagesRemoved: true, facts.ProgramsGone: true, facts.SystemChanged: true, facts.SystemUnknown: true,
+	} {
+		snapshot := facts.Snapshot{Updates: []facts.Update{update}, Advisories: plainScan([]facts.Update{update})}
+		if kind != "" {
+			snapshot.Advisories.Updates[0].Changes = []facts.ImageChange{{Kind: kind, Platforms: []string{"linux/amd64"}, Names: []string{"deb:libc6@2.36..2.41"}, Total: 1}}
+		}
+		gitHub, reviews := &fakeGitHub{extra: []string{"golang/go@go1.26.1"}}, &fakeStore{state: missing}
+		if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+			t.Fatalf("%s: %d reviews, %v, %v", kind, len(reviews.added), reviews.obstacles, err)
+		}
+		if got := !answered(reviews.added[0], review.BreakingChanges); got != asked || !answered(reviews.added[0], review.Migrations) {
+			t.Errorf("%s: breaking changes asked = %t, want %t", kind, got, asked)
+		}
+	}
+	unscanned := facts.Snapshot{Updates: []facts.Update{update}}
+	reviews := &fakeStore{state: missing}
+	if _, err := newDesk(t, &fakeGitHub{extra: []string{"golang/go@go1.26.1"}}, reviews).Offer(t.Context(), store.Lease{}, waiting, unscanned); err != nil || answered(reviews.added[0], review.BreakingChanges) {
+		t.Errorf("answered without a scan, %v", err)
+	}
+}
+
 func TestTheScannersFindingsReplaceReleaseNotes(t *testing.T) {
 	t.Parallel()
 
-	rebuilt, unscanned := image("golang", "1.26.1-alpine", "1.26.1-alpine"), image("ghcr.io/acme/web", "1.2.3", "1.2.3")
-	snapshot := facts.Snapshot{Updates: []facts.Update{rebuilt, unscanned}, Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+	rebuilt, same := image("golang", "1.26.1-alpine", "1.26.1-alpine"), image("ghcr.io/acme/web", "1.2.3", "1.2.3")
+	snapshot := facts.Snapshot{Updates: []facts.Update{rebuilt, same}, Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
 		{
 			Update: rebuilt.Key(), NotJudged: []string{"which programs are gone"}, Balances: []facts.Balance{{Platform: "linux/amd64"}},
-			Changes: []facts.ImageChange{{Kind: facts.PackagesUpdated, Platforms: []string{"linux/amd64", "linux/arm64"}, Names: []string{"apk:openssl@3.0.1..3.0.2"}, Total: 140}},
+			Changes: []facts.ImageChange{{Kind: facts.PackagesRemoved, Platforms: []string{"linux/amd64", "linux/arm64"}, Names: []string{"apk:openssl@3.0.1"}, Total: 140}},
 		},
-		{Update: unscanned.Key()},
+		{Update: same.Key()},
 	}}}
 	gitHub, reviews := &fakeGitHub{extra: []string{"golang/go@go1.26.1", "acme/web@v1.2.3"}}, &fakeStore{state: missing}
 	if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
 		t.Fatalf("%d reviews, obstacles %v, %v", len(reviews.added), reviews.obstacles, err)
 	}
 	bundle, err := review.NewBundle(snapshot, reviews.added[0])
-	if err != nil || !slices.Equal(bundle.Asked(), []review.Question{review.ShouldExist, review.CompanionPins}) {
+	if err != nil || !slices.Equal(bundle.Asked(), []review.Question{review.ShouldExist, review.BreakingChanges, review.CompanionPins}) {
 		t.Fatalf("asked %v, %v", bundle.Asked(), err)
 	}
 	for _, want := range []string{
-		"- golang: 140 packages changed their version (name@old..new) on linux/amd64, linux/arm64: apk:openssl@3.0.1..3.0.2, and 139 more\n",
-		"- golang: vulnerabilities on linux/amd64: 0 critical and high before, 0 after; 0 new\n",
-		"- golang: the scanner left 1 things unjudged, listed with the update\n",
-		"- ghcr.io/acme/web: the scanner found no difference in packages or programs\n",
-		"not judged by the scanner: which programs are gone\n",
+		"- image 1: 140 packages are gone (name@version)\n", "- image 1: vulnerabilities: 0 critical and high before, 0 after; 0 new\n", "- image 1: the scanner could not judge 1 things\n",
+		"- image 2: the scanner found no difference in packages or programs\n",
+		"are gone (name@version): apk:openssl@3.0.1 on linux/amd64 and linux/arm64, and 139 more\n", "could not judge 1 things: which programs are gone\n", "image 1: docker golang:",
 	} {
-		if !strings.Contains(bundle.Questions[0].Text, want) {
-			t.Errorf("%q is missing in\n%s", want, bundle.Questions[0].Text)
+		if !strings.Contains(bundle.Questions[1].Text, want) {
+			t.Errorf("%q is missing in\n%s", want, bundle.Questions[1].Text)
 		}
 	}
 }

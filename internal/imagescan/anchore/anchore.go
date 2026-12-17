@@ -151,7 +151,7 @@ func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.S
 	if err != nil {
 		return imagescan.Scanned{}, err
 	}
-	return imagescan.Scanned{Contents: advisory.Contents{Packages: packages, Findings: findings}, SystemProblem: problem, Files: files}, nil
+	return imagescan.Scanned{Contents: advisory.Contents{Packages: packages, Findings: findings, System: strings.TrimSpace(matched.Distro.Name + " " + matched.Distro.Version)}, SystemProblem: problem, Files: files}, nil
 }
 
 // files reads the file tree and the configuration of the image. Syft writes
@@ -248,7 +248,8 @@ func text(fields map[string]any, name string) string {
 type matches struct {
 	Matches *[]match `json:"matches"`
 	Distro  struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		Version string `json:"version"`
 	} `json:"distro"`
 	Descriptor struct {
 		Database struct {

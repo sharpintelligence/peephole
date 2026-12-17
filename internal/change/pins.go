@@ -18,8 +18,9 @@ type Pin struct {
 	Line   int
 }
 
-// The character in front keeps the end of a longer name from being read as a name.
-var writtenImage = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-])(` + namePattern + `)(?::(` + tagPattern + `))?(?:@(` + digestPattern + `))?`)
+// The character in front keeps the end of a longer name from being read as a
+// name. A scheme such as docker:// may stand there.
+var writtenImage = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-]|://)(` + namePattern + `)(?::(` + tagPattern + `))?(?:@(` + digestPattern + `))?`)
 
 // Pins finds every image in a text that is written with its tag or digest in
 // one piece, and in YAML also images whose name, tag and digest are separate

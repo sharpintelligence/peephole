@@ -33,11 +33,22 @@ const (
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
 
-	sameVersion = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
+	sameVersion   = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
+	plainContents = "; inside it the distribution release is the same, no package or program is gone and no package has a new major version"
 )
 
 // fullVersion is what a tag of most projects looks like when it names one release.
 var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-|$)`)
+
+const prereleaseWords = `(?:rc|alpha|beta|pre|preview|dev|snapshot|nightly|canary|next|ea|test)`
+
+var (
+	// prereleaseOf matches a version followed by such a word.
+	prereleaseOf = regexp.MustCompile(`(?i)[0-9][-._+]?` + prereleaseWords + `(?:[-._+]?[0-9]+)*$`)
+	// unfinished matches an image tag that does not mean a finished version,
+	// wherever the word stands. When in doubt it matches.
+	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
+)
 
 // sourceOf returns the operator's mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
@@ -88,9 +99,12 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 	return false, nil
 }
 
+// provenRebuild reports whether the tag can only mean one version: the source
+// has a git tag for it, and nothing longer or with a suffix that is not
+// clearly a pre-release of it.
 func (d *Desk) provenRebuild(ctx context.Context, repository string, source policy.ReleaseSource, known bool, update facts.Update) (bool, error) {
 	name, plain := source.VersionOfImage(update.NewVersion)
-	if !known || !plain {
+	if !known || !plain || unfinished.MatchString(update.NewVersion) {
 		return false, nil
 	}
 	public, err := d.GitHub.Public(ctx, repository, source.Repository)
@@ -100,11 +114,28 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 	if err != nil {
 		return false, err
 	}
-	upstream, err := d.releasesBetween(ctx, repository, source, name, name)
-	if errors.Is(err, github.ErrIncomplete) {
-		return false, nil
+	exists := false
+	for index, spelling := range []policy.ReleaseSource{source, source.OtherSpelling()} {
+		for _, prefix := range spelling.ReleasePrefixes(name) {
+			tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+			if errors.Is(err, github.ErrIncomplete) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			for _, tag := range tags {
+				found, whole := spelling.VersionOfRelease(tag)
+				switch {
+				case found == name && whole:
+					exists = exists || index == 0
+				case found == name && !isPrerelease(tag), strings.HasPrefix(found, name+"."):
+					return false, nil
+				}
+			}
+		}
 	}
-	return err == nil && len(upstream.releases) == 1 && upstream.releases[0].name == name, err
+	return exists, nil
 }
 
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
@@ -124,7 +155,7 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, update fa
 	}
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
 	after, afterKnown := source.VersionOfImage(update.NewVersion)
-	if !beforeKnown || !afterKnown {
+	if !beforeKnown || !afterKnown || unfinished.MatchString(update.NewVersion) {
 		return d.addNamedRelease(ctx, repository, source, update, material)
 	}
 	upstream, err := d.releasesBetween(ctx, repository, source, before, after)
@@ -175,18 +206,31 @@ func onlyDigest(update facts.Update) bool {
 	return update.OldVersion != "" && update.OldVersion == update.NewVersion
 }
 
-// establishSameVersions answers what only release notes could say when every
-// image provably stays at its release, and otherwise names those that do.
-func establishSameVersions(material *review.Material, same []facts.Update, all int) {
-	var answer review.Reply
-	if len(same) == all {
-		answer = review.No
-	}
-	for _, update := range same {
-		for _, question := range []review.Question{review.Migrations, review.BreakingChanges} {
-			material.Establish(review.Finding{Question: question, Answer: answer, Text: sameVersion, Detail: describe(update)})
+// establishRebuilds answers what only release notes could say when every image
+// is a rebuild of the same version. Upstream then migrated nothing. What the
+// rebuild itself can break is a question, unless the scanner saw that the image
+// kept its distribution, its packages and their major versions.
+func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapshot facts.Snapshot) {
+	unchanged := slices.DeleteFunc(slices.Clone(rebuilt), func(update facts.Update) bool { return !plainRebuild(snapshot.Advisories, update) })
+	answer := func(settled []facts.Update) review.Reply {
+		if len(settled) == len(snapshot.Updates) {
+			return review.No
 		}
+		return ""
 	}
+	for _, update := range rebuilt {
+		material.Establish(review.Finding{Question: review.Migrations, Answer: answer(rebuilt), Text: sameVersion, Detail: describe(update)})
+		finding := review.Finding{Question: review.BreakingChanges, Answer: answer(unchanged), Text: sameVersion, Detail: describe(update)}
+		if slices.ContainsFunc(unchanged, func(known facts.Update) bool { return known.Key() == update.Key() }) {
+			finding.Text += plainContents
+		}
+		material.Establish(finding)
+	}
+}
+
+func plainRebuild(report *facts.AdvisoryReport, update facts.Update) bool {
+	scan, scanned := report.For(update)
+	return scanned && scan.Unscanned == "" && !slices.ContainsFunc(scan.Changes, func(change facts.ImageChange) bool { return change.Kind.Disruptive() })
 }
 
 // release is one version of an upstream repository and the tags it has.
@@ -262,11 +306,10 @@ func addTag(releases []release, name string, parsed version.Version, tag string)
 	return releases
 }
 
-// isPrerelease looks at what follows the version, whatever stands in front of it.
+// isPrerelease looks at what follows the version. Only words that are written
+// out count, because a letter such as b can also number builds.
 func isPrerelease(tag string) bool {
-	start := strings.IndexAny(tag, "0123456789")
-	parsed, valid := version.Parse(tag[start:])
-	return valid && parsed.Prerelease()
+	return prereleaseOf.MatchString(tag)
 }
 
 // padded makes 1.8 and 1.8.0 the same version.

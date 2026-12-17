@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"embed"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -24,11 +23,7 @@ const (
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
 	sectionCut         = "it was cut to fit this prompt"
-	maxContentItems    = 100
 )
-
-// unremarkable matches package names, versions and paths, which have no spaces.
-var unremarkable = regexp.MustCompile(`^[A-Za-z0-9@/._+:~-]{1,120}$`)
 
 //go:embed questions/v1/*.md.tmpl
 var questionFiles embed.FS
@@ -105,13 +100,12 @@ type Obstacle struct {
 }
 
 // Content is something code established about what is inside a new image. Text
-// is written by peephole. Items are names found in the image, and can be fewer
-// than Total.
+// is written by peephole and holds no name from the image. Names come from the
+// image and can be fewer than Total.
 type Content struct {
-	Package string   `json:"package"`
-	Text    string   `json:"text"`
-	Items   []string `json:"items,omitempty"`
-	Total   int      `json:"total,omitempty"`
+	Text  string   `json:"text"`
+	Names []string `json:"names,omitempty"`
+	Total int      `json:"total,omitempty"`
 }
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
@@ -264,6 +258,7 @@ type promptData struct {
 	Incomplete []string
 	Findings   []string
 	Contents   []string
+	Names      string
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
@@ -299,51 +294,43 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
-	data.Contents = describeContents(material)
+	if question == BreakingChanges {
+		var details string
+		data.Contents, details = describeContents(material)
+		names, whole := fit(details)
+		if data.Names = names; !whole {
+			data.Incomplete = append(data.Incomplete, "what is inside the images: "+sectionCut)
+		}
+	}
 	return data
 }
 
 func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
-	for _, update := range snapshot.Updates {
-		_, _ = fmt.Fprintf(&text, "%s %s: %s %s -> %s %s in %s\n", update.Datasource, update.Package,
+	for index, update := range snapshot.Updates {
+		_, _ = fmt.Fprintf(&text, "image %d: %s %s: %s %s -> %s %s in %s\n", index+1, update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
-		if scan, scanned := snapshot.Advisories.For(update); scanned {
-			for _, statement := range scan.NotJudged {
-				_, _ = fmt.Fprintf(&text, "not judged by the scanner: %s\n", statement)
-			}
-		}
 	}
 	return text.String()
 }
 
-// describeContents writes facts that stand outside the fence, so a name that
-// could be read as a sentence is not repeated.
-func describeContents(material Material) []string {
-	var lines []string
+// describeContents lists the facts with the names that belong to them. The
+// facts are repeated outside the fence, without any name.
+func describeContents(material Material) (statements []string, details string) {
+	var text strings.Builder
 	for _, content := range material.Contents {
-		line := plainName(content.Package) + ": " + content.Text
-		if len(content.Items) > 0 {
-			names := make([]string, min(len(content.Items), maxContentItems))
-			for index := range names {
-				names[index] = plainName(content.Items[index])
-			}
-			line += ": " + strings.Join(names, ", ")
+		statements = append(statements, content.Text)
+		if len(content.Names) == 0 {
+			continue
 		}
-		if left := max(content.Total, len(content.Items)) - min(len(content.Items), maxContentItems); left > 0 {
-			line += fmt.Sprintf(", and %d more", left)
+		_, _ = fmt.Fprintf(&text, "%s: %s", content.Text, strings.Join(content.Names, ", "))
+		if left := content.Total - len(content.Names); left > 0 {
+			_, _ = fmt.Fprintf(&text, ", and %d more", left)
 		}
-		lines = append(lines, line)
+		text.WriteString("\n")
 	}
-	return lines
-}
-
-func plainName(name string) string {
-	if !unremarkable.MatchString(name) {
-		return "(a name with unusual characters)"
-	}
-	return name
+	return statements, text.String()
 }
 
 func describeDiff(material Material) string {

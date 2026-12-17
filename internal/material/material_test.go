@@ -136,6 +136,8 @@ update_bot: {id: 1, login: bot}
 release_sources:
   - {image: docker.io/library/nginx, repository: nginx/nginx, image_tag: "{version}-alpine*", release_tag: "release-{version}"}
   - {image: quay.io/acme/web, repository: acme/web}
+  - {image: quay.io/acme/open, repository: acme/web, image_tag: "{version}*", release_tag: "v{version}"}
+  - {image: quay.io/acme/nightly, repository: acme/web, image_tag: "nightly-{version}", release_tag: "v{version}"}
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
 `
@@ -187,6 +189,15 @@ type result struct {
 	decision  policy.Decision
 }
 
+// plainScan is the result for images whose contents did not change.
+func plainScan(updates []facts.Update) *facts.AdvisoryReport {
+	report := &facts.AdvisoryReport{}
+	for _, update := range updates {
+		report.Updates = append(report.Updates, facts.UpdateAdvisories{Update: update.Key()})
+	}
+	return report
+}
+
 func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	t.Helper()
 	reviews := &fakeStore{state: missing}
@@ -194,7 +205,7 @@ func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	for _, file := range gitHub.files {
 		files = append(files, file.Path)
 	}
-	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Files: files})
+	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Files: files, Advisories: plainScan(updates)})
 	if err != nil {
 		t.Fatal(err)
 	}

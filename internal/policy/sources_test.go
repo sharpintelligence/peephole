@@ -126,3 +126,13 @@ func TestVersionsInReleaseTags(t *testing.T) {
 		t.Errorf("prefixes = %v", prefixes)
 	}
 }
+
+func TestOtherSpelling(t *testing.T) {
+	t.Parallel()
+
+	for pattern, want := range map[string]string{"": "", "v{version}": "{version}", "{version}": "v{version}", "release-v{version}-ce": "release-{version}-ce", "REL_{version_}": "REL_v{version_}"} {
+		if got := (policy.ReleaseSource{ReleaseTag: pattern}).OtherSpelling().ReleaseTag; got != want {
+			t.Errorf("%q: other spelling %q, want %q", pattern, got, want)
+		}
+	}
+}

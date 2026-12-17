@@ -192,6 +192,9 @@ func validateContents(contents advisory.Contents) error {
 	if len(contents.Packages) == 0 || len(contents.Packages) > maxPackages || contents.Findings == nil || len(contents.Findings) > maxFindings {
 		return fmt.Errorf("%w: %d packages and %d findings", ErrInvalid, len(contents.Packages), len(contents.Findings))
 	}
+	if !optional(contents.System) {
+		return fmt.Errorf("%w: distribution", ErrInvalid)
+	}
 	listed := map[string]bool{}
 	for index, entry := range contents.Packages {
 		if !packagePattern.MatchString(entry.Name) || !printable(entry.Name, maxNameLength) || !optional(entry.Version) || !optional(entry.Origin) {

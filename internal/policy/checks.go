@@ -117,13 +117,13 @@ var compiledChecks = []compiledCheck{
 	{RegistryUnreachable, Hold, releasesThat(unreachable)},
 	{ReleaseMissing, Hold, releasesThat(missing)},
 	{ReleaseWithdrawn, Hold, releasesThat(withdrawn)},
-	{ReleaseSuperseded, Hold, releasesThat(superseded)},
+	{ReleaseSuperseded, Hold, examination.superseded},
 	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
 	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
-	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
+	{QuicklyReplaced, NeedsPerson, examination.replaced},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{ScanImpossible, NeedsPerson, examination.scanImpossible},
@@ -163,7 +163,7 @@ var (
 		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
 		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
 		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
-		"**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+		"**/vendor/modules.txt", "**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
 	}
 )
 
@@ -267,7 +267,8 @@ func (e examination) secretChange() []string {
 }
 
 func (e examination) packageFile() []string {
-	return uncovered(matchingPaths(e.snapshot.Files, packageFiles), "package manifests and lock files")
+	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
+	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files")
 }
 
 func (e examination) neverApprovePath() []string {
@@ -293,7 +294,7 @@ func (e examination) unexpectedChange() []string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0, "no image, chart or action update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module or action update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
@@ -313,11 +314,18 @@ func (e examination) unknownKind() []string {
 func (e examination) notAllowed() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed {
+		_, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update)
+		if !allowed && (!e.neverBuilt(update) || update.Kind == version.Unknown) {
 			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
 		}
 	}
 	return found
+}
+
+// neverBuilt reports whether no code of the update can get into the build. Only
+// the operator knows that the repository's build does not add missing hashes.
+func (e examination) neverBuilt(update facts.Update) bool {
+	return update.NotBuilt && slices.ContainsFunc(e.policy.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, e.snapshot.Subject.Repository) })
 }
 
 func (e examination) applicableChecks() []RequiredCheck {
@@ -372,10 +380,6 @@ func withdrawn(release facts.Release) (string, bool) {
 	return release.Withdrawn, release.Withdrawn != ""
 }
 
-func superseded(release facts.Release) (string, bool) {
-	return release.SupersededBy + " followed within days", release.SupersededBy != ""
-}
-
 func contentDiffers(release facts.Release) (string, bool) {
 	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
 }
@@ -405,15 +409,21 @@ func (e examination) soaking() []string {
 			found = append(found, describe(update)+": starts when the registry serves this content")
 			continue
 		}
-		if end := start.Add(e.soakFor(update)); e.now.Before(end) {
-			found = append(found, fmt.Sprintf("%s until %s", describe(update), end.UTC().Format(time.RFC3339)))
+		if e.soaks(update) {
+			found = append(found, fmt.Sprintf("%s until %s", describe(update), timestamp(start.Add(e.soakFor(update)))))
 		}
 	}
 	return found
 }
 
-// soakFor returns the soak of the matching rule. An update without a rule
-// needs a person anyway; its soak is shown as the longest there is.
+func (e examination) soaks(update facts.Update) bool {
+	start, started := update.Release.SoakStart()
+	return !started || e.now.Before(start.Add(e.soakFor(update)))
+}
+
+// soakFor returns the soak of the matching rule. Without one it is the longest
+// there is, for an update that needs a person anyway and for one that needs no
+// rule because it is not built.
 func (e examination) soakFor(update facts.Update) time.Duration {
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)

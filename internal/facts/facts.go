@@ -27,6 +27,8 @@ type Account struct {
 // CollectedAt is the time before the first of these facts was read.
 // Description is the bot's own text: evidence for people, never a fact.
 // WorkflowFiles are the workflows whose actions a check has read in full.
+// PackageFiles are the manifests and lock files a check has read in full, and
+// Removed names the packages that are gone from the build.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
@@ -48,7 +50,9 @@ type Snapshot struct {
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
 	WorkflowFiles  []string        `json:"read_workflow_files,omitempty"`
+	PackageFiles   []string        `json:"read_package_files,omitempty"`
 	Updates        []Update        `json:"updates"`
+	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
@@ -109,7 +113,7 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts and actions are read from a change. The others
+// Datasources. Only images, charts, Go modules and actions are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
 	Container     Datasource = "docker"
@@ -123,9 +127,11 @@ const (
 	Unrecognised  Datasource = "unknown"
 )
 
-// Update is one image, chart or action version the change moves to. Uses and
-// Action are set for GitHub Actions only: where the change uses it, and what
-// its repository says about the two commits.
+// Update is one image, chart, module or action version the change moves to. NotBuilt
+// means that go.sum has no hash of its content, so that a build that does not
+// add hashes cannot use any code of it. Uses and Action are set for GitHub
+// Actions only: where the change uses it, and what its repository says about
+// the two commits.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -136,6 +142,7 @@ type Update struct {
 	NewDigest  string        `json:"new_digest,omitempty"`
 	Kind       version.Kind  `json:"kind"`
 	Files      []string      `json:"files"`
+	NotBuilt   bool          `json:"not_built,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
@@ -167,7 +174,8 @@ const (
 
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
-// have chosen is kept in ClaimedAt and never counts towards the soak.
+// have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
+// SupersededBy is a version that followed quickly, at SupersededAt.
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
 // content that the version no longer serves.
@@ -180,6 +188,7 @@ type Release struct {
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
 	SupersededBy string       `json:"superseded_by,omitempty"`
+	SupersededAt *time.Time   `json:"superseded_at,omitempty"`
 	Content      ContentState `json:"content"`
 	ServedDigest string       `json:"served_digest,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
@@ -214,8 +223,8 @@ type Observation struct {
 	Age      time.Duration
 }
 
-// SoakStart is when the soak began: the latest of the registry's publish dates
-// and the first time it was seen to serve this content. It keeps running
+// SoakStart is when the soak began: the latest of the registry's publish dates,
+// the date the publisher claims and the first time it was seen to serve this content. It keeps running
 // when the version moves on to other content. It reports false until the
 // content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
@@ -223,9 +232,9 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		return time.Time{}, false
 	}
 	start = r.FirstSeenAt
-	for _, pushed := range []*time.Time{r.PublishedAt, r.PushedAt} {
-		if pushed != nil && pushed.After(start) {
-			start = *pushed
+	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
+		if date != nil && date.After(start) {
+			start = *date
 		}
 	}
 	return start, true

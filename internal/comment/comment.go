@@ -15,7 +15,7 @@ import (
 
 const (
 	nameLimit   = 120
-	detailLimit = 240
+	detailLimit = 400
 	noteLimit   = 400
 	listLimit   = 25
 	quoteLimit  = 600
@@ -69,6 +69,9 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 		}
 	}
 	text.WriteString(renderActions(snapshot.Updates))
+	if len(snapshot.Removed) > 0 {
+		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
+	}
 	text.WriteString(renderAdvisories(snapshot.Advisories))
 	if len(snapshot.Updates) == 0 {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
@@ -97,6 +100,9 @@ func describe(update facts.Update) string {
 	}
 	if update.Release.PublishedAt != nil {
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
+	}
+	if update.NotBuilt {
+		dated += ", not built"
 	}
 	return fmt.Sprintf("%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }

@@ -70,7 +70,7 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 			others = append(others, candidate{version: other.Tag, at: *other.PublishedAt})
 		}
 	}
-	release.SupersededBy = replacement(update.NewVersion, *release.PublishedAt, others)
+	release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, *release.PublishedAt, others)
 	return release, nil
 }
 

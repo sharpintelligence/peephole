@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/comment"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -47,10 +46,12 @@ type Reviews interface {
 	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
 }
 
-// Options configure a Controller. Enrichers may be empty and Reviews may be nil.
+// Options configure a Controller. Enrichers may be empty and Reviews may be
+// nil. Without Modules, changes of Go modules go to a person.
 type Options struct {
 	GitHub       GitHub
 	Releases     Releases
+	Modules      Modules
 	Store        Store
 	Policy       *policy.Policy
 	Verdicts     review.Source
@@ -87,8 +88,8 @@ func New(options Options) *Controller {
 	return &Controller{
 		options: options,
 		gatherer: gatherer{
-			gitHub: options.GitHub, releases: options.Releases, policy: options.Policy, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
+			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
+			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]reading{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),

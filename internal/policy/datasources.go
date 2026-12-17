@@ -31,6 +31,7 @@ var (
 // be approved, so nothing passes only because no check looks at it.
 var approvable = map[facts.Datasource][]evidence{
 	facts.Container:     {registryAnswer, advisoryEntry},
+	facts.Go:            {registryAnswer, advisoryEntry},
 	facts.GitHubActions: {registryAnswer, advisoryEntry, actionFacts, actionUses},
 }
 
@@ -62,7 +63,7 @@ func approvableNames() string {
 		names = append(names, string(datasource))
 	}
 	slices.Sort(names)
-	return strings.Join(names, " and ")
+	return strings.Join(names, ", ")
 }
 
 // actionsThat collects what is wrong with the actions of a change. Where

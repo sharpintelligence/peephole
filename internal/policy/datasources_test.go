@@ -14,7 +14,7 @@ const (
 	oldCommit    = "924e7c586e33d7d4bae9c14e26c5d22e2beb6e78"
 	newCommit    = "138657d3802327733c2c415677eb495ff96a46ca"
 	workflowFile = ".github/workflows/ci.yml"
-	actionPolicy = policyText + `
+	actionPolicy = moduleRules + `
   - name: actions
     datasources: [github-actions]
     packages: ["**"]
@@ -38,7 +38,7 @@ func goodAction() facts.Snapshot {
 
 // goodSnapshots has one change for every datasource that can be approved.
 func goodSnapshots() map[facts.Datasource]func() facts.Snapshot {
-	return map[facts.Datasource]func() facts.Snapshot{facts.Container: goodSnapshot, facts.GitHubActions: goodAction}
+	return map[facts.Datasource]func() facts.Snapshot{facts.Container: goodSnapshot, facts.Go: moduleSnapshot, facts.GitHubActions: goodAction}
 }
 
 func decide(t *testing.T, snapshot facts.Snapshot) policy.Decision {
@@ -66,6 +66,7 @@ func everyCheck() map[policy.Code]spoiled {
 	}
 	const (
 		noPlatforms = "an action is one program for all platforms, and every new advisory about it counts on its own"
+		noAction    = "every module is an update of its own, with its content checked against the checksum log"
 		noImage     = "an image has a scan of its contents instead"
 		tagMoves    = "image tags are rebuilt as a matter of course, so other checks judge a moved one"
 	)
@@ -82,8 +83,8 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.WorkflowChange:      {every: func(s *facts.Snapshot) { s.Files = append(s.Files, ".github/workflows/other.yml") }},
 		policy.SecretChange:        {every: func(s *facts.Snapshot) { s.SecretFiles = []string{workflowFile} }},
 		policy.NeverApprovePath:    {every: func(s *facts.Snapshot) { s.Files = append(s.Files, "deploy/payments/a.yaml") }},
-		policy.NeverApprovePackage: {facts.Container: func(s *facts.Snapshot) { s.Updates[0].Package = "guard" }, facts.GitHubActions: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/Models/x" }},
-		policy.PackageFile:         {every: func(s *facts.Snapshot) { s.Files = append(s.Files, "go.mod") }},
+		policy.NeverApprovePackage: {facts.Container: func(s *facts.Snapshot) { s.Updates[0].Package = "guard" }, facts.GitHubActions: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/Models/x" }, facts.Go: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/x" }},
+		policy.PackageFile:         {every: func(s *facts.Snapshot) { s.Files = append(s.Files, "package-lock.json") }},
 		policy.UnexpectedChange: {every: func(s *facts.Snapshot) {
 			s.Unexpected = []facts.Line{{Path: workflowFile, Text: "permissions: write-all"}}
 		}},
@@ -98,10 +99,10 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.RegistryUnreachable: {every: release(func(r *facts.Release) { r.Availability = facts.Unreachable })},
 		policy.ReleaseMissing:      {every: release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		policy.ReleaseWithdrawn:    {every: release(func(r *facts.Release) { r.Withdrawn = "pre-release" })},
-		policy.ReleaseSuperseded:   {every: release(func(r *facts.Release) { r.SupersededBy = "v1.2.5" })},
+		policy.ReleaseSuperseded:   {every: release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "v1.2.5", now.Add(-day) })},
 		policy.ContentMismatch:     {every: release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
 		policy.ContentUnverified:   {every: release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, facts.ContentUnverified })},
-		policy.ContentGone:         {facts.Container: release(func(r *facts.Release) { r.Gone = "gone" }), facts.GitHubActions: "a moved tag already needs a person, wherever its commit is now"},
+		policy.ContentGone:         {facts.Container: release(func(r *facts.Release) { r.Gone = "gone" }), facts.GitHubActions: "a moved tag already needs a person, wherever its commit is now", facts.Go: "the module proxy keeps every version it ever served"},
 		policy.TagWentBack:         {every: moved(func(r *facts.Release) { r.WentBack = true })},
 		policy.TagWasMissing:       {every: moved(func(r *facts.Release) { r.MissingAt = now })},
 		policy.QuicklyReplaced:     {every: moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt })},
@@ -111,18 +112,19 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.AdvisoryIntroduced: {
 			facts.Container:     scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Critical}} }),
 			facts.GitHubActions: scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Low}} }),
+			facts.Go:            scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
 		},
-		policy.MoreVulnerable:       {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms},
-		policy.PackagesUnjudged:     {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable"},
-		policy.ProgramMissing:       {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the inputs and outputs stand in its place: one that is used and gone is action-use-broken"},
+		policy.MoreVulnerable:       {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms, facts.Go: "every new entry of the Go vulnerability database counts on its own"},
+		policy.PackagesUnjudged:     {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable", facts.Go: "a module whose files cannot be read is an unexpected change"},
+		policy.ProgramMissing:       {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the inputs and outputs stand in its place: one that is used and gone is action-use-broken", facts.Go: "the required checks compile the code that uses a module"},
 		policy.NotCovered:           {every: func(s *facts.Snapshot) { s.Updates[0].Datasource = facts.Helm }},
 		policy.EvidenceMissing:      {every: func(s *facts.Snapshot) { s.Advisories = nil }},
-		policy.TagMoved:             {facts.GitHubActions: release(func(r *facts.Release) { r.OtherContent = true }), facts.Container: tagMoves},
-		policy.CommitNotOnBranch:    {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Branch, a.NotFoundOn = "", "the default branch" }), facts.Container: noImage},
-		policy.OldVersionWrong:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.ReplacedCommit = newCommit }), facts.Container: "the tag and digest of an image are read from one value, and a digest has no order of its own"},
-		policy.ActionUnreadable:     {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Unreadable = "a link" }), facts.Container: noImage},
-		policy.ActionUseBroken:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Broken = []string{"the input x is gone"} }), facts.Container: noImage},
-		policy.ActionReachesFurther: {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Reaches = []string{"it loads evil/x"} }), facts.Container: noImage},
+		policy.TagMoved:             {facts.GitHubActions: release(func(r *facts.Release) { r.OtherContent = true }), facts.Container: tagMoves, facts.Go: "the signed checksum log keeps the first hash of a version for good"},
+		policy.CommitNotOnBranch:    {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Branch, a.NotFoundOn = "", "the default branch" }), facts.Container: noImage, facts.Go: noAction},
+		policy.OldVersionWrong:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.ReplacedCommit = newCommit }), facts.Container: "the tag and digest of an image are read from one value, and a digest has no order of its own", facts.Go: noAction},
+		policy.ActionUnreadable:     {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Unreadable = "a link" }), facts.Container: noImage, facts.Go: noAction},
+		policy.ActionUseBroken:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Broken = []string{"the input x is gone"} }), facts.Container: noImage, facts.Go: noAction},
+		policy.ActionReachesFurther: {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Reaches = []string{"it loads evil/x"} }), facts.Container: noImage, facts.Go: noAction},
 	}
 }
 

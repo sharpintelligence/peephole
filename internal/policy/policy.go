@@ -37,6 +37,7 @@ type Policy struct {
 	NeverPackages  []string                   `yaml:"never_approve_packages"`
 	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
+	UnbuiltPass    []string                   `yaml:"unbuilt_modules_need_no_rule"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
@@ -129,6 +130,11 @@ func (p *Policy) problems() []string {
 	found.patterns("never_approve_packages", p.NeverPackages)
 	p.releaseSourceProblems(&found)
 	p.Advisories.problems(&found)
+	for _, repository := range p.UnbuiltPass {
+		if !github.ValidRepository(repository) {
+			found.add("unbuilt_modules_need_no_rule: %q is not owner/name", repository)
+		}
+	}
 	names := map[string]bool{}
 	for index, rule := range p.Rules {
 		if rule.Name == "" || names[rule.Name] {

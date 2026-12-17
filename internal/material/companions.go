@@ -31,8 +31,8 @@ func numbersOf(tag string) string {
 }
 
 // oldPins finds what still pins an updated image to its old version, in any
-// spelling of its name, or to its old digest. The digest of an action is its
-// commit.
+// spelling of its name, or to its old digest, which for an action is its
+// commit. The old hash of a Go module may stay in go.sum, where it pins nothing.
 func oldPins(name string, content []byte, updates []facts.Update) []review.Obstacle {
 	var found []review.Obstacle
 	report := func(line int, update facts.Update) {
@@ -56,7 +56,7 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 				}
 			}
 		}
-		if update.OldDigest == "" || update.OldDigest == update.NewDigest {
+		if update.OldDigest == "" || update.OldDigest == update.NewDigest || update.Datasource == facts.Go {
 			continue
 		}
 		for number, line := range lines {

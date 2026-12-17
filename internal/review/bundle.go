@@ -18,7 +18,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 1
+	QuestionsVersion = 2
 
 	promptSectionLimit = 48 << 10
 	cutNote            = "\n[cut here: the rest is missing]"
@@ -26,10 +26,10 @@ const (
 	sectionCut         = "it was cut to fit this prompt"
 )
 
-//go:embed questions/v1/*.md.tmpl
+//go:embed questions/v2/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v1/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v2/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -244,12 +244,13 @@ func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 
 var sectionsOf = map[Question][]Section{
 	ShouldExist:     {NotesSection, MentionsSection},
-	Migrations:      {NotesSection},
+	Migrations:      {NotesSection, MentionsSection},
 	BreakingChanges: {NotesSection, MentionsSection},
 	CompanionPins:   {DiffSection, MentionsSection},
 }
 
 type promptData struct {
+	NotHere    bool
 	Fence      string
 	Update     string
 	Diff       string
@@ -263,7 +264,7 @@ type promptData struct {
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
-	data := promptData{Fence: rand.Text(), Incomplete: []string{}}
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}, NotHere: question == Migrations}
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {

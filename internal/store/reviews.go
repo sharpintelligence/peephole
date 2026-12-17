@@ -501,9 +501,15 @@ func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim, r
 		return err
 	case held:
 		return review.Refuse(review.CommitHeld, "a reviewer already holds this commit, which is final")
-	default:
-		return report.CheckMaterial(claim.incomplete)
 	}
+	if err := report.CheckMaterial(claim.incomplete); err != nil || report.Answers[review.Migrations].Reply != review.NotHere {
+		return err
+	}
+	_, material, err := readMaterial(ctx, transaction, claim.reviewID)
+	if err != nil {
+		return err
+	}
+	return report.CheckPlaces(material.Mentions)
 }
 
 // lockClaim takes locks in the order every writer uses: runner, pull request,

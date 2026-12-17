@@ -18,7 +18,7 @@
       "required": ["should_exist"],
       "properties": {
         "should_exist": {"$ref": "#/$defs/answer", "description": "Should this update be made at all?"},
-        "migrations": {"$ref": "#/$defs/answer", "description": "Does it need a migration or another step that cannot be undone?"},
+        "migrations": {"$ref": "#/$defs/migrations_answer", "description": "Does it need a migration or another step here that cannot be undone? not-here needs a path:line from the prompt as a source."},
         "breaking_changes": {"$ref": "#/$defs/answer", "description": "Does a breaking change touch this repository's configuration?"},
         "companion_pins": {"$ref": "#/$defs/answer", "description": "Does another pin have to move with it and was left behind?"}
       }
@@ -36,21 +36,31 @@
       "required": ["answer", "claims"],
       "properties": {
         "answer": {"enum": ["yes", "no", "unknown"]},
-        "claims": {
-          "type": "array",
-          "maxItems": 20,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["text", "sources"],
-            "properties": {
-              "text": {"type": "string", "minLength": 1, "maxLength": 600},
-              "sources": {
-                "type": "array",
-                "maxItems": 10,
-                "items": {"type": "string", "description": "An https URL, or path:line in the repository"}
-              }
-            }
+        "claims": {"$ref": "#/$defs/claims"}
+      }
+    },
+    "migrations_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "claims"],
+      "properties": {
+        "answer": {"enum": ["yes", "no", "not-here", "unknown"]},
+        "claims": {"$ref": "#/$defs/claims"}
+      }
+    },
+    "claims": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "sources"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 600},
+          "sources": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {"type": "string", "description": "An https URL, or path:line in the repository"}
           }
         }
       }

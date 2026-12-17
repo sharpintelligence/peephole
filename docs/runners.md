@@ -63,7 +63,7 @@ for prompt in questions/*.md; do
   answers=$(printf '%s' "$answers" | jq -c --arg q "$question" --argjson a "$answer" '.[$q] = $a')
 done
 printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
-  (all(to_entries[]; .value.answer == (if .key == "should_exist" then "yes" else "no" end))
+  (all(to_entries[]; .value.answer == (if .key == "should_exist" then "yes" else "no" end) or .key == "migrations" and .value.answer == "not-here")
     and all(.[]; (.claims | length) > 0 and all(.claims[]; (.sources | length) > 0))) as $fine
   | {schema_version: 1, head_sha: $head, recommendation: (if $fine then "merge" else "hold" end),
      risk: (if $fine then "low" else "medium" end), model: "my-model",
@@ -99,7 +99,7 @@ printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
 | `risk` | `low`, `medium` or `high`. `high` sends the update to a person even with `merge`. |
 | `model` | What produced the verdict, up to 120 characters |
 | `summary` | Up to 600 characters |
-| `answers` | Exactly the questions in the bundle, each with `answer` (`yes`, `no`, `unknown`) and up to 20 `claims` |
+| `answers` | Exactly the questions in the bundle, each with `answer` (`yes`, `no`, `unknown`, and for `migrations` also `not-here`) and up to 20 `claims` |
 | `claims` | `text`, up to 600 characters, and up to 10 `sources` |
 | `unchecked` | What could not be checked: up to 50 entries. May be empty, must be present. |
 
@@ -109,8 +109,10 @@ What code can prove is a check and not a question. These remain:
 | --- | --- | --- | --- |
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
 | `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
-| `migrations`: does it need a migration or another step that cannot be undone? | unless every image provably stays at its release | `no` | Only release notes say so |
+| `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release | `no`, `not-here` | Only release notes say so, and only the configuration shows whether it concerns this repository |
 | `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+
+`not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
 
 An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then. Any longer version, and any suffix that is not clearly a pre-release (`rc`, `beta` and similar words), means that nothing is proven.
 
@@ -142,7 +144,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 1,
+    "questions_version": 2,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
     "material": {
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
@@ -178,8 +180,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 | Question | Depends on |
 | --- | --- |
-| `should_exist`, `breaking_changes` | `release_notes`, `mentions` |
-| `migrations` | `release_notes` |
+| `should_exist`, `migrations`, `breaking_changes` | `release_notes`, `mentions` |
 | `companion_pins` | `diff`, `mentions` |
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
@@ -211,7 +212,7 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 409 | `commit-held` | A reviewer already holds this commit |
 | 413 | `too-large` | More than 256 KiB |
 | 422 | `malformed` | The verdict does not fit the schema |
-| 422 | `unsupported-merge` | `merge` without a checked answer that allows it, or with incomplete material |
+| 422 | `unsupported-merge` | `merge` without a checked answer that allows it, with `not-here` and no line that was shown, or with incomplete material |
 | 429 | `too-many-failures` | A wrong token, after ten others from this address within a minute |
 | 500 | `internal` | See peephole's log |
 | 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |

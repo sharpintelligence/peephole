@@ -24,19 +24,20 @@ func TestAVerdictOnlyRaisesTheRiskOfARollback(t *testing.T) {
 		verdict *review.Verdict
 		want    []facts.RollbackCode
 	}{
-		"no verdict yet":               {nil, nil},
-		"no migration, low risk":       {verdict(review.LowRisk, no), nil},
-		"code answered the question":   {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.No}), nil},
-		"nobody answered it":           {verdict(review.LowRisk, nil), []facts.RollbackCode{facts.MigrationUnclear}},
-		"another question is answered": {verdict(review.LowRisk, nil, review.Finding{Question: review.CompanionPins, Answer: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
-		"a migration":                  {verdict(review.LowRisk, &review.Answer{Reply: review.Yes, Claims: sourced}), []facts.RollbackCode{facts.RaisedByReviewer}},
-		"a migration without a source": {verdict(review.LowRisk, &review.Answer{Reply: review.Yes}), []facts.RollbackCode{facts.RaisedByReviewer}},
-		"an answer that is not known":  {verdict(review.LowRisk, &review.Answer{Reply: review.Unknown, Claims: sourced}), []facts.RollbackCode{facts.MigrationUnclear}},
-		"no without a source":          {verdict(review.LowRisk, &review.Answer{Reply: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
-		"high risk":                    {verdict(review.HighRisk, no), []facts.RollbackCode{facts.RaisedByReviewer}},
-		"medium risk":                  {verdict(review.MediumRisk, no), []facts.RollbackCode{facts.ReviewerUnsure}},
-		"no risk given":                {verdict("", no), []facts.RollbackCode{facts.ReviewerUnsure}},
-		"a verdict without a report":   {&review.Verdict{Risk: review.LowRisk}, []facts.RollbackCode{facts.MigrationUnclear}},
+		"no verdict yet":                {nil, nil},
+		"no migration, low risk":        {verdict(review.LowRisk, no), nil},
+		"code answered the question":    {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.No}), nil},
+		"nobody answered it":            {verdict(review.LowRisk, nil), []facts.RollbackCode{facts.MigrationUnclear}},
+		"another question is answered":  {verdict(review.LowRisk, nil, review.Finding{Question: review.CompanionPins, Answer: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"a migration":                   {verdict(review.LowRisk, &review.Answer{Reply: review.Yes, Claims: sourced}), []facts.RollbackCode{facts.RaisedByReviewer}},
+		"a migration that is elsewhere": {verdict(review.LowRisk, &review.Answer{Reply: review.NotHere, Claims: sourced}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"a migration without a source":  {verdict(review.LowRisk, &review.Answer{Reply: review.Yes}), []facts.RollbackCode{facts.RaisedByReviewer}},
+		"an answer that is not known":   {verdict(review.LowRisk, &review.Answer{Reply: review.Unknown, Claims: sourced}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"no without a source":           {verdict(review.LowRisk, &review.Answer{Reply: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"high risk":                     {verdict(review.HighRisk, no), []facts.RollbackCode{facts.RaisedByReviewer}},
+		"medium risk":                   {verdict(review.MediumRisk, no), []facts.RollbackCode{facts.ReviewerUnsure}},
+		"no risk given":                 {verdict("", no), []facts.RollbackCode{facts.ReviewerUnsure}},
+		"a verdict without a report":    {&review.Verdict{Risk: review.LowRisk}, []facts.RollbackCode{facts.MigrationUnclear}},
 	} {
 		for _, start := range [][]facts.RollbackReason{nil, {{Code: facts.CRDChanged, Detail: "a"}}} {
 			report := facts.NewRollbackReport(start...)

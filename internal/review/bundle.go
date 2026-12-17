@@ -117,7 +117,8 @@ type Content struct {
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established.
+// code established. Rebuilt has the numbers of the images, counted from 1 as in
+// the facts, that have Contents in place of release notes.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -125,6 +126,7 @@ type Material struct {
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
 	Contents     []Content     `json:"contents"`
+	Rebuilt      []int         `json:"rebuilt,omitempty"`
 }
 
 // Miss records a gap.

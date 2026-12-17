@@ -233,7 +233,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}
-		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material)
+		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, rebuildOf(snapshot, update), index+1, &material)
 		if err != nil {
 			return review.Material{}, nil, err
 		}

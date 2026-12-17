@@ -23,6 +23,9 @@ const (
 	digestShown = 19
 
 	momentLayout = "2006-01-02 15:04"
+
+	shadowMode  = "Shadow mode: this is only a report, peephole merges nothing."
+	approveMode = "peephole asks doorstep to merge this once it is safe."
 )
 
 var outcomeText = map[policy.Outcome]string{
@@ -38,7 +41,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
 
 	_, _ = fmt.Fprintf(&top, "### peephole: %s\n\n", outcomeText[decision.Outcome])
-	_, _ = fmt.Fprintf(&top, "Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **%s**.\n\n", outcomeText[decision.CodeOutcome])
+	_, _ = fmt.Fprintf(&top, "%s The code checks alone say: **%s**.\n\n", shadowMode, outcomeText[decision.CodeOutcome])
 	_, _ = fmt.Fprintf(&top, "Commit %s into %s.\n", safetext.Code(decision.Subject.HeadSHA, nameLimit), safetext.Code(decision.Subject.BaseBranch, nameLimit))
 
 	if len(decision.Reasons) > 0 {
@@ -86,6 +89,16 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 // Text is a comment that lacks the number of its decision, so that it can be
 // written before the decision is recorded.
 type Text struct{ top, body, policy string }
+
+// WithMerging says that peephole asks for merges, and what came of it if
+// anything did.
+func (t Text) WithMerging(result string) Text {
+	t.top = strings.Replace(t.top, shadowMode, approveMode, 1)
+	if result != "" {
+		t.top += "\n" + safetext.Code(result, detailLimit) + "\n"
+	}
+	return t
+}
 
 // WithUnanswered also says that reviewers keep ending without a verdict.
 func (t Text) WithUnanswered(claims review.Unanswered) Text {

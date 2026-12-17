@@ -73,17 +73,18 @@ func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 	database, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
 	for _, statement := range []string{
-		`DROP TABLE listed_tags, listed_lines`,
+		`DROP TABLE listed_tags, listed_lines, merge_answers, merge_requests`,
+		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
 		`CREATE TABLE tag_listings (package text NOT NULL, version text NOT NULL, listed_at timestamptz NOT NULL, PRIMARY KEY (package, version))`,
 		`CREATE TABLE newer_tags (package text NOT NULL, version text NOT NULL, tag text NOT NULL, absent_at timestamptz, PRIMARY KEY (package, version, tag))`,
 		`INSERT INTO newer_tags VALUES ('docker.io/library/web', '1.2.3', '1.2.5', now() - interval '9 days'), ('docker.io/library/web', '1.2.4', '1.2.5', NULL), ('docker.io/library/web', '1.2.3', '1.2.4', NULL)`,
-		`DELETE FROM schema_migrations WHERE name LIKE '%tags_of_lines%'`,
+		`DELETE FROM schema_migrations WHERE number >= 12`,
 	} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 1 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 2 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, []string{"1.2.3", "1.2.4", "1.2.5"}, 0)

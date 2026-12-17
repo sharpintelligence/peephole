@@ -167,14 +167,6 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-func TestShadowModeCannotEnd(t *testing.T) {
-	t.Parallel()
-
-	if _, _, err := config.Load(write(t, configText+"mode: approve\n", policyText)); !errors.Is(err, config.ErrModeUnsupported) {
-		t.Errorf("error = %v, want ErrModeUnsupported", err)
-	}
-}
-
 func TestReviewSettings(t *testing.T) {
 	t.Parallel()
 

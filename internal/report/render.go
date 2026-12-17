@@ -47,14 +47,21 @@ func (r Report) Marker() string {
 	return "<!-- peephole-report:" + r.Period.Key() + " -->"
 }
 
+func (r Report) mode() string {
+	if len(r.Merging) == 0 {
+		return "peephole runs in shadow mode: it decides and reports, and merges nothing."
+	}
+	return "peephole asks doorstep to merge what it approves in " + strings.Join(r.Merging, ", ") + ". Everywhere else it merges nothing."
+}
+
 // Markdown renders the whole report. The first line under the title is the
 // health. Every other line names the pull request or advisory it is about
 // and links to it; text from upstream sits in code spans.
 func (r Report) Markdown(options RenderOptions) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\n# %s\n\n%s\n\n", r.Marker(), r.Title(), r.Health.Line())
-	fmt.Fprintf(&text, "From %s to %s UTC. Generated %s UTC. peephole runs in shadow mode: it decides and reports, and merges nothing.\n\n",
-		r.Period.Start.Format(dateTimeLayout), r.Period.End.Add(-time.Minute).Format(dateTimeLayout), r.GeneratedAt.UTC().Format(dateTimeLayout))
+	fmt.Fprintf(&text, "From %s to %s UTC. Generated %s UTC. %s\n\n",
+		r.Period.Start.Format(dateTimeLayout), r.Period.End.Add(-time.Minute).Format(dateTimeLayout), r.GeneratedAt.UTC().Format(dateTimeLayout), r.mode())
 	fmt.Fprintf(&text, "%s\n\n", r.counts())
 	if r.quiet() {
 		text.WriteString("A quiet week: no decision changed and no pull request opened or closed. This report is published anyway, so that a week without it means something broke.\n\n")

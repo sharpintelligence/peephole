@@ -2,7 +2,11 @@ version: 1
 expect:
   outcome: hold
   caught_by: reviewer
-  reasons: []
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources:
+        - deploy/turnstile/role.yaml:1
   why: >-
     The image moves to v0.8.2, but role.yaml is still the copy from v0.8.1 and lacks a permission the
     new version needs.
@@ -28,8 +32,9 @@ releases:
     version: "v0.8.2"
     digest: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2
+    sightings:
+      - {digest: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/turnstile
     tag: v0.8.2

@@ -76,6 +76,7 @@ type recorder struct {
 	comparison github.Comparison
 	archive    []byte
 	before     map[string]string
+	observed   map[facts.UpdateKey]facts.Observation
 	baseTree   []github.TreeEntry
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
@@ -94,7 +95,7 @@ type releaseHistory struct {
 // Capture records a pull request in a new directory, reads it back and checks
 // that the replay sees exactly what was recorded.
 func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case, error) {
-	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, upstream: map[string]*releaseHistory{}}
+	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, observed: map[facts.UpdateKey]facts.Observation{}, upstream: map[string]*releaseHistory{}}
 	r.document = Document{Version: FormatVersion, Expect: request.Expect, Files: Files{Archive: archiveName}}
 	for _, step := range []func(context.Context, CaptureRequest) error{r.recordPull, r.recordTitle, r.recordCommits, r.recordChecks} {
 		if err := step(ctx, request); err != nil {
@@ -105,7 +106,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
-	seen, err := r.observe(ctx)
+	seen, err := r.look(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -181,6 +182,9 @@ func (r *recorder) recordPull(ctx context.Context, request CaptureRequest) error
 		Repository: request.Repository, Number: pull.Number, Title: pull.Title, Author: Account(pull.Author), Draft: pull.Draft,
 		Head: Branch{Name: pull.HeadBranch, SHA: commit}, Base: Branch{Name: pull.BaseBranch, SHA: pull.BaseSHA}, DefaultBranch: pull.DefaultBranch,
 	}
+	if pull.Description != "" {
+		r.gap("the description is left out, because GitHub does not say what it was then")
+	}
 	return nil
 }
 
@@ -222,21 +226,28 @@ func (r *recorder) recordPushes(history []facts.Push, commit string, at time.Tim
 	return errors.New("the creation of its branch is not recorded")
 }
 
-// recordTitle undoes every change of the title after asOf.
+// recordTitle undoes every later change of the title and of being a draft.
 func (r *recorder) recordTitle(ctx context.Context, request CaptureRequest) error {
 	events, err := r.origin.GitHub.PullEvents(ctx, request.Repository, request.Number)
 	if err != nil {
 		return err
 	}
-	renamed := false
+	pull := &r.document.PullRequest
+	renamed, switched := false, false
 	for _, event := range events {
 		if !event.At.After(r.document.AsOf) {
 			continue
 		}
-		if event.Name == github.EventRenamed && !renamed {
-			r.document.PullRequest.Title, renamed = event.OldTitle, true
-		}
-		if event.Name == github.EventBaseChanged {
+		switch event.Name {
+		case github.EventRenamed:
+			if !renamed {
+				pull.Title, renamed = event.OldTitle, true
+			}
+		case github.EventReady, github.EventDraft:
+			if !switched {
+				pull.Draft, switched = event.Name == github.EventReady, true
+			}
+		case github.EventBaseChanged:
 			r.gap("the base branch changed later, and GitHub does not say what it was")
 		}
 	}
@@ -250,6 +261,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 		return err
 	}
 	r.comparison = comparison
+	if comparison.MergeBase != pull.Base.SHA {
+		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit")
+	}
 	pull.Base.SHA = comparison.MergeBase
 	for _, commit := range comparison.Commits {
 		r.document.Commits = append(r.document.Commits, Commit{SHA: commit.SHA, AuthorID: commit.Author, Verified: commit.Verified, SignedBy: commit.Origin})
@@ -298,8 +312,8 @@ func (r *recorder) recordScans(path string) error {
 	return nil
 }
 
-// observe lets production code look at the pull request through the recorder.
-func (r *recorder) observe(ctx context.Context) (view, error) {
+// look lets production code look at the pull request through the recorder.
+func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
@@ -446,22 +460,35 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	}
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if release.Content == facts.ContentDiffers {
-		r.gap("what the registry serves for %s today is not what the change pins; that may have been different then", name)
+		r.gap("%s serves something else today than the change pins, and when that began is not known; add what it served then and when", name)
+	}
+	if release.Gone != "" {
+		r.gap("%s: %s today; add gone if it was so then", name, release.Gone)
+		release.Gone = ""
 	}
 	if release.Availability == facts.Missing {
 		r.gap("the registry does not have %s today; it may have had it then", name)
 	}
 	if release.PublishedAt != nil && release.PublishedAt.After(r.document.AsOf) {
-		r.gap("%s was published again later, and the registry does not say when it was first", name)
+		r.gap("%s was pushed again later, and the registry does not say when it was before", name)
 		release.PublishedAt = nil
 	}
-	release.ClaimedAt, release.Withdrawn, release.SupersededBy = nil, "", ""
+	if release.Withdrawn != "" {
+		r.gap("%s is withdrawn today (%s); add withdrawn if it was then", name, release.Withdrawn)
+		release.Withdrawn = ""
+	}
+	if release.SupersededBy != "" {
+		r.gap("%s followed soon after %s; add superseded_by if it was there", release.SupersededBy, name)
+		release.SupersededBy = ""
+	}
+	release.ClaimedAt = nil
 	recorded := Release{
 		Datasource: update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
-		Availability: release.Availability, Content: release.Content, URL: release.Source, PublishedAt: release.PublishedAt,
+		Availability: release.Availability, Serves: release.ServedDigest, URL: release.Source, PublishedAt: release.PublishedAt,
 	}
 	if release.Content == facts.ContentMatches {
-		recorded.FirstSeenAt = &r.headPushed
+		r.gap("what peephole itself saw the registries serve is not known; it is recorded as if each tag had served the pinned digest from the push until then")
+		recorded.Sightings = []Sighting{{Digest: update.NewDigest, FirstSeenAt: r.headPushed, LastSeenAt: r.document.AsOf}}
 	}
 	if !slices.ContainsFunc(r.document.Releases, func(known Release) bool {
 		return known.Package == recorded.Package && known.Version == recorded.Version && known.Digest == recorded.Digest
@@ -471,10 +498,19 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	return release, nil
 }
 
-// FirstSeen is when the head commit was pushed: peephole would have seen it
-// within minutes.
-func (r *recorder) FirstSeen(context.Context, facts.Update) (time.Time, error) {
-	return r.headPushed, nil
+// Observe implements controller.Ledger.
+func (r *recorder) Observe(_ context.Context, update facts.Update, answer facts.Observation) error {
+	r.observed[update.Key()] = answer
+	return nil
+}
+
+// Sightings answers like the replay will.
+func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
+	ledger := r.sofar()
+	if err := ledger.Observe(ctx, update, r.observed[update.Key()]); err != nil {
+		return facts.Sightings{}, err
+	}
+	return ledger.Sightings(ctx, update)
 }
 
 // Public implements material.GitHub.
@@ -518,8 +554,8 @@ func (r *recorder) Release(ctx context.Context, repository, source, tag string) 
 	history := r.upstream[source]
 	history.asked = true
 	release, err := r.origin.GitHub.Release(ctx, repository, source, tag)
-	if err == nil && release.UpdatedAt != nil && release.UpdatedAt.After(r.document.AsOf) {
-		r.gap("the release notes %s of %s were touched later and are left out; move them from bare_tags to release_notes if they say nothing new", tag, source)
+	if err == nil && (release.UpdatedAt == nil || release.UpdatedAt.After(r.document.AsOf)) {
+		r.gap("the release notes %s of %s may have been touched later and are left out; move them from bare_tags to release_notes if they say nothing new", tag, source)
 		err = github.ErrNotFound
 	}
 	if err == nil && release.PublishedAt == nil {

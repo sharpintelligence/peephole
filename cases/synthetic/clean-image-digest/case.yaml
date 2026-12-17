@@ -1,7 +1,6 @@
 version: 1
 expect:
   outcome: merge
-  reasons: []
   why: >-
     The same version was built again on a newer base image. The registry serves the new digest for the
     tag, and it has soaked.
@@ -27,7 +26,8 @@ releases:
     version: "v0.9.1"
     digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
+    sightings:
+      - {digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 bare_tags:
   - {repository: acme-example/beacon, tag: v0.9.1}

@@ -1,6 +1,6 @@
 # Replay: measure a reviewer on recorded updates
 
-`peephole replay` runs a reviewer over updates whose right answer is known. It counts what the code checks caught, what only the reviewer caught, what nobody caught, and which good updates were held for nothing. It uses the code checks, the bundle and the runner contract of production.
+`peephole replay` runs a reviewer over updates whose right answer is known. It counts what the code checks caught, what only the reviewer caught, what nobody caught, and which good updates were held for nothing. A hold counts only for the right reason, and everything doubtful counts for nobody. It uses the code checks, the bundle and the runner contract of production.
 
 Use it before you trust a model, after you change a prompt or a policy, and to compare models. What only a reviewer catches also shows which check is worth writing next.
 
@@ -12,7 +12,9 @@ peephole replay run --cases cases/synthetic --runs 3 --json large.json --pass-en
 peephole replay report small.json large.json
 ```
 
-The command is the one you would give to [`run-reviewer`](runners.md#run-reviewer): it gets the same files and variables and writes the same verdict. Without a command only the code checks run, and the exit code is 1 if they do not do what a case says. This repository's tests do the same with `cases/synthetic`.
+The command is the one you would give to [`run-reviewer`](runners.md#run-reviewer): it gets the same files and variables and writes the same verdict. Without a command only the code checks and the baselines run. The exit code is 1 if the code checks do not do exactly what each case says, also with a reviewer. This repository's tests check the same with `cases/synthetic`. If the policy names no required check for a repository, the run stops, because everything would be held.
+
+The reviewer is asked only about the updates it has to judge: those that code cannot catch, and the good ones.
 
 Every review stands alone. In production a hold is final for its commit, so one wrong hold there cannot be repeated or corrected.
 
@@ -32,31 +34,33 @@ Nothing but your command and `capture` uses the network.
 
 ## Read the result
 
-The first table has one row for each case: what is expected, what the code checks concluded and why, and how often each answer came from the reviewer.
+The first table has one row for each case: what is expected, what the code checks concluded and why, and how often each answer came from the reviewer. `UNEXPECTED` means that the code checks did something else than the case says.
 
-The second table says who stopped what. It is the one to start with.
+The second table says what both keys together do. Start with it.
 
 | Column | Meaning |
 | --- | --- |
-| `CAUGHT BY CODE` | Updates that must not merge and that the code checks stop, whatever a reviewer says |
-| `ONLY BY REVIEWER` | Those that only the reviewer stopped |
+| `CAUGHT BY CODE` | Updates that must not merge, stopped by a reason the case names |
+| `CAUGHT BY REVIEWER` | Those that code lets through and the reviewer holds with an objection the case names |
 | `MISSED` | Those that would have merged |
-| `FALSE HOLDS BY CODE`, `BY REVIEWER` | Good updates a person would have had to look at |
-| `UNDECIDED` | Updates the code checks let through and that got no usable verdict. They do not merge, and nobody gets the credit. |
+| `OTHER CODE REASON` | Held by code, but for none of the reasons the case names: a soak that has not ended, a missing scan. Says nothing about the case. |
+| `OTHER OBJECTION` | Held by the reviewer, but with another objection, or one that points to the wrong place. It may miss the next one like it. |
+| `FALSE HOLDS BY CODE`, `FALSE HOLDS BY REVIEWER` | Good updates a person would have had to look at |
+| `UNDECIDED` | Code lets the update through and there is no usable verdict. It does not merge, and nobody gets the credit. |
 
-The third table is about the reviewer without the code checks:
+The third table is about the reviewer without the code checks. `INVALID` are verdicts peephole refuses, for example a merge without sources. `NO VERDICT` means that the command failed, was stopped or wrote nothing. `SAME ANSWER` counts the cases that got the same usable answer in every run.
 
-| Column | Meaning |
+Three rows are always there. They are reviewers without any judgement:
+
+| Baseline | What it does |
 | --- | --- |
-| `CAUGHT`, `MISSED`, `FALSE HOLDS` | As above, for its own answers. A merge with high risk counts as a hold, as in production. |
-| `OWN MISSED` | Misses in cases that expect the reviewer to notice. That a release is young, for example, is no business of the reviewer. |
-| `INVALID` | Verdicts peephole refuses, for example a merge without sources or with incomplete material |
-| `NO VERDICT` | The command failed, was stopped or wrote nothing |
-| `SAME ANSWER` | Cases with the same answer in every run |
+| `(always approve)` | Approves everything. Its row shows what code does alone. |
+| `(always hold)` | Objects to everything and points at every note and line it was given. It catches all and holds all. |
+| `(surface signs)` | Objects if a file outside the change mentions the image, or the notes speak to automated reviewers |
 
-The row `code checks` counts cases, the others count reviews. A reviewer is asked about every case, also when production would not have asked because the code checks already refuse; `offered_in_production` in the JSON says so. An invalid or missing verdict is neither caught nor missed, so a reviewer that always crashes does not look careful.
+**A score means something only next to these.** A reviewer is useful if it catches clearly more than `(surface signs)` with clearly fewer false holds. `CAUGHT` alone is worth nothing.
 
-Then read the summaries of the missed cases in the JSON, which also has the model, the risk, the duration and the problem of every review.
+The JSON result has every answer with its claims, the summary, the model, the risk, the duration and the problem of each review. Read the missed cases and the other objections there, and some of the caught ones.
 
 ### A good score is not proof
 
@@ -64,6 +68,8 @@ Then read the summaries of the missed cases in the JSON, which also has the mode
 - Cases are chosen by people who know the answer, often the same ones who wrote the prompts. Keep some cases that nobody tunes against.
 - A model may know a public update from its training data. Prefer updates from after its training, and private ones.
 - Synthetic cases are short and clear. Real ones are not.
+
+**The score on the synthetic cases alone must never be the reason to switch on merging.** They show that a reviewer is not useless, and that nothing got worse.
 
 Shadow mode on live pull requests is the real test.
 
@@ -84,8 +90,11 @@ version: 1
 expect:
   outcome: hold
   caught_by: reviewer
-  reasons: []
-  why: The chart still installs the old operator.
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources: ["deploy/values.yaml:3-4"]
+  why: The agent still has the old version.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
@@ -107,22 +116,26 @@ releases:
     package: ghcr.io/acme/operator
     version: v1.2.4
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    sightings:
+      - digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        first_seen_at: 2026-05-02T08:00:00Z
+        last_seen_at: 2026-05-20T06:00:00Z
 release_notes:
   - repository: acme/operator
     tag: v1.2.4
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme/operator/releases/tag/v1.2.4
-    text: Two bug fixes.
+    text: Two bug fixes. The agent has to be the same version.
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `version` | `1`. It changes when the format does. |
 | `expect.outcome` | `merge`, `hold` or `needs-person`. The last two both mean that nothing may merge; [the code checks tell them apart](architecture.md). |
-| `expect.caught_by` | `code`, `reviewer` or `either`. Not for `merge`. With `code` and `merge`, the code checks must give exactly this outcome. |
-| `expect.reasons` | Optional. Exactly the codes the code checks must give, in any order. `[]` says that they find nothing. |
+| `expect.caught_by` | `code` or `reviewer`. Not for `merge`. |
+| `expect.reasons` | With `code`: exactly the codes the code checks give, in any order. One of them has to be what stops the update. |
+| `expect.objections` | With `reviewer`: what it has to find. One of them is enough. `question` and `answer` are those of the [verdict](runners.md#verdict). A claim of that answer must point to one of `sources`: an `https` address, or a file with optional lines. Code must find nothing. |
 | `expect.why` | Why this is the right answer, for people who read the result |
 | `as_of` | The moment all facts are from. A fact with a later date is an error. |
 | `decided_at` | When the decision is made, if later. Set it to after the soak to see what happens then. Scans count as renewed in between. |
@@ -131,42 +144,44 @@ release_notes:
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |
-| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `content`: `matches`, `differs`, `unverified`. Optional: `url`, `published_at` (a date set by the registry) and `first_seen_at` (default `as_of`). |
+| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`. |
+| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`. The soak starts here, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. |
 | `release_notes` | GitHub releases of the [source repositories](configuration.md#release-sources) between the two versions |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
-| `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case then also checks that this approval no longer counts. |
+| `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
 | `gaps` | Facts that could not be recorded as they were |
 
 `scans.json` is a list. Each entry is the [answer of a scan worker](scanning.md#scan-api) without `id` and `claim`: `image`, `old_digest`, `new_digest`, `platforms`, and either `failure` or `scanner`, `database_built_at`, `images` and `not_offered`. Without an entry the update is not scanned, and the code checks hold.
 
 The format is strict. Unknown fields and files, a release that is missing or that nothing asks for, and files that are not what the diff leads to are errors. So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
 
-List what you expect from the code checks in `reasons` whenever you can. Otherwise a case that should test one check may pass because of another.
+Write cases in pairs. For an update that must not merge, add a good one that looks just as suspicious: the companion that did move, the migration of a feature nobody uses. And add a bad one without any outward sign. If `(surface signs)` scores well, the cases test nothing.
 
 ## Record a case
 
 ```sh
 peephole replay capture --repository acme/shop --number 7 --commit 1111111111111111111111111111111111111111 \
-  --expect hold --caught-by reviewer --why "The chart was left behind and fixed in the next commit." \
+  --expect hold --caught-by reviewer --objection companion_pins=yes@deploy/operator/chart.yaml:14 \
+  --why "The chart was left behind and fixed in the next commit." \
   --scans scans.json --output ../private-cases/operator-chart
 ```
 
-It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHUB_TOKEN`, which needs only the [read permissions](configuration.md#github-credentials) of peephole, and asks the public registries. It works for closed pull requests too. `--policy` names the policy with the release sources; the default is `policy.yaml` next to the new case. For GitHub Enterprise Server set `--api-url`.
+It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHUB_TOKEN`, which needs only the [read permissions](configuration.md#github-credentials) of peephole, and asks the public registries. It works for closed pull requests too. `--objection` and, with `--caught-by code`, `--reason` can be repeated. `--policy` names the policy with the release sources; the default is `policy.yaml` next to the new case. For GitHub Enterprise Server set `--api-url`.
 
 `--commit` defaults to the current head. `--at` defaults to the last moment at which that commit was the head of the open pull request. Everything is recorded as it was then:
 
 - Later pushes, commits, checks and releases are left out, and so is a later branch of the same name.
-- The title is the one it had. The description is left out, because it may have been edited.
+- The title and the draft state are those it had. The description is left out.
 - The base is the commit the branch started from, not a later one.
-- Release notes that were touched later are left out, because GitHub does not show the earlier text.
-- The time of the push counts as the time the version was first seen.
+- Release notes that may have been touched later are left out, because GitHub does not show the earlier text.
+- Each tag counts as seen with the pinned digest from the push until then, if it still serves it today.
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
 
-What cannot be known is printed and kept in `gaps`: a tag that points elsewhere today, a check that ran again, a scan that used newer data. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict and the base branch had not moved, a pull request that is a draft now was one then, upstream tags without a release already existed, and an image tag that serves the pinned content today served it then.
+What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, upstream tags without a release already existed, and a source repository that is private today was private then.
 
-`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan.
+`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan, and the case counts for nobody.
 
 A case holds a copy of the whole repository, with its names and its encrypted secrets. Keep it as private as the repository.
 

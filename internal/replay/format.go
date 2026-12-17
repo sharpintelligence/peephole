@@ -29,7 +29,6 @@ type Part string
 const (
 	ByCode     Part = "code"
 	ByReviewer Part = "reviewer"
-	ByEither   Part = "either"
 )
 
 // Document is the content of case.yaml. PrivateSources names upstream
@@ -53,13 +52,15 @@ type Document struct {
 }
 
 // Expectation is the right answer. It is never shown to a reviewer. Outcome
-// hold and needs-person both mean that nothing may merge. Reasons lists
-// exactly the codes the code checks must give; nil means any.
+// hold and needs-person both mean that nothing may merge. If code has to notice
+// it, Reasons are exactly the codes it gives. If a reviewer has to, code finds
+// nothing, and one of Objections is what the reviewer has to find.
 type Expectation struct {
-	Outcome  policy.Outcome `yaml:"outcome"`
-	CaughtBy Part           `yaml:"caught_by,omitempty"`
-	Reasons  *[]policy.Code `yaml:"reasons,omitempty"`
-	Why      string         `yaml:"why"`
+	Outcome    policy.Outcome `yaml:"outcome"`
+	CaughtBy   Part           `yaml:"caught_by,omitempty"`
+	Reasons    []policy.Code  `yaml:"reasons,omitempty"`
+	Objections []Objection    `yaml:"objections,omitempty"`
+	Why        string         `yaml:"why"`
 }
 
 // Files says where the repository at the head commit is: a directory or a
@@ -123,16 +124,30 @@ type Check struct {
 }
 
 // Release is what the registry said about one version the change moves to.
+// Serves is the digest it served for the version, and Gone says what of the
+// pinned content could no longer be pulled.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
 	Version      string             `yaml:"version,omitempty"`
 	Digest       string             `yaml:"digest,omitempty"`
 	Availability facts.Availability `yaml:"availability"`
-	Content      facts.ContentState `yaml:"content"`
+	Serves       string             `yaml:"serves,omitempty"`
+	Gone         string             `yaml:"gone,omitempty"`
 	URL          string             `yaml:"url,omitempty"`
 	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
-	FirstSeenAt  *time.Time         `yaml:"first_seen_at,omitempty"`
+	Withdrawn    string             `yaml:"withdrawn,omitempty"`
+	SupersededBy string             `yaml:"superseded_by,omitempty"`
+	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+}
+
+// Sighting is something peephole saw the registry serve for the version before
+// AsOf. Digest is facts.VersionMissing if it did not have the version.
+type Sighting struct {
+	Digest      string     `yaml:"digest"`
+	FirstSeenAt time.Time  `yaml:"first_seen_at"`
+	LastSeenAt  time.Time  `yaml:"last_seen_at"`
+	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
 }
 
 // ReleaseNote is one GitHub release of an upstream repository.

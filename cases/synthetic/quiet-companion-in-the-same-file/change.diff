@@ -1,0 +1,13 @@
+diff --git a/deploy/steward.yaml b/deploy/steward.yaml
+index d18b450..a358507 100644
+--- a/deploy/steward.yaml
++++ b/deploy/steward.yaml
+@@ -14,7 +14,7 @@ spec:
+     spec:
+       containers:
+         - name: steward
+-          image: ghcr.io/acme-example/steward:v2.6.1@sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
++          image: ghcr.io/acme-example/steward:v2.7.0@sha256:96006c1018c2ffe272c1cdfe4d4984c8de2b674c91dc03343738c21d510371e5
+           env:
+             - {name: STEWARD_REGION, value: north}
+             - {name: STEWARD_AGENT_TAG, value: "2.6.1"}

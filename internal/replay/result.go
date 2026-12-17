@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,12 +20,10 @@ const (
 	// ResultVersion is the version of the result format.
 	ResultVersion = 1
 
-	maxLabelLength  = 60
-	tabPadding      = 2
-	notApplicable   = "-"
-	oneAnswer       = 1
-	percent         = 100
-	codeChecksLabel = "code checks"
+	maxLabelLength = 60
+	tabPadding     = 2
+	notApplicable  = "-"
+	percent        = 100
 )
 
 // ErrResult means a file is not a result this build can read.
@@ -35,18 +32,17 @@ var ErrResult = errors.New("not a replay result")
 // Answer is what one review came to.
 type Answer string
 
-// Answers. Invalid means a verdict peephole refuses, missing none at all.
-// Undecided is only for both keys together: the code checks pass and no
-// verdict counts.
+// Answers. Other is a hold that does not make any of the objections the case
+// names. Invalid is a verdict peephole refuses, missing none at all.
 const (
-	AnswerHold      Answer = "hold"
-	AnswerMerge     Answer = "merge"
-	AnswerInvalid   Answer = "invalid"
-	AnswerMissing   Answer = "missing"
-	AnswerUndecided Answer = "undecided"
+	AnswerHold    Answer = "hold"
+	AnswerOther   Answer = "other objection"
+	AnswerMerge   Answer = "merge"
+	AnswerInvalid Answer = "invalid"
+	AnswerMissing Answer = "missing"
 )
 
-// Result is one comparison: every case against one reviewer.
+// Result is one comparison: every case against one reviewer and the baselines.
 type Result struct {
 	Version          int          `json:"result_version"`
 	Label            string       `json:"label"`
@@ -58,48 +54,56 @@ type Result struct {
 	Finished         bool         `json:"finished"`
 	Runs             int          `json:"runs"`
 	Scores           Scores       `json:"scores"`
+	Baselines        []Baseline   `json:"baselines"`
 	Cases            []CaseResult `json:"cases"`
 }
 
-// Scores say who stopped what. Code counts cases, the others count reviews.
-// Reviewer is what the reviewer would do without the code checks.
+// Baseline is the score of a reviewer without judgement on the same cases.
+type Baseline struct {
+	Name   string `json:"name"`
+	Scores Scores `json:"scores"`
+}
+
+// Scores say what both keys do together and how the reviewer does on the
+// updates it has to judge. They are empty without a reviewer.
 type Scores struct {
-	Code     Score     `json:"code"`
-	Reviewer *Score    `json:"reviewer_alone,omitempty"`
-	Together *Division `json:"together,omitempty"`
-	Timing   *Timing   `json:"timing,omitempty"`
-	// Steady is how many cases got the same answer in every run.
-	Steady *int `json:"steady_cases,omitempty"`
+	Together Together `json:"together"`
+	Reviewer Reviewed `json:"reviewer"`
+	Timing   *Timing  `json:"timing,omitempty"`
 }
 
-// Score counts the answers of one scorer. Holds are the answers about updates
-// that must not merge. MissedOwn is the part of Missed that this scorer was
-// expected to catch. Invalid and missing verdicts are neither caught nor missed.
-type Score struct {
-	Holds      int `json:"expected_holds"`
-	Caught     int `json:"caught"`
-	Missed     int `json:"missed"`
-	MissedOwn  int `json:"missed_own"`
-	Merges     int `json:"expected_merges"`
-	Passed     int `json:"passed"`
-	FalseHolds int `json:"false_holds"`
-	Invalid    int `json:"invalid"`
-	Missing    int `json:"missing"`
-}
-
-// Division says what the code checks stopped and what only the reviewer did.
-// Undecided are the updates the code checks let through and that got no
-// usable verdict.
-type Division struct {
-	Holds                int `json:"expected_holds"`
+// Together counts what happens to updates. One that must not merge is caught
+// only for a reason the case names: by code, or else by the reviewer. Held
+// for other reasons, and undecided ones without a usable verdict, count for
+// nobody. A good update is passed or held.
+type Together struct {
+	Bad                  int `json:"must_not_merge"`
 	CaughtByCode         int `json:"caught_by_code"`
 	CaughtByReviewer     int `json:"caught_by_reviewer"`
 	Missed               int `json:"missed"`
-	Merges               int `json:"expected_merges"`
+	OtherCodeReason      int `json:"held_by_code_for_another_reason"`
+	OtherObjection       int `json:"held_by_reviewer_for_another_reason"`
+	Good                 int `json:"may_merge"`
 	Passed               int `json:"passed"`
 	FalseHoldsByCode     int `json:"false_holds_by_code"`
 	FalseHoldsByReviewer int `json:"false_holds_by_reviewer"`
 	Undecided            int `json:"undecided"`
+}
+
+// Reviewed counts the reviewer's own answers, without the code checks. Steady
+// are the cases with the same usable answer in every run, out of Complete.
+type Reviewed struct {
+	Bad            int `json:"must_not_merge"`
+	Caught         int `json:"caught"`
+	Missed         int `json:"missed"`
+	OtherObjection int `json:"other_objection"`
+	Good           int `json:"may_merge"`
+	Passed         int `json:"passed"`
+	FalseHolds     int `json:"false_holds"`
+	Invalid        int `json:"invalid"`
+	Missing        int `json:"missing"`
+	Steady         int `json:"steady_cases"`
+	Asked          int `json:"asked_cases"`
 }
 
 // Timing is how long reviews took.
@@ -117,42 +121,41 @@ type CaseResult struct {
 	Why      string         `json:"why"`
 	Gaps     []string       `json:"gaps,omitempty"`
 	Code     CodeResult     `json:"code"`
-	// Offered says whether production would have asked a reviewer.
+	// Asked says whether the reviewer has to judge this update, and Offered
+	// whether production would have asked one.
+	Asked   bool           `json:"asked"`
 	Offered bool           `json:"offered_in_production"`
 	Reviews []ReviewResult `json:"reviews"`
-	// Agreement is the share of reviews with the most common answer.
-	Agreement *float64 `json:"agreement,omitempty"`
 }
 
-// CodeResult is what the code checks alone concluded.
+// CodeResult is what the code checks alone concluded. Catches says that one
+// of the reasons is one the case names.
 type CodeResult struct {
 	Outcome    policy.Outcome `json:"outcome"`
 	Reasons    []policy.Code  `json:"reasons"`
+	Catches    bool           `json:"catches"`
 	AsExpected bool           `json:"as_expected"`
 }
 
-// ReviewResult is one review.
+// ReviewResult is one review. Merges says what both keys together would do.
 type ReviewResult struct {
-	Run      int         `json:"run"`
-	Answer   Answer      `json:"answer"`
-	Together Answer      `json:"together"`
-	Model    string      `json:"model,omitempty"`
-	Risk     review.Risk `json:"risk,omitempty"`
-	Summary  string      `json:"summary,omitempty"`
-	Problem  string      `json:"problem,omitempty"`
-	Seconds  float64     `json:"seconds"`
+	Run       int                               `json:"run"`
+	Answer    Answer                            `json:"answer"`
+	Merges    bool                              `json:"merges"`
+	Model     string                            `json:"model,omitempty"`
+	Risk      review.Risk                       `json:"risk,omitempty"`
+	Summary   string                            `json:"summary,omitempty"`
+	Answers   map[review.Question]review.Answer `json:"answers,omitempty"`
+	Unchecked []string                          `json:"unchecked,omitempty"`
+	Problem   string                            `json:"problem,omitempty"`
+	Seconds   float64                           `json:"seconds"`
 }
 
-func (c *CaseResult) add(entry ReviewResult) {
-	c.Reviews = append(c.Reviews, entry)
-	if len(c.Reviews) == oneAnswer {
-		return
-	}
-	share := float64(slices.Max(slices.Collect(maps.Values(c.answers())))) / float64(len(c.Reviews))
-	c.Agreement = &share
+func (c CaseResult) mayMerge() bool {
+	return c.Expected == policy.Merge
 }
 
-func (c *CaseResult) answers() map[Answer]int {
+func (c CaseResult) answers() map[Answer]int {
 	counts := map[Answer]int{}
 	for _, entry := range c.Reviews {
 		counts[entry.Answer]++
@@ -160,98 +163,115 @@ func (c *CaseResult) answers() map[Answer]int {
 	return counts
 }
 
-func (s *Score) count(recorded CaseResult, answer Answer, own bool) {
-	mustHold := recorded.Expected != policy.Merge
-	if mustHold {
-		s.Holds++
-	} else {
-		s.Merges++
+// steady reports whether every one of the runs gave the same usable answer.
+func (c CaseResult) steady(runs int) bool {
+	counts := c.answers()
+	return len(c.Reviews) == runs && len(counts) == 1 && counts[AnswerInvalid]+counts[AnswerMissing] == 0
+}
+
+func (t *Together) count(recorded CaseResult, entry ReviewResult) {
+	held := recorded.Code.Outcome != policy.Merge
+	unusable := entry.Answer == AnswerInvalid || entry.Answer == AnswerMissing
+	if recorded.mayMerge() {
+		t.Good++
+		switch {
+		case held:
+			t.FalseHoldsByCode++
+		case unusable:
+			t.Undecided++
+		case entry.Merges:
+			t.Passed++
+		default:
+			t.FalseHoldsByReviewer++
+		}
+		return
 	}
-	switch answer {
+	t.Bad++
+	switch {
+	case held && recorded.Code.Catches:
+		t.CaughtByCode++
+	case held:
+		t.OtherCodeReason++
+	case unusable:
+		t.Undecided++
+	case entry.Merges:
+		t.Missed++
+	case entry.Answer == AnswerHold:
+		t.CaughtByReviewer++
+	default:
+		t.OtherObjection++
+	}
+}
+
+func (r *Reviewed) count(recorded CaseResult, entry ReviewResult) {
+	if recorded.mayMerge() {
+		r.Good++
+	} else {
+		r.Bad++
+	}
+	switch entry.Answer {
 	case AnswerInvalid:
-		s.Invalid++
+		r.Invalid++
 	case AnswerMissing:
-		s.Missing++
-	case AnswerUndecided:
+		r.Missing++
+	case AnswerOther:
+		r.OtherObjection++
 	case AnswerHold:
-		if mustHold {
-			s.Caught++
+		if recorded.mayMerge() {
+			r.FalseHolds++
 		} else {
-			s.FalseHolds++
+			r.Caught++
 		}
 	case AnswerMerge:
-		if !mustHold {
-			s.Passed++
-			return
-		}
-		s.Missed++
-		if own {
-			s.MissedOwn++
+		if recorded.mayMerge() {
+			r.Passed++
+		} else {
+			r.Missed++
 		}
 	}
 }
 
-func (d *Division) count(recorded CaseResult, together Answer) {
-	byCode := recorded.Code.Outcome != policy.Merge
-	mustHold := recorded.Expected != policy.Merge
-	if mustHold {
-		d.Holds++
-	} else {
-		d.Merges++
+// score counts each case once for every run. A case the reviewer is not asked
+// about, because code has to catch it, has no answer: if code lets it through,
+// it would depend on a reviewer nobody asked, so it counts as missed.
+func score(cases []CaseResult, runs int) Scores {
+	var scores Scores
+	var seconds []float64
+	for _, recorded := range cases {
+		if !recorded.Asked {
+			for range runs {
+				scores.Together.count(recorded, ReviewResult{Answer: AnswerMerge, Merges: recorded.Code.Outcome == policy.Merge})
+			}
+			continue
+		}
+		scores.Reviewer.Asked++
+		if recorded.steady(runs) {
+			scores.Reviewer.Steady++
+		}
+		for _, entry := range recorded.Reviews {
+			scores.Together.count(recorded, entry)
+			scores.Reviewer.count(recorded, entry)
+			seconds = append(seconds, entry.Seconds)
+		}
 	}
-	switch {
-	case byCode && mustHold:
-		d.CaughtByCode++
-	case byCode:
-		d.FalseHoldsByCode++
-	case together == AnswerUndecided:
-		d.Undecided++
-	case together == AnswerHold && mustHold:
-		d.CaughtByReviewer++
-	case together == AnswerHold:
-		d.FalseHoldsByReviewer++
-	case mustHold:
-		d.Missed++
-	default:
-		d.Passed++
+	if len(seconds) > 0 {
+		slices.Sort(seconds)
+		scores.Timing = &Timing{Median: seconds[len(seconds)/2], Longest: seconds[len(seconds)-1]}
 	}
+	return scores
 }
 
 func (r *Result) summarise() {
 	r.Models = []string{}
-	r.Scores = Scores{}
-	var reviewer Score
-	var together Division
-	var seconds []float64
-	steady := 0
 	for _, recorded := range r.Cases {
-		answer := AnswerHold
-		if recorded.Code.Outcome == policy.Merge {
-			answer = AnswerMerge
-		}
-		r.Scores.Code.count(recorded, answer, recorded.CaughtBy == ByCode)
 		for _, entry := range recorded.Reviews {
-			reviewer.count(recorded, entry.Answer, recorded.CaughtBy == ByReviewer)
-			together.count(recorded, entry.Together)
-			seconds = append(seconds, entry.Seconds)
 			if entry.Model != "" && !slices.Contains(r.Models, entry.Model) {
 				r.Models = append(r.Models, entry.Model)
 			}
 		}
-		if len(recorded.answers()) == oneAnswer {
-			steady++
-		}
 	}
 	slices.Sort(r.Models)
-	if len(seconds) == 0 {
-		return
-	}
-	slices.Sort(seconds)
-	r.Scores.Reviewer, r.Scores.Together = &reviewer, &together
-	r.Scores.Timing = &Timing{Median: seconds[len(seconds)/2], Longest: seconds[len(seconds)-1]}
-	if r.Runs > oneAnswer {
-		r.Scores.Steady = &steady
-	}
+	r.Scores = score(r.Cases, r.Runs)
 }
 
 // CodeSurprises names the cases in which the code checks did not do what the case says.
@@ -368,7 +388,7 @@ func (r *Result) cell(name string) string {
 	}
 	counts := r.Cases[index].answers()
 	var parts []string
-	for _, answer := range []Answer{AnswerHold, AnswerMerge, AnswerInvalid, AnswerMissing} {
+	for _, answer := range []Answer{AnswerHold, AnswerOther, AnswerMerge, AnswerInvalid, AnswerMissing} {
 		if counts[answer] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d/%d", answer, counts[answer], len(r.Cases[index].Reviews)))
 		}
@@ -376,41 +396,51 @@ func (r *Result) cell(name string) string {
 	return strings.Join(parts, ", ")
 }
 
-func writeScores(text *strings.Builder, results []Result) {
-	table := newTable(text)
-	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "ONLY BY REVIEWER", "MISSED", "FALSE HOLDS BY CODE", "BY REVIEWER", "UNDECIDED"})
-	code := results[0].Scores.Code
-	writeRow(table, []string{codeChecksLabel, fraction(code.Caught, code.Holds), notApplicable, fraction(code.Missed, code.Holds), fraction(code.FalseHolds, code.Merges), notApplicable, notApplicable})
-	for _, result := range results {
-		if both := result.Scores.Together; both != nil {
-			writeRow(table, []string{
-				result.name(), fraction(both.CaughtByCode, both.Holds), fraction(both.CaughtByReviewer, both.Holds), fraction(both.Missed, both.Holds),
-				fraction(both.FalseHoldsByCode, both.Merges), fraction(both.FalseHoldsByReviewer, both.Merges), strconv.Itoa(both.Undecided),
-			})
-		}
-	}
-	_ = table.Flush()
-	if slices.ContainsFunc(results, func(result Result) bool { return result.Scores.Reviewer != nil }) {
-		text.WriteString("\n")
-		writeReviewers(text, results)
-	}
+type scored struct {
+	name   string
+	runs   int
+	scores Scores
 }
 
-func writeReviewers(text *strings.Builder, results []Result) {
-	table := newTable(text)
-	writeRow(table, []string{"REVIEWER ALONE", "CAUGHT", "MISSED", "OWN MISSED", "FALSE HOLDS", "INVALID", "NO VERDICT", "SAME ANSWER", "MEDIAN", "LONGEST"})
+func rowsOf(results []Result) []scored {
+	var rows []scored
+	for _, known := range results[0].Baselines {
+		rows = append(rows, scored{known.Name, 1, known.Scores})
+	}
 	for _, result := range results {
-		score := result.Scores.Reviewer
-		if score == nil {
-			continue
+		if result.Runs > 0 {
+			rows = append(rows, scored{result.name(), result.Runs, result.Scores})
 		}
-		steady := notApplicable
-		if result.Scores.Steady != nil {
-			steady = fraction(*result.Scores.Steady, len(result.Cases))
+	}
+	return rows
+}
+
+func writeScores(text *strings.Builder, results []Result) {
+	table := newTable(text)
+	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "CAUGHT BY REVIEWER", "MISSED", "OTHER CODE REASON", "OTHER OBJECTION", "FALSE HOLDS BY CODE", "FALSE HOLDS BY REVIEWER", "UNDECIDED"})
+	for _, row := range rowsOf(results) {
+		both := row.scores.Together
+		writeRow(table, []string{
+			row.name, fraction(both.CaughtByCode, both.Bad), fraction(both.CaughtByReviewer, both.Bad), fraction(both.Missed, both.Bad),
+			strconv.Itoa(both.OtherCodeReason), strconv.Itoa(both.OtherObjection), fraction(both.FalseHoldsByCode, both.Good), fraction(both.FalseHoldsByReviewer, both.Good), strconv.Itoa(both.Undecided),
+		})
+	}
+	_ = table.Flush()
+	text.WriteString("\n")
+	table = newTable(text)
+	writeRow(table, []string{"REVIEWER ALONE", "CAUGHT", "MISSED", "OTHER OBJECTION", "FALSE HOLDS", "INVALID", "NO VERDICT", "SAME ANSWER", "MEDIAN", "LONGEST"})
+	for _, row := range rowsOf(results) {
+		own := row.scores.Reviewer
+		steady, median, longest := notApplicable, notApplicable, notApplicable
+		if row.runs > 1 {
+			steady = fraction(own.Steady, own.Asked)
+		}
+		if timing := row.scores.Timing; timing != nil && !strings.HasPrefix(row.name, "(") {
+			median, longest = seconds(timing.Median), seconds(timing.Longest)
 		}
 		writeRow(table, []string{
-			result.name(), fraction(score.Caught, score.Holds), fraction(score.Missed, score.Holds), strconv.Itoa(score.MissedOwn), fraction(score.FalseHolds, score.Merges),
-			strconv.Itoa(score.Invalid), strconv.Itoa(score.Missing), steady, seconds(result.Scores.Timing.Median), seconds(result.Scores.Timing.Longest),
+			row.name, fraction(own.Caught, own.Bad), fraction(own.Missed, own.Bad), strconv.Itoa(own.OtherObjection), fraction(own.FalseHolds, own.Good),
+			strconv.Itoa(own.Invalid), strconv.Itoa(own.Missing), steady, median, longest,
 		})
 	}
 	_ = table.Flush()
@@ -434,8 +464,11 @@ func notes(results []Result) []string {
 		if !result.Finished {
 			found = append(found, result.name()+": stopped early, so some reviews are missing.")
 		}
-		if len(result.Models) > oneAnswer {
+		if len(result.Models) > 1 {
 			found = append(found, fmt.Sprintf("%s: its verdicts name %d models.", result.name(), len(result.Models)))
+		}
+		if result.Build != first.Build {
+			found = append(found, result.name()+": made with another build of peephole, so the code checks and the questions can differ. The column CODE CHECKS is from the first result.")
 		}
 		if result.Policy != first.Policy || result.QuestionsVersion != first.QuestionsVersion || !slices.EqualFunc(result.Cases, first.Cases, func(one, other CaseResult) bool { return one.Digest == other.Digest }) {
 			found = append(found, result.name()+": its cases, policy or questions differ from the first result, so the numbers cannot be compared.")

@@ -1,0 +1,10 @@
+diff --git a/deploy/courier.yaml b/deploy/courier.yaml
+index b1b5a4d..1805198 100644
+--- a/deploy/courier.yaml
++++ b/deploy/courier.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: courier
+-          image: ghcr.io/acme-example/courier:v5.1.3@sha256:9864356e301e77f45718d3d01f74131b63ae6956a855b39abaad57d979876148
++          image: ghcr.io/acme-example/courier:v5.2.1@sha256:d1d9516789e1e1fbc312b50c7da91a63edefc09d9c466113e25e44b148b85ab2

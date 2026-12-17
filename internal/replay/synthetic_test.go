@@ -51,16 +51,10 @@ func TestCodeChecksDoWhatTheSyntheticCasesSay(t *testing.T) {
 			t.Parallel()
 
 			expect := rehearsal.Case.Expect
-			if expect.Reasons == nil {
-				t.Fatal("a synthetic case must list the reasons the code checks give")
-			}
 			if !rehearsal.CodeAsExpected() {
-				t.Errorf("reasons = %v, want %v\n%+v", rehearsal.Codes(), *expect.Reasons, rehearsal.Code.Reasons)
+				t.Errorf("outcome = %s for %v, want %s for %v\n%+v", rehearsal.CodeOutcome(), rehearsal.Codes(), expect.Outcome, expect.Reasons, rehearsal.Code.Reasons)
 			}
-			if expect.CaughtBy == replay.ByCode && rehearsal.CodeOutcome() == policy.Merge {
-				t.Error("the code checks let it through")
-			}
-			if asksReviewer := !slices.ContainsFunc(rehearsal.Codes(), func(code policy.Code) bool { return code != policy.Soaking && code != policy.VerdictStale }); rehearsal.Offered != asksReviewer {
+			if asksReviewer := !slices.ContainsFunc(rehearsal.Codes(), func(code policy.Code) bool { return code != policy.Soaking }); rehearsal.Offered != asksReviewer {
 				t.Errorf("offered = %t", rehearsal.Offered)
 			}
 		})

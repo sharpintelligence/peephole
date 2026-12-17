@@ -28,5 +28,6 @@ releases:
     version: "17.2-trixie20260501"
     digest: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d
+    sightings:
+      - {digest: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

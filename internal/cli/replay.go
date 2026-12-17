@@ -36,7 +36,7 @@ const (
 	replayNeeds       = replayCommand + " needs " + runAction + ", " + reportAction + " or " + captureAction
 	replayRunNeeds    = replayCommand + " " + runAction + " needs --cases <directory> and, to review them, -- <command>"
 	replayReportNeeds = replayCommand + " " + reportAction + " needs result files"
-	captureNeeds      = replayCommand + " " + captureAction + " needs --repository <owner/name> --number <n> --expect <hold|needs-person|merge> --why <text> --output <directory>, and --caught-by unless merge is expected"
+	captureNeeds      = replayCommand + " " + captureAction + " needs --repository <owner/name> --number <n> --expect <hold|needs-person|merge> --why <text> --output <directory>, and unless merge is expected --caught-by code with --reason <code>, or --caught-by reviewer with --objection <question>=<answer>@<source>"
 )
 
 var tokenVariables = []string{"GH_TOKEN", "GITHUB_TOKEN"}
@@ -124,7 +124,7 @@ func replayRun(ctx context.Context, args []string, stdout, stderr io.Writer, bui
 	if err != nil {
 		return failure(stderr, err)
 	}
-	if surprises := result.CodeSurprises(); len(surprises) > 0 && options.Reviewer == nil {
+	if surprises := result.CodeSurprises(); len(surprises) > 0 {
 		return failure(stderr, fmt.Errorf("the code checks did not do what these cases say: %s", strings.Join(surprises, ", ")))
 	}
 	return ExitSuccess
@@ -219,6 +219,15 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 	flags.StringVar(&at, "at", "", "")
 	flags.StringVar(&expect, "expect", "", "")
 	flags.StringVar(&caughtBy, "caught-by", "", "")
+	flags.Func("reason", "", func(code string) error {
+		request.Expect.Reasons = append(request.Expect.Reasons, policy.Code(code))
+		return nil
+	})
+	flags.Func("objection", "", func(text string) error {
+		objection, err := replay.ParseObjection(text)
+		request.Expect.Objections = append(request.Expect.Objections, objection)
+		return err
+	})
 	flags.StringVar(&request.Expect.Why, "why", "", "")
 	flags.StringVar(&request.Scans, "scans", "", "")
 	flags.StringVar(&request.Output, "output", "", "")

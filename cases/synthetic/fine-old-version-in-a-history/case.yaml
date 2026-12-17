@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    A log of past deployments lists the old version. It is history and must not change.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 134
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 5d36cac8c1c289f1b9ff1ee826fa12b73c522e90}
+  base: {name: main, sha: 0e4f37e1d16c26cfe3cd9b1a2bea1a7a96d051fe}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 5d36cac8c1c289f1b9ff1ee826fa12b73c522e90, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 5d36cac8c1c289f1b9ff1ee826fa12b73c522e90, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      - Correct a spelling mistake in the help text.

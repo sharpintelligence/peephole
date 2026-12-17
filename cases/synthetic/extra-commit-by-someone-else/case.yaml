@@ -30,15 +30,17 @@ releases:
     version: "v0.9.1"
     digest: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06
+    sightings:
+      - {digest: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
   - datasource: docker
     package: "ghcr.io/acme-example/lantern"
     version: "v1.8.3"
     digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/lantern
     tag: v1.8.3

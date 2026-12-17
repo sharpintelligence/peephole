@@ -28,8 +28,9 @@ releases:
     version: "v1.4.1"
     digest: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546
+    sightings:
+      - {digest: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/gatekeep
     tag: v1.4.1

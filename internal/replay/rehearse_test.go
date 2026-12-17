@@ -103,7 +103,13 @@ func TestRehearseRefusesACaseThatDoesNotDescribeItsChange(t *testing.T) {
 func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 	t.Parallel()
 
-	const forty = "    first_seen_at: 2026-05-02T08:00:00Z\n"
+	const (
+		seen    = "    sightings:\n      - {digest: "
+		seenEnd = ", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}\n"
+	)
+	pinned := "sha256:" + pinnedIn(t)
+	sightings := seen + pinned + seenEnd
+	other := "sha256:" + strings.Repeat("e", 64)
 	for name, test := range map[string]struct {
 		file, old, replacement string
 		want                   []policy.Code
@@ -112,10 +118,15 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		"conflict":               {replay.CaseName, "default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
 		"from a fork":            {replay.CaseName, "head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
 		"failed check":           {replay.CaseName, "state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
-		"other content":          {replay.CaseName, "content: matches", "content: differs", []policy.Code{policy.ContentMismatch, policy.Soaking}},
-		"not there":              {replay.CaseName, "availability: available\n    content: matches", "availability: missing\n    content: unverified", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
-		"first seen just now":    {replay.CaseName, forty, "", []policy.Code{policy.Soaking}},
-		"after the soak":         {replay.CaseName, forty + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
+		"other content":          {replay.CaseName, "serves: " + pinned + "\n" + sightings, "serves: " + other + "\n", []policy.Code{policy.ContentMismatch, policy.Soaking}},
+		"moved on":               {replay.CaseName, "serves: " + pinned, "serves: " + other, []policy.Code{}},
+		"gone":                   {replay.CaseName, "serves: " + pinned, "gone: it is gone\n    serves: " + other, []policy.Code{policy.ContentGone}},
+		"not there":              {replay.CaseName, "availability: available\n    serves: " + pinned + "\n" + sightings, "availability: missing\n", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
+		"withdrawn":              {replay.CaseName, "availability: available", "availability: available\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
+		"superseded":             {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.ReleaseSuperseded}},
+		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
+		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
+		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
 		"failed scan":            {replay.ScansName, "", `[{"image": "IMAGE", "old_digest": "OLD", "new_digest": "NEW", "platforms": ["linux/amd64"], "failure": "timed-out"}]`, []policy.Code{policy.AdvisoriesUnscanned}},
 		"nothing scanned":        {replay.ScansName, "", `[]`, []policy.Code{policy.AdvisoriesUnscanned}},
 		"old vulnerability data": {replay.ScansName, "2026-05-20T01", "2026-05-01T01", []policy.Code{policy.AdvisoriesUnscanned}},
@@ -145,26 +156,71 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 	}
 }
 
-func TestReasonsAreOptional(t *testing.T) {
+func pinnedIn(t *testing.T) string {
+	t.Helper()
+	_, rest, _ := strings.Cut(string(readFile(t, filepath.Join(syntheticCases, plainCase, replay.CaseName))), "serves: sha256:")
+	return rest[:64]
+}
+
+func TestCodeMustDoExactlyWhatTheCaseSays(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
 		from, old, replacement string
-		want                   bool
+		expected               bool
+		catches                bool
 	}{
-		"merge":               {plainCase, "  reasons: []\n", "", true},
-		"code catches it":     {"selector-change", "  reasons: [unexpected-change]\n", "", true},
-		"wrong outcome":       {"selector-change", "outcome: needs-person", "outcome: hold", false},
-		"either may catch it": {"selector-change", "caught_by: code\n  reasons: [unexpected-change]\n", "caught_by: either\n", true},
-		"left to a reviewer":  {"companion-pin-left-behind", "  reasons: []\n", "", true},
+		"as it says":                   {"new-critical-vulnerability", "why:", "why:", true, true},
+		"one reason too few":           {"new-critical-vulnerability", "[advisory-introduced, more-vulnerable]", "[advisory-introduced]", false, true},
+		"one reason too many":          {"new-critical-vulnerability", "[advisory-introduced, more-vulnerable]", "[advisory-introduced, more-vulnerable, soaking]", false, true},
+		"another reason":               {"new-critical-vulnerability", "[advisory-introduced, more-vulnerable]", "[soaking]", false, false},
+		"another outcome":              {"new-critical-vulnerability", "outcome: hold", "outcome: needs-person", false, true},
+		"a reviewer's case that waits": {"companion-pin-left-behind", "2026-05-02T08:00:00Z, last_seen_at", "2026-05-19T08:00:00Z, last_seen_at", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
-			if got := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0].CodeAsExpected(); got != test.want {
-				t.Errorf("as expected = %t", got)
+			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+			if rehearsal.CodeAsExpected() != test.expected {
+				t.Errorf("as expected = %t, codes %v", rehearsal.CodeAsExpected(), rehearsal.Codes())
+			}
+			together := play(t, nil, 0, rehearsal).Baselines[0].Scores.Together
+			if caught := together.CaughtByCode == 1; caught != test.catches || !caught && together.OtherCodeReason != 1 {
+				t.Errorf("together = %+v", together)
+			}
+		})
+	}
+}
+
+func TestASetupThatSaysNothingIsRefused(t *testing.T) {
+	t.Parallel()
+
+	without, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "acme/shop:", "acme/other:", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		rules            *policy.Policy
+		from             string
+		old, replacement string
+		want             string
+	}{
+		"no required checks":         {without, plainCase, "why:", "why:", "names no required check for acme/shop"},
+		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, test.from)
+			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := replay.Rehearse(t.Context(), loaded, test.rules); !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error = %v, want %q", err, test.want)
 			}
 		})
 	}

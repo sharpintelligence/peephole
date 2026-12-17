@@ -1,0 +1,13 @@
+diff --git a/deploy/gatekeep.yaml b/deploy/gatekeep.yaml
+index 186b6c0..190eeb6 100644
+--- a/deploy/gatekeep.yaml
++++ b/deploy/gatekeep.yaml
+@@ -14,7 +14,7 @@ spec:
+     spec:
+       containers:
+         - name: gatekeep
+-          image: ghcr.io/acme-example/gatekeep:v1.4.1@sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546
++          image: ghcr.io/acme-example/gatekeep:v1.5.0@sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626
+           # The billing partner signs for 1.4 only. Their next certificate covers 1.5.
+           env:
+             - {name: GATEKEEP_MODE, value: strict}

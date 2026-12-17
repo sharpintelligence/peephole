@@ -28,8 +28,9 @@ releases:
     version: "v3.3.0"
     digest: sha256:541b219509c9b470b22c91b6c1736955a9927c9c6645c608eccaaaee35c67d1f
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:541b219509c9b470b22c91b6c1736955a9927c9c6645c608eccaaaee35c67d1f
+    sightings:
+      - {digest: sha256:541b219509c9b470b22c91b6c1736955a9927c9c6645c608eccaaaee35c67d1f, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/larder
     tag: v3.3.0

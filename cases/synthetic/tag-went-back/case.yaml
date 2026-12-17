@@ -1,0 +1,40 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [tag-went-back]
+  why: >-
+    After the pinned digest the tag served older content again: the publisher took the build back.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 141
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: e1e2953205f6c8f5ed00f5a81a00b2f04d11c61c}
+  base: {name: main, sha: a5589a16e29045cab7b52cf73742d835314e4ad6}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e1e2953205f6c8f5ed00f5a81a00b2f04d11c61c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: e1e2953205f6c8f5ed00f5a81a00b2f04d11c61c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:38511fa30b5e6e243f293e05b2f3a0d82d2318af4b389f03cc3cffa7815b58e4
+    sightings:
+      - {digest: sha256:38511fa30b5e6e243f293e05b2f3a0d82d2318af4b389f03cc3cffa7815b58e4, first_seen_at: 2026-05-01T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-08T08:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      - Close idle connections when the server shuts down.

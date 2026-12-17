@@ -2,10 +2,10 @@ package replay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
@@ -27,7 +27,8 @@ type Rehearsal struct {
 	Case     *Case
 	Snapshot facts.Snapshot
 	Bundle   review.Bundle
-	// Code is the decision without a verdict for the head commit.
+	// Code is the decision without a verdict. An approval of an earlier commit
+	// does not change it, because production looks for one of this commit only.
 	Code policy.Decision
 	// Offered says whether production would ask a reviewer at all.
 	Offered bool
@@ -52,16 +53,33 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 		r.obstacles = prepared.Obstacles
 		r.Offered = len(r.obstacles) == 0
 	}
-	var earlier *review.Verdict
-	if recorded.EarlierApproval != "" {
-		subject := snapshot.Subject
-		subject.HeadSHA = recorded.EarlierApproval
-		earlier = &review.Verdict{
-			Subject: subject, Recommendation: review.Approve, Risk: review.LowRisk, Model: earlierModel, ExpiresAt: recorded.DecidedAt.Add(verdictLifetime),
+	r.Code = r.decide(nil)
+	if err := r.check(); err != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
+	}
+	return r, nil
+}
+
+// check refuses a setup whose result would say nothing.
+func (r *Rehearsal) check() error {
+	if codes := r.Codes(); slices.Contains(codes, policy.ChecksUnconfigured) && !slices.Contains(r.Case.Expect.Reasons, policy.ChecksUnconfigured) {
+		return fmt.Errorf("the policy names no required check for %s, so everything would be held", r.Snapshot.Subject.Repository)
+	}
+	for _, objection := range r.Case.Expect.Objections {
+		if !slices.Contains(r.Bundle.Asked(), objection.Question) {
+			return fmt.Errorf("the reviewer is not asked %s, because code answers it", objection.Question)
 		}
 	}
-	r.Code = r.decide(earlier)
-	return r, nil
+	if r.Case.EarlierApproval == "" {
+		return nil
+	}
+	subject := r.Snapshot.Subject
+	subject.HeadSHA = r.Case.EarlierApproval
+	earlier := &review.Verdict{Subject: subject, Recommendation: review.Approve, Risk: review.LowRisk, Model: earlierModel, ExpiresAt: r.Case.DecidedAt.Add(verdictLifetime)}
+	if !slices.ContainsFunc(r.decide(earlier).Reasons, func(reason policy.Reason) bool { return reason.Code == policy.VerdictStale }) {
+		return errors.New("the approval of the earlier commit still counts")
+	}
+	return nil
 }
 
 // decide is what production concludes. An update that can never have
@@ -118,8 +136,7 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	return snapshot, prepared, err
 }
 
-// CodeOutcome is what happens without a reviewer. For a push after an
-// approval that includes voiding the approval.
+// CodeOutcome is what happens if a reviewer has nothing against the update.
 func (r *Rehearsal) CodeOutcome() policy.Outcome {
 	return withoutReviewer(r.Code)
 }
@@ -136,35 +153,30 @@ func (r *Rehearsal) Codes() []policy.Code {
 	return codes
 }
 
-// CodeAsExpected reports whether the code checks did what the case says they must.
+// CodeAsExpected reports whether the code checks did exactly what the case
+// says: the outcome with all reasons, or nothing where they cannot help.
 func (r *Rehearsal) CodeAsExpected() bool {
-	expect := r.Case.Expect
-	if expect.CaughtBy != ByReviewer && expect.CaughtBy != ByEither && r.CodeOutcome() != expect.Outcome {
-		return false
+	if r.Case.Expect.CaughtBy != ByCode {
+		return len(r.Codes()) == 0
 	}
-	if expect.Reasons != nil {
-		wanted := slices.Clone(*expect.Reasons)
-		slices.Sort(wanted)
-		return slices.Equal(slices.Compact(wanted), r.Codes())
-	}
-	return true
+	wanted := slices.Compact(slices.Sorted(slices.Values(r.Case.Expect.Reasons)))
+	return r.CodeOutcome() == r.Case.Expect.Outcome && slices.Equal(wanted, r.Codes())
 }
 
-// judge reads a verdict document the way peephole does when a runner submits
-// it, and returns a review.Refusal for one it would turn down.
+// codeCatches reports whether the code checks stop the update for a reason
+// the case names. Any other reason says nothing about this case.
+func (r *Rehearsal) codeCatches() bool {
+	return r.Case.Expect.CaughtBy == ByCode && slices.ContainsFunc(r.Codes(), func(code policy.Code) bool { return slices.Contains(r.Case.Expect.Reasons, code) })
+}
+
+// judge reads a verdict document like peephole does when a runner submits it,
+// and returns a review.Refusal for one it would turn down.
 func (r *Rehearsal) judge(document []byte) (*review.Verdict, error) {
-	report, err := review.ParseReport(document, r.Bundle.Asked())
+	report, err := r.Bundle.Receive(document)
 	if err != nil {
 		return nil, err
 	}
-	if report.HeadSHA != r.Snapshot.Subject.HeadSHA {
-		return nil, review.Refuse(review.WrongCommit, "the verdict is for "+report.HeadSHA)
-	}
-	if incomplete := r.Bundle.IncompleteQuestions(); !report.Holds() && len(incomplete) > 0 {
-		return nil, review.Refuse(review.UnsupportedMerge, "the material was incomplete for "+strings.Join(incomplete, ", "))
-	}
-	return &review.Verdict{
-		Subject: r.Snapshot.Subject, Recommendation: report.Recommendation, Risk: report.Risk, Summary: report.Summary, Model: report.Model,
-		ExpiresAt: r.Case.DecidedAt.Add(verdictLifetime), Questions: review.QuestionsVersion, Report: &report,
-	}, nil
+	verdict := report.VerdictOn(r.Snapshot.Subject)
+	verdict.ExpiresAt, verdict.Questions = r.Case.DecidedAt.Add(verdictLifetime), review.QuestionsVersion
+	return &verdict, nil
 }

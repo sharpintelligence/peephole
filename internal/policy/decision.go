@@ -32,12 +32,14 @@ type Reason struct {
 }
 
 // Decision is the result for one subject. CodeOutcome is what the code checks
-// alone concluded; Outcome also needs a reviewer's verdict.
+// alone concluded; Outcome also needs a reviewer's verdict. Notes say what a
+// reader should know although it does not refuse anything.
 type Decision struct {
 	Subject       facts.Subject   `json:"subject"`
 	Outcome       Outcome         `json:"outcome"`
 	CodeOutcome   Outcome         `json:"code_outcome"`
 	Reasons       []Reason        `json:"reasons"`
+	Notes         []string        `json:"notes,omitempty"`
 	Verdict       *review.Verdict `json:"verdict,omitempty"`
 	PolicyVersion string          `json:"policy_version"`
 	DecidedAt     time.Time       `json:"decided_at"`
@@ -47,7 +49,7 @@ type Decision struct {
 // Evaluate applies every compiled check and the policy's rules to a snapshot.
 // A verdict can only add reasons to refuse.
 func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now time.Time) Decision {
-	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now}
+	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))

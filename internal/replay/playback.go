@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
 const (
@@ -25,10 +27,11 @@ type playback struct {
 	recorded *Case
 	used     map[string]bool
 	missing  []string
+	ledger   map[facts.UpdateKey][]facts.LedgerEntry
 }
 
 func newPlayback(recorded *Case) *playback {
-	return &playback{recorded: recorded, used: map[string]bool{}}
+	return &playback{recorded: recorded, used: map[string]bool{}, ledger: map[facts.UpdateKey][]facts.LedgerEntry{}}
 }
 
 func (p *playback) lacks(format string, values ...any) error {
@@ -151,34 +154,54 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 		return facts.Release{Availability: facts.Unreachable}, err
 	}
 	return facts.Release{
-		Availability: release.Availability, Source: release.URL, Content: release.Content, CheckedAt: p.recorded.AsOf,
-		PublishedAt: release.PublishedAt,
+		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
+		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy,
 	}, nil
 }
 
-func (p *playback) FirstSeen(_ context.Context, update facts.Update) (time.Time, error) {
+// Observe adds what the registry serves at the moment of the case to what
+// peephole saw before, like a poll does.
+func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.Observation) error {
 	release, err := p.find(update)
 	if err != nil {
-		return time.Time{}, err
+		return err
 	}
-	if release.FirstSeenAt == nil {
-		return p.recorded.AsOf, nil
+	content := cmp.Or(answer.Digest, facts.VersionMissing)
+	at := p.recorded.AsOf.Add(-answer.Age)
+	current := facts.LedgerEntry{Content: content, FirstSeenAt: at, LastSeenAt: at, PushedAt: answer.PushedAt}
+	var entries []facts.LedgerEntry
+	for _, seen := range release.Sightings {
+		if seen.Digest == content {
+			current.FirstSeenAt = seen.FirstSeenAt
+			if current.PushedAt == nil {
+				current.PushedAt = seen.PushedAt
+			}
+			continue
+		}
+		entries = append(entries, facts.LedgerEntry{Content: seen.Digest, FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt})
 	}
-	return *release.FirstSeenAt, nil
+	p.ledger[update.Key()] = append(entries, current)
+	return nil
+}
+
+// Sightings implements controller.Ledger.
+func (p *playback) Sightings(_ context.Context, update facts.Update) (facts.Sightings, error) {
+	return facts.SightingsIn(p.ledger[update.Key()], update.NewDigest, update.OldDigest), nil
 }
 
 func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Public(_ context.Context, _, upstream string) (bool, error) {
-	return !slices.Contains(p.recorded.PrivateSources, upstream), nil
+func (p *playback) Public(_ context.Context, _, source string) (bool, error) {
+	return !slices.Contains(p.recorded.PrivateSources, source), nil
 }
 
-func (p *playback) Tags(_ context.Context, _, upstream, prefix string) ([]string, error) {
+func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]string, error) {
 	var tags []string
 	add := func(repository, tag string) {
-		if repository == upstream && strings.HasPrefix(tag, prefix) {
+		if repository == source && strings.HasPrefix(tag, prefix) {
 			tags = append(tags, tag)
 		}
 	}
@@ -191,10 +214,10 @@ func (p *playback) Tags(_ context.Context, _, upstream, prefix string) ([]string
 	return tags, nil
 }
 
-func (p *playback) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
+func (p *playback) Release(_ context.Context, _, source, tag string) (github.Release, error) {
 	for _, note := range p.recorded.ReleaseNotes {
-		if note.Repository == upstream && note.Tag == tag {
-			p.used[noteKey(upstream, tag)] = true
+		if note.Repository == source && note.Tag == tag {
+			p.used[noteKey(source, tag)] = true
 			return github.Release{Tag: note.Tag, PublishedAt: &note.PublishedAt, URL: note.URL, Body: note.Text}, nil
 		}
 	}

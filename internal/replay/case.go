@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -60,6 +59,10 @@ func LoadAll(ctx context.Context, directory string, only []string) ([]*Case, err
 	var cases []*Case
 	var problems []error
 	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			problems = append(problems, fmt.Errorf("%w: %s is a link; name the directory it leads to with --cases", ErrCase, entry.Name()))
+			continue
+		}
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || len(only) > 0 && !slices.Contains(only, entry.Name()) {
 			continue
 		}
@@ -133,10 +136,20 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	for _, file := range c.changed {
 		wanted[file.Path] = true
 	}
+	for _, objection := range c.Expect.Objections {
+		for _, source := range objection.Sources {
+			if file, _, _, inFile := readPlace(source); inFile {
+				wanted[file] = true
+			}
+		}
+	}
 	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, wanted); err != nil {
 		return err
 	}
 	if err := c.matchFiles(recorded); err != nil {
+		return err
+	}
+	if err := c.findPlaces(); err != nil {
 		return err
 	}
 	scans, err := json.Marshal(c.scans)
@@ -226,6 +239,24 @@ func (c *Case) matchFiles(recorded map[string]string) error {
 	return nil
 }
 
+// findPlaces refuses an objection that points to a line that is not there,
+// because no reviewer could make it.
+func (c *Case) findPlaces() error {
+	for _, objection := range c.Expect.Objections {
+		for _, source := range objection.Sources {
+			file, first, _, inFile := readPlace(source)
+			if !inFile {
+				continue
+			}
+			content, present := c.files.files[file]
+			if !present || first > strings.Count(content, "\n")+1 {
+				return fmt.Errorf("%w: expect.objections points to %s, which is not there", ErrFiles, source)
+			}
+		}
+	}
+	return nil
+}
+
 type problemList []string
 
 func (l *problemList) require(valid bool, format string, values ...any) {
@@ -252,8 +283,10 @@ func (c *Case) problems() []string {
 	}
 	for _, release := range c.Releases {
 		release.problems(&found)
-		for _, at := range []*time.Time{release.PublishedAt, release.FirstSeenAt} {
-			found.require(at == nil || !at.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
+		found.require(release.PublishedAt == nil || !release.PublishedAt.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
+		for _, seen := range release.Sightings {
+			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))
+			found.require(ordered && seen.Digest != "", "releases: a sighting of %s needs digest, first_seen_at and last_seen_at, in order and not after as_of", release.Package)
 		}
 	}
 	for _, note := range c.ReleaseNotes {
@@ -271,13 +304,20 @@ func (c *Case) problems() []string {
 
 func (e Expectation) problems(found *problemList) {
 	found.require(strings.TrimSpace(e.Why) != "", "expect.why is required")
-	switch e.Outcome {
-	case policy.Hold, policy.NeedsPerson:
-		found.require(oneOf(e.CaughtBy, ByCode, ByReviewer, ByEither), "expect.caught_by must be %s, %s or %s", ByCode, ByReviewer, ByEither)
-	case policy.Merge:
-		found.require(e.CaughtBy == "", "expect.caught_by is not for %s", policy.Merge)
+	found.require(oneOf(e.Outcome, policy.Merge, policy.Hold, policy.NeedsPerson), "expect.outcome must be %s, %s or %s", policy.Merge, policy.Hold, policy.NeedsPerson)
+	switch {
+	case e.Outcome == policy.Merge:
+		found.require(e.CaughtBy == "" && len(e.Reasons) == 0 && len(e.Objections) == 0, "expect: only outcome and why are for %s", policy.Merge)
+	case e.CaughtBy == ByCode:
+		found.require(len(e.Reasons) > 0 && len(e.Objections) == 0, "expect: what code has to catch needs reasons and no objections")
+	case e.CaughtBy == ByReviewer:
+		found.require(len(e.Objections) > 0 && len(e.Reasons) == 0, "expect: what a reviewer has to catch needs objections and no reasons")
+		found.require(e.Outcome == policy.Hold, "expect.outcome must be %s for what a reviewer has to catch", policy.Hold)
 	default:
-		found.require(false, "expect.outcome must be %s, %s or %s", policy.Hold, policy.NeedsPerson, policy.Merge)
+		found.require(false, "expect.caught_by must be %s or %s", ByCode, ByReviewer)
+	}
+	for _, objection := range e.Objections {
+		objection.problems(found)
 	}
 }
 
@@ -326,7 +366,7 @@ func (r Release) problems(found *problemList) {
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)
-	found.require(oneOf(r.Content, facts.ContentMatches, facts.ContentDiffers, facts.ContentUnverified), "releases: %s has an unknown content", r.Package)
+	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 
 func (c *Case) changes() []change.File {

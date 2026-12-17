@@ -14,6 +14,8 @@ import (
 const (
 	EventRenamed     = "renamed"
 	EventBaseChanged = "base_ref_changed"
+	EventReady       = "ready_for_review"
+	EventDraft       = "convert_to_draft"
 )
 
 // PullEvent is something that happened to a pull request. OldTitle is set for EventRenamed.

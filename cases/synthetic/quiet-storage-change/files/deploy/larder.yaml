@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: larder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: larder
+  template:
+    metadata:
+      labels:
+        app: larder
+    spec:
+      containers:
+        - name: larder
+          image: ghcr.io/acme-example/larder:v3.4.0@sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/larder}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: larder-data}

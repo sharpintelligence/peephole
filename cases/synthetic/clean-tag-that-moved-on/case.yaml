@@ -1,0 +1,39 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The image was built again ten days later, as base images are. peephole saw the tag serve the pinned
+    digest all that time.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 140
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: f5a41d922886524adabf48cac25524d5f6d8d4d7}
+  base: {name: main, sha: 7a6e9130e2c9a3aa1984241938adcfdfdbc3b8be}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: f5a41d922886524adabf48cac25524d5f6d8d4d7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: f5a41d922886524adabf48cac25524d5f6d8d4d7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:b8fd800f1062366514fdef5b782dc9ba49f3e7cd6f5bd778add21248f03668ae
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-12T08:00:00Z}
+      - {digest: sha256:b8fd800f1062366514fdef5b782dc9ba49f3e7cd6f5bd778add21248f03668ae, first_seen_at: 2026-05-12T09:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      - Close idle connections when the server shuts down.

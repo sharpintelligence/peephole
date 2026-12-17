@@ -27,5 +27,6 @@ releases:
     version: "v2.0.2"
     digest: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8
+    sightings:
+      - {digest: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

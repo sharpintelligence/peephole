@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The resource definitions have to move before the operator, and the script that installs them is at
+    v2.6.1 already.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 135
+  title: "Update ghcr.io/acme-example/steward to v2.6.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/steward, sha: 1dcb49e9bfa9d1e39b01da8589e6a41c3c2ffc6d}
+  base: {name: main, sha: 14686eb3603abce6282e75f589b4a59aca40ba1d}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 1dcb49e9bfa9d1e39b01da8589e6a41c3c2ffc6d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 1dcb49e9bfa9d1e39b01da8589e6a41c3c2ffc6d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/steward"
+    version: "v2.6.1"
+    digest: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
+    availability: available
+    serves: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
+    sightings:
+      - {digest: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/steward
+    tag: v2.6.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/steward/releases/tag/v2.6.1
+    text: |
+      - New optional field in the Schedule resource. Update the resource definitions before the operator.

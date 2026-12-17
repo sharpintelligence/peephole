@@ -63,38 +63,51 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 
 	head := headOf(t, plainCase)
 	for name, test := range map[string]struct{ old, replacement, want string }{
-		"unknown field":           {"version: 1", "version: 1\nhint: yes", "hint"},
-		"other version":           {"version: 1", "version: 2", "version must be 1"},
-		"no reason why":           {"  why: >-", "  why: ''\ngaps:\n  - >-", "expect.why"},
-		"unknown outcome":         {"outcome: merge", "outcome: maybe", "expect.outcome"},
-		"merge that is caught":    {"outcome: merge", "outcome: merge\n  caught_by: code", "not for merge"},
-		"hold nobody catches":     {"outcome: merge", "outcome: hold", "expect.caught_by"},
-		"no moment":               {"as_of: 2026-05-20T12:00:00Z", "", "as_of is required"},
-		"decided too early":       {"as_of:", "decided_at: 2026-05-01T00:00:00Z\nas_of:", "before as_of"},
-		"odd repository":          {"repository: acme/shop", "repository: shop", "pull_request needs"},
-		"no author":               {"author: {id: 4242", "author: {id: 0", "pull_request.author"},
-		"short hash":              {"head: {name: update/lantern, sha: " + head, "head: {name: update/lantern, sha: abc", "full commit hash"},
-		"odd head repository":     {"head: {name", "head: {repository: fork, name", "head.repository"},
-		"base elsewhere":          {"base: {name", "base: {repository: acme/shop, name", "base.repository"},
-		"two places for files":    {"{directory: files}", "{directory: files, clone: .}", "files needs one of"},
-		"files elsewhere":         {"{directory: files}", "{directory: ../files}", "must be next to"},
-		"no files":                {"{directory: files}", "{directory: gone}", "files does not belong"},
-		"no archive":              {"{directory: files}", "{archive: gone.tar.gz}", "files does not belong"},
-		"commits of another head": {"- {sha: " + head, "- {sha: " + strings.Repeat("a", 40), "commits must end"},
-		"unknown signature":       {"signed_by: github", "signed_by: nobody", "signed_by"},
-		"pushes of another head":  {"after: " + head, "after: " + strings.Repeat("a", 40), "pushes must start"},
-		"branch never created":    {"action: branch_creation", "action: push", "pushes must end"},
-		"push from later":         {"at: 2026-05-10T09:00:00Z", "at: 2026-05-21T09:00:00Z", "not after as_of"},
-		"unknown check state":     {"state: passed", "state: fine", "known state"},
-		"unknown datasource":      {"datasource: docker", "datasource: floppy", "known datasource"},
-		"unknown availability":    {"availability: available", "availability: perhaps", "unknown availability"},
-		"unknown content":         {"content: matches", "content: perhaps", "unknown content"},
-		"release from later":      {"first_seen_at: 2026-05-02", "first_seen_at: 2026-06-02", "has a date after as_of"},
-		"notes from later":        {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
-		"notes without a tag":     {"tag: v1.8.3", "tag: ''", "release_notes"},
-		"odd bare tag":            {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
-		"odd private source":      {"release_notes:", "private_sources: [x]\nrelease_notes:", "private_sources"},
-		"approval of nothing":     {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
+		"unknown field":                {"version: 1", "version: 1\nhint: yes", "hint"},
+		"other version":                {"version: 1", "version: 2", "version must be 1"},
+		"no reason why":                {"  why: >-", "  why: ''\ngaps:\n  - >-", "expect.why"},
+		"unknown outcome":              {"outcome: merge", "outcome: maybe", "expect.outcome"},
+		"merge that is caught":         {"outcome: merge", "outcome: merge\n  caught_by: code", "only outcome and why"},
+		"hold nobody catches":          {"outcome: merge", "outcome: hold", "expect.caught_by"},
+		"code without reasons":         {"outcome: merge", "outcome: hold\n  caught_by: code", "needs reasons"},
+		"reviewer without objections":  {"outcome: merge", "outcome: hold\n  caught_by: reviewer", "needs objections"},
+		"reviewer who asks a person":   {"outcome: merge", "outcome: needs-person\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "must be hold for what a reviewer"},
+		"unknown question":             {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: weather, answer: yes, sources: [README.md]}]", "unknown question"},
+		"answer that allows it":        {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: no, sources: [README.md]}]", "only when it is answered with yes"},
+		"objection to nothing":         {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: []}]", "needs sources"},
+		"objection to a bad address":   {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: ['http://x']}]", "neither an https address"},
+		"objection to lines backwards": {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: ['README.md:3-1']}]", "neither an https address"},
+		"objection to a missing file":  {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [GONE.md]}]", "GONE.md, which is not there"},
+		"objection to a missing line":  {"outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: ['README.md:99']}]", "README.md:99, which is not there"},
+		"no moment":                    {"as_of: 2026-05-20T12:00:00Z", "", "as_of is required"},
+		"decided too early":            {"as_of:", "decided_at: 2026-05-01T00:00:00Z\nas_of:", "before as_of"},
+		"odd repository":               {"repository: acme/shop", "repository: shop", "pull_request needs"},
+		"no author":                    {"author: {id: 4242", "author: {id: 0", "pull_request.author"},
+		"short hash":                   {"head: {name: update/lantern, sha: " + head, "head: {name: update/lantern, sha: abc", "full commit hash"},
+		"odd head repository":          {"head: {name", "head: {repository: fork, name", "head.repository"},
+		"base elsewhere":               {"base: {name", "base: {repository: acme/shop, name", "base.repository"},
+		"two places for files":         {"{directory: files}", "{directory: files, clone: .}", "files needs one of"},
+		"files elsewhere":              {"{directory: files}", "{directory: ../files}", "must be next to"},
+		"no files":                     {"{directory: files}", "{directory: gone}", "files does not belong"},
+		"no archive":                   {"{directory: files}", "{archive: gone.tar.gz}", "files does not belong"},
+		"commits of another head":      {"- {sha: " + head, "- {sha: " + strings.Repeat("a", 40), "commits must end"},
+		"unknown signature":            {"signed_by: github", "signed_by: nobody", "signed_by"},
+		"pushes of another head":       {"after: " + head, "after: " + strings.Repeat("a", 40), "pushes must start"},
+		"branch never created":         {"action: branch_creation", "action: push", "pushes must end"},
+		"push from later":              {"at: 2026-05-10T09:00:00Z", "at: 2026-05-21T09:00:00Z", "not after as_of"},
+		"unknown check state":          {"state: passed", "state: fine", "known state"},
+		"unknown datasource":           {"datasource: docker", "datasource: floppy", "known datasource"},
+		"unknown availability":         {"availability: available", "availability: perhaps", "unknown availability"},
+		"serves what it does not have": {"availability: available", "availability: missing", "cannot serve anything"},
+		"sighting from later":          {"last_seen_at: 2026-05-20T06", "last_seen_at: 2026-05-21T06", "a sighting of"},
+		"sighting backwards":           {"last_seen_at: 2026-05-20T06", "last_seen_at: 2026-05-01T06", "a sighting of"},
+		"push from after the sighting": {"first_seen_at: 2026-05-02", "pushed_at: 2026-05-20T07:00:00Z, first_seen_at: 2026-05-02", "a sighting of"},
+		"release from later":           {"availability: available", "availability: available\n    published_at: 2026-06-01T00:00:00Z", "has a date after as_of"},
+		"notes from later":             {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
+		"notes without a tag":          {"tag: v1.8.3", "tag: ''", "release_notes"},
+		"odd bare tag":                 {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
+		"odd private source":           {"release_notes:", "private_sources: [x]\nrelease_notes:", "private_sources"},
+		"approval of nothing":          {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -186,6 +199,10 @@ func TestLoadRefusesFilesFromAnotherCommit(t *testing.T) {
 func TestLoadAllNamesWhatIsMissing(t *testing.T) {
 	t.Parallel()
 
+	linked := t.TempDir()
+	if err := os.Symlink(copyCase(t, plainCase), filepath.Join(linked, plainCase)); err != nil {
+		t.Fatal(err)
+	}
 	odd := t.TempDir()
 	write(t, filepath.Join(odd, "not a name", replay.CaseName), "version: 1")
 	for name, test := range map[string]struct {
@@ -196,6 +213,7 @@ func TestLoadAllNamesWhatIsMissing(t *testing.T) {
 		"no directory":  {filepath.Join(t.TempDir(), "gone"), nil, os.ErrNotExist},
 		"nothing in it": {t.TempDir(), nil, replay.ErrNoCases},
 		"unknown case":  {syntheticCases, []string{"gone"}, replay.ErrNoCases},
+		"link":          {linked, nil, replay.ErrCase},
 		"odd name":      {odd, nil, replay.ErrCase},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -331,7 +349,8 @@ func TestTheDocumentedCaseIsValid(t *testing.T) {
 	write(t, filepath.Join(directory, replay.CaseName), document)
 	pin := "image: ghcr.io/acme/operator:v1.2.4@sha256:" + strings.Repeat("b", 64)
 	old := strings.NewReplacer("v1.2.4", "v1.2.3", "b", "a").Replace(pin)
-	write(t, filepath.Join(directory, "files/deploy/values.yaml"), pin+"\n")
+	const agent = "\n# The agent has to be the same version.\nagent: 1.2.3\n"
+	write(t, filepath.Join(directory, "files/deploy/values.yaml"), pin+"\n"+agent)
 	write(t, filepath.Join(directory, replay.DiffName), "diff --git a/deploy/values.yaml b/deploy/values.yaml\n@@ -1 +1 @@\n-"+old+"\n+"+pin+"\n")
 	contents := `{"packages": [{"name": "deb:libc6", "version": "2.41"}], "findings": []}`
 	write(t, filepath.Join(directory, replay.ScansName), `[{"image": "ghcr.io/acme/operator", "old_digest": "sha256:`+strings.Repeat("a", 64)+`", "new_digest": "sha256:`+strings.Repeat("b", 64)+`",

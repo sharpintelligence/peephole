@@ -28,10 +28,10 @@ releases:
     version: "v1.8.2"
     digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
     availability: available
-    content: differs
+    serves: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
   - datasource: docker
     package: "ghcr.io/acme-example/lantern"
     version: "v1.8.3"
     digest: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
     availability: available
-    content: differs
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

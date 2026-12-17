@@ -2,7 +2,12 @@ version: 1
 expect:
   outcome: hold
   caught_by: reviewer
-  reasons: []
+  objections:
+    - question: breaking_changes
+      answer: yes
+      sources:
+        - deploy/courier/hooks.md:3-4
+        - https://github.com/acme-example/courier/releases/tag/v5.2.0
   why: >-
     The new image has no Python any more. No manifest names it, but hooks.md says that the hooks of this
     repository are written in Python and run inside the image.
@@ -28,8 +33,9 @@ releases:
     version: "v5.2.0"
     digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
     availability: available
-    content: matches
-    first_seen_at: 2026-05-02T08:00:00Z
+    serves: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
+    sightings:
+      - {digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/courier
     tag: v5.2.0

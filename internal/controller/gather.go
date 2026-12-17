@@ -48,9 +48,10 @@ type Releases interface {
 	Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
-// Ledger remembers when a version with some content was first seen.
+// Ledger remembers what registries were seen to serve for a version.
 type Ledger interface {
-	FirstSeen(ctx context.Context, update facts.Update) (time.Time, error)
+	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
+	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -270,13 +271,39 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
-		if release.Content == facts.ContentMatches {
-			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update)
-			if err != nil {
-				return err
-			}
-		}
 		update.Release = release
+		if err := g.addSightings(ctx, update); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addSightings records what the registry answered before it looks for the
+// pinned content. Only the registry's own answers get into the ledger, so
+// finding the pinned content there proves that the version once served it.
+func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
+	release := &update.Release
+	if release.ServedDigest == "" && release.Availability != facts.Missing {
+		return nil
+	}
+	age := min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
+	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: age}); err != nil {
+		return err
+	}
+	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
+		return nil
+	}
+	seen, err := g.ledger.Sightings(ctx, *update)
+	if err != nil {
+		return err
+	}
+	switch {
+	case seen.FirstSeenAt.IsZero():
+	case release.Content == facts.ContentDiffers:
+		release.Content, release.Sightings = facts.ContentMoved, seen
+	default:
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen}
 	}
 	return nil
 }

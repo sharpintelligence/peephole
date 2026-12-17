@@ -21,6 +21,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -34,13 +35,14 @@ const (
 	values       = "deploy/values.yaml"
 	notes        = "docs/tool.md"
 	oldTool      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	newTool      = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	newTool      = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 	oldAnvil     = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	newAnvil     = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	valuesBefore = "tool:\n  image: ghcr.io/acme-example/tool:v1.2.3@" + oldTool + "\nanvil:\n  image: docker.io/acmeexample/anvil:v2.0.0@" + oldAnvil + "\n"
 	valuesAfter  = "tool:\n  image: ghcr.io/acme-example/tool:v1.2.4@" + newTool + "\nanvil:\n  image: docker.io/acmeexample/anvil:v2.0.1@" + newAnvil + "\n"
 	valuesPatch  = "@@ -1,4 +1,4 @@\n tool:\n-  image: ghcr.io/acme-example/tool:v1.2.3@" + oldTool + "\n+  image: ghcr.io/acme-example/tool:v1.2.4@" + newTool +
 		"\n anvil:\n-  image: docker.io/acmeexample/anvil:v2.0.0@" + oldAnvil + "\n+  image: docker.io/acmeexample/anvil:v2.0.1@" + newAnvil
+	toolIndex     = "/v2/acme-example/tool/manifests/" + newTool
 	toolManifest  = "/v2/acme-example/tool/manifests/v1.2.4"
 	anvilManifest = "/v2/acmeexample/anvil/manifests/v2.0.1"
 	anvilTag      = "/v2/namespaces/acmeexample/repositories/anvil/tags/v2.0.1"
@@ -216,7 +218,10 @@ func capture(t *testing.T, answers recordedGitHub, change func(*replay.CaptureRe
 	}
 	request := replay.CaptureRequest{
 		Repository: "acme/shop", Number: 7, Commit: headCommit, Policy: syntheticPolicy(t), Scans: scansOf(t, "2026-05-04T01:00:00Z"), Output: filepath.Join(t.TempDir(), "cases", "recorded"),
-		Expect: replay.Expectation{Outcome: policy.Hold, CaughtBy: replay.ByReviewer, Why: "It was fixed later."},
+		Expect: replay.Expectation{
+			Outcome: policy.Hold, CaughtBy: replay.ByReviewer, Why: "It was fixed later.",
+			Objections: []replay.Objection{{Question: review.BreakingChanges, Answer: review.Yes, Sources: []string{notes}}},
+		},
 	}
 	if change != nil {
 		change(&request)
@@ -254,8 +259,11 @@ func TestCaptureRecordsWhatWasKnownThen(t *testing.T) {
 	for _, note := range recorded.ReleaseNotes {
 		tags = append(tags, note.Tag)
 	}
-	if !slices.Equal(tags, []string{"v2.0.1", "v1.2.4"}) || len(recorded.Gaps) != 0 || len(recorded.BareTags) != 0 {
+	if !slices.Equal(tags, []string{"v2.0.1", "v1.2.4"}) || len(recorded.BareTags) != 0 {
 		t.Errorf("notes = %v, gaps = %v, bare tags = %v", tags, recorded.Gaps, recorded.BareTags)
+	}
+	if want := []string{"the base branch has moved", "what peephole itself saw"}; len(recorded.Gaps) != len(want) || !strings.HasPrefix(recorded.Gaps[0], want[0]) || !strings.HasPrefix(recorded.Gaps[1], want[1]) {
+		t.Errorf("gaps = %q", recorded.Gaps)
 	}
 	rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
 	if err != nil {
@@ -308,17 +316,29 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 		"notes touched later": {
 			func(r recordedGitHub) {
 				r[toolRelease] = release("acme-example/tool", "v1.2.4", "2026-04-20T00:00:00Z", "2026-05-20T00:10:00Z", "Do not use this version.")
-			}, nil, "the release notes v1.2.4 of acme-example/tool were touched later", func(c *replay.Case) bool { return len(c.ReleaseNotes) == 1 && len(c.BareTags) == 1 },
+			}, nil, "the release notes v1.2.4 of acme-example/tool may have been touched later", func(c *replay.Case) bool { return len(c.ReleaseNotes) == 1 && len(c.BareTags) == 1 },
 		},
 		"published again later": {
 			func(r recordedGitHub) {
 				r[anvilTag] = object{"digest": newAnvil, "tag_last_pushed": "2026-06-21T00:00:00Z"}
 			}, nil,
-			"docker.io/acmeexample/anvil v2.0.1 was published again later", func(c *replay.Case) bool { return c.Releases[0].PublishedAt == nil },
+			"docker.io/acmeexample/anvil v2.0.1 was pushed again later", func(c *replay.Case) bool { return c.Releases[0].PublishedAt == nil },
 		},
 		"tag moved": {
+			func(r recordedGitHub) { r[toolManifest], r[toolIndex] = header(oldAnvil), "{}" }, nil,
+			"ghcr.io/acme-example/tool v1.2.4 serves something else today", func(c *replay.Case) bool {
+				return c.Releases[1].Serves == oldAnvil && len(c.Releases[1].Sightings) == 0
+			},
+		},
+		"pinned image gone": {
 			func(r recordedGitHub) { r[toolManifest] = header(oldAnvil) }, nil,
-			"what the registry serves for ghcr.io/acme-example/tool v1.2.4 today is not", func(c *replay.Case) bool { return c.Releases[1].Content == facts.ContentDiffers },
+			"ghcr.io/acme-example/tool v1.2.4: the pinned content can no longer be pulled from the registry today", func(c *replay.Case) bool { return c.Releases[1].Gone == "" },
+		},
+		"notes of unknown age": {
+			func(r recordedGitHub) { delete(r[toolRelease].(object), "updated_at") }, nil, "the release notes v1.2.4 of acme-example/tool may have been touched later", func(c *replay.Case) bool { return len(c.BareTags) == 1 },
+		},
+		"description": {
+			func(r recordedGitHub) { r["/repos/acme/shop/pulls/7"].(object)["body"] = "Fixed in the next commit." }, nil, "the description is left out", func(c *replay.Case) bool { return c.PullRequest.Description == "" },
 		},
 		"tag gone": {
 			func(r recordedGitHub) { delete(r, toolManifest) }, nil,
@@ -340,6 +360,33 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 				t.Errorf("gaps = %q, releases = %+v, checks = %+v", recorded.Gaps, recorded.Releases, recorded.Checks)
 			}
 		})
+	}
+}
+
+func TestCaptureUndoesBeingADraft(t *testing.T) {
+	t.Parallel()
+
+	for name, then := range map[string]bool{"ready_for_review": true, "convert_to_draft": false} {
+		answers := newRecordedGitHub(t)
+		answers["/repos/acme/shop/pulls/7"].(object)["draft"] = !then
+		answers["/repos/acme/shop/issues/7/events"] = list{object{"event": name, "created_at": "2026-05-06T00:00:00Z"}, object{"event": "ready_for_review", "created_at": "2026-05-07T00:00:00Z"}}
+		if recorded, err := capture(t, answers, nil); err != nil || recorded.PullRequest.Draft != then {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+}
+
+func TestParseObjection(t *testing.T) {
+	t.Parallel()
+
+	objection, err := replay.ParseObjection("companion_pins=yes@a.yaml:3,https://x.example/n")
+	if err != nil || objection.Question != review.CompanionPins || objection.Answer != review.Yes || len(objection.Sources) != 2 {
+		t.Errorf("objection = %+v, %v", objection, err)
+	}
+	for _, text := range []string{"", "companion_pins", "companion_pins=yes"} {
+		if _, err := replay.ParseObjection(text); err == nil {
+			t.Errorf("%q is accepted", text)
+		}
 	}
 }
 
@@ -415,13 +462,15 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 		"files from later": {func(r recordedGitHub) {
 			r["/repos/acme/shop/tarball/"+headCommit] = pack(t, "", map[string]string{values: strings.ReplaceAll(valuesAfter, "v1.2.4", "v1.2.5")})
 		}, nil, "not what the diff says"},
-		"registry broken":        {func(r recordedGitHub) { r[anvilTag] = "no JSON" }, nil, "malformed answer"},
-		"releases broken":        {func(r recordedGitHub) { r[toolReleases] = "no JSON" }, nil, "list releases"},
-		"release broken":         {func(r recordedGitHub) { r[toolRelease] = "no JSON" }, nil, "read release"},
-		"release without a date": {func(r recordedGitHub) { r[toolRelease] = object{"tag_name": "v1.2.4"} }, nil, "has no date"},
-		"no tree":                {without("/repos/acme/shop/git/trees/" + mergeBase), nil, "list files"},
-		"no blob":                {without("/repos/acme/shop/git/blobs/" + blobName(valuesAfter)), nil, "read file"},
-		"no such scans":          {nil, func(r *replay.CaptureRequest) { r.Scans = t.TempDir() }, "is a directory"},
+		"registry broken": {func(r recordedGitHub) { r[anvilTag] = "no JSON" }, nil, "malformed answer"},
+		"releases broken": {func(r recordedGitHub) { r[toolReleases] = "no JSON" }, nil, "list releases"},
+		"release broken":  {func(r recordedGitHub) { r[toolRelease] = "no JSON" }, nil, "read release"},
+		"release without a date": {func(r recordedGitHub) {
+			r[toolRelease] = object{"tag_name": "v1.2.4", "updated_at": "2026-04-20T00:00:00Z"}
+		}, nil, "has no date"},
+		"no tree":       {without("/repos/acme/shop/git/trees/" + mergeBase), nil, "list files"},
+		"no blob":       {without("/repos/acme/shop/git/blobs/" + blobName(valuesAfter)), nil, "read file"},
+		"no such scans": {nil, func(r *replay.CaptureRequest) { r.Scans = t.TempDir() }, "is a directory"},
 		"odd change": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["status"] = "changed"
 		}, nil, "cannot be recorded"},

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/controller"
-	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/upstream/registrytest"

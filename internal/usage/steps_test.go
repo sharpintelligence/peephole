@@ -2,36 +2,89 @@ package usage_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
 
-func TestTheStepsThatUseAnActionAreItsSettings(t *testing.T) {
+// shownWorkflow marks with a bar what surrounds the steps that use the action.
+const shownWorkflow = `|name: CI
+|on:
+|  push:
+|permissions:
+|  contents: none
+|env:
+|  A: 1
+|jobs:
+   publish:
+     permissions:
+       id-token: write
+     steps:
+       - uses: acme/other@new # v1.2.4
+|  test:
+|    needs: publish
+|    runs-on: [self-hosted, old]
+|    permissions:
+|      contents: read
+|    env:
+|      TOOLS_STORE: redis
+|    services:
+|      db: {image: postgres}
+|    strategy:
+|      matrix: {store: [a, b]}
+|    steps:
+       - id: pick
+         run: echo store=x
+|      - name: Setup
+|        uses: acme/tools@new # v1.2.4
+|        with:
+|          script: |
+|            one
+|            two
+       - uses: acme/tools@old # v1.2.3
+         with: {a: 1}
+|      - uses: "acme/tools@new" # v1.2.4
+       - run: acme/tools@new
+|    defaults:
+|      run: {shell: bash}
+   later:
+     steps: [{run: make}]
+|defaults:
+|  run: {working-directory: src}
+`
+
+func TestAStepIsShownWithWhatSurroundsIt(t *testing.T) {
 	t.Parallel()
 
-	const workflow = `on: push
-jobs:
-  test:
-    steps:
-      - uses: acme/tools@new # v1.2.4
-        with:
-          script: |
-            one
-            two
-      - uses: acme/tools@old # v1.2.3
-        with: {a: 1}
-      - name: again
-        uses: acme/tools@new # v1.2.4
-      - run: acme/tools@new
-`
-	update := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4", NewDigest: "new"}
-	if got := usage.Settings(".github/workflows/ci.yml", []byte(workflow), update); !slices.Equal(got, []int{5, 6, 7, 8, 9, 12, 13}) {
-		t.Errorf("lines = %v", got)
+	var text []string
+	var want []int
+	for index, line := range strings.Split(strings.TrimSuffix(shownWorkflow, "\n"), "\n") {
+		if shown, marked := strings.CutPrefix(line, "|"); marked {
+			want, text = append(want, index+1), append(text, shown)
+			continue
+		}
+		text = append(text, strings.TrimPrefix(line, " "))
 	}
-	update.Package = "acme/other"
-	if got := usage.Settings(".github/workflows/ci.yml", []byte(workflow), update); len(got) != 0 {
-		t.Errorf("lines of another action = %v", got)
+	content := []byte(strings.Join(text, "\n"))
+	update := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4", NewDigest: "new"}
+	if got := usage.Settings(".github/workflows/ci.yml", content, update); !slices.Equal(got, want) {
+		t.Errorf("lines = %v, want %v", got, want)
+	}
+	update.Package = "acme/unused"
+	if got := usage.Settings(".github/workflows/ci.yml", content, update); len(got) != 0 {
+		t.Errorf("lines of an action that is not used = %v", got)
+	}
+}
+
+func TestWorkflowsThatAreNotOne(t *testing.T) {
+	t.Parallel()
+
+	update := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewDigest: "new"}
+	for _, content := range []string{"", "a", "jobs:", "jobs: [a]", "jobs: {a: 1}", "jobs: {a: {steps: 1}}", "jobs: {a: {steps: [1, [uses, acme/tools@new]]}}", "steps: [{uses: acme/tools@new}]", "a: ["} {
+		if got := usage.Settings("ci.yml", []byte(content), update); len(got) != 0 {
+			t.Errorf("%q: %v", content, got)
+		}
 	}
 }

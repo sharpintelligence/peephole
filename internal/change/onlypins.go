@@ -8,7 +8,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const documentStart = "---"
+const (
+	documentStart = "---"
+	emptyTag      = "!!null"
+)
+
+// labelKeys name a step without saying what it does.
+var labelKeys = []string{nameKey, "id"}
 
 var (
 	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
@@ -30,6 +36,34 @@ func OnlyPins(line string) bool {
 		return false
 	}
 	return pinsOnly(document.Content[0])
+}
+
+// SaysNothing reports whether a line of a file is no proof for how anything is used.
+// In a workflow that is also what every step has: a name, an id, or a key
+// whose value stands on other lines.
+func SaysNothing(filePath, line string) bool {
+	return OnlyPins(line) || IsWorkflow(filePath) && onlyLabels(line)
+}
+
+func onlyLabels(line string) bool {
+	var document yaml.Node
+	if yaml.Unmarshal([]byte(strings.TrimSpace(line)), &document) != nil || len(document.Content) == 0 || !commentsAreVersions(&document) {
+		return false
+	}
+	node := document.Content[0]
+	if node.Kind == yaml.SequenceNode && len(node.Content) == 1 {
+		node = node.Content[0]
+	}
+	if node.Kind != yaml.MappingNode {
+		return false
+	}
+	for key, value := range entries(node) {
+		isLabel := slices.Contains(labelKeys, key) && value.Kind == yaml.ScalarNode
+		if !isLabel && value.ShortTag() != emptyTag {
+			return false
+		}
+	}
+	return true
 }
 
 func pinsOnly(node *yaml.Node) bool {

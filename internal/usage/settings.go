@@ -12,18 +12,15 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
-const (
-	imageKey = "image"
-	usesKey  = "uses"
-)
+const imageKey = "image"
 
 // Settings returns the numbers of all lines of a YAML file that can set up
 // the new image of an update. Where a mapping has the image under the key
 // image, these are the lines of that mapping, such as arguments, environment,
 // ports and probes, and what its aliases stand for. Under any other key nobody
 // can tell which lines belong to the image, so it is the whole document. The
-// lines are for reading: nothing is concluded from them. For an action these
-// are the lines of the steps that use its new commit.
+// lines are for reading: nothing is concluded from them. For an action see
+// workflow.
 func Settings(file string, content []byte, update facts.Update) []int {
 	if !isYAML(file) {
 		return nil
@@ -33,7 +30,7 @@ func Settings(file string, content []byte, update facts.Update) []int {
 	}
 	if update.Datasource == facts.GitHubActions {
 		for _, document := range found.documents {
-			found.walkSteps(document, update.Package+"@"+update.NewDigest)
+			found.takeWorkflow(document.Content[0], update.Package+"@"+update.NewDigest)
 		}
 		return found.sorted()
 	}
@@ -63,17 +60,6 @@ func (s *settings) sorted() []int {
 	}
 	slices.Sort(lines)
 	return lines
-}
-
-func (s *settings) walkSteps(node *yaml.Node, action string) {
-	for key, value := range pairs(node) {
-		if key == usesKey && value.Value == action {
-			s.take(node)
-		}
-	}
-	for _, child := range node.Content {
-		s.walkSteps(child, action)
-	}
 }
 
 func isYAML(file string) bool {

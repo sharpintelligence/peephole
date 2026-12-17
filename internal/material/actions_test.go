@@ -84,17 +84,39 @@ func TestTheReviewerLearnsWhatDiffersInAnAction(t *testing.T) {
 	}
 }
 
-func TestPermissionsOfAChangedWorkflowAreShown(t *testing.T) {
-	t.Parallel()
-
-	gitHub := publisher(t, map[string]string{"ci.yml": "permissions:\n  contents: read\n  id-token: write\nname: x\n"})
-	gitHub.files = []change.File{{Path: "ci.yml", Patch: "+x"}}
-	found := collect(t, gitHub, tools())
+func shownLines(found result) []int {
 	var lines []int
 	for _, mention := range found.Mentions {
 		lines = append(lines, mention.Line)
 	}
-	if !slices.Equal(lines, []int{1, 2, 3}) {
-		t.Errorf("mentions = %+v", found.Mentions)
+	return lines
+}
+
+// TestPermissionsAreShownWithTheirJob has a permission of another job, which
+// says nothing about the one that uses the action.
+func TestPermissionsAreShownWithTheirJob(t *testing.T) {
+	t.Parallel()
+
+	const workflow = "permissions:\n  contents: none\njobs:\n  publish:\n    permissions:\n      id-token: write\n    steps: [{run: make}]\n  test:\n    permissions:\n      contents: read\n    steps:\n      - run: make\n      - uses: acme/tools/setup@new # v1.2.5\n"
+	gitHub := publisher(t, map[string]string{"ci.yml": workflow})
+	gitHub.files = []change.File{{Path: "ci.yml", Patch: "+x"}}
+	update := tools()
+	update.Files = []string{"ci.yml"}
+	if got := shownLines(collect(t, gitHub, update)); !slices.Equal(got, []int{1, 2, 3, 8, 9, 10, 11, 13}) {
+		t.Errorf("lines = %v", got)
+	}
+}
+
+func TestALongJobIsAGap(t *testing.T) {
+	t.Parallel()
+
+	for count, gap := range map[int]bool{290: false, 310: true} {
+		gitHub := publisher(t, map[string]string{"ci.yml": "jobs:\n  test:\n    env:\n" + strings.Repeat("      A: x\n", count) + "    steps:\n      - uses: acme/tools/setup@new\n"})
+		gitHub.files = []change.File{{Path: "ci.yml", Patch: "+x"}}
+		update := tools()
+		update.Files = []string{"ci.yml"}
+		if found := collect(t, gitHub, update); (found.obstacles != "") != gap {
+			t.Errorf("%d lines: obstacles %q", count, found.obstacles)
+		}
 	}
 }

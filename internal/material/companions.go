@@ -17,9 +17,8 @@ var (
 	leadingNumbers = regexp.MustCompile(`^v?([0-9]+(?:\.[0-9]+)*)`)
 
 	// belongsTogether finds the lines of a changed file that can say what has
-	// to move with a pin: comments, versions, images and charts, and in a
-	// workflow the permissions of its token.
-	belongsTogether = regexp.MustCompile(`(?i)#|//|/\*|<!--|\d\.\d|sha256:|(?:image|repository|registry|chart|version|revision|tag|digest|newname|permissions)["']?\s*:|:\s*(?:read|write)\b`)
+	// to move with a pin: comments, versions, images and charts.
+	belongsTogether = regexp.MustCompile(`(?i)#|//|/\*|<!--|\d\.\d|sha256:|(?:image|repository|registry|chart|version|revision|tag|digest|newname)["']?\s*:`)
 )
 
 // numbersOf returns the numbers a version starts with, which is how a chart

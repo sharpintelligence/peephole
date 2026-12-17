@@ -187,7 +187,7 @@ type ImageChange struct {
 // Rebuild says whether new content under the same tag is explained by newer
 // packages of the same distribution release. Against lists every difference
 // that is not, and everything that is not known. Harmless lists the
-// differences that every build of an image makes. Replaced counts the files of
+// differences that are on a fixed list. Replaced counts the files of
 // packages that have another version, on all platforms.
 // Rules is the version of the rules that decided. Identical means that nothing
 // at all differs on any platform, so that there is nothing to explain.

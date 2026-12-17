@@ -14,7 +14,7 @@ const (
 	objectsShown = 5
 	changesCut   = "the list of what changed inside an image is cut"
 
-	contentsHarmlessFiles    = "image %d: %d files differ that belong to no updated package, and every build of an image writes them anew"
+	contentsHarmlessFiles    = "image %d: %d files differ in a way that is on the fixed list of harmless differences"
 	contentsHarmlessSettings = "image %d: %d entries of its configuration differ that only describe the build"
 	contentsReplaced         = "image %d: %d files belong to packages that are new or have another version; what changed in them is not known"
 	contentsIdentical        = "image %d: no file and no setting differs on any platform that is scanned"

@@ -124,7 +124,7 @@ peephole remembers what each of these git tags pointed to when it was first used
 
 | | |
 | --- | --- |
-| Established | The distribution release is the same. Every difference comes from newer or added packages, or is one that every build makes. |
+| Established | The distribution release is the same. Every difference comes from newer or added packages, or is on a fixed list of harmless ones. |
 | Not established | What changed inside those packages, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed |
 
 The finding has the answer `explained` instead of `no`. The decision in the log and the comment repeat what is and what is not established and name the packages that were added, and a [rollback](rollback.md) counts as uncertain.
@@ -163,7 +163,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 3,
+    "questions_version": 4,
     "part": 1,
     "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},

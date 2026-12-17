@@ -47,6 +47,7 @@ type fakeGitHub struct {
 	pushes       []facts.Push
 	checks       []facts.Check
 	comments     map[int64]string
+	updates      []int64
 	created      int
 	updated      int
 	reads        int
@@ -136,6 +137,7 @@ func (f *fakeGitHub) CreateComment(_ context.Context, _ string, _ int, text stri
 }
 
 func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, text string) error {
+	f.updates = append(f.updates, id)
 	if err := f.failures["update"]; err != nil {
 		return err
 	}
@@ -603,6 +605,10 @@ func TestCommentIsEditedInPlace(t *testing.T) {
 	poll()
 	f.gitHub.checks[0].State = facts.CheckFailed
 	poll()
+	poll()
+	if !slices.Equal(f.gitHub.updates, []int64{101}) {
+		t.Errorf("comments %v were updated, want only peephole's own and only once", f.gitHub.updates)
+	}
 	if f.gitHub.created != 1 || f.gitHub.updated != 1 || !strings.Contains(f.gitHub.comments[101], "check-failed") {
 		t.Errorf("%d created, %d updated: %s", f.gitHub.created, f.gitHub.updated, f.gitHub.comments[101])
 	}

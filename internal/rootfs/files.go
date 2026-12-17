@@ -303,7 +303,7 @@ func (p comparedPath) added() ChangeKind {
 		case current.Type == Directory:
 			return byUpdate
 		default:
-			return p.byItsPackage(path.Dir(p.name))
+			return p.byItsPackage()
 		}
 	}
 	if check, listed := checkOf(p.name); listed && check.how == OtherText && current.isPlain() && isText(current.Content) {
@@ -333,11 +333,10 @@ func (p comparedPath) changed() ChangeKind {
 	case p.allMoved(p.after.owners) && !maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true }):
 		return Claimed
 	case p.allMoved(p.after.owners):
-		directory, ofPackage := p.before.linkedFile(p.name)
-		if current.Type == Link && !ofPackage {
+		if current.Type == Link && !p.before.leadsToItsPackage(p.name) {
 			return Redirected
 		}
-		return p.byItsPackage(directory)
+		return p.byItsPackage()
 	}
 	if check, listed := checkOf(p.name); listed && current.isPlain() && check.fits(old.Content, current.Content) && (check.how != OtherArchive || current.User == 0 && current.Group == 0) {
 		return check.how
@@ -346,10 +345,10 @@ func (p comparedPath) changed() ChangeKind {
 }
 
 // byItsPackage explains a file that has the checksum its package lists, and a
-// link to such a file of the same package in the given directory, if its name
+// link to such a file of the same package in its own directory, if its name
 // begins with that of the link, as libz.so.1.3 does for libz.so.1. Anything
 // else, such as a device or a pipe, is never explained.
-func (p comparedPath) byItsPackage(directory string) ChangeKind {
+func (p comparedPath) byItsPackage() ChangeKind {
 	switch p.after.entry.Type {
 	case Regular:
 		if p.after.entry.isListed(p.after.owners) {
@@ -357,8 +356,7 @@ func (p comparedPath) byItsPackage(directory string) ChangeKind {
 		}
 		return Unlisted
 	case Link:
-		found, ofPackage := p.after.linkedFile(p.name)
-		if ofPackage && found == directory && strings.HasPrefix(path.Base(p.after.entry.Target), path.Base(p.name)) {
+		if p.after.leadsToItsPackage(p.name) && strings.HasPrefix(path.Base(p.after.entry.Target), path.Base(p.name)) {
 			return byUpdate
 		}
 		return Redirected
@@ -367,22 +365,30 @@ func (p comparedPath) byItsPackage(directory string) ChangeKind {
 	}
 }
 
-// linkedFile returns the directory a link leads to, and whether it leads
-// straight to an ordinary file that one of the owners of the link lists with
-// its checksum.
-func (p place) linkedFile(name string) (directory string, ofPackage bool) {
-	target := p.entry.Target
-	if !path.IsAbs(target) {
-		target = path.Join(path.Dir(name), target)
+// leadsToItsPackage reports whether a link leads to an ordinary file beside it
+// that one of the owners of the link lists with its checksum.
+func (p place) leadsToItsPackage(name string) bool {
+	directory := path.Dir(name)
+	file, plain := besideIt(directory, p.entry.Target)
+	if !plain {
+		return false
 	}
-	target = path.Clean(target)
-	file := p.at(target)
-	shared := maps.Clone(file.owners)
+	target := p.at(path.Join(directory, file))
+	shared := maps.Clone(target.owners)
 	maps.DeleteFunc(shared, func(owner, _ string) bool {
 		_, both := p.owners[owner]
 		return !both
 	})
-	return path.Dir(target), file.entry.Type == Regular && file.entry.isListed(shared)
+	return target.entry.Type == Regular && target.entry.isListed(shared)
+}
+
+// besideIt returns the file a target names if it is written as nothing but a
+// name, or as the directory of the link and a name. A target is never cleaned
+// up, because a system follows it step by step: side/../name leads elsewhere
+// if side is a link, and name/ leads nowhere if name is a file.
+func besideIt(directory, target string) (file string, plain bool) {
+	file = strings.TrimPrefix(target, strings.TrimSuffix(directory, "/")+"/")
+	return file, file != "" && file != "." && file != ".." && !strings.Contains(file, "/")
 }
 
 // canBeCompared is false for devices, pipes and sockets. Nobody knows what is

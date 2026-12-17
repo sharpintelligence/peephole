@@ -21,6 +21,8 @@ func (v *Verdict) RollbackReasons() []facts.RollbackReason {
 	case Yes:
 		raise(facts.RaisedByReviewer, "the update needs a migration or another step that cannot be undone")
 	case No:
+	case Unknown:
+		fallthrough
 	default:
 		raise(facts.MigrationUnclear, "whether the update needs a migration is not established")
 	}
@@ -28,6 +30,8 @@ func (v *Verdict) RollbackReasons() []facts.RollbackReason {
 	case LowRisk:
 	case HighRisk:
 		raise(facts.RaisedByReviewer, "the reviewer calls the risk high")
+	case MediumRisk:
+		fallthrough
 	default:
 		raise(facts.ReviewerUnsure, "the reviewer does not call the risk low")
 	}

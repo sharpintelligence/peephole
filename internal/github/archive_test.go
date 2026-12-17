@@ -3,6 +3,7 @@ package github_test
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,15 +55,19 @@ func TestTags(t *testing.T) {
 	t.Parallel()
 
 	client := newClient(t, routes{
-		"/repos/acme/web/git/matching-refs/tags/v1.2":       `[{"ref": "refs/tags/v1.2.0"}, {"ref": "refs/tags/v1.20"}]`,
-		"/repos/acme/web/git/matching-refs/tags/chart%2Fv1": `[{"ref": "refs/tags/chart/v1.0"}]`,
+		"/repos/acme/web/git/matching-refs/tags/v1.2":       `[{"ref": "refs/tags/v1.2.0", "object": {"sha": "c1", "type": "commit"}}, {"ref": "refs/tags/v1.20", "object": {"sha": "t2", "type": "tag"}}]`,
+		"/repos/acme/web/git/matching-refs/tags/chart%2Fv1": `[{"ref": "refs/tags/chart/v1.0", "object": {"sha": "c3"}}]`,
+		"/repos/acme/web/git/matching-refs/tags/odd":        `[{"ref": "refs/tags/odd"}]`,
 	})
-	for prefix, want := range map[string]string{"v1.2": "v1.2.0 v1.20", "chart/v1": "chart/v1.0"} {
-		if tags, err := client.Tags(t.Context(), "acme/shop", "acme/web", prefix); err != nil || strings.Join(tags, " ") != want {
+	for prefix, want := range map[string][]github.Tag{"v1.2": {{Name: "v1.2.0", Object: "c1"}, {Name: "v1.20", Object: "t2"}}, "chart/v1": {{Name: "chart/v1.0", Object: "c3"}}} {
+		if tags, err := client.Tags(t.Context(), "acme/shop", "acme/web", prefix); err != nil || !slices.Equal(tags, want) {
 			t.Errorf("%s: tags = %v, %v", prefix, tags, err)
 		}
 	}
 	if _, err := client.Tags(t.Context(), "acme/shop", "acme/absent", "v"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("error = %v", err)
+	}
+	if _, err := client.Tags(t.Context(), "acme/shop", "acme/web", "odd"); !errors.Is(err, github.ErrIncomplete) {
+		t.Errorf("a tag that points to nothing: error = %v", err)
 	}
 }

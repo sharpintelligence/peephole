@@ -30,6 +30,7 @@ func (d Decision) AwaitsReview() bool {
 var obstacleCodes = map[review.ObstacleKind]Code{
 	review.IncompleteMaterial: ReviewImpossible,
 	review.PinLeftBehind:      PinLeftBehind,
+	review.SourceTagMoved:     SourceTagMoved,
 }
 
 // WithObstacles returns the decision for a change that is not given to a

@@ -119,16 +119,16 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 	pool := storetest.Pool(t, databaseURL)
 	for _, statement := range []string{
 		`ALTER TABLE soak_ledger DROP COLUMN last_seen_at, DROP COLUMN pushed_at`,
-		`DROP TABLE checksum_log_heads, poll_results`,
+		`DROP TABLE checksum_log_heads, poll_results, git_tag_proofs`,
 		`ALTER TABLE pull_requests DROP COLUMN closed_at`,
-		`DELETE FROM schema_migrations WHERE name LIKE '%tag_sightings%' OR name LIKE '%checksum_log%' OR name LIKE '%poll_results%'`,
+		`DELETE FROM schema_migrations WHERE name LIKE '%tag_sightings%' OR name LIKE '%checksum_log%' OR name LIKE '%poll_results%' OR name LIKE '%git_tag_proofs%'`,
 		fmt.Sprintf(`INSERT INTO soak_ledger VALUES ('docker', '', 'docker.io/library/web', '1.2.4', 'pinned', now() - interval '%d hours')`, int((9 * day).Hours())),
 	} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 3 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 4 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})

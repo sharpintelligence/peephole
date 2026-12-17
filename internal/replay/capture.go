@@ -521,7 +521,7 @@ func (r *recorder) Public(ctx context.Context, repository, source string) (bool,
 }
 
 // Tags leaves out the tags whose release came later.
-func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) ([]string, error) {
+func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) ([]github.Tag, error) {
 	history, known := r.upstream[source]
 	if !known {
 		later, err := r.origin.GitHub.ReleasesAfter(ctx, repository, source, r.document.AsOf)
@@ -537,10 +537,12 @@ func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) 
 		r.failures = append(r.failures, err)
 		return nil, err
 	}
-	tags = slices.DeleteFunc(tags, func(tag string) bool {
-		return slices.ContainsFunc(history.later, func(release github.Release) bool { return release.Tag == tag })
+	tags = slices.DeleteFunc(tags, func(tag github.Tag) bool {
+		return slices.ContainsFunc(history.later, func(release github.Release) bool { return release.Tag == tag.Name })
 	})
-	history.tags = append(history.tags, tags...)
+	for _, tag := range tags {
+		history.tags = append(history.tags, tag.Name)
+	}
 	return tags, nil
 }
 

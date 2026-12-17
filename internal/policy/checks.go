@@ -69,6 +69,7 @@ const (
 	ReviewImpossible Code = "review-impossible"
 	PinLeftBehind    Code = "pin-left-behind"
 	BaseChanged      Code = "base-changed"
+	SourceTagMoved   Code = "source-tag-moved"
 )
 
 type examination struct {

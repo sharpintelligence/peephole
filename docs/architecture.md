@@ -100,7 +100,14 @@ An update may change versions and digests, never how they are written: the same 
 
 Then peephole puts the recorded pins into the old text. **The result must equal the new text exactly**, character by character. If anything else differs, even a comment or a space, a person is needed. A tag and a digest count together only when they stand in the same value or the same mapping.
 
-YAML must be valid and without anchors, aliases, merge keys and repeated keys, because there one value can have an effect in several places. A value that YAML does not read as text, such as `tag: 1.10`, is not accepted.
+YAML must be valid, and every key must be written out and stand once in its mapping. Anchors, aliases and merge keys (`<<`) are fine in other places of the file, such as `port: &port 80`. They need a person where they can make one image mean another, or put it in several places:
+
+- the image, its tag or its digest is anchored or an alias, or so is any mapping or list it stands in, at any depth,
+- one of those mappings has a merge key,
+- name, tag and digest have keys of their own, and any value in that mapping is anchored or an alias,
+- `name`, `registry`, `repository`, `tag` or `digest` beside a whole `image` is an alias.
+
+That holds for the old and the new text, and also if nothing uses the anchor. peephole does not work out what an alias or a merge leads to. A value that YAML does not read as text, such as `tag: 1.10`, is not accepted.
 
 Each file is judged on its own. Several old versions of one new version are several updates.
 
@@ -215,7 +222,7 @@ peephole renders what an update changes before and after, in a separate worker w
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. [Runners](runners.md#verdict) lists the questions that remain and why.
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
 
 ### What the merge will contain
 

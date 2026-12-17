@@ -150,7 +150,7 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		references := list{}
 		for tag := range strings.FieldsSeq(fmt.Sprint(r["tags "+repository])) {
 			if strings.HasPrefix(tag, prefix) {
-				references = append(references, object{"ref": "refs/tags/" + tag})
+				references = append(references, object{"ref": "refs/tags/" + tag, "object": object{"sha": "1111111111111111111111111111111111111111"}})
 			}
 		}
 		_ = json.NewEncoder(writer).Encode(references)

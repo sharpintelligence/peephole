@@ -54,13 +54,15 @@ type Client struct {
 }
 
 // Options configure a Client. Private holds patterns of module paths, and
-// every key in Keys must have signed what the checksum database says.
+// every key in Keys must have signed what the checksum database says. Without
+// LogHeads its newest state is forgotten at exit.
 type Options struct {
 	HTTP             *http.Client
 	Proxy            string
 	ChecksumDatabase string
 	Keys             []string
 	Private          []string
+	LogHeads         LogHeads
 }
 
 // NewClient returns a Client.
@@ -69,7 +71,7 @@ func NewClient(options Options) *Client {
 	for _, pattern := range options.Private {
 		client.private = append(client.private, strings.ToLower(pattern))
 	}
-	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys)
+	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys, options.LogHeads)
 	return client
 }
 

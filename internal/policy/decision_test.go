@@ -156,7 +156,8 @@ func compiledRefusals() []refusal {
 		{"registry never asked", policy.RegistryUnreachable, policy.Hold, release(func(r *facts.Release) { r.Availability = "" })},
 		{"version deleted", policy.ReleaseMissing, policy.Hold, release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		{"version yanked", policy.ReleaseWithdrawn, policy.Hold, release(func(r *facts.Release) { r.Withdrawn = "yanked" })},
-		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
+		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "1.2.5", now.Add(-day) })},
+		{"quick follow-up release after the soak", policy.QuicklyReplaced, policy.NeedsPerson, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
 		{"digest of something else", policy.ContentMismatch, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
 		{"nothing to compare the content with", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentUnverified })},
 		{"registry cannot be asked", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, "" })},
@@ -581,6 +582,20 @@ func TestModuleUpdates(t *testing.T) {
 		{"vulnerability of unknown severity", moduleRules, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.Unrated, Package: "example.com/web"}}
 		}, []policy.Code{policy.AdvisoryIntroduced}},
+		{"not built, higher, and no rule allows it", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, nil},
+		{"built, and no rule allows it", moduleRules, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built and lower", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Unknown }, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
+		{"not built and protected", moduleRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Package = true, "guard"
+			scanned(s)
+		}, []policy.Code{policy.NeverApprovePackage}},
+		{"not built and soaking for the longest rule", moduleRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Kind, s.Updates[0].Release.FirstSeenAt = true, version.Major, now.Add(-13*day)
+		}, []policy.Code{policy.Soaking}},
+		{"not built and unconfirmed", moduleRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Release.Content = true, facts.ContentDiffers
+		}, []policy.Code{policy.ContentMismatch, policy.Soaking}},
+		{"not built and replaced quickly", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, nil},
 		{"a service did not answer", moduleRules, func(s *facts.Snapshot) { s.Updates, s.Incomplete = nil, []string{"modules"} }, []policy.Code{policy.IncompleteData}},
 	}
 	for _, test := range tests {
@@ -592,6 +607,49 @@ func TestModuleUpdates(t *testing.T) {
 		}
 		if test.name == "a service did not answer" && decision.Outcome != policy.Hold {
 			t.Errorf("%s: outcome = %s", test.name, decision.Outcome)
+		}
+	}
+}
+
+func TestAVersionThatWasReplacedQuickly(t *testing.T) {
+	t.Parallel()
+
+	published, followed := now.Add(-40*day), now.Add(-38*day)
+	with := func(edit func(*facts.Snapshot)) facts.Snapshot {
+		snapshot := moduleSnapshot()
+		release := &snapshot.Updates[0].Release
+		release.SupersededBy, release.SupersededAt, release.ClaimedAt = "1.2.5", &followed, &published
+		edit(&snapshot)
+		return snapshot
+	}
+	const start = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+	tests := []struct {
+		name string
+		edit func(*facts.Snapshot)
+		code policy.Code
+		want string
+	}{
+		{"soaking", func(s *facts.Snapshot) { s.Updates[0].Release.FirstSeenAt = now.Add(-day) }, policy.ReleaseSuperseded, start + "; today's version 1.2.3 is older than both"},
+		{"never confirmed", func(s *facts.Snapshot) { s.Updates[0].Release.FirstSeenAt = time.Time{} }, policy.ReleaseSuperseded, start + "; today's version 1.2.3 is older than both"},
+		{"soaked", func(*facts.Snapshot) {}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both"},
+		{"not newer", func(s *facts.Snapshot) { s.Updates[0].Kind = version.Unknown }, policy.QuicklyReplaced, start + "; it is not known to be newer than what runs today"},
+		{"new", func(s *facts.Snapshot) { s.Updates[0].OldVersion = "" }, policy.QuicklyReplaced, start + "; it is not known to be newer than what runs today"},
+		{"fixes a vulnerability", func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].FixedNext = []facts.Advisory{{ID: "GO-1"}, {ID: "GO-2"}}
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; according to the test, 1.2.5 fixes GO-1, GO-2"},
+		{"retracted", func(s *facts.Snapshot) { s.Updates[0].Release.Withdrawn = "retracted by its author: wrong tag" }, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; it was retracted by its author: wrong tag"},
+		{"without dates", func(s *facts.Snapshot) { s.Updates[0].Release.SupersededAt = nil }, policy.QuicklyReplaced, "example.com/web 1.2.4 was followed within days by 1.2.5, so it may have been replaced because it was broken; today's version 1.2.3 is older than both"},
+	}
+	for _, test := range tests {
+		decision := parse(t, moduleRules).Evaluate(with(test.edit), goodVerdict(), now)
+		var found []policy.Reason
+		for _, reason := range decision.Reasons {
+			if reason.Code == policy.ReleaseSuperseded || reason.Code == policy.QuicklyReplaced {
+				found = append(found, reason)
+			}
+		}
+		if len(found) != 1 || found[0].Code != test.code || found[0].Detail != test.want {
+			t.Errorf("%s: reasons = %+v, want %s: %s", test.name, found, test.code, test.want)
 		}
 	}
 }

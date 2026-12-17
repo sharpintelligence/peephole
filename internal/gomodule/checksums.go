@@ -14,6 +14,7 @@ import (
 
 const (
 	keyFile             = "key"
+	keySeparator        = "+"
 	lookupPrefix        = "/lookup/"
 	maxRememberedProofs = 20000
 )
@@ -22,24 +23,61 @@ var errNotRemembered = errors.New("not remembered")
 
 type fetcher func(ctx context.Context, address string) ([]byte, error)
 
+// LogHeads keeps the newest signed state of the checksum database for each
+// key, so that a rewritten log is noticed also after a restart. Save reports
+// false if the state is no longer the old one.
+type LogHeads interface {
+	LogHead(ctx context.Context, verifier string) ([]byte, error)
+	SaveLogHead(ctx context.Context, verifier string, old, next []byte) (saved bool, err error)
+}
+
+// heldHeads keeps the states in memory only.
+type heldHeads struct {
+	mutex sync.Mutex
+	heads map[string][]byte
+}
+
+func (h *heldHeads) LogHead(_ context.Context, verifier string) ([]byte, error) {
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	return h.heads[verifier], nil
+}
+
+func (h *heldHeads) SaveLogHead(_ context.Context, verifier string, old, next []byte) (bool, error) {
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	if !bytes.Equal(h.heads[verifier], old) {
+		return false, nil
+	}
+	h.heads[verifier] = next
+	return true, nil
+}
+
 // checksumDatabase looks up hashes in the public log. Each key verifies every
 // answer on its own: the signature of the tree, that the hash is in it, and
-// that the tree continues the last one seen since this process started.
+// that the tree continues the last one seen.
 type checksumDatabase struct {
 	fetch   fetcher
 	address string
+	heads   LogHeads
 	logs    []*verifiedLog
 }
 
 type verifiedLog struct {
 	key    string
-	mutex  sync.Mutex
-	latest []byte
 	proofs *memory[string, []byte]
 }
 
-func newChecksumDatabase(fetch fetcher, address string, keys []string) *checksumDatabase {
-	database := &checksumDatabase{fetch: fetch, address: address}
+// name is the key without its long last part: the server and the key's hash.
+func (l *verifiedLog) name() string {
+	return l.key[:max(strings.LastIndex(l.key, keySeparator), 0)]
+}
+
+func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads) *checksumDatabase {
+	if heads == nil {
+		heads = &heldHeads{heads: map[string][]byte{}}
+	}
+	database := &checksumDatabase{fetch: fetch, address: address, heads: heads}
 	for _, key := range keys {
 		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string, []byte](maxRememberedProofs)})
 	}
@@ -108,19 +146,15 @@ func (s *checksumSession) ReadConfig(file string) ([]byte, error) {
 	if file == keyFile {
 		return []byte(s.key), nil
 	}
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return s.latest, nil
+	return s.database.heads.LogHead(s.context, s.name())
 }
 
 func (s *checksumSession) WriteConfig(_ string, old, next []byte) error {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if !bytes.Equal(s.latest, old) {
+	saved, err := s.database.heads.SaveLogHead(s.context, s.name(), old, next)
+	if err == nil && !saved {
 		return sumdb.ErrWriteConflict
 	}
-	s.latest = next
-	return nil
+	return err
 }
 
 func (s *checksumSession) ReadCache(file string) ([]byte, error) {

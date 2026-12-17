@@ -109,13 +109,13 @@ var compiledChecks = []compiledCheck{
 	{RegistryUnreachable, Hold, releasesThat(unreachable)},
 	{ReleaseMissing, Hold, releasesThat(missing)},
 	{ReleaseWithdrawn, Hold, releasesThat(withdrawn)},
-	{ReleaseSuperseded, Hold, releasesThat(superseded)},
+	{ReleaseSuperseded, Hold, examination.superseded},
 	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
 	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
-	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
+	{QuicklyReplaced, NeedsPerson, examination.replaced},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{ScanImpossible, NeedsPerson, examination.scanImpossible},
@@ -297,7 +297,8 @@ func (e examination) unknownKind() []string {
 func (e examination) notAllowed() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed {
+		movesUpUnbuilt := update.NotBuilt && update.Kind != version.Unknown
+		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed && !movesUpUnbuilt {
 			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
 		}
 	}
@@ -356,10 +357,6 @@ func withdrawn(release facts.Release) (string, bool) {
 	return release.Withdrawn, release.Withdrawn != ""
 }
 
-func superseded(release facts.Release) (string, bool) {
-	return release.SupersededBy + " followed within days", release.SupersededBy != ""
-}
-
 func contentDiffers(release facts.Release) (string, bool) {
 	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
 }
@@ -389,15 +386,21 @@ func (e examination) soaking() []string {
 			found = append(found, describe(update)+": starts when the registry serves this content")
 			continue
 		}
-		if end := start.Add(e.soakFor(update)); e.now.Before(end) {
-			found = append(found, fmt.Sprintf("%s until %s", describe(update), end.UTC().Format(time.RFC3339)))
+		if e.soaks(update) {
+			found = append(found, fmt.Sprintf("%s until %s", describe(update), timestamp(start.Add(e.soakFor(update)))))
 		}
 	}
 	return found
 }
 
-// soakFor returns the soak of the matching rule. An update without a rule
-// needs a person anyway; its soak is shown as the longest there is.
+func (e examination) soaks(update facts.Update) bool {
+	start, started := update.Release.SoakStart()
+	return !started || e.now.Before(start.Add(e.soakFor(update)))
+}
+
+// soakFor returns the soak of the matching rule. Without one it is the longest
+// there is, for an update that needs a person anyway and for one that needs no
+// rule because it is not built.
 func (e examination) soakFor(update facts.Update) time.Duration {
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)

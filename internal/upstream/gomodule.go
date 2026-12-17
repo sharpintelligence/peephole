@@ -48,7 +48,7 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 		}
 		later = append(later, candidate{version: other, at: at})
 	}
-	release.SupersededBy = replacement(update.NewVersion, claimed, later)
+	release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, claimed, later)
 	return release, nil
 }
 

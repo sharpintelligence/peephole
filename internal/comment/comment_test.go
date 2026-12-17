@@ -28,14 +28,14 @@ func TestRender(t *testing.T) {
 		Reasons: []policy.Reason{{Code: policy.VerdictMissing, Outcome: policy.Hold, Detail: "no reviewer has looked at this commit"}},
 	}
 	snapshot := facts.Snapshot{Removed: []string{"old v1.0.0", "older v2.0.0"}, Updates: []facts.Update{
-		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
+		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, NotBuilt: true, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
 		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
 		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
 		"Commit `abc` into `main`.\n\n**Why**\n\n- verdict-missing (hold): `no reviewer has looked at this commit`\n\n**Updates**\n\n" +
-		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28)\n" +
+		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28, not built)\n" +
 		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
 		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +

@@ -114,6 +114,9 @@ func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts
 			}
 			advisory := facts.Advisory{ID: id, Aliases: found.Aliases, Severity: facts.Unrated, Fix: facts.FixUnknown, Package: update.Package, URL: publicPage + id}
 			before, after := found.affects(update.Package, update.OldVersion), found.affects(update.Package, update.NewVersion)
+			if successor := update.Release.SupersededBy; after && successor != "" && !found.affects(update.Package, successor) {
+				result.FixedNext = append(result.FixedNext, advisory)
+			}
 			switch {
 			case after && before:
 				result.Unchanged = append(result.Unchanged, advisory)

@@ -45,7 +45,9 @@ type Change struct {
 }
 
 // Result is what the change does to the build. Updates lists every module
-// whose selected version changes, also where go.mod does not name it; one
+// whose selected version changes, also where go.mod does not name it. NotBuilt
+// is set where go.sum has no hash of the content, because the go command then
+// refuses to use it. An update
 // without an old version is new, or had no code in the build before. Removed lists modules the build no longer
 // has. With Problems, the other two are incomplete.
 type Result struct {
@@ -234,6 +236,7 @@ func (a analysis) compare(ctx context.Context, before, after buildList, oldSums,
 		result.Updates = append(result.Updates, facts.Update{
 			Datasource: facts.Go, Package: modulePath, OldVersion: old.Version, NewVersion: next.Version,
 			OldDigest: pinned(oldSums[old]), NewDigest: digest, Kind: classify(old.Version, next.Version),
+			NotBuilt: newSums[next].Content == "",
 		})
 	}
 	for _, modulePath := range slices.Sorted(maps.Keys(before.selected)) {

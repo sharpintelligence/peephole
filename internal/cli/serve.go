@@ -62,6 +62,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	public := guardedhttp.NewClient()
 	modules := gomodule.NewClient(gomodule.Options{
 		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
+		LogHeads: database,
 	})
 	registry := &metrics.Registry{}
 	endpoints := []endpoint{{settings.Listen, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger)}}

@@ -183,19 +183,19 @@ type candidate struct {
 
 // replacement returns the newest patch release that followed quickly after
 // the given version, which usually means that version was broken.
-func replacement(current string, published time.Time, candidates []candidate) string {
+func replacement(current string, published time.Time, candidates []candidate) (name string, at *time.Time) {
 	base, _ := version.Parse(current)
-	best, name := base, ""
+	best := base
 	for _, other := range candidates {
 		parsed, _ := version.Parse(other.version)
 		if !parsed.SameMinor(base) || !parsed.SameFlavour(base) || parsed.Compare(best) <= 0 {
 			continue
 		}
 		if gap := other.at.Sub(published); gap <= quickReplacement {
-			best, name = parsed, other.version
+			best, name, at = parsed, other.version, &other.at
 		}
 	}
-	return name
+	return name, at
 }
 
 func compareDigest(pinned, published string) facts.ContentState {

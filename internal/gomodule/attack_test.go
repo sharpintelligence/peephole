@@ -1,6 +1,8 @@
 package gomodule_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -228,6 +230,23 @@ func TestContentOfAVersionThatIsOnlyCompared(t *testing.T) {
 	}
 }
 
+// TestAModuleThatIsNotBuiltCannotBe imports a package of such a module. The
+// go command refuses, so what is recorded as not built is certain.
+func TestAModuleThatIsNotBuiltCannotBe(t *testing.T) {
+	t.Parallel()
+
+	before := newProject(t, "example.com/hint v1.0.0")
+	after := before.settle(t, "example.com/hint v1.1.0")
+	result, err := newInternet(t, nil).client().Analyze(t.Context(), before.change(after))
+	if err != nil || !slices.Contains(summary(result), "helper v1.0.0->v1.1.0 minor not built") {
+		t.Fatalf("updates %q, problems %q, error %v", summary(result), result.Problems, err)
+	}
+	after.imports = append(slices.Clone(after.imports), "example.com/helper")
+	if selected, err := after.judge(t); err == nil {
+		t.Errorf("the go command builds it: %v", selected)
+	}
+}
+
 func TestDependencyWithAStrangeModuleFile(t *testing.T) {
 	t.Parallel()
 
@@ -419,6 +438,66 @@ func TestRewrittenDatabase(t *testing.T) {
 	mustKnow(world.client(), "example.com/extra v1.0.0", "example.com/deep v0.1.0", "example.com/deep v0.2.0", "example.com/deep v0.3.0")
 	if _, err := client.Hashes(t.Context(), parseVersion("example.com/tool v1.3.0")); err == nil {
 		t.Error("a log with another history is accepted")
+	}
+}
+
+type savedHeads struct {
+	heads    map[string][]byte
+	failure  error
+	conflict bool
+}
+
+func (s *savedHeads) LogHead(_ context.Context, verifier string) ([]byte, error) {
+	return s.heads[verifier], s.failure
+}
+
+func (s *savedHeads) SaveLogHead(_ context.Context, verifier string, _, next []byte) (bool, error) {
+	if s.conflict {
+		s.conflict = false
+		return false, nil
+	}
+	s.heads[verifier] = next
+	return true, nil
+}
+
+// TestRewrittenDatabaseAfterARestart has nothing in memory to compare with.
+func TestRewrittenDatabaseAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	world := newInternet(t, nil)
+	heads := &savedHeads{heads: map[string][]byte{}, conflict: true}
+	ask := func(version string) error {
+		client := gomodule.NewClient(gomodule.Options{
+			HTTP: world.server.Client(), Proxy: world.server.URL, ChecksumDatabase: world.server.URL + "/sums", Keys: world.keys, LogHeads: heads,
+		})
+		_, err := client.Hashes(t.Context(), parseVersion(version))
+		return err
+	}
+	for _, version := range []string{"example.com/web v1.0.0", "example.com/web v1.2.3"} {
+		if err := ask(version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(heads.heads) != len(world.keys) {
+		t.Errorf("%d heads are saved for %d keys", len(heads.heads), len(world.keys))
+	}
+	for name := range heads.heads {
+		if !strings.HasPrefix(name, databaseName+"+") || strings.Count(name, "+") != 1 {
+			t.Errorf("the head is saved for %q", name)
+		}
+	}
+	world.restartDatabase()
+	for _, version := range []string{"example.com/extra v1.0.0", "example.com/deep v0.1.0", "example.com/deep v0.2.0", "example.com/deep v0.3.0"} {
+		if _, err := world.client().Hashes(t.Context(), parseVersion(version)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ask("example.com/tool v1.3.0"); err == nil || !strings.Contains(err.Error(), "inconsistent") {
+		t.Errorf("a log with another history after a restart: %v", err)
+	}
+	heads.failure = errors.New("down")
+	if err := ask("example.com/web v1.0.0"); err == nil {
+		t.Error("the state of the log could not be read, and the answer counts")
 	}
 }
 

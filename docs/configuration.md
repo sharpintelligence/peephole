@@ -149,7 +149,7 @@ A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` an
 Rules can only allow updates of container images pinned by tag and digest, and of Go modules. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
 - `datasources`: `docker` for images and `go` for Go modules. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
-- For `go`, a pull request needs a rule for every module that moves, also for those `go.mod` does not name.
+- For `go`, a pull request needs a rule for every module that moves and can be compiled, also if `go.mod` does not name it. Modules that are [not built](architecture.md#go-modules) need none.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.

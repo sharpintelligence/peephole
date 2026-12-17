@@ -118,6 +118,20 @@ func (p project) change(after project) gomodule.Change {
 	return gomodule.Change{Owner: owner, Before: p.files, After: after.files}
 }
 
+// compiled returns the modules that provide a package to the build or its tests.
+func (p project) compiled(t *testing.T) map[string]bool {
+	t.Helper()
+	output, err := goCommand(t, p.write(t), "list", "-mod=readonly", "-deps", "-test", "-f", "{{with .Module}}{{.Path}}{{end}}", "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	for line := range strings.Lines(output) {
+		used[strings.TrimSpace(line)] = true
+	}
+	return used
+}
+
 // approvable reports whether nothing in the result needs a person.
 func approvable(result gomodule.Result) bool {
 	for _, update := range result.Updates {
@@ -146,7 +160,11 @@ func mustAgree(t *testing.T, before map[string]string, after project, result gom
 	if err != nil {
 		t.Fatalf("the go command refuses what was accepted: %v", err)
 	}
+	used := after.compiled(t)
 	for _, update := range result.Updates {
+		if update.NotBuilt && used[update.Package] {
+			t.Errorf("%s is recorded as not built, and the go command compiles it", update.Package)
+		}
 		if update.OldVersion != "" && want[update.Package] != update.OldVersion {
 			t.Errorf("%s was at %s, not at %s", update.Package, want[update.Package], update.OldVersion)
 		}
@@ -164,6 +182,11 @@ func summary(result gomodule.Result) []string {
 	var lines []string
 	for _, update := range result.Updates {
 		lines = append(lines, fmt.Sprintf("%s %s->%s %s", strings.TrimPrefix(update.Package, "example.com/"), update.OldVersion, update.NewVersion, update.Kind))
+	}
+	for index, update := range result.Updates {
+		if update.NotBuilt {
+			lines[index] += " not built"
+		}
 	}
 	for _, removed := range result.Removed {
 		lines = append(lines, "removed "+strings.TrimPrefix(removed, "example.com/"))
@@ -187,12 +210,12 @@ func TestUpdates(t *testing.T) {
 		{"indirect module disappears", []string{"example.com/slim v1.0.0", "example.com/old v1.0.0"}, []string{"example.com/slim v1.1.0"}, []string{"slim v1.0.0->v1.1.0 minor", "removed extra v1.0.0"}, true},
 		{"without go.mod file", []string{"example.com/legacy v2.0.0+incompatible"}, []string{"example.com/legacy v2.1.0+incompatible"}, []string{"legacy v2.0.0+incompatible->v2.1.0+incompatible minor"}, true},
 		{"without a tag", []string{"example.com/nightly " + nightlyOld}, []string{"example.com/nightly " + nightlyNew}, []string{"nightly " + nightlyOld + "->" + nightlyNew + " major"}, true},
-		{"module that only takes part in the selection", []string{"example.com/hint v1.0.0"}, []string{"example.com/hint v1.1.0"}, []string{"helper v1.0.0->v1.1.0 minor", "hint v1.0.0->v1.1.0 minor"}, true},
+		{"module that only takes part in the selection", []string{"example.com/hint v1.0.0"}, []string{"example.com/hint v1.1.0"}, []string{"helper v1.0.0->v1.1.0 minor not built", "hint v1.0.0->v1.1.0 minor"}, true},
 		{
 			"modules the selection sees only through an unpruned one",
 			[]string{"example.com/ancient v1.0.0"},
 			[]string{"example.com/ancient v1.1.0"},
-			[]string{"ancient v1.0.0->v1.1.0 minor", "helper v1.0.0->v1.1.0 minor", "hint v1.0.0->v1.1.0 minor", "relay v1.0.0->v1.1.0 minor"},
+			[]string{"ancient v1.0.0->v1.1.0 minor", "helper v1.0.0->v1.1.0 minor not built", "hint v1.0.0->v1.1.0 minor not built", "relay v1.0.0->v1.1.0 minor not built"},
 			true,
 		},
 		{"new module", []string{"example.com/tool v1.3.0"}, []string{"example.com/tool v1.4.0"}, nil, false},

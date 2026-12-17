@@ -15,7 +15,7 @@ import (
 
 const (
 	nameLimit   = 120
-	detailLimit = 240
+	detailLimit = 400
 	noteLimit   = 400
 	listLimit   = 25
 	quoteLimit  = 600
@@ -99,6 +99,9 @@ func describe(update facts.Update) string {
 	}
 	if update.Release.PublishedAt != nil {
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
+	}
+	if update.NotBuilt {
+		dated += ", not built"
 	}
 	return fmt.Sprintf("%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }

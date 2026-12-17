@@ -108,6 +108,32 @@ func TestEnrich(t *testing.T) {
 	}
 }
 
+func TestWhatTheSuccessorFixes(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		events    string
+		successor string
+		want      []string
+	}{
+		"fixed in it":         {`{"introduced": "0"}, {"fixed": "1.3.1"}`, "v1.3.1", []string{"GO-1"}},
+		"not fixed in it":     {`{"introduced": "0"}, {"fixed": "1.3.2"}`, "v1.3.1", nil},
+		"fixed by the update": {`{"introduced": "0"}, {"fixed": "1.3.0"}`, "v1.3.1", nil},
+		"no successor":        {`{"introduced": "0"}, {"fixed": "1.3.1"}`, "", nil},
+	} {
+		database, _ := newDatabase(t, map[string]string{"/index/modules.json": `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}]}]`, "/ID/GO-1.json": affecting(test.events)})
+		update := moving(web, "v1.2.3", "v1.3.0")
+		update.Release.SupersededBy = test.successor
+		snapshot := facts.Snapshot{Updates: []facts.Update{update}}
+		if err := database.Enrich(t.Context(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if got := identifiers(snapshot.Advisories.Updates[0].FixedNext); !slices.Equal(got, test.want) {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
+	}
+}
+
 func TestOtherUpdatesAreLeftAlone(t *testing.T) {
 	t.Parallel()
 

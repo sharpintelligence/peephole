@@ -1,0 +1,14 @@
+{
+  "sha": "f60f3913dadcd73bd6bc07982ece93d705bf74bc",
+  "url": "https://api.github.com/repos/jdx/mise-action/git/trees/f60f3913dadcd73bd6bc07982ece93d705bf74bc",
+  "truncated": false,
+  "tree": [
+    {
+      "path": "action.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ad5068ff6ed434afab243eb630a110ffb8811d53",
+      "size": 9686
+    }
+  ]
+}

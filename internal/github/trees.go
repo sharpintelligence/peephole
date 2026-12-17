@@ -49,11 +49,16 @@ func (c *Client) MergeBase(ctx context.Context, repository, base, head string) (
 
 // Tree lists every file of a commit, without directories.
 func (c *Client) Tree(ctx context.Context, repository, commit string) ([]TreeEntry, error) {
+	return c.Upstream(repository).Tree(ctx, repository, commit)
+}
+
+// Tree lists every file of a commit, without directories.
+func (u Upstream) Tree(ctx context.Context, repository, commit string) ([]TreeEntry, error) {
 	var tree struct {
 		Entries   []TreeEntry `json:"tree"`
 		Truncated bool        `json:"truncated"`
 	}
-	if _, err := c.get(ctx, repository, c.endpoint(url.Values{"recursive": {"1"}}, repositoryEndpoint(repository, "git", "trees", commit)...), &tree); err != nil {
+	if _, err := u.client.get(ctx, u.credentialRepository, u.client.endpoint(url.Values{"recursive": {"1"}}, repositoryEndpoint(repository, "git", "trees", commit)...), &tree); err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}
 	if tree.Truncated || len(tree.Entries) == 0 {
@@ -70,11 +75,16 @@ func (c *Client) Tree(ctx context.Context, repository, commit string) ([]TreeEnt
 
 // Blob returns the content of a file.
 func (c *Client) Blob(ctx context.Context, repository, sha string) ([]byte, error) {
+	return c.Upstream(repository).Blob(ctx, repository, sha)
+}
+
+// Blob returns the content of a file.
+func (u Upstream) Blob(ctx context.Context, repository, sha string) ([]byte, error) {
 	var blob struct {
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`
 	}
-	if _, err := c.get(ctx, repository, c.endpoint(nil, repositoryEndpoint(repository, "git", "blobs", sha)...), &blob); err != nil {
+	if _, err := u.client.get(ctx, u.credentialRepository, u.client.endpoint(nil, repositoryEndpoint(repository, "git", "blobs", sha)...), &blob); err != nil {
 		return nil, fmt.Errorf("read file: %w", err)
 	}
 	if blob.Encoding != base64Encoding {

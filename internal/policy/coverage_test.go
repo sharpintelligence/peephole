@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"io/fs"
 	"os"
 	"regexp"
 	"testing"
@@ -13,9 +14,13 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tests, err := os.ReadFile("decision_test.go")
-	if err != nil {
-		t.Fatal(err)
+	var tests []byte
+	for _, name := range []string{"decision_test.go", "datasources_test.go"} {
+		content, err := fs.ReadFile(os.DirFS("."), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tests = append(tests, content...)
 	}
 	declared := regexp.MustCompile(`(?m)^\t(\w+)\s+Code = "`).FindAllSubmatch(source, -1)
 	const verdictCodes = 10

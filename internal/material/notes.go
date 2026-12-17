@@ -51,10 +51,15 @@ var (
 	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
 )
 
-// sourceOf returns the operator's mapping, or for an image on GitHub's own
+// sourceOf returns the repository of an action, or for an image the operator's
+// mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
 // never used: whoever publishes the image writes them.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
+	if update.Datasource == facts.GitHubActions {
+		repository := facts.ActionRepository(update.Package)
+		return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
+	}
 	if update.Datasource != facts.Container {
 		return policy.ReleaseSource{}, false
 	}

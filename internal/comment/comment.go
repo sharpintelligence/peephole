@@ -68,6 +68,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s\n", describe(update))
 		}
 	}
+	text.WriteString(renderActions(snapshot.Updates))
 	if len(snapshot.Removed) > 0 {
 		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
 	}

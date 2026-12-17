@@ -25,8 +25,6 @@ const (
 	versionPrefix    = "sha256:"
 )
 
-var approvable = []facts.Datasource{facts.Container, facts.Go}
-
 // ErrInvalid wraps every problem found in a policy file.
 var ErrInvalid = errors.New("invalid policy")
 
@@ -174,8 +172,8 @@ func (r Rule) problems(found *problemList) {
 		}
 	}
 	for _, datasource := range r.Datasources {
-		if !slices.Contains(approvable, datasource) {
-			found.add("%s: datasource %q cannot be approved, only %s and %s can", field, datasource, facts.Container, facts.Go)
+		if _, covered := approvable[datasource]; !covered {
+			found.add("%s: datasource %q cannot be approved, only %s can", field, datasource, approvableNames())
 		}
 	}
 	for _, kind := range r.Kinds {

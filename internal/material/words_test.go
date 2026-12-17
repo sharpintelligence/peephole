@@ -10,6 +10,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/review"
 )
 
@@ -361,9 +362,9 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 func TestMoreLinesWithAWordThanPartsAreCounted(t *testing.T) {
 	t.Parallel()
 
-	const lines = 900
+	const lines = 1200
 	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "big.md": strings.Repeat("the store is called postgres "+strings.Repeat("and so on ", 80)+"\n\n", lines)})
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (901 lines)") {
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (1201 lines)") {
 		t.Errorf("obstacles %q", found.obstacles)
 	}
 }
@@ -375,5 +376,27 @@ func TestAShortNameIsFoundInItsPlaces(t *testing.T) {
 	found := collect(t, gitHub, image("gcc", "14.2.0", "14.2.1"))
 	if want := (review.Mention{Path: "build.sh", Line: 1, Text: "run gcc:$RELEASE"}); !slices.Contains(found.Mentions, want) {
 		t.Errorf("mentions = %+v, obstacles %q", found.Mentions, found.obstacles)
+	}
+}
+
+// TestTheSearchLooksAtNothingAgainAndAgain counts instead of measuring time.
+func TestTheSearchLooksAtNothingAgainAndAgain(t *testing.T) {
+	t.Parallel()
+
+	const size, times = 40 << 10, 12
+	for name, text := range map[string]string{
+		"one line":                "postgres ",
+		"one line with a version": "postgres 17.2 ",
+		"versions far away":       "17.2 " + strings.Repeat("x ", 150) + "postgres " + strings.Repeat("y ", 150),
+		"a paragraph":             "the postgres here\n",
+		"short lines":             "postgres\n",
+		"many paragraphs":         "the postgres here\n\n",
+		"images":                  "image: postgres:17.2\n",
+		"other lines":             "nothing\n",
+	} {
+		text = strings.Repeat(text, size/len(text))
+		if looked := material.LookedAt(text+"postgres", image("docker.io/library/postgres", "18.6.1", "18.7.0")); looked > times*len(text) || looked < len(text) {
+			t.Errorf("%s: looked %d times at %d characters", name, looked, len(text))
+		}
 	}
 }

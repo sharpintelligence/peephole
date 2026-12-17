@@ -66,13 +66,21 @@ func newWord(name string, versions ...string) word {
 	return word{name: name, in: regexp.MustCompile(strings.Join(places, "|")), version: regexp.MustCompile(strings.Join(about, "|"))}
 }
 
+// needles is what is looked for. It counts the characters and lines that are
+// looked at, so that a test notices if one is looked at again and again.
 type needles struct {
-	texts map[relevance][]string
-	words []word
+	texts  map[relevance][]string
+	words  []word
+	looked *int
+}
+
+func (n needles) lookAt(text string) string {
+	*n.looked += len(text)
+	return text
 }
 
 func needlesFor(updates []facts.Update) needles {
-	wanted := needles{texts: map[relevance][]string{}}
+	wanted := needles{texts: map[relevance][]string{}, looked: new(int)}
 	add := func(level relevance, text string) {
 		wanted.texts[level] = append(wanted.texts[level], strings.ToLower(text))
 	}
@@ -100,7 +108,7 @@ func needlesFor(updates []facts.Update) needles {
 // withPublishers also looks for other images of the same publisher, which is
 // worth it only next to a changed file.
 func withPublishers(wanted needles, updates []facts.Update) needles {
-	extended := needles{texts: maps.Clone(wanted.texts), words: wanted.words}
+	extended := needles{texts: maps.Clone(wanted.texts), words: wanted.words, looked: wanted.looked}
 	for _, update := range updates {
 		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
 		if publisher != officialImages {
@@ -121,6 +129,7 @@ func (n needles) anywhereIn(lowered string) bool {
 }
 
 func (n needles) has(level relevance, lowered string) bool {
+	lowered = n.lookAt(lowered)
 	return slices.ContainsFunc(n.texts[level], func(text string) bool { return strings.Contains(lowered, text) })
 }
 
@@ -152,7 +161,7 @@ func (n needles) namedIn(lowered []string) namedLines {
 		default:
 			named[index] = n.levelOf(line)
 		}
-		if named[index] == onlyNamedByWord && slices.ContainsFunc(lowered[max(0, index-1):min(len(lowered), index+2)], hasVersionKey) {
+		if named[index] == onlyNamedByWord && slices.ContainsFunc(lowered[max(0, index-1):min(len(lowered), index+2)], func(line string) bool { return hasVersionKey(n.lookAt(line)) }) {
 			named[index] = namedByPart
 		}
 	}
@@ -176,7 +185,7 @@ func (n needles) levelOf(lowered string) relevance {
 		if len(found) == 0 {
 			continue
 		}
-		if word.in.MatchString(lowered) || near(found, word.version.FindAllStringIndex(lowered, -1)) {
+		if word.in.MatchString(n.lookAt(lowered)) || n.near(found, word.version.FindAllStringIndex(n.lookAt(lowered), -1)) {
 			return namedByPart
 		}
 		level = onlyNamedByWord
@@ -198,11 +207,13 @@ func placesOf(name, lowered string) [][]int {
 
 // near reports whether any two places of the lists, which are in order, are
 // close together.
-func near(words, versions [][]int) bool {
+func (n needles) near(words, versions [][]int) bool {
 	next := 0
 	for _, word := range words {
+		*n.looked++
 		for next < len(versions) && versions[next][1]+besideVersion < word[0] {
 			next++
+			*n.looked++
 		}
 		if next < len(versions) && versions[next][0] <= word[1]+besideVersion {
 			return true

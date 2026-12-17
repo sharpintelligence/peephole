@@ -3,6 +3,7 @@ package material_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,6 +90,18 @@ func readIn(bundles []review.Bundle, question review.Question) map[string]string
 	return places
 }
 
+func shownTwice(lines []review.Mention) string {
+	seen := map[string]bool{}
+	for _, line := range lines {
+		place := fmt.Sprintf("%s:%d", line.Path, line.Line)
+		if seen[place] {
+			return place
+		}
+		seen[place] = true
+	}
+	return ""
+}
+
 func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 	t.Parallel()
 
@@ -115,6 +128,11 @@ func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 			t.Fatal(err)
 		}
 		most = max(most, len(bundles))
+		for _, bundle := range bundles {
+			if twice := shownTwice(slices.Concat(bundle.Material.Mentions, bundle.Material.OtherLines)); twice != "" {
+				t.Fatalf("seed %d, part %d of %d: %s is shown twice", seed, bundle.Part, len(bundles), twice)
+			}
+		}
 		shown := readIn(bundles, review.ShouldExist)
 		for place, text := range expected(files) {
 			if shown[place] != text {

@@ -256,7 +256,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	paragraphs, goesOn := paragraphsWith(lines, named)
+	paragraphs, goesOn := wanted.paragraphsWith(lines, named)
 	if change.IsWorkflow(name) {
 		paragraphs = inPlace(content, paragraphs)
 	}
@@ -307,13 +307,14 @@ func blocksOf(lines []string) []block {
 // paragraphsWith returns the lines of every paragraph in which something is
 // named, each with the paragraph before it, which often introduces a list, in
 // order, and where a paragraph goes on that is too long to show.
-func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
+func (n needles) paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
 	blocks := blocksOf(lines)
 	goesOn = map[int]review.More{}
 	next := 0
 	show := func(first, last int) {
 		for index := max(first, next); index <= last; index++ {
 			shown = append(shown, index)
+			*n.looked++
 		}
 		next = max(next, last+1)
 	}
@@ -321,6 +322,7 @@ func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[i
 		if level <= unrelated {
 			continue
 		}
+		*n.looked++
 		around := blocks[index]
 		first, last := max(around.first, index-paragraphSide), min(around.last, index+paragraphSide)
 		if last < around.last {

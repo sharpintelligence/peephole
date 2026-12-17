@@ -29,7 +29,7 @@ func newBundle(snapshot facts.Snapshot, material review.Material) (review.Bundle
 const (
 	noteBytes   = 16 << 10
 	promptBytes = 48 << 10
-	mostParts   = 8
+	mostParts   = 10
 	mostNotes   = 4
 )
 
@@ -291,8 +291,8 @@ func TestMoreOtherLinesThanPartsGoToAPerson(t *testing.T) {
 	t.Parallel()
 
 	for name, material := range map[string]review.Material{
-		"alone":                   {OtherLines: otherLines(1450)},
-		"with long release notes": {ReleaseNotes: releases(noteBytes*2, noteBytes*2), OtherLines: otherLines(1250)},
+		"alone":                   {OtherLines: otherLines(1850)},
+		"with long release notes": {ReleaseNotes: releases(noteBytes*2, noteBytes*2), OtherLines: otherLines(1650)},
 	} {
 		bundles, err := review.NewBundles(facts.Snapshot{}, material)
 		want := fmt.Sprintf("the repository lines: the paragraphs with the name of an update or a word of it are more than can be read in parts (%d lines)", len(material.OtherLines))

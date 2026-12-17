@@ -25,7 +25,7 @@ const (
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
-	maxParts           = 8
+	maxParts           = 10
 	maxNoteParts       = 4
 	moreAbove          = "[more lines stand directly above and are not shown]\n"
 	moreBelow          = "[more lines stand directly below and are not shown]\n"

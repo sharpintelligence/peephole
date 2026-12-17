@@ -103,7 +103,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
 		),
-		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
+		Repositories: settings.Repositories, Interval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
 	var listeners []net.Listener
@@ -163,7 +163,7 @@ func publisherFor(settings *config.Config, claims report.Claims, owner string, l
 func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
 	return report.Options{
 		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
-		PollInterval: settings.Interval(), ScanConfigured: len(enrichers(settings, nil, nil, nil)) > 0, Now: time.Now,
+		PollInterval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, ScanConfigured: len(enrichers(settings, nil, nil, nil)) > 0, Now: time.Now,
 	}
 }
 

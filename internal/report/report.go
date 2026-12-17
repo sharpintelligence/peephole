@@ -10,6 +10,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -24,6 +25,7 @@ type Source interface {
 	OpenAt(ctx context.Context, instant time.Time) ([]store.PullState, error)
 	ClosedBetween(ctx context.Context, from, to time.Time) ([]store.PullState, error)
 	DecisionActivity(ctx context.Context, repositories []string, from, to time.Time) (store.Activity, error)
+	Unanswered(ctx context.Context, subject facts.Subject, at time.Time) (review.Unanswered, error)
 	PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error)
 }
 
@@ -34,13 +36,15 @@ type Delivery interface {
 
 // Options say what a report covers. Delivery may be nil, which makes the
 // health "not known". ScanConfigured says whether an advisory scanner is
-// expected to report on image updates.
+// expected to report on image updates. MaxAttempts is how often a review can
+// be claimed within a day.
 type Options struct {
 	Source         Source
 	Deployments    DeploymentHistory
 	Delivery       Delivery
 	Repositories   []string
 	PollInterval   time.Duration
+	MaxAttempts    int
 	ScanConfigured bool
 	Now            func() time.Time
 }
@@ -56,6 +60,13 @@ type Entry struct {
 	Outcome    policy.Outcome
 	Reasons    []policy.Reason
 	Waiting    time.Duration
+}
+
+// Silence is an update that waits for a verdict although runners claimed its
+// review again and again.
+type Silence struct {
+	Entry  Entry
+	Claims review.Unanswered
 }
 
 // SecurityFix is an advisory that the scanner reports as fixed by an update.
@@ -110,6 +121,7 @@ type Report struct {
 	Held         []Entry
 	NeedsPerson  []Entry
 	Security     Security
+	Silent       []Silence
 	Oldest       []Entry
 	Activity     store.Activity
 	Changes      []Change
@@ -158,6 +170,10 @@ func Build(ctx context.Context, options Options, period Period) (Report, error) 
 		}
 	}
 	report.Security = securityOf(atEnd, endState)
+	report.Silent, err = silences(ctx, options, atEnd, endState)
+	if err != nil {
+		return Report{}, err
+	}
 	report.Oldest = oldest(atEnd, endState)
 	report.Changes = changes(period, atEnd, atStart, closed, endState)
 	report.Health, err = assess(ctx, options, period, now, report.Security, report.Deployments, repositoryURLs(atEnd, atStart, closed))
@@ -208,6 +224,24 @@ func securityOf(open []store.PullState, at time.Time) Security {
 		}
 	}
 	return security
+}
+
+func silences(ctx context.Context, options Options, open []store.PullState, at time.Time) ([]Silence, error) {
+	var silent []Silence
+	for _, state := range open {
+		if !(policy.Decision{Reasons: state.Reasons}).AwaitsReview() {
+			continue
+		}
+		subject := facts.Subject{Repository: state.Repository, Number: state.Number, HeadSHA: state.HeadSHA, BaseBranch: state.BaseBranch}
+		claims, err := options.Source.Unanswered(ctx, subject, at)
+		if err != nil {
+			return nil, err
+		}
+		if claims.WorthTelling(options.MaxAttempts) {
+			silent = append(silent, Silence{Entry: entryOf(state, at), Claims: claims})
+		}
+	}
+	return silent, nil
 }
 
 func oldest(open []store.PullState, at time.Time) []Entry {

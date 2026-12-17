@@ -1,0 +1,8 @@
+listen: 8080
+upstreams:
+  - name: shop
+    address: shop:3000
+    weight: double
+  - name: office
+    address: office:3000
+log: short

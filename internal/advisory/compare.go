@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const cvePrefix = "CVE-"
@@ -34,12 +35,14 @@ type Package struct {
 
 // Contents is what a scanner found in one image. System is the distribution
 // and its version, such as "debian 13". With SystemUnsupported the
-// database lacks vulnerabilities of its distribution.
+// database lacks vulnerabilities of its distribution. Settings are the entries
+// of the image configuration by name, as JSON, and nil if they are not known.
 type Contents struct {
-	Packages          []Package `json:"packages"`
-	Findings          []Finding `json:"findings"`
-	SystemUnsupported bool      `json:"system_unsupported,omitempty"`
-	System            string    `json:"system,omitempty"`
+	Packages          []Package         `json:"packages"`
+	Findings          []Finding         `json:"findings"`
+	SystemUnsupported bool              `json:"system_unsupported,omitempty"`
+	System            string            `json:"system,omitempty"`
+	Settings          map[string]string `json:"settings,omitempty"`
 }
 
 // Programs says what the old image can start and the new one cannot.
@@ -49,12 +52,22 @@ type Programs struct {
 	MissingAtStart string   `json:"missing_at_start,omitempty"`
 }
 
-// Image is the old and the new image for one platform. Programs is nil if the files could not be compared.
+// ChangedFiles says which files differ between the old and the new image. Changed can
+// be fewer than Total. Replaced counts those that are left out because they
+// belong to a package of the distribution that has another version.
+type ChangedFiles struct {
+	Changed  []rootfs.FileChange `json:"changed"`
+	Total    int                 `json:"total"`
+	Replaced int                 `json:"replaced"`
+}
+
+// Image is the old and the new image for one platform. Programs and Files are nil if the files could not be compared.
 type Image struct {
-	Platform string    `json:"platform"`
-	Old      Contents  `json:"old"`
-	New      Contents  `json:"new"`
-	Programs *Programs `json:"programs"`
+	Platform string        `json:"platform"`
+	Old      Contents      `json:"old"`
+	New      Contents      `json:"new"`
+	Programs *Programs     `json:"programs"`
+	Files    *ChangedFiles `json:"files,omitempty"`
 }
 
 // Comparison is the difference between two sets of images. Lost is what

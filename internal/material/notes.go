@@ -210,7 +210,7 @@ func (d *Desk) addNamedRelease(ctx context.Context, repository string, source po
 }
 
 func onlyDigest(update facts.Update) bool {
-	return update.OldVersion != "" && update.OldVersion == update.NewVersion
+	return update.OnlyDigest()
 }
 
 // establishRebuilds answers what only release notes could say when every image

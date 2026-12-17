@@ -3,6 +3,7 @@ package imagescan_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -265,5 +266,68 @@ func TestWorkerNamesPlatformsThatAreNotOffered(t *testing.T) {
 	}
 	if report := server.finished[0].Report; report == nil || !slices.Equal(report.NotOffered, []string{"linux/arm64"}) {
 		t.Errorf("report = %+v", report)
+	}
+}
+
+func TestWorkerReportsFilesAndSettings(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, images := newWorker(t, server)
+	images.old = []registry.Image{{Platform: "linux/amd64"}}
+	images.new = images.old
+	server.job.Platforms = []string{"linux/amd64"}
+	long := strings.Repeat("x", 600)
+	scans := 0
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
+		scans++
+		scanned := contents()
+		scanned.Findings = []advisory.Finding{}
+		version := fmt.Sprintf("3.%d", scans)
+		scanned.Packages = []advisory.Package{{Name: "deb:openssl", Version: version}}
+		scanned.Settings = map[string]string{"config.User": `"app"`, "config.Labels.long": long + version, "config.Labels.\u202e": "1"}
+		for _, path := range []string{"/usr/bin/openssl", "/srv/a\tb", "/srv/plain"} {
+			scanned.Files.Add(path, rootfs.Entry{Type: rootfs.Regular, Digest: version})
+		}
+		scanned.Files.Own("/usr/bin/openssl", "deb:openssl")
+		return scanned, nil
+	}
+	if worked, err := worker.Once(t.Context()); !worked || err != nil || len(server.finished) != 1 || server.finished[0].Failure != "" {
+		t.Fatalf("worked %t, error %v, finished %+v", worked, err, server.finished)
+	}
+	image := server.finished[0].Images[0]
+	files := image.Files
+	if files == nil || files.Total != 2 || files.Replaced != 1 || files.Changed[1].Path != "/srv/plain" || !strings.HasPrefix(files.Changed[0].Path, `"/srv/a\tb" sha256:`) {
+		t.Errorf("files = %+v", files)
+	}
+	old, current := image.Old.Settings, image.New.Settings
+	if len(old) != 3 || old["config.User"] != `"app"` || old["config.Labels.long"] == current["config.Labels.long"] || len(old["config.Labels.long"]) > 500 {
+		t.Errorf("settings = %v and %v", old, current)
+	}
+}
+
+func TestWorkerLeavesOutWhatNobodyCouldRead(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, _ := newWorker(t, server)
+	scans := 0
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
+		scans++
+		scanned := contents()
+		scanned.Findings = []advisory.Finding{}
+		scanned.Settings = map[string]string{}
+		for index := range 2001 {
+			scanned.Settings[fmt.Sprintf("config.Env.V%d", index)] = "1"
+			scanned.Files.Add(fmt.Sprintf("/srv/%d-%d", scans, index), rootfs.Entry{Type: rootfs.Regular})
+		}
+		return scanned, nil
+	}
+	if _, err := worker.Once(t.Context()); err != nil || len(server.finished) != 1 || server.finished[0].Failure != "" {
+		t.Fatalf("error %v, finished %+v", err, server.finished)
+	}
+	image := server.finished[0].Images[0]
+	if image.New.Settings != nil || len(image.Files.Changed) != 2000 || image.Files.Total != 4002 {
+		t.Errorf("%d settings, %d files of %d", len(image.New.Settings), len(image.Files.Changed), image.Files.Total)
 	}
 }

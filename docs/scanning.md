@@ -73,6 +73,22 @@ Other packages without a usable version are listed as not judged.
 - **Introduced** means that the old image for the same platform has it in no package. One that moved to another package is unchanged. **Fixed** means that no package has it any more on any platform.
 - **Severity.** If databases disagree about a package, the distribution's own rating comes first. If packages or entries differ, the highest counts, for the old and the new image alike. Grype's `negligible` counts as `low`.
 
+## New content under the same tag
+
+When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say what changed, because there are none. The difference between the two images can. peephole records for every such update whether newer packages explain all of it. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
+
+| Part | Explained if |
+| --- | --- |
+| Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
+| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
+| Programs | None is gone |
+| Configuration | Every entry is the same. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
+| Files | Every file is the same, or belongs to a package of the distribution that is new or has another version. Harmless: the package database, the cache of the linker, logs of the installation, backups of debconf, the build number of Ubuntu in `/etc/cloud/build.info`, days of password changes, comments in `debian.sources`. Another type, mode or owner is never harmless. |
+
+**What nobody can see here:** which package a file belongs to is written in the image itself, so whoever publishes it could lie about that. The files of updated packages are not compared with what the distribution published, and what changed in them is not known. Extended attributes, such as the capabilities of a program, are not compared either.
+
+Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained.
+
 ## The scan worker
 
 Reading an image means parsing files written by strangers. The main process never does that. `peephole scan-worker` is a separate program with its own container image (`ghcr.io/sharpintelligence/peephole-scan-worker`), and holds only a scan token.
@@ -141,13 +157,24 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
       "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
       "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "known_exploited": false, "fix": "available", "package": "deb:libssl3", "url": "https://..."}]
     },
-    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []},
-    "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""}
+    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": [], "system": "debian 13.8", "settings": {"os": "\"linux\"", "config.User": "\"app\""}},
+    "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""},
+    "files": {"changed": [{"path": "/etc/ld.so.cache", "how": "content"}], "total": 1, "replaced": 12}
   }]
 }
 ```
 
 There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. Platforms of the job that neither image offers must be named in `not_offered`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package. `old` has `"system_unsupported": true` if the data for its distribution is incomplete. `programs.gone` lists what the old image can start and the new one cannot, by name and path; `programs` is `null` if the scanner does not list files.
+
+These fields serve the comparison of [new content under the same tag](#new-content-under-the-same-tag). A scanner may leave them out, and then the answer is not known:
+
+- `system`: the distribution and its version.
+- `settings`: every entry of the image configuration, with its value as JSON. Entries of `config` have the name `config.User` and so on, each variable is one (`config.Env.PATH`) and each label too (`config.Labels.maintainer`). Left out are empty values and `history`, `rootfs` and `container_config`, which record the build. At most 2000.
+- `files.changed`: every path that differs, at most 2000, with `total` for all. `how` is `added`, `gone`, `content`, `properties` (type, mode or owner), or `dates` and `comments` if nothing else in the file differs: the days of password changes in `/etc/shadow`, and comment lines in Debian's `debian.sources`. Files of a distribution's package that has another version are only counted, in `replaced`, unless such a file stays and has another mode or owner.
+
+A text that is too long or has characters nobody can see is quoted, cut and followed by its hash.
+
+Update peephole before its workers: it refuses fields it does not know.
 
 `severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `fix` is `available`, `none`, `refused` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `no-packages`, `unsupported-system`, `expired-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
 

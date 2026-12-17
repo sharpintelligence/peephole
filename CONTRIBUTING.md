@@ -41,13 +41,24 @@ One focused change with an imperative subject. `just check` passes, and behaviou
 
 Report vulnerabilities privately per [SECURITY.md](SECURITY.md). Contributions are accepted under Apache-2.0.
 
+## Release images
+
+A release tag publishes three images for linux/amd64 and linux/arm64: `ghcr.io/sharpintelligence/peephole`, `ghcr.io/sharpintelligence/peephole-render-worker` (helm and kustomize) and `ghcr.io/sharpintelligence/peephole-scan-worker` (Syft and Grype). Each has an SBOM and a build provenance attestation per platform, and a cosign signature. The release notes list the digest of every image, and the commands below are repeated there.
+
 ## Verifying a release image
 
 ```sh
-cosign verify ghcr.io/sharpintelligence/peephole@sha256:<digest> \
-  --certificate-identity-regexp '^https://github.com/sharpintelligence/peephole/\.github/workflows/release\.yml@refs/tags/v' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/sharpintelligence/peephole@sha256:<digest> \
-  --repo sharpintelligence/peephole \
-  --signer-workflow sharpintelligence/peephole/.github/workflows/release.yml
+for image in peephole peephole-render-worker peephole-scan-worker; do
+  reference=ghcr.io/sharpintelligence/$image@sha256:<digest of that image>
+  cosign verify "$reference" \
+    --certificate-identity-regexp '^https://github.com/sharpintelligence/peephole/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  gh attestation verify "oci://$reference" \
+    --repo sharpintelligence/peephole \
+    --signer-workflow sharpintelligence/peephole/.github/workflows/release.yml
+done
 ```
+
+## Updating the pinned tools
+
+helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the four `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). Syft is also pinned in the release workflow, and Renovate updates both.

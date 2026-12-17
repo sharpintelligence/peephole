@@ -51,6 +51,7 @@ type Decision struct {
 func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now time.Time) Decision {
 	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
+	decision.Notes = append(decision.Notes, p.ignoredNotes(snapshot)...)
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))
 		for _, detail := range slices.Compact(details) {
@@ -125,4 +126,14 @@ func refuseVerdict(verdict *review.Verdict, subject facts.Subject, now time.Time
 	default:
 		return Reason{}, false
 	}
+}
+
+func (p *Policy) ignoredNotes(snapshot facts.Snapshot) []string {
+	var notes []string
+	for _, check := range snapshot.Checks {
+		if status, ignored := p.ignoredWhilePending(check); ignored {
+			notes = append(notes, fmt.Sprintf("the status %s is pending and was ignored, as the policy says, because %s set it", status.Context, status.SetBy.Login))
+		}
+	}
+	return notes
 }

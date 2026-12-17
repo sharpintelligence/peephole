@@ -151,7 +151,7 @@ What remains: someone who breaks out of helm *and* the sandbox controls a worker
 
 ### Running it
 
-Build the image with `just render-worker-image`. It contains helm and kustomize, pinned by version and SHA-256 in the `Dockerfile`. It needs Linux 5.13 or later with Landlock enabled, on amd64 or arm64, and refuses to start otherwise.
+Use `ghcr.io/sharpintelligence/peephole-render-worker`, pinned by digest, or build it with `just render-worker-image`. It contains helm and kustomize, pinned by version and SHA-256 in the `Dockerfile`. It needs Linux 5.13 or later with Landlock enabled, on amd64 or arm64, and refuses to start otherwise.
 
 ```yaml
 apiVersion: apps/v1
@@ -167,7 +167,7 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: worker
-          image: registry.example/peephole-render-worker@sha256:<digest>
+          image: ghcr.io/sharpintelligence/peephole-render-worker@sha256:<digest>
           ports: [{containerPort: 8081}]
           readinessProbe: {httpGet: {path: /healthz, port: 8081}}
           resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 2Gi}}

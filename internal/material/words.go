@@ -13,9 +13,8 @@ import (
 const (
 	shortestName      = 4
 	versionComponents = 3
-	leastAround       = 50
 	besideVersion     = 200
-	cutMark           = "…"
+	maxShownLine      = 48 << 10
 )
 
 // relevance orders lines: what still names the old version or digest is most
@@ -24,7 +23,8 @@ const (
 type relevance int
 
 const (
-	unrelated relevance = iota
+	tooLongToShow relevance = iota - 1
+	unrelated
 	onlyNamedByWord
 	namedByPart
 	namedInFull
@@ -139,125 +139,78 @@ func (n needles) anywhereIn(text string) bool {
 	return slices.ContainsFunc(n.words, func(word word) bool { return isIn(word.name) })
 }
 
-// namedLine says how a line names the updates, and by which words if by
-// nothing else.
-type namedLine struct {
-	level relevance
-	words []string
+// namesIn reports whether a text has an update's full name or its old version
+// or digest, wherever that stands.
+func (n needles) namesIn(text string) bool {
+	for _, level := range []relevance{namedInFull, namesOldContent} {
+		if pattern := n.exact[level]; pattern != nil && pattern.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
-type namedLines []namedLine
+type namedLines []relevance
 
 func (n namedLines) relevance() relevance {
 	highest := unrelated
-	for _, line := range n {
-		highest = max(highest, line.level)
+	for _, level := range n {
+		highest = max(highest, level)
 	}
 	return highest
 }
 
+// namedIn does not look closer at a line that has something and is too long to
+// be shown.
 func (n needles) namedIn(lines []string) namedLines {
 	named := make(namedLines, len(lines))
 	for index, line := range lines {
-		if !n.anywhereIn(line) {
-			continue
+		switch {
+		case !n.anywhereIn(line):
+		case len(line) > maxShownLine:
+			named[index] = tooLongToShow
+		default:
+			named[index] = n.levelOf(line)
 		}
-		spans, words := n.spansIn(line)
-		for _, span := range spans {
-			named[index].level = max(named[index].level, span.level)
-		}
-		if named[index].level > onlyNamedByWord {
-			continue
-		}
-		named[index].words = words
-		before, after := max(0, index-1), min(len(lines), index+2)
-		if len(words) > 0 && slices.ContainsFunc(lines[before:after], nextToVersion.MatchString) {
-			named[index] = namedLine{level: namedByPart}
+		if named[index] == onlyNamedByWord && slices.ContainsFunc(lines[max(0, index-1):min(len(lines), index+2)], nextToVersion.MatchString) {
+			named[index] = namedByPart
 		}
 	}
 	return named
 }
 
-type span struct {
-	level      relevance
-	start, end int
-}
-
-// spansIn returns what names an update in a line, and the words in it that
-// stand neither in a place for an image nor beside a version.
-func (n needles) spansIn(line string) (spans []span, onlyWords []string) {
-	add := func(level relevance, places [][]int) {
-		for _, place := range places {
-			spans = append(spans, span{level, place[0], place[1]})
+// levelOf says how a line names the updates, and whether it has only a word.
+func (n needles) levelOf(line string) relevance {
+	for level := namesOldContent; level > onlyNamedByWord; level-- {
+		if pattern := n.exact[level]; pattern != nil && pattern.MatchString(line) {
+			return level
 		}
 	}
-	for level, pattern := range n.exact {
-		add(level, pattern.FindAllStringIndex(line, -1))
-	}
+	level := unrelated
 	for _, word := range n.words {
-		inPlace := word.in.FindAllStringIndex(line, -1)
-		for _, place := range word.found.FindAllStringIndex(line, -1) {
-			from := max(0, place[0]-besideVersion)
-			for _, version := range word.version.FindAllStringIndex(line[from:min(len(line), place[1]+besideVersion)], -1) {
-				inPlace = append(inPlace, []int{min(place[0], from+version[0]), max(place[1], from+version[1])})
-			}
-		}
-		add(namedByPart, inPlace)
-		if first := word.found.FindStringIndex(line); first != nil && len(inPlace) == 0 {
-			add(onlyNamedByWord, [][]int{first})
-			onlyWords = append(onlyWords, word.name)
-		}
-	}
-	return spans, onlyWords
-}
-
-// clip cuts a long line around everything that names an update in it, and
-// reports whether all of that is shown.
-func (n needles) clip(line string) (clipped string, showsNames bool) {
-	if len(line) <= maxMentionLine {
-		return line, true
-	}
-	beginning := strings.ToValidUTF8(line[:maxMentionLine], "") + cutMark
-	spans, _ := n.spansIn(line)
-	if len(spans) == 0 {
-		return beginning, true
-	}
-	var text strings.Builder
-	parts := joined(spans, 0)
-	room := maxMentionLine
-	for _, part := range parts {
-		room -= part.end - part.start
-	}
-	const sides = 2
-	around := room / (sides * len(parts))
-	if around < leastAround {
-		return beginning, false
-	}
-	shown := 0
-	for _, part := range joined(parts, around) {
-		start, end := max(0, part.start-around), min(len(line), part.end+around)
-		if start > shown {
-			_, _ = text.WriteString(cutMark)
-		}
-		_, _ = text.WriteString(strings.ToValidUTF8(line[start:end], ""))
-		shown = end
-	}
-	if shown < len(line) {
-		_, _ = text.WriteString(cutMark)
-	}
-	return text.String(), true
-}
-
-// joined merges parts whose surroundings touch.
-func joined(spans []span, around int) []span {
-	slices.SortFunc(spans, func(first, second span) int { return first.start - second.start })
-	var parts []span
-	for _, next := range spans {
-		if last := len(parts) - 1; last >= 0 && next.start-around <= parts[last].end+around {
-			parts[last].end = max(parts[last].end, next.end)
+		found := word.found.FindAllStringIndex(line, -1)
+		if len(found) == 0 {
 			continue
 		}
-		parts = append(parts, next)
+		if word.in.MatchString(line) || near(found, word.version.FindAllStringIndex(line, -1)) {
+			return namedByPart
+		}
+		level = onlyNamedByWord
 	}
-	return parts
+	return level
+}
+
+// near reports whether any two places of the lists, which are in order, are
+// close together.
+func near(words, versions [][]int) bool {
+	next := 0
+	for _, word := range words {
+		for next < len(versions) && versions[next][1]+besideVersion < word[0] {
+			next++
+		}
+		if next < len(versions) && versions[next][0] <= word[1]+besideVersion {
+			return true
+		}
+	}
+	return false
 }

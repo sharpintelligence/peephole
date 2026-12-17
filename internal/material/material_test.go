@@ -405,7 +405,7 @@ func TestLimitsAreReported(t *testing.T) {
 		updates = append(updates, image(fmt.Sprintf("quay.io/acme/web-%d", index), "1.2.4", "1.2.5"))
 	}
 	updates = append(updates, image("ghcr.io/acme/web", "1.2.4", "1.2.5"))
-	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": strings.Repeat("acme/web"+strings.Repeat("x", 1200), 20)}
+	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": strings.Repeat("acme/web"+strings.Repeat("x", 1200), 50)}
 	for index := range 70 {
 		files[fmt.Sprintf("deploy/%02d.yaml", index)] = strings.Repeat("image: acme/web "+strings.Repeat("y", 200)+"\n", 20)
 	}
@@ -416,7 +416,7 @@ func TestLimitsAreReported(t *testing.T) {
 	found := collect(t, gitHub, updates...)
 	for _, want := range []string{
 		"the diff: a file's diff is cut (big)", "the diff: a file's diff is cut (late)", "a file has no diff (image.png)", "too many updates to fetch release notes for all of them (quay.io/acme/web-20",
-		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that has to be read is cut (long)", "leaves files out of its archive", "submodule",
+		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that has to be read is too long to show (long)", "leaves files out of its archive", "submodule",
 	} {
 		if !strings.Contains(found.obstacles, want) {
 			t.Errorf("%q is not reported in\n%s", want, found.obstacles)

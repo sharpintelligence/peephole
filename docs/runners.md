@@ -154,7 +154,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
-      "not_shown": [{"path": "docs/web.md", "lines": 12, "reason": "only the word, without an image or a version beside it"}],
+      "other_lines": [],
+      "not_shown": [{"path": "deploy/keys.yaml", "reason": "it is encrypted"}],
       "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/keys.yaml", "withheld": "it is encrypted"}],
       "gaps": [],
       "findings": [],
@@ -198,15 +199,22 @@ These files can add, replace or remove what is shown. The prompt says so, repeat
 - is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
 - is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
 
-All other lines with the word are shown only if all of them fit into the prompt. Otherwise `not_shown` has each of these files with the number of such lines in `lines`. A line of more than 1,000 characters is cut around the names in it.
+All other lines with the word stand in `mentions` too if one prompt can show them all. Otherwise they are in `other_lines`, divided over [further parts](#reviews-in-parts) of the review. No such line is left out: if they do not fit into the parts, the update goes to a person.
 
-`not_shown` also names files that mention an update and are not shown at all, each with the reason. A file encrypted with SOPS, age, git-crypt or Ansible Vault is one of them, recognised by the same marks as a mounted one and never by its name. Another is a file that has only the word and is not text. All of them are still searched for old pins. The prompts repeat the list. It keeps no update from review unless the list itself is too long for a prompt.
+Lines that name the update are shown whole, whatever their length. A line around them is cut after 1,000 characters and then ends with "…". One with the name or the word and more than 48 KiB sends the update to a person.
+
+`not_shown` names files that mention an update and cannot be shown, each with the reason. A file encrypted with SOPS, age, git-crypt or Ansible Vault is one of them, recognised by the same marks as a mounted one and never by its name. Another is a file that has only the word and is not text. Both are still searched for old pins. The prompts repeat the list, and a reviewer answers `unknown` if something depends on such a file. An encrypted file in which the old version can still be read sends the update to a person.
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
-### Long release notes
+### Reviews in parts
 
-Release notes that do not fit one prompt (48 KiB) are divided into parts of whole releases. Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and the questions about release notes. `companion_pins` is asked only with the first part. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
+Two things are divided into parts when they do not fit one prompt (48 KiB):
+
+- <a id="long-release-notes"></a>**Long release notes**, by whole releases. Every part has the questions about release notes. `companion_pins` is asked only with the first.
+- **Other lines of the repository** that use a word of the name of an update. These parts come last and ask only `should_exist`: does one of these lines speak against the update? They also have `mentions`, and no release notes. A line is shown without the ones around it.
+
+Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 
 peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than four reviews take. Different runners can review different parts.
 
@@ -214,7 +222,7 @@ peephole combines the answers. A hold on any part is a hold on the update and en
 
 While you upgrade from a version without parts and a replica of it still runs, the database refuses its approvals of a part. If it hands out such a review itself, the notes are cut as before and the reviewer is told to answer `unknown`. That usually becomes a hold, which is final for the commit.
 
-An update that needs more than 4 parts, or has a release that does not fit by itself, goes to a person.
+An update that needs more than 4 parts in all, or has a release that does not fit by itself, goes to a person.
 
 ### When something is missing
 

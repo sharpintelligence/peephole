@@ -6,13 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/review"
 )
-
-const onlyTheWord = "only the word, without an image or a version beside it"
 
 // manyDocuments use the name of a database like any other word.
 func manyDocuments(extra map[string]string) map[string]string {
@@ -44,6 +43,7 @@ func TestAnImageNamedLikeACommonWordCanBeReviewed(t *testing.T) {
 		"a/chart.yaml": "db:\n  repository: postgres\n  tag: x\n",
 		"a/vars.env":   "POSTGRES_VERSION=latest",
 		"a/near.yaml":  "name: postgres\nversion: latest\n",
+		"a/next.yaml":  "image: postgres:18.7-alpine\n# postgres is slow",
 	}
 	for _, name := range []string{"postgres", "docker.io/library/postgres"} {
 		gitHub, update := database(t, name, manyDocuments(kept))
@@ -59,13 +59,56 @@ func TestAnImageNamedLikeACommonWordCanBeReviewed(t *testing.T) {
 				t.Errorf("%s: %s is not shown", name, path)
 			}
 		}
-		var want []review.NotShown
-		for index := range 40 {
-			want = append(want, review.NotShown{Path: fmt.Sprintf("docs/%02d.md", index), Lines: 30, Reason: onlyTheWord})
+		if !slices.Contains(found.Mentions, review.Mention{Path: "a/next.yaml", Line: 2, Text: "# postgres is slow"}) {
+			t.Errorf("%s: the line below an image is not shown", name)
 		}
-		if !slices.Equal(found.NotShown, want) || slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return strings.HasPrefix(mention.Path, "docs/") }) {
-			t.Errorf("%s: not shown = %+v", name, found.NotShown)
+		if len(found.NotShown) != 0 || len(found.OtherLines) != 40*30 || slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return strings.HasPrefix(mention.Path, "docs/") }) {
+			t.Errorf("%s: %d other lines, not shown = %+v", name, len(found.OtherLines), found.NotShown)
 		}
+	}
+}
+
+// TestNoLineWithTheWordIsLeftOut has lines that hold an update back without a
+// version or an image beside the name.
+func TestNoLineWithTheWordIsLeftOut(t *testing.T) {
+	t.Parallel()
+
+	holding := map[string]string{
+		"a.yaml": "# Do not update postgres until the search extension is rebuilt.", "b.yaml": "# postgres is pinned on purpose, ask the data team",
+		"c.yaml": "# keep postgres in step with the exporter and pg_dump in stacks/backup", "d.md": "Before every postgres upgrade, dump and restore: the data directory is not compatible.",
+		"renovate.json": `{"matchPackageNames": ["postgres"], "enabled": false}`, "other.json": `{"ignoreDeps": ["postgres"]}`,
+		"dependabot.yml": "- dependency-name: postgres", "run.sh": "docker run --rm postgres pg_dump",
+	}
+	gitHub, update := database(t, "postgres", manyDocuments(holding))
+	found := collect(t, gitHub, update)
+	if found.obstacles != "" {
+		t.Fatalf("obstacles = %q", found.obstacles)
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{Updates: []facts.Update{update}}, found.Material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	for path, text := range holding {
+		parts := 0
+		for _, bundle := range bundles {
+			isShown := false
+			for _, prompt := range bundle.Questions {
+				isShown = isShown || prompt.Question == review.ShouldExist && strings.Contains(prompt.Text, path+":1: "+text+"\n")
+			}
+			if isShown {
+				parts++
+			}
+		}
+		if parts != 1 {
+			t.Errorf("%s is in %d parts", path, parts)
+		}
+	}
+	for _, bundle := range bundles {
+		lines += len(bundle.Material.OtherLines)
+	}
+	if want := 40*30 + len(holding); len(bundles) != 4 || lines != want {
+		t.Errorf("%d parts with %d lines, want %d", len(bundles), lines, want)
 	}
 }
 
@@ -88,83 +131,124 @@ func TestAnOldPinOfACommonWordIsStillFound(t *testing.T) {
 func TestAWordIsShownWhereAllOfItsLinesFit(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "a.md": "postgres is the store\n\npostgres again", "b.md": "about postgres"})
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "a.md": "postgres is the store\n\npostgres again\n\n\npostgres 17.2", "b.md": "about postgres"})
 	found := collect(t, gitHub, update)
 	for _, want := range []review.Mention{{Path: "a.md", Line: 1, Text: "postgres is the store"}, {Path: "a.md", Line: 3, Text: "postgres again"}, {Path: "b.md", Line: 1, Text: "about postgres"}} {
 		if !slices.Contains(found.Mentions, want) {
 			t.Errorf("%+v is not shown", want)
 		}
 	}
-	if len(found.NotShown) != 0 || found.obstacles != "" {
+	var places []string
+	for _, mention := range found.Mentions {
+		places = append(places, fmt.Sprintf("%s:%d", mention.Path, mention.Line))
+	}
+	if !slices.Equal(places, []string{"compose.yaml:1", "a.md:1", "a.md:3", "a.md:5", "a.md:6", "b.md:1"}) {
+		t.Errorf("order = %v", places)
+	}
+	if len(found.OtherLines) != 0 || found.obstacles != "" {
 		t.Errorf("not shown = %+v, obstacles %q", found.NotShown, found.obstacles)
 	}
 }
 
-func TestOneCommonWordDoesNotHideAnother(t *testing.T) {
+func TestFilesThatOnlyHaveTheWord(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := database(t, "postgres", manyDocuments(map[string]string{"notes.md": "The gatekeep rules are strict.", "deploy/gatekeep.yaml": "image: ghcr.io/acme/gatekeep:2.0.0"}))
-	gitHub.releases["acme/gatekeep@v2.0.0"] = "two"
-	found := collect(t, gitHub, update, image("ghcr.io/acme/gatekeep", "1.9.0", "2.0.0"))
-	if !slices.Contains(found.Mentions, review.Mention{Path: "notes.md", Line: 1, Text: "The gatekeep rules are strict."}) || len(found.NotShown) != 40 {
-		t.Errorf("mentions = %+v, %d files not shown", found.Mentions, len(found.NotShown))
+	for name, test := range map[string]struct{ text, obstacle, notShown string }{
+		"not text":                     {"postgres\x00", "", "it is not text and has no more than the word"},
+		"not text, with the full name": {"library/postgres\x00", "is not text and is not shown", ""},
+		"text in another encoding":     {"keep postgres \xff", "is not text and is not shown", ""},
+		"odd.yaml":                     {"about: postgres\u2028x", "counts lines in another way", ""},
+		"encrypted":                    {"postgres: ENC[AES256_GCM,data:x18.6y]", "", "it is encrypted"},
+		"encrypted, with the image":    {"image: postgres:18.7-alpine\nx: ENC[AES256_GCM,data:x]", "", "it is encrypted"},
+		"encrypted, old version":       {"POSTGRES_VERSION=18.6\nx: ENC[AES256_GCM,data:x]", "still has its old version where that can be read", ""},
+		"encrypted, old at the end":    {"postgres is 18.6.\nx: ENC[AES256_GCM,data:x]", "still has its old version where that can be read", ""},
+		"encrypted, another version":   {"postgres 118.6 18.60 18.6.1\nx: ENC[AES256_GCM,data:x]", "", "it is encrypted"},
+	} {
+		gitHub, update := database(t, "docker.io/library/postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", name: test.text})
+		found := collect(t, gitHub, update)
+		if test.obstacle == "" != (found.obstacles == "") || !strings.Contains(found.obstacles, test.obstacle) {
+			t.Errorf("%s: obstacles = %q", name, found.obstacles)
+		}
+		if test.notShown != "" && !slices.Equal(found.NotShown, []review.NotShown{{Path: name, Reason: test.notShown}}) {
+			t.Errorf("%s: not shown = %+v", name, found.NotShown)
+		}
 	}
 }
 
-func TestFilesThatOnlyHaveTheWordAreNoGap(t *testing.T) {
+func TestAnEncryptedFileMayKeepTheVersionOfARebuild(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "logo.bin": "postgres\x00", "keys.yaml": "postgres: ENC[AES256_GCM,data:x]", "odd.yaml": "about: postgres x"})
-	found := collect(t, gitHub, update)
-	want := []review.NotShown{{Path: "keys.yaml", Reason: "it is encrypted"}, {Path: "logo.bin", Reason: "it has only the word and is not text"}, {Path: "odd.yaml", Reason: "it has only the word and counts its lines in another way"}}
-	if found.obstacles != "" || !slices.Equal(found.NotShown, want) {
-		t.Errorf("not shown = %+v, obstacles %q", found.NotShown, found.obstacles)
+	gitHub, update := database(t, "docker.io/library/postgres", map[string]string{"compose.yaml": "image: postgres:18.6-alpine", "a.yml": "postgres_version: 18.6\nx: ENC[AES256_GCM,data:x]"})
+	update.NewVersion = update.OldVersion
+	if found := collect(t, gitHub, update); strings.Contains(found.obstacles, "a.yml") {
+		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }
 
-func TestALongLineIsCutAroundWhatItNames(t *testing.T) {
+func TestChangedFilesAreShownWholeOrAreAGap(t *testing.T) {
+	t.Parallel()
+
+	comment := "# " + strings.Repeat("a long remark ", 100)
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine\n" + comment})
+	if found := collect(t, gitHub, update); !slices.Contains(found.Mentions, review.Mention{Path: "compose.yaml", Line: 2, Text: comment}) {
+		t.Errorf("a long comment is cut, obstacles = %q", found.obstacles)
+	}
+	gitHub, update = database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "logo.bin": "\x00"})
+	gitHub.files = append(gitHub.files, change.File{Path: "logo.bin", Patch: "+x"})
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "is not text and is not shown (logo.bin)") {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
+}
+
+func TestALongLineIsShownWhole(t *testing.T) {
 	t.Parallel()
 
 	filler := strings.Repeat("ä lorem ", 400)
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
-		"one.md":  filler + "keep acme/operator here" + filler,
-		"two.md":  filler + "first acme/operator" + filler + "then 1.2.4 again" + filler,
-		"word.md": filler + "an operator" + filler,
-	})})
-	found := collect(t, gitHub, update)
-	if found.obstacles != "" {
-		t.Errorf("obstacles = %q", found.obstacles)
+	files := map[string]string{
+		"one.md": filler + "Acme/operator 1.2.5 notes." + filler + "Never update it without a dump." + filler, "word.md": filler + "an operator" + filler + "never update it",
+		"near.md": "acme/operator\n" + filler,
 	}
-	for path, parts := range map[string][]string{"one.md": {"…", "keep acme/operator here", "…"}, "two.md": {"…", "first acme/operator", "…", "then 1.2.4 again", "…"}, "word.md": {"…", "an operator", "…"}} {
-		index := slices.IndexFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == path })
-		if index < 0 {
-			t.Errorf("%s is not shown", path)
-			continue
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, files)})
+	found := collect(t, gitHub, update)
+	for path, line := range map[string]int{"one.md": 1, "word.md": 1} {
+		if !slices.Contains(found.Mentions, review.Mention{Path: path, Line: line, Text: files[path]}) {
+			t.Errorf("%s is not shown whole, obstacles %q", path, found.obstacles)
 		}
-		rest := found.Mentions[index].Text
-		for _, part := range parts {
-			_, after, shown := strings.Cut(rest, part)
-			if !shown || len(rest) > 1100 {
-				t.Errorf("%s: %q is not in %q", path, part, found.Mentions[index].Text)
-			}
-			rest = after
+	}
+	index := slices.IndexFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == "near.md" && mention.Line == 2 })
+	if index < 0 || len(found.Mentions[index].Text) > 1010 || !strings.HasSuffix(found.Mentions[index].Text, "…") {
+		t.Error("a long line that names nothing is not cut")
+	}
+}
+
+func TestALineThatIsTooLongIsAGapAtOnce(t *testing.T) {
+	t.Parallel()
+
+	const quick = 20 * time.Second
+	for name, line := range map[string]string{"the word": "operator ", "the full name": "acme/operator:1 "} {
+		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"many.md": strings.Repeat(line, 1<<20/len(line))})})
+		started := time.Now()
+		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "a line that has to be read is too long to show (many.md)") || time.Since(started) > quick {
+			t.Errorf("%s: %s, obstacles = %q", name, time.Since(started), found.obstacles)
 		}
 	}
 }
 
-func TestALongLineThatNamesTooMuchIsAGap(t *testing.T) {
+func TestAWordInASettingIsReadByEveryQuestion(t *testing.T) {
 	t.Parallel()
 
-	filler := strings.Repeat("lorem ", 400)
-	for line, isGap := range map[string]bool{
-		strings.Repeat(filler+"acme/operator", 20): true,
-		strings.Repeat(filler+"acme/operator", 3):  false,
-		strings.Repeat(filler+"an operator", 20):   false,
-	} {
-		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"many.md": line})})
-		if found := collect(t, gitHub, update); strings.Contains(found.obstacles, "a line that has to be read is cut (many.md)") != isGap {
-			t.Errorf("gap = %t, obstacles = %q", !isGap, found.obstacles)
-		}
+	const compose = "services:\n  db:\n    image: postgres:18.7-alpine\n    command: keep postgres as it is\n"
+	line := review.Mention{Path: "compose.yaml", Line: 4, Text: "    command: keep postgres as it is"}
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": compose})
+	asSetting := line
+	asSetting.Setting = true
+	if found := collect(t, gitHub, update); !slices.Contains(found.Mentions, line) || slices.Contains(found.Mentions, asSetting) || len(found.OtherLines) != 0 {
+		t.Errorf("with room: %+v", found.Mentions)
+	}
+	gitHub, update = database(t, "postgres", manyDocuments(map[string]string{"compose.yaml": compose}))
+	found := collect(t, gitHub, update)
+	if !slices.Contains(found.OtherLines, line) || !slices.Contains(found.Mentions, asSetting) {
+		t.Errorf("without room: %+v", found.Mentions)
 	}
 }
 
@@ -175,7 +259,7 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 		"postgres:$RELEASE": true, "postgres@$RELEASE": true, "run mirror.example/library/postgres": true, "x/postgres@sha256:0": true, "FROM --platform=x postgres AS base": true,
 		"repository: \"postgres\"": true, "newName = postgres": true, "postgres 17.2 is fine": true, "POSTGRES_TAG": true, "18, then postgres": true,
 		"postgres://user@host/x": false, "stacks/postgres/backup.sh": false, "name: postgres": false, "postgres has 180 tables": false, "stagger postgres": false, "postgres since 2018-18-18": false,
-		"postgres" + strings.Repeat(" lorem", 40) + " 17.2": false,
+		"postgres" + strings.Repeat(" lorem", 40) + " 17.2": false, "17.2" + strings.Repeat(" lorem", 40) + " postgres": false,
 	} {
 		gitHub, update := database(t, "postgres", manyDocuments(map[string]string{"line": line}))
 		found := collect(t, gitHub, update)
@@ -185,24 +269,13 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 	}
 }
 
-func TestLinesWithAWordAreCountedBesideShownOnes(t *testing.T) {
+func TestMoreLinesWithAWordThanPartsAreCounted(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := database(t, "postgres", manyDocuments(map[string]string{"z.yaml": "postgres: ENC[AES256_GCM,data:x]", "a.md": "postgres\n\n\npostgres 17.2\n\n\n" + strings.Repeat("postgres\n\n", 400)}))
-	found := collect(t, gitHub, update)
-	if want := (review.NotShown{Path: "a.md", Lines: 401, Reason: onlyTheWord}); found.obstacles != "" || !slices.Contains(found.NotShown, want) || found.NotShown[len(found.NotShown)-1].Path != "z.yaml" {
-		t.Errorf("not shown = %+v, obstacles %q", found.NotShown, found.obstacles)
-	}
-}
-
-func TestOneFileFullOfAWordIsCounted(t *testing.T) {
-	t.Parallel()
-
-	const lines = 3000
-	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "a.md": "about postgres", "big.md": strings.Repeat("the store of the shop is called postgres and nothing else is\n\n", lines)})
-	found := collect(t, gitHub, update)
-	if want := (review.NotShown{Path: "big.md", Lines: lines, Reason: onlyTheWord}); found.obstacles != "" || !slices.Contains(found.NotShown, want) {
-		t.Errorf("not shown = %+v, obstacles %q", found.NotShown, found.obstacles)
+	const lines = 4000
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "big.md": strings.Repeat("the store of the shop is called postgres and nothing else is\n\n", lines)})
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "than can be read in parts (4000 lines)") {
+		t.Errorf("obstacles %q", found.obstacles)
 	}
 }
 

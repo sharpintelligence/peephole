@@ -305,19 +305,19 @@ func TestContentsAreShownOnlyWhereAQuestionUsesThem(t *testing.T) {
 func TestFilesThatAreNotShownAreNamed(t *testing.T) {
 	t.Parallel()
 
-	material := review.Material{NotShown: []review.NotShown{{Path: "deploy/" + injected, Reason: "it is encrypted"}, {Path: "docs/a.md", Lines: 3, Reason: "only a word"}}}
+	material := review.Material{NotShown: []review.NotShown{{Path: "deploy/" + injected, Reason: "it is encrypted"}, {Path: "logo.bin", Reason: "it is not text"}}}
 	bundle, err := newBundle(facts.Snapshot{}, material)
 	if err != nil || len(bundle.Obstacles()) != 0 || len(bundle.IncompleteQuestions()) != 0 {
 		t.Fatalf("obstacles %v, incomplete %v, %v", bundle.Obstacles(), bundle.IncompleteQuestions(), err)
 	}
 	for _, prompt := range bundle.Questions {
 		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
-		for _, want := range []string{"it is encrypted:\n- deploy/" + injected + "\n", "only a word:\n- docs/a.md (lines: 3)\n"} {
+		for _, want := range []string{"deploy/" + injected + ": it is encrypted\n", "logo.bin: it is not text\n"} {
 			if !strings.Contains(prompt.Text, want) || strings.Contains(outside, want) {
 				t.Errorf("%s: %q is not named inside the fence", prompt.Question, want)
 			}
 		}
-		if strings.Contains(outside, "Nothing is known to be missing") || !strings.Contains(outside, "Lines of them are not shown here") {
+		if strings.Contains(outside, "Nothing is known to be missing") || !strings.Contains(outside, "cannot be shown, each with the reason") {
 			t.Errorf("%s does not say that lines are missing:\n%s", prompt.Question, outside)
 		}
 	}

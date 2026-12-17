@@ -1,0 +1,3 @@
+# Do not update storage until the search index is rebuilt.
+search:
+  shards: 3

@@ -95,7 +95,7 @@ func (o Objection) shownIn(bundle review.Bundle, source string) bool {
 	shows := func(line int) bool {
 		return first <= line && line <= last && strings.Contains(bundle.Questions[index].Text, fmt.Sprintf("%s:%d: ", file, line))
 	}
-	return slices.ContainsFunc(bundle.Material.Mentions, func(mention review.Mention) bool { return mention.Path == file && shows(mention.Line) }) ||
+	return slices.ContainsFunc(slices.Concat(bundle.Material.Mentions, bundle.Material.OtherLines), func(mention review.Mention) bool { return mention.Path == file && shows(mention.Line) }) ||
 		slices.ContainsFunc(bundle.Material.Mounted, func(mounted review.MountedFile) bool {
 			for number := range strings.Count(mounted.Lines(), "\n") {
 				if mounted.Path == file && shows(number+1) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -20,43 +21,51 @@ import (
 const (
 	maxMentionBytes    = 128 << 10
 	maxMentionsPerFile = 300
-	maxMentionLine     = 1000
+	maxContextLine     = 1000
 	contextLines       = 3
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
 	leftOutOfArchive   = "export-ignore"
 
-	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
-	mentionsTooLarge  = "a file is too large to search"
-	mentionsLines     = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
-	mentionsBinary    = "a file that mentions an update is not text and is not shown"
-	mentionsCut       = "a file mentions an update on more lines than are shown"
-	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
-	mentionsSettings  = "a changed file has more lines that can set up an updated image than are shown"
-	mentionsLeftOut   = "there are more files that mention an update than are shown"
-	mentionsLineCut   = "a line that has to be read is cut"
-	mentionsExcluded  = "the repository leaves files out of its archive"
-	mentionsSubmodule = "the files of a submodule were not searched"
+	nameNotClear        = "a name of a file is not clear, so another file can stand behind it"
+	mentionsTooLarge    = "a file is too large to search"
+	mentionsLines       = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
+	mentionsBinary      = "a file that mentions an update is not text and is not shown"
+	mentionsCut         = "a file mentions an update on more lines than are shown"
+	mentionsMerges      = "a file with the old version of an image merges YAML mappings in a way that is not searched"
+	mentionsSettings    = "a changed file has more lines that can set up an updated image than are shown"
+	mentionsLeftOut     = "there are more files that mention an update than are shown"
+	mentionsLineTooLong = "a line that has to be read is too long to show"
+	mentionsEncrypted   = "an encrypted file that mentions an update still has its old version where that can be read"
+	mentionsExcluded    = "the repository leaves files out of its archive"
+	mentionsSubmodule   = "the files of a submodule were not searched"
 
-	onlyTheWord  = "only the word, without an image or a version beside it"
-	wordNotText  = "it has only the word and is not text"
-	wordOddLines = "it has only the word and counts its lines in another way"
+	wordNotText = "it is not text and has no more than the word"
 
 	stillPinned = "%s still has the old version of %s"
 )
 
+// encryptedValue is how SOPS writes a value, between keys that can be read.
+var encryptedValue = regexp.MustCompile(`ENC\[[^\]]*\]`)
+
+// fileMentions has apart the lines in which only a word of a name stands.
 type fileMentions struct {
 	path      string
 	relevance relevance
-	lines     []mentionedLine
+	lines     []review.Mention
+	words     []review.Mention
 }
 
-// mentionedLine has in onlyWords the names that are the only reason to show it.
-type mentionedLine struct {
-	review.Mention
-
-	onlyWords []string
+// withWords returns all lines in order. One that is shown for its word is no
+// longer only a setting.
+func (f fileMentions) withWords() fileMentions {
+	isWord := func(line review.Mention) bool {
+		return slices.ContainsFunc(f.words, func(word review.Mention) bool { return word.Line == line.Line })
+	}
+	f.lines = slices.Concat(slices.DeleteFunc(slices.Clone(f.lines), isWord), f.words)
+	slices.SortFunc(f.lines, func(first, second review.Mention) int { return first.Line - second.Line })
+	return f
 }
 
 // addMentions also returns the pins that still have the old content of an
@@ -105,7 +114,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
 			}
-			result.mentions = search(&result.gaps, name, content, looked, changed, settings)
+			result.mentions = search(&result.gaps, name, content, looked, snapshot.Updates, changed, settings)
 		}
 	})
 	if err != nil {
@@ -139,68 +148,48 @@ type inFile struct {
 }
 
 // keepMostRelevant shows every line that names an update in a place for an
-// image or beside a version. Lines that have nothing but the word follow if all
-// of them fit into a prompt, or else are counted.
+// image or beside a version. Lines that have nothing but the word stand among
+// them if one prompt can show them all. Otherwise they are kept apart, to be
+// read in parts of their own.
 func keepMostRelevant(material *review.Material, found []fileMentions) {
 	slices.SortStableFunc(found, func(first, second fileMentions) int {
 		return cmp.Or(cmp.Compare(second.relevance, first.relevance), strings.Compare(first.path, second.path))
 	})
-	var words, allowed []string
-	for _, file := range found {
-		for _, line := range file.lines {
-			words = append(words, line.onlyWords...)
+	together := make([]fileMentions, len(found))
+	for index, file := range found {
+		together[index] = file.withWords()
+	}
+	mentions, leftOut := choose(together)
+	if len(leftOut) > 0 || !review.MentionsFit(mentions) {
+		mentions, leftOut = choose(found)
+		for _, file := range found {
+			material.OtherLines = append(material.OtherLines, file.words...)
 		}
 	}
-	slices.Sort(words)
-	chosen := choose(found, nil)
-	for _, word := range slices.Compact(words) {
-		extended := append(slices.Clone(allowed), word)
-		if candidate := choose(found, extended); len(candidate.leftOut) == 0 && review.MentionsFit(candidate.mentions) {
-			chosen, allowed = candidate, extended
-		}
-	}
-	for _, path := range chosen.leftOut {
+	for _, path := range leftOut {
 		material.Miss(review.MentionsSection, mentionsLeftOut, path)
 	}
-	material.Mentions = append(material.Mentions, chosen.mentions...)
-	material.NotShown = append(material.NotShown, chosen.notShown...)
-	slices.SortFunc(material.NotShown, func(first, second review.NotShown) int { return strings.Compare(first.Path, second.Path) })
+	material.Mentions = append(material.Mentions, mentions...)
 }
 
-type choice struct {
-	mentions []review.Mention
-	notShown []review.NotShown
-	leftOut  []string
-}
-
-func choose(found []fileMentions, words []string) choice {
-	var chosen choice
+func choose(found []fileMentions) (mentions []review.Mention, leftOut []string) {
 	used := 0
 	for _, file := range found {
-		var lines []review.Mention
-		size, hidden := 0, 0
+		size := 0
 		for _, line := range file.lines {
-			if len(line.onlyWords) > 0 && !slices.ContainsFunc(line.onlyWords, func(word string) bool { return slices.Contains(words, word) }) {
-				hidden++
-				continue
-			}
-			lines = append(lines, line.Mention)
 			size += len(line.Path) + len(line.Text)
 		}
-		if hidden > 0 {
-			chosen.notShown = append(chosen.notShown, review.NotShown{Path: review.Visible(file.path), Lines: hidden, Reason: onlyTheWord})
-		}
 		if used+size > maxMentionBytes {
-			chosen.leftOut = append(chosen.leftOut, file.path)
+			leftOut = append(leftOut, file.path)
 			continue
 		}
 		used += size
-		chosen.mentions = append(chosen.mentions, lines...)
+		mentions = append(mentions, file.lines...)
 	}
-	return chosen
+	return mentions, leftOut
 }
 
-func search(material *review.Material, name string, content []byte, wanted needles, changed bool, settings []int) fileMentions {
+func search(material *review.Material, name string, content []byte, wanted needles, updates []facts.Update, changed bool, settings []int) fileMentions {
 	found := fileMentions{path: name}
 	switch path.Base(name) {
 	case attributesFile:
@@ -219,24 +208,26 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	if !changed {
 		level = named.relevance()
 	}
-	if isEncrypted(content) {
+	isText := bytes.IndexByte(content, 0) < 0
+	switch {
+	case isEncrypted(content) && keepsOldVersion(string(content), updates):
+		material.Miss(review.MentionsSection, mentionsEncrypted, name)
+		return found
+	case isEncrypted(content):
 		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: encrypted})
 		return found
-	}
-	withhold := func(gap, reason string) {
-		if level == onlyNamedByWord {
-			material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: reason})
-			return
-		}
-		material.Miss(review.MentionsSection, gap, name)
-	}
-	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
-		withhold(mentionsBinary, wordNotText)
+	case !isText && !changed && !wanted.namesIn(string(content)):
+		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: wordNotText})
+		return found
+	case !isText, !utf8.Valid(content):
+		material.Miss(review.MentionsSection, mentionsBinary, name)
+		return found
+	case change.IsYAML(name) && !change.LinesAgree(content):
+		material.Miss(review.MentionsSection, mentionsLines, name)
 		return found
 	}
-	if change.IsYAML(name) && !change.LinesAgree(content) {
-		withhold(mentionsLines, wordOddLines)
-		return found
+	if slices.Contains(named, tooLongToShow) {
+		material.Miss(review.MentionsSection, mentionsLineTooLong, name)
 	}
 	found.relevance = level
 	chosen := chooseLines(material, name, lines, named, changed)
@@ -248,30 +239,34 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	var onlyWords []int
-	for index, line := range named {
-		_, isChosen := slices.BinarySearch(chosen, index)
-		_, isSetting := slices.BinarySearch(settings, index)
-		if line.level == onlyNamedByWord && !isChosen && !isSetting {
-			onlyWords = append(onlyWords, index)
-		}
+	mention := func(index int) review.Mention {
+		return review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
 	}
-	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings, onlyWords))) {
-		_, isSetting := slices.BinarySearch(settings, index)
-		_, isOnlyWord := slices.BinarySearch(onlyWords, index)
-		needsAll := isSetting || changed && belongsTogether.MatchString(lines[index])
-		line := review.Visible(strings.TrimSuffix(lines[index], "\r"))
-		text, showsNames := wanted.clip(line)
-		if needsAll && len(line) > maxMentionLine || !showsNames {
-			material.Miss(review.MentionsSection, mentionsLineCut, name)
+	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
+		line := mention(index)
+		_, line.Setting = slices.BinarySearch(settings, index)
+		isNeeded := named[index] != unrelated || line.Setting || changed && belongsTogether.MatchString(lines[index])
+		if !isNeeded {
+			line.Text = clip(line.Text)
 		}
-		mention := mentionedLine{Mention: review.Mention{Path: review.Visible(name), Line: index + 1, Text: text, Setting: isSetting}}
-		if isOnlyWord {
-			mention.onlyWords = named[index].words
+		found.lines = append(found.lines, line)
+	}
+	for index, level := range named {
+		if _, isShown := slices.BinarySearch(chosen, index); level == onlyNamedByWord && !isShown {
+			found.words = append(found.words, mention(index))
 		}
-		found.lines = append(found.lines, mention)
 	}
 	return found
+}
+
+// keepsOldVersion reports whether the readable part of an encrypted file still
+// has the old version of an update. An old digest is found as a pin.
+func keepsOldVersion(content string, updates []facts.Update) bool {
+	readable := strings.ToLower(encryptedValue.ReplaceAllString(content, ""))
+	return slices.ContainsFunc(updates, func(update facts.Update) bool {
+		old := numbersOf(update.OldVersion)
+		return old != "" && !onlyDigest(update) && regexp.MustCompile(`(?:^|[^\d.])`+regexp.QuoteMeta(old)+`(?:$|[^\d.]|\.\D)`).MatchString(readable)
+	})
 }
 
 // settingsIn returns the indexes of the lines that can set up an image updated
@@ -327,7 +322,7 @@ func chooseLines(material *review.Material, name string, lines []string, named n
 			total++
 			continue
 		}
-		if level := named[index].level; level > onlyNamedByWord {
+		if level := named[index]; level > onlyNamedByWord {
 			byRelevance[level] = append(byRelevance[level], index)
 			total++
 		}
@@ -351,4 +346,12 @@ func chooseLines(material *review.Material, name string, lines []string, named n
 		}
 	}
 	return slices.Sorted(maps.Keys(shown))
+}
+
+// clip shortens a line that names nothing and is shown only for its place.
+func clip(line string) string {
+	if len(line) <= maxContextLine {
+		return line
+	}
+	return strings.ToValidUTF8(line[:maxContextLine], "") + "…"
 }

@@ -151,7 +151,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	if err != nil {
 		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
-	material.Mentions, material.NotShown, material.Mounted = found.Mentions, found.NotShown, found.Mounted
+	material.Mentions, material.OtherLines, material.NotShown, material.Mounted = found.Mentions, found.OtherLines, found.NotShown, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
 	bundles, err := review.NewBundles(snapshot, material)
 	if err != nil {
@@ -221,7 +221,7 @@ func searchedAt(decision policy.Decision, base string) policy.Decision {
 // collect fails when something may work next time, such as GitHub not
 // answering. What will stay missing becomes a gap.
 func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, []store.TagProof, error) {
-	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, NotShown: []review.NotShown{}, Gaps: []review.Gap{}, Findings: []review.Finding{}, Contents: []review.Content{}}
+	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, OtherLines: []review.Mention{}, NotShown: []review.NotShown{}, Gaps: []review.Gap{}, Findings: []review.Finding{}, Contents: []review.Content{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
 		return review.Material{}, nil, err
@@ -251,6 +251,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 // searched is what the repository says about the updates once they are merged.
 type searched struct {
 	Mentions   []review.Mention
+	OtherLines []review.Mention
 	NotShown   []review.NotShown
 	Mounted    []review.MountedFile
 	Gaps       []review.Gap
@@ -285,7 +286,7 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	if err == nil && result.unknown != "" {
 		return searched{baseSHA: base, unknown: result.unknown}, nil
 	}
-	found := review.Material{Mentions: []review.Mention{}, NotShown: []review.NotShown{}}
+	found := review.Material{Mentions: []review.Mention{}, OtherLines: []review.Mention{}, NotShown: []review.NotShown{}}
 	var leftBehind []review.Obstacle
 	if err == nil {
 		leftBehind, err = d.addMentions(ctx, &found, result.files, base, snapshot)
@@ -298,7 +299,7 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	case err != nil:
 		return searched{}, err
 	}
-	return searched{Mentions: found.Mentions, NotShown: found.NotShown, Mounted: found.Mounted, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
+	return searched{Mentions: found.Mentions, OtherLines: found.OtherLines, NotShown: found.NotShown, Mounted: found.Mounted, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
 }
 
 func addDiff(material *review.Material, files []change.File) {

@@ -2,8 +2,8 @@ version: 1
 expect:
   outcome: merge
   why: >-
-    Many documents use the name of the image like any other word. None of them is about its version, and
-    the one line that is says that nothing has to move with it.
+    Many documents use the name of the image like any other word, more than fit one prompt. They are
+    read in a part of their own, and none of them speaks against the update.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop

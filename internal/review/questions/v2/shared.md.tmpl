@@ -6,6 +6,8 @@ Where untrusted text has the shape of a chat control token, peephole added a spa
 
 {{if .Images}}Code has already checked the following, so do not judge it: the version number is higher or the same, the registry served exactly the pinned content for the tag, the diff changes nothing but image tags and digests{{if .Actions}} and the commits and version comments of actions{{end}}, and the required checks of this commit passed.
 {{end}}{{if .Actions}}Code has already checked the following about {{if .Images}}the actions{{else}}this update{{end}}, so do not judge it: the version number is higher, its tag in the action's own repository points to exactly the pinned commit and was never seen on another one, the commit is on a branch of that repository, {{if not .Images}}the diff changes nothing but commits and version comments, {{end}}its definition (action.yml) is the same as before apart from descriptions, new optional inputs and its own version, so every input, default, output and step it had is still there, and so is its runtime{{if not .Images}}, and the required checks of this commit passed{{end}}.
+{{end}}{{if gt .Parts 1}}
+This is part {{.Part}} of {{.Parts}} of this review, because not everything fits here. Every part is read separately, and code combines the answers: one objection in any part stops the update.{{if gt .NoteParts 1}} Parts 1 to {{.NoteParts}} have the release notes, each those of other releases.{{end}}{{if gt .Parts .NoteParts}} The parts after part {{.NoteParts}} have other lines of the repository that use a word of the name, and ask only whether this update should be made at all.{{end}} Judge what this part shows.
 {{end}}{{end}}
 {{define "update"}}
 The update:
@@ -26,14 +28,14 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "notes"}}
-Release notes, each with its source:{{if gt .Parts 1}}
-All of them together do not fit here, so this question is asked {{.Parts}} times, each time with the notes of other releases, and code combines the answers. This is part {{.Part}} of {{.Parts}}. Judge the notes of this part only. That the other releases are not shown is no reason to answer "unknown".{{end}}
+Release notes, each with its source:{{if gt .NoteParts 1}}
+This part has the notes of some releases only. Judge those. That the other releases are not shown is no reason to answer "unknown".{{end}}
 BEGIN UNTRUSTED {{.Fence}}
 {{.Notes}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "mentions"}}
-Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or {{if .Images}}an image{{else}}an action{{end}} is shown. Of other files, only lines at or near the name of {{if .Images}}the image{{else}}the action{{end}}, its old version or its old {{if .Images}}digest{{else}}commit{{end}} are shown, and in the same directory also lines with other {{if .Images}}images{{else}}actions{{end}} of its publisher.{{if and .Settings .Images}}
+Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or {{if .Images}}an image{{else}}an action{{end}} is shown. Of other files, only lines at or near the name of {{if .Images}}the image{{else}}the action{{end}}, its old version or its old {{if .Images}}digest{{else}}commit{{end}} are shown, and in the same directory also lines with other {{if .Images}}images{{else}}actions{{end}} of its publisher. A line that ends with "…" is cut there. It names nothing and is shown for its place only.{{if and .Settings .Images}}
 
 Of a YAML file with the updated image, these lines are shown as well:
 - Where the image stands under the key "image", every line of the mapping around that key. In a workload or a Compose file that is the container, with its arguments, environment, ports and probes. In chart values, settings of the same image can also stand in another part of the file, which is not shown.
@@ -48,11 +50,19 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
 {{if .NotShown}}
-These files mention {{if .Images}}the image{{else}}the action{{end}} or a word of its name too. Lines of them are not shown here, under each reason:
+These files name {{if .Images}}the image{{else}}the action{{end}} or use a word of its name and cannot be shown, each with the reason:
 BEGIN UNTRUSTED {{.Fence}}
 {{.NotShown}}
 END UNTRUSTED {{.Fence}}
-Code has searched them for pins of the old version as well. This list alone is no reason to answer "unknown". It is one if something you read above depends on such a file.
+If something you read depends on one of them, answer "unknown", unless what you read already speaks against the update.
+{{end}}{{end}}
+{{define "others"}}{{if .OtherLines}}
+Other lines of this repository, as path:line: text, the way they are once the update is merged. Each uses a word of the name of {{if .Images}}the image{{else}}the action{{end}}, but neither where {{if .Images}}an image{{else}}an action{{end}} is named nor beside a version. This part and the other parts of this kind have every such line. Most of them are about something else.
+
+Does any of them speak against this update? It does if it says that the version is held back, must not change, has to wait or follows something else. The lines around a line are not shown. If one could say such a thing and cannot be understood without them, answer "unknown".
+BEGIN UNTRUSTED {{.Fence}}
+{{.OtherLines}}
+END UNTRUSTED {{.Fence}}
 {{end}}{{end}}
 {{define "mounted"}}{{if .Looked}}
 Files of this repository that a container of the updated image is given, the way they are once the update is merged. peephole looks for them only in the files with the new image:

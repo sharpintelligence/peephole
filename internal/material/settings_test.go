@@ -64,7 +64,8 @@ func TestSettingsThatCannotAllBeShownAreAGap(t *testing.T) {
 	for name, test := range map[string]struct{ text, want string }{
 		"as many as are shown": {container + strings.Repeat("  - x\n", 299), ""},
 		"one too many":         {container + strings.Repeat("  - x\n", 300), "more lines that can set up an updated image than are shown (values.yaml)"},
-		"a line that is cut":   {container + "  - " + strings.Repeat("x", 1100), "a line that has to be read is cut (values.yaml)"},
+		"a long line":          {container + "  - " + strings.Repeat("x", 1100), ""},
+		"a line for no prompt": {container + "  - " + strings.Repeat("x", 49<<10), "it was cut to fit this prompt"},
 	} {
 		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": test.text}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
 		update.Files = []string{"values.yaml"}

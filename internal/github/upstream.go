@@ -18,6 +18,9 @@ const (
 	smallestPage     = "1"
 )
 
+// NewestReleases is how many releases Releases lists at most.
+const NewestReleases = pageSize
+
 // Upstream reads repositories that others publish, with the credential of a
 // repository that peephole watches.
 type Upstream struct {
@@ -121,6 +124,11 @@ func (u Upstream) Branches(ctx context.Context, repository, prefix string) ([]Br
 		return nil, fmt.Errorf("list branches: %w", err)
 	}
 	return branches, nil
+}
+
+// Tags lists the tags whose names start with prefix.
+func (u Upstream) Tags(ctx context.Context, repository, prefix string) ([]Tag, error) {
+	return u.client.Tags(ctx, u.credentialRepository, repository, prefix)
 }
 
 // Contains reports whether commit is part of the history that ends at head.

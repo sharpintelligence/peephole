@@ -195,7 +195,7 @@ func (p *playback) Chart(_ context.Context, update facts.Update, chartVersion st
 
 // listsTags reports whether production looks at the tags next to a version.
 func listsTags(update facts.Update, availability facts.Availability) bool {
-	return update.Datasource == facts.Container && availability == facts.Available && version.HasLine(update.NewVersion)
+	return update.NamesRelease() && availability == facts.Available
 }
 
 func newerTags(release Release) []facts.NewerTag {

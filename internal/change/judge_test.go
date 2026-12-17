@@ -73,7 +73,7 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 	for index := range result.Updates {
 		update := &result.Updates[index]
 		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), DataFrom: judgedAt})
-		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers, TagsListed: update.Datasource == facts.Container}
+		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers, TagsListed: update.NamesRelease()}
 		if update.Datasource == facts.GitHubActions {
 			update.Release.RepositoryID = 7
 			update.Action = &facts.ActionChange{Branch: "main", ReplacedCommit: genuineCommit(update.Package + ":" + update.OldVersion)}

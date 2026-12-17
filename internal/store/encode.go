@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
 const (
@@ -41,4 +43,13 @@ func encode(value any) ([]byte, error) {
 
 func clean(text string) string {
 	return strings.ReplaceAll(text, zeroCharacter, replacement)
+}
+
+// withLists makes the lists that queries read elements of into empty lists
+// instead of null, which Postgres cannot take apart.
+func withLists(snapshot facts.Snapshot) facts.Snapshot {
+	if snapshot.Updates == nil {
+		snapshot.Updates = []facts.Update{}
+	}
+	return snapshot
 }

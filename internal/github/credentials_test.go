@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -286,5 +287,42 @@ func TestClientReportsMissingCredentials(t *testing.T) {
 	}
 	if _, err := client.CreateComment(t.Context(), repository, 1, "x"); !errors.Is(err, github.ErrCredentials) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestAppAsksForIssuesOnlyForTheReportRepository(t *testing.T) {
+	t.Parallel()
+
+	key := newKey(t, 2048)
+	asked := map[string]map[string]string{}
+	var mutex sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/installation") {
+			_, _ = io.WriteString(writer, `{"id":5}`)
+			return
+		}
+		var payload struct {
+			Repositories []string          `json:"repositories"`
+			Permissions  map[string]string `json:"permissions"`
+		}
+		_ = json.NewDecoder(request.Body).Decode(&payload)
+		mutex.Lock()
+		asked[payload.Repositories[0]] = payload.Permissions
+		mutex.Unlock()
+		writer.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"token": "issued", "expires_at": now.Add(time.Hour)})
+	}))
+	t.Cleanup(server.Close)
+	app := &github.App{ID: "12", PrivateKeyFile: writeFile(t, encodeKey(t, "PRIVATE KEY", key)), APIURL: server.URL + "/", ReportRepository: "acme/reports", HTTPClient: server.Client(), Now: clock}
+	for _, repository := range []string{"acme/reports", "acme/shop"} {
+		if _, err := app.Token(t.Context(), repository); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked["reports"]["issues"] != "write" || asked["reports"]["pull_requests"] != "read" {
+		t.Errorf("report repository: %v", asked["reports"])
+	}
+	if _, found := asked["shop"]["issues"]; found || len(asked["shop"]) != 6 {
+		t.Errorf("other repository: %v", asked["shop"])
 	}
 }

@@ -24,8 +24,10 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/render"
 	"github.com/sharpintelligence/peephole/internal/rendering"
+	"github.com/sharpintelligence/peephole/internal/report"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -68,6 +70,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		LogHeads: database,
 	})
 	registry := &metrics.Registry{}
+	owner := rand.Text()
 	endpoints := []endpoint{{settings.Listen, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger)}}
 	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
 	if settings.Reviews.Enabled {
@@ -79,14 +82,14 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules)
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
+		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
 		),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
-		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
+		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
 	var listeners []net.Listener
 	var addresses []string
@@ -111,6 +114,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			failures[index] = server.Serve(ctx, listeners[index], endpoint.handler)
 		})
 	}
+	if settings.Report.Enabled {
+		running.Go(func() { reporter(settings, database, gitHub, owner, logger).Run(ctx) })
+	}
 	running.Wait()
 	return errors.Join(failures...)
 }
@@ -130,13 +136,34 @@ func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases
 	})}
 }
 
+func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {
+	publisher := &report.Publisher{Claims: claims, Owner: owner, Logger: logger, IssueRepository: settings.Report.Issue.Repository}
+	if settings.Report.Webhook.URL != "" {
+		publisher.Webhook = &report.Webhook{URL: settings.Report.Webhook.URL, TokenFile: settings.Report.Webhook.TokenFile}
+	}
+	return publisher
+}
+
+func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
+	return report.Options{
+		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
+		PollInterval: settings.Interval(), ScanConfigured: len(enrichers(settings, nil, nil, nil)) > 0, Now: time.Now,
+	}
+}
+
+func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {
+	publisher := publisherFor(settings, database, owner, logger)
+	publisher.Issues = gitHub
+	return &report.Scheduler{Hour: settings.ReportHour(), Publisher: publisher, Logger: logger, Options: reportOptions(settings, database, publisher)}
+}
+
 func credentials(settings *config.Config) github.Credentials {
 	client := &http.Client{Timeout: gitHubTimeout}
 	switch {
 	case settings.GitHub.App != nil:
 		return &github.App{
 			ID: settings.GitHub.App.ID, PrivateKeyFile: settings.GitHub.App.PrivateKeyFile, APIURL: settings.GitHub.APIURL,
-			CanComment: settings.Comments.Enabled, HTTPClient: client, Now: time.Now,
+			CanComment: settings.Comments.Enabled, ReportRepository: settings.ReportIssueRepository(), HTTPClient: client, Now: time.Now,
 		}
 	case settings.GitHub.TokenEndpoint != nil:
 		return &github.TokenEndpoint{

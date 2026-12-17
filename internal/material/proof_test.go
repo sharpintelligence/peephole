@@ -207,17 +207,17 @@ func TestTheScannersFindingsReplaceReleaseNotes(t *testing.T) {
 	if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
 		t.Fatalf("%d reviews, obstacles %v, %v", len(reviews.added), reviews.obstacles, err)
 	}
-	bundle, err := review.NewBundle(snapshot, reviews.added[0])
-	if err != nil || !slices.Equal(bundle.Asked(), []review.Question{review.ShouldExist, review.BreakingChanges, review.CompanionPins}) {
-		t.Fatalf("asked %v, %v", bundle.Asked(), err)
+	bundles, err := review.NewBundles(snapshot, reviews.added[0])
+	if err != nil || !slices.Equal(bundles[0].Asked(), []review.Question{review.ShouldExist, review.BreakingChanges, review.CompanionPins}) {
+		t.Fatalf("asked %v, %v", bundles[0].Asked(), err)
 	}
 	for _, want := range []string{
 		"- image 1: 140 packages are gone (name@version)\n", "- image 1: vulnerabilities: 0 critical and high before, 0 after; 0 new\n", "- image 1: the scanner could not judge 1 things\n",
 		"- image 2: the scanner found no difference in packages or programs\n",
 		"are gone (name@version): apk:openssl@3.0.1 on linux/amd64 and linux/arm64, and 139 more\n", "could not judge 1 things: which programs are gone\n", "image 1: docker golang:",
 	} {
-		if !strings.Contains(bundle.Questions[1].Text, want) {
-			t.Errorf("%q is missing in\n%s", want, bundle.Questions[1].Text)
+		if !strings.Contains(bundles[0].Questions[1].Text, want) {
+			t.Errorf("%q is missing in\n%s", want, bundles[0].Questions[1].Text)
 		}
 	}
 }

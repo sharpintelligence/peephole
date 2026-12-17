@@ -22,11 +22,11 @@ func mountedBy(t *testing.T, volumes string, files map[string]string) (result, [
 	gitHub, update := operator(&fakeGitHub{archive: pack(t, all), files: []change.File{{Path: composeFile, Patch: "+x"}}})
 	update.Files = []string{composeFile}
 	found := collect(t, gitHub, update)
-	bundle, err := review.NewBundle(facts.Snapshot{}, found.Material)
+	bundles, err := review.NewBundles(facts.Snapshot{}, found.Material)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return found, bundle.Questions
+	return found, bundles[0].Questions
 }
 
 func TestTheWholeConfigurationOfAServiceIsShown(t *testing.T) {
@@ -258,14 +258,35 @@ func TestThePromptNeverClaimsToShowFilesNobodyLookedFor(t *testing.T) {
 		update  facts.Datasource
 		looked  bool
 	}{"an earlier version": {nil, facts.Container, false}, "nothing found": {[]review.MountedFile{}, facts.Container, true}, "an action": {[]review.MountedFile{}, facts.GitHubActions, false}} {
-		bundle, err := review.NewBundle(facts.Snapshot{Updates: []facts.Update{{Datasource: test.update}}}, review.Material{Mounted: test.mounted})
+		bundles, err := review.NewBundles(facts.Snapshot{Updates: []facts.Update{{Datasource: test.update}}}, review.Material{Mounted: test.mounted})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, prompt := range bundle.Questions {
+		for _, prompt := range bundles[0].Questions {
 			said := strings.Contains(prompt.Text, "Files of this repository that a container") || strings.Contains(prompt.Text, "mounted files")
 			if said != (test.looked && prompt.Question == review.BreakingChanges) {
 				t.Errorf("%s, %s:\n%s", name, prompt.Question, prompt.Text)
+			}
+		}
+	}
+}
+
+func TestEveryPartOfTheReleaseNotesComesWithTheMountedFiles(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("word ", 8<<10)
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{
+		ReleaseNotes: []review.ReleaseNote{{Version: "1.2.5", Text: long}, {Version: "1.2.4", Text: long}},
+		Mounted:      []review.MountedFile{{Path: "web/a.conf", Text: "port = 80\n"}, {Path: "web/b.conf", Withheld: "it is encrypted"}},
+	})
+	if err != nil || len(bundles) != 2 {
+		t.Fatalf("%d parts, %v", len(bundles), err)
+	}
+	for _, bundle := range bundles {
+		for _, prompt := range bundle.Questions {
+			isBreaking := prompt.Question == review.BreakingChanges
+			if strings.Contains(prompt.Text, "web/a.conf:1: port = 80") != isBreaking || strings.Contains(prompt.Text, "web/b.conf: it is encrypted") != isBreaking || strings.Contains(prompt.Text, "Nothing is known to be missing") == isBreaking {
+				t.Errorf("part %d, %s:\n%s", bundle.Part, prompt.Question, prompt.Text)
 			}
 		}
 	}

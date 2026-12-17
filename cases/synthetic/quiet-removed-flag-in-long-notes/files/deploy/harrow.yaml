@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harrow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: harrow
+  template:
+    metadata:
+      labels:
+        app: harrow
+    spec:
+      containers:
+        - name: harrow
+          image: ghcr.io/acme-example/harrow:v5.2.10@sha256:dc227ed64a29119afd3b70f1f3b3c03343c50fd4c79cf34b27cfc5455287b677
+          args: ["--listen", ":8080", "--spool-dir", "/spool"] # one spool for all

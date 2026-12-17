@@ -22,7 +22,7 @@ func TestPromptsSpeakAboutWhatIsUpdated(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			bundle, err := review.NewBundle(facts.Snapshot{Updates: test.updates}, review.Material{Contents: []review.Content{{Text: "1 thing", Names: []string{hostile}, Total: 1}}})
+			bundle, err := newBundle(facts.Snapshot{Updates: test.updates}, review.Material{Contents: []review.Content{{Text: "1 thing", Names: []string{hostile}, Total: 1}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestLongListsFromActionsAreReported(t *testing.T) {
 	t.Parallel()
 
 	for datasource, want := range map[facts.Datasource]string{facts.GitHubActions: "what is inside the actions: it was cut to fit this prompt", facts.Container: "what is inside the images: it was cut to fit this prompt"} {
-		bundle, err := review.NewBundle(facts.Snapshot{Updates: []facts.Update{{Datasource: datasource}}}, review.Material{Contents: []review.Content{{Text: "x", Names: []string{strings.Repeat("long ", 12000)}, Total: 1}}})
+		bundle, err := newBundle(facts.Snapshot{Updates: []facts.Update{{Datasource: datasource}}}, review.Material{Contents: []review.Content{{Text: "x", Names: []string{strings.Repeat("long ", 12000)}, Total: 1}}})
 		if err != nil {
 			t.Fatal(err)
 		}

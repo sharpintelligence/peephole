@@ -127,7 +127,8 @@ func (d *Desk) refuse(ctx context.Context, lease store.Lease, decision policy.De
 // Obstacles no reviewer is asked. Unknown says why it is not known what the
 // merge will contain, and then nothing else is set.
 type Preparation struct {
-	Bundle    review.Bundle
+	Material  review.Material
+	Bundles   []review.Bundle
 	Obstacles []review.Obstacle
 	Unknown   string
 
@@ -152,7 +153,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	}
 	material.Mentions, material.NotShown, material.Mounted = found.Mentions, found.NotShown, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
-	bundle, err := review.NewBundle(snapshot, material)
+	bundles, err := review.NewBundles(snapshot, material)
 	if err != nil {
 		return Preparation{}, err
 	}
@@ -160,7 +161,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	if err != nil {
 		return Preparation{}, err
 	}
-	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), proofs: proofs, search: digest, baseSHA: found.baseSHA}, nil
+	return Preparation{Material: material, Bundles: bundles, Obstacles: slices.Concat(found.LeftBehind, review.Obstacles(bundles)), proofs: proofs, search: digest, baseSHA: found.baseSHA}, nil
 }
 
 func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
@@ -179,7 +180,7 @@ func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Deci
 	if obstacles := prepared.Obstacles; len(obstacles) > 0 {
 		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
 	}
-	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Bundle.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
+	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
 }
 
 // searchAgain compares what the repository says now with what the reviewer

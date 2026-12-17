@@ -1,7 +1,6 @@
 package advisory_test
 
 import (
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,10 +11,15 @@ import (
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
+func setting(value string, path ...string) rootfs.Setting {
+	return rootfs.Setting{Path: path, Value: value}
+}
+
 func rebuilt() advisory.Image {
 	contents := func(created string, list ...string) advisory.Contents {
-		return advisory.Contents{System: "debian 13.7", Packages: packages(list...), Settings: map[string]string{
-			"os": `"linux"`, "config.User": `"nonroot"`, "config.Entrypoint": `["/bin/tini"]`, "config.Env.PATH": `"/bin"`, "created": created,
+		return advisory.Contents{System: "debian 13.7", Packages: packages(list...), Settings: []rootfs.Setting{
+			setting(`"linux"`, "os"), setting(`"nonroot"`, "config", "User"), setting(`["/bin/tini"]`, "config", "Entrypoint"), setting(`"/bin"`, "config", "Env", "PATH"),
+			setting(created, "created"), setting("null", "config", "Cmd"),
 		}}
 	}
 	next := contents(`"2026-02-01"`, "deb:libc6|2.41-12+deb13u5", "deb:bash|5.2.37-2", "deb:libnew|1", "python:pip|25.0")
@@ -23,7 +27,7 @@ func rebuilt() advisory.Image {
 	return advisory.Image{
 		Platform: "linux/amd64", Programs: &advisory.Programs{Gone: []string{}},
 		Old: contents(`"2026-01-01"`, "deb:libc6|2.41-12+deb13u4", "deb:bash|5.2.37-2", "python:pip|25.0"), New: next,
-		Files: &advisory.ChangedFiles{Total: 1, Replaced: 9, Changed: []rootfs.FileChange{{Path: "/var/lib/dpkg/status", How: rootfs.OtherContent}}},
+		Files: &advisory.ChangedFiles{Total: 1, Replaced: 9, Changed: []rootfs.FileChange{{Path: "/var/lib/dpkg/status", How: rootfs.OtherText}}},
 	}
 }
 
@@ -33,7 +37,7 @@ func TestAPlainRebuildIsExplained(t *testing.T) {
 	got := advisory.JudgeRebuild([]advisory.Image{rebuilt()})
 	platform := []string{"linux/amd64"}
 	want := &facts.Rebuild{Replaced: 9, Harmless: []facts.ImageChange{
-		{Kind: facts.FilesDiffer, Platforms: platform, Names: []string{"/var/lib/dpkg/status (content)"}, Total: 1},
+		{Kind: facts.FilesDiffer, Platforms: platform, Names: []string{"/var/lib/dpkg/status (text)"}, Total: 1},
 		{Kind: facts.SettingsChanged, Platforms: platform, Names: []string{`created "2026-01-01".."2026-02-01"`}, Total: 1},
 	}}
 	if !got.Explained() || !reflect.DeepEqual(got, want) {
@@ -50,8 +54,11 @@ func TestWhatKeepsARebuildFromBeingExplained(t *testing.T) {
 	replace := func(list ...string) func(*advisory.Image) {
 		return func(image *advisory.Image) { image.New.Packages = packages(list...) }
 	}
-	set := func(name, value string) func(*advisory.Image) {
-		return func(image *advisory.Image) { image.New.Settings[name] = value }
+	set := func(value string, path ...string) func(*advisory.Image) {
+		return func(image *advisory.Image) {
+			image.New.Settings = slices.DeleteFunc(image.New.Settings, func(known rootfs.Setting) bool { return slices.Equal(known.Path, path) })
+			image.New.Settings = append(image.New.Settings, setting(value, path...))
+		}
 	}
 	systems := func(before, after string) func(*advisory.Image) {
 		return func(image *advisory.Image) { image.Old.System, image.New.System = before, after }
@@ -93,12 +100,31 @@ func TestWhatKeepsARebuildFromBeingExplained(t *testing.T) {
 		}, facts.PackagesNotOrdered, "deb:libc6@2.41-12+deb13u4..2.41-12+deb13u5 and 2.42-1"},
 		"program is gone":            {func(image *advisory.Image) { image.Programs.Gone = []string{"curl"} }, facts.ProgramsGone, "curl"},
 		"programs are not known":     {func(image *advisory.Image) { image.Programs = nil }, facts.ProgramsUnknown, "unknown"},
-		"user":                       {set("config.User", `"root"`), facts.SettingsChanged, `config.User "nonroot".."root"`},
-		"user is gone":               {func(image *advisory.Image) { delete(image.New.Settings, "config.User") }, facts.SettingsChanged, `config.User "nonroot"..nothing`},
-		"entrypoint":                 {set("config.Entrypoint", `["/bin/sh"]`), facts.SettingsChanged, `config.Entrypoint ["/bin/tini"]..["/bin/sh"]`},
-		"variable":                   {set("config.Env.DEBUG", `"1"`), facts.SettingsChanged, `config.Env.DEBUG nothing.."1"`},
-		"unfamiliar setting":         {set("config.user", `"root"`), facts.SettingsChanged, `config.user nothing.."root"`},
-		"version label":              {set("config.Labels.org.opencontainers.image.version", `"2"`), facts.SettingsChanged, `config.Labels.org.opencontainers.image.version nothing.."2"`},
+		"user":                       {set(`"root"`, "config", "User"), facts.SettingsChanged, `config.User "nonroot".."root"`},
+		"user is gone":               {set("null", "config", "User"), facts.SettingsChanged, `config.User "nonroot"..nothing`},
+		"entrypoint":                 {set(`["/bin/sh"]`, "config", "Entrypoint"), facts.SettingsChanged, `config.Entrypoint ["/bin/tini"]..["/bin/sh"]`},
+		"variable":                   {set(`"1"`, "config", "Env", "DEBUG"), facts.SettingsChanged, `config.Env.DEBUG nothing.."1"`},
+		"unfamiliar setting":         {set(`"root"`, "config", "user"), facts.SettingsUnfamiliar, `config.user nothing.."root"`},
+		"version label":              {set(`"2"`, "config", "Labels", "org.opencontainers.image.version"), facts.SettingsChanged, `config.Labels."org.opencontainers.image.version" nothing.."2"`},
+		"top level name of another":  {set(`"nonroot"`, "config.User"), facts.SettingsUnfamiliar, `"config.User" nothing.."nonroot"`},
+		"unfamiliar without a value": {set(`""`, "config", "user"), facts.SettingsUnfamiliar, `config.user nothing..""`},
+		"unfamiliar parent":          {set(`1`, "other", "User"), facts.SettingsUnfamiliar, `other.User nothing..1`},
+		"all variables in one":       {set(`"x"`, "config", "Env"), facts.SettingsUnfamiliar, `config.Env nothing.."x"`},
+		"variable without a value":   {set(`""`, "config", "Env", "EMPTY"), facts.SettingsChanged, `config.Env.EMPTY nothing..""`},
+		"unfamiliar in both": {func(image *advisory.Image) {
+			image.Old.Settings = append(image.Old.Settings, setting("1", "moby.buildkit.cache.v0"))
+			image.New.Settings = append(image.New.Settings, setting("1", "moby.buildkit.cache.v0"))
+		}, facts.SettingsUnfamiliar, `"moby.buildkit.cache.v0" 1..1`},
+		"setting listed twice":       {func(image *advisory.Image) { image.New.Settings = append(image.New.Settings, image.New.Settings[0]) }, facts.SettingsUnknown, "unknown"},
+		"setting without a name":     {func(image *advisory.Image) { image.New.Settings = append(image.New.Settings, setting("1")) }, facts.SettingsUnknown, "unknown"},
+		"same series, higher epoch":  {replace("deb:libc6|1:2.41-13", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesOtherSeries, "deb:libc6@2.41-12+deb13u4..1:2.41-13"},
+		"log with other content":     {file("/var/log/dpkg.log", rootfs.OtherContent), facts.FilesDiffer, "/var/log/dpkg.log (content)"},
+		"log that is new":            {file("/var/log/dpkg.log", rootfs.AddedText), facts.FilesDiffer, "/var/log/dpkg.log (added-text)"},
+		"log that is gone":           {file("/var/log/dpkg.log", rootfs.Removed), facts.FilesDiffer, "/var/log/dpkg.log (gone)"},
+		"cache that is only text":    {file("/etc/ld.so.cache", rootfs.OtherText), facts.FilesDiffer, "/etc/ld.so.cache (text)"},
+		"new record of a known one":  {file("/var/lib/dpkg/info/libc6.symbols", rootfs.AddedText), facts.FilesDiffer, "/var/lib/dpkg/info/libc6.symbols (added-text)"},
+		"script of an updated one":   {file("/var/lib/dpkg/info/libc6.postinst", rootfs.OtherText), facts.FilesDiffer, "/var/lib/dpkg/info/libc6.postinst (text)"},
+		"file claimed by another":    {file("/usr/bin/bash", rootfs.Claimed), facts.FilesDiffer, "/usr/bin/bash (claimed)"},
 		"new settings are not known": {func(image *advisory.Image) { image.New.Settings = nil }, facts.SettingsUnknown, "unknown"},
 		"old settings are not known": {func(image *advisory.Image) { image.Old.Settings = nil }, facts.SettingsUnknown, "unknown"},
 		"files are not known":        {func(image *advisory.Image) { image.Files = nil }, facts.FilesUnknown, "unknown"},
@@ -109,9 +135,9 @@ func TestWhatKeepsARebuildFromBeingExplained(t *testing.T) {
 		"passwords":                  {file("/etc/shadow", rootfs.OtherContent), facts.FilesDiffer, "/etc/shadow (content)"},
 		"dates somewhere else":       {file("/etc/passwd", rootfs.OtherDates), facts.FilesDiffer, "/etc/passwd (dates)"},
 		"package sources":            {file("/etc/apt/sources.list.d/debian.sources", rootfs.OtherContent), facts.FilesDiffer, "/etc/apt/sources.list.d/debian.sources (content)"},
-		"script of a kept package":   {file("/var/lib/dpkg/info/bash.postinst", rootfs.OtherContent), facts.FilesDiffer, "/var/lib/dpkg/info/bash.postinst (content)"},
-		"record of a kept package":   {file("/var/lib/dpkg/status.d/bash", rootfs.OtherContent), facts.FilesDiffer, "/var/lib/dpkg/status.d/bash (content)"},
-		"release file alone":         {file("/etc/debian_version", rootfs.OtherContent), facts.FilesDiffer, "/etc/debian_version (content)"},
+		"list of a kept package":     {file("/var/lib/dpkg/info/bash.list", rootfs.OtherText), facts.FilesDiffer, "/var/lib/dpkg/info/bash.list (text)"},
+		"record of a kept package":   {file("/var/lib/dpkg/status.d/bash", rootfs.OtherText), facts.FilesDiffer, "/var/lib/dpkg/status.d/bash (text)"},
+		"release file alone":         {file("/etc/debian_version", rootfs.OtherText), facts.FilesDiffer, "/etc/debian_version (text)"},
 		"path that is too long":      {file(`"/var/lib/dpkg/status\x00" sha256:00`, rootfs.OtherContent), facts.FilesDiffer, `"/var/lib/dpkg/status\x00" sha256:00 (content)`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,22 +163,30 @@ func TestHarmlessDifferences(t *testing.T) {
 		{Path: "/etc/shadow", How: rootfs.OtherDates},
 		{Path: "/etc/shadow-", How: rootfs.OtherDates},
 		{Path: "/etc/apt/sources.list.d/debian.sources", How: rootfs.OtherComments},
-		{Path: "/var/cache/debconf/tmp.ci", How: rootfs.Removed},
+		{Path: "/etc/ld.so.cache", How: rootfs.OtherGenerator},
+		{Path: "/var/cache/ldconfig/aux-cache", How: rootfs.OtherLibraryScan},
+		{Path: "/var/log/apt/eipp.log.xz", How: rootfs.OtherArchive},
+		{Path: "/var/lib/dpkg/info/libnew.list", How: rootfs.AddedText},
 	}
 	for _, path := range []string{
-		"/etc/cloud/build.info", "/etc/debian_version", "/etc/ld.so.cache", "/lib/apk/db/installed", "/var/cache/debconf/config.dat-old", "/var/cache/debconf/templates.dat-old",
-		"/var/cache/ldconfig/aux-cache", "/var/lib/dpkg/available", "/var/lib/dpkg/info/libc6:amd64.postinst", "/var/lib/dpkg/info/libnew.list", "/var/lib/dpkg/status",
-		"/var/lib/dpkg/status-old", "/var/lib/dpkg/status.d/base-files", "/var/lib/dpkg/status.d/base-files.md5sums", "/var/log/alternatives.log", "/var/log/apt/eipp.log.xz",
+		"/etc/cloud/build.info", "/etc/debian_version", "/lib/apk/db/installed", "/var/cache/debconf/config.dat-old", "/var/cache/debconf/templates.dat-old",
+		"/var/lib/dpkg/available", "/var/lib/dpkg/info/libc6:amd64.symbols", "/var/lib/dpkg/status",
+		"/var/lib/dpkg/status-old", "/var/lib/dpkg/status.d/base-files", "/var/lib/dpkg/status.d/base-files.md5sums", "/var/log/alternatives.log",
 		"/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
 	} {
-		changed = append(changed, rootfs.FileChange{Path: path, How: rootfs.OtherContent})
+		changed = append(changed, rootfs.FileChange{Path: path, How: rootfs.OtherText})
 	}
 	image.Files = &advisory.ChangedFiles{Changed: changed, Total: len(changed)}
-	for _, name := range []string{
-		"container", "docker_version", "config.Hostname", "config.Image", "config.Labels.org.opencontainers.image.created", "config.Labels.org.opencontainers.image.revision",
-		"config.Labels.org.opencontainers.image.base.digest",
+	for _, path := range [][]string{
+		{"container"},
+		{"docker_version"},
+		{"config", "Hostname"},
+		{"config", "Image"},
+		{"config", "Labels", "org.opencontainers.image.created"},
+		{"config", "Labels", "org.opencontainers.image.revision"},
+		{"config", "Labels", "org.opencontainers.image.base.digest"},
 	} {
-		image.New.Settings[name] = `"x"`
+		image.New.Settings = append(image.New.Settings, setting(`"x"`, path...))
 	}
 	got := advisory.JudgeRebuild([]advisory.Image{image})
 	if !got.Explained() || len(got.Harmless) != 2 || got.Harmless[0].Total != len(changed) || got.Harmless[1].Total != 8 {
@@ -185,8 +219,7 @@ func TestLongValuesAreCut(t *testing.T) {
 	t.Parallel()
 
 	image := rebuilt()
-	image.New.Settings = maps.Clone(image.New.Settings)
-	image.New.Settings["config.User"] = strings.Repeat("x", 400)
+	image.New.Settings = append(image.New.Settings, setting(strings.Repeat("x", 400), "config", "Shell"))
 	got := advisory.JudgeRebuild([]advisory.Image{image})
 	if name := got.Against[0].Names[0]; len(name) > 450 || !strings.HasSuffix(name, "...") {
 		t.Errorf("name = %q", name)

@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -41,7 +44,8 @@ const (
 	distroAlertPrefix = "distro-"
 	exploitedProvider = "kev"
 	debianKind        = packageversion.Debian
-	debianLists       = "/var/lib/dpkg/info/*.list"
+	alpineChecksum    = "Q1"
+	maxReadBytes      = 8 << 20
 	permissionDigits  = 3
 	decimalBase       = 10
 	webScheme         = "https://"
@@ -174,24 +178,36 @@ type fileEntry struct {
 	} `json:"metadata"`
 	Content []byte `json:"contents"`
 	Digests []struct {
-		Value string `json:"value"`
+		Algorithm string `json:"algorithm"`
+		Value     string `json:"value"`
 	} `json:"digests"`
 }
 
-// describe turns an entry into one that can be compared. One digest is asked for.
+// describe turns an entry into one that can be compared. SHA-256 tells files
+// apart. The package databases list MD5 in Debian, and in Alpine SHA-1 in a
+// spelling of its own.
 func (e fileEntry) describe() rootfs.Entry {
 	entry := rootfs.Entry{
 		Type: e.Metadata.Type, Mode: e.Metadata.Mode, User: e.Metadata.User, Group: e.Metadata.Group, Target: e.Metadata.Target, Content: e.Content,
 	}
-	if len(e.Digests) == 1 {
-		entry.Digest = e.Digests[0].Value
+	for _, digest := range e.Digests {
+		switch digest.Algorithm {
+		case "sha256":
+			entry.Digest = digest.Value
+		case "md5":
+			entry.Checksums = append(entry.Checksums, digest.Value)
+		case "sha1":
+			if sum, err := hex.DecodeString(digest.Value); err == nil {
+				entry.Checksums = append(entry.Checksums, alpineChecksum+base64.StdEncoding.EncodeToString(sum))
+			}
+		}
 	}
 	return entry
 }
 
 // files reads the file tree and the configuration of the image. Syft writes
 // the permissions as a decimal number with the digits of the octal one.
-func (i inventory) files() (image *rootfs.Image, settings map[string]string, err error) {
+func (i inventory) files() (image *rootfs.Image, settings []rootfs.Setting, err error) {
 	var source struct {
 		Metadata struct {
 			Config []byte `json:"config"`
@@ -236,11 +252,11 @@ func addListed(image *rootfs.Image, entry fileEntry) {
 		return
 	}
 	for path := range strings.Lines(string(entry.Content)) {
-		image.Own(strings.TrimSpace(path), packageName(debianKind, found[1]))
+		image.Own(strings.TrimSpace(path), packageName(debianKind, found[1]), "")
 	}
 }
 
-// addOwners records which files each package lists.
+// addOwners records which files each package lists, and their checksums.
 func (i inventory) addOwners(image *rootfs.Image) {
 	for _, artifact := range i.artifacts {
 		metadata, _ := artifact["metadata"].(map[string]any)
@@ -248,7 +264,8 @@ func (i inventory) addOwners(image *rootfs.Image) {
 		for _, file := range files {
 			described, _ := file.(map[string]any)
 			if path := text(described, "path"); path != "" {
-				image.Own(path, packageName(text(artifact, "type"), text(artifact, "name")))
+				digest, _ := described["digest"].(map[string]any)
+				image.Own(path, packageName(text(artifact, "type"), text(artifact, "name")), text(digest, "value"))
 			}
 		}
 	}
@@ -509,8 +526,8 @@ func (s *Scanner) run(ctx context.Context, directory, binary string, arguments .
 	command.WaitDelay = killDelay
 	command.Env = []string{
 		"HOME=" + directory, "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory, "XDG_CONFIG_HOME=" + directory,
-		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=sha256",
-		"SYFT_FILE_CONTENT_GLOBS=" + strings.Join(append(rootfs.ReadPaths(), debianLists), ","), "GRYPE_CHECK_FOR_APP_UPDATE=false",
+		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=sha256,md5,sha1",
+		"SYFT_FILE_CONTENT_GLOBS=" + strings.Join(rootfs.ReadPatterns(), ","), "SYFT_FILE_CONTENT_SKIP_FILES_ABOVE_SIZE=" + strconv.Itoa(maxReadBytes), "GRYPE_CHECK_FOR_APP_UPDATE=false",
 		"GRYPE_DB_CACHE_DIR=" + s.DatabaseDirectory, "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false",
 	}
 	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &limitedBuffer{limit: maxDiagnostics}

@@ -151,7 +151,9 @@ const (
 // Kinds of difference that only a rebuild under the same tag is checked for.
 // PackagesNotOrdered are those whose versions differ or cannot be read, and
 // no order of a distribution says which one is higher. PackagesOtherSeries have
-// another major or minor version, which a distribution release keeps.
+// another major or minor version or another epoch, which a distribution release
+// keeps. SettingsUnfamiliar are entries that peephole does not know, whether
+// they changed or not.
 const (
 	PackagesLower       ImageChangeKind = "packages-lower"
 	PackagesNotOrdered  ImageChangeKind = "packages-not-ordered"
@@ -159,6 +161,7 @@ const (
 	ProgramsUnknown     ImageChangeKind = "programs-unknown"
 	SettingsChanged     ImageChangeKind = "settings-changed"
 	SettingsUnknown     ImageChangeKind = "settings-unknown"
+	SettingsUnfamiliar  ImageChangeKind = "settings-unfamiliar"
 	FilesDiffer         ImageChangeKind = "files-differ"
 	FilesUnknown        ImageChangeKind = "files-unknown"
 )

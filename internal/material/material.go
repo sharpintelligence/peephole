@@ -43,7 +43,7 @@ type GitHub interface {
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
 	Archive(ctx context.Context, repository, sha string) ([]byte, error)
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
-	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]string, error)
+	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]github.Tag, error)
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
 	MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error)
 	Public(ctx context.Context, credentialRepository, name string) (bool, error)
@@ -56,6 +56,8 @@ type Store interface {
 	AddObstacles(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, obstacles []review.Obstacle, sources string) error
 	ConfirmSearch(ctx context.Context, lease store.Lease, reviewID int64, baseSHA string) error
 	VoidReview(ctx context.Context, lease store.Lease, reviewID int64) error
+	RememberTag(ctx context.Context, proof store.TagProof) error
+	RememberedTags(ctx context.Context, repository string) ([]store.TagProof, error)
 }
 
 // Desk offers changes to reviewers once their code checks have passed.
@@ -72,20 +74,32 @@ type Desk struct {
 // no reviewer is asked and the returned decision sends the change to a person.
 //
 // The repository is searched again whenever the base branch moved, before a
-// review is handed out and before an approval counts. The decision is usable
-// even with an error.
+// review is handed out and before an approval counts. The git tags that prove
+// a version are compared with their first use every time. The decision is
+// usable even with an error.
 func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
 	awaits := decision.AwaitsReview()
 	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, awaits)
 	if err != nil {
 		return decision.WithoutApproval(searchFailed), err
 	}
-	switch {
-	case len(state.Obstacles) > 0:
+	reviewed := state.ReviewID != 0 && (awaits || decision.Outcome == policy.Merge)
+	if len(state.Obstacles) > 0 {
 		return decision.WithObstacles(state.Obstacles), nil
+	}
+	if state.Missing || reviewed {
+		moved, err := d.movedProofs(ctx, snapshot)
+		if err != nil {
+			return decision.WithoutApproval(proofUnknown), fmt.Errorf("look at git tags again: %w", err)
+		}
+		if len(moved) > 0 {
+			return d.refuse(ctx, lease, decision, snapshot, state, moved)
+		}
+	}
+	switch {
 	case state.Missing:
 		return d.open(ctx, lease, decision, snapshot)
-	case state.ReviewID != 0 && (awaits || decision.Outcome == policy.Merge):
+	case reviewed:
 		return d.searchAgain(ctx, lease, decision, snapshot, state)
 	case decision.Outcome == policy.Merge:
 		return decision.WithoutApproval(searchUnknown), nil
@@ -94,12 +108,24 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	}
 }
 
+// refuse ends the review of a change and sends it to a person.
+func (d *Desk) refuse(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, state store.ReviewState, obstacles []review.Obstacle) (policy.Decision, error) {
+	decision = decision.WithObstacles(obstacles)
+	if state.ReviewID != 0 {
+		if err := d.Store.VoidReview(ctx, lease, state.ReviewID); err != nil {
+			return decision, err
+		}
+	}
+	return decision, d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
+}
+
 // Preparation is what a reviewer would be given about a change. With
 // Obstacles no reviewer is asked.
 type Preparation struct {
 	Bundle    review.Bundle
 	Obstacles []review.Obstacle
 
+	proofs  []store.TagProof
 	search  string
 	baseSHA string
 }
@@ -107,7 +133,7 @@ type Preparation struct {
 // Prepare collects everything a reviewer gets and searches the repository for
 // what was left behind. It stores nothing.
 func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparation, error) {
-	material, err := d.collect(ctx, snapshot)
+	material, proofs, err := d.collect(ctx, snapshot)
 	if err != nil {
 		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
@@ -128,13 +154,18 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	if err != nil {
 		return Preparation{}, err
 	}
-	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), search: digest, baseSHA: found.baseSHA}, nil
+	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), proofs: proofs, search: digest, baseSHA: found.baseSHA}, nil
 }
 
 func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
 	prepared, err := d.Prepare(ctx, snapshot)
 	if err != nil {
 		return decision, err
+	}
+	for _, proof := range prepared.proofs {
+		if err := d.Store.RememberTag(ctx, proof); err != nil {
+			return decision, err
+		}
 	}
 	if obstacles := prepared.Obstacles; len(obstacles) > 0 {
 		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
@@ -167,30 +198,32 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 
 // collect fails when something may work next time, such as GitHub not
 // answering. What will stay missing becomes a gap.
-func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
+func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, []store.TagProof, error) {
 	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}, Contents: []review.Content{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
-		return review.Material{}, err
+		return review.Material{}, nil, err
 	}
 	addDiff(&material, comparison.Files)
 	var same []facts.Update
+	var proofs []store.TagProof
 	for index, update := range snapshot.Updates {
 		if index >= maxUpdates {
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}
-		unchanged, err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material)
+		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material)
 		if err != nil {
-			return review.Material{}, err
+			return review.Material{}, nil, err
 		}
-		if unchanged {
+		if len(proven) > 0 {
 			same = append(same, update)
+			proofs = append(proofs, proven...)
 		}
 	}
 	establishRebuilds(&material, same, snapshot)
 	addContents(&material, snapshot)
-	return material, nil
+	return material, proofs, nil
 }
 
 // searched is what the repository says about the updates once they are merged.

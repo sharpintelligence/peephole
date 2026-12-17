@@ -116,10 +116,11 @@ func TestManifestsThatProveNothing(t *testing.T) {
 		manifest string
 		want     outcome
 	}{
-		"not JSON":                    {"{", unreachable},
-		"platform without a digest":   {`{"manifests":[{"platform":{"os":"linux"}}]}`, unsupported},
-		"digest that leads elsewhere": {`{"manifests":[{"digest":"../../../other"}]}`, unsupported},
-		"too many platforms":          {`{"manifests":[{}` + strings.Repeat(`,{}`, 100) + `]}`, unsupported},
+		"not JSON":                     {"{", unreachable},
+		"platform without a digest":    {`{"manifests":[{"platform":{"os":"linux"}}]}`, unsupported},
+		"digest that leads elsewhere":  {`{"manifests":[{"digest":"../../../other"}]}`, unsupported},
+		"as many platforms as allowed": {`{"manifests":[` + strings.Repeat(`{"digest":"`+digest+`"},`, 99) + `{"digest":"` + digest + `"}]}`, outcome{availability: facts.Available, content: facts.ContentDiffers}},
+		"too many platforms":           {`{"manifests":[` + strings.Repeat(`{"digest":"`+digest+`"},`, 100) + `{"digest":"` + digest + `"}]}`, unsupported},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

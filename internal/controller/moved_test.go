@@ -187,6 +187,12 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.Push(nextBuild, webTag)
 			story.Fail("", http.StatusBadGateway)
 		}, policy.Hold, "registry-unreachable soaking verdict-missing"},
+		"registry refuses to say whether the digest is left": {func(story *tagStory) {
+			story.poll()
+			story.wait(8 * day)
+			story.Push(nextBuild, webTag)
+			story.Fail(story.pinned, http.StatusForbidden)
+		}, policy.NeedsPerson, "content-unverified soaking verdict-missing"},
 		"registry answers again": {func(story *tagStory) {
 			story.poll()
 			story.wait(8 * day)
@@ -276,6 +282,21 @@ func TestTheCommentSaysThatTheTagMovedOn(t *testing.T) {
 	before := len(story.decisions(t))
 	if story.poll(); len(story.decisions(t)) != before {
 		t.Error("an unchanged decision about a moved tag was logged again")
+	}
+}
+
+func TestOnlyAnswersAreRecorded(t *testing.T) {
+	t.Parallel()
+
+	story := newTagStory(t)
+	story.Fail("", http.StatusBadGateway)
+	story.poll()
+	story.Fail("", 0)
+	story.DeleteTag(webTag)
+	story.poll()
+	var rows int
+	if err := story.pool.QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("%d observations without an answer, %v", rows, err)
 	}
 }
 

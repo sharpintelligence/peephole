@@ -44,7 +44,7 @@ func (s *Store) Sightings(ctx context.Context, update facts.Update) (facts.Sight
 			(SELECT min(other.first_seen_at) FROM seen other WHERE other.first_seen_at > pinned.first_seen_at),
 			EXISTS (
 				SELECT FROM seen other
-				WHERE other.content <> pinned.content AND other.last_seen_at > pinned.last_seen_at
+				WHERE other.last_seen_at > pinned.last_seen_at
 					AND (other.first_seen_at <= pinned.first_seen_at OR other.content = $6)
 			)
 		FROM seen pinned WHERE pinned.content = $5`,

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 )
@@ -36,13 +35,13 @@ type platformManifest struct {
 }
 
 func (m *manifestReader) read(ctx context.Context, method, reference string) (http.Header, []byte, error) {
-	address := secureScheme + m.image.host() + "/v2/" + m.image.repository + "/manifests/" + url.PathEscape(reference)
+	address := secureScheme + m.image.host() + "/v2/" + m.image.repository + "/manifests/" + reference
 	header := http.Header{"Accept": {manifestFormats}}
 	if m.bearer != "" {
 		header.Set("Authorization", "Bearer "+m.bearer)
 	}
 	answered, body, err := m.resolver.fetch(ctx, method, address, header)
-	if m.bearer == "" && isStatus(err, http.StatusUnauthorized) {
+	if isStatus(err, http.StatusUnauthorized) {
 		m.bearer, err = m.resolver.anonymousToken(ctx, m.image, answered.Get(authenticate))
 		if err != nil {
 			return nil, nil, err

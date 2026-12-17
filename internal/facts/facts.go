@@ -180,17 +180,32 @@ type Release struct {
 
 // Sightings is what peephole itself saw a registry serve for a version.
 // FirstSeenAt and LastSeenAt are about the pinned content, and zero if it was
-// never seen there. The others are set only for ContentMoved: MovedAt is when
-// content that was new at the time was first seen in its place, and WentBack
-// means that content from before it returned.
+// never seen there. PushedAt is the latest push of it the registry reported.
+// ReplacedUnseen means that the content the update replaces was never seen for
+// this version. The others are set only for ContentMoved: MovedAt is when
+// content that was new at the time was first seen in its place, MissingAt when
+// the registry last did not have the version although it had served the pinned
+// content before, and WentBack means that content from before it returned.
 type Sightings struct {
-	FirstSeenAt time.Time `json:"first_seen_at"`
-	LastSeenAt  time.Time `json:"last_seen_at,omitzero"`
-	MovedAt     time.Time `json:"moved_at,omitzero"`
-	WentBack    bool      `json:"went_back,omitempty"`
+	FirstSeenAt    time.Time  `json:"first_seen_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at,omitzero"`
+	PushedAt       *time.Time `json:"pushed_at,omitempty"`
+	MovedAt        time.Time  `json:"moved_at,omitzero"`
+	MissingAt      time.Time  `json:"missing_at,omitzero"`
+	WentBack       bool       `json:"went_back,omitempty"`
+	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 }
 
-// SoakStart is when the soak began: the later of the registry's publish date
+// Observation is one answer of a registry about a version. Digest is what it
+// served and empty if it does not have the version. PushedAt is set only if
+// the registry reported when this content was pushed. Age is how long ago it answered.
+type Observation struct {
+	Digest   string
+	PushedAt *time.Time
+	Age      time.Duration
+}
+
+// SoakStart is when the soak began: the latest of the registry's publish dates
 // and the first time it was seen to serve this content. It keeps running
 // when the version moves on to other content. It reports false until the
 // content is confirmed, which only a registry that has it can do.
@@ -198,8 +213,11 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
-	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {
-		return *r.PublishedAt, true
+	start = r.FirstSeenAt
+	for _, pushed := range []*time.Time{r.PublishedAt, r.PushedAt} {
+		if pushed != nil && pushed.After(start) {
+			start = *pushed
+		}
 	}
-	return r.FirstSeenAt, true
+	return start, true
 }

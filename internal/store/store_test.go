@@ -290,17 +290,17 @@ func TestZeroCharactersDoNotKeepADecisionOutOfTheLog(t *testing.T) {
 	database, databaseURL := storetest.OpenWithURL(t)
 	lease := acquire(t, database)
 	const hostile = "a\x00b \\u0000 \\"
-	facts := snapshot(7, "a")
-	facts.Title, facts.Author.Login, facts.Unexpected = hostile, hostile, append(facts.Unexpected, line(hostile))
+	gathered := snapshot(7, "a")
+	gathered.Title, gathered.Author.Login, gathered.Unexpected = hostile, hostile, append(gathered.Unexpected, line(hostile))
 	refusal := decision("a", policy.Reason{Code: policy.ReleaseWithdrawn, Outcome: policy.Hold, Detail: hostile})
 	refusal.Verdict = &review.Verdict{Model: hostile, Summary: hostile}
-	if _, err := database.SaveSnapshot(t.Context(), lease, facts); err != nil {
+	if _, err := database.SaveSnapshot(t.Context(), lease, gathered); err != nil {
 		t.Error(err)
 	}
-	if _, recorded, err := database.Record(t.Context(), lease, refusal, facts, build); err != nil || !recorded {
+	if _, recorded, err := database.Record(t.Context(), lease, refusal, gathered, build); err != nil || !recorded {
 		t.Errorf("recorded = %t, %v", recorded, err)
 	}
-	if err := database.Observe(t.Context(), updateOf(hostile), hostile, 0); err != nil {
+	if err := database.Observe(t.Context(), updateOf(hostile), facts.Observation{Digest: hostile}); err != nil {
 		t.Error(err)
 	}
 	if seen, err := database.Sightings(t.Context(), updateOf(hostile)); err != nil || seen.FirstSeenAt.IsZero() {
@@ -439,7 +439,7 @@ func TestMissingTablesAreReported(t *testing.T) {
 		},
 		"soak_ledger": func(database *store.Store, _ store.Lease) error {
 			_, err := database.Sightings(t.Context(), facts.Update{})
-			return errors.Join(database.Observe(t.Context(), facts.Update{}, "", 0), err)
+			return errors.Join(database.Observe(t.Context(), facts.Update{}, facts.Observation{}), err)
 		},
 	} {
 		database, databaseURL := storetest.OpenWithURL(t)
@@ -466,7 +466,7 @@ func TestFailuresAreReported(t *testing.T) {
 	_, seenErr := database.Sightings(ctx, facts.Update{})
 	_, saveErr := database.SaveSnapshot(ctx, lease, snapshot(7, "a"))
 	_, _, recordErr := database.Record(ctx, lease, decision("a"), snapshot(7, "a"), build)
-	for name, err := range map[string]error{"acquire": acquireErr, "migrate": migrateErr, "ledger": seenErr, "observe": database.Observe(ctx, facts.Update{}, "", 0), "snapshot": saveErr, "record": recordErr, "release": database.Release(ctx, lease)} {
+	for name, err := range map[string]error{"acquire": acquireErr, "migrate": migrateErr, "ledger": seenErr, "observe": database.Observe(ctx, facts.Update{}, facts.Observation{}), "snapshot": saveErr, "record": recordErr, "release": database.Release(ctx, lease)} {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: error = %v", name, err)
 		}

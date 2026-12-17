@@ -49,7 +49,7 @@ type Decision struct {
 // Evaluate applies every compiled check and the policy's rules to a snapshot.
 // A verdict can only add reasons to refuse.
 func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now time.Time) Decision {
-	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: movedTags(snapshot.Updates)}
+	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))

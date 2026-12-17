@@ -96,7 +96,7 @@ A compromised bot could pin a digest that has nothing to do with the tag next to
 
 Tags of base images are often rebuilt before a soak is over. peephole therefore records every answer a registry gives it: this image and tag served this digest at this time. If the tag serves something else today but peephole saw it serve the pinned digest before, the content is genuine. Only these observations count as proof, never the pull request, the bot, a label of the image or a date its publisher wrote. If peephole first looked after the tag had moved, there is no observation and a person is needed.
 
-The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. So updates that were already open when peephole starts for the first time wait for a full soak.
+The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time wait for a full soak.
 
 A version is also held when the registry no longer has it.
 
@@ -107,15 +107,16 @@ A moved tag usually means a routine rebuild, and sometimes a withdrawal. The dec
 | What peephole sees | Result | Why |
 | --- | --- | --- |
 | The tag is gone | hold | The publisher withdrew the version |
+| The tag was gone after it served the pinned digest, and exists again | needs a person | Deleting a tag and pushing it again is a common way to correct a release. It ends if the tag serves the pinned digest again. |
 | The pinned digest is gone, or the manifest of one of its platforms | hold | It can no longer be deployed everywhere. Attestations may be missing. |
 | After the pinned digest the tag served older content again, or the digest the update replaces | hold, also after the tag moves on from there | The publisher rolled the version back |
-| The pinned digest was replaced within 24 hours of its first sighting | needs a person | It may have been broken |
+| The pinned digest was replaced within 24 hours of its first sighting, or peephole did not see it under the tag for that long | needs a person | It may have been broken |
 
-A registry does not say why a tag moved, so peephole looks at the time. A publisher who notices a broken build replaces it within hours, while a rebuild follows the schedule of its base image. A quick replacement can be a coincidence, and the reason names both times so that a person can judge. **A tag that is rebuilt every day always needs a person**, because each of its digests is replaced within 24 hours.
+A registry does not say why a tag moved, so peephole looks at the time. A publisher who notices a broken build replaces it within hours, while a rebuild follows the schedule of its base image. Only sightings prove that a build stayed: the first and the last one must be at least 24 hours apart. A time in which peephole did not look, or the registry did not answer, never counts in favour of an update. A quick replacement can be a coincidence, and the reason names the times so that a person can judge. **A tag that is rebuilt every day always needs a person**, because each of its digests is replaced within 24 hours.
 
 The newer digest is not compared with the pinned one. What counts is whether the update improves on what runs today, which the [image scan](scanning.md) checks. The newer digest arrives as the next update.
 
-Some things stay unseen. peephole asks about a tag only while a pull request pins it, so it does not know what happened before. A tag that goes back to content peephole has never seen looks like a move forward. A correction that takes longer than a day looks like a rebuild. Layers are not checked, only manifests.
+Some things stay unseen. peephole asks about a tag only while a pull request pins it, so it does not know what happened before. A tag that goes back to content peephole has never seen looks like a move forward. A correction that takes longer than a day looks like a rebuild. If only the digest changes and peephole never saw the tag serve the one that runs today, it cannot tell which of the two is newer. Such an update is not held, because it follows what the publisher served under the tag, and almost every first update after an installation looks like this. The comment says so. Layers are not checked, only manifests.
 
 The bot can also replace the digest in the pull request while it soaks. See [how to prevent that](configuration.md#keep-the-digest-through-the-soak).
 

@@ -163,6 +163,8 @@ func compiledRefusals() []refusal {
 		{"pinned content deleted", policy.ContentGone, policy.Hold, moved(func(r *facts.Release) { r.Gone = "the pinned content is gone" })},
 		{"tag back on older content", policy.TagWentBack, policy.Hold, moved(func(r *facts.Release) { r.WentBack = true })},
 		{"replaced within hours", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt.Add(day - time.Second) })},
+		{"tag deleted in between", policy.TagWasMissing, policy.NeedsPerson, moved(func(r *facts.Release) { r.MissingAt = now.Add(-5 * day) })},
+		{"not seen for a full day", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.LastSeenAt = r.FirstSeenAt.Add(day - time.Second) })},
 		{"moved at an unknown time", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = time.Time{} })},
 		{"soaking although the tag moved on", policy.Soaking, policy.Hold, moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7*day + time.Second) })},
 		{"published recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.PublishedAt = pointer(now.Add(-6 * day)) })},

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 // correctionWindow is how soon after its first sighting a replaced build looks
@@ -22,25 +23,42 @@ func tagWentBack(release facts.Release) (string, bool) {
 	return "after the pinned content the tag went back to what it served before, so the publisher withdrew it", release.Content == facts.ContentMoved && release.WentBack
 }
 
-func quicklyReplaced(release facts.Release) (string, bool) {
-	quick := release.Content == facts.ContentMoved && !release.WentBack && release.MovedAt.Sub(release.FirstSeenAt) < correctionWindow
-	return fmt.Sprintf("peephole first saw the pinned content at %s and other content in its place at %s, less than %.0f hours later, which can mean that it was broken",
-		timestamp(release.FirstSeenAt), timestamp(release.MovedAt), correctionWindow.Hours()), quick
+func tagWasMissing(release facts.Release) (string, bool) {
+	return fmt.Sprintf("after serving the pinned content the registry did not have this tag at %s, so the publisher may have withdrawn it", timestamp(release.MissingAt)),
+		release.Content == facts.ContentMoved && !release.MissingAt.IsZero()
 }
 
-func movedTags(updates []facts.Update) []string {
+// quicklyReplaced asks for proof that the content stayed for a while. Only
+// sightings are proof: in the time between the last one and the replacement
+// nobody looked.
+func quicklyReplaced(release facts.Release) (string, bool) {
+	if release.Content != facts.ContentMoved || release.WentBack {
+		return "", false
+	}
+	hours := correctionWindow.Hours()
+	if release.LastSeenAt.Sub(release.FirstSeenAt) < correctionWindow {
+		return fmt.Sprintf("peephole saw the pinned content only from %s to %s, not for %.0f hours, and other content in its place at %s, so it may have been replaced because it was broken",
+			timestamp(release.FirstSeenAt), timestamp(release.LastSeenAt), hours, timestamp(release.MovedAt)), true
+	}
+	return fmt.Sprintf("peephole first saw the pinned content at %s and other content in its place at %s, less than %.0f hours later, which can mean that it was broken",
+		timestamp(release.FirstSeenAt), timestamp(release.MovedAt), hours), release.MovedAt.Sub(release.FirstSeenAt) < correctionWindow
+}
+
+func notesOn(updates []facts.Update) []string {
 	var notes []string
 	for _, update := range updates {
 		release := update.Release
-		if release.Content != facts.ContentMoved {
-			continue
+		if release.Content == facts.ContentMoved {
+			since := release.MovedAt
+			if since.IsZero() {
+				since = release.LastSeenAt
+			}
+			notes = append(notes, fmt.Sprintf("%s: the tag has moved on and no longer serves the pinned content, since %s; peephole saw the registry serve it there from %s to %s",
+				describe(update), timestamp(since), timestamp(release.FirstSeenAt), timestamp(release.LastSeenAt)))
 		}
-		since := release.MovedAt
-		if since.IsZero() {
-			since = release.LastSeenAt
+		if update.Kind == version.Digest && release.ReplacedUnseen {
+			notes = append(notes, describe(update)+": peephole never saw this tag serve the digest that runs today, so it does not know which of the two is newer")
 		}
-		notes = append(notes, fmt.Sprintf("%s: the tag has moved on and no longer serves the pinned content, since %s; peephole saw the registry serve it there from %s to %s",
-			describe(update), timestamp(since), timestamp(release.FirstSeenAt), timestamp(release.LastSeenAt)))
 	}
 	slices.Sort(notes)
 	return slices.Compact(notes)

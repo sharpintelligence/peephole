@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 // moved describes content that soaked while its tag moved on, and then edits it.
@@ -25,9 +26,11 @@ func TestAMovedTagIsApprovedAndExplained(t *testing.T) {
 
 	const note = "registry.example/acme/web 1.2.4: the tag has moved on and no longer serves the pinned content, since 2026-05-15T12:00:00Z; peephole saw the registry serve it there from 2026-05-12T12:00:00Z to 2026-05-14T12:00:00Z"
 	for name, change := range map[string]func(*facts.Snapshot){
-		"moved on":                  moved(func(*facts.Release) {}),
-		"replaced after a full day": moved(func(r *facts.Release) { r.FirstSeenAt, r.MovedAt = now.Add(-8*day), now.Add(-7*day) }),
-		"exactly soaked":            moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7 * day) }),
+		"moved on": moved(func(*facts.Release) {}),
+		"replaced after a full day": moved(func(r *facts.Release) {
+			r.FirstSeenAt, r.LastSeenAt, r.MovedAt = now.Add(-8*day), now.Add(-7*day), now.Add(-7*day)
+		}),
+		"exactly soaked": moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7 * day) }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -52,13 +55,32 @@ func TestAMovedTagIsApprovedAndExplained(t *testing.T) {
 func TestAQuickReplacementSaysBothTimes(t *testing.T) {
 	t.Parallel()
 
-	snapshot := goodSnapshot()
-	moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt.Add(5 * time.Hour) })(&snapshot)
-	decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
-	want := []policy.Reason{{Code: policy.QuicklyReplaced, Outcome: policy.NeedsPerson, Detail: "registry.example/acme/web 1.2.4: peephole first saw the pinned content at 2026-05-12T12:00:00Z " +
-		"and other content in its place at 2026-05-12T17:00:00Z, less than 24 hours later, which can mean that it was broken"}}
-	if !slices.Equal(decision.Reasons, want) {
-		t.Errorf("reasons = %+v", decision.Reasons)
+	for want, edit := range map[string]func(*facts.Release){
+		"peephole first saw the pinned content at 2026-05-12T12:00:00Z and other content in its place at 2026-05-12T17:00:00Z, less than 24 hours later, which can mean that it was broken": func(r *facts.Release) {
+			r.MovedAt = r.FirstSeenAt.Add(5 * time.Hour)
+		},
+		"peephole saw the pinned content only from 2026-05-12T12:00:00Z to 2026-05-12T13:00:00Z, not for 24 hours, and other content in its place at 2026-05-15T12:00:00Z, so it may have been replaced because it was broken": func(r *facts.Release) {
+			r.LastSeenAt = r.FirstSeenAt.Add(time.Hour)
+		},
+	} {
+		snapshot := goodSnapshot()
+		moved(edit)(&snapshot)
+		decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+		if !slices.Equal(decision.Reasons, []policy.Reason{{Code: policy.QuicklyReplaced, Outcome: policy.NeedsPerson, Detail: "registry.example/acme/web 1.2.4: " + want}}) {
+			t.Errorf("reasons = %+v\nwant %s", decision.Reasons, want)
+		}
+	}
+}
+
+func TestOnlyDigestChangesNeedAKnownStart(t *testing.T) {
+	t.Parallel()
+
+	for kind, want := range map[version.Kind]int{version.Digest: 1, version.Patch: 0} {
+		snapshot := goodSnapshot()
+		snapshot.Updates[0].Kind, snapshot.Updates[0].Release.ReplacedUnseen = kind, true
+		if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge || len(decision.Notes) != want {
+			t.Errorf("%s: %s with notes %q", kind, decision.Outcome, decision.Notes)
+		}
 	}
 }
 

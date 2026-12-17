@@ -47,6 +47,7 @@ const (
 	ContentUnverified   Code = "content-unverified"
 	ContentGone         Code = "content-gone"
 	TagWentBack         Code = "tag-went-back"
+	TagWasMissing       Code = "tag-was-missing"
 	QuicklyReplaced     Code = "quickly-replaced"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
@@ -113,6 +114,7 @@ var compiledChecks = []compiledCheck{
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
+	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
 	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},

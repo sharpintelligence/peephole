@@ -45,7 +45,7 @@ type Releases interface {
 
 // Ledger remembers what registries were seen to serve for a version.
 type Ledger interface {
-	Observe(ctx context.Context, update facts.Update, content string, age time.Duration) error
+	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
 }
 
@@ -260,11 +260,11 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // finding the pinned content there proves that the version once served it.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
-	if release.ServedDigest == "" {
+	if release.ServedDigest == "" && release.Availability != facts.Missing {
 		return nil
 	}
 	age := min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
-	if err := g.ledger.Observe(ctx, *update, release.ServedDigest, age); err != nil {
+	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: age}); err != nil {
 		return err
 	}
 	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
@@ -274,12 +274,12 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if err != nil {
 		return err
 	}
-	if release.Content == facts.ContentMatches {
-		release.FirstSeenAt, release.LastSeenAt = seen.FirstSeenAt, seen.LastSeenAt
-		return nil
-	}
-	if !seen.FirstSeenAt.IsZero() {
+	switch {
+	case seen.FirstSeenAt.IsZero():
+	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
+	default:
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen}
 	}
 	return nil
 }

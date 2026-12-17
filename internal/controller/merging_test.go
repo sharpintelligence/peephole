@@ -25,6 +25,9 @@ const (
 	laterCommit = "5555555555555555555555555555555555555555"
 	pullSeven   = repository + "#7"
 	unlistable  = "unlistable"
+	rewritten   = "rewritten"
+	tooMany     = "too many"
+	baseGone    = "base gone"
 )
 
 // searching finds nothing in the way of an approval at the given commit of the base branch.
@@ -56,22 +59,22 @@ func (c commits) Commit(_ context.Context, _, sha string) (github.Commit, error)
 	return github.Commit{}, errDown
 }
 
-// CommitsAfter lists all of them as commits of main.
-func (c commits) CommitsAfter(_ context.Context, _, branch string, at time.Time) ([]github.Commit, error) {
-	var found []github.Commit
-	if before := time.Since(at); before < time.Hour || before > 2*time.Hour {
-		return nil, fmt.Errorf("asked for the commits of the last %s", before)
+// CommitSince searches all of them as commits that main got after mainCommit.
+func (c commits) CommitSince(_ context.Context, _, base, branch string, wanted func(github.Commit) bool) (github.Commit, bool, error) {
+	if base != mainCommit || branch != "main" {
+		return github.Commit{}, false, fmt.Errorf("asked for the commits of %s since %s", branch, base)
+	}
+	for name, failure := range map[string]error{unlistable: errDown, rewritten: github.ErrRewritten, tooMany: github.ErrIncomplete, baseGone: github.ErrNotFound} {
+		if _, fails := c[name]; fails {
+			return github.Commit{}, false, failure
+		}
 	}
 	for sha, commit := range c {
-		if sha == unlistable {
-			return nil, errDown
-		}
-		if branch == "main" {
-			commit.SHA = sha
-			found = append(found, commit)
+		if commit.SHA = sha; wanted(commit) {
+			return commit, true, nil
 		}
 	}
-	return found, nil
+	return github.Commit{}, false, nil
 }
 
 type merging struct {
@@ -264,6 +267,8 @@ func TestAMovedBaseIsAskedAgainAfterANewSearch(t *testing.T) {
 		t.Errorf("decision = %+v", got)
 	}
 	m.base = laterCommit
+	m.later(t, "6 minutes")
+	m.commits[rewritten] = github.Commit{}
 	m.mustPoll(t)
 	if asked := m.doorstep.Asked(); len(asked) != 2 || asked[1].BaseSHA != laterCommit || m.requests(t) != "refused:refused base_moved; merged:merged" {
 		t.Errorf("asked %+v, requests %s", asked, m.requests(t))
@@ -282,6 +287,8 @@ func TestALostAnswerIsAskedForAgain(t *testing.T) {
 		t.Errorf("decision %+v, requests %s", got, m.requests(t))
 	}
 	m.doorstep.LoseAnswers(false)
+	m.later(t, "6 minutes")
+	m.commits[rewritten] = github.Commit{}
 	m.mustPoll(t)
 	asked := m.doorstep.Asked()
 	if len(asked) != 3 || asked[0] != asked[2] || m.requests(t) != "merged:unanswered,unanswered,merged" {
@@ -331,14 +338,88 @@ func TestValuesThatChangedWaitUntilTheOldRequestIsSettled(t *testing.T) {
 	}
 	m.mustPoll(t)
 	m.base = laterCommit
+	m.commits[unlistable] = github.Commit{}
 	m.mustPoll(t)
 	if len(m.doorstep.Asked()) != 1 {
 		t.Errorf("asked %+v", m.doorstep.Asked())
 	}
+	delete(m.commits, unlistable)
 	m.later(t, "6 minutes")
 	m.mustPoll(t)
 	if asked := m.doorstep.Asked(); len(asked) != 2 || asked[1].BaseSHA != laterCommit || m.requests(t) != "abandoned:unanswered unavailable,abandoned; open:unanswered unavailable" {
 		t.Errorf("asked %+v, requests %s", asked, m.requests(t))
+	}
+}
+
+// TestTheOldMergeIsLookedForBeforeARequestIsReplaced loses an answer while GitHub goes on to show the pull request as open.
+func TestTheOldMergeIsLookedForBeforeARequestIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	mergedAs := strings.Repeat("e", 40)
+	byDoorstep := "Update\n\nDoorstep-Approved-Head: " + head
+	for name, test := range map[string]struct {
+		landed   commits
+		requests string
+		outcome  policy.Outcome
+		codes    string
+		asked    int
+		failed   bool
+	}{
+		"merged":                    {commits{mergedAs: {Message: byDoorstep, Parents: []string{mainCommit}}}, "merged:unanswered,merged", policy.Hold, "merge-refused", 1, false},
+		"merged onto another":       {commits{mergedAs: {Message: byDoorstep, Parents: []string{laterCommit}}}, "misplaced:unanswered,misplaced merged_onto_moved_base", policy.NeedsPerson, "merge-refused", 1, false},
+		"not merged":                {commits{laterCommit: {Message: "another change"}}, "abandoned:unanswered,abandoned; open:unanswered", policy.Merge, "", 2, false},
+		"the branch was rewritten":  {commits{rewritten: {}}, "open:unanswered", policy.Hold, "merge-unsettled", 1, false},
+		"there are too many":        {commits{tooMany: {}}, "open:unanswered", policy.Hold, "merge-unsettled", 1, false},
+		"the base is gone":          {commits{baseGone: {}}, "open:unanswered", policy.Hold, "merge-unsettled", 1, false},
+		"the branch cannot be read": {commits{unlistable: {}}, "open:unanswered", policy.Merge, "", 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newMerging(t)
+			m.doorstep.LoseAnswers(true)
+			m.mustPoll(t)
+			for sha, commit := range test.landed {
+				m.commits[sha] = commit
+			}
+			m.base = laterCommit
+			m.later(t, "6 minutes")
+			if err := m.poll(t); (err != nil) != test.failed {
+				t.Errorf("error = %v", err)
+			}
+			if got := m.latest(t); m.requests(t) != test.requests || len(m.doorstep.Asked()) != test.asked || !test.failed && (got.outcome != test.outcome || got.codes != test.codes) {
+				t.Errorf("requests %s, decision %+v, asked %d times", m.requests(t), got, len(m.doorstep.Asked()))
+			}
+			if test.codes != "merge-unsettled" {
+				return
+			}
+			comment, decisions := m.gitHub.comments[101], len(m.decisions(t))
+			m.mustPoll(t)
+			if !strings.Contains(comment, "close this pull request") || m.gitHub.comments[101] != comment || len(m.decisions(t)) != decisions {
+				t.Errorf("comment = %s\nbefore %s", m.gitHub.comments[101], comment)
+			}
+			m.gitHub.pulls[0].Open = false
+			m.options.GitHub = onlyOpen{m.gitHub}
+			m.mustPoll(t)
+			if got := m.requests(t); got != "refused:unanswered,refused pull_request_closed" {
+				t.Errorf("requests after the pull request was closed: %s", got)
+			}
+		})
+	}
+}
+
+func TestARequestForAnotherBranchIsLookedForThere(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.LoseAnswers(true)
+	m.mustPoll(t)
+	if _, err := m.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET base_branch = 'deploy'; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	m.later(t, "6 minutes")
+	if err := m.poll(t); err == nil || !strings.Contains(err.Error(), "the commits of deploy") {
+		t.Errorf("error = %v", err)
 	}
 }
 
@@ -502,6 +583,9 @@ func TestARequestEndsWhenItsPullRequestMovesOn(t *testing.T) {
 		"not merged":                {commits{laterCommit: {Message: "another change"}}, "abandoned:unanswered,abandoned", false},
 		"the old commit is merged":  {commits{mergedAs: byDoorstep}, "merged:unanswered,merged", false},
 		"the branch cannot be read": {commits{unlistable: {}}, "open:unanswered", true},
+		"the branch was rewritten":  {commits{rewritten: {}}, "open:unanswered", false},
+		"there are too many":        {commits{tooMany: {}}, "open:unanswered", false},
+		"the base is gone":          {commits{baseGone: {}}, "open:unanswered", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -588,11 +672,11 @@ func (b brokenLog) OpenMergeRequests(ctx context.Context, name string) ([]store.
 	return found, errors.Join(err, b.fail("open"))
 }
 
-func (b brokenLog) AuthoriseMerge(ctx context.Context, lease store.Lease, decision int64, base string, request merger.Request, updates []facts.Update) (store.MergeAttempt, error) {
+func (b brokenLog) AuthoriseMerge(ctx context.Context, lease store.Lease, decision int64, base string, request merger.Request, updates []facts.Update, notMerged int64) (store.MergeAttempt, error) {
 	if err := b.fail("authorise"); err != nil {
 		return store.MergeAttempt{}, err
 	}
-	return b.Store.AuthoriseMerge(ctx, lease, decision, base, request, updates)
+	return b.Store.AuthoriseMerge(ctx, lease, decision, base, request, updates, notMerged)
 }
 
 // asking records how old an answer of a registry may be.

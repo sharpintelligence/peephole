@@ -319,6 +319,7 @@ func (c *Controller) forget(repository string) {
 // nobody knows, and what was said about that before stays.
 type conclusion struct {
 	lease     store.Lease
+	notMerged int64
 	decision  policy.Decision
 	snapshot  facts.Snapshot
 	number    int64
@@ -449,10 +450,11 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 	if recovering || c.broken[pullName(snapshot.Subject)] {
 		decision = decision.AfterFailure()
 	}
-	if decision, err = c.afterRequests(ctx, decision, snapshot); err != nil {
+	decision, notMerged, err := c.afterRequests(ctx, decision, snapshot, previous.ID)
+	if err != nil {
 		return conclusion{}, errors.Join(offering, err)
 	}
-	made := conclusion{lease: lease, decision: decision, snapshot: snapshot, previous: previous, text: c.render(decision, snapshot)}
+	made := conclusion{lease: lease, notMerged: notMerged, decision: decision, snapshot: snapshot, previous: previous, text: c.render(decision, snapshot)}
 	if decision.AwaitsReview() {
 		claims, err := c.options.Store.Unanswered(ctx, snapshot.Subject, c.options.Now())
 		offering, made.uncounted = errors.Join(offering, err), err != nil

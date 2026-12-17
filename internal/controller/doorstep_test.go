@@ -148,7 +148,7 @@ func (r *jointRun) OpenPullRequests(ctx context.Context, name string) ([]github.
 	return []github.PullRequest{pull}, nil
 }
 
-func (r *jointRun) CommitsAfter(ctx context.Context, _, _ string, _ time.Time) ([]github.Commit, error) {
+func (r *jointRun) commitsOfMain(ctx context.Context) ([]github.Commit, error) {
 	state, err := r.act(ctx, "state")
 	var found []github.Commit
 	for index, commit := range state.Commits {
@@ -161,15 +161,28 @@ func (r *jointRun) CommitsAfter(ctx context.Context, _, _ string, _ time.Time) (
 	return found, err
 }
 
-func (r *jointRun) Commit(ctx context.Context, name, sha string) (github.Commit, error) {
-	found, err := r.CommitsAfter(ctx, name, "", time.Time{})
+func (r *jointRun) CommitSince(ctx context.Context, _, base, _ string, wanted func(github.Commit) bool) (github.Commit, bool, error) {
+	all, err := r.commitsOfMain(ctx)
+	if err != nil {
+		return github.Commit{}, false, err
+	}
+	at := slices.IndexFunc(all, func(commit github.Commit) bool { return commit.SHA == base })
+	if at < 0 {
+		return github.Commit{}, false, github.ErrRewritten
+	}
+	if found := slices.IndexFunc(all[:at], wanted); found >= 0 {
+		return all[found], true, nil
+	}
+	return github.Commit{}, false, nil
+}
+
+func (r *jointRun) Commit(ctx context.Context, _, sha string) (github.Commit, error) {
+	all, err := r.commitsOfMain(ctx)
 	if err != nil {
 		return github.Commit{}, err
 	}
-	for _, commit := range found {
-		if commit.SHA == sha {
-			return commit, nil
-		}
+	if at := slices.IndexFunc(all, func(commit github.Commit) bool { return commit.SHA == sha }); at >= 0 {
+		return all[at], nil
 	}
 	return github.Commit{}, github.ErrNotFound
 }
@@ -222,6 +235,15 @@ func TestTheControllerWithDoorstep(t *testing.T) {
 			r.base = moved.Commits[0].SHA
 			r.later(t, "6 minutes")
 			r.expect(t, "searched again", "abandoned:unanswered,refused base_moved,abandoned; merged:merged", policy.Merge, "")
+		}},
+		{"GitHub shows a merge whose answer was lost only after a new approval", func(t *testing.T, r *jointRun) {
+			t.Helper()
+			r.isLosing, r.isLate = true, true
+			r.expect(t, "lost", "open:unanswered", policy.Merge, "")
+			r.isLosing = false
+			r.base = r.mustAct(t, "state").Commits[0].SHA
+			r.later(t, "6 minutes")
+			r.expect(t, "approved at the merge itself", "merged:unanswered,merged", policy.Hold, "merge-refused")
 		}},
 		{"another commit after a lost answer", func(t *testing.T, r *jointRun) {
 			t.Helper()

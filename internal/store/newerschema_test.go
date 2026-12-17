@@ -87,7 +87,7 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			return err
 		},
 		"merge request": func(ctx context.Context) error {
-			_, err := old.AuthoriseMerge(ctx, lease, 1, "main", merger.Request{}, nil)
+			_, err := old.AuthoriseMerge(ctx, lease, 1, "main", merger.Request{}, nil, 0)
 			return err
 		},
 		"merge answer": func(ctx context.Context) error {

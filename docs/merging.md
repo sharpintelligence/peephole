@@ -62,8 +62,9 @@ no reviewer holds the commit, and the verdict behind the approval still counts: 
 
 - doorstep says that the pull request was merged.
 - GitHub shows the pull request closed. peephole reads whether it was merged, into which branch and onto which commit. If GitHub does not say, the request stays open, the poll counts as failed, and the other pull requests go on.
-- GitHub shows the pull request open with another commit, and the base branch has no merge of the old one.
-- A new approval with other values replaces it after five minutes.
+- The pull request got another commit, or five minutes have passed and a new approval has other values. Then peephole looks for the old merge among the commits that the base branch got since the searched one. If it is there, the request is settled as merged. If not, it is given up.
+
+The base branch does not always tell: not if it was rewritten and does not contain the searched commit any more, and not if it got more than 1,000 commits since. Then the request stays open and the update waits with the reason `merge-unsettled`. See for yourself whether it was merged, then close the pull request, which settles the request. If you open it again, peephole can ask again after an hour.
 
 With `base_moved`, the hold is left out and the same values are repeated until then.
 

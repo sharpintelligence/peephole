@@ -54,9 +54,9 @@ func (a approvals) approve(t *testing.T, number int, change func(*policy.Decisio
 	}
 }
 
-func (a approvals) authorise(t *testing.T, decisionID int64, request merger.Request) (int64, error) {
+func (a approvals) authorise(t *testing.T, decisionID int64, request merger.Request, notMerged ...int64) (int64, error) {
 	t.Helper()
-	attempt, err := a.database.AuthoriseMerge(t.Context(), a.lease, decisionID, "main", request, storetest.Snapshot(request.Number).Updates)
+	attempt, err := a.database.AuthoriseMerge(t.Context(), a.lease, decisionID, "main", request, storetest.Snapshot(request.Number).Updates, append(notMerged, 0)[0])
 	return attempt.RequestID, err
 }
 
@@ -166,14 +166,19 @@ func TestAnOpenRequestIsRepeatedOrLeftAlone(t *testing.T) {
 	}
 	other := request
 	other.Migration = true
-	if _, err := a.authorise(t, second, other); !errors.Is(err, store.ErrUnsettled) {
-		t.Errorf("other values: %v", err)
+	if _, err := a.authorise(t, second, other, id); !errors.Is(err, store.ErrUnsettled) {
+		t.Errorf("other values at once: %v", err)
 	}
 	if _, err := a.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET last_sent_at = last_sent_at - interval '6 minutes'; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)
 	}
-	if next := a.mustAuthorise(t, second, other); next == id {
-		t.Error("other values became an attempt of the old request")
+	for _, notMerged := range []int64{0, id + 1} {
+		if _, err := a.authorise(t, second, other, notMerged); !errors.Is(err, store.ErrUnsettled) {
+			t.Errorf("other values although the old request may have merged: %v", err)
+		}
+	}
+	if next, err := a.authorise(t, second, other, id); err != nil || next == id {
+		t.Errorf("other values became request %d after %d, %v", next, id, err)
 	}
 	var states string
 	if err := a.pool.QueryRow(t.Context(), `SELECT string_agg(state || attempts, ' ' ORDER BY id) FROM merge_requests`).Scan(&states); err != nil || states != "abandoned2 open1" {

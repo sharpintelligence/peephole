@@ -16,9 +16,9 @@ import (
 const (
 	restrictViolation = "23001"
 
-	// settlingTime is how long an unanswered request keeps another one from
-	// being made. By then doorstep has found out itself what became of it.
-	settlingTime = "5 minutes"
+	// SettlingTime is how long an unanswered request keeps another one from
+	// being made in any case. By then doorstep has finished with it.
+	SettlingTime = 5 * time.Minute
 )
 
 var (
@@ -36,7 +36,7 @@ const (
 
 // MergeRequest is a request in the log. DecisionID is the approval behind its
 // latest attempt, and Answer the one that settled it or else the latest, given
-// at AnsweredAt.
+// at AnsweredAt. SentAt is the time of the latest attempt.
 type MergeRequest struct {
 	ID         int64
 	DecisionID int64
@@ -45,7 +45,7 @@ type MergeRequest struct {
 	State      merger.State
 	Answer     merger.Answer
 	AnsweredAt time.Time
-	MadeAt     time.Time
+	SentAt     time.Time
 }
 
 // mergedUpdate is what identifies an update that was merged.
@@ -73,8 +73,9 @@ type MergeAttempt struct {
 // only if the decision is the latest of the pull request, approves exactly
 // these values and has not expired, no reviewer holds the commit and the
 // approving reviewer's token still counts. If the same request is open, this is
-// another attempt of it.
-func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int64, baseBranch string, request merger.Request, updates []facts.Update) (attempt MergeAttempt, err error) {
+// another attempt of it. An open one with other values is given up for this one
+// only if it is notMerged, which the caller has looked up, and is old enough.
+func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int64, baseBranch string, request merger.Request, updates []facts.Update, notMerged int64) (attempt MergeAttempt, err error) {
 	identities := []mergedUpdate{}
 	for _, update := range updates {
 		identities = append(identities, identify(update))
@@ -89,14 +90,14 @@ func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int6
 			SELECT id, (head_sha, base_branch, base_sha, policy_version, migration, reason, evidence_url) = ($3, $4, $5, $6, $7::boolean, $8, $9),
 				last_sent_at < clock_timestamp() - $10::interval
 			FROM merge_requests WHERE repository = $1 AND number = $2 AND state = 'open' FOR UPDATE`,
-			request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, settlingTime).Scan(&attempt.RequestID, &same, &settled)
+			request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, SettlingTime).Scan(&attempt.RequestID, &same, &settled)
 		switch {
 		case err == nil && same:
 			return transaction.QueryRow(ctx, `UPDATE merge_requests SET attempts = attempts + 1, decision_id = $2, last_sent_at = clock_timestamp() WHERE id = $1 RETURNING attempts`, attempt.RequestID, decisionID).Scan(&attempt.Number)
-		case err == nil && !settled:
+		case err == nil && (!settled || attempt.RequestID != notMerged):
 			return ErrUnsettled
 		case err == nil:
-			if _, err := answer(ctx, transaction, attempt.RequestID, merger.Answer{State: MergeAbandoned, Message: "its values are out of date"}); err != nil {
+			if _, err := answer(ctx, transaction, attempt.RequestID, merger.Answer{State: MergeAbandoned, Message: "its values are out of date, and it was not merged"}); err != nil {
 				return err
 			}
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -154,14 +155,14 @@ func answer(ctx context.Context, transaction pgx.Tx, id int64, given merger.Answ
 const selectMergeRequests = `
 	SELECT r.id, r.decision_id, r.base_branch, r.repository, r.number, r.head_sha, r.base_sha, r.reason, r.policy_version, r.evidence_url, r.migration, r.state,
 		coalesce(a.state, ''), coalesce(a.status, 0), coalesce(a.code, ''), coalesce(a.message, ''), coalesce(a.merge_commit_sha, ''), coalesce(a.merged_onto_sha, ''),
-		coalesce(a.already_merged, false), coalesce(a.by_somebody_else, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at), r.requested_at
+		coalesce(a.already_merged, false), coalesce(a.by_somebody_else, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at), r.last_sent_at
 	FROM merge_requests r LEFT JOIN LATERAL (SELECT * FROM merge_answers WHERE request_id = r.id ORDER BY state = r.state DESC, id DESC LIMIT 1) a ON true `
 
 func readMergeRequest(row pgx.CollectableRow) (MergeRequest, error) {
 	var found MergeRequest
 	request, given := &found.Request, &found.Answer
 	err := row.Scan(&found.ID, &found.DecisionID, &found.BaseBranch, &request.Repository, &request.Number, &request.HeadSHA, &request.BaseSHA, &request.Reason, &request.PolicyVersion, &request.EvidenceURL, &request.Migration, &found.State,
-		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.BySomebodyElse, &given.Migration, &found.AnsweredAt, &found.MadeAt)
+		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.BySomebodyElse, &given.Migration, &found.AnsweredAt, &found.SentAt)
 	return found, err
 }
 

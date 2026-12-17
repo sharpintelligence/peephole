@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 )
 
-const base64Encoding = "base64"
+const (
+	base64Encoding = "base64"
+
+	// maxSearchedCommits is how many commits are searched for one. It takes eleven requests.
+	maxSearchedCommits = 1000
+)
 
 // Modes git gives to the entries of a tree.
 const (
@@ -77,9 +81,52 @@ func (c *Client) Commit(ctx context.Context, repository, sha string) (Commit, er
 	return commit, nil
 }
 
-// CommitsAfter lists the commits of a branch that were made after a moment, newest first.
-func (c *Client) CommitsAfter(ctx context.Context, repository, branch string, at time.Time) ([]Commit, error) {
-	type response struct {
+// CommitSince returns the first commit that a branch got after base and that is
+// wanted, oldest first. That there is none is certain only without an error: the
+// error is ErrRewritten if the branch does not contain base any more, and
+// ErrIncomplete if it got more commits than are searched.
+func (c *Client) CommitSince(ctx context.Context, repository, base, branch string, wanted func(Commit) bool) (found Commit, exists bool, err error) {
+	head, err := c.BranchHead(ctx, repository, branch)
+	if err != nil {
+		return Commit{}, false, err
+	}
+	read, last := 0, base
+	var page commitsSince
+	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "compare", base+"..."+head)...)
+	err = eachPage(ctx, c, repository, address, func(next commitsSince) bool {
+		page = next
+		for _, listed := range page.Commits {
+			read, last = read+1, listed.SHA
+			commit := Commit{SHA: listed.SHA, Message: listed.Commit.Message}
+			for _, parent := range listed.Parents {
+				commit.Parents = append(commit.Parents, parent.SHA)
+			}
+			if page.contains() && wanted(commit) {
+				found, exists = commit, true
+				return true
+			}
+		}
+		return !page.contains() || page.AheadBy > maxSearchedCommits
+	})
+	switch {
+	case err != nil:
+		return Commit{}, false, fmt.Errorf("search the commits since %s: %w", base, err)
+	case exists:
+		return found, true, nil
+	case page.Status == "diverged" || page.Status == "behind":
+		return Commit{}, false, fmt.Errorf("search the commits since %s: %w", base, ErrRewritten)
+	case read != page.AheadBy || last != head:
+		return Commit{}, false, fmt.Errorf("search the commits since %s: %w: %d of %d commits", base, ErrIncomplete, read, page.AheadBy)
+	}
+	return Commit{}, false, nil
+}
+
+// commitsSince is a part of GitHub's comparison of a commit with a later one.
+// AheadBy is the real number of commits, which total_commits is not above 10,000.
+type commitsSince struct {
+	Status  string `json:"status"`
+	AheadBy int    `json:"ahead_by"`
+	Commits []struct {
 		SHA    string `json:"sha"`
 		Commit struct {
 			Message string `json:"message"`
@@ -87,24 +134,11 @@ func (c *Client) CommitsAfter(ctx context.Context, repository, branch string, at
 		Parents []struct {
 			SHA string `json:"sha"`
 		} `json:"parents"`
-	}
-	var commits []Commit
-	address := c.endpoint(paged(url.Values{"sha": {branch}, "since": {at.UTC().Format(time.RFC3339)}}), repositoryEndpoint(repository, "commits")...)
-	err := eachPage(ctx, c, repository, address, func(page []response) bool {
-		for _, found := range page {
-			commit := Commit{SHA: found.SHA, Message: found.Commit.Message}
-			for _, parent := range found.Parents {
-				commit.Parents = append(commit.Parents, parent.SHA)
-			}
-			commits = append(commits, commit)
-		}
-		return false
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list commits: %w", err)
-	}
-	return commits, nil
+	} `json:"commits"`
 }
+
+// contains reports whether the later commit contains the earlier one.
+func (c commitsSince) contains() bool { return c.Status == "ahead" || c.Status == "identical" }
 
 // Tree lists every file of a commit, without directories.
 func (c *Client) Tree(ctx context.Context, repository, commit string) ([]TreeEntry, error) {

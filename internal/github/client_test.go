@@ -32,18 +32,11 @@ type staticToken string
 
 func (s staticToken) Token(context.Context, string) (string, error) { return string(s), nil }
 
-func isolatedClient(t *testing.T) *http.Client {
-	t.Helper()
-	transport := &http.Transport{}
-	t.Cleanup(transport.CloseIdleConnections)
-	return &http.Client{Transport: transport}
-}
-
 func newClient(t *testing.T, handler http.Handler) *github.Client {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	client, err := github.New(github.Options{APIURL: server.URL + "/", Credentials: staticToken("secret"), HTTPClient: server.Client(), Now: func() time.Time { return now }})
+	client, err := github.New(github.Options{APIURL: server.URL + "/", Credentials: staticToken("secret"), Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +533,7 @@ func TestOtherFailures(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Status != http.StatusForbidden || !strings.Contains(failure.Error(), "not accessible") {
 		t.Errorf("error = %v", err)
 	}
-	unreachable, err := github.New(github.Options{APIURL: "http://127.0.0.1:1", Credentials: staticToken("secret"), HTTPClient: isolatedClient(t)})
+	unreachable, err := github.New(github.Options{APIURL: "http://127.0.0.1:1", Credentials: staticToken("secret")})
 	if err != nil {
 		t.Fatal(err)
 	}

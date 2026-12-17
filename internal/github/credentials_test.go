@@ -140,7 +140,7 @@ func TestTokenEndpointRefuses(t *testing.T) {
 		"bad URL":     {"http://[", writeFile(t, "bearer"), "invalid token endpoint URL"},
 		"unreachable": {"http://127.0.0.1:1", writeFile(t, "bearer"), "connection refused"},
 	} {
-		endpoint := &github.TokenEndpoint{URL: test.url, BearerFile: test.bearer, HTTPClient: isolatedClient(t), Now: clock}
+		endpoint := &github.TokenEndpoint{URL: test.url, BearerFile: test.bearer, HTTPClient: http.DefaultClient, Now: clock}
 		if _, err := endpoint.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, test.want)
 		}
@@ -247,7 +247,7 @@ func TestAppRefusesBadKeys(t *testing.T) {
 		"too short": {writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 1024))), "is shorter than 2048 bits"},
 		"no server": {writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 2048))), "connection refused"},
 	} {
-		app := &github.App{ID: "12", PrivateKeyFile: test.path, APIURL: "http://127.0.0.1:1", HTTPClient: isolatedClient(t), Now: clock}
+		app := &github.App{ID: "12", PrivateKeyFile: test.path, APIURL: "http://127.0.0.1:1", HTTPClient: http.DefaultClient, Now: clock}
 		if _, err := app.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, test.want)
 		}
@@ -281,7 +281,7 @@ func TestAppNeedsAnInstallation(t *testing.T) {
 func TestClientReportsMissingCredentials(t *testing.T) {
 	t.Parallel()
 
-	client, err := github.New(github.Options{APIURL: "http://127.0.0.1:1", Credentials: github.TokenFile("/nonexistent"), HTTPClient: isolatedClient(t)})
+	client, err := github.New(github.Options{APIURL: "http://127.0.0.1:1", Credentials: github.TokenFile("/nonexistent")})
 	if err != nil {
 		t.Fatal(err)
 	}

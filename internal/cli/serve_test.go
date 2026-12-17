@@ -111,9 +111,7 @@ func eventually(t *testing.T, what string, reached func() bool) {
 
 func isolatedClient(t *testing.T) *http.Client {
 	t.Helper()
-	transport := &http.Transport{}
-	t.Cleanup(transport.CloseIdleConnections)
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 }
 
 func fetch(t *testing.T, address string) string {

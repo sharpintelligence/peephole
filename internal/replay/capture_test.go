@@ -212,7 +212,7 @@ func capture(t *testing.T, answers recordedGitHub, change func(*replay.CaptureRe
 	t.Helper()
 	server := httptest.NewServer(answers)
 	t.Cleanup(server.Close)
-	client, err := github.New(github.Options{APIURL: server.URL, Credentials: staticToken("secret"), HTTPClient: server.Client()})
+	client, err := github.New(github.Options{APIURL: server.URL, Credentials: staticToken("secret")})
 	if err != nil {
 		t.Fatal(err)
 	}

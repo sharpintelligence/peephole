@@ -65,7 +65,9 @@ func (s *Store) CreateRunnerToken(ctx context.Context, name string) (Token, stri
 	}
 	secret, digest := newSecret(runnerTokenPrefix)
 	token := Token{Name: name}
-	err := s.pool.QueryRow(ctx, `INSERT INTO api_tokens (kind, name, digest) VALUES ('runner', $1, $2) RETURNING id, kind, created_at`, name, digest).Scan(&token.ID, &token.Kind, &token.CreatedAt)
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		return transaction.QueryRow(ctx, `INSERT INTO api_tokens (kind, name, digest) VALUES ('runner', $1, $2) RETURNING id, kind, created_at`, name, digest).Scan(&token.ID, &token.Kind, &token.CreatedAt)
+	})
 	var failure *pgconn.PgError
 	if errors.As(err, &failure) && failure.Code == uniqueViolation {
 		return Token{}, "", ErrTokenName
@@ -93,7 +95,7 @@ func (s *Store) Tokens(ctx context.Context) ([]Token, error) {
 // again without counting its attempts, and its approvals stop counting. Its
 // holds stay, because a hold is final for its commit.
 func (s *Store) RevokeToken(ctx context.Context, id int64) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
 		tag, err := transaction.Exec(ctx, `UPDATE api_tokens SET revoked_at = clock_timestamp() WHERE id = $1 AND revoked_at IS NULL`, id)
 		if err != nil {
 			return err

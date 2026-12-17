@@ -1,0 +1,13 @@
+diff --git a/deploy/lantern.yaml b/deploy/lantern.yaml
+index 1471474..ca91ab2 100644
+--- a/deploy/lantern.yaml
++++ b/deploy/lantern.yaml
+@@ -6,7 +6,7 @@ spec:
+   source:
+     repoURL: https://charts.example.test/lantern
+     chart: lantern
+-    targetRevision: 3.1.0
++    targetRevision: 3.2.0
+     helm:
+       valuesObject:
+         replicas: 2

@@ -138,7 +138,7 @@ func (s *Store) DecisionActivity(ctx context.Context, repositories []string, fro
 // RecordPoll counts one finished poll of a repository in the hour it ended.
 // outcome is PollOK or the category of the failure.
 func (s *Store) RecordPoll(ctx context.Context, repository string, at time.Time, outcome string) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.writeOnce(ctx, `
 		INSERT INTO poll_results (repository, hour, outcome, polls, last_at) VALUES ($1, $2, left($3, $4), 1, $5)
 		ON CONFLICT (repository, hour, outcome) DO UPDATE SET
 			polls = poll_results.polls + 1, last_at = greatest(poll_results.last_at, excluded.last_at)`,

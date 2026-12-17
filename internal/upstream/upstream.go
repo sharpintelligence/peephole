@@ -78,13 +78,11 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	cached := r.answers[key]
 	r.mutex.Unlock()
 	asked := r.now()
-	if asked.Sub(cached.CheckedAt) < maxAge {
+	if asked.Sub(cached.OldestAnswer()) < maxAge {
 		return cached, nil
 	}
 	release, err := r.lookup(ctx, update, maxAge)
-	if release.CheckedAt.IsZero() || asked.Before(release.CheckedAt) {
-		release.CheckedAt = asked
-	}
+	release.CheckedAt = asked
 	var unlisted *unlistedError
 	switch {
 	case err == nil:

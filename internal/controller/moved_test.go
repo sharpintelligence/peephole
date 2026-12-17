@@ -455,3 +455,22 @@ func TestTheOperatorCanSayThatATagMoves(t *testing.T) {
 		}
 	}
 }
+
+func TestTheListOfTagsDatesOnlyNewerTags(t *testing.T) {
+	t.Parallel()
+
+	watched := newFixture(t)
+	asked := time.Now().Add(-time.Minute)
+	release := watched.options.Releases.(*fakeReleases).release
+	release.CheckedAt, release.TagsListedAt, release.Newer = asked, asked.Add(-4*time.Minute), []facts.NewerTag{{Version: "1.2.5"}}
+	watched.options.Releases = &fakeReleases{release: release}
+	if err := controller.New(watched.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]time.Time{`SELECT max(last_seen_at) FROM soak_ledger`: asked, `SELECT max(listed_at) FROM tag_listings`: asked.Add(-4 * time.Minute)} {
+		var got time.Time
+		if err := watched.pool.QueryRow(t.Context(), query).Scan(&got); err != nil || got.Sub(want).Abs() > time.Minute {
+			t.Errorf("%s: %v, want %v, %v", query, got, want, err)
+		}
+	}
+}

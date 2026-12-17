@@ -1,0 +1,3 @@
+beacon:
+  image:
+    tag: v1.7.5@sha256:ee714d41c26c910043894cced9d8f85ca1df4fba9409907075bb3b301774abc5

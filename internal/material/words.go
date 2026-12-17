@@ -139,15 +139,15 @@ func (n needles) anywhereIn(text string) bool {
 	return slices.ContainsFunc(n.words, func(word word) bool { return isIn(word.name) })
 }
 
-// namesIn reports whether a text has an update's full name or its old version
-// or digest, wherever that stands.
+// namesIn reports whether a text has an update's full name, its old version or
+// digest, or a word in a place for an image.
 func (n needles) namesIn(text string) bool {
 	for _, level := range []relevance{namedInFull, namesOldContent} {
 		if pattern := n.exact[level]; pattern != nil && pattern.MatchString(text) {
 			return true
 		}
 	}
-	return false
+	return slices.ContainsFunc(n.words, func(word word) bool { return word.in.MatchString(text) })
 }
 
 type namedLines []relevance

@@ -23,6 +23,7 @@ const (
 	maxMentionsPerFile = 300
 	maxContextLine     = 1000
 	contextLines       = 3
+	paragraphSide      = 10
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
@@ -41,7 +42,7 @@ const (
 	mentionsExcluded    = "the repository leaves files out of its archive"
 	mentionsSubmodule   = "the files of a submodule were not searched"
 
-	wordNotText = "it is not text and has no more than the word"
+	wordNotText = "it is not text and has a word of the name"
 
 	stillPinned = "%s still has the old version of %s"
 )
@@ -49,23 +50,38 @@ const (
 // encryptedValue is how SOPS writes a value, between keys that can be read.
 var encryptedValue = regexp.MustCompile(`ENC\[[^\]]*\]`)
 
-// fileMentions has apart the lines in which only a word of a name stands.
+// fileMentions has the lines that are always shown and, in order too, the
+// paragraphs of every line that has a name or a word of it.
 type fileMentions struct {
-	path      string
-	relevance relevance
-	lines     []review.Mention
-	words     []review.Mention
+	path       string
+	relevance  relevance
+	lines      []review.Mention
+	paragraphs []review.Mention
 }
 
-// withWords returns all lines in order. One that is shown for its word is no
-// longer only a setting.
-func (f fileMentions) withWords() fileMentions {
-	isWord := func(line review.Mention) bool {
-		return slices.ContainsFunc(f.words, func(word review.Mention) bool { return word.Line == line.Line })
+// together returns all lines in order. One that is in a paragraph is no longer
+// only a setting.
+func (f fileMentions) together() fileMentions {
+	inParagraph := map[int]bool{}
+	for _, line := range f.paragraphs {
+		inParagraph[line.Line] = true
 	}
-	f.lines = slices.Concat(slices.DeleteFunc(slices.Clone(f.lines), isWord), f.words)
+	others := slices.DeleteFunc(slices.Clone(f.lines), func(line review.Mention) bool { return inParagraph[line.Line] })
+	f.lines = slices.Concat(others, f.paragraphs)
 	slices.SortFunc(f.lines, func(first, second review.Mention) int { return first.Line - second.Line })
+	f.lines = withoutInnerMarks(f.lines)
 	return f
+}
+
+// withoutInnerMarks removes the marks of a paragraph that goes on where the
+// next line is there too.
+func withoutInnerMarks(lines []review.Mention) []review.Mention {
+	for index := range len(lines) - 1 {
+		if lines[index].Line+1 == lines[index+1].Line {
+			lines[index].More.Below, lines[index+1].More.Above = false, false
+		}
+	}
+	return lines
 }
 
 // addMentions also returns the pins that still have the old content of an
@@ -147,23 +163,23 @@ type inFile struct {
 	mentions   fileMentions
 }
 
-// keepMostRelevant shows every line that names an update in a place for an
-// image or beside a version. Lines that have nothing but the word stand among
-// them if one prompt can show them all. Otherwise they are kept apart, to be
-// read in parts of their own.
+// keepMostRelevant shows every line that has the name of an update or a word of
+// it with its paragraph, if one prompt can show all of them. Otherwise it shows
+// the lines that name an update in a place for an image or beside a version,
+// and all paragraphs are kept apart, to be read in parts of their own.
 func keepMostRelevant(material *review.Material, found []fileMentions) {
 	slices.SortStableFunc(found, func(first, second fileMentions) int {
 		return cmp.Or(cmp.Compare(second.relevance, first.relevance), strings.Compare(first.path, second.path))
 	})
 	together := make([]fileMentions, len(found))
 	for index, file := range found {
-		together[index] = file.withWords()
+		together[index] = file.together()
 	}
 	mentions, leftOut := choose(together)
 	if len(leftOut) > 0 || !review.MentionsFit(mentions) {
 		mentions, leftOut = choose(found)
 		for _, file := range found {
-			material.OtherLines = append(material.OtherLines, file.words...)
+			material.OtherLines = append(material.OtherLines, file.paragraphs...)
 		}
 	}
 	for _, path := range leftOut {
@@ -239,24 +255,61 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	mention := func(index int) review.Mention {
-		return review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
+	paragraphs, goesOn := paragraphsWith(lines, named)
+	if change.IsWorkflow(name) {
+		paragraphs = inPlace(content, paragraphs)
 	}
-	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
-		line := mention(index)
+	mention := func(index int) review.Mention {
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
 		_, line.Setting = slices.BinarySearch(settings, index)
-		isNeeded := named[index] != unrelated || line.Setting || changed && belongsTogether.MatchString(lines[index])
+		isNeeded := named[index] > unrelated || line.Setting || changed && belongsTogether.MatchString(lines[index])
 		if !isNeeded {
 			line.Text = clip(line.Text)
 		}
-		found.lines = append(found.lines, line)
+		return line
 	}
-	for index, level := range named {
-		if _, isShown := slices.BinarySearch(chosen, index); level == onlyNamedByWord && !isShown {
-			found.words = append(found.words, mention(index))
-		}
+	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
+		found.lines = append(found.lines, mention(index))
 	}
+	for _, index := range paragraphs {
+		line := mention(index)
+		line.Setting, line.More = false, goesOn[index]
+		found.paragraphs = append(found.paragraphs, line)
+	}
+	withoutInnerMarks(found.paragraphs)
 	return found
+}
+
+// paragraphsWith returns the lines of every paragraph in which something is
+// named, in order, and where one goes on that is too long to show.
+func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
+	isBlank := func(index int) bool {
+		return index < 0 || index >= len(lines) || strings.TrimSpace(lines[index]) == ""
+	}
+	goesOn = map[int]review.More{}
+	found := map[int]bool{}
+	for index, level := range named {
+		if level <= unrelated {
+			continue
+		}
+		first, last := index, index
+		for !isBlank(first-1) && index-first < paragraphSide {
+			first--
+		}
+		for !isBlank(last+1) && last-index < paragraphSide {
+			last++
+		}
+		for line := first; line <= last; line++ {
+			found[line] = true
+		}
+		start := goesOn[first]
+		start.Above = start.Above || !isBlank(first-1)
+		goesOn[first] = start
+		end := goesOn[last]
+		end.Below = end.Below || !isBlank(last+1)
+		goesOn[last] = end
+	}
+	return slices.Sorted(maps.Keys(found)), goesOn
 }
 
 // keepsOldVersion reports whether the readable part of an encrypted file still

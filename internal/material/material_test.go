@@ -469,7 +469,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	if want := []string{"charts/values.yaml", "tests/digest_test.go", "deploy/operator.yaml", "repeated.txt"}; !slices.Equal(order, want) {
 		t.Fatalf("files = %v, want %v, obstacles %q", order, want, found.obstacles)
 	}
-	if perFile["deploy/operator.yaml"] != 7 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
+	if perFile["deploy/operator.yaml"] != 9 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
 		t.Errorf("mentions = %v", perFile)
 	}
 	if clipped := found.Mentions[1].Text; !strings.HasSuffix(clipped, "é…") || len(clipped) > 1010 {

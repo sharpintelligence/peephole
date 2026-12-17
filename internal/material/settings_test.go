@@ -26,7 +26,7 @@ func TestSettingsOfAnUpdatedContainerAreShown(t *testing.T) {
 
 	const container = "containers:\n  - name: web\n    image: ghcr.io/acme/operator:1.2.5\n    args:\n\n      - --listen # here\n    ports: [80]\n  - name: side\n    args: [x]\n"
 	gitHub, update := operator(&fakeGitHub{
-		archive: pack(t, map[string]string{"deploy/a.yaml": container, "deploy/b.yaml": container}), files: []change.File{{Path: "deploy/a.yaml", Patch: "+x"}},
+		archive: pack(t, crowded("operator", map[string]string{"deploy/a.yaml": container, "deploy/b.yaml": container})), files: []change.File{{Path: "deploy/a.yaml", Patch: "+x"}},
 	})
 	update.Files = []string{"deploy/a.yaml"}
 	found := collect(t, gitHub, update)
@@ -48,7 +48,7 @@ func TestSettingsComeOnlyFromFilesWithTheUpdatedImage(t *testing.T) {
 	t.Parallel()
 
 	gitHub, update := operator(&fakeGitHub{
-		archive: pack(t, map[string]string{"a.yaml": "image: ghcr.io/acme/operator:1.2.5\nargs: [x]", "b.yaml": "image: ghcr.io/acme/operator:1.0.0\nargs: [x]"}),
+		archive: pack(t, crowded("operator", map[string]string{"a.yaml": "image: ghcr.io/acme/operator:1.2.5\nargs: [x]", "b.yaml": "image: ghcr.io/acme/operator:1.0.0\nargs: [x]"})),
 		files:   []change.File{{Path: "a.yaml", Patch: "+x"}, {Path: "b.yaml", Patch: "+x"}},
 	})
 	update.Files = []string{"a.yaml"}
@@ -108,7 +108,7 @@ func TestAnImageUnderAnotherKeyShowsTheWholeDocument(t *testing.T) {
 		"key image":              {"web:\n  image: " + pin + "\nargs: [--spool]", ""},
 		"another document":       {"web: " + pin + "\n---\nargs: [--spool]", ""},
 	} {
-		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": test.text}), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
+		gitHub, update := operator(&fakeGitHub{archive: pack(t, crowded("operator", map[string]string{"values.yaml": test.text})), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
 		update.Files = []string{"values.yaml"}
 		found := collect(t, gitHub, update)
 		shown := ""
@@ -170,5 +170,18 @@ func TestThePromptSaysWhatIsNotShown(t *testing.T) {
 				t.Errorf("%q is missing in\n%s", want, prompt.Text)
 			}
 		}
+	}
+}
+
+func TestAParagraphThatGoesOnInTheSettingsHasNoMark(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{
+		archive: pack(t, map[string]string{"a.yaml": "image: ghcr.io/acme/operator:1.2.5\nargs:\n" + strings.Repeat("  - x\n", 20)}), files: []change.File{{Path: "a.yaml", Patch: "+x"}},
+	})
+	update.Files = []string{"a.yaml"}
+	found := collect(t, gitHub, update)
+	if len(found.Mentions) != 22 || slices.ContainsFunc(found.Mentions, func(line review.Mention) bool { return line.More != (review.More{}) }) {
+		t.Errorf("mentions = %+v", found.Mentions)
 	}
 }

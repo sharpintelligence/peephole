@@ -24,12 +24,15 @@ const (
 	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
-	maxParts           = 4
+	maxParts           = 8
+	maxNoteParts       = 4
+	moreAbove          = "[more lines stand directly above and are not shown]\n"
+	moreBelow          = "[more lines stand directly below and are not shown]\n"
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
 	sectionCut         = "it was cut to fit this prompt"
 	tooManyParts       = "they are too long to be asked about in parts"
-	tooManyLines       = "more lines use a word of the name of an update than can be read in parts"
+	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
 )
 
 //go:embed questions/v3/*.md.tmpl
@@ -51,6 +54,13 @@ type ReleaseNote struct {
 	Text    string `json:"text"`
 }
 
+// More says that the paragraph of a line goes on before or after it and is not
+// shown there.
+type More struct {
+	Above bool `json:"above,omitempty"`
+	Below bool `json:"below,omitempty"`
+}
+
 // Mention is one line of the repository near a mention of what is updated.
 // Setting means that it is shown only because it belongs to a container that
 // runs an updated image.
@@ -59,6 +69,7 @@ type Mention struct {
 	Line    int    `json:"line"`
 	Text    string `json:"text"`
 	Setting bool   `json:"setting,omitempty"`
+	More    More   `json:"more,omitzero"`
 }
 
 // MountedFile is a file of the repository that a container of an updated image
@@ -152,8 +163,8 @@ type NotShown struct {
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established. OtherLines have a word of the name of an update in no place
-// for an image, and are there only if Mentions have no room for them. Mounted is nil if nobody looked for such files.
+// code established. OtherLines are the paragraphs in which the name of an update or a
+// word of it stands, and are there only if Mentions have no room for them. Mounted is nil if nobody looked for such files.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -299,11 +310,13 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
-		lines = divide(material.OtherLines, describeLine)
+		for _, part := range divide(paragraphsOf(material.OtherLines), describeParagraph) {
+			lines = append(lines, slices.Concat(part...))
+		}
 	}
 	switch {
-	case len(notes) > maxParts:
-		notes, lines = notes[:maxParts], nil
+	case len(notes) > maxNoteParts:
+		notes, lines = notes[:maxNoteParts], nil
 		material.Gaps = slices.Clone(material.Gaps)
 		material.Miss(NotesSection, tooManyParts, "")
 	case len(notes)+len(lines) > maxParts:
@@ -455,7 +468,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	if len(material.OtherLines) > 0 {
 		var whole bool
-		if data.OtherLines, whole = fit(describeMentions(Material{Mentions: material.OtherLines}, true)); !whole {
+		if data.OtherLines, whole = fit(describeOthers(material.OtherLines)); !whole {
 			miss(MentionsSection, sectionCut)
 		}
 	}
@@ -561,7 +574,56 @@ func describeDiff(material Material) string {
 }
 
 func describeLine(line Mention) string {
-	return fmt.Sprintf("%s:%d: %s\n", line.Path, line.Line, line.Text)
+	return withMarks(line, fmt.Sprintf("%s:%d: %s\n", line.Path, line.Line, line.Text))
+}
+
+func withMarks(line Mention, text string) string {
+	if line.More.Above {
+		text = moreAbove + text
+	}
+	if line.More.Below {
+		text += moreBelow
+	}
+	return text
+}
+
+// describeParagraph names the file once, which saves much of the room.
+func describeParagraph(lines []Mention) string {
+	var text strings.Builder
+	_, _ = fmt.Fprintf(&text, "file: %s\n", lines[0].Path)
+	for _, line := range lines {
+		text.WriteString(withMarks(line, fmt.Sprintf("%d: %s\n", line.Line, line.Text)))
+	}
+	return text.String()
+}
+
+// paragraphsOf keeps lines together that follow each other, unless they are
+// too many for one prompt.
+func paragraphsOf(lines []Mention) [][]Mention {
+	var found [][]Mention
+	size := 0
+	for index, line := range lines {
+		length := len(readable(describeParagraph([]Mention{line})))
+		follows := index > 0 && lines[index-1].Path == line.Path && lines[index-1].Line+1 == line.Line
+		if !follows || size+length > promptSectionLimit {
+			if last := len(found) - 1; follows {
+				found[last][len(found[last])-1].More.Below, line.More.Above = true, true
+			}
+			found, size = append(found, nil), 0
+		}
+		last := len(found) - 1
+		found[last] = append(found[last], line)
+		size += length
+	}
+	return found
+}
+
+func describeOthers(lines []Mention) string {
+	var text strings.Builder
+	for _, paragraph := range paragraphsOf(lines) {
+		text.WriteString(describeParagraph(paragraph))
+	}
+	return text.String()
 }
 
 func describeMentions(material Material, settings bool) string {

@@ -29,7 +29,8 @@ func newBundle(snapshot facts.Snapshot, material review.Material) (review.Bundle
 const (
 	noteBytes   = 16 << 10
 	promptBytes = 48 << 10
-	mostParts   = 4
+	mostParts   = 8
+	mostNotes   = 4
 )
 
 // releases returns notes of the given sizes, newest first. Each begins and
@@ -111,13 +112,13 @@ func TestNotesThatFitAreAskedAboutOnce(t *testing.T) {
 func TestTooManyPartsGoToAPerson(t *testing.T) {
 	t.Parallel()
 
-	most := slices.Repeat([]int{noteBytes * 2}, mostParts)
-	if bundles := bundlesFor(t, releases(most...)); len(bundles) != mostParts || len(review.Obstacles(bundles)) != 0 {
+	most := slices.Repeat([]int{noteBytes * 2}, mostNotes)
+	if bundles := bundlesFor(t, releases(most...)); len(bundles) != mostNotes || len(review.Obstacles(bundles)) != 0 {
 		t.Errorf("%d parts, obstacles %v", len(bundles), review.Obstacles(bundles))
 	}
 	bundles := bundlesFor(t, releases(append(most, noteBytes*2)...))
 	want := []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "the release notes: they are too long to be asked about in parts"}}
-	if len(bundles) != mostParts || !slices.Equal(review.Obstacles(bundles), want) {
+	if len(bundles) != mostNotes || !slices.Equal(review.Obstacles(bundles), want) {
 		t.Errorf("%d parts, obstacles %v", len(bundles), review.Obstacles(bundles))
 	}
 	for _, bundle := range bundles {
@@ -231,7 +232,7 @@ func TestCombinedVerdictsKeepWhatEachPartSaid(t *testing.T) {
 func otherLines(count int) []review.Mention {
 	lines := make([]review.Mention, count)
 	for index := range lines {
-		lines[index] = review.Mention{Path: "docs/web.md", Line: index + 1, Text: fmt.Sprintf("line %d of web.", index) + strings.Repeat(" word", promptBytes/100/len(" word"))}
+		lines[index] = review.Mention{Path: "docs/web.md", Line: 2*index + 1, Text: fmt.Sprintf("line %d of web.", index) + strings.Repeat(" word", promptBytes/100/len(" word"))}
 	}
 	return lines
 }
@@ -260,17 +261,17 @@ func TestOtherLinesAreReadInPartsOfTheirOwn(t *testing.T) {
 			for _, prompt := range bundle.Questions {
 				for _, want := range []string{
 					fmt.Sprintf("This is part %d of %d of this review", index+1, test.parts), "deploy/web.yaml:3: image: web",
-					fmt.Sprintf("The parts after part %d have other lines of the repository", withNotes),
+					fmt.Sprintf("The parts after part %d have every paragraph of the repository", withNotes),
 				} {
 					if !strings.Contains(prompt.Text, want) {
 						t.Errorf("%s: part %d, %s lacks %q", name, bundle.Part, prompt.Question, want)
 					}
 				}
-				if strings.Contains(prompt.Text, "Does any of them speak against this update?") != isOther || strings.Contains(prompt.Text, "Release notes, each with its source") == isOther && prompt.Question != review.CompanionPins {
+				if strings.Contains(prompt.Text, "Does anything here speak against this update now") != isOther || strings.Contains(prompt.Text, "Release notes, each with its source") == isOther && prompt.Question != review.CompanionPins {
 					t.Errorf("%s: part %d, %s shows the wrong things", name, bundle.Part, prompt.Question)
 				}
 				for _, line := range lines {
-					if strings.Contains(prompt.Text, fmt.Sprintf("docs/web.md:%d: %s\n", line.Line, line.Text)) != slices.Contains(bundle.Material.OtherLines, line) {
+					if strings.Contains(prompt.Text, fmt.Sprintf("file: docs/web.md\n%d: %s\n", line.Line, line.Text)) != slices.Contains(bundle.Material.OtherLines, line) {
 						t.Errorf("%s: part %d and line %d", name, bundle.Part, line.Line)
 					}
 				}
@@ -286,11 +287,11 @@ func TestMoreOtherLinesThanPartsGoToAPerson(t *testing.T) {
 	t.Parallel()
 
 	for name, material := range map[string]review.Material{
-		"alone":                   {OtherLines: otherLines(350)},
-		"with long release notes": {ReleaseNotes: releases(noteBytes*2, noteBytes*2), OtherLines: otherLines(250)},
+		"alone":                   {OtherLines: otherLines(750)},
+		"with long release notes": {ReleaseNotes: releases(noteBytes*2, noteBytes*2), OtherLines: otherLines(650)},
 	} {
 		bundles, err := review.NewBundles(facts.Snapshot{}, material)
-		want := fmt.Sprintf("the repository lines: more lines use a word of the name of an update than can be read in parts (%d lines)", len(material.OtherLines))
+		want := fmt.Sprintf("the repository lines: the paragraphs with the name of an update or a word of it are more than can be read in parts (%d lines)", len(material.OtherLines))
 		if err != nil || len(bundles) > mostParts || !slices.Equal(review.Obstacles(bundles), []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: want}}) {
 			t.Errorf("%s: %d parts, obstacles %v, %v", name, len(bundles), review.Obstacles(bundles), err)
 		}
@@ -323,5 +324,41 @@ func TestAPartIsKnownByTheLinesInIt(t *testing.T) {
 	two, again, three := key(otherLines(2)), key(otherLines(2)), key(otherLines(3))
 	if two == three || two != again {
 		t.Error("the key does not follow the lines")
+	}
+}
+
+func TestAParagraphStaysTogether(t *testing.T) {
+	t.Parallel()
+
+	lines := otherLines(60)
+	for index := range 50 {
+		lines = append(lines, review.Mention{Path: "docs/long.md", Line: index + 1, Text: strings.Repeat("word ", promptBytes/60/len("word "))})
+	}
+	lines[60].More.Above, lines[109].More.Below = true, true
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) != 3 || len(review.Obstacles(bundles)) != 0 {
+		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
+	}
+	const above, below = "[more lines stand directly above and are not shown]", "[more lines stand directly below and are not shown]"
+	text := bundles[2].Questions[0].Text
+	if len(bundles[2].Material.OtherLines) != 50 || !strings.Contains(text, "file: docs/long.md\n"+above+"\n1: word") || !strings.Contains(text, below) || strings.Count(text, "file: ") != 1 {
+		t.Errorf("the last part has %d lines", len(bundles[2].Material.OtherLines))
+	}
+}
+
+func TestAParagraphForMoreThanOnePromptSaysThatItGoesOn(t *testing.T) {
+	t.Parallel()
+
+	var lines []review.Mention
+	for index := range 150 {
+		lines = append(lines, review.Mention{Path: "docs/long.md", Line: index + 1, Text: strings.Repeat("word ", promptBytes/100/len("word "))})
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) != 3 || len(review.Obstacles(bundles)) != 0 {
+		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
+	}
+	first, second := bundles[1].Material.OtherLines, bundles[2].Material.OtherLines
+	if len(first)+len(second) != len(lines) || !first[len(first)-1].More.Below || !second[0].More.Above || lines[len(first)].More.Above || lines[len(first)-1].More.Below {
+		t.Errorf("%d and %d lines", len(first), len(second))
 	}
 }

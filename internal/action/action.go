@@ -281,7 +281,9 @@ func (e *Enricher) readFiles(ctx context.Context, repository, folder string, ent
 		return side{unreadable: notValid}, nil
 	}
 	if name := found.definition.builtFrom(); name != "" {
-		index := slices.IndexFunc(entries, func(entry github.TreeEntry) bool { return entry.Path == path.Join(folder, name) && entry.Regular() })
+		index := slices.IndexFunc(entries, func(entry github.TreeEntry) bool {
+			return !strings.Contains(name, ":") && entry.Path == path.Join(folder, name) && entry.Regular()
+		})
 		if index < 0 {
 			return side{unreadable: fmt.Sprintf(notAFile, path.Join(folder, name))}, nil
 		}

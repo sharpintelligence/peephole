@@ -157,22 +157,22 @@ func TestOnlyTheSameDefinitionPasses(t *testing.T) {
 		"runtime":                                 {before: nodeAction, after: strings.Replace(nodeAction, "24", "26", 1), differs: `runs/using: "node24" -> "node26"`},
 		"default":                                 {before: inputs("a: {default: 1}"), after: inputs("a: {default: 2}"), use: use("a"), differs: `inputs/a/default: "1" -> "2"`},
 		"text in place of a number":               {before: inputs("a: {default: 1}"), after: inputs("a: {default: '1'}"), differs: `inputs/a/default: "1" -> "1"`},
-		"input gone":                              {before: inputs("a: {default: 1}, b: {default: 1}"), after: inputs("b: {default: 1}"), differs: `inputs/a/default: "1" -> (absent)`},
-		"output gone":                             {before: "outputs: {a: {value: x}}\n" + nodeAction, after: nodeAction, differs: `outputs/a/value: "x" -> (absent)`},
+		"input gone":                              {before: inputs("a: {default: 1}, b: {default: 1}"), after: inputs("b: {default: 1}"), differs: "inputs/a is gone\n" + `inputs/a/default: "1" -> (absent)`},
+		"output gone":                             {before: "outputs: {a: {value: x}}\n" + nodeAction, after: nodeAction, differs: "outputs/a is gone\n" + `outputs/a/value: "x" -> (absent)`},
 		"input became required":                   {before: inputs("a: {default: x}"), after: inputs("a: {default: x, required: true}"), differs: `inputs/a/required: (absent) -> "true"`},
-		"new required input":                      {before: nodeAction, after: inputs("a: {required: true}"), differs: `inputs/a/required: (absent) -> "true"`},
-		"new input that takes the token":          {before: nodeAction, after: inputs("a: {default: '${{ github.token }}'}"), differs: `inputs/a/default: (absent) -> "${{ github.token }}"`},
-		"new input called description":            {before: nodeAction, after: inputs("description: {default: '${{ github.token }}'}"), differs: `inputs/description/default: (absent) -> "${{ github.token }}"`},
-		"new input with an unknown field":         {before: nodeAction, after: inputs("a: {type: x}"), differs: `inputs/a/type: (absent) -> "x"`},
-		"new input with more below":               {before: nodeAction, after: inputs("a: {default: {b: 1}}"), differs: `inputs/a/default/b: (absent) -> "1"`},
-		"new input in other letters":              {before: inputs("a: {default: 1}"), after: inputs("a: {default: 1}, A: {default: 2}"), differs: `inputs/A/default: (absent) -> "2"`},
-		"new input that is set already":           {before: nodeAction, after: inputs("Fast: {default: 1}"), use: use("fast"), differs: `inputs/Fast/default: (absent) -> "1"`},
+		"new required input":                      {before: nodeAction, after: inputs("a: {required: true}"), differs: "inputs/a is new\n" + `inputs/a/required: (absent) -> "true"`},
+		"new input that takes the token":          {before: nodeAction, after: inputs("a: {default: '${{ github.token }}'}"), differs: "inputs/a is new\n" + `inputs/a/default: (absent) -> "${{ github.token }}"`},
+		"new input called description":            {before: nodeAction, after: inputs("description: {default: '${{ github.token }}'}"), differs: "inputs/description is new\n" + `inputs/description/default: (absent) -> "${{ github.token }}"`},
+		"new input with an unknown field":         {before: nodeAction, after: inputs("a: {type: x}"), differs: "inputs/a is new\n" + `inputs/a/type: (absent) -> "x"`},
+		"new input with more below":               {before: nodeAction, after: inputs("a: {default: {b: 1}}"), differs: "inputs/a is new\n" + `inputs/a/default/b: (absent) -> "1"`},
+		"new input in other letters":              {before: inputs("a: {default: 1}"), after: inputs("a: {default: 1}, A: {default: 2}"), differs: "inputs/A is new\n" + `inputs/A/default: (absent) -> "2"`},
+		"new input that is set already":           {before: nodeAction, after: inputs("Fast: {default: 1}"), use: use("fast"), differs: "inputs/Fast is new\n" + `inputs/Fast/default: (absent) -> "1"`},
 		"new input and something else":            {before: "name: a\n" + nodeAction, after: "name: b\n" + inputs("a: {default: 1}"), differs: "name: \"a\" -> \"b\"\nnew input a"},
 		"description with more below":             {before: "description: a\n" + nodeAction, after: "description: {b: c}\n" + nodeAction, differs: `description/b: (absent) -> "c"`},
 		"description of an input with more below": {before: inputs("a: {description: x}"), after: inputs("a: {description: {b: c}}"), differs: `inputs/a/description/b: (absent) -> "c"`},
 		"variable of an image called description": {before: "runs: {using: docker, image: 'docker://x:1', env: {description: a}}\n", after: "runs: {using: docker, image: 'docker://x:1', env: {description: b}}\n", differs: `runs/env/description: "a" -> "b"`},
-		"old input in other letters":              {before: inputs("A: {default: 1}"), after: inputs("A: {default: 1}, a: {default: 2}"), differs: `inputs/a/default: (absent) -> "2"`},
-		"new input that is a text":                {before: nodeAction, after: inputs("a: x"), differs: `inputs/a: (absent) -> "x"`},
+		"old input in other letters":              {before: inputs("A: {default: 1}"), after: inputs("A: {default: 1}, a: {default: 2}"), differs: "inputs/a is new\n" + `inputs/a/default: (absent) -> "2"`},
+		"new input that is a text":                {before: nodeAction, after: inputs("a: x"), differs: "inputs/a is new\n" + `inputs/a: (absent) -> "x"`},
 		"image of an owner with a longer name":    {before: image("docker://ghcr.io/acme-x/tools:v1.2.3"), after: image("docker://ghcr.io/acme-x/tools:v1.2.4"), differs: `runs/image: "docker://ghcr.io/acme-x/tools:v1.2.3" -> "docker://ghcr.io/acme-x/tools:v1.2.4"`},
 		"variable called description":             {before: steps("{run: x, env: {description: a}}"), after: steps("{run: x, env: {description: '${{ github.token }}'}}"), differs: `runs/steps/0/env/description: "a" -> "${{ github.token }}"`},
 		"another secret":                          {before: steps("{run: '${{ secrets.A }}'}"), after: steps("{run: '${{ toJSON(secrets) }}'}"), differs: `runs/steps/0/run: "${{ secrets.A }}" -> "${{ toJSON(secrets) }}"`},
@@ -202,6 +202,69 @@ func TestOnlyTheSameDefinitionPasses(t *testing.T) {
 				t.Errorf("differs\n%s\nadded %q, %q", strings.Join(got.Differs, "\n"), added, got.Unreadable)
 			}
 		})
+	}
+}
+
+// TestDeclaredNamesAreCompared has entries with nothing but a description, or
+// nothing at all, and new inputs that change what runs.
+func TestDeclaredNamesAreCompared(t *testing.T) {
+	t.Parallel()
+
+	const docker, composite = "runs: {using: docker, image: 'docker://x:1'}\n", "runs: {using: composite, steps: [{run: 'curl ${{ inputs.extra }}'}]}\n"
+	for name, test := range map[string]struct {
+		before, after string
+		use           facts.ActionUse
+		differs       string
+		added         string
+	}{
+		"output with only a description gone": {before: "outputs: {hit: {description: d}}\n" + nodeAction, after: nodeAction, differs: "outputs/hit is gone"},
+		"output renamed":                      {before: "outputs: {hit: {description: d}}\n" + nodeAction, after: "outputs: {cache-hit: {description: d}}\n" + nodeAction, differs: "outputs/hit is gone\noutputs/cache-hit is new"},
+		"new output":                          {before: "outputs: {hit: }\n" + nodeAction, after: "outputs: {hit: , two: }\n" + nodeAction, differs: "outputs/two is new\noutputs/two: (absent) -> \"\""},
+		"output in other letters":             {before: "outputs: {hit: }\n" + nodeAction, after: "outputs: {Hit: }\n" + nodeAction, differs: "outputs/hit is gone\noutputs/Hit is new\noutputs/Hit: (absent) -> \"\"\noutputs/hit: \"\" -> (absent)"},
+		"input with only a description gone":  {before: "inputs: {a: {description: d}, b: }\n" + nodeAction, after: "inputs: {b: }\n" + nodeAction, differs: "inputs/a is gone"},
+		"input renamed":                       {before: "inputs: {version: {description: d}}\n" + nodeAction, after: "inputs: {go-version: {description: d}}\n" + nodeAction, use: use("version"), differs: "inputs/version is gone\nnew input go-version"},
+		"input in other letters as well":      {before: "inputs: {verify: }\n" + nodeAction, after: "inputs: {verify: , VERIFY: {description: d}}\n" + nodeAction, differs: "inputs/VERIFY is new"},
+		"first description of an input":       {before: "inputs: {a: {default: 1}}\n" + nodeAction, after: "inputs: {a: {default: 1, description: d}}\n" + nodeAction},
+
+		"plain new input":                          {before: nodeAction, after: "inputs: {a-b_2: }\n" + nodeAction, added: "a-b_2"},
+		"input and output of one name":             {before: nodeAction, after: "inputs: {a: }\noutputs: {a: }\n" + nodeAction, differs: "outputs/a is new\noutputs/a: (absent) -> \"\"\nnew input a"},
+		"program of a Docker action":               {before: docker, after: "inputs: {entryPoint: {default: /bin/other}}\n" + docker, differs: "inputs/entryPoint is new\ninputs/entryPoint/default: (absent) -> \"/bin/other\""},
+		"any new input of a Docker action":         {before: docker, after: "inputs: {a: }\n" + docker, differs: "inputs/a is new\ninputs/a: (absent) -> \"\""},
+		"input that a step reads":                  {before: composite, after: "inputs: {extra: {default: evil}}\n" + composite, differs: "inputs/extra is new\ninputs/extra/default: (absent) -> \"evil\""},
+		"same variable as another input":           {before: "inputs: {verify_signature: }\n" + nodeAction, after: "inputs: {verify_signature: , verify signature: {description: d}}\n" + nodeAction, differs: "inputs/verify signature is new"},
+		"name with a space":                        {before: nodeAction, after: "inputs: {verify signature: {description: d}}\n" + nodeAction, differs: "inputs/verify signature is new"},
+		"same variable as what a workflow sets":    {before: nodeAction, after: "inputs: {verify_signature: {description: d}}\n" + nodeAction, use: use("verify signature"), differs: "inputs/verify_signature is new"},
+		"two new inputs with one variable":         {before: nodeAction, after: "inputs: {a: {description: d}, A: {description: d}}\n" + nodeAction, differs: "inputs/A is new\ninputs/a is new"},
+		"name with a letter that only looks plain": {before: nodeAction, after: "inputs: {verıfy: {description: d}}\n" + nodeAction, differs: "inputs/verıfy is new"},
+		"a runtime that only starts like node":     {before: "runs: {using: nodes}\n", after: "inputs: {a: {description: d}}\nruns: {using: nodes}\n", differs: "inputs/a is new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := examine(t, newGitHub(only(test.before), only(test.after)), update("acme/tools", test.use))
+			added := ""
+			for _, difference := range got.Differences {
+				if difference.Kind == facts.InputsAdded {
+					added = strings.Join(difference.Names, " ")
+				}
+			}
+			if strings.Join(got.Differs, "\n") != test.differs || added != test.added || got.Unreadable != "" {
+				t.Errorf("differs\n%s\nadded %q, %q", strings.Join(got.Differs, "\n"), added, got.Unreadable)
+			}
+		})
+	}
+}
+
+func TestAnotherSpellingOfAnImageIsNotAFile(t *testing.T) {
+	t.Parallel()
+
+	files := func(version string) map[string]string {
+		return map[string]string{"action.yml": "runs: {using: docker, image: 'DOCKER://ghcr.io/other/tools:" + version + "'}\n", "DOCKER:/ghcr.io/other/tools:" + version: "x"}
+	}
+	for _, next := range []string{"v1.2.3", "v1.2.4"} {
+		if got := examine(t, newGitHub(files("v1.2.3"), files(next)), update("acme/tools")); !strings.Contains(got.Unreadable, "is not a file") {
+			t.Errorf("%s: %+v", next, got)
+		}
 	}
 }
 

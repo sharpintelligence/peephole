@@ -22,6 +22,7 @@ const (
 	inputsKey      = "inputs"
 	outputsKey     = "outputs"
 	imagePlace     = "runs/image"
+	runtimePlace   = "runs/using"
 	nullTag        = "!!null"
 	falseValue     = "false"
 	inputDepth     = 2
@@ -32,9 +33,11 @@ const (
 )
 
 var (
-	pinnedLoad = regexp.MustCompile(`@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$`)
-	stepUses   = regexp.MustCompile(`^runs/steps/[0-9]+/uses$`)
-	pathMarks  = strings.NewReplacer("~", "~0", "/", "~1")
+	pinnedLoad  = regexp.MustCompile(`@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$`)
+	nodeRuntime = regexp.MustCompile(`^node[0-9]+$`)
+	plainName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	stepUses    = regexp.MustCompile(`^runs/steps/[0-9]+/uses$`)
+	pathMarks   = strings.NewReplacer("~", "~0", "/", "~1")
 
 	// startedFiles are the places where a definition names what runs, which can
 	// hold the version of the action itself.
@@ -59,7 +62,7 @@ func readDefinition(name string, content []byte) (definition, bool) {
 	}
 	found := definition{}
 	found.add(documents[0].Root.Content[0], nil)
-	_, runs := found["runs/using"]
+	_, runs := found[runtimePlace]
 	return found, runs
 }
 
@@ -93,11 +96,12 @@ func (v value) isDescription() bool {
 	return ofAction || ofField
 }
 
-func (d definition) inputs() map[string]bool {
+// declared returns the names of the inputs or outputs, as they are written.
+func (d definition) declared(kind string) map[string]bool {
 	names := map[string]bool{}
 	for _, value := range d {
-		if len(value.path) >= inputDepth && value.path[0] == inputsKey {
-			names[strings.ToLower(value.path[1])] = true
+		if len(value.path) >= inputDepth && value.path[0] == kind {
+			names[value.path[1]] = true
 		}
 	}
 	return names
@@ -124,24 +128,65 @@ func (v value) harmless() bool {
 	}
 }
 
-// compareDefinitions returns the names of new optional inputs, and every other
-// difference. If there is one, the new inputs are differences as well.
+// newInputs returns the new inputs that change nothing for who does not set
+// them. Only a program is free to ignore an input: the steps of a composite
+// action and the arguments of an image may already read it.
+func newInputs(before, after definition, uses []facts.ActionUse) []string {
+	if !nodeRuntime.MatchString(after[runtimePlace].text) {
+		return nil
+	}
+	old, next := before.declared(inputsKey), after.declared(inputsKey)
+	taken := map[string]int{}
+	for name := range next {
+		taken[variable(name)]++
+	}
+	for _, use := range uses {
+		for _, name := range use.Inputs {
+			taken[variable(name)]++
+		}
+	}
+	maps.DeleteFunc(next, func(name string, _ bool) bool {
+		return old[name] || !plainName.MatchString(name) || taken[variable(name)] > 1
+	})
+	for _, value := range after {
+		if len(value.path) >= inputDepth && value.path[0] == inputsKey && !value.harmless() {
+			delete(next, value.path[1])
+		}
+	}
+	return slices.Sorted(maps.Keys(next))
+}
+
+// variable is the name under which a runner hands an input to a program. Two
+// inputs with the same one overwrite each other.
+func variable(name string) string {
+	return strings.ReplaceAll(strings.ToUpper(name), " ", "_")
+}
+
+// compareDefinitions returns the names of new inputs that change nothing, and
+// every other difference. If there is one, these inputs are differences as well.
 func compareDefinitions(before, after definition, update facts.Update) (added, differences []string) {
-	known := before.inputs()
+	added = newInputs(before, after, update.Uses)
+	for _, kind := range []string{inputsKey, outputsKey} {
+		old, next := before.declared(kind), after.declared(kind)
+		for _, name := range missingFrom(next, old) {
+			differences = append(differences, kind+"/"+name+" is gone")
+		}
+		for _, name := range missingFrom(old, next) {
+			if kind != inputsKey || !slices.Contains(added, name) {
+				differences = append(differences, kind+"/"+name+" is new")
+			}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(merged(before, after))) {
 		old, existed := before[name]
 		next, exists := after[name]
-		ofNewInput := exists && len(next.path) >= inputDepth && next.path[0] == inputsKey && !known[strings.ToLower(next.path[1])]
-		switch {
-		case existed && exists && old.tag == next.tag && (old.text == next.text || movedWithVersion(name, old.text, next.text, update)):
-		case (!existed || old.isDescription()) && (!exists || next.isDescription()) && !ofNewInput:
-		case ofNewInput && next.harmless() && !setAlready(next.path[1], update.Uses):
-			added = append(added, next.path[1])
-		default:
+		same := existed && exists && old.tag == next.tag && (old.text == next.text || movedWithVersion(name, old.text, next.text, update))
+		described := (!existed || old.isDescription()) && (!exists || next.isDescription())
+		accepted := exists && len(next.path) >= inputDepth && next.path[0] == inputsKey && slices.Contains(added, next.path[1])
+		if !same && !described && !accepted {
 			differences = append(differences, fmt.Sprintf("%s: %s -> %s", name, shown(old, existed, next.text), shown(next, exists, old.text)))
 		}
 	}
-	added = slices.Compact(added)
 	if len(differences) > 0 {
 		for _, name := range added {
 			differences = append(differences, "new input "+name)
@@ -151,15 +196,14 @@ func compareDefinitions(before, after definition, update facts.Update) (added, d
 	return added, differences
 }
 
+func missingFrom(names, wanted map[string]bool) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(wanted)), func(name string) bool { return names[name] })
+}
+
 func merged(before, after definition) definition {
 	all := maps.Clone(before)
 	maps.Copy(all, after)
 	return all
-}
-
-// setAlready finds a workflow that sets an input the old version ignored.
-func setAlready(name string, uses []facts.ActionUse) bool {
-	return slices.ContainsFunc(uses, func(use facts.ActionUse) bool { return slices.Contains(use.Inputs, strings.ToLower(name)) })
 }
 
 // movedWithVersion allows the action to name its own file or image by its
@@ -202,7 +246,8 @@ func (d definition) loads() []string {
 	return slices.Compact(found)
 }
 
-// builtFrom returns the file an action builds its own image from.
+// builtFrom returns the file an action builds its own image from. An image in
+// another spelling of docker:// is returned too, and is no file.
 func (d definition) builtFrom() string {
 	if image := d[imagePlace].text; !strings.HasPrefix(image, imagePrefix) {
 		return image

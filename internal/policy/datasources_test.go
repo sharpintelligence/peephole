@@ -31,6 +31,7 @@ func goodAction() facts.Snapshot {
 	update.Datasource, update.Package, update.Files = facts.GitHubActions, "acme/tools", []string{workflowFile}
 	update.OldVersion, update.NewVersion, update.OldDigest, update.NewDigest = "v1.2.3", "v1.2.4", oldCommit, newCommit
 	update.Uses = []facts.ActionUse{{Path: workflowFile, Line: 12}}
+	update.Release.RepositoryID = 7
 	update.Action = &facts.ActionChange{Branch: "main", ReplacedCommit: oldCommit}
 	scanned(&snapshot)
 	return snapshot
@@ -177,10 +178,11 @@ func TestMissingEvidenceIsNotNothingWrong(t *testing.T) {
 		change func(*facts.Snapshot)
 		want   string
 	}{
-		"action never compared": {func(s *facts.Snapshot) { s.Updates[0].Action = nil }, "acme/tools v1.2.4: there is no comparison of the two versions of the action"},
-		"no place is known":     {func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, "acme/tools v1.2.4: there is no place that uses the action"},
-		"never looked up":       {func(s *facts.Snapshot) { s.Advisories.Updates = nil }, "acme/tools v1.2.4: there is no lookup of its known vulnerabilities"},
-		"never asked":           {func(s *facts.Snapshot) { s.Updates[0].Release.Availability = "" }, "acme/tools v1.2.4: there is no answer of its registry"},
+		"action never compared":       {func(s *facts.Snapshot) { s.Updates[0].Action = nil }, "acme/tools v1.2.4: there is no comparison of the two versions of the action"},
+		"repository without a number": {func(s *facts.Snapshot) { s.Updates[0].Release.RepositoryID = 0 }, "acme/tools v1.2.4: there is no number of its repository"},
+		"no place is known":           {func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, "acme/tools v1.2.4: there is no place that uses the action"},
+		"never looked up":             {func(s *facts.Snapshot) { s.Advisories.Updates = nil }, "acme/tools v1.2.4: there is no lookup of its known vulnerabilities"},
+		"never asked":                 {func(s *facts.Snapshot) { s.Updates[0].Release.Availability = "" }, "acme/tools v1.2.4: there is no answer of its registry"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

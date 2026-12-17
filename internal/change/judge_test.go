@@ -75,6 +75,7 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), DataFrom: judgedAt})
 		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers}
 		if update.Datasource == facts.GitHubActions {
+			update.Release.RepositoryID = 7
 			update.Action = &facts.ActionChange{Branch: "main", ReplacedCommit: genuineCommit(update.Package + ":" + update.OldVersion)}
 			if update.NewDigest == genuineCommit(update.Package+":"+update.NewVersion) {
 				update.Release.Content = facts.ContentMatches

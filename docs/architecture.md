@@ -189,11 +189,11 @@ The soak starts when peephole first saw the tag point to this commit, or at the 
 
 **What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a pinned action inside, a name. Only this may differ:
 
-- the description of the action, of an input or of an output,
-- new optional inputs, if nothing else differs: not required, with a default that has no `${{`, and not set by your workflow already,
+- the description of the action, or of an input or output that both versions declare,
+- new inputs of an action that runs on Node.js before and after, if nothing else differs. Such an input must be optional, have a plain name (letters, digits, `-` and `_`) and no `${{` in its default. The variable a runner makes of its name must not be the one of another input, or of anything your workflow sets,
 - the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner.
 
-An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
+A new input of a Docker or composite action always needs a person, because the image or a step may already read it. An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
 
 As a consequence, actions that name the version of the tool they install as a default, and composite actions that move an inner pin, always need a person.
 

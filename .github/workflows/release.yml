@@ -33,6 +33,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Refuse placeholder migrations
+        run: |
+          placeholders=$(find internal/store/migrations -name '*_reserved.sql')
+          if [ -n "$placeholders" ]; then
+            echo "placeholder migrations: $placeholders"
+            exit 1
+          fi
       - name: Validate tag and record commit time
         env:
           TAG: ${{ github.ref_name }}

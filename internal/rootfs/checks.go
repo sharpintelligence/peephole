@@ -82,7 +82,7 @@ func checksByPath() map[string]contentCheck {
 
 // ReadPatterns lists the files whose content CompareFiles looks into, as globs.
 func ReadPatterns() []string {
-	patterns := []string{"/var/lib/dpkg/info/*", "/var/lib/dpkg/status.d/*"}
+	patterns := []string{ReleaseInformation, "/var/lib/dpkg/info/*", "/var/lib/dpkg/status.d/*"}
 	for path := range contentOf {
 		patterns = append(patterns, path)
 	}

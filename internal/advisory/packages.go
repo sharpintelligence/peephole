@@ -154,7 +154,7 @@ func comparePackages(images []Image) (lost, unreadable, notJudged []string) {
 		}
 		if image.Programs == nil {
 			unknown.add(image.Platform, "which programs are gone")
-		} else if names := programNames(image.Programs.Gone); len(names) > 0 {
+		} else if names := programNames(programsGone(image)); len(names) > 0 {
 			gone.add(image.Platform, "%d programs are gone: %s", len(names), listNames(names))
 		}
 	}

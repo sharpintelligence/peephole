@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -347,5 +349,47 @@ func TestAnIdenticalRebuildNeedsNoNotesAndNoMountedFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestNoPromptContradictsItselfAboutTheReleaseInformation has another image
+// whose notes are read, so that the questions are asked.
+func TestNoPromptContradictsItselfAboutTheReleaseInformation(t *testing.T) {
+	t.Parallel()
+
+	contents := advisory.Contents{
+		System: "debian 13.7", Packages: []advisory.Package{{Name: "deb:base-files", Version: "13.8"}}, Findings: []advisory.Finding{}, Settings: []rootfs.Setting{{Path: []string{"os"}, Value: `"linux"`}},
+	}
+	images := []advisory.Image{{
+		Platform: platform, Old: contents, New: contents, Programs: &advisory.Programs{Gone: []string{rootfs.ReleaseInformation}},
+		Files: &advisory.ChangedFiles{Changed: []rootfs.FileChange{{Path: rootfs.ReleaseInformation, How: rootfs.NoProgram}}, Total: 1},
+	}}
+	updates := []facts.Update{image("gcr.io/distroless/static-debian13", "nonroot", "nonroot"), image("quay.io/acme/web", "1.2.3", "1.2.4")}
+	scans := plainScan(updates)
+	scans.Updates[0].Rebuild, scans.Updates[0].Changes = advisory.JudgeRebuild(images), advisory.Changes(images)
+	snapshot := facts.Snapshot{Updates: updates, Advisories: scans}
+	reviews := &fakeStore{state: missing}
+	if _, err := newDesk(t, &fakeGitHub{releases: map[string]string{"acme/web@v1.2.4": "fixes"}}, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+		t.Fatalf("obstacles = %+v, error %v", reviews.obstacles, err)
+	}
+	bundles, err := review.NewBundles(snapshot, reviews.added[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, prompt := range bundles[0].Questions {
+		if !strings.Contains(prompt.Text, "No program is gone") {
+			continue
+		}
+		asked++
+		if strings.Contains(prompt.Text, "programs are gone") {
+			t.Errorf("%s says both that no program is gone and that one is", prompt.Question)
+		}
+		if prompt.Question != review.ShouldExist && !strings.Contains(prompt.Text, rootfs.ReleaseInformation+" (no-program)") {
+			t.Errorf("%s does not name the file", prompt.Question)
+		}
+	}
+	if rebuilds := 3; asked != rebuilds {
+		t.Errorf("%d prompts speak of the rebuild, want %d", asked, rebuilds)
 	}
 }

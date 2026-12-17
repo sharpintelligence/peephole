@@ -85,7 +85,7 @@ For everything else:
 | --- | --- |
 | Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
 | Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. If a package has no usable version, such as the tools in an image of Go, every file the scanner found it in must be the same. New packages are fine and are named. |
-| Programs | None is gone |
+| Programs | None is gone. `/usr/lib/os-release` is no program, see below. |
 | Configuration | Every entry is the same, and peephole knows all of them in exactly this spelling. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
 | Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Type, mode and owner are the same as before. A file that is gone is not in the package database any more. Every file it lists is there, unless the same package already listed it without its being there, or it stands below `/usr/share/doc`, `man`, `info`, `locale` or `lintian`, which small images leave out. |
 | Links of updated packages | A new target is an ordinary file beside the link that the same package lists with its checksum, and its name begins with that of the link. The old target was a file of that package beside the link too. This is how `libz.so.1` moves from `libz.so.1.3.1` to `libz.so.1.3.2`. The target has to be written as the name alone, or as the directory of the link and the name. Any other way to write it counts, such as `../lib/libz.so.1.3.2` or `libz.so.1.3.2/`, because it can lead elsewhere. The same holds for a new link. |
@@ -101,6 +101,7 @@ Being on the list is not enough. Apart from the exceptions in it, the file must 
 | What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
 | `/etc/debian_version`, if `base-files` was updated | text |
 | A file below `/usr/share/doc` that an updated package listed before and still lists | it took the place of a link, has its listed checksum, belongs to root and cannot be executed, or the image leaves it out now. What was there before could not be executed either: a link that led to a program or a directory counts. |
+| `/usr/lib/os-release`, only if its mode differs | a text of root with the same content that could be executed, and has the mode `0644` now. Never the other way round. |
 | `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
 | `/var/cache/debconf/tmp.ci`, only if it comes or goes | an empty directory of root with the mode `0775` |
 | `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. **The rest is not checked.** Only `ldconfig` reads this file, to save time when it looks at libraries again. Programs are started and libraries loaded without it. It differs between builds of Ubuntu. |
@@ -209,6 +210,7 @@ These fields serve the comparison of [new content under the same tag](#new-conte
   | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
   | `archive`, `added-archive`, `gone-archive` | `/var/log/apt/eipp.log.xz` is an xz archive of text before and after, or where it exists |
   | `documentation` | A file below `/usr/share/doc` took the place of a link, or is left out now, see below |
+  | `no-program` | `/usr/lib/os-release` could be executed and cannot now, and nothing else about it differs |
   | `added-empty`, `gone-empty` | `/var/cache/debconf/tmp.ci` comes or goes, as an empty directory with the owner and mode Debian gives it |
   | `library-scan` | The notes of `ldconfig` about the libraries it saw, before and after |
   | `generator` | The cache of `ldconfig`, and only the version of the program that wrote it differs |

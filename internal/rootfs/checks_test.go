@@ -233,3 +233,16 @@ func TestReadPatterns(t *testing.T) {
 		t.Errorf("patterns = %v", patterns)
 	}
 }
+
+func TestOnlyTheReleaseInformationMayStopBeingAProgram(t *testing.T) {
+	t.Parallel()
+
+	for path, want := range map[string]rootfs.ChangeKind{rootfs.ReleaseInformation: rootfs.NoProgram, log: rootfs.OtherProperties} {
+		file := func(mode int) *rootfs.Image {
+			return tree(map[string]rootfs.Entry{path: {Type: rootfs.Regular, Mode: mode, Digest: "a", Content: []byte("text")}})
+		}
+		if changed, _ := rootfs.CompareFiles(file(program), file(plain), nil); len(changed) != 1 || changed[0].How != want {
+			t.Errorf("%s: %+v, want %s", path, changed, want)
+		}
+	}
+}

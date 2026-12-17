@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
@@ -43,11 +44,7 @@ func Changes(images []Image) []facts.ImageChange {
 				removed = append(removed, name+versionSeparator+version)
 			}
 		}
-		var programs []string
-		if image.Programs != nil {
-			programs = slices.Clone(image.Programs.Gone)
-		}
-		for kind, names := range map[facts.ImageChangeKind][]string{facts.PackagesAdded: added, facts.PackagesRemoved: removed, facts.PackagesUpdated: updated, facts.PackagesJumped: jumped, facts.ProgramsGone: programs} {
+		for kind, names := range map[facts.ImageChangeKind][]string{facts.PackagesAdded: added, facts.PackagesRemoved: removed, facts.PackagesUpdated: updated, facts.PackagesJumped: jumped, facts.ProgramsGone: programsGone(image)} {
 			if len(names) > 0 {
 				found = addChange(found, image.Platform, kind, names)
 			}
@@ -62,6 +59,20 @@ func Changes(images []Image) []facts.ImageChange {
 		return strings.Compare(string(first.Kind)+first.Platforms[0], string(second.Kind)+second.Platforms[0])
 	})
 	return found
+}
+
+// programsGone lists the programs of the old image that the new one cannot
+// start. rootfs.ReleaseInformation that only stopped being executable never
+// was one. Everything that speaks of programs that are gone asks here.
+func programsGone(image Image) []string {
+	if image.Programs == nil {
+		return nil
+	}
+	programs := slices.Clone(image.Programs.Gone)
+	if image.Files == nil || !slices.Contains(image.Files.Changed, rootfs.FileChange{Path: rootfs.ReleaseInformation, How: rootfs.NoProgram}) {
+		return programs
+	}
+	return slices.DeleteFunc(programs, func(program string) bool { return program == rootfs.ReleaseInformation })
 }
 
 const (

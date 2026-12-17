@@ -72,6 +72,17 @@ const (
 	OtherComments    ChangeKind = "comments"
 )
 
+// NoProgram is said only of ReleaseInformation: a text of root that anybody
+// could execute, and nobody can now. Nothing else about it changed.
+const NoProgram ChangeKind = "no-program"
+
+// ReleaseInformation names the distribution of an image. Distroless images had
+// it with the mode 0555.
+const ReleaseInformation = "/usr/lib/os-release"
+
+// releaseMode is the mode Debian gives it.
+const releaseMode = 644
+
 // Documentation is a file below DocumentationDirectory that an updated
 // package lists, and that nobody can execute. It took the place of a link and
 // has its listed checksum, or the image leaves it out now.
@@ -90,7 +101,7 @@ const (
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
 	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Missing, Claimed,
-	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty, Documentation,
+	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty, Documentation, NoProgram,
 }
 
 // FileChange is one path that differs.
@@ -403,6 +414,8 @@ func (p comparedPath) changed() ChangeKind {
 		return ""
 	case old.Type == Link && p.isDocumentation() && p.wasRead() && current.isPlain() && current.User == 0 && current.Group == 0 && current.isListed(p.after.owners):
 		return Documentation
+	case p.name == ReleaseInformation && old.becomesText(current):
+		return NoProgram
 	case !old.sameProperties(current):
 		return OtherProperties
 	case p.allMoved(p.after.owners) && !p.sameOwners():
@@ -470,6 +483,14 @@ func besideIt(directory, target string) (file string, plain bool) {
 // behind them.
 func (e Entry) canBeCompared() bool {
 	return e.Type == Regular || e.Type == Link || e.Type == Directory
+}
+
+// becomesText reports whether a text with the same content, owner and group
+// lost what made it executable, and has the usual mode now.
+func (e Entry) becomesText(current Entry) bool {
+	withMode := e
+	withMode.Mode = releaseMode
+	return e.Mode <= ordinaryModes && !e.isPlain() && withMode.same(current) && e.User == 0 && e.Group == 0 && isText(current.Content)
 }
 
 // isPlain is true for an ordinary file that nobody can execute.

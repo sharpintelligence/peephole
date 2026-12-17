@@ -19,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/programtest"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/runner"
 	"github.com/sharpintelligence/peephole/internal/runnerapi"
@@ -341,9 +342,7 @@ func TestARelativeCommandIsFoundFromTheStartDirectory(t *testing.T) {
 	directory := t.TempDir()
 	t.Chdir(directory)
 	script := "#!/bin/sh\ncp " + reportFile(t) + " \"$PEEPHOLE_VERDICT_FILE\"\n"
-	if err := os.WriteFile("review.sh", []byte(script), 0o700); err != nil { //nolint:gosec // the test runs it
-		t.Fatal(err)
-	}
+	programtest.Write(t, "review.sh", script)
 	api := &fakeAPI{offers: 1, claim: assign(time.Hour)}
 	reviewer, _ := newRunner(t, serve(t, api), runnerToken, "", func(o *runner.Options) { o.Command = []string{"./review.sh"} })
 	if err := reviewer.Once(t.Context()); err != nil || len(api.submitted) != 1 {

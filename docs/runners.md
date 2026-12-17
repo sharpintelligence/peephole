@@ -275,6 +275,7 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 429 | `too-many-failures` | A wrong token, after ten others from this address within a minute |
 | 500 | `internal` | See peephole's log |
 | 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |
+| 503 | `outdated` | This replica is older than its database, recorded nothing and is ending. Try again after `Retry-After`; the new one answers. |
 
 The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
 

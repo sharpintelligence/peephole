@@ -94,8 +94,8 @@ func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
 		oldest = snapshot.CollectedAt
 	}
 	for _, update := range snapshot.Updates {
-		if update.Release.CheckedAt.Before(oldest) {
-			oldest = update.Release.CheckedAt
+		if answer := update.Release.OldestAnswer(); answer.Before(oldest) {
+			oldest = answer
 		}
 	}
 	return oldest

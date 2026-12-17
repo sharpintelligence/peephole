@@ -15,6 +15,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
+	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -57,6 +58,12 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	defer database.Close()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	database.OnNewerSchema(func(err error) {
+		logger.ErrorContext(ctx, "a newer peephole has taken over this database, so this one stops", "error", err)
+		stop(err)
+	})
 	applied, err := database.Migrate(ctx)
 	if err != nil {
 		return err
@@ -92,6 +99,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			[]controller.Enricher{
 				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
 				&action.Enricher{GitHub: actions}, &action.Advisories{Database: actions, Now: time.Now},
+				&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
 			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
 		),
@@ -110,14 +118,12 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	logger.InfoContext(ctx, "watching in shadow mode", "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var running sync.WaitGroup
 	running.Go(func() { watcher.Run(ctx) })
 	failures := make([]error, len(endpoints))
 	for index, endpoint := range endpoints {
 		running.Go(func() {
-			defer cancel()
+			defer stop(nil)
 			failures[index] = server.Serve(ctx, listeners[index], guard.Handler(logger, endpoint.handler))
 		})
 	}
@@ -125,6 +131,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		running.Go(func() { reporter(settings, database, gitHub, owner, logger).Run(ctx) })
 	}
 	running.Wait()
+	if cause := context.Cause(ctx); errors.Is(cause, store.ErrNewerSchema) {
+		failures = append(failures, cause)
+	}
 	return errors.Join(failures...)
 }
 

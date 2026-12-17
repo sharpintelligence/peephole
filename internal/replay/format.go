@@ -142,9 +142,22 @@ type Release struct {
 	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
 	Withdrawn    string             `yaml:"withdrawn,omitempty"`
 	SupersededBy string             `yaml:"superseded_by,omitempty"`
+	Chart        *Chart             `yaml:"chart,omitempty"`
 	Tags         []OtherTag         `yaml:"tags,omitempty"`
 	TagsUnlisted string             `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+}
+
+// Chart is what the two versions of a chart use unless told otherwise.
+type Chart struct {
+	Old Defaults `yaml:"old"`
+	New Defaults `yaml:"new"`
+}
+
+// Defaults are the appVersion and the values.yaml of one version of a chart.
+type Defaults struct {
+	AppVersion string `yaml:"app_version,omitempty"`
+	Values     string `yaml:"values,omitempty"`
 }
 
 // OtherTag is another tag the registry had. AbsentAt is when peephole last saw

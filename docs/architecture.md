@@ -30,6 +30,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `registry` | Downloads images by digest, in the worker |
 | `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
+| `chartimage` | Finds images next to a chart that stayed at its old default |
 | `rendering` | Finds the charts and kustomizations an update changes and what they need |
 | `render`, `renderworker`, `sandbox` | The contract with the render worker, the worker, and how it confines helm and kustomize |
 | `manifest` | Compares rendered resources |
@@ -39,7 +40,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `runnerapi` | HTTP interface for runners |
 | `runner` | Reference runner behind `peephole run-reviewer` |
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
-| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts |
+| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts. All writes go through one function, which refuses when a newer build has [migrated the database](configuration.md#database) |
 | `report` | The weekly report built from the decision log, and its one-time publishing |
 | `guard` | Catches panics, so that one broken input does not stop everything |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
@@ -70,7 +71,7 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 
 
 - **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
-- **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
+- **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
@@ -116,6 +117,31 @@ Each file is judged on its own. Several old versions of one new version are seve
 The text comes from the git objects the comparison names, not from the path, because a path can be a link to another file. A link, a submodule and a changed file mode need a person.
 
 One limit remains: peephole cannot know whether a chart uses the `digest` in its values.
+
+## Images next to a chart
+
+A bot can move a chart while the values next to it still pin the chart's image at the old release. The new templates then run the old program. So for each updated chart peephole reads the default values and the `appVersion` of the old and the new version, and compares them with the YAML files in the same directory. An image that still has the old default is reported with `pin-left-behind`, its file and its line. Nothing is rendered, and peephole rather reports nothing than something that may belong to another chart.
+
+**A default moved** if both versions of the chart name the same image under the same keys with different tags. If neither names a tag, the `appVersion` of both is compared, or their own version if neither has one. The comment says which of these moved, from what to what.
+
+If the new chart has another image under the same keys, for example from another registry, a tag without a name is compared all the same. If the values name the old image, the comment says which one the chart now has in its place, and no tag is compared.
+
+**A tag is left behind** if it is the old default and not the new one. A `v` in front makes no difference, and neither does a build suffix, such as `17.4-3` for `17.4`. It also has to belong to this image:
+
+- The same image is named with it: the same registry and repository, or only the same repository if the chart names no registry, so a mirror counts.
+- Or no image is named with it, as in `image: {tag: 1.2.3}`. Then it has to stand where the chart has it, also below the chart's name or the values of an object, and the directory may have only one chart and one `Application` or `HelmRelease`.
+
+Not reported:
+
+- anything, if more than one application in the directory installs this chart, such as staging beside production, because they can be at different versions,
+- items of a list without a name, a digest under a key of its own, tags under other keys such as `imageTag`, `parameters` of an Application,
+- images of charts inside the chart, and values in another directory,
+- a tag below the `alias` of a chart's dependency if no image is named with it: peephole knows only the chart's own name,
+- an image with a tag in the new chart where the old one had none.
+
+Values in a text block are read, but not a text inside such a text.
+
+**The comment says so when nobody looked:** the change does not say where the chart comes from, as with the `sourceRef` of a Flux `HelmRelease`; the chart cannot be downloaded without a login; no image is recognised among its values; a file in the directory, or a text under `values` in it, is not valid YAML; or something is beyond a limit. The limits are 512 KB for a file, 50 levels, 2,000 images in a file and 5,000 in all, 200 files and 8 MB in a directory.
 
 ## Go modules
 

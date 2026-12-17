@@ -17,6 +17,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/replay"
 	"github.com/sharpintelligence/peephole/internal/runner"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -260,7 +261,7 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if err != nil {
 		return failure(stderr, err)
 	}
-	client, err := github.New(github.Options{APIURL: address, Credentials: credentials, HTTPClient: &http.Client{Timeout: captureTimeout}})
+	client, err := github.New(github.Options{APIURL: address, Credentials: credentials, HTTPClient: &http.Client{Timeout: captureTimeout, Transport: privatehttp.NewTransport()}})
 	if err != nil {
 		return failure(stderr, err)
 	}

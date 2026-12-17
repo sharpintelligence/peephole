@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/runnerapi"
 )
@@ -44,7 +45,7 @@ func NewClient(address, token string) (*Client, error) {
 	}
 	return &Client{
 		base: strings.TrimSuffix(address, "/") + runnerapi.Prefix, token: token,
-		http: &http.Client{Timeout: clientTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		http: &http.Client{Timeout: clientTimeout, Transport: privatehttp.NewTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }
 

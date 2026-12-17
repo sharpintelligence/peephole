@@ -41,13 +41,20 @@ type Store interface {
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
 
-// Options configure a Controller. Enrichers may be empty.
+// Reviews offers changes to reviewers. Offer returns the decision to record,
+// which differs when a change cannot be reviewed. It is usable even with an error.
+type Reviews interface {
+	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
+}
+
+// Options configure a Controller. Enrichers may be empty and Reviews may be nil.
 type Options struct {
 	GitHub       GitHub
 	Releases     Releases
 	Store        Store
 	Policy       *policy.Policy
 	Verdicts     review.Source
+	Reviews      Reviews
 	Enrichers    []Enricher
 	Repositories []string
 	Interval     time.Duration
@@ -208,16 +215,20 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if err != nil {
 		return "", err
 	}
+	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
+	if err != nil {
+		return "", err
+	}
 	verdict, err := c.options.Verdicts.Verdict(ctx, snapshot.Subject)
 	if err != nil {
 		c.gatherer.markIncomplete(ctx, &snapshot, "reviewer verdict", err)
 		verdict = nil
 	}
-	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
-	if err != nil {
-		return "", err
-	}
 	decision := c.options.Policy.Evaluate(snapshot, verdict, c.options.Now())
+	var offering error
+	if c.options.Reviews != nil {
+		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
+	}
 	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
 	if err != nil {
 		return "", err
@@ -230,7 +241,7 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if c.options.Comment {
 		err = c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
 	}
-	return decision.Outcome, err
+	return decision.Outcome, errors.Join(offering, err)
 }
 
 // report edits only the comment whose identifier peephole stored when it

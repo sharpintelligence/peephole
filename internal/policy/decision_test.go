@@ -168,6 +168,9 @@ func compiledRefusals() []refusal {
 		{"never seen", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = time.Time{} })},
 		{"not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories = nil }},
 		{"scan failed", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Unscanned = "the image scan took too long" }},
+		{"no scan can succeed", policy.ScanImpossible, policy.NeedsPerson, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unscanned, s.Advisories.Updates[0].Final = "there is no vulnerability data", true
+		}},
 		{"scan of another digest", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Update.NewDigest = "sha256:other" }},
 		{"one of two updates not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) {
 			other := s.Updates[0]
@@ -236,6 +239,8 @@ func TestVerdictRefuses(t *testing.T) {
 		{"unknown recommendation", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Recommendation = "ship it"; return v }},
 		{"no model", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Model = ""; return v }},
 		{"expired", policy.VerdictExpired, func(v *review.Verdict) *review.Verdict { v.ExpiresAt = now; return v }},
+		{"high risk", policy.VerdictHighRisk, func(v *review.Verdict) *review.Verdict { v.Risk = review.HighRisk; return v }},
+		{"held longer ago than a verdict counts", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation, v.ExpiresAt = review.Hold, now; return v }},
 		{"holds", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation = review.Hold; return v }},
 	}
 	for _, test := range tests {
@@ -246,8 +251,12 @@ func TestVerdictRefuses(t *testing.T) {
 			if got := codes(decision); len(got) != 1 || got[0] != test.code {
 				t.Errorf("reasons = %v, want only %s", got, test.code)
 			}
-			if decision.Outcome != policy.Hold || decision.CodeOutcome != policy.Merge {
-				t.Errorf("outcome = %s, code alone = %s, want hold and merge", decision.Outcome, decision.CodeOutcome)
+			want := policy.Hold
+			if test.code == policy.VerdictHighRisk {
+				want = policy.NeedsPerson
+			}
+			if decision.Outcome != want || decision.CodeOutcome != policy.Merge {
+				t.Errorf("outcome = %s, code alone = %s, want %s and merge", decision.Outcome, decision.CodeOutcome, want)
 			}
 		})
 	}
@@ -501,5 +510,16 @@ func TestReasonsAreSortedAndUnique(t *testing.T) {
 	}
 	if got := strings.Join(details, ","); got != "a,b" {
 		t.Errorf("details = %s, want a,b", got)
+	}
+}
+
+func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
+	decision := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	changed := decision.WithObstacles([]review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes"}, {Kind: review.PinLeftBehind, Detail: "deploy/old.yaml:1"}})
+	want := []policy.Code{policy.VerdictMissing, policy.ReviewImpossible, policy.PinLeftBehind}
+	if got := codes(changed); !slices.Equal(got, want) || changed.Outcome != policy.NeedsPerson || changed.CodeOutcome != policy.Merge || changed.AwaitsReview() || len(decision.Reasons) != 1 {
+		t.Errorf("decision = %+v", changed)
 	}
 }

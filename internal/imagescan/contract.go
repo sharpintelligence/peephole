@@ -64,6 +64,9 @@ const (
 	ResultNotAccepted Failure = "result-not-accepted"
 )
 
+// finalFailures do not end by themselves.
+var finalFailures = []Failure{NoPackages, UnsupportedSystem, ExpiredSystem}
+
 var failureTexts = map[Failure]string{
 	PullFailed:        "the image could not be pulled",
 	TimedOut:          "the image scan took too long",
@@ -188,6 +191,9 @@ func validPrograms(programs advisory.Programs) bool {
 func validateContents(contents advisory.Contents) error {
 	if len(contents.Packages) == 0 || len(contents.Packages) > maxPackages || contents.Findings == nil || len(contents.Findings) > maxFindings {
 		return fmt.Errorf("%w: %d packages and %d findings", ErrInvalid, len(contents.Packages), len(contents.Findings))
+	}
+	if !optional(contents.System) {
+		return fmt.Errorf("%w: distribution", ErrInvalid)
 	}
 	listed := map[string]bool{}
 	for index, entry := range contents.Packages {

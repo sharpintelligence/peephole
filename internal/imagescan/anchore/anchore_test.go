@@ -25,7 +25,7 @@ const (
 		 "relatedVulnerabilities": [{"id": "CVE-1", "severity": "High"}, {"id": "GHSA-1", "severity": "Low"}], "artifact": {"name": "openssl", "type": "deb"}},
 		{"vulnerability": {"id": "CVE-2", "severity": "Negligible", "fix": {"state": "fixed"}, "dataSource": "http://plain.example"}, "artifact": {"name": "openssl", "type": "deb"}},
 		{"vulnerability": {"id": "CVE-3", "severity": ""}, "artifact": {"name": "Py_YAML", "type": "python"}}
-	], "distro": {"name": "debian"}}`
+	], "distro": {"name": "debian", "version": "12"}}`
 )
 
 type tools struct {
@@ -118,8 +118,8 @@ func TestScan(t *testing.T) {
 	made := newTools(t, map[string]string{"inventory": debianInventory, "matches": debianMatch})
 	contents, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
 	findings := contents.Findings
-	if err != nil || len(findings) != 3 {
-		t.Fatalf("findings = %+v, error = %v", findings, err)
+	if err != nil || len(findings) != 3 || contents.System != "debian 12" {
+		t.Fatalf("findings = %+v in %q, error = %v", findings, contents.System, err)
 	}
 	first := findings[0]
 	if first.ID != "CVE-1" || first.Severity != facts.High || first.Package != "deb:openssl" || !slices.Equal(first.Aliases, []string{"GHSA-1"}) || first.URL == "" {

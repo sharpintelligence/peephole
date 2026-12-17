@@ -56,11 +56,16 @@ func (e examination) scanOf(update facts.Update) (scan facts.UpdateAdvisories, p
 func (e examination) advisoriesUnscanned() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if _, problem := e.scanOf(update); problem != "" {
+		if scan, problem := e.scanOf(update); problem != "" && !scan.Final {
 			found = append(found, describe(update)+": "+problem)
 		}
 	}
 	return found
+}
+
+// scanImpossible refuses what no later scan can judge.
+func (e examination) scanImpossible() []string {
+	return e.statements(func(scan facts.UpdateAdvisories) []string { return one(scan.Final, "%s", scan.Unscanned) })
 }
 
 // packagesUnjudged refuses an image in which the scanner can no longer judge

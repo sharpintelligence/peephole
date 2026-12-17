@@ -37,6 +37,7 @@ type Policy struct {
 	NeverPackages  []string                   `yaml:"never_approve_packages"`
 	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
+	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
 }
@@ -126,6 +127,7 @@ func (p *Policy) problems() []string {
 	}
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
+	p.releaseSourceProblems(&found)
 	p.Advisories.problems(&found)
 	names := map[string]bool{}
 	for index, rule := range p.Rules {

@@ -223,3 +223,51 @@ func number(value any) float64 {
 		return 0
 	}
 }
+
+func withoutProse(definition object) object {
+	entries, isList := at(definition, "spec", versionsField).([]any)
+	if !isList {
+		return definition
+	}
+	cleaned := make([]any, len(entries))
+	for index, entry := range entries {
+		cleaned[index] = entry
+		if root, isObject := at(entry, schemaField, schemaRoot).(object); isObject {
+			described, _ := entry.(object)
+			described = maps.Clone(described)
+			schema := maps.Clone(described[schemaField].(object))
+			schema[schemaRoot] = schemaWithoutProse(root)
+			described[schemaField] = schema
+			cleaned[index] = described
+		}
+	}
+	spec := maps.Clone(definition["spec"].(object))
+	spec[versionsField] = cleaned
+	copied := maps.Clone(definition)
+	copied["spec"] = spec
+	return copied
+}
+
+func schemaWithoutProse(schema object) object {
+	cleaned := make(object, len(schema))
+	for keyword, value := range schema {
+		child, isObject := value.(object)
+		switch {
+		case slices.Contains(proseKeywords, keyword):
+		case keyword == propertyKeyword && isObject:
+			fields := make(object, len(child))
+			for name, field := range child {
+				fields[name] = field
+				if nested, isSchema := field.(object); isSchema {
+					fields[name] = schemaWithoutProse(nested)
+				}
+			}
+			cleaned[keyword] = fields
+		case slices.Contains(nestedSchemas, keyword) && isObject:
+			cleaned[keyword] = schemaWithoutProse(child)
+		default:
+			cleaned[keyword] = value
+		}
+	}
+	return cleaned
+}

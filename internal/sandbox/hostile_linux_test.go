@@ -84,6 +84,13 @@ func TestAHostileProgramIsConfined(t *testing.T) {
 		"starts another program":    {[]string{"execute", "/bin/sh"}, "permission denied"},
 		"signals its parent":        {[]string{"kill", "-"}, "operation not permitted"},
 		"signals a thread of it":    {[]string{"kill-thread", "-"}, "operation not permitted"},
+		"limits its parent":         {[]string{"limit-parent", "-"}, "operation not permitted"},
+		"leaves its session":        {[]string{"leave-group", "-"}, "operation not permitted"},
+		"leaves its group":          {[]string{"leave-group-again", "-"}, "operation not permitted"},
+		"keeps shared memory":       {[]string{"share-memory", "-"}, "operation not permitted"},
+		"becomes two processes":     {[]string{"fork", "-"}, "operation not permitted"},
+		"makes a user namespace":    {[]string{"new-user", "-"}, "operation not permitted"},
+		"starts itself":             {[]string{"execute", "/proc/self/exe"}, "stopped"},
 		"traces its parent":         {[]string{"trace", "-"}, "operation not permitted"},
 		"exhausts the memory":       {[]string{"grow", "-"}, "out of memory"},
 	} {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +25,10 @@ const (
 	maxReportBytes   = 48 << 10
 	maxCachedReports = 500
 	maxNamedFiles    = 5
+	firstRetryDelay  = time.Minute
+	longestRetry     = 6 * time.Hour
+	retryGrowth      = 2
 )
-
-var passingCodes = []facts.RollbackCode{facts.WorkerUnavailable, facts.SourceUnavailable, facts.RenderTimedOut, facts.ToolMissing}
 
 // Repository reads files of the repository under review at exact commits.
 type Repository interface {
@@ -47,7 +49,7 @@ type Renderer interface {
 	Render(ctx context.Context, request render.Request) (render.Response, error)
 }
 
-// Options configure an Enricher. Label may be empty.
+// Options configure an Enricher. Label and Now may be empty.
 type Options struct {
 	Repository Repository
 	Sources    Sources
@@ -55,18 +57,32 @@ type Options struct {
 	Rules      map[string][]Rule
 	Label      string
 	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 // Enricher adds the rollback report to a snapshot.
 type Enricher struct {
 	options Options
 	mutex   sync.Mutex
-	reports map[string]*facts.RollbackReport
+	reports map[string]remembered
+}
+
+type remembered struct {
+	report  *facts.RollbackReport
+	delay   time.Duration
+	retryAt time.Time
+}
+
+func (r remembered) holds(now time.Time) bool {
+	return r.report != nil && (r.delay == 0 || now.Before(r.retryAt))
 }
 
 // New returns an Enricher.
 func New(options Options) *Enricher {
-	return &Enricher{options: options, reports: map[string]*facts.RollbackReport{}}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	return &Enricher{options: options, reports: map[string]remembered{}}
 }
 
 // Name implements controller.Enricher.
@@ -79,7 +95,7 @@ func (e *Enricher) Name() string {
 // Only errors that stop the whole poll are returned.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	key := strings.Join([]string{snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA}, "\x00")
-	report, err := e.remembered(ctx, key, snapshot)
+	report, err := e.recall(ctx, key, snapshot)
 	if err != nil {
 		return err
 	}
@@ -107,12 +123,12 @@ func judgeVersion(name, from, to string, kind version.Kind) []facts.RollbackReas
 	}
 }
 
-func (e *Enricher) remembered(ctx context.Context, key string, snapshot *facts.Snapshot) (*facts.RollbackReport, error) {
+func (e *Enricher) recall(ctx context.Context, key string, snapshot *facts.Snapshot) (*facts.RollbackReport, error) {
 	e.mutex.Lock()
 	known := e.reports[key]
 	e.mutex.Unlock()
-	if known != nil {
-		return known.Clone(), nil
+	if known.holds(e.options.Now()) {
+		return known.report.Clone(), nil
 	}
 	current := &analysis{enricher: e, snapshot: snapshot, report: facts.NewRollbackReport()}
 	limited, cancel := context.WithTimeout(ctx, analysisTime)
@@ -126,14 +142,17 @@ func (e *Enricher) remembered(ctx context.Context, key string, snapshot *facts.S
 		}
 		current.raise("", current.explain(limited, err))
 	}
-	if !slices.ContainsFunc(current.report.Reasons, func(reason facts.RollbackReason) bool { return slices.Contains(passingCodes, reason.Code) }) {
-		e.mutex.Lock()
-		defer e.mutex.Unlock()
-		if len(e.reports) >= maxCachedReports {
-			clear(e.reports)
-		}
-		e.reports[key] = current.report
+	e.mutex.Lock()
+	defer e.mutex.Unlock()
+	if len(e.reports) >= maxCachedReports {
+		clear(e.reports)
 	}
+	entry := remembered{report: current.report}
+	if current.mayPass {
+		entry.delay = min(max(known.delay*retryGrowth, firstRetryDelay), longestRetry)
+		entry.retryAt = e.options.Now().Add(entry.delay)
+	}
+	e.reports[key] = entry
 	return current.report.Clone(), nil
 }
 
@@ -148,6 +167,7 @@ type analysis struct {
 	report   *facts.RollbackReport
 	before   revision
 	after    revision
+	mayPass  bool
 }
 
 func (a *analysis) raise(source string, reason problem) {
@@ -158,16 +178,19 @@ func (a *analysis) explain(ctx context.Context, err error) problem {
 	var known problem
 	switch {
 	case ctx.Err() != nil:
+		a.mayPass = true
 		return problem{facts.RenderTimedOut, "the analysis took too long"}
 	case errors.As(err, &known):
 		return known
 	default:
+		a.mayPass = true
 		a.log(ctx, "repository content", err)
 		return problem{facts.SourceUnavailable, "the files of the repository could not be read"}
 	}
 }
 
 func (a *analysis) unavailable(ctx context.Context, what string, err error) error {
+	a.mayPass = true
 	a.log(ctx, what, err)
 	return problemf(facts.SourceUnavailable, "%s could not be downloaded", what)
 }
@@ -210,7 +233,7 @@ func (a *analysis) run(ctx context.Context) error {
 		if affected++; affected > maxUnits {
 			return problemf(facts.RenderTooLarge, "it changes more than %d charts and kustomizations", maxUnits)
 		}
-		unused, err := a.examine(ctx, unit, err)
+		unused, err := a.examine(ctx, unit, taking, err)
 		if err != nil {
 			return err
 		}
@@ -240,20 +263,31 @@ func (a *analysis) units(rules []Rule) []render.Unit {
 	for _, side := range []revision{a.before, a.after} {
 		for file := range side.entries {
 			kind, isRoot := kinds[path.Base(file)]
-			directory := path.Dir(file)
-			known := slices.ContainsFunc(units, func(unit render.Unit) bool { return unit.Kind == kind && unit.Directory == directory })
-			if !isRoot || known {
+			if !isRoot {
 				continue
 			}
-			if index := slices.IndexFunc(rules, func(rule Rule) bool { return rule.covers(kind, directory) }); index >= 0 {
-				units = append(units, rules[index].unit(kind, directory))
+			for _, rule := range rules {
+				unit := rule.unit(kind, path.Dir(file))
+				isKnown := slices.ContainsFunc(units, func(known render.Unit) bool { return reflect.DeepEqual(known, unit) })
+				if rule.covers(kind, path.Dir(file)) && !isKnown {
+					units = append(units, unit)
+				}
 			}
 		}
 	}
-	slices.SortFunc(units, func(first, second render.Unit) int {
-		return strings.Compare(first.Directory+string(first.Kind), second.Directory+string(second.Kind))
-	})
+	slices.SortFunc(units, func(first, second render.Unit) int { return strings.Compare(nameOf(first), nameOf(second)) })
 	return units
+}
+
+func nameOf(unit render.Unit) string {
+	name := unit.Directory
+	if unit.Release != "" && unit.Release != path.Base(unit.Directory) {
+		name += " as " + unit.Release
+	}
+	if len(unit.Values) > 0 {
+		name += " with " + strings.Join(unit.Values, ", ")
+	}
+	return name
 }
 
 func (a *analysis) affected(ctx context.Context, unit render.Unit, changed []string) ([]string, error) {
@@ -274,8 +308,8 @@ func (a *analysis) nameUncovered(files []string) {
 	a.raise("", problem{facts.NotCovered, "no rendering shows the effect of " + named})
 }
 
-func (a *analysis) examine(ctx context.Context, unit render.Unit, err error) ([]string, error) {
-	summary := facts.RenderedSource{Path: unit.Directory}
+func (a *analysis) examine(ctx context.Context, unit render.Unit, taking []string, err error) ([]string, error) {
+	summary := facts.RenderedSource{Path: unit.Directory, Release: unit.Release, Values: unit.Values}
 	var response render.Response
 	if err == nil {
 		response, err = a.compare(ctx, unit, &summary)
@@ -284,13 +318,18 @@ func (a *analysis) examine(ctx context.Context, unit render.Unit, err error) ([]
 		return nil, err
 	}
 	if err != nil {
-		a.raise(unit.Directory, a.explain(ctx, err))
+		a.raise(nameOf(unit), a.explain(ctx, err))
 		return nil, nil
 	}
 	summary.Added, summary.Changed, summary.Removed, summary.LeftOut = response.Added, response.Changed, response.Removed, response.LeftOut
 	a.report.Rendered = append(a.report.Rendered, summary)
 	for _, reason := range response.Reasons {
-		a.raise(unit.Directory, problem{reason.Code, reason.Detail})
+		a.raise(nameOf(unit), problem{reason.Code, reason.Detail})
+		a.mayPass = a.mayPass || reason.Code == facts.ToolMissing
+	}
+	isEffective := slices.ContainsFunc(taking, func(file string) bool { return !slices.Contains(response.Unused, file) })
+	if len(response.Reasons) == 0 && response.Visible == 0 && isEffective {
+		a.raise(nameOf(unit), problem{facts.RenderUnchanged, "the effect of the update is not visible"})
 	}
 	if response.Tool != "" && !slices.Contains(a.report.Tools, response.Tool) {
 		a.report.Tools = append(a.report.Tools, response.Tool)
@@ -304,7 +343,7 @@ func (a *analysis) addDiff(unit render.Unit, response render.Response) {
 	if response.Diff == "" {
 		return
 	}
-	section := fmt.Sprintf("# %s %s\n%s", unit.Kind, unit.Directory, response.Diff)
+	section := fmt.Sprintf("# %s %s\n%s", unit.Kind, nameOf(unit), response.Diff)
 	if len(a.report.Diff)+len(section) > maxReportBytes {
 		a.report.DiffTruncated = true
 		return
@@ -336,6 +375,7 @@ func (a *analysis) compare(ctx context.Context, unit render.Unit, summary *facts
 	}
 	response, err := a.enricher.options.Renderer.Render(ctx, request)
 	if err != nil && ctx.Err() == nil {
+		a.mayPass = true
 		a.log(ctx, "rendering of "+unit.Directory, err)
 		return response, problemf(facts.WorkerUnavailable, "the render worker did not answer as expected")
 	}

@@ -108,7 +108,7 @@ func (r *fakeRenderer) Render(ctx context.Context, request render.Request) (rend
 	if r.answer != nil {
 		return r.answer(ctx, request)
 	}
-	return render.Response{Changed: 1, Diff: "~ Deployment web\n", Tool: "tool 1"}, nil
+	return render.Response{Changed: 1, Visible: 1, Diff: "~ Deployment web\n", Tool: "tool 1"}, nil
 }
 
 type fixture struct {
@@ -118,6 +118,7 @@ type fixture struct {
 	rules      []rendering.Rule
 	snapshot   facts.Snapshot
 	label      string
+	now        time.Time
 }
 
 var base = files{
@@ -156,7 +157,7 @@ func newFixture(change files) *fixture {
 func (f *fixture) enricher() *rendering.Enricher {
 	return rendering.New(rendering.Options{
 		Repository: f.repository, Sources: f.sources, Renderer: f.renderer, Rules: map[string][]rendering.Rule{repository: f.rules},
-		Label: f.label, Logger: slog.New(slog.DiscardHandler),
+		Label: f.label, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return f.now },
 	})
 }
 
@@ -211,7 +212,7 @@ func TestAChartIsSentWithItsDependencies(t *testing.T) {
 	if rendered.Path != "deploy/web" || rendered.Changed != 1 || len(rendered.Archives) != 3 || rendered.Archives[0].Origin != "https://charts.example/db 1.2.3" || len(rendered.Archives[0].SHA256) != 64 {
 		t.Errorf("rendered = %+v", rendered)
 	}
-	if report.Diff != "# chart deploy/web\n~ Deployment web\n" || !slices.Equal(report.Tools, []string{"tool 1"}) {
+	if report.Diff != "# chart deploy/web with deploy/values/web.yaml\n~ Deployment web\n" || !slices.Equal(report.Tools, []string{"tool 1"}) {
 		t.Errorf("diff %q, tools %v", report.Diff, report.Tools)
 	}
 }
@@ -248,7 +249,7 @@ func TestChangesNoRenderingShowsAreNotReversible(t *testing.T) {
 
 			f := newFixture(change)
 			f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
-				return render.Response{Unused: []string{"deploy/web/README.md"}}, nil
+				return render.Response{Visible: 1, Unused: []string{"deploy/web/README.md"}}, nil
 			}
 			if report := f.report(t); report.Result != facts.Undetermined || !slices.Equal(codes(report), []facts.RollbackCode{facts.NotCovered}) {
 				t.Errorf("report = %+v", report)
@@ -265,7 +266,7 @@ func TestAFileOnlyOneOfTwoRenderingsUsesIsCovered(t *testing.T) {
 		if request.Unit.Kind == render.Chart {
 			return render.Response{Unused: []string{"deploy/web/config/issuer.yaml"}}, nil
 		}
-		return render.Response{Changed: 1}, nil
+		return render.Response{Changed: 1, Visible: 1}, nil
 	}
 	if report := f.report(t); !report.CanRollBack() || len(report.Rendered) != 2 {
 		t.Errorf("report = %+v", report)
@@ -422,19 +423,72 @@ func TestALabelRaisesTheRiskOfARememberedReport(t *testing.T) {
 	}
 }
 
-func TestAPassingFailureIsTriedAgain(t *testing.T) {
+func TestWhenAnAnalysisIsRepeated(t *testing.T) {
+	t.Parallel()
+
+	failing := func(context.Context, render.Request) (render.Response, error) { return render.Response{}, errDown }
+	answering := func(code facts.RollbackCode) func(context.Context, render.Request) (render.Response, error) {
+		return func(context.Context, render.Request) (render.Response, error) {
+			return render.Response{Reasons: []facts.RollbackReason{{Code: code, Detail: "a"}}}, nil
+		}
+	}
+	for name, test := range map[string]struct {
+		answer func(context.Context, render.Request) (render.Response, error)
+		waits  []time.Duration
+		want   []int
+	}{
+		"worker down, with a growing delay": {failing, []time.Duration{0, 30 * time.Second, 31 * time.Second, 61 * time.Second, time.Minute, 24 * time.Hour, 7 * time.Hour}, []int{1, 1, 2, 2, 3, 4, 5}},
+		"tool missing":                      {answering(facts.ToolMissing), []time.Duration{0, time.Hour}, []int{1, 2}},
+		"a rendering that takes too long":   {answering(facts.RenderTimedOut), []time.Duration{0, 24 * time.Hour}, []int{1, 1}},
+		"a finished analysis":               {nil, []time.Duration{0, 24 * time.Hour}, []int{1, 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(files{"deploy/web/values.yaml": "x"})
+			f.renderer.answer = test.answer
+			f.now = time.Now()
+			enricher := f.enricher()
+			for index, wait := range test.waits {
+				f.now = f.now.Add(wait)
+				f.snapshot.Rollback = nil
+				if err := enricher.Enrich(t.Context(), &f.snapshot); err != nil {
+					t.Fatal(err)
+				}
+				if len(f.renderer.requests) != test.want[index] || f.snapshot.Rollback == nil {
+					t.Errorf("after step %d: asked %d times, want %d", index, len(f.renderer.requests), test.want[index])
+				}
+			}
+		})
+	}
+}
+
+func TestEveryEntryForAChartIsJudged(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(files{"deploy/web/values.yaml": "x"})
-	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) { return render.Response{}, errDown }
-	enricher := f.enricher()
-	for range 2 {
-		if err := enricher.Enrich(t.Context(), &f.snapshot); err != nil {
-			t.Fatal(err)
+	f.rules = []rendering.Rule{{Chart: "deploy/*", Release: "staging"}, {Chart: "deploy/web", Release: "production", Values: []string{"../values/web.yaml"}}, {Chart: "deploy/web", Release: "production", Values: []string{"../values/web.yaml"}}}
+	f.renderer.answer = func(_ context.Context, request render.Request) (render.Response, error) {
+		if request.Unit.Release == "staging" {
+			return render.Response{Visible: 1}, nil
 		}
+		return render.Response{Reasons: []facts.RollbackReason{{Code: facts.StatefulChanged, Detail: "a"}}}, nil
 	}
-	if len(f.renderer.requests) != 2 {
-		t.Errorf("asked %d times, want twice", len(f.renderer.requests))
+	report := f.report(t)
+	if len(f.renderer.requests) != 2 || report.Result != facts.NotReversible || len(report.Rendered) != 2 || report.Reasons[0].Source != "deploy/web as production with deploy/values/web.yaml" {
+		t.Errorf("%d requests, report = %+v", len(f.renderer.requests), report)
+	}
+}
+
+func TestAnAnswerThatShowsNothingIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(files{"deploy/web/values.yaml": "x"})
+	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
+		return render.Response{Changed: 5}, nil
+	}
+	if report := f.report(t); !slices.Equal(codes(report), []facts.RollbackCode{facts.RenderUnchanged}) {
+		t.Errorf("report = %+v", report)
 	}
 }
 
@@ -469,7 +523,7 @@ func TestLongDiffsAreCut(t *testing.T) {
 
 	f := newFixture(files{"deploy/web/values.yaml": "x", "apps/shop/shop.yaml": "b"})
 	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
-		return render.Response{Changed: 1, Diff: strings.Repeat("x", render.MaxDiffBytes)}, nil
+		return render.Response{Changed: 1, Visible: 1, Diff: strings.Repeat("x", render.MaxDiffBytes)}, nil
 	}
 	report := f.report(t)
 	if !report.DiffTruncated || len(report.Diff) < render.MaxDiffBytes || len(report.Diff) > 2*render.MaxDiffBytes-1 || len(report.Rendered) != 2 {

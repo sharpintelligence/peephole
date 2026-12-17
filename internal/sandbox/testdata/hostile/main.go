@@ -15,6 +15,13 @@ const (
 	dialTimeout = 2 * time.Second
 )
 
+func asError(failure syscall.Errno) error {
+	if failure == 0 {
+		return nil
+	}
+	return failure
+}
+
 func main() {
 	action, target := os.Args[1], os.Args[2]
 	var err error
@@ -39,6 +46,22 @@ func main() {
 		err = syscall.Kill(os.Getppid(), syscall.SIGTERM)
 	case "kill-thread":
 		err = syscall.Tgkill(os.Getppid(), os.Getppid(), syscall.SIGTERM)
+	case "limit-parent":
+		_, _, failure := syscall.RawSyscall6(syscall.SYS_PRLIMIT64, uintptr(os.Getppid()), syscall.RLIMIT_NOFILE, 0, 0, 0, 0)
+		err = asError(failure)
+	case "leave-group":
+		_, err = syscall.Setsid()
+	case "leave-group-again":
+		err = syscall.Setpgid(0, 0)
+	case "share-memory":
+		_, _, failure := syscall.RawSyscall(syscall.SYS_SHMGET, 0, blockSize, 0o1600)
+		err = asError(failure)
+	case "fork":
+		_, _, failure := syscall.RawSyscall6(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+		err = asError(failure)
+	case "new-user":
+		_, _, failure := syscall.RawSyscall6(syscall.SYS_CLONE, syscall.CLONE_NEWUSER|uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+		err = asError(failure)
 	case "trace":
 		err = syscall.PtraceAttach(os.Getppid())
 	case "grow":

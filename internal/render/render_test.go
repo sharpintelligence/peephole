@@ -61,6 +61,10 @@ func TestBases(t *testing.T) {
 	}
 }
 
+func answer(reasons, diff string) string {
+	return `{"request":"DIGEST","reasons":` + reasons + `,"added":0,"changed":0,"removed":0,"visible":0,"left_out":[],"unused":[],"diff":"` + diff + `","diff_truncated":false,"tool":"helm"}`
+}
+
 func TestClientRefusesWhatTheContractDoesNotAllow(t *testing.T) {
 	t.Parallel()
 
@@ -69,13 +73,17 @@ func TestClientRefusesWhatTheContractDoesNotAllow(t *testing.T) {
 		body   string
 		valid  bool
 	}{
-		"complete":        {http.StatusOK, `{"reasons":[{"code":"crd-added","detail":"a"}],"added":1,"changed":0,"removed":0,"tool":"helm"}`, true},
-		"no reasons":      {http.StatusOK, `{"added":1}`, false},
-		"unknown field":   {http.StatusOK, `{"reasons":[],"result":"reversible"}`, false},
-		"negative count":  {http.StatusOK, `{"reasons":[],"added":-1}`, false},
-		"code with text":  {http.StatusOK, `{"reasons":[{"code":"[a](b)","detail":"a"}]}`, false},
-		"reason, no code": {http.StatusOK, `{"reasons":[{"detail":"a"}]}`, false},
-		"long diff":       {http.StatusOK, `{"reasons":[],"diff":"` + strings.Repeat("x", render.MaxDiffBytes+1) + `"}`, false},
+		"complete":        {http.StatusOK, answer(`[{"code":"crd-added","detail":"a"}]`, ""), true},
+		"only no reasons": {http.StatusOK, `{"reasons":[]}`, false},
+		"no unused files": {http.StatusOK, strings.Replace(answer("[]", ""), `"unused":[],`, "", 1), false},
+		"null":            {http.StatusOK, strings.Replace(answer("[]", ""), `"unused":[]`, `"unused":null`, 1), false},
+		"more text":       {http.StatusOK, answer("[]", "") + answer("[]", ""), false},
+		"another request": {http.StatusOK, strings.Replace(answer("[]", ""), "DIGEST", "0", 1), false},
+		"unknown field":   {http.StatusOK, strings.Replace(answer("[]", ""), "{", `{"result":"reversible",`, 1), false},
+		"negative count":  {http.StatusOK, strings.Replace(answer("[]", ""), `"added":0`, `"added":-1`, 1), false},
+		"code with text":  {http.StatusOK, answer(`[{"code":"[a](b)","detail":"a"}]`, ""), false},
+		"reason, no code": {http.StatusOK, answer(`[{"detail":"a"}]`, ""), false},
+		"long diff":       {http.StatusOK, answer("[]", strings.Repeat("x", render.MaxDiffBytes+1)), false},
 		"long answer":     {http.StatusOK, strings.Repeat(" ", render.MaxResponseBytes+1), false},
 		"not JSON":        {http.StatusOK, "ok", false},
 		"error":           {http.StatusInternalServerError, `{"reasons":[]}`, false},
@@ -87,8 +95,9 @@ func TestClientRefusesWhatTheContractDoesNotAllow(t *testing.T) {
 				if request.URL.Path != render.Path || request.Header.Get("Content-Type") != "application/json" || request.Header.Get("Authorization") != "" {
 					t.Errorf("request %s with %v", request.URL, request.Header)
 				}
+				question, _ := io.ReadAll(request.Body)
 				writer.WriteHeader(test.status)
-				_, _ = io.WriteString(writer, test.body)
+				_, _ = io.WriteString(writer, strings.ReplaceAll(test.body, "DIGEST", render.Digest(question)))
 			}))
 			t.Cleanup(server.Close)
 			response, err := render.Client{URL: server.URL, HTTP: server.Client()}.Render(t.Context(), render.Request{})

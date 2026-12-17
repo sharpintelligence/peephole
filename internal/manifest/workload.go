@@ -1,7 +1,6 @@
 package manifest
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,7 +53,9 @@ var (
 	imageFields         = []string{"image", "imageName"}
 	containerFields     = []string{"initContainers", "containers"}
 	migrationText       = regexp.MustCompile(`(?i)migrat|initdb|(schema|db|database)[-_ ]?upgrade`)
-	operatedField       = regexp.MustCompile(`(?i)image|version|storage|volume|persist|replicas`)
+	operatedField       = regexp.MustCompile(`(?i)image|version|storage|volume|persist|replicas|instances|nodes|count|size`)
+	taggedImage         = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*/?[a-z0-9._-]+:v?[0-9][A-Za-z0-9._-]*(@sha256:[0-9a-f]+)?$`)
+	pointingKinds       = []string{"Application", "ApplicationSet", "HelmRelease", "HelmChart", "HelmRepository", "GitRepository", "OCIRepository", "Bucket", "Kustomization", "Addon", "App"}
 )
 
 func immutableFields(candidate pair) []finding {
@@ -63,7 +64,7 @@ func immutableFields(candidate pair) []finding {
 	}
 	before, after := candidate.contents()
 	paths := immutablePaths[candidate.identity().qualifiedKind()]
-	if before[immutableDataFlag] == true {
+	if before[immutableDataFlag] == true && candidate.before.name == candidate.after.name {
 		paths = slices.Concat(paths, immutableDataFields)
 	}
 	var changed []string
@@ -101,53 +102,125 @@ func podSpec(resource *Resource) any {
 	}
 }
 
-func keepsData(resource *Resource) bool {
-	return slices.ContainsFunc(list(at(podSpec(resource), "volumes")), func(volume any) bool {
-		return at(volume, "persistentVolumeClaim") != nil
-	})
-}
-
 func statefulWorkload(candidate pair) []finding {
 	if candidate.identity().qualifiedKind() == statefulSetKind {
 		return addedOrChanged(candidate, facts.StatefulChanged, "the StatefulSet")
 	}
-	before, after := podSpec(candidate.before), podSpec(candidate.after)
-	if candidate.after == nil || !keepsData(candidate.before) && !keepsData(candidate.after) || sameValue(before, after) {
+	kept := max(keptData(candidate.before), keptData(candidate.after))
+	before, after := candidate.quiet()
+	if candidate.after == nil || kept == nothingKept || sameValue(before, after) {
 		return nil
+	}
+	code, what := facts.StatefulChanged, "it writes to a volume that keeps its data and "
+	if kept == hostWritten {
+		code, what = facts.HostPathWritten, "it writes to the disk of its node and "
 	}
 	if candidate.before == nil {
-		return []finding{{facts.StatefulChanged, "a new workload that writes to a persistent volume"}}
+		return []finding{{code, what + "is new"}}
 	}
-	return []finding{{facts.StatefulChanged, "it writes to a persistent volume and changed " + changedFields(before, after)}}
+	return []finding{{code, what + "changed " + changedFields(before, after)}}
 }
 
-func migrationJob(candidate pair) []finding {
-	if candidate.after == nil || sameValue(podSpec(candidate.before), podSpec(candidate.after)) {
-		return nil
-	}
-	if candidate.after.kind == jobKind && migrationText.MatchString(candidate.after.name) {
-		return []finding{{facts.MigrationJob, "its name says that it migrates data"}}
+func migrates(resource *Resource) (container string, found bool) {
+	if resource == nil {
+		return "", false
 	}
 	for _, field := range containerFields {
-		for _, container := range list(at(podSpec(candidate.after), field)) {
+		for _, container := range list(at(podSpec(resource), field)) {
 			name := text(at(container, nameField))
 			command := append(texts(at(container, "command")), texts(at(container, "args"))...)
 			if migrationText.MatchString(strings.Join(append(command, name), " ")) {
-				return []finding{{facts.MigrationJob, "container " + name + " looks like it migrates data"}}
+				return "container " + name, true
 			}
 		}
 	}
-	return nil
+	return "its name", resource.kind == jobKind && migrationText.MatchString(resource.name)
+}
+
+func migrationJob(candidate pair) []finding {
+	before, after := candidate.quiet()
+	sign, found := migrates(candidate.after)
+	if !found || sameValue(before, after) {
+		return nil
+	}
+	return []finding{{facts.MigrationJob, sign + " says that it migrates data"}}
+}
+
+func (i identity) named() string {
+	return i.kind + "/" + i.name
+}
+
+func findReaders(before, after []Resource) map[string]string {
+	readers := map[string]string{}
+	for _, resources := range [][]Resource{before, after} {
+		for index := range resources {
+			resource := &resources[index]
+			_, isMigration := migrates(resource)
+			runsOnce := resource.kind == jobKind || resource.kind == cronJobKind
+			if !isMigration && !runsOnce && resource.qualifiedKind() != statefulSetKind && keptData(resource) == nothingKept {
+				continue
+			}
+			for name := range configurationOf(podSpec(resource)) {
+				readers[name] = resource.String()
+			}
+		}
+	}
+	return readers
+}
+
+func configurationOf(spec any) map[string]bool {
+	names := map[string]bool{}
+	var search func(value any)
+	search = func(value any) {
+		switch typed := value.(type) {
+		case []any:
+			for _, child := range typed {
+				search(child)
+			}
+		case object:
+			for field, child := range typed {
+				switch field {
+				case "configMap", "configMapRef", "configMapKeyRef":
+					names[configMapKind+"/"+text(at(child, nameField))] = true
+				case "secret", "secretRef", "secretKeyRef":
+					names[secretKind+"/"+text(at(child, nameField))] = true
+					names[secretKind+"/"+text(at(child, "secretName"))] = true
+				}
+				search(child)
+			}
+		}
+	}
+	search(spec)
+	return names
+}
+
+func configurationUsed(candidate pair) []finding {
+	before, after := candidate.quiet()
+	if candidate.reader == "" || sameValue(before, after) || candidate.after == nil {
+		return nil
+	}
+	return []finding{{facts.ConfigurationUsed, candidate.reader + " reads it"}}
+}
+
+func contentElsewhere(candidate pair) []finding {
+	before, after := candidate.quiet()
+	if candidate.after == nil || !slices.Contains(pointingKinds, candidate.after.kind) || !isCustom(candidate.identity()) || sameValue(before, after) {
+		return nil
+	}
+	return []finding{{facts.ContentNotShown, "it deploys content that was not rendered"}}
+}
+
+func isCustom(kind identity) bool {
+	return strings.Contains(kind.group, ".") && !strings.HasSuffix(kind.group, kubernetesDomain)
 }
 
 func operatedResource(candidate pair) []finding {
-	kind := candidate.identity()
-	if candidate.before == nil || candidate.after == nil || !strings.Contains(kind.group, ".") || strings.HasSuffix(kind.group, kubernetesDomain) {
+	if candidate.after == nil || !isCustom(candidate.identity()) {
 		return nil
 	}
-	before, after := candidate.contents()
+	before, after := candidate.quiet()
 	var changed []string
-	for _, change := range differences(withoutNoise(before["spec"]), withoutNoise(after["spec"])) {
+	for _, change := range differences(before["spec"], after["spec"]) {
 		if operatedField.MatchString(change.String()) {
 			changed = append(changed, "spec."+change.String())
 		}
@@ -166,14 +239,19 @@ func versions(candidate pair) []finding {
 	var found []finding
 	for _, change := range differences(before, after) {
 		previous, current := text(change.before), text(change.after)
-		if previous == "" || current == "" || !slices.Contains(imageFields, change.field()) {
+		isImage := slices.Contains(imageFields, change.field()) || change.field() == valueField && taggedImage.MatchString(previous) && taggedImage.MatchString(current)
+		if previous == "" || current == "" || !isImage {
 			continue
+		}
+		what := "image " + shownImage(previous) + " to " + shownImage(current)
+		if change.field() == valueField {
+			what = "image in " + change.String()
 		}
 		switch imageChange(previous, current) {
 		case version.Major:
-			found = append(found, finding{facts.MajorVersion, fmt.Sprintf("image %s to %s", previous, current)})
+			found = append(found, finding{facts.MajorVersion, what})
 		case version.Unknown:
-			found = append(found, finding{facts.VersionUnclear, fmt.Sprintf("image %s to %s cannot be compared", previous, current)})
+			found = append(found, finding{facts.VersionUnclear, what + " cannot be compared"})
 		case version.Digest, version.Added, version.Patch, version.Minor:
 		}
 	}
@@ -181,11 +259,19 @@ func versions(candidate pair) []finding {
 }
 
 func imageChange(previous, current string) version.Kind {
+	if imageRepository(previous) != imageRepository(current) {
+		return version.Unknown
+	}
 	before, after := imageTag(previous), imageTag(current)
-	if before == "" || after == "" {
+	if _, isVersion := version.Parse(after); !isVersion || before == "" {
 		return version.Unknown
 	}
 	return version.Classify(before, after)
+}
+
+func imageRepository(image string) string {
+	tagged, _, _ := strings.Cut(image, digestSeparator)
+	return strings.TrimSuffix(tagged, ":"+imageTag(image))
 }
 
 func imageTag(image string) string {

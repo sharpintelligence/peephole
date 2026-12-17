@@ -18,7 +18,8 @@ var (
 	noiseKeys = []string{
 		"helm.sh/chart", "chart", "heritage", "app.kubernetes.io/version", "app.kubernetes.io/managed-by", "controller-gen.kubebuilder.io/version",
 	}
-	noisePrefixes = []string{"checksum/", "checksum."}
+	checksumPrefixes = []string{"checksum/", "checksum."}
+	templatedGroups  = []string{"apps", "batch"}
 )
 
 type difference struct {
@@ -28,7 +29,13 @@ type difference struct {
 }
 
 func (d difference) String() string {
-	return strings.Join(d.path, ".")
+	segments := slices.Clone(d.path)
+	for index, segment := range segments {
+		if looksSecret(segment) {
+			segments[index] = hiddenValue
+		}
+	}
+	return strings.Join(segments, ".")
 }
 
 func (d difference) field() string {
@@ -110,54 +117,55 @@ func keyed(items []any) object {
 	return indexed
 }
 
-func withoutNoise(value any) any {
-	switch typed := value.(type) {
-	case object:
-		cleaned := make(object, len(typed))
-		for key, child := range typed {
-			if key == metadataField {
-				child = quietMetadata(child)
-			}
-			cleaned[key] = withoutNoise(child)
-		}
-		return cleaned
-	case []any:
-		cleaned := make([]any, len(typed))
-		for index, child := range typed {
-			cleaned[index] = withoutNoise(child)
-		}
-		return cleaned
-	default:
-		return value
+func (r *Resource) quiet() object {
+	if r == nil {
+		return nil
 	}
+	countsChecksums := keptData(r) != nothingKept || r.kind == jobKind || r.kind == cronJobKind || r.qualifiedKind() == statefulSetKind
+	isNoise := func(key string) bool {
+		isChecksum := slices.ContainsFunc(checksumPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
+		return slices.Contains(noiseKeys, key) || isChecksum && !countsChecksums
+	}
+	cleaned := quietAt(r.content, []string{metadataField}, isNoise)
+	if slices.Contains(templatedGroups, r.group) {
+		cleaned = quietAt(cleaned, []string{"spec", "template", metadataField}, isNoise)
+		cleaned = quietAt(cleaned, []string{"spec", "jobTemplate", metadataField}, isNoise)
+		cleaned = quietAt(cleaned, []string{"spec", "jobTemplate", "spec", "template", metadataField}, isNoise)
+	}
+	return cleaned
 }
 
-func quietMetadata(metadata any) any {
-	fields, valid := metadata.(object)
-	if !valid {
-		return metadata
+func quietAt(content object, path []string, isNoise func(string) bool) object {
+	if len(path) == 0 {
+		return content
 	}
-	quiet := maps.Clone(fields)
+	child, isObject := content[path[0]].(object)
+	if !isObject {
+		return content
+	}
+	cleaned := maps.Clone(content)
+	if len(path) > 1 {
+		cleaned[path[0]] = quietAt(child, path[1:], isNoise)
+		return cleaned
+	}
+	metadata := maps.Clone(child)
 	for _, field := range []string{"labels", "annotations"} {
-		entries, valid := fields[field].(object)
-		if !valid {
+		entries, isObject := metadata[field].(object)
+		if !isObject {
 			continue
 		}
 		kept := maps.Clone(entries)
 		maps.DeleteFunc(kept, func(key string, value any) bool {
-			_, isText := value.(string)
-			return isText && isNoise(key)
+			_, isScalar := branches(value)
+			return !isScalar && isNoise(key)
 		})
-		quiet[field] = kept
+		metadata[field] = kept
 		if len(kept) == 0 {
-			delete(quiet, field)
+			delete(metadata, field)
 		}
 	}
-	return quiet
-}
-
-func isNoise(key string) bool {
-	return slices.Contains(noiseKeys, key) || slices.ContainsFunc(noisePrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
+	cleaned[path[0]] = metadata
+	return cleaned
 }
 
 func changedFields(before, after any) string {

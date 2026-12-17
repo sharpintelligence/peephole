@@ -30,6 +30,7 @@ const (
 	MajorVersion      RollbackCode = "major-version"
 	MigrationJob      RollbackCode = "migration-job"
 	OperatedResource  RollbackCode = "operated-resource-changed"
+	ConfigurationUsed RollbackCode = "configuration-changed"
 	RaisedByLabel     RollbackCode = "raised-by-label"
 	RaisedByReviewer  RollbackCode = "raised-by-reviewer"
 	RenderFailed      RollbackCode = "render-failed"
@@ -47,11 +48,17 @@ const (
 	SecretLeftOut     RollbackCode = "secret-left-out"
 	NotCovered        RollbackCode = "not-covered"
 	VersionUnclear    RollbackCode = "version-unclear"
+	NotKnownSafe      RollbackCode = "change-unrecognised"
+	HostPathWritten   RollbackCode = "host-path-written"
+	ContentNotShown   RollbackCode = "content-not-rendered"
+	ClusterDependent  RollbackCode = "cluster-dependent"
+	SourceUnreadable  RollbackCode = "source-unreadable"
+	DependencyMissing RollbackCode = "dependency-missing"
 )
 
 var irreversibleCodes = []RollbackCode{
 	CRDAdded, CRDRemoved, CRDChanged, StatefulChanged, StorageChanged, ImmutableField, ResourceRemoved,
-	AccessWidened, MajorVersion, MigrationJob, OperatedResource, RaisedByLabel, RaisedByReviewer,
+	AccessWidened, MajorVersion, MigrationJob, OperatedResource, ConfigurationUsed, RaisedByLabel, RaisedByReviewer,
 }
 
 // RollbackReason is one reason. Detail contains text from the pull request or a chart.
@@ -64,6 +71,8 @@ type RollbackReason struct {
 // RenderedSource is one chart or kustomization that was rendered before and after.
 type RenderedSource struct {
 	Path     string        `json:"path"`
+	Release  string        `json:"release,omitempty"`
+	Values   []string      `json:"values,omitempty"`
 	Added    int           `json:"added"`
 	Changed  int           `json:"changed"`
 	Removed  int           `json:"removed"`

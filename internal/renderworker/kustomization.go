@@ -34,14 +34,13 @@ var errNotObject = errors.New("not an object")
 
 type inspection struct {
 	files    *fileSet
-	used     map[string]bool
 	leftOut  map[string]string
 	settings map[string]string
 	visited  map[string]bool
 }
 
 func newInspection(files *fileSet) *inspection {
-	return &inspection{files: files, used: map[string]bool{}, leftOut: map[string]string{}, settings: map[string]string{}, visited: map[string]bool{}}
+	return &inspection{files: files, leftOut: map[string]string{}, settings: map[string]string{}, visited: map[string]bool{}}
 }
 
 func (i *inspection) kustomization(directory string) error {
@@ -54,7 +53,6 @@ func (i *inspection) kustomization(directory string) error {
 		return failed(facts.LayoutUnsupported, "%s has no kustomization", directory)
 	}
 	file := path.Join(directory, render.KustomizationNames[index])
-	i.used[file] = true
 	var content map[string]any
 	if err := yaml.Unmarshal(i.files.files[file], &content); err != nil {
 		return failed(facts.RenderFailed, "%s cannot be read", file)
@@ -78,7 +76,6 @@ func (i *inspection) kustomization(directory string) error {
 	if err := changes.apply(i.files.files, file); err != nil {
 		return err
 	}
-	i.markUsed(directory, content)
 	for _, field := range harmlessFields {
 		delete(content, field)
 	}
@@ -136,7 +133,6 @@ func (i *inspection) bases(directory string, content map[string]any, field strin
 			target = local
 		}
 		if i.files.has(target) {
-			i.used[target] = true
 			continue
 		}
 		if i.files.directories[target] {
@@ -168,8 +164,6 @@ func (i *inspection) plugins(directory string, content map[string]any, field str
 			return failed(facts.LayoutUnsupported, "%s of %s cannot be read, or name a directory", field, directory)
 		}
 		if !slices.ContainsFunc(documents, isPlugin) {
-			i.used[name] = true
-			i.markUsed(directory, documents)
 			continue
 		}
 		if field != generatorsField {
@@ -217,14 +211,7 @@ func (i *inspection) leaveOut(directory, name string, definition []byte, documen
 
 func (i *inspection) record(name string, content []byte) {
 	sum := sha256.Sum256(content)
-	i.used[name] = true
 	i.leftOut[name] += hex.EncodeToString(sum[:])
-}
-
-func (i *inspection) markUsed(directory string, content any) {
-	for _, file := range i.referenced(directory, content) {
-		i.used[file] = true
-	}
 }
 
 func (i *inspection) referenced(directory string, content any) []string {

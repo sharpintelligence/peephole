@@ -100,8 +100,15 @@ func (s *fileSet) below(directory string) []string {
 }
 
 func (s *fileSet) extract(root string, archive []byte) error {
+	return unpack(archive, func(name string, content []byte) error {
+		_, inside, _ := strings.Cut(name, "/")
+		return s.add(root+"/"+inside, content)
+	})
+}
+
+func unpack(archive []byte, keep func(name string, content []byte) error) error {
 	unreadable := func(err error) error {
-		return failed(facts.SourceUnavailable, "a downloaded archive cannot be read: %v", err)
+		return failed(facts.SourceUnreadable, "a downloaded archive cannot be read: %v", err)
 	}
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
@@ -120,8 +127,7 @@ func (s *fileSet) extract(root string, archive []byte) error {
 		if err != nil {
 			return unreadable(err)
 		}
-		_, name, nested := strings.Cut(header.Name, "/")
-		if header.Typeflag != tar.TypeReg || !nested {
+		if header.Typeflag != tar.TypeReg || !strings.Contains(header.Name, "/") {
 			continue
 		}
 		content, err := io.ReadAll(reader)
@@ -131,10 +137,10 @@ func (s *fileSet) extract(root string, archive []byte) error {
 		if err != nil {
 			return unreadable(err)
 		}
-		if !filepath.IsLocal(name) {
-			return failed(facts.PathUnsafe, "the path %s is not usable", name)
+		if _, inside, _ := strings.Cut(header.Name, "/"); !filepath.IsLocal(inside) {
+			return failed(facts.PathUnsafe, "the path %s is not usable", header.Name)
 		}
-		if err := s.add(root+"/"+name, content); err != nil {
+		if err := keep(header.Name, content); err != nil {
 			return err
 		}
 	}

@@ -73,7 +73,7 @@ func TestTheFilterNeedsAKnownArchitecture(t *testing.T) {
 		t.Errorf("error = %v, want ErrUnsupported", err)
 	}
 	for architecture := range architectures {
-		if filter, err := syscallFilter(architecture, 1); err != nil || len(filter) < len(deniedSyscalls) {
+		if filter, err := syscallFilter(architecture, 1); err != nil || len(filter) < len(allowedSyscalls) {
 			t.Errorf("%s: %d instructions, %v", architecture, len(filter), err)
 		}
 	}

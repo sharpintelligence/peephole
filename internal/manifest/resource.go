@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +20,6 @@ const (
 	hookPolicyKey = "helm.sh/hook-delete-policy"
 	argoHookKey   = "argocd.argoproj.io/hook"
 	recreatedHook = "before-hook-creation"
-	testHook      = "test"
 	listKind      = "List"
 	sopsField     = "sops"
 )
@@ -58,19 +56,32 @@ func (i identity) qualifiedKind() string {
 type Resource struct {
 	identity
 	content object
+	isChart bool
 }
 
-// Parse reads the output of helm or kustomize. Resources in defaultNamespace
-// are treated like those that name no namespace. Helm tests are skipped.
-func Parse(rendered []byte, defaultNamespace string) ([]Resource, error) {
+// Origin says how resources were rendered. Namespace is where they are
+// installed, and equals no namespace at all. Helm's hook annotations mean
+// something only in a chart.
+type Origin struct {
+	Namespace string
+	Chart     bool
+}
+
+// Parse reads the output of helm or kustomize.
+func Parse(rendered []byte, origin Origin) ([]Resource, error) {
 	var resources []Resource
 	seen := map[identity]bool{}
 	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
 	for {
-		var document any
-		err := decoder.Decode(&document)
+		var parsed yaml.Node
+		err := decoder.Decode(&parsed)
 		if errors.Is(err, io.EOF) {
 			return resources, nil
+		}
+		var document any
+		if err == nil {
+			readBooleans(&parsed)
+			err = parsed.Decode(&document)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrUnreadable, err)
@@ -83,12 +94,9 @@ func Parse(rendered []byte, defaultNamespace string) ([]Resource, error) {
 			return nil, fmt.Errorf("%w: a document is not a resource", ErrUnreadable)
 		}
 		for _, item := range unwrap(content) {
-			resource, err := describe(item, defaultNamespace)
+			resource, err := describe(item, origin)
 			if err != nil {
 				return nil, err
-			}
-			if resource.isTest() {
-				continue
 			}
 			if seen[resource.identity] {
 				return nil, fmt.Errorf("%w: %s", ErrAmbiguous, resource.identity)
@@ -115,19 +123,21 @@ func unwrap(content object) []object {
 	return unwrapped
 }
 
-func describe(content object, defaultNamespace string) (Resource, error) {
+func describe(content object, origin Origin) (Resource, error) {
 	group, _, grouped := strings.Cut(text(content["apiVersion"]), "/")
 	if !grouped {
 		group = ""
 	}
-	resource := Resource{content: content, identity: identity{
+	resource := Resource{content: content, isChart: origin.Chart, identity: identity{
 		group: group, kind: text(content["kind"]), namespace: text(at(content, "metadata", "namespace")), name: text(at(content, "metadata", "name")),
 	}}
 	if resource.kind == "" || resource.name == "" {
 		return Resource{}, fmt.Errorf("%w: a resource has no kind or name", ErrUnreadable)
 	}
-	if resource.namespace == defaultNamespace {
+	if resource.namespace == origin.Namespace {
 		resource.namespace = ""
+		metadata, _ := content[metadataField].(object)
+		delete(metadata, "namespace")
 	}
 	return resource, nil
 }
@@ -136,15 +146,29 @@ func (r Resource) annotation(name string) string {
 	return text(at(r.content, "metadata", "annotations", name))
 }
 
-func (r Resource) isTest() bool {
-	hooks := strings.Split(r.annotation(hookKey), ",")
-	return slices.ContainsFunc(hooks, func(hook string) bool { return strings.HasPrefix(strings.TrimSpace(hook), testHook) })
+func (r Resource) recreated() bool {
+	if r.kind != jobKind && r.kind != podKind {
+		return false
+	}
+	policy := r.annotation(hookPolicyKey)
+	isHook := r.isChart && r.annotation(hookKey) != "" || r.annotation(argoHookKey) != ""
+	return isHook && (policy == "" || strings.Contains(policy, recreatedHook))
 }
 
-func (r Resource) recreated() bool {
-	policy := r.annotation(hookPolicyKey)
-	isHook := r.annotation(hookKey) != "" || r.annotation(argoHookKey) != ""
-	return isHook && (policy == "" || strings.Contains(policy, recreatedHook))
+var booleans = map[string]string{
+	"y": "true", "Y": "true", "yes": "true", "Yes": "true", "YES": "true", "on": "true", "On": "true", "ON": "true",
+	"n": "false", "N": "false", "no": "false", "No": "false", "NO": "false", "off": "false", "Off": "false", "OFF": "false",
+}
+
+func readBooleans(node *yaml.Node) {
+	if meant, found := booleans[node.Value]; found && node.Kind == yaml.ScalarNode && node.Style == 0 && node.ShortTag() == "!!str" {
+		node.Tag, node.Value = "!!bool", meant
+	}
+	for index, child := range node.Content {
+		if node.Kind != yaml.MappingNode || index%2 == 1 {
+			readBooleans(child)
+		}
+	}
 }
 
 func normalise(value any) any {

@@ -15,12 +15,15 @@ const (
 	maxDetailLength = 300
 )
 
-// Result is the outcome of a comparison. Diff contains no Secret values.
+// Result is the outcome of a comparison. Visible counts the resources that
+// differ in more than version labels, checksums, descriptions and generated
+// values. Diff shows only values whose meaning is known.
 type Result struct {
 	Reasons       []facts.RollbackReason
 	Added         int
 	Changed       int
 	Removed       int
+	Visible       int
 	Diff          string
 	DiffTruncated bool
 }
@@ -28,6 +31,7 @@ type Result struct {
 type pair struct {
 	before *Resource
 	after  *Resource
+	reader string
 }
 
 func (p pair) identity() identity {
@@ -47,6 +51,14 @@ func (p pair) contents() (before, after object) {
 	return before, after
 }
 
+func (p pair) quiet() (before, after object) {
+	before, after = p.before.quiet(), p.after.quiet()
+	if isDefinition(p.identity()) {
+		return withoutProse(before), withoutProse(after)
+	}
+	return before, after
+}
+
 type finding struct {
 	code   facts.RollbackCode
 	detail string
@@ -58,21 +70,35 @@ type examined struct {
 }
 
 var rules = []func(pair) []finding{
-	removed, customResourceDefinition, storage, statefulWorkload, immutableFields, accessWidened, versions, migrationJob, operatedResource, encrypted,
+	customResourceDefinition, storage, statefulWorkload, immutableFields, accessWidened, versions, migrationJob, configurationUsed,
+	contentElsewhere, operatedResource, encrypted,
 }
 
-// Compare pairs the resources by kind, namespace and name and applies every rule to each pair that differs.
-func Compare(before, after []Resource, diffLimit int) Result {
+// Compare pairs the resources by kind, namespace and name. A pair that differs
+// has a reason unless every difference is known to be safe to undo.
+func Compare(before, after Rendering, diffLimit int) Result {
 	var result Result
 	var changed []examined
-	for _, candidate := range pairUp(before, after) {
+	current, generated := settle(before, after)
+	readers := findReaders(before.First, current)
+	for _, candidate := range pairUp(before.First, current) {
 		oldContent, newContent := candidate.contents()
 		if sameValue(oldContent, newContent) {
 			continue
 		}
+		candidate.reader = readers[candidate.identity().named()]
+		if candidate.reader == "" && candidate.before != nil {
+			candidate.reader = readers[candidate.before.named()]
+		}
 		entry := examined{pair: candidate}
 		for _, apply := range rules {
 			entry.findings = append(entry.findings, apply(candidate)...)
+		}
+		if len(entry.findings) == 0 {
+			entry.findings = notKnownSafe(candidate)
+		}
+		if quietBefore, quietAfter := candidate.quiet(); candidate.before == nil || candidate.after == nil || !sameValue(quietBefore, quietAfter) {
+			result.Visible++
 		}
 		changed = append(changed, entry)
 		switch {
@@ -85,7 +111,7 @@ func Compare(before, after []Resource, diffLimit int) Result {
 		}
 	}
 	slices.SortStableFunc(changed, flaggedFirst)
-	writer := diffWriter{limit: diffLimit}
+	writer := diffWriter{limit: diffLimit, generated: generated}
 	for _, entry := range changed {
 		for _, found := range entry.findings {
 			result.Reasons = append(result.Reasons, facts.RollbackReason{Code: found.code, Detail: safetext.Line(entry.pair.identity().String()+": "+found.detail, maxDetailLength)})
@@ -116,7 +142,7 @@ func pairUp(before, after []Resource) []pair {
 	for index := range after {
 		current := &after[index]
 		if previous, found := remaining[current.identity]; found {
-			pairs = append(pairs, pair{previous, current})
+			pairs = append(pairs, pair{before: previous, after: current})
 			delete(remaining, current.identity)
 			continue
 		}
@@ -138,7 +164,7 @@ func pairUp(before, after []Resource) []pair {
 		previous := generated[base][0]
 		generated[base] = generated[base][1:]
 		delete(remaining, previous.identity)
-		pairs = append(pairs, pair{previous, current})
+		pairs = append(pairs, pair{before: previous, after: current})
 	}
 	for index := range before {
 		if remaining[before[index].identity] != nil {
@@ -156,13 +182,6 @@ func generatedName(full identity) (identity, bool) {
 	return full, true
 }
 
-func removed(candidate pair) []finding {
-	if candidate.after != nil || candidate.before.recreated() || isDefinition(candidate.identity()) {
-		return nil
-	}
-	return []finding{{facts.ResourceRemoved, "it is no longer there"}}
-}
-
 func encrypted(candidate pair) []finding {
 	before, after := candidate.contents()
 	if before[sopsField] == nil && after[sopsField] == nil {
@@ -172,8 +191,7 @@ func encrypted(candidate pair) []finding {
 }
 
 func addedOrChanged(candidate pair, code facts.RollbackCode, what string) []finding {
-	before, after := candidate.contents()
-	quietBefore, quietAfter := withoutNoise(before), withoutNoise(after)
+	quietBefore, quietAfter := candidate.quiet()
 	switch {
 	case candidate.after == nil, sameValue(quietBefore, quietAfter):
 		return nil

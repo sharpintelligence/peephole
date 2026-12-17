@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"syscall"
 	"unsafe"
 
@@ -23,24 +24,29 @@ const (
 	syscallNumberOffset = 0
 	architectureOffset  = 4
 	firstArgumentOffset = 16
-	toAllow             = 3
-	foreignSyscallBit   = 0x40000000
+	ownProcess          = 0
 	loadWord            = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 	jumpEqual           = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
-	jumpAtLeast         = unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K
+	jumpAnySet          = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
 	answer              = unix.BPF_RET | unix.BPF_K
 
 	openFiles = 256
 )
 
 var (
-	architectures  = map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}
-	deniedSyscalls = []uint32{
-		unix.SYS_SOCKET, unix.SYS_SOCKETPAIR, unix.SYS_CONNECT, unix.SYS_BIND, unix.SYS_LISTEN, unix.SYS_IO_URING_SETUP,
-		unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_OPEN, unix.SYS_PIDFD_GETFD, unix.SYS_PIDFD_SEND_SIGNAL,
-		unix.SYS_KILL, unix.SYS_TKILL, unix.SYS_RT_SIGQUEUEINFO, unix.SYS_RT_TGSIGQUEUEINFO,
-		unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_MOUNT, unix.SYS_BPF, unix.SYS_PERF_EVENT_OPEN, unix.SYS_USERFAULTFD,
-		unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_MEMFD_CREATE,
+	architectures   = map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}
+	allowedSyscalls = []uint32{
+		unix.SYS_READ, unix.SYS_WRITE, unix.SYS_READV, unix.SYS_WRITEV, unix.SYS_PREAD64, unix.SYS_PWRITE64, unix.SYS_CLOSE, unix.SYS_LSEEK,
+		unix.SYS_OPENAT, unix.SYS_FSTAT, unix.SYS_NEWFSTATAT, unix.SYS_STATX, unix.SYS_READLINKAT, unix.SYS_FACCESSAT, unix.SYS_FACCESSAT2,
+		unix.SYS_GETDENTS64, unix.SYS_GETCWD, unix.SYS_FCNTL, unix.SYS_DUP, unix.SYS_DUP3, unix.SYS_PIPE2, unix.SYS_FADVISE64,
+		unix.SYS_MMAP, unix.SYS_MUNMAP, unix.SYS_MPROTECT, unix.SYS_MADVISE, unix.SYS_MINCORE, unix.SYS_BRK, unix.SYS_MREMAP,
+		unix.SYS_RT_SIGACTION, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGRETURN, unix.SYS_SIGALTSTACK,
+		unix.SYS_EXECVE, unix.SYS_EXIT, unix.SYS_EXIT_GROUP, unix.SYS_FUTEX, unix.SYS_SET_TID_ADDRESS, unix.SYS_SET_ROBUST_LIST, unix.SYS_RSEQ,
+		unix.SYS_NANOSLEEP, unix.SYS_CLOCK_NANOSLEEP, unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY, unix.SYS_SCHED_YIELD, unix.SYS_SCHED_GETAFFINITY,
+		unix.SYS_TIMER_CREATE, unix.SYS_TIMER_SETTIME, unix.SYS_TIMER_DELETE, unix.SYS_SETITIMER,
+		unix.SYS_EPOLL_CREATE1, unix.SYS_EPOLL_CTL, unix.SYS_EPOLL_PWAIT, unix.SYS_EVENTFD2, unix.SYS_PPOLL,
+		unix.SYS_GETRANDOM, unix.SYS_UNAME, unix.SYS_SYSINFO, unix.SYS_PRCTL, unix.SYS_GETRLIMIT,
+		unix.SYS_GETPID, unix.SYS_GETPPID, unix.SYS_GETTID, unix.SYS_GETUID, unix.SYS_GETEUID, unix.SYS_GETGID, unix.SYS_GETEGID,
 	}
 )
 
@@ -125,22 +131,30 @@ func syscallFilter(architecture string, process uint32) ([]unix.SockFilter, erro
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, architecture)
 	}
 	refuse := uint32(unix.SECCOMP_RET_ERRNO | unix.EPERM)
+	allow := unix.SockFilter{Code: answer, K: unix.SECCOMP_RET_ALLOW}
 	filter := []unix.SockFilter{
 		{Code: loadWord, K: architectureOffset},
 		{Code: jumpEqual, K: expected, Jt: 1},
 		{Code: answer, K: unix.SECCOMP_RET_KILL_PROCESS},
 		{Code: loadWord, K: syscallNumberOffset},
-		{Code: jumpAtLeast, K: foreignSyscallBit, Jf: 1},
-		{Code: answer, K: refuse},
 	}
-	for _, number := range deniedSyscalls {
-		filter = append(filter, unix.SockFilter{Code: jumpEqual, K: number, Jf: 1}, unix.SockFilter{Code: answer, K: refuse})
+	for _, number := range append(slices.Clone(allowedSyscalls), platformSyscalls...) {
+		filter = append(filter, unix.SockFilter{Code: jumpEqual, K: number, Jf: 1}, allow)
 	}
 	return append(filter,
-		unix.SockFilter{Code: jumpEqual, K: unix.SYS_TGKILL, Jf: toAllow},
+		unix.SockFilter{Code: jumpEqual, K: unix.SYS_CLONE3, Jf: 1},
+		unix.SockFilter{Code: answer, K: uint32(unix.SECCOMP_RET_ERRNO | unix.ENOSYS)},
+		unix.SockFilter{Code: jumpEqual, K: unix.SYS_CLONE, Jf: 3},
 		unix.SockFilter{Code: loadWord, K: firstArgumentOffset},
-		unix.SockFilter{Code: jumpEqual, K: process, Jt: 1},
+		unix.SockFilter{Code: jumpAnySet, K: unix.CLONE_THREAD, Jt: 8},
 		unix.SockFilter{Code: answer, K: refuse},
-		unix.SockFilter{Code: answer, K: unix.SECCOMP_RET_ALLOW},
+		unix.SockFilter{Code: jumpEqual, K: unix.SYS_TGKILL, Jt: 2},
+		unix.SockFilter{Code: jumpEqual, K: unix.SYS_PRLIMIT64, Jt: 1},
+		unix.SockFilter{Code: answer, K: refuse},
+		unix.SockFilter{Code: loadWord, K: firstArgumentOffset},
+		unix.SockFilter{Code: jumpEqual, K: process, Jt: 2},
+		unix.SockFilter{Code: jumpEqual, K: ownProcess, Jt: 1},
+		unix.SockFilter{Code: answer, K: refuse},
+		allow,
 	), nil
 }

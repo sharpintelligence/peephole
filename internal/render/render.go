@@ -7,11 +7,14 @@ package render
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,18 +84,28 @@ type Request struct {
 	After  Source `json:"after"`
 }
 
-// Response is the result. Unused lists changed files that are not known to
-// take part in the rendering.
+// Response is the result. Request repeats the digest of the request it
+// answers. Visible counts the resources with a difference that means
+// something. Unused lists changed files that do not take part in the
+// rendering. All fields have to be present.
 type Response struct {
+	Request       string                 `json:"request"`
 	Reasons       []facts.RollbackReason `json:"reasons"`
 	Added         int                    `json:"added"`
 	Changed       int                    `json:"changed"`
 	Removed       int                    `json:"removed"`
-	LeftOut       []string               `json:"left_out,omitempty"`
-	Unused        []string               `json:"unused,omitempty"`
-	Diff          string                 `json:"diff,omitempty"`
-	DiffTruncated bool                   `json:"diff_truncated,omitempty"`
+	Visible       int                    `json:"visible"`
+	LeftOut       []string               `json:"left_out"`
+	Unused        []string               `json:"unused"`
+	Diff          string                 `json:"diff"`
+	DiffTruncated bool                   `json:"diff_truncated"`
 	Tool          string                 `json:"tool"`
+}
+
+// Digest identifies an encoded request.
+func Digest(request []byte) string {
+	sum := sha256.Sum256(request)
+	return hex.EncodeToString(sum[:])
 }
 
 // ErrMalformed means the worker's answer does not follow the contract.
@@ -132,12 +145,22 @@ func (c Client) Render(ctx context.Context, request Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	return parseResponse(received)
+	return parseResponse(received, Digest(body))
 }
 
-func parseResponse(body []byte) (Response, error) {
+func parseResponse(body []byte, question string) (Response, error) {
 	if len(body) > MaxResponseBytes {
 		return Response{}, fmt.Errorf("%w: too large", ErrMalformed)
+	}
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(body, &present); err != nil {
+		return Response{}, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	expected := reflect.TypeFor[Response]()
+	for index := range expected.NumField() {
+		if content, found := present[expected.Field(index).Tag.Get("json")]; !found || string(content) == "null" {
+			return Response{}, fmt.Errorf("%w: %s is missing", ErrMalformed, expected.Field(index).Name)
+		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -145,9 +168,9 @@ func parseResponse(body []byte) (Response, error) {
 	if err := decoder.Decode(&response); err != nil {
 		return Response{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	negative := min(response.Added, response.Changed, response.Removed) < 0
+	negative := min(response.Added, response.Changed, response.Removed, response.Visible) < 0
 	unnamed := slices.ContainsFunc(response.Reasons, func(reason facts.RollbackReason) bool { return !reasonCode.MatchString(string(reason.Code)) })
-	if response.Reasons == nil || negative || unnamed || len(response.Reasons) > MaxReasons+1 || len(response.Diff) > MaxDiffBytes {
+	if response.Request != question || negative || unnamed || len(response.Reasons) > MaxReasons+1 || len(response.Diff) > MaxDiffBytes {
 		return Response{}, ErrMalformed
 	}
 	return response, nil

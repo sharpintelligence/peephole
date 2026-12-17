@@ -54,7 +54,7 @@ func TestFromPullRequestToReport(t *testing.T) {
 		want   []facts.RollbackCode
 	}{
 		"a chart update without lasting changes is reversible": {files{"deploy/web/values.yaml": "tag: 1.2.4\n"}, nil},
-		"a CRD change is flagged":                              {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/crds/shop.yaml": strings.Replace(definition, "v1, served", "v2, served", 1)}, []facts.RollbackCode{facts.CRDChanged}},
+		"a CRD change is flagged":                              {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/crds/shop.yaml": strings.Replace(definition, "v1, served", "v2, served", 1)}, []facts.RollbackCode{facts.CRDChanged, facts.FilesChanged}},
 	} {
 		f := newFixture(nil)
 		f.repository.commits = map[string]files{startSHA: before, headSHA: before.with(test.change)}

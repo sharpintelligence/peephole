@@ -1,0 +1,64 @@
+[
+  {
+    "image": "ghcr.io/acme-example/larder",
+    "old_digest": "sha256:7ab629274f3ea8bd6628e62b04c606dceb90d8af86b8eb2cbe5de10d8886ab5b",
+    "new_digest": "sha256:541b219509c9b470b22c91b6c1736955a9927c9c6645c608eccaaaee35c67d1f",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "programs": {
+          "gone": []
+        }
+      }
+    ]
+  }
+]

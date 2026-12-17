@@ -1,16 +1,16 @@
 // Package action establishes what an update of a GitHub Action changes.
 //
-// It never runs anything. It reads the definition of the action at both
-// commits, works out whether the workflows can still use it and what more it
-// can reach, and looks it up in GitHub's advisory database.
+// It never runs anything. It compares the definition of the action at both
+// commits without asking what a difference means, looks for the branch of the
+// commit, and looks the action up in GitHub's advisory database.
 package action
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -23,11 +23,16 @@ import (
 const (
 	enricherName   = "definition of an action"
 	maxBranches    = 30
-	maxRemembered  = 500
-	shortHash      = 12
-	workflowFolder = ".github/workflows/"
+	maxRemembered  = 50
+	namesShown     = 60
+	attributesFile = ".gitattributes"
+
 	notPublic      = "its repository is not public, or has another name now"
 	noDefinition   = "there is no action.yml at one of the two commits"
+	twoDefinitions = "there is an action.yml and an action.yaml, so it is not clear which one counts"
+	notValid       = "its action.yml is not one valid YAML document that says what it runs, without anchors, aliases and repeated keys"
+	notAFile       = "%s is not a file"
+	otherArchive   = "%s changes what a runner downloads, so its files are not those of the commit"
 	tooManyFiles   = "its repository has too many files to list them"
 	onlyDefault    = "the default branch"
 	onAllBranches  = "the default branch and %d release branches"
@@ -35,13 +40,15 @@ const (
 )
 
 var (
-	errNoRuntime = errors.New("the definition does not say what it runs")
-	definitions  = []string{"action.yml", "action.yaml"}
+	definitions = []string{"action.yml", "action.yaml"}
 
 	// releaseBranch finds the branches that projects keep for older versions. A
 	// branch with a proposal is none, even if it is in the same repository.
-	releaseBranch = regexp.MustCompile(`(?i)^(?:(?:releases?|stable|support)(?:[-/]|$))?(?:v?[0-9]+(?:\.(?:[0-9]+|x))*(?:-x)?)?$`)
-	readmeName    = regexp.MustCompile(`(?i)^readme(?:\.[a-z]+)?$`)
+	releaseBranch  = regexp.MustCompile(`(?i)^(?:(?:releases?|stable|support)(?:[-/]|$))?(?:v?[0-9]+(?:\.(?:[0-9]+|x))*(?:-x)?)?$`)
+	changesArchive = regexp.MustCompile(`export-(?:ignore|subst)`)
+	// namedPermission finds a permission of a workflow's token in any text.
+	namedPermission = regexp.MustCompile(`\b(actions|artifact-metadata|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses)\s*:\s*(read|write)\b`)
+	readmeName      = regexp.MustCompile(`(?i)^readme(?:\.[a-z]+)?$`)
 )
 
 // GitHub is what is read from the repository of an action.
@@ -58,12 +65,7 @@ type GitHub interface {
 type Enricher struct {
 	GitHub GitHub
 
-	compared map[string]comparison
-}
-
-type comparison struct {
-	versions   versions
-	unreadable string
+	sides map[string]side
 }
 
 // Name says what is missing when Enrich fails.
@@ -97,13 +99,9 @@ func (e *Enricher) examine(ctx context.Context, update facts.Update) (facts.Acti
 	if err != nil {
 		return facts.ActionChange{}, err
 	}
-	compared, err := e.compare(ctx, name, update)
+	found, err := e.compare(ctx, name, update)
 	if err != nil {
 		return facts.ActionChange{}, err
-	}
-	found := facts.ActionChange{Unreadable: compared.unreadable}
-	if compared.unreadable == "" {
-		found = compared.versions.judge(update.Uses)
 	}
 	found.ReplacedCommit, err = e.GitHub.TagCommit(ctx, name, update.OldVersion)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
@@ -156,136 +154,143 @@ func (e *Enricher) searchBranches(ctx context.Context, repository, prefix, commi
 	return "", len(branches), nil
 }
 
-// compare reads both commits. What a commit contains never changes, so the
-// result is remembered.
-func (e *Enricher) compare(ctx context.Context, repository string, update facts.Update) (comparison, error) {
-	key := strings.Join([]string{strings.ToLower(update.Package), update.OldDigest, update.NewDigest}, " ")
-	if known, found := e.compared[key]; found {
-		return known, nil
-	}
-	var result comparison
+// compare reads both commits. What a commit contains never changes, so what
+// was read is remembered.
+func (e *Enricher) compare(ctx context.Context, repository string, update facts.Update) (facts.ActionChange, error) {
 	before, err := e.read(ctx, repository, facts.ActionPath(update.Package), update.OldDigest)
-	if err == nil {
-		var after side
-		if after, err = e.read(ctx, repository, facts.ActionPath(update.Package), update.NewDigest); err == nil {
-			result.versions = versions{
-				before: before.definition, after: after.definition,
-				permissions: newNames(before.permissions, after.permissions), files: changedKeys(before.files, after.files),
-			}
+	if err != nil {
+		return facts.ActionChange{}, err
+	}
+	after, err := e.read(ctx, repository, facts.ActionPath(update.Package), update.NewDigest)
+	if err != nil {
+		return facts.ActionChange{}, err
+	}
+	if reason := cmp.Or(before.unreadable, after.unreadable); reason != "" {
+		return facts.ActionChange{Unreadable: reason}, nil
+	}
+	added, differs := compareDefinitions(before.definition, after.definition, update)
+	if before.builtFrom != after.builtFrom {
+		differs = append(differs, "the file it builds its image from has other content")
+	}
+	found := facts.ActionChange{Differs: differs, Loads: after.definition.loads()}
+	found.Movable = slices.DeleteFunc(slices.Clone(found.Loads), pinnedLoad.MatchString)
+	permissions := slices.DeleteFunc(slices.Sorted(maps.Keys(after.permissions)), func(name string) bool { return before.permissions[name] })
+	for _, difference := range []struct {
+		kind  facts.ActionDifferenceKind
+		names []string
+	}{{facts.InputsAdded, added}, {facts.PermissionsNamed, permissions}, {facts.ActionFilesChanged, changedFiles(before.files, after.files)}} {
+		if total := len(difference.names); total > 0 {
+			found.Differences = append(found.Differences, facts.ActionDifference{Kind: difference.kind, Names: difference.names[:min(total, namesShown)], Total: total})
 		}
 	}
-	var failure *unreadableError
-	if errors.As(err, &failure) {
-		result.unreadable, err = failure.reason, nil
-	}
-	if err != nil {
-		return comparison{}, err
-	}
-	if e.compared == nil || len(e.compared) >= maxRemembered {
-		e.compared = map[string]comparison{}
-	}
-	e.compared[key] = result
-	return result, nil
+	return found, nil
 }
 
-// unreadableError means that another attempt would find the same.
-type unreadableError struct {
-	reason string
+func changedFiles(before, after map[string]string) []string {
+	var changed []string
+	for path, object := range after {
+		if before[path] != object {
+			changed = append(changed, path)
+		}
+	}
+	for path := range before {
+		if _, kept := after[path]; !kept {
+			changed = append(changed, path)
+		}
+	}
+	slices.Sort(changed)
+	return changed
 }
 
-func (e *unreadableError) Error() string {
-	return e.reason
-}
-
-// side is an action at one commit.
+// side is an action at one commit, or the reason why it cannot be read.
 type side struct {
+	unreadable  string
 	definition  definition
+	builtFrom   string
 	permissions map[string]bool
 	files       map[string]string
 }
 
 func (e *Enricher) read(ctx context.Context, repository, folder, commit string) (side, error) {
+	key := folder + " " + commit
+	if known, found := e.sides[key]; found {
+		return known, nil
+	}
 	entries, err := e.GitHub.Tree(ctx, repository, commit)
+	found := side{unreadable: noDefinition}
 	switch {
 	case errors.Is(err, github.ErrIncomplete):
-		return side{}, &unreadableError{reason: tooManyFiles}
+		found.unreadable = tooManyFiles
 	case errors.Is(err, github.ErrNotFound):
-		return side{}, &unreadableError{reason: noDefinition}
 	case err != nil:
 		return side{}, err
-	}
-	found := side{files: map[string]string{}, permissions: map[string]bool{}}
-	for _, entry := range entries {
-		found.files[entry.Path] = entry.Mode + " " + entry.SHA
-	}
-	content, err := e.definitionOf(ctx, repository, folder, entries, &found)
-	if err != nil {
-		return side{}, err
-	}
-	documentation := []string{string(content)}
-	for _, entry := range entries {
-		if readmeName.MatchString(path.Base(entry.Path)) && (path.Dir(entry.Path) == "." || path.Dir(entry.Path) == folder) && entry.Regular() {
-			text, err := e.GitHub.Blob(ctx, repository, entry.SHA)
-			if err != nil {
-				return side{}, err
-			}
-			documentation = append(documentation, string(text))
+	default:
+		if found, err = e.readFiles(ctx, repository, folder, entries); err != nil {
+			return side{}, err
 		}
 	}
-	found.permissions = permissionsIn(strings.Join(documentation, "\n"))
+	if e.sides == nil || len(e.sides) >= maxRemembered {
+		e.sides = map[string]side{}
+	}
+	e.sides[key] = found
 	return found, nil
 }
 
-func (e *Enricher) definitionOf(ctx context.Context, repository, folder string, entries []github.TreeEntry, found *side) ([]byte, error) {
-	names, parse := definitions, readAction
-	if strings.HasPrefix(folder, workflowFolder) {
-		names, parse = []string{path.Base(folder)}, readWorkflow
-		folder = path.Dir(folder)
-	}
-	for _, name := range names {
-		content, err := e.file(ctx, repository, path.Join(folder, name), entries)
-		if err != nil {
-			return nil, err
+func (e *Enricher) readFiles(ctx context.Context, repository, folder string, entries []github.TreeEntry) (side, error) {
+	found := side{files: map[string]string{}}
+	var text strings.Builder
+	var definitionFile github.TreeEntry
+	for _, entry := range entries {
+		found.files[entry.Path] = entry.Mode + " " + entry.SHA
+		name, parent := path.Base(entry.Path), path.Dir(entry.Path)
+		inFolder := parent == path.Clean(folder)
+		switch isDefinition := inFolder && slices.Contains(definitions, name); {
+		case isDefinition && definitionFile.Path != "":
+			return side{unreadable: twoDefinitions}, nil
+		case isDefinition:
+			definitionFile = entry
+		case name == attributesFile && (parent == "." || inFolder || strings.HasPrefix(folder, parent+"/")):
+			attributes, err := e.GitHub.Blob(ctx, repository, entry.SHA)
+			if err != nil {
+				return side{}, err
+			}
+			if changesArchive.Match(attributes) {
+				return side{unreadable: fmt.Sprintf(otherArchive, entry.Path)}, nil
+			}
+		case readmeName.MatchString(name) && (parent == "." || inFolder) && entry.Regular():
+			readme, err := e.GitHub.Blob(ctx, repository, entry.SHA)
+			if err != nil {
+				return side{}, err
+			}
+			text.Write(readme)
+			text.WriteString("\n")
 		}
-		if content == nil {
-			continue
-		}
-		if found.definition, err = parse(content); err != nil {
-			return nil, &unreadableError{reason: err.Error()}
-		}
-		return content, e.addDockerfile(ctx, repository, folder, entries, &found.definition)
 	}
-	return nil, &unreadableError{reason: noDefinition}
-}
-
-// file returns nothing for a path that is not there. A link is not followed.
-func (e *Enricher) file(ctx context.Context, repository, name string, entries []github.TreeEntry) ([]byte, error) {
-	index := slices.IndexFunc(entries, func(entry github.TreeEntry) bool { return entry.Path == name })
-	if index < 0 {
-		return nil, nil
+	if definitionFile.Path == "" {
+		return side{unreadable: noDefinition}, nil
 	}
-	if !entries[index].Regular() {
-		return nil, &unreadableError{reason: name + " is a link or a submodule"}
+	if !definitionFile.Regular() {
+		return side{unreadable: fmt.Sprintf(notAFile, definitionFile.Path)}, nil
 	}
-	return e.GitHub.Blob(ctx, repository, entries[index].SHA)
-}
-
-// addDockerfile adds what an action that builds its own image starts from. The
-// Dockerfile counts with its content, because any line of it can load code.
-func (e *Enricher) addDockerfile(ctx context.Context, repository, folder string, entries []github.TreeEntry, found *definition) error {
-	if found.builds == "" {
-		return nil
-	}
-	name := path.Join(folder, found.builds)
-	content, err := e.file(ctx, repository, name, entries)
+	content, err := e.GitHub.Blob(ctx, repository, definitionFile.SHA)
 	if err != nil {
-		return err
+		return side{}, err
 	}
-	if content == nil {
-		return &unreadableError{reason: "there is no " + name + ", from which it builds its image"}
+	var readable bool
+	if found.definition, readable = readDefinition(definitionFile.Path, content); !readable {
+		return side{unreadable: notValid}, nil
 	}
-	sum := sha256.Sum256(content)
-	found.loads = append(found.loads, dockerfilePrefix+name+" with the content "+hex.EncodeToString(sum[:])[:shortHash])
-	found.loads = append(found.loads, baseImages(content)...)
-	return nil
+	if name := found.definition.builtFrom(); name != "" {
+		index := slices.IndexFunc(entries, func(entry github.TreeEntry) bool { return entry.Path == path.Join(folder, name) && entry.Regular() })
+		if index < 0 {
+			return side{unreadable: fmt.Sprintf(notAFile, path.Join(folder, name))}, nil
+		}
+		found.builtFrom = entries[index].SHA
+	}
+	text.Write(content)
+	found.permissions = map[string]bool{}
+	for _, match := range namedPermission.FindAllStringSubmatch(text.String(), -1) {
+		found.permissions[match[1]+": "+match[2]] = true
+	}
+	return found, nil
 }

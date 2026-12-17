@@ -1,0 +1,64 @@
+[
+  {
+    "image": "ghcr.io/acme-example/steward",
+    "old_digest": "sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d",
+    "new_digest": "sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "programs": {
+          "gone": []
+        }
+      }
+    ]
+  }
+]

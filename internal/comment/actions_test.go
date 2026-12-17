@@ -19,7 +19,7 @@ func TestRenderActions(t *testing.T) {
 		names = append(names, fmt.Sprintf("n%d", number))
 	}
 	tools := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewDigest: "new", Action: &facts.ActionChange{
-		Branch: "main", Loads: []string{"x/y@v1` @maintainer"}, Movable: []string{"x/y@v1"}, Differences: []facts.ActionDifference{{Kind: facts.FilesChanged, Names: names, Total: 40}},
+		Branch: "main", Loads: []string{"x/y@v1` @maintainer"}, Movable: []string{"x/y@v1"}, Differences: []facts.ActionDifference{{Kind: facts.ActionFilesChanged, Names: names, Total: 40}},
 	}}
 	fork := facts.Update{Datasource: facts.GitHubActions, Package: "acme/fork", NewDigest: "evil", Action: &facts.ActionChange{}}
 	scan := func(update facts.Update, unscanned string) facts.UpdateAdvisories {

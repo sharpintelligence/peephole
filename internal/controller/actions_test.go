@@ -27,12 +27,16 @@ type actionHost struct {
 	tags       map[string]string
 	ownCommits []string
 	advisories string
+	id         int64
 	calls      int
 }
 
-func (h *actionHost) Repository(context.Context, string) (github.Repository, error) {
+func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
 	h.calls++
-	return github.Repository{FullName: "acme/tools", DefaultBranch: "main", Public: true}, nil
+	if name != "acme/tools" {
+		return github.Repository{}, github.ErrNotFound
+	}
+	return github.Repository{ID: h.id, FullName: "acme/tools", DefaultBranch: "main", Public: true}, nil
 }
 
 func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error) {
@@ -82,7 +86,7 @@ func newActionFixture(t *testing.T) (*fixture, *actionHost) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &actionHost{tags: map[string]string{"v1.2.3": oldCommit, "v1.2.4": newCommit}, ownCommits: []string{oldCommit, newCommit}, advisories: "other/tools"}
+	host := &actionHost{id: 7, tags: map[string]string{"v1.2.3": oldCommit, "v1.2.4": newCommit}, ownCommits: []string{oldCommit, newCommit}, advisories: "other/tools"}
 	f.gitHub.pulls[0].Title = "Bump acme/tools from 1.2.3 to 1.2.4"
 	f.gitHub.comparison.Files[0].Path, f.gitHub.comparison.Files[0].SHA = workflowPath, head+" "+workflowPath
 	f.gitHub.contents = map[string]string{"fork " + workflowPath: pinned(oldCommit, "v1.2.3"), head + " " + workflowPath: pinned(newCommit, "v1.2.4")}
@@ -127,6 +131,7 @@ func TestActionUpdatesThatTheCodeRefuses(t *testing.T) {
 			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
 			f.soaked(t)
 		}, "tag-moved verdict-missing"},
+		"repository of an old name":  {func(_ *testing.T, _ *fixture, h *actionHost) { h.id = 8 }, "repository-replaced verdict-missing"},
 		"tag is gone":                {func(_ *testing.T, _ *fixture, h *actionHost) { delete(h.tags, "v1.2.4") }, "release-missing soaking verdict-missing"},
 		"the old comment lies":       {func(_ *testing.T, _ *fixture, h *actionHost) { h.tags["v1.2.3"] = otherCommit }, "old-version-wrong verdict-missing"},
 		"new advisory of low weight": {func(_ *testing.T, _ *fixture, h *actionHost) { h.advisories = "acme/tools" }, "advisory-introduced verdict-missing"},

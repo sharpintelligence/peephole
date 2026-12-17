@@ -1,0 +1,64 @@
+[
+  {
+    "image": "ghcr.io/acme-example/lantern",
+    "old_digest": "sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2",
+    "new_digest": "sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.41"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.5.4"
+            },
+            {
+              "name": "deb:zlib1g",
+              "version": "1.3.1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13"
+        },
+        "programs": {
+          "gone": []
+        }
+      }
+    ]
+  }
+]

@@ -16,54 +16,54 @@ type Code string
 
 // Codes of the compiled checks.
 const (
-	IncompleteData       Code = "incomplete-data"
-	NotOpen              Code = "not-open"
-	MergeConflict        Code = "merge-conflict"
-	ForeignAuthor        Code = "foreign-author"
-	ForeignRepository    Code = "foreign-repository"
-	UnexpectedBase       Code = "unexpected-base"
-	ForeignPush          Code = "foreign-push"
-	PushHistoryBehind    Code = "push-history-behind"
-	UnverifiedCommit     Code = "unverified-commit"
-	WorkflowChange       Code = "workflow-change"
-	SecretChange         Code = "secret-change"
-	NeverApprovePath     Code = "never-approve-path"
-	NeverApprovePackage  Code = "never-approve-package"
-	PackageFile          Code = "package-file"
-	UnexpectedChange     Code = "unexpected-change"
-	NoUpdate             Code = "no-update"
-	TitleMismatch        Code = "title-mismatch"
-	UnknownKind          Code = "unknown-kind"
-	NotAllowed           Code = "not-allowed"
-	ChecksUnconfigured   Code = "checks-unconfigured"
-	CheckMissing         Code = "check-missing"
-	CheckPending         Code = "check-pending"
-	CheckFailed          Code = "check-failed"
-	RegistryUnreachable  Code = "registry-unreachable"
-	ReleaseMissing       Code = "release-missing"
-	ReleaseWithdrawn     Code = "release-withdrawn"
-	ReleaseSuperseded    Code = "release-superseded"
-	ContentMismatch      Code = "content-mismatch"
-	ContentUnverified    Code = "content-unverified"
-	ContentGone          Code = "content-gone"
-	TagWentBack          Code = "tag-went-back"
-	TagWasMissing        Code = "tag-was-missing"
-	QuicklyReplaced      Code = "quickly-replaced"
-	Soaking              Code = "soaking"
-	AdvisoriesUnscanned  Code = "advisories-unscanned"
-	ScanImpossible       Code = "scan-impossible"
-	AdvisoryIntroduced   Code = "advisory-introduced"
-	MoreVulnerable       Code = "more-vulnerable"
-	PackagesUnjudged     Code = "packages-unjudged"
-	ProgramMissing       Code = "program-missing"
-	NotCovered           Code = "not-covered"
-	EvidenceMissing      Code = "evidence-missing"
-	TagMoved             Code = "tag-moved"
-	CommitNotOnBranch    Code = "commit-not-on-branch"
-	OldVersionWrong      Code = "old-version-wrong"
-	ActionUnreadable     Code = "action-unreadable"
-	ActionUseBroken      Code = "action-use-broken"
-	ActionReachesFurther Code = "action-reaches-further"
+	IncompleteData      Code = "incomplete-data"
+	NotOpen             Code = "not-open"
+	MergeConflict       Code = "merge-conflict"
+	ForeignAuthor       Code = "foreign-author"
+	ForeignRepository   Code = "foreign-repository"
+	UnexpectedBase      Code = "unexpected-base"
+	ForeignPush         Code = "foreign-push"
+	PushHistoryBehind   Code = "push-history-behind"
+	UnverifiedCommit    Code = "unverified-commit"
+	WorkflowChange      Code = "workflow-change"
+	SecretChange        Code = "secret-change"
+	NeverApprovePath    Code = "never-approve-path"
+	NeverApprovePackage Code = "never-approve-package"
+	PackageFile         Code = "package-file"
+	UnexpectedChange    Code = "unexpected-change"
+	NoUpdate            Code = "no-update"
+	TitleMismatch       Code = "title-mismatch"
+	UnknownKind         Code = "unknown-kind"
+	NotAllowed          Code = "not-allowed"
+	ChecksUnconfigured  Code = "checks-unconfigured"
+	CheckMissing        Code = "check-missing"
+	CheckPending        Code = "check-pending"
+	CheckFailed         Code = "check-failed"
+	RegistryUnreachable Code = "registry-unreachable"
+	ReleaseMissing      Code = "release-missing"
+	ReleaseWithdrawn    Code = "release-withdrawn"
+	ReleaseSuperseded   Code = "release-superseded"
+	ContentMismatch     Code = "content-mismatch"
+	ContentUnverified   Code = "content-unverified"
+	ContentGone         Code = "content-gone"
+	TagWentBack         Code = "tag-went-back"
+	TagWasMissing       Code = "tag-was-missing"
+	QuicklyReplaced     Code = "quickly-replaced"
+	Soaking             Code = "soaking"
+	AdvisoriesUnscanned Code = "advisories-unscanned"
+	ScanImpossible      Code = "scan-impossible"
+	AdvisoryIntroduced  Code = "advisory-introduced"
+	MoreVulnerable      Code = "more-vulnerable"
+	PackagesUnjudged    Code = "packages-unjudged"
+	ProgramMissing      Code = "program-missing"
+	NotCovered          Code = "not-covered"
+	EvidenceMissing     Code = "evidence-missing"
+	TagMoved            Code = "tag-moved"
+	CommitNotOnBranch   Code = "commit-not-on-branch"
+	OldVersionWrong     Code = "old-version-wrong"
+	ActionUnreadable    Code = "action-unreadable"
+	ActionDiffers       Code = "action-differs"
+	RepositoryReplaced  Code = "repository-replaced"
 )
 
 // Codes of the checks on a reviewer's verdict, or on whether one is needed.
@@ -112,7 +112,7 @@ var compiledChecks = []compiledCheck{
 	{NotAllowed, NeedsPerson, examination.notAllowed},
 	{ChecksUnconfigured, Hold, examination.checksUnconfigured},
 	{CheckMissing, Hold, examination.checkMissing},
-	{CheckPending, Hold, checksIn(facts.CheckPending)},
+	{CheckPending, Hold, examination.pendingChecks},
 	{CheckFailed, Hold, checksIn(facts.CheckFailed)},
 	{RegistryUnreachable, Hold, releasesThat(unreachable)},
 	{ReleaseMissing, Hold, releasesThat(missing)},
@@ -137,8 +137,8 @@ var compiledChecks = []compiledCheck{
 	{CommitNotOnBranch, NeedsPerson, actionsThat(notOnBranch)},
 	{OldVersionWrong, NeedsPerson, actionsThat(oldVersionWrong)},
 	{ActionUnreadable, NeedsPerson, actionsThat(actionUnreadable)},
-	{ActionUseBroken, NeedsPerson, actionsThat(actionBroken)},
-	{ActionReachesFurther, NeedsPerson, actionsThat(actionReaches)},
+	{ActionDiffers, NeedsPerson, actionsThat(actionDiffers)},
+	{RepositoryReplaced, NeedsPerson, releasesThat(repositoryReplaced)},
 }
 
 var (
@@ -349,6 +349,16 @@ func (e examination) checkMissing() []string {
 		})
 		if !passed {
 			found = append(found, fmt.Sprintf("%s has not passed, or was not reported by App %d", required.Name, required.AppID))
+		}
+	}
+	return found
+}
+
+func (e examination) pendingChecks() []string {
+	var found []string
+	for _, check := range e.snapshot.Checks {
+		if _, ignored := e.policy.ignoredWhilePending(check); check.State == facts.CheckPending && !ignored {
+			found = append(found, check.Name)
 		}
 	}
 	return found

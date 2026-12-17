@@ -202,7 +202,8 @@ func replacement(current string, published time.Time, candidates []candidate) (n
 	return name, at
 }
 
-func compareDigest(pinned, published string) facts.ContentState {
+// CompareDigest compares the digest a change pins with the one a version serves.
+func CompareDigest(pinned, published string) facts.ContentState {
 	switch {
 	case pinned == "" || published == "":
 		return facts.ContentUnverified

@@ -59,6 +59,18 @@ func TestParseAcceptsEveryCredential(t *testing.T) {
 	}
 }
 
+func TestParseReadsRendering(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "rendering: {worker_url: \"http://worker.example:8081\", not_reversible_label: stay, repositories: {Acme/Shop: [{chart: \"deploy/*\", values: [../a.yaml], skip_crds: true}, {kustomization: apps}]}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rules := parsed.Rendering.Repositories["Acme/Shop"]; len(rules) != 2 || !rules[0].SkipCRDs || rules[1].Kustomization != "apps" || parsed.Rendering.NotReversibleLabel != "stay" {
+		t.Errorf("rendering = %+v", parsed.Rendering)
+	}
+}
+
 func TestParseReadsPrivateModules(t *testing.T) {
 	t.Parallel()
 
@@ -93,6 +105,9 @@ func TestParseRefuses(t *testing.T) {
 		{"API URL of another scheme", fileLogin, "{api_url: \"ftp://api.example\", token_file: /a}", "api_url"},
 		{"API URL without a host", fileLogin, "{api_url: \"https:///path\", token_file: /a}", "api_url"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
+		{"no worker", "version: 1\n", "version: 1\nrendering: {}\n", "rendering.worker_url"},
+		{"rendering of another repository", "version: 1\n", "version: 1\nrendering: {worker_url: http://worker.example, repositories: {acme/other: []}}\n", "not listed in repositories"},
+		{"bad rendering rule", "version: 1\n", "version: 1\nrendering: {worker_url: http://worker.example, repositories: {acme/shop: [{chart: a}, {}]}}\n", "acme/shop: entry 2: needs exactly one"},
 		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
 		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
 		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},

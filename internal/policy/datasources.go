@@ -97,12 +97,12 @@ func actionUnreadable(_ facts.Update, action facts.ActionChange) []string {
 	return one(action.Unreadable != "", "%s", action.Unreadable)
 }
 
-func actionBroken(_ facts.Update, action facts.ActionChange) []string {
-	return action.Broken
+func actionDiffers(_ facts.Update, action facts.ActionChange) []string {
+	return action.Differs
 }
 
-func actionReaches(_ facts.Update, action facts.ActionChange) []string {
-	return action.Reaches
+func repositoryReplaced(release facts.Release) (string, bool) {
+	return "the name of its repository belonged to another repository before", release.AnotherRepository
 }
 
 // tagMoved refuses any sign that the version of an action ever meant another

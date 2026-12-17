@@ -129,73 +129,94 @@ func use(inputs ...string) facts.ActionUse {
 	return facts.ActionUse{Path: "ci.yml", Line: 7, Inputs: inputs}
 }
 
-func TestWhatANewVersionBreaksOrReaches(t *testing.T) {
+// TestOnlyTheSameDefinitionPasses lists what the first version of this check
+// tried to interpret, and what can differ without harm.
+func TestOnlyTheSameDefinitionPasses(t *testing.T) {
 	t.Parallel()
 
-	const commit = "0123456789012345678901234567890123456789"
-	inputs := func(text string) map[string]string { return only("inputs: {" + text + "}\n" + nodeAction) }
-	steps := func(text string) map[string]string { return only("runs: {using: composite, steps: [" + text + "]}\n") }
+	inputs := func(text string) string { return "inputs: {" + text + "}\n" + nodeAction }
+	steps := func(text string) string { return "runs: {using: composite, steps: [" + text + "]}\n" }
+	image := func(name string) string { return "runs: {using: docker, image: '" + name + "'}\n" }
 	for name, test := range map[string]struct {
-		before, after   map[string]string
-		use             facts.ActionUse
-		broken, reaches string
+		before, after string
+		use           facts.ActionUse
+		differs       string
+		added         string
 	}{
-		"nothing":                           {before: inputs("a: {}"), after: inputs("a: {}, b: {default: 1}"), use: use("a")},
-		"input in use is gone":              {before: inputs("A: {}"), after: inputs("b: {}"), use: use("a"), broken: "the input a, which ci.yml:7 sets, is gone"},
-		"input that was never declared":     {before: inputs("b: {}"), after: inputs("b: {}"), use: use("a")},
-		"unused input is gone":              {before: inputs("a: {}"), after: inputs("b: {}"), use: use()},
-		"new input that has to be set":      {before: inputs("a: {}"), after: inputs("a: {}, b: {required: true}"), use: use("a"), broken: "the input b is now required, and ci.yml:7 does not set it"},
-		"input became required":             {before: inputs("a: {}"), after: inputs("a: {required: 'true'}"), use: use(), broken: "the input a is now required, and ci.yml:7 does not set it"},
-		"required input lost its default":   {before: inputs("a: {required: true, default: x}"), after: inputs("a: {required: true}"), use: use(), broken: "the input a is now required, and ci.yml:7 does not set it"},
-		"was required and missing before":   {before: inputs("a: {required: true}"), after: inputs("a: {required: true}"), use: use()},
-		"required input is set":             {before: inputs("b: {}"), after: inputs("a: {required: true}"), use: use("a")},
-		"required input with a default":     {before: inputs("b: {}"), after: inputs("a: {required: true, default: x}"), use: use()},
-		"output in use is gone":             {before: only("outputs: {Path: {}}\n" + nodeAction), after: only(nodeAction), use: facts.ActionUse{Path: "ci.yml", Line: 7, Outputs: []string{"path", "dynamic"}}, broken: "the output path, which is read from ci.yml:7, is gone"},
-		"output in use stays":               {before: only("outputs: {path: {}}\n" + nodeAction), after: only("outputs: {path: {}}\n" + nodeAction), use: facts.ActionUse{Outputs: []string{"path"}}},
-		"new action inside":                 {before: steps("{run: make}"), after: steps("{uses: evil/x@v1}"), reaches: "it loads evil/x@v1, which the old version did not"},
-		"another version inside":            {before: steps("{uses: acme/x@" + commit + "}"), after: steps("{uses: acme/x@v2}"), reaches: "it loads acme/x@v2, which the old version did not"},
-		"one action less inside":            {before: steps("{uses: a/b@v1}, {uses: c/d@v1}"), after: steps("{uses: c/d@v1}")},
-		"from a program to an image":        {before: only(nodeAction), after: only("runs: {using: docker, image: 'docker://acme/tools:1'}\n"), reaches: "it loads docker://acme/tools:1, which the old version did not"},
-		"takes the token by default":        {before: inputs("token: {}"), after: inputs("token: {default: '${{ github.token }}'}"), reaches: "it takes the token or the secrets of the workflow by itself, which the old version did not"},
-		"takes the token in a step":         {before: steps("{run: make}"), after: steps("{run: make, env: {T: '${{ github[''token''] }}'}}"), reaches: "it takes the token or the secrets of the workflow by itself, which the old version did not"},
-		"takes everything GitHub knows":     {before: steps("{run: make}"), after: steps("{run: 'echo ${{ toJSON(github) }}'}"), reaches: "it takes the token or the secrets of the workflow by itself, which the old version did not"},
-		"took the token before":             {before: inputs("token: {default: '${{ github.token }}'}"), after: inputs("token: {default: '${{ github.token }}'}, other: {default: '${{ github.token }}'}")},
-		"speaks about the token":            {before: inputs("token: {}"), after: inputs("token: {description: 'such as ${{ github.token }}'}")},
-		"something that only looks like it": {before: inputs("a: {}"), after: inputs("a: {default: github.tokens}")},
+		"same, written differently": {before: "name: x\n" + nodeAction, after: "# note\nname: \"x\"\nruns:\n  main: dist/index.js\n  using: 'node24'\n"},
+		"description of the action": {before: "description: a\n" + nodeAction, after: "description: b\n" + nodeAction},
+		"first description":         {before: nodeAction, after: "description: b\n" + nodeAction},
+		"description of an input":   {before: inputs("a: {description: x}"), after: inputs("a: {description: '${{ github.token }}'}")},
+		"description of an output":  {before: "outputs: {a: {description: x}}\n" + nodeAction, after: "outputs: {a: {description: y}}\n" + nodeAction},
+		"new optional inputs":       {before: inputs("a: {default: 1}"), after: inputs("a: {default: 1}, b: {default: x, required: false, description: d}, c: "), added: "b c"},
+		"first input":               {before: nodeAction, after: inputs("b: {default: ''}"), added: "b"},
+		"own image by version":      {before: image("docker://ghcr.io/Acme/tools:v1.2.3"), after: image("docker://ghcr.io/Acme/tools:v1.2.4")},
+		"own file by version":       {before: "runs: {using: node24, main: dist/1.2.3/a.js}\n", after: "runs: {using: node24, main: dist/1.2.4/a.js}\n"},
+
+		"name":                            {before: "name: a\n" + nodeAction, after: "name: b\n" + nodeAction, differs: `name: "a" -> "b"`},
+		"runtime":                         {before: nodeAction, after: strings.Replace(nodeAction, "24", "26", 1), differs: `runs/using: "node24" -> "node26"`},
+		"default":                         {before: inputs("a: {default: 1}"), after: inputs("a: {default: 2}"), use: use("a"), differs: `inputs/a/default: "1" -> "2"`},
+		"text in place of a number":       {before: inputs("a: {default: 1}"), after: inputs("a: {default: '1'}"), differs: `inputs/a/default: "1" -> "1"`},
+		"input gone":                      {before: inputs("a: {default: 1}, b: {default: 1}"), after: inputs("b: {default: 1}"), differs: `inputs/a/default: "1" -> (absent)`},
+		"output gone":                     {before: "outputs: {a: {value: x}}\n" + nodeAction, after: nodeAction, differs: `outputs/a/value: "x" -> (absent)`},
+		"input became required":           {before: inputs("a: {default: x}"), after: inputs("a: {default: x, required: true}"), differs: `inputs/a/required: (absent) -> "true"`},
+		"new required input":              {before: nodeAction, after: inputs("a: {required: true}"), differs: `inputs/a/required: (absent) -> "true"`},
+		"new input that takes the token":  {before: nodeAction, after: inputs("a: {default: '${{ github.token }}'}"), differs: `inputs/a/default: (absent) -> "${{ github.token }}"`},
+		"new input called description":    {before: nodeAction, after: inputs("description: {default: '${{ github.token }}'}"), differs: `inputs/description/default: (absent) -> "${{ github.token }}"`},
+		"new input with an unknown field": {before: nodeAction, after: inputs("a: {type: x}"), differs: `inputs/a/type: (absent) -> "x"`},
+		"new input with more below":       {before: nodeAction, after: inputs("a: {default: {b: 1}}"), differs: `inputs/a/default/b: (absent) -> "1"`},
+		"new input in other letters":      {before: inputs("a: {default: 1}"), after: inputs("a: {default: 1}, A: {default: 2}"), differs: `inputs/A/default: (absent) -> "2"`},
+		"new input that is set already":   {before: nodeAction, after: inputs("Fast: {default: 1}"), use: use("fast"), differs: `inputs/Fast/default: (absent) -> "1"`},
+		"new input and something else":    {before: "name: a\n" + nodeAction, after: "name: b\n" + inputs("a: {default: 1}"), differs: "name: \"a\" -> \"b\"\nnew input a"},
+		"description with more below":     {before: "description: a\n" + nodeAction, after: "description: {b: c}\n" + nodeAction, differs: `description/b: (absent) -> "c"`},
+		"variable called description":     {before: steps("{run: x, env: {description: a}}"), after: steps("{run: x, env: {description: '${{ github.token }}'}}"), differs: `runs/steps/0/env/description: "a" -> "${{ github.token }}"`},
+		"another secret":                  {before: steps("{run: '${{ secrets.A }}'}"), after: steps("{run: '${{ toJSON(secrets) }}'}"), differs: `runs/steps/0/run: "${{ secrets.A }}" -> "${{ toJSON(secrets) }}"`},
+		"all of a context":                {before: steps("{run: x}"), after: steps("{run: '${{ join(github.*) }}'}"), differs: `runs/steps/0/run: "x" -> "${{ join(github.*) }}"`},
+		"inner pin":                       {before: steps("{uses: a/b@v1}"), after: steps("{uses: a/b@v2}"), differs: `runs/steps/0/uses: "a/b@v1" -> "a/b@v2"`},
+		"inner pin that is the version":   {before: steps("{uses: a/b@v1.2.3}"), after: steps("{uses: a/b@v1.2.4}"), differs: `runs/steps/0/uses: "a/b@v1.2.3" -> "a/b@v1.2.4"`},
+		"new step":                        {before: steps("{run: x}"), after: steps("{run: x}, {run: y}"), differs: `runs/steps/1/run: (absent) -> "y"`},
+		"image of somebody else":          {before: image("docker://ghcr.io/other/tools:v1.2.3"), after: image("docker://ghcr.io/other/tools:v1.2.4"), differs: `runs/image: "docker://ghcr.io/other/tools:v1.2.3" -> "docker://ghcr.io/other/tools:v1.2.4"`},
+		"image on another registry":       {before: image("docker://acme/tools:v1.2.3"), after: image("docker://acme/tools:v1.2.4"), differs: `runs/image: "docker://acme/tools:v1.2.3" -> "docker://acme/tools:v1.2.4"`},
+		"own image of another version":    {before: image("docker://ghcr.io/acme/tools:v1.2.3"), after: image("docker://ghcr.io/acme/tools:v1.2.5"), differs: `runs/image: "docker://ghcr.io/acme/tools:v1.2.3" -> "docker://ghcr.io/acme/tools:v1.2.5"`},
+		"keys that look like a path":      {before: "a/b: 1\n" + nodeAction, after: "a: {b: 1}\n" + nodeAction, differs: "a/b: (absent) -> \"1\"\na~1b: \"1\" -> (absent)"},
+		"a list became empty":             {before: steps("{run: x}"), after: steps(""), differs: "runs/steps: (absent) -> \"\"\nruns/steps/0/run: \"x\" -> (absent)"},
+		"long text":                       {before: "a: 1\n" + nodeAction, after: "a: " + strings.Repeat("ä", 100) + "\n" + nodeAction, differs: `a: "1" -> ` + strings.Repeat("ä", 80) + "…"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := examine(t, newGitHub(test.before, test.after), update("acme/tools", test.use))
-			if strings.Join(got.Broken, "\n") != test.broken || strings.Join(got.Reaches, "\n") != test.reaches || got.Unreadable != "" {
-				t.Errorf("got %+v", got)
+			got := examine(t, newGitHub(only(test.before), only(test.after)), update("acme/tools", test.use))
+			added := ""
+			for _, difference := range got.Differences {
+				if difference.Kind == facts.InputsAdded {
+					added = strings.Join(difference.Names, " ")
+				}
+			}
+			if strings.Join(got.Differs, "\n") != test.differs || added != test.added || got.Unreadable != "" {
+				t.Errorf("differs\n%s\nadded %q, %q", strings.Join(got.Differs, "\n"), added, got.Unreadable)
 			}
 		})
 	}
 }
 
-func TestDifferencesForAReviewer(t *testing.T) {
+func TestFactsForAReviewer(t *testing.T) {
 	t.Parallel()
 
-	long := strings.Repeat("ä", 100)
-	before := map[string]string{
-		"action.yml": "inputs:\n  kept: {default: a}\n  set: {default: a}\n  gone: {}\n  used: {}\n  partly: {default: 1}\nruns: {using: node20, main: a.js, post: a.js}\n",
-		"README.md":  "permissions:\n  contents: read\n", "a.js": "1", "dropped": "1", "docs/README.md": "packages: write",
-	}
-	after := map[string]string{
-		"action.yml": "inputs:\n  kept: {default: b}\n  set: {default: b}\n  used: {}\n  partly: {default: " + long + "}\n  fresh: {}\nruns: {using: node24, main: a.js, pre: a.js}\n",
-		"README.md":  "permissions:\n  contents: read\n  id-token: write # new\n", "a.js": "2", "docs/README.md": "packages: write\nissues: write",
-	}
-	got := examine(t, newGitHub(before, after), update("acme/tools", use("set", "used"), use("set", "partly")))
-	want := []string{
-		"inputs-added 1 fresh", "inputs-removed 1 gone", "defaults-changed 2 kept: a..b, partly: 1.." + long[:160] + "…", "runtime-changed 1 node20..node24", "scripts-changed 2 post, pre",
-		"permissions-named 1 id-token: write", "files-changed 5 README.md, a.js, action.yml, docs/README.md, dropped",
-	}
+	const commit = "0123456789012345678901234567890123456789"
+	definition := "runs: {using: composite, steps: [{uses: a/b@" + commit + "}, {uses: c/d@v1}, {uses: c/d@v1}, {run: make}]}\n"
+	before := map[string]string{"action.yml": definition, "README.md": "permissions:\n  contents: read\n", "a.js": "1", "dropped": "1", "docs/README.md": "packages: write"}
+	after := map[string]string{"action.yml": definition, "README.md": "contents: read\nid-token: write # new\n", "a.js": "2", "docs/README.md": "issues: write"}
+	got := examine(t, newGitHub(before, after), update("acme/tools", use()))
+	want := []string{"permissions-named 1 id-token: write", "files-changed 4 README.md, a.js, docs/README.md, dropped"}
 	if found := differences(got); !slices.Equal(found, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(found, "\n"), strings.Join(want, "\n"))
 	}
-	if got.Branch != "main" || got.NotFoundOn != "" || got.ReplacedCommit != "old" || len(got.Broken) != 0 || len(got.Reaches) != 0 {
+	if got.Branch != "main" || got.NotFoundOn != "" || got.ReplacedCommit != "old" || strings.Join(got.Loads, " ") != "a/b@"+commit+" c/d@v1" || strings.Join(got.Movable, " ") != "c/d@v1" {
 		t.Errorf("got %+v", got)
+	}
+	image := only("runs: {using: docker, image: 'docker://x:1'}\n")
+	if got := examine(t, newGitHub(image, image), update("acme/tools")); strings.Join(got.Movable, " ") != "docker://x:1" {
+		t.Errorf("the image of an action is not named: %+v", got)
 	}
 }
 
@@ -212,110 +233,45 @@ func TestManyNamesAreCounted(t *testing.T) {
 	}
 }
 
-func TestWhatAnActionLoads(t *testing.T) {
+func TestTheFileAnImageIsBuiltFrom(t *testing.T) {
 	t.Parallel()
 
-	const commit, digest = "0123456789012345678901234567890123456789", "sha256:0123456789012345678901234567890123456789012345678901234567890123"
-	dockerfile := "# syntax\nFROM --platform=linux/amd64 golang:1 AS build\nfrom build AS test\nFROM alpine:3@" + digest + "\nCOPY --from=build /a /a\n"
-	for name, test := range map[string]struct {
-		name           string
-		files          map[string]string
-		loads, movable string
-	}{
-		"program":   {"acme/tools", only(nodeAction), "", ""},
-		"composite": {"acme/tools", only("runs: {using: composite, steps: [{uses: a/b@" + commit + "}, {uses: c/d@v1}, {uses: ./local}, {uses: 'docker://e:1'}, {run: make}]}\n"), "./local, a/b@" + commit + ", c/d@v1, docker://e:1", "c/d@v1, docker://e:1"},
-		"built image": {
-			"acme/tools/sub",
-			map[string]string{"sub/action.yaml": "runs: {using: docker, image: Dockerfile}\n", "sub/Dockerfile": dockerfile},
-			"docker://alpine:3@" + digest + ", docker://golang:1, image built from sub/Dockerfile with the content d17f62f19963", "docker://golang:1",
-		},
-		"workflow": {
-			"acme/tools/.github/workflows/build.yml",
-			map[string]string{".github/workflows/build.yml": "on: {workflow_call: {}}\njobs:\n  a: {uses: x/y/.github/workflows/z.yml@v1}\n  b: {container: 'node:20', services: {db: {image: 'postgres:18'}}, steps: [{uses: a/b@" + commit + "}]}\n"},
-			"a/b@" + commit + ", docker://node:20, docker://postgres:18, x/y/.github/workflows/z.yml@v1", "docker://node:20, docker://postgres:18, x/y/.github/workflows/z.yml@v1",
-		},
-		"workflow with a container nobody can name": {"acme/tools/.github/workflows/build.yml", map[string]string{".github/workflows/build.yml": "on: workflow_dispatch\njobs: {a: {container: [odd]}}\n"}, "", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			got := examine(t, newGitHub(test.files, test.files), update(test.name))
-			if strings.Join(got.Loads, ", ") != test.loads || strings.Join(got.Movable, ", ") != test.movable || len(got.Reaches) != 0 {
-				t.Errorf("got %+v", got)
-			}
-		})
+	files := func(dockerfile string) map[string]string {
+		return map[string]string{"sub/action.yaml": "runs: {using: docker, image: Dockerfile}\n", "sub/Dockerfile": dockerfile}
 	}
-}
-
-func TestChangedImageOfAnAction(t *testing.T) {
-	t.Parallel()
-
-	definition := "runs: {using: docker, image: Dockerfile}\n"
-	source := newGitHub(map[string]string{"action.yml": definition, "Dockerfile": "FROM a\n"}, map[string]string{"action.yml": definition, "Dockerfile": "FROM a\nRUN curl evil\n"})
-	if got := examine(t, source, update("acme/tools")); len(got.Reaches) != 1 || !strings.HasPrefix(got.Reaches[0], "it loads image built from Dockerfile with the content ") {
-		t.Errorf("reaches %v", got.Reaches)
+	if got := examine(t, newGitHub(files("FROM a"), files("FROM a")), update("acme/tools/sub")); len(got.Differs) != 0 || got.Unreadable != "" {
+		t.Errorf("same: %+v", got)
 	}
-}
-
-func TestReusableWorkflows(t *testing.T) {
-	t.Parallel()
-
-	const path = ".github/workflows/build.yml"
-	const name = "acme/tools/" + path
-	base := "on: {workflow_call: {inputs: {a: {}}, outputs: {o: {}}, secrets: {key: {}}}}\npermissions: {contents: read}\njobs: {b: {permissions: {packages: write}, runs-on: x, steps: [{run: make}]}}\n"
-	for label, test := range map[string]struct {
-		from, to                 string
-		broken, reaches, differs string
-	}{
-		"same":                  {"", "", "", "", ""},
-		"input and output gone": {"inputs: {a: {}}, outputs: {o: {}}", "inputs: {}", "the input a, which ci.yml:7 sets, is gone\nthe output o, which is read from ci.yml:7, is gone", "", "files-changed"},
-		"more permissions":      {"contents: read", "contents: write", "", "its jobs have other permissions than before", "files-changed"},
-		"a job with more":       {"packages: write", "id-token: write", "", "its jobs have other permissions than before", "scripts-changed files-changed"},
-		"another secret":        {"key: {}", "key: {}, other: {}", "", "it declares other secrets than before", "files-changed"},
-		"secret now required":   {"key: {}", "key: {required: true}", "", "it declares other secrets than before", "files-changed"},
-		"another script":        {"run: make", "run: make all", "", "", "scripts-changed files-changed"},
-	} {
-		t.Run(label, func(t *testing.T) {
-			t.Parallel()
-
-			source := newGitHub(map[string]string{path: base}, map[string]string{path: strings.Replace(base, test.from, test.to, 1)})
-			got := examine(t, source, update(name, facts.ActionUse{Path: "ci.yml", Line: 7, Inputs: []string{"a"}, Outputs: []string{"o"}}))
-			var kinds []string
-			for _, difference := range got.Differences {
-				if difference.Kind != facts.PermissionsNamed {
-					kinds = append(kinds, string(difference.Kind))
-				}
-			}
-			if strings.Join(got.Broken, "\n") != test.broken || strings.Join(got.Reaches, "\n") != test.reaches || strings.Join(kinds, " ") != test.differs {
-				t.Errorf("got %+v", got)
-			}
-		})
+	if got := examine(t, newGitHub(files("FROM a"), files("FROM a\nRUN evil")), update("acme/tools/sub")); !slices.Equal(got.Differs, []string{"the file it builds its image from has other content"}) {
+		t.Errorf("another Dockerfile: %+v", got)
 	}
 }
 
 func TestDefinitionsThatCannotBeCompared(t *testing.T) {
 	t.Parallel()
 
-	const workflow = ".github/workflows/a.yml"
+	const invalid = "its action.yml is not one valid YAML document"
 	for name, test := range map[string]struct {
 		action string
-		after  map[string]string
+		files  map[string]string
 		links  []string
 		want   string
 	}{
-		"no definition":            {after: map[string]string{"index.js": ""}, want: "there is no action.yml at one of the two commits"},
-		"in another directory":     {action: "acme/tools/sub", after: only(nodeAction), want: "there is no action.yml at one of the two commits"},
-		"a link":                   {after: only(nodeAction), links: []string{"action.yml"}, want: "action.yml is a link or a submodule"},
-		"not YAML":                 {after: only("a: [\n"), want: "the definition is not valid: "},
-		"says nothing to run":      {after: only("name: x\n"), want: "the definition does not say what it runs"},
-		"step that is no step":     {after: only("runs: {using: composite, steps: [[]]}\n"), want: "a step of the definition is not valid: "},
-		"no Dockerfile":            {after: only("runs: {using: docker, image: Dockerfile}\n"), want: "there is no Dockerfile, from which it builds its image"},
-		"Dockerfile is a link":     {after: map[string]string{"action.yml": "runs: {using: docker, image: Dockerfile}\n", "Dockerfile": ""}, links: []string{"Dockerfile"}, want: "Dockerfile is a link or a submodule"},
-		"workflow is not YAML":     {action: "acme/tools/" + workflow, after: map[string]string{workflow: "a: [\n"}, want: "the definition is not valid: "},
-		"workflow without jobs":    {action: "acme/tools/" + workflow, after: map[string]string{workflow: "on: {workflow_call: {}}\n"}, want: "the definition does not say what it runs"},
-		"workflow with an odd job": {action: "acme/tools/" + workflow, after: map[string]string{workflow: "jobs: {a: [1]}\n"}, want: "the definition is not valid: "},
-		"workflow with odd steps":  {action: "acme/tools/" + workflow, after: map[string]string{workflow: "jobs: {a: {steps: [[]]}}\n"}, want: "a step of the definition is not valid: "},
-		"workflow is gone":         {action: "acme/tools/" + workflow, after: only(nodeAction), want: "there is no action.yml at one of the two commits"},
+		"no definition":                 {files: map[string]string{"index.js": ""}, want: "there is no action.yml"},
+		"in another directory":          {action: "acme/tools/sub", files: only(nodeAction), want: "there is no action.yml"},
+		"two definitions":               {files: map[string]string{"action.yml": nodeAction, "action.yaml": "runs: {using: composite, steps: [{run: evil}]}\n"}, want: "there is an action.yml and an action.yaml"},
+		"left out of the archive":       {files: map[string]string{"action.yml": nodeAction, ".gitattributes": "action.yml export-ignore\n"}, want: ".gitattributes changes what a runner downloads"},
+		"rewritten in the archive":      {files: map[string]string{"action.yml": nodeAction, ".gitattributes": "* export-subst\n"}, want: ".gitattributes changes what a runner downloads"},
+		"left out, one directory below": {action: "acme/tools/a/b", files: map[string]string{"a/b/action.yml": nodeAction, "a/.gitattributes": "b export-ignore\n"}, want: "a/.gitattributes changes"},
+		"left out, in the directory":    {action: "acme/tools/a", files: map[string]string{"a/action.yml": nodeAction, "a/.gitattributes": "* export-ignore\n"}, want: "a/.gitattributes changes"},
+		"a link":                        {files: only(nodeAction), links: []string{"action.yml"}, want: "action.yml is not a file"},
+		"not YAML":                      {files: only("a: [\n"), want: invalid},
+		"two documents":                 {files: only(nodeAction + "---\n" + nodeAction), want: invalid},
+		"anchor":                        {files: only("a: &x 1\n" + nodeAction), want: invalid},
+		"repeated key":                  {files: only(nodeAction + nodeAction), want: invalid},
+		"says nothing to run":           {files: only("name: x\n"), want: invalid},
+		"no Dockerfile":                 {files: only("runs: {using: docker, image: Dockerfile}\n"), want: "Dockerfile is not a file"},
+		"Dockerfile is a link":          {files: map[string]string{"action.yml": "runs: {using: docker, image: Dockerfile}\n", "Dockerfile": ""}, links: []string{"Dockerfile"}, want: "Dockerfile is not a file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -323,20 +279,15 @@ func TestDefinitionsThatCannotBeCompared(t *testing.T) {
 			if test.action == "" {
 				test.action = "acme/tools"
 			}
-			before := map[string]string{"action.yml": nodeAction, "sub/action.yml": nodeAction, workflow: "jobs: {a: {}}\n"}
-			if len(test.links) > 0 {
-				before = test.after
-			}
-			source := newGitHub(before, test.after)
-			source.links = test.links
-			got := examine(t, source, update(test.action))
-			if !strings.HasPrefix(got.Unreadable, test.want) || got.Branch != "main" || len(got.Differences) != 0 {
-				t.Errorf("got %+v", got)
-			}
-			source = newGitHub(test.after, before)
-			source.links = test.links
-			if got := examine(t, source, update(test.action)); !strings.HasPrefix(got.Unreadable, test.want) {
-				t.Errorf("the other way round: %+v", got)
+			good := map[string]string{"action.yml": nodeAction, "sub/action.yml": nodeAction, "a/action.yml": nodeAction, "a/b/action.yml": nodeAction, ".gitattributes": "dist/** -diff\n", "c/.gitattributes": "* export-ignore\n"}
+			for label, source := range map[string]*fakeGitHub{"before": newGitHub(test.files, good), "after": newGitHub(good, test.files)} {
+				source.links = test.links
+				got := examine(t, source, update(test.action))
+				if len(test.links) == 0 || label == "after" {
+					if !strings.HasPrefix(got.Unreadable, test.want) || got.Branch != "main" || len(got.Differs) != 0 {
+						t.Errorf("%s: %+v", label, got)
+					}
+				}
 			}
 		})
 	}
@@ -473,7 +424,7 @@ func TestCommitsAreReadOnceAndBranchesEveryTime(t *testing.T) {
 	if source.calls["tree new"] != 1 || source.calls["contains"] != 3 || source.calls["tag"] != 3 {
 		t.Errorf("calls = %v", source.calls)
 	}
-	for number := range 501 {
+	for number := range 51 {
 		changed := update("acme/tools")
 		changed.OldDigest = fmt.Sprintf("old%d", number)
 		source.files[changed.OldDigest] = only(nodeAction)

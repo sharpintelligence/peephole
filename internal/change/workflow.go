@@ -18,20 +18,17 @@ const (
 	stepsKey          = "steps"
 	usesKey           = "uses"
 	withKey           = "with"
-	idKey             = "id"
 	localPrefix       = "./"
 	dockerPrefix      = "docker://"
 )
 
 var (
 	// Any other key could give the step or job a meaning peephole does not know.
-	stepKeys = []string{idKey, "if", "name", usesKey, withKey, "env", "continue-on-error", "timeout-minutes"}
-	jobKeys  = []string{"name", usesKey, withKey, "secrets", "needs", "if", "permissions", "strategy", "concurrency"}
+	stepKeys = []string{"id", "if", "name", usesKey, withKey, "env", "continue-on-error", "timeout-minutes"}
 
-	pinnedAction     = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)@([0-9a-f]{40})$`)
-	reusableWorkflow = regexp.MustCompile(`^[^/]+/[^/]+/\.github/workflows/[^/]+\.ya?ml$`)
-	versionComment   = regexp.MustCompile(`^( +# *)(\S+)$`)
-	fullVersion      = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.+][0-9A-Za-z.+-]+)?$`)
+	pinnedAction   = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)@([0-9a-f]{40})$`)
+	versionComment = regexp.MustCompile(`^( +# *)(\S+)$`)
+	fullVersion    = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.+][0-9A-Za-z.+-]+)?$`)
 )
 
 // IsWorkflow reports whether GitHub runs a file as a workflow.
@@ -40,18 +37,15 @@ func IsWorkflow(filePath string) bool {
 	return path.Dir(filePath) == workflowDirectory && (extension == ".yml" || extension == ".yaml")
 }
 
-// place is one "uses" of a workflow, with the step or job it belongs to. Scope
-// is where the outputs of the step or job can be read.
+// place is one "uses" of a workflow, with the step or job it belongs to.
 type place struct {
-	value   *yaml.Node
-	owner   map[string]*yaml.Node
-	ofJob   bool
-	outputs *regexp.Regexp
-	scope   *yaml.Node
+	value *yaml.Node
+	owner map[string]*yaml.Node
+	ofJob bool
 }
 
-// readWorkflow finds actions and reusable workflows that moved from one
-// commit to another, together with the version in the comment behind it. It
+// readWorkflow finds actions that moved from one commit to another, together
+// with the version in the comment behind it. It
 // looks only where GitHub reads "uses".
 func readWorkflow(before, after []byte) (pins []pin, problems []string) {
 	old, oldOK := workflowPlaces(before)
@@ -87,13 +81,13 @@ func workflowPlaces(content []byte) ([]place, bool) {
 	}
 	var places []place
 	for index := 0; index < len(jobs.Content); index += 2 {
-		name, job := jobs.Content[index].Value, jobs.Content[index+1]
+		job := jobs.Content[index+1]
 		if job.Kind != yaml.MappingNode {
 			return nil, false
 		}
 		values := entries(job)
 		if uses := values[usesKey]; uses != nil {
-			places = append(places, place{value: uses, owner: values, ofJob: true, scope: root, outputs: outputsOf("needs", name)})
+			places = append(places, place{value: uses, owner: values, ofJob: true})
 		}
 		steps := values[stepsKey]
 		if steps == nil {
@@ -105,18 +99,11 @@ func workflowPlaces(content []byte) ([]place, bool) {
 				fields = entries(step)
 			}
 			if uses := fields[usesKey]; uses != nil {
-				places = append(places, place{value: uses, owner: fields, scope: job, outputs: outputsOf(stepsKey, text(fields, idKey))})
+				places = append(places, place{value: uses, owner: fields})
 			}
 		}
 	}
 	return places, true
-}
-
-func outputsOf(kind, name string) *regexp.Regexp {
-	if name == "" {
-		return nil
-	}
-	return regexp.MustCompile(`(?i)\b` + kind + `\.` + regexp.QuoteMeta(name) + `\.outputs\.([a-z0-9_-]+)`)
 }
 
 func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {
@@ -135,9 +122,11 @@ func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {
 	}
 	name := next[1]
 	switch {
+	case to.ofJob:
+		return refuse("no check covers reusable workflows yet, such as %s", name)
 	case old[1] != name:
 		return refuse("%s is used instead of %s", name, old[1])
-	case path.Clean(name) != name || reusableWorkflow.MatchString(name) != to.ofJob:
+	case path.Clean(name) != name:
 		return refuse("%s is not something that can be used here", name)
 	case old[2] == next[2]:
 		return refuse("the version comment of %s changed and its commit did not", name)
@@ -149,12 +138,8 @@ func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {
 			return refuse("%s is not a full version, and a tag like that may be moved by design", version)
 		}
 	}
-	known := stepKeys
-	if to.ofJob {
-		known = jobKeys
-	}
 	for key := range to.owner {
-		if !slices.Contains(known, key) {
+		if !slices.Contains(stepKeys, key) {
 			return refuse("%s is used with %q, which peephole does not know", name, key)
 		}
 	}
@@ -163,7 +148,7 @@ func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {
 	return pin{
 		datasource: facts.GitHubActions, name: name, edits: []edit{value, comment},
 		before: reference{version: oldComment[2], digest: old[2]}, after: reference{version: nextComment[2], digest: next[2]},
-		use: &facts.ActionUse{Line: to.value.Line, Inputs: inputsOf(to), Outputs: to.usedOutputs()},
+		use: &facts.ActionUse{Line: to.value.Line, Inputs: inputsOf(to)},
 	}, ""
 }
 
@@ -214,27 +199,4 @@ func inputsOf(found place) []string {
 	}
 	slices.Sort(names)
 	return names
-}
-
-func (p place) usedOutputs() []string {
-	if p.outputs == nil {
-		return nil
-	}
-	var names []string
-	for _, match := range p.outputs.FindAllStringSubmatch(strings.Join(scalars(p.scope), lineBreak), -1) {
-		names = append(names, strings.ToLower(match[1]))
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
-}
-
-func scalars(node *yaml.Node) []string {
-	if node.Kind == yaml.ScalarNode {
-		return []string{node.Value}
-	}
-	var values []string
-	for _, child := range node.Content {
-		values = append(values, scalars(child)...)
-	}
-	return values
 }

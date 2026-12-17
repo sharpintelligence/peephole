@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: steward
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: steward
+  template:
+    metadata:
+      labels:
+        app: steward
+    spec:
+      containers:
+        - name: steward
+          image: ghcr.io/acme-example/steward:v2.6.2@sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af
+          env:
+            - {name: STEWARD_REGION, value: "north"}
+            - {name: STEWARD_AGENT_TAG, value: "2.6.1"} # the operator starts its agents with this tag

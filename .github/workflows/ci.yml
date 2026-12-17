@@ -41,6 +41,9 @@ jobs:
     env:
       PEEPHOLE_TEST_DATABASE_URL: postgres://postgres:peephole@localhost:55432/peephole_test?sslmode=disable
       PEEPHOLE_TEST_REQUIRE_DATABASE: "true"
+      PEEPHOLE_TEST_REQUIRE_SANDBOX: "true"
+      PEEPHOLE_HELM: ${{ github.workspace }}/bin/render-tools/helm
+      PEEPHOLE_KUSTOMIZE: ${{ github.workspace }}/bin/render-tools/kustomize
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +66,8 @@ jobs:
           done
           docker logs postgres
           exit 1
+      - name: Get the pinned helm and kustomize
+        run: docker build --target render-tools --output type=local,dest=bin/render-tools .
       - name: Test with at least 95% coverage
         run: |
           go test -race -coverprofile=coverage.out ./...
@@ -133,6 +138,17 @@ jobs:
               exit 1
             fi
           done
+      - name: Start the render worker without any privilege
+        run: |
+          docker buildx build --load --target render-worker -t peephole:render-worker .
+          docker run -d --name render-worker --read-only --tmpfs /tmp --cap-drop ALL --network none \
+            --security-opt no-new-privileges peephole:render-worker
+          for _ in $(seq 30); do
+            docker logs render-worker 2>&1 | grep -q '"tools":\["helm v' && exit 0
+            sleep 1
+          done
+          docker logs render-worker
+          exit 1
       - name: Build the multi-architecture image without pushing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

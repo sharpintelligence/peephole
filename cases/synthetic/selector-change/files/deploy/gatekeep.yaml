@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gatekeep
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gatekeep
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gatekeep
+    spec:
+      containers:
+        - name: gatekeep
+          image: ghcr.io/acme-example/gatekeep:v1.4.1@sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546

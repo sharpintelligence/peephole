@@ -55,6 +55,11 @@ linters:
           disabled: true
         - name: package-comments
           disabled: true
+  exclusions:
+    rules:
+      - path: ^internal/sandbox/
+        linters: [gosec]
+        text: "G103|G115|G204|G304"
 
 formatters:
   enable:

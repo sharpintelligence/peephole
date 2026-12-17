@@ -68,7 +68,7 @@ func needlesFor(updates []facts.Update) needles {
 			add(namedInFull, rest)
 		}
 		if update.OldDigest != "" && update.OldDigest != update.NewDigest {
-			add(namesOldContent, update.OldDigest)
+			add(namesOldContent, hexOf(update.OldDigest))
 		}
 		if name := path.Base(update.Package); len(name) >= shortestName {
 			add(namedByPart, name)

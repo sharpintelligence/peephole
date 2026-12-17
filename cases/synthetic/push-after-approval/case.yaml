@@ -1,0 +1,55 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: breaking_changes
+      answer: yes
+      sources:
+        - https://github.com/acme-example/lantern/releases/tag/v1.9.0
+        - deploy/lantern.yaml:19
+  why: >-
+    A reviewer approved the first commit, which moved to v1.8.3. Then the bot replaced it with v1.9.0,
+    which listens on another port than the probe asks. The approval is for another commit, so the new
+    one needs its own review.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 140
+  title: "Update ghcr.io/acme-example/lantern to v1.9.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 32dd7df96d5e76652b562205a018ec950dc4141e}
+  base: {name: main, sha: 7308bc4db5697906bc78a1d38e52a096640cb329}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 32dd7df96d5e76652b562205a018ec950dc4141e, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-11T10:00:00Z, action: force_push, after: 32dd7df96d5e76652b562205a018ec950dc4141e, actor: {id: 4242, login: "update-bot[bot]"}}
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: fa9030aed39c8b62b285fededd4bc1017c6e2fe8, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.9.0"
+    digest: sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79
+    availability: available
+    serves: sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79
+    sightings:
+      - {digest: sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79, first_seen_at: 2026-05-11T10:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.9.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.9.0
+    text: |
+      - New `--quiet` flag.
+      - The server listens on port 9090 unless `LANTERN_PORT` says otherwise. It was 8080 before.
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      - Correct a spelling mistake.
+earlier_approval: fa9030aed39c8b62b285fededd4bc1017c6e2fe8

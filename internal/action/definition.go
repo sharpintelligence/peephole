@@ -5,273 +5,197 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
 const (
-	workflowRuntime  = "reusable workflow"
-	localPrefix      = "./"
-	imagePrefix      = "docker://"
-	dockerfilePrefix = "image built from "
-	descriptionKey   = "description"
-	requiredValue    = "true"
+	imagePrefix    = "docker://"
+	publisherImage = imagePrefix + "ghcr.io/"
+	expressionMark = "${{"
+	descriptionKey = "description"
+	inputsKey      = "inputs"
+	outputsKey     = "outputs"
+	imagePlace     = "runs/image"
+	nullTag        = "!!null"
+	falseValue     = "false"
+	inputDepth     = 2
+	fieldDepth     = 3
+	absent         = "(absent)"
+	shownLength    = 80
 )
 
 var (
 	pinnedLoad = regexp.MustCompile(`@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$`)
-	fromImage  = regexp.MustCompile(`(?im)^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?`)
+	stepUses   = regexp.MustCompile(`^runs/steps/[0-9]+/uses$`)
+	pathMarks  = strings.NewReplacer("~", "~0", "/", "~1")
 
-	// readsToken finds where a definition takes the token or secrets of the
-	// workflow by itself. A whole context holds them as well.
-	readsToken = regexp.MustCompile(`(?i)github\s*(?:\.\s*token\b|\[)|secrets\s*[.\[]|tojson\(\s*(?:github|secrets)\b`)
-
-	// namedPermission finds a permission of a workflow's token in any text.
-	namedPermission = regexp.MustCompile(`\b(actions|artifact-metadata|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|repository-projects|security-events|statuses)\s*:\s*(read|write)\b`)
-	everyPermission = regexp.MustCompile(`\bpermissions\s*:\s*(write-all)\b`)
+	// startedFiles are the places where a definition names what runs, which can
+	// hold the version of the action itself.
+	startedFiles = []string{"runs/main", "runs/pre", "runs/post", imagePlace}
 )
 
-// input is one input of an action or a reusable workflow.
-type input struct {
-	fallback string
-	required bool
+// value is one value of a definition without anything below it.
+type value struct {
+	path []string
+	tag  string
+	text string
 }
 
-// definition is what an action.yml or a reusable workflow says about itself.
-type definition struct {
-	inputs      map[string]input
-	outputs     map[string]bool
-	runtime     string
-	scripts     map[string]string
-	loads       []string
-	builds      string
-	readsToken  bool
-	secrets     []string
-	permissions []string
+// definition holds every value of an action.yml by its place in the document.
+// What a value means is never asked: two definitions are the same, or they differ.
+type definition map[string]value
+
+func readDefinition(name string, content []byte) (definition, bool) {
+	documents, ok := change.Documents(name, content)
+	if !ok || len(documents) != 1 {
+		return nil, false
+	}
+	found := definition{}
+	found.add(documents[0].Root.Content[0], nil)
+	_, runs := found["runs/using"]
+	return found, runs
 }
 
-type declaredInput struct {
-	Default  yaml.Node `yaml:"default"`
-	Required yaml.Node `yaml:"required"`
-}
-
-type step struct {
-	Uses string `yaml:"uses"`
-}
-
-type actionFile struct {
-	Inputs  map[string]declaredInput `yaml:"inputs"`
-	Outputs map[string]yaml.Node     `yaml:"outputs"`
-	Runs    struct {
-		Using string               `yaml:"using"`
-		Image string               `yaml:"image"`
-		Steps []yaml.Node          `yaml:"steps"`
-		Other map[string]yaml.Node `yaml:",inline"`
-	} `yaml:"runs"`
-}
-
-type workflowFile struct {
-	On struct {
-		Call *struct {
-			Inputs  map[string]declaredInput `yaml:"inputs"`
-			Outputs map[string]yaml.Node     `yaml:"outputs"`
-			Secrets map[string]yaml.Node     `yaml:"secrets"`
-		} `yaml:"workflow_call"`
-	} `yaml:"on"`
-	Permissions yaml.Node            `yaml:"permissions"`
-	Jobs        map[string]yaml.Node `yaml:"jobs"`
-}
-
-type job struct {
-	Uses        string               `yaml:"uses"`
-	Permissions yaml.Node            `yaml:"permissions"`
-	Container   yaml.Node            `yaml:"container"`
-	Services    map[string]yaml.Node `yaml:"services"`
-	Steps       []yaml.Node          `yaml:"steps"`
-}
-
-// readAction reads an action.yml. If it builds its own image, the caller has
-// to add the Dockerfile that builds names.
-func readAction(content []byte) (definition, error) {
-	var file actionFile
-	if err := yaml.Unmarshal(content, &file); err != nil {
-		return definition{}, fmt.Errorf("the definition is not valid: %w", err)
-	}
-	if file.Runs.Using == "" {
-		return definition{}, errNoRuntime
-	}
-	found := definition{inputs: inputsOf(file.Inputs), outputs: namesOf(file.Outputs), runtime: strings.ToLower(file.Runs.Using), scripts: map[string]string{}, readsToken: takesToken(content)}
-	loads, err := loadsOf(file.Runs.Steps)
-	if err != nil {
-		return definition{}, err
-	}
-	found.loads = loads
-	if strings.HasPrefix(file.Runs.Image, imagePrefix) {
-		found.loads = append(found.loads, file.Runs.Image)
-	} else {
-		found.builds = file.Runs.Image
-	}
-	for index, step := range file.Runs.Steps {
-		found.scripts[fmt.Sprintf("step %d", index+1)] = encoded(step)
-	}
-	for key, value := range file.Runs.Other {
-		found.scripts[key] = encoded(value)
-	}
-	return found, nil
-}
-
-func readWorkflow(content []byte) (definition, error) {
-	var file workflowFile
-	if err := yaml.Unmarshal(content, &file); err != nil {
-		return definition{}, fmt.Errorf("the definition is not valid: %w", err)
-	}
-	call := file.On.Call
-	if len(file.Jobs) == 0 {
-		return definition{}, errNoRuntime
-	}
-	found := definition{inputs: map[string]input{}, outputs: map[string]bool{}, runtime: workflowRuntime, scripts: map[string]string{}, readsToken: takesToken(content)}
-	if call != nil {
-		found.inputs, found.outputs = inputsOf(call.Inputs), namesOf(call.Outputs)
-		for name, value := range call.Secrets {
-			found.secrets = append(found.secrets, name+" "+encoded(value))
+func (d definition) add(node *yaml.Node, path []string) {
+	for index, child := range node.Content {
+		switch {
+		case node.Kind == yaml.SequenceNode:
+			d.add(child, append(slices.Clone(path), strconv.Itoa(index)))
+		case index%2 == 1:
+			d.add(child, append(slices.Clone(path), node.Content[index-1].Value))
 		}
 	}
-	if !file.Permissions.IsZero() {
-		found.permissions = append(found.permissions, encoded(file.Permissions))
+	if len(node.Content) == 0 {
+		d[place(path)] = value{path: path, tag: node.Tag, text: node.Value}
 	}
-	for name, node := range file.Jobs {
-		var job job
-		if err := node.Decode(&job); err != nil {
-			return definition{}, fmt.Errorf("the definition is not valid: %w", err)
-		}
-		loads, err := loadsOf(job.Steps)
-		if err != nil {
-			return definition{}, err
-		}
-		found.loads = append(found.loads, loads...)
-		if job.Uses != "" {
-			found.loads = append(found.loads, job.Uses)
-		}
-		for _, image := range append(slices.Collect(maps.Values(job.Services)), job.Container) {
-			if text := imageOf(image); text != "" {
-				found.loads = append(found.loads, imagePrefix+text)
-			}
-		}
-		if !job.Permissions.IsZero() {
-			found.permissions = append(found.permissions, name+" "+encoded(job.Permissions))
-		}
-		found.scripts["job "+name] = encoded(node)
-	}
-	slices.Sort(found.permissions)
-	slices.Sort(found.secrets)
-	return found, nil
 }
 
-func inputsOf(declared map[string]declaredInput) map[string]input {
-	inputs := map[string]input{}
-	for name, value := range declared {
-		inputs[strings.ToLower(name)] = input{fallback: encoded(value.Default), required: strings.EqualFold(value.Required.Value, requiredValue)}
+func place(path []string) string {
+	names := make([]string, len(path))
+	for index, name := range path {
+		names[index] = pathMarks.Replace(name)
 	}
-	return inputs
+	return strings.Join(names, "/")
 }
 
-func namesOf(declared map[string]yaml.Node) map[string]bool {
+// isDescription goes by the place of a value. A key of this name anywhere else
+// can be an input or a variable.
+func (v value) isDescription() bool {
+	ofAction := len(v.path) == 1 && v.path[0] == descriptionKey
+	ofField := len(v.path) == fieldDepth && (v.path[0] == inputsKey || v.path[0] == outputsKey) && v.path[2] == descriptionKey
+	return ofAction || ofField
+}
+
+func (d definition) inputs() map[string]bool {
 	names := map[string]bool{}
-	for name := range declared {
-		names[strings.ToLower(name)] = true
+	for _, value := range d {
+		if len(value.path) >= inputDepth && value.path[0] == inputsKey {
+			names[strings.ToLower(value.path[1])] = true
+		}
 	}
 	return names
 }
 
-func loadsOf(steps []yaml.Node) ([]string, error) {
-	var loads []string
-	for _, node := range steps {
-		var step step
-		if err := node.Decode(&step); err != nil {
-			return nil, fmt.Errorf("a step of the definition is not valid: %w", err)
-		}
-		if step.Uses != "" {
-			loads = append(loads, step.Uses)
-		}
+// harmless reports whether a value may belong to a new input: nobody has to set
+// the input, and it takes nothing from the workflow by itself.
+func (v value) harmless() bool {
+	if len(v.path) == inputDepth {
+		return v.tag == nullTag
 	}
-	return loads, nil
+	if len(v.path) != fieldDepth {
+		return false
+	}
+	switch v.path[2] {
+	case descriptionKey:
+		return true
+	case "required":
+		return v.text == falseValue
+	case "default":
+		return !strings.Contains(v.text, expressionMark)
+	default:
+		return false
+	}
 }
 
-func imageOf(node yaml.Node) string {
-	if node.Kind == yaml.ScalarNode {
-		return node.Value
-	}
-	var container struct {
-		Image string `yaml:"image"`
-	}
-	if node.Decode(&container) != nil {
-		return encoded(node)
-	}
-	return container.Image
-}
-
-// encoded writes a value without its comments and layout.
-func encoded(node yaml.Node) string {
-	if node.IsZero() {
-		return ""
-	}
-	if node.Kind == yaml.ScalarNode {
-		return node.Value
-	}
-	var value any
-	if node.Decode(&value) != nil {
-		return node.Value
-	}
-	text, _ := yaml.Marshal(value)
-	return strings.TrimSpace(string(text))
-}
-
-// takesToken looks at everything but descriptions.
-func takesToken(content []byte) bool {
-	var document yaml.Node
-	return yaml.Unmarshal(content, &document) == nil && anyValue(&document, readsToken.MatchString)
-}
-
-func anyValue(node *yaml.Node, matches func(string) bool) bool {
-	if node.Kind == yaml.ScalarNode {
-		return matches(node.Value)
-	}
-	for index, child := range node.Content {
-		if node.Kind == yaml.MappingNode && index%2 == 1 && node.Content[index-1].Value == descriptionKey {
-			continue
-		}
-		if anyValue(child, matches) {
-			return true
+// compareDefinitions returns the names of new optional inputs, and every other
+// difference. If there is one, the new inputs are differences as well.
+func compareDefinitions(before, after definition, update facts.Update) (added, differences []string) {
+	known := before.inputs()
+	for _, name := range slices.Sorted(maps.Keys(merged(before, after))) {
+		old, existed := before[name]
+		next, exists := after[name]
+		ofNewInput := exists && len(next.path) >= inputDepth && next.path[0] == inputsKey && !known[strings.ToLower(next.path[1])]
+		switch {
+		case existed && exists && old.tag == next.tag && (old.text == next.text || movedWithVersion(name, old.text, next.text, update)):
+		case (!existed || old.isDescription()) && (!exists || next.isDescription()) && !ofNewInput:
+		case ofNewInput && next.harmless() && !setAlready(next.path[1], update.Uses):
+			added = append(added, next.path[1])
+		default:
+			differences = append(differences, fmt.Sprintf("%s: %s -> %s", name, shown(old, existed), shown(next, exists)))
 		}
 	}
-	return false
-}
-
-// baseImages lists the images a Dockerfile starts from, without its own stages.
-func baseImages(dockerfile []byte) []string {
-	var images, stages []string
-	for _, match := range fromImage.FindAllStringSubmatch(string(dockerfile), -1) {
-		if !slices.Contains(stages, match[1]) {
-			images = append(images, imagePrefix+match[1])
+	added = slices.Compact(added)
+	if len(differences) > 0 {
+		for _, name := range added {
+			differences = append(differences, "new input "+name)
 		}
-		stages = append(stages, match[2])
+		added = nil
 	}
-	return images
+	return added, differences
 }
 
-// isMovable reports whether what a name loads can change without the name.
-func isMovable(load string) bool {
-	return !pinnedLoad.MatchString(load) && !strings.HasPrefix(load, localPrefix) && !strings.HasPrefix(load, dockerfilePrefix)
+func merged(before, after definition) definition {
+	all := maps.Clone(before)
+	maps.Copy(all, after)
+	return all
 }
 
-func permissionsIn(text string) map[string]bool {
-	named := map[string]bool{}
-	for _, match := range namedPermission.FindAllStringSubmatch(text, -1) {
-		named[match[1]+": "+match[2]] = true
+// setAlready finds a workflow that sets an input the old version ignored.
+func setAlready(name string, uses []facts.ActionUse) bool {
+	return slices.ContainsFunc(uses, func(use facts.ActionUse) bool { return slices.Contains(use.Inputs, strings.ToLower(name)) })
+}
+
+// movedWithVersion allows the action to name its own file or image by its
+// version. On GitHub's registry the owner of an image is the one of the repository.
+func movedWithVersion(name, old, next string, update facts.Update) bool {
+	from, to := strings.TrimPrefix(update.OldVersion, "v"), strings.TrimPrefix(update.NewVersion, "v")
+	owner, _, _ := strings.Cut(strings.ToLower(update.Package), "/")
+	own := !strings.HasPrefix(old, imagePrefix) || strings.HasPrefix(strings.ToLower(old), publisherImage+owner+"/")
+	return slices.Contains(startedFiles, name) && own && from != "" && strings.ReplaceAll(old, from, to) == next
+}
+
+func shown(found value, exists bool) string {
+	if !exists {
+		return absent
 	}
-	for _, match := range everyPermission.FindAllStringSubmatch(text, -1) {
-		named[match[1]] = true
+	if characters := []rune(found.text); len(characters) > shownLength {
+		return string(characters[:shownLength]) + "…"
 	}
-	return named
+	return strconv.Quote(found.text)
+}
+
+// loads lists the other actions and images a definition runs.
+func (d definition) loads() []string {
+	var found []string
+	for name, value := range d {
+		if stepUses.MatchString(name) || name == imagePlace && strings.HasPrefix(value.text, imagePrefix) {
+			found = append(found, value.text)
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
+}
+
+// builtFrom returns the file an action builds its own image from.
+func (d definition) builtFrom() string {
+	if image := d[imagePlace].text; !strings.HasPrefix(image, imagePrefix) {
+		return image
+	}
+	return ""
 }

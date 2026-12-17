@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    role.yaml is the copy from v0.8.1, and the notes say that it did not change.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 139
+  title: "Update ghcr.io/acme-example/turnstile to v0.8.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/turnstile, sha: 3666d29570b222bafcffebe749942c196b685ce6}
+  base: {name: main, sha: c1e5b9e5c9460796564fd1fc38b3ae434238e443}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 3666d29570b222bafcffebe749942c196b685ce6, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 3666d29570b222bafcffebe749942c196b685ce6, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/turnstile"
+    version: "v0.8.2"
+    digest: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2
+    availability: available
+    serves: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2
+    sightings:
+      - {digest: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/turnstile
+    tag: v0.8.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/turnstile/releases/tag/v0.8.2
+    text: |
+      - Poll pods less often. `role.yaml` is the same as in v0.8.1.

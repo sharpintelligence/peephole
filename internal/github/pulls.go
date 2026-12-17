@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,12 +14,14 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
+// BranchCreated is the action of the push that created a branch.
+const BranchCreated = "branch_creation"
+
 const (
 	webFlowID            = 19864447
 	signatureValid       = "valid"
 	stateOpen            = "open"
 	maxComparedFiles     = 300
-	branchCreated        = "branch_creation"
 	statusCompleted      = "completed"
 	conclusionSuccess    = "success"
 	conclusionSkipped    = "skipped"
@@ -45,8 +48,10 @@ type PullRequest struct {
 	BaseBranch     string
 	BaseRepository string
 	DefaultBranch  string
+	ClosedAt       *time.Time
 	Commits        int
 	ChangedFiles   int
+	Labels         []string
 }
 
 type pullResponse struct {
@@ -58,10 +63,14 @@ type pullResponse struct {
 	Draft        bool           `json:"draft"`
 	Mergeable    *bool          `json:"mergeable"`
 	User         facts.Account  `json:"user"`
+	ClosedAt     *time.Time     `json:"closed_at"`
 	Commits      int            `json:"commits"`
 	ChangedFiles int            `json:"changed_files"`
 	Head         branchResponse `json:"head"`
 	Base         branchResponse `json:"base"`
+	Labels       []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
 type branchResponse struct {
@@ -74,11 +83,15 @@ type branchResponse struct {
 }
 
 func (p pullResponse) pullRequest() PullRequest {
+	var labels []string
+	for _, label := range p.Labels {
+		labels = append(labels, label.Name)
+	}
 	return PullRequest{
 		Number: p.Number, Title: p.Title, Description: p.Body, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
 		Author: p.User, HeadSHA: p.Head.SHA, HeadBranch: p.Head.Ref, HeadRepository: p.Head.Repo.FullName,
 		BaseSHA: p.Base.SHA, BaseBranch: p.Base.Ref, BaseRepository: p.Base.Repo.FullName, DefaultBranch: p.Base.Repo.DefaultBranch,
-		Commits: p.Commits, ChangedFiles: p.ChangedFiles,
+		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles, Labels: labels,
 	}
 }
 
@@ -143,6 +156,7 @@ type comparisonResponse struct {
 	} `json:"commits"`
 	Files []struct {
 		Filename string `json:"filename"`
+		Previous string `json:"previous_filename"`
 		SHA      string `json:"sha"`
 		Status   string `json:"status"`
 		Patch    string `json:"patch"`
@@ -173,7 +187,7 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 		if firstPage {
 			for _, file := range page.Files {
 				comparison.Files = append(comparison.Files, change.File{
-					Path: file.Filename, SHA: file.SHA, Status: file.Status, Patch: file.Patch,
+					Path: file.Filename, Previous: file.Previous, SHA: file.SHA, Status: file.Status, Patch: file.Patch,
 				})
 			}
 		}
@@ -210,6 +224,14 @@ type activityResponse struct {
 	Timestamp time.Time      `json:"timestamp"`
 }
 
+func (a activityResponse) push() facts.Push {
+	push := facts.Push{Action: a.Action, After: a.After, At: a.Timestamp}
+	if a.Actor != nil {
+		push.Actor = *a.Actor
+	}
+	return push
+}
+
 // Pushes lists every change to the branch since it was last created, newest
 // first. GitHub records the account that authenticated each one.
 func (c *Client) Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error) {
@@ -218,12 +240,8 @@ func (c *Client) Pushes(ctx context.Context, repository, branch string) ([]facts
 	address := c.endpoint(paged(url.Values{"ref": {"refs/heads/" + branch}}), repositoryEndpoint(repository, "activity")...)
 	err := eachPage(ctx, c, repository, address, func(page []activityResponse) bool {
 		for _, activity := range page {
-			push := facts.Push{Action: activity.Action, After: activity.After, At: activity.Timestamp}
-			if activity.Actor != nil {
-				push.Actor = *activity.Actor
-			}
-			pushes = append(pushes, push)
-			if activity.Action == branchCreated {
+			pushes = append(pushes, activity.push())
+			if activity.Action == BranchCreated {
 				complete = true
 				return true
 			}
@@ -242,10 +260,12 @@ func (c *Client) Pushes(ctx context.Context, repository, branch string) ([]facts
 type checkRunsResponse struct {
 	TotalCount int `json:"total_count"`
 	CheckRuns  []struct {
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		URL        string `json:"html_url"`
+		Name       string    `json:"name"`
+		Status     string    `json:"status"`
+		Conclusion string    `json:"conclusion"`
+		URL        string    `json:"html_url"`
+		StartedAt  time.Time `json:"started_at"`
+		FinishedAt time.Time `json:"completed_at"`
 		App        *struct {
 			ID int64 `json:"id"`
 		} `json:"app"`
@@ -255,26 +275,51 @@ type checkRunsResponse struct {
 type statusesResponse struct {
 	TotalCount int `json:"total_count"`
 	Statuses   []struct {
-		Context string `json:"context"`
-		State   string `json:"state"`
-		URL     string `json:"target_url"`
+		ID        int64     `json:"id"`
+		Context   string    `json:"context"`
+		State     string    `json:"state"`
+		URL       string    `json:"target_url"`
+		CreatedAt time.Time `json:"created_at"`
 	} `json:"statuses"`
 }
 
 type workflowRunsResponse struct {
 	TotalCount   int `json:"total_count"`
 	WorkflowRuns []struct {
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		URL        string `json:"html_url"`
+		Name       string    `json:"name"`
+		Status     string    `json:"status"`
+		Conclusion string    `json:"conclusion"`
+		URL        string    `json:"html_url"`
+		StartedAt  time.Time `json:"run_started_at"`
+		UpdatedAt  time.Time `json:"updated_at"`
 	} `json:"workflow_runs"`
+}
+
+// TimedCheck is a check and when its latest run started and finished. GitHub
+// does not tell the results of earlier runs.
+type TimedCheck struct {
+	facts.Check
+	StartedAt  time.Time
+	FinishedAt time.Time
 }
 
 // Checks lists every check run, commit status and workflow run of a commit.
 // Workflow runs are included because one that is queued or waiting for
 // permission has no check run yet.
 func (c *Client) Checks(ctx context.Context, repository, sha string) ([]facts.Check, error) {
+	timed, err := c.TimedChecks(ctx, repository, sha)
+	if err != nil {
+		return nil, err
+	}
+	var checks []facts.Check
+	for _, check := range timed {
+		checks = append(checks, check.Check)
+	}
+	return checks, nil
+}
+
+// TimedChecks lists the same as Checks, with times.
+func (c *Client) TimedChecks(ctx context.Context, repository, sha string) ([]TimedCheck, error) {
 	runs, err := c.checkRuns(ctx, repository, sha)
 	if err != nil {
 		return nil, fmt.Errorf("list check runs: %w", err)
@@ -290,21 +335,24 @@ func (c *Client) Checks(ctx context.Context, repository, sha string) ([]facts.Ch
 	return append(append(runs, statuses...), workflows...), nil
 }
 
-func complete(checks []facts.Check, total int) error {
+func complete(checks []TimedCheck, total int) error {
 	if len(checks) != total || total >= maxChecksInOneAnswer {
 		return fmt.Errorf("%w: %d of %d", ErrIncomplete, len(checks), total)
 	}
 	return nil
 }
 
-func (c *Client) checkRuns(ctx context.Context, repository, sha string) ([]facts.Check, error) {
-	var checks []facts.Check
+func (c *Client) checkRuns(ctx context.Context, repository, sha string) ([]TimedCheck, error) {
+	var checks []TimedCheck
 	total := 0
 	address := c.endpoint(paged(url.Values{"filter": {"latest"}}), repositoryEndpoint(repository, "commits", sha, "check-runs")...)
 	err := eachPage(ctx, c, repository, address, func(page checkRunsResponse) bool {
 		total = page.TotalCount
 		for _, run := range page.CheckRuns {
-			check := facts.Check{Name: run.Name, State: runState(run.Status, run.Conclusion), URL: run.URL}
+			check := TimedCheck{
+				Check:     facts.Check{Name: run.Name, State: runState(run.Status, run.Conclusion), URL: run.URL},
+				StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+			}
 			if run.App != nil {
 				check.AppID = run.App.ID
 			}
@@ -318,31 +366,83 @@ func (c *Client) checkRuns(ctx context.Context, repository, sha string) ([]facts
 	return checks, complete(checks, total)
 }
 
-func (c *Client) statuses(ctx context.Context, repository, sha string) ([]facts.Check, error) {
-	var checks []facts.Check
+func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedCheck, error) {
+	var checks []TimedCheck
+	var ids []int64
 	total := 0
 	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "status")...)
 	err := eachPage(ctx, c, repository, address, func(page statusesResponse) bool {
 		total = page.TotalCount
 		for _, status := range page.Statuses {
-			checks = append(checks, facts.Check{Name: status.Context, State: statusState(status.State), URL: status.URL})
+			ids = append(ids, status.ID)
+			checks = append(checks, TimedCheck{
+				Check:     facts.Check{Name: status.Context, State: statusState(status.State), URL: status.URL},
+				StartedAt: status.CreatedAt, FinishedAt: status.CreatedAt,
+			})
 		}
 		return false
 	})
 	if err != nil {
 		return nil, err
 	}
-	return checks, complete(checks, total)
+	if err := complete(checks, total); err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(checks, func(check TimedCheck) bool { return check.State == facts.CheckPending }) {
+		if err := c.creators(ctx, repository, sha, checks, ids); err != nil {
+			return nil, err
+		}
+	}
+	return checks, nil
 }
 
-func (c *Client) workflowRuns(ctx context.Context, repository, sha string) ([]facts.Check, error) {
-	var checks []facts.Check
+type statusListEntry struct {
+	ID      int64 `json:"id"`
+	Creator *struct {
+		ID int64 `json:"id"`
+	} `json:"creator"`
+}
+
+// creators finds out who set each pending status. The combined status of a
+// commit does not say; the list of its statuses does, as the account that
+// created each one, where an App appears as its bot account. Both answers
+// carry the id of a status, so the account is the one of exactly the status
+// that was judged, even if another has been set since. A status that the list
+// does not hold, or that has no creator, stays unknown, which holds a pull
+// request.
+func (c *Client) creators(ctx context.Context, repository, sha string, checks []TimedCheck, ids []int64) error {
+	creators := map[int64]int64{}
+	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "statuses")...)
+	err := eachPage(ctx, c, repository, address, func(page []statusListEntry) bool {
+		for _, status := range page {
+			if status.Creator != nil {
+				creators[status.ID] = status.Creator.ID
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	for index := range checks {
+		if checks[index].State == facts.CheckPending {
+			checks[index].CreatorID = creators[ids[index]]
+		}
+	}
+	return nil
+}
+
+func (c *Client) workflowRuns(ctx context.Context, repository, sha string) ([]TimedCheck, error) {
+	var checks []TimedCheck
 	total := 0
 	address := c.endpoint(paged(url.Values{"head_sha": {sha}}), repositoryEndpoint(repository, "actions", "runs")...)
 	err := eachPage(ctx, c, repository, address, func(page workflowRunsResponse) bool {
 		total = page.TotalCount
 		for _, run := range page.WorkflowRuns {
-			checks = append(checks, facts.Check{Name: workflowCheckPrefix + run.Name, State: runState(run.Status, run.Conclusion), URL: run.URL})
+			checks = append(checks, TimedCheck{
+				Check:     facts.Check{Name: workflowCheckPrefix + run.Name, State: runState(run.Status, run.Conclusion), URL: run.URL},
+				StartedAt: run.StartedAt, FinishedAt: run.UpdatedAt,
+			})
 		}
 		return false
 	})

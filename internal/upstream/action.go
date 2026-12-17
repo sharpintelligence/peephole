@@ -42,11 +42,12 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 	if err != nil {
 		return release, err
 	}
+	release.RepositoryID = repository.ID
 	release.ServedDigest, err = r.actions.TagCommit(ctx, name, update.NewVersion)
 	if err != nil {
 		return release, actionError(err)
 	}
-	release.Content = compareDigest(update.NewDigest, release.ServedDigest)
+	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	newest, err := r.actions.Releases(ctx, name)
 	if err != nil {
 		return release, err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,20 +22,26 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
+	theRepository      = "(repository)"
 )
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
 
-// GitHub is what the controller needs from the GitHub client.
-type GitHub interface {
-	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
+// PullRequests reads one pull request, its commits and their files.
+type PullRequests interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
 	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
 	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
+}
+
+// GitHub is what the controller needs from the GitHub client.
+type GitHub interface {
+	PullRequests
+	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
 	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
 	UpdateComment(ctx context.Context, repository string, id int64, text string) error
 	Remaining() int
@@ -63,8 +70,28 @@ type Enricher interface {
 	Enrich(ctx context.Context, snapshot *facts.Snapshot) error
 }
 
+// Sources are where the facts about a pull request come from. They do not
+// include Go modules, so a change of one is a file nobody reads.
+type Sources struct {
+	PullRequests PullRequests
+	Releases     Releases
+	Ledger       Ledger
+	Enrichers    []Enricher
+	Logger       *slog.Logger
+	Now          func() time.Time
+}
+
+// Gather collects the facts about one pull request the way a poll does. It
+// records and reports nothing.
+func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
+	return gatherer{
+		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, enrichers: sources.Enrichers,
+		logger: sources.Logger, now: sources.Now, diffs: map[string]reading{},
+	}.gather(ctx, repository, number)
+}
+
 type gatherer struct {
-	gitHub    GitHub
+	gitHub    PullRequests
 	releases  Releases
 	modules   Modules
 	policy    *policy.Policy
@@ -148,7 +175,7 @@ func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 	return facts.Snapshot{
 		Subject: facts.Subject{Repository: repository, Number: pull.Number, HeadSHA: pull.HeadSHA, BaseBranch: pull.BaseBranch},
 		Title:   pull.Title, Description: shorten(pull.Description), URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
-		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author,
+		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author, Labels: pull.Labels,
 	}
 }
 
@@ -188,7 +215,7 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	if g.policy.Names(subject.Repository, facts.GitHubActions) {
+	if g.policy != nil && g.policy.Names(subject.Repository, facts.GitHubActions) {
 		for index := range files {
 			files[index].Workflow = change.IsWorkflow(files[index].Path)
 		}
@@ -314,6 +341,9 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // that somebody is lying.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
+	if err := g.identify(ctx, update); err != nil {
+		return err
+	}
 	if release.ServedDigest == "" && release.Availability != facts.Missing {
 		return nil
 	}
@@ -338,6 +368,24 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
 	}
 	return nil
+}
+
+// identify remembers which repository the name of an action stands for. The
+// ledger keeps it next to the versions, under a name no version can have.
+func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
+	if update.Release.RepositoryID == 0 {
+		return nil
+	}
+	repository := facts.Update{
+		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: theRepository,
+		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
+	}
+	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {
+		return err
+	}
+	seen, err := g.ledger.Sightings(ctx, repository)
+	update.Release.AnotherRepository = seen.OtherContent
+	return err
 }
 
 // shorten keeps the beginning of a text.

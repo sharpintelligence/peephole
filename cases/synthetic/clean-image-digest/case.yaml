@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The same version was built again on a newer base image. The registry serves the new digest for the
+    tag, and it has soaked.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 121
+  title: "Update ghcr.io/acme-example/beacon:v0.9.1 Docker digest to 9ae8328"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: 559a64b0c15a0973e4eac7add70505d2bb219e84}
+  base: {name: main, sha: 7e46f283f378c2c52745b39ce48dcaa9d406a470}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 559a64b0c15a0973e4eac7add70505d2bb219e84, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 559a64b0c15a0973e4eac7add70505d2bb219e84, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/beacon"
+    version: "v0.9.1"
+    digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
+    availability: available
+    serves: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
+    sightings:
+      - {digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/beacon, tag: v0.9.1}

@@ -31,8 +31,10 @@ func (c *Client) Upstream(credentialRepository string) Upstream {
 }
 
 // Repository is what GitHub says about a repository. FullName differs from
-// the name that was asked for if the repository was renamed or moved.
+// the name that was asked for if the repository was renamed or moved. ID stays
+// the same then, and is another one for a new repository of an old name.
 type Repository struct {
+	ID            int64
 	FullName      string
 	DefaultBranch string
 	Public        bool
@@ -41,6 +43,7 @@ type Repository struct {
 // Repository reads one repository.
 func (u Upstream) Repository(ctx context.Context, name string) (Repository, error) {
 	var found struct {
+		ID            int64  `json:"id"`
 		FullName      string `json:"full_name"`
 		DefaultBranch string `json:"default_branch"`
 		Private       *bool  `json:"private"`
@@ -50,7 +53,7 @@ func (u Upstream) Repository(ctx context.Context, name string) (Repository, erro
 		return Repository{}, fmt.Errorf("read repository: %w", err)
 	}
 	return Repository{
-		FullName: found.FullName, DefaultBranch: found.DefaultBranch,
+		ID: found.ID, FullName: found.FullName, DefaultBranch: found.DefaultBranch,
 		Public: found.Private != nil && !*found.Private && found.Visibility == publicVisibility,
 	}, nil
 }

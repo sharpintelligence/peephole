@@ -49,7 +49,7 @@ func mutations(text string) map[string]string {
 			build("joined", index, 2, line+original[index+1])
 		}
 		for position, span := range word.FindAllStringIndex(line, -1) {
-			for _, other := range []string{"evil", "0.0.1", "1.2.5", "1.2.3", "99", "", "*a", "&a x", "evil:6.6.6@" + genuineDigest("evil:6.6.6")} {
+			for _, other := range []string{"evil", "1.2.4@" + genuineDigest("evil:1.2.4"), "@" + genuineDigest("evil:6.6.6"), strings.TrimPrefix(genuineDigest("evil:6.6.6"), "sha256:"), "0.0.1", "1.2.5", "1.2.3", "99", "", "*a", "&a x", "evil:6.6.6@" + genuineDigest("evil:6.6.6")} {
 				build(fmt.Sprintf("word %d became %s", position, other), index, 1, line[:span[0]]+other+line[span[1]:])
 			}
 		}
@@ -83,6 +83,41 @@ func TestNoMutationPasses(t *testing.T) {
 			}
 			if tried < 100 {
 				t.Errorf("only %d mutations were tried", tried)
+			}
+		})
+	}
+}
+
+// TestASecondReadingIsNeverGuessed adds a line to a mapping that holds an
+// image in parts, in the old and the new text alike. The change itself stays
+// genuine, but what the file means is open.
+func TestASecondReadingIsNeverGuessed(t *testing.T) {
+	t.Parallel()
+
+	const mapping = "repository: registry.example/acme/web\ntag: 1.2.3@{registry.example/acme/web:1.2.3}"
+	if decision, result := judge(t, []change.File{bumped("values.yaml", mapping).file()}); decision.CodeOutcome != policy.Merge {
+		t.Fatalf("reasons = %+v\n%s", decision.Reasons, explain(result))
+	}
+	for _, added := range []string{
+		"registry: registry.example", "registry: other.example:5000", "registry: {host: other.example}", "registry: 5",
+		"image: registry.example/acme/other", "image: web", "image: {name: web}",
+		"newTag: 1.2.4", "newTag: 1.0.0", "newName: registry.example/acme/other",
+		"digest: {registry.example/acme/other:1.0.0}", "digest: {bare|registry.example/acme/other:1.0.0}", "digest: none", "digest: {algorithm: sha256}",
+	} {
+		t.Run(added, func(t *testing.T) {
+			t.Parallel()
+
+			if decision, result := judge(t, []change.File{bumped("values.yaml", mapping+"\n"+added).file()}); decision.CodeOutcome != policy.NeedsPerson {
+				t.Errorf("a person is not asked\n%s", explain(result))
+			}
+		})
+	}
+	for _, added := range []string{"registry: ''", "registry:", "registry: ~", "digest: ''", "name: web", "image: registry.example/acme/web", "pullPolicy: Always"} {
+		t.Run(added, func(t *testing.T) {
+			t.Parallel()
+
+			if decision, result := judge(t, []change.File{bumped("values.yaml", mapping+"\n"+added).file()}); decision.CodeOutcome != policy.Merge {
+				t.Errorf("reasons = %+v\n%s", decision.Reasons, explain(result))
 			}
 		})
 	}

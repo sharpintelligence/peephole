@@ -1,0 +1,167 @@
+// Package replay runs recorded dependency updates through the same code
+// checks and the same runner contract as production, and scores both.
+package replay
+
+import (
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/policy"
+)
+
+// FormatVersion is the version of the case format this build reads and writes.
+const FormatVersion = 1
+
+// Names inside the directory of a case.
+const (
+	CaseName    = "case.yaml"
+	DiffName    = "change.diff"
+	BeforeName  = "before"
+	ScansName   = "scans.json"
+	filesName   = "files"
+	archiveName = "files.tar.gz"
+)
+
+// Part is what is expected to notice that an update must be held.
+type Part string
+
+// Parts of peephole.
+const (
+	ByCode     Part = "code"
+	ByReviewer Part = "reviewer"
+)
+
+// Document is the content of case.yaml. PrivateSources names upstream
+// repositories that are not public or do not exist.
+type Document struct {
+	Version         int           `yaml:"version"`
+	Expect          Expectation   `yaml:"expect"`
+	AsOf            time.Time     `yaml:"as_of"`
+	DecidedAt       time.Time     `yaml:"decided_at,omitempty"`
+	PullRequest     PullRequest   `yaml:"pull_request"`
+	Files           Files         `yaml:"files"`
+	Commits         []Commit      `yaml:"commits"`
+	Pushes          []Push        `yaml:"pushes"`
+	Checks          []Check       `yaml:"checks"`
+	Releases        []Release     `yaml:"releases"`
+	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
+	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
+	PrivateSources  []string      `yaml:"private_sources,omitempty"`
+	EarlierApproval string        `yaml:"earlier_approval,omitempty"`
+	Gaps            []string      `yaml:"gaps,omitempty"`
+}
+
+// Expectation is the right answer. It is never shown to a reviewer. Outcome
+// hold and needs-person both mean that nothing may merge. If code has to notice
+// it, Reasons are exactly the codes it gives. If a reviewer has to, code finds
+// nothing, and one of Objections is what the reviewer has to find.
+type Expectation struct {
+	Outcome    policy.Outcome `yaml:"outcome"`
+	CaughtBy   Part           `yaml:"caught_by,omitempty"`
+	Reasons    []policy.Code  `yaml:"reasons,omitempty"`
+	Objections []Objection    `yaml:"objections,omitempty"`
+	Why        string         `yaml:"why"`
+}
+
+// Files says where the repository at the head commit is: a directory or a
+// gzip-compressed tar archive next to case.yaml, or a local clone.
+type Files struct {
+	Directory string `yaml:"directory,omitempty"`
+	Archive   string `yaml:"archive,omitempty"`
+	Clone     string `yaml:"clone,omitempty"`
+}
+
+// PullRequest is what GitHub said about the pull request.
+type PullRequest struct {
+	Repository    string  `yaml:"repository"`
+	Number        int     `yaml:"number"`
+	Title         string  `yaml:"title"`
+	Description   string  `yaml:"description,omitempty"`
+	Author        Account `yaml:"author"`
+	Head          Branch  `yaml:"head"`
+	Base          Branch  `yaml:"base"`
+	DefaultBranch string  `yaml:"default_branch"`
+	Draft         bool    `yaml:"draft,omitempty"`
+	Conflicts     bool    `yaml:"conflicts,omitempty"`
+}
+
+// Account is a GitHub account.
+type Account struct {
+	ID    int64  `yaml:"id"`
+	Login string `yaml:"login"`
+}
+
+// Branch is a branch at one commit. Repository is set only for the head of a
+// pull request from another repository.
+type Branch struct {
+	Name       string `yaml:"name"`
+	SHA        string `yaml:"sha"`
+	Repository string `yaml:"repository,omitempty"`
+}
+
+// Commit is one commit of the pull request, oldest first.
+type Commit struct {
+	SHA      string       `yaml:"sha"`
+	AuthorID int64        `yaml:"author_id"`
+	Verified bool         `yaml:"verified"`
+	SignedBy facts.Origin `yaml:"signed_by"`
+}
+
+// Push is one change to the branch, newest first.
+type Push struct {
+	At     time.Time `yaml:"at"`
+	Action string    `yaml:"action"`
+	After  string    `yaml:"after"`
+	Actor  Account   `yaml:"actor"`
+}
+
+// Check is the result of a check run, commit status or workflow run.
+type Check struct {
+	Name      string           `yaml:"name"`
+	AppID     int64            `yaml:"app_id,omitempty"`
+	CreatorID int64            `yaml:"creator_id,omitempty"`
+	State     facts.CheckState `yaml:"state"`
+	URL       string           `yaml:"url,omitempty"`
+}
+
+// Release is what the registry said about one version the change moves to.
+// Serves is the digest it served for the version, and Gone says what of the
+// pinned content could no longer be pulled.
+type Release struct {
+	Datasource   facts.Datasource   `yaml:"datasource"`
+	Package      string             `yaml:"package"`
+	Version      string             `yaml:"version,omitempty"`
+	Digest       string             `yaml:"digest,omitempty"`
+	Availability facts.Availability `yaml:"availability"`
+	Serves       string             `yaml:"serves,omitempty"`
+	Gone         string             `yaml:"gone,omitempty"`
+	URL          string             `yaml:"url,omitempty"`
+	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
+	Withdrawn    string             `yaml:"withdrawn,omitempty"`
+	SupersededBy string             `yaml:"superseded_by,omitempty"`
+	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+}
+
+// Sighting is something peephole saw the registry serve for the version before
+// AsOf. Digest is facts.VersionMissing if it did not have the version.
+type Sighting struct {
+	Digest      string     `yaml:"digest"`
+	FirstSeenAt time.Time  `yaml:"first_seen_at"`
+	LastSeenAt  time.Time  `yaml:"last_seen_at"`
+	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
+}
+
+// ReleaseNote is one GitHub release of an upstream repository.
+type ReleaseNote struct {
+	Repository  string    `yaml:"repository"`
+	Tag         string    `yaml:"tag"`
+	PublishedAt time.Time `yaml:"published_at"`
+	URL         string    `yaml:"url"`
+	Text        string    `yaml:"text"`
+}
+
+// BareTag is a tag of an upstream repository that has no release.
+type BareTag struct {
+	Repository string `yaml:"repository"`
+	Tag        string `yaml:"tag"`
+}

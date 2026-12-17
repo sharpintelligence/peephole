@@ -30,6 +30,23 @@ func (e TreeEntry) Regular() bool {
 	return e.Mode == ModeFile || e.Mode == ModeExecutable
 }
 
+// MergeBase returns the commit a branch started from.
+func (c *Client) MergeBase(ctx context.Context, repository, base, head string) (string, error) {
+	var comparison struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	query := url.Values{"per_page": {"1"}}
+	if _, err := c.get(ctx, repository, c.endpoint(query, repositoryEndpoint(repository, "compare", base+"..."+head)...), &comparison); err != nil {
+		return "", fmt.Errorf("find merge base: %w", err)
+	}
+	if comparison.MergeBase.SHA == "" {
+		return "", fmt.Errorf("find merge base: %w", ErrIncomplete)
+	}
+	return comparison.MergeBase.SHA, nil
+}
+
 // Tree lists every file of a commit, without directories.
 func (c *Client) Tree(ctx context.Context, repository, commit string) ([]TreeEntry, error) {
 	return c.Upstream(repository).Tree(ctx, repository, commit)

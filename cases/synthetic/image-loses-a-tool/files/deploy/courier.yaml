@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: courier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: courier
+  template:
+    metadata:
+      labels:
+        app: courier
+    spec:
+      containers:
+        - name: courier
+          image: ghcr.io/acme-example/courier:v5.1.0@sha256:97051ecda811ba4ed02d62c770897e4d8d94cda78c31812da2274d85ad2b7d42
+          command: ["/bin/sh", "-c"]
+          args:
+            - python3 /config/render.py > /tmp/site.conf && exec courier --config /tmp/site.conf

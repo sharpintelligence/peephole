@@ -26,10 +26,12 @@ const (
 // File is one changed file. SHA is its new git object. For the files
 // NeedsContent asks for, Before and After hold the whole content. Regular
 // says that the path is a plain file on both sides, with the same mode, and
-// not a link or a submodule. Workflow asks for the actions of a GitHub
-// workflow; without it the file is YAML like any other.
+// not a link or a submodule. Previous is the path it was renamed or copied from.
+// Workflow asks for the actions of a GitHub workflow; without it the file is
+// YAML like any other.
 type File struct {
 	Path     string
+	Previous string
 	SHA      string
 	Status   string
 	Patch    string

@@ -106,12 +106,12 @@ func TestUpstreamLists(t *testing.T) {
 	t.Parallel()
 
 	upstream := newClient(t, routes{
-		"/repos/up/tool": `{"full_name":"new/tool","default_branch":"main","private":false,"visibility":"public"}`,
+		"/repos/up/tool": `{"id":7,"full_name":"new/tool","default_branch":"main","private":false,"visibility":"public"}`,
 		"/repos/up/tool/git/matching-refs/heads/": `2|[{"ref":"refs/heads/main","object":{"type":"commit","sha":"a"}}]`, "/repos/up/tool/git/matching-refs/heads/#2": `[{"ref":"refs/heads/releases/v1","object":{"type":"commit","sha":"b"}}]`,
 		"/repos/up/tool/releases": `[{"tag_name":"v1.0.0"},{"tag_name":"v1.0.1"}]`, "/repos/up/tool/releases/tags/v1.0.0": `{"tag_name":"v1.0.0"}`,
 		"/advisories": `2|[{"ghsa_id":"GHSA-1","vulnerabilities":[{"package":{"ecosystem":"actions","name":"up/tool"},"vulnerable_version_range":"< 2"}]}]`, "/advisories#2": `[{"ghsa_id":"GHSA-2","withdrawn_at":"2026-01-01T00:00:00Z"}]`,
 	}).Upstream(repository)
-	if found, err := upstream.Repository(t.Context(), "up/tool"); err != nil || found != (github.Repository{FullName: "new/tool", DefaultBranch: "main", Public: true}) {
+	if found, err := upstream.Repository(t.Context(), "up/tool"); err != nil || found != (github.Repository{ID: 7, FullName: "new/tool", DefaultBranch: "main", Public: true}) {
 		t.Errorf("repository = %+v, %v", found, err)
 	}
 	if found, err := upstream.Branches(t.Context(), "up/tool", ""); err != nil || len(found) != 2 || found[1] != (github.Branch{Name: "releases/v1", Head: "b"}) {

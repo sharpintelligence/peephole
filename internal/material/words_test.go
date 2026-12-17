@@ -28,8 +28,8 @@ func manyDocuments(extra map[string]string) map[string]string {
 // crowded adds a document that has so many paragraphs with a word that they
 // need parts of their own. Only what names an update is then in every part.
 func crowded(word string, files map[string]string) map[string]string {
-	const repeats = 1000
-	files["docs/many.md"] = strings.Repeat("The "+word+" is one of many things that this document is about.\n\n", repeats)
+	const paragraphs, words = 60, 180
+	files["docs/many.md"] = strings.Repeat("The "+word+" "+strings.Repeat("and so ", words)+"on.\n\n", paragraphs)
 	return files
 }
 
@@ -149,7 +149,7 @@ func TestAnOldPinOfACommonWordIsStillFound(t *testing.T) {
 		"digest.txt":  strings.Repeat("a", 64),
 		"db.sops.yml": "image: postgres:18.6-alpine\npassword: ENC[AES256_GCM,data:x]",
 	} {
-		gitHub, update := database(t, "postgres", manyDocuments(map[string]string{path: text}))
+		gitHub, update := database(t, "postgres", crowded("postgres", map[string]string{path: text}))
 		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, path+":") || !strings.Contains(found.obstacles, "still has the old version of postgres") {
 			t.Errorf("%s: obstacles = %q", path, found.obstacles)
 		}
@@ -318,7 +318,7 @@ func TestAWordInASettingIsReadByEveryQuestion(t *testing.T) {
 	if found := collect(t, gitHub, update); !slices.Contains(found.Mentions, line) || slices.Contains(found.Mentions, asSetting) || len(found.OtherLines) != 0 {
 		t.Errorf("with room: %+v", found.Mentions)
 	}
-	gitHub, update = database(t, "postgres", manyDocuments(map[string]string{"compose.yaml": compose}))
+	gitHub, update = database(t, "postgres", crowded("postgres", map[string]string{"compose.yaml": compose}))
 	found := collect(t, gitHub, update)
 	if !slices.Contains(found.OtherLines, line) || !slices.Contains(found.Mentions, asSetting) {
 		t.Errorf("without room: %+v", found.Mentions)
@@ -338,7 +338,7 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 	for line := range places {
 		files[fmt.Sprintf("%x", line)] = line
 	}
-	gitHub, update := database(t, "postgres", manyDocuments(files))
+	gitHub, update := database(t, "postgres", crowded("postgres", files))
 	found := collect(t, gitHub, update)
 	if found.obstacles != "" {
 		t.Fatalf("obstacles %q", found.obstacles)
@@ -354,9 +354,9 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 func TestMoreLinesWithAWordThanPartsAreCounted(t *testing.T) {
 	t.Parallel()
 
-	const lines = 16000
-	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "big.md": strings.Repeat("the store of the shop is called postgres and nothing else is\n\n", lines)})
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (16001 lines)") {
+	const lines = 900
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "big.md": strings.Repeat("the store is called postgres "+strings.Repeat("and so on ", 80)+"\n\n", lines)})
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (901 lines)") {
 		t.Errorf("obstacles %q", found.obstacles)
 	}
 }

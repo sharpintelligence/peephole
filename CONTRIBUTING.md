@@ -28,6 +28,8 @@ just render-tools    # prints the export line to run next
 
 Tests that send image files through the real Syft are skipped unless `PEEPHOLE_SYFT` is set (`just scan-tools` on Linux, or any Syft of the version in the `Dockerfile`).
 
+`go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
+
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
 ## Conventions
@@ -63,4 +65,4 @@ done
 
 ## Updating the pinned tools
 
-helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the four `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). Syft is also pinned in the release workflow, and Renovate updates both.
+helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the two `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). Syft is also pinned in the release workflow, and Renovate updates both.

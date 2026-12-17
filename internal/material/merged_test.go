@@ -2,6 +2,7 @@ package material_test
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"strconv"
 	"strings"
@@ -277,8 +278,17 @@ func TestLimitsOfTheSearch(t *testing.T) {
 	}
 }
 
+// large makes the tests read as much as peephole ever does. With the race
+// detector that takes half a minute, so it is not for every run.
+var large = flag.Bool("large", false, "read files of the largest size that is searched")
+
 func TestHugeRepositories(t *testing.T) {
 	t.Parallel()
+
+	read := 1 << 20
+	if *large {
+		read = 16 << 20
+	}
 
 	for name, test := range map[string]struct {
 		sizes   []int64
@@ -287,7 +297,7 @@ func TestHugeRepositories(t *testing.T) {
 	}{
 		"a large file":      {[]int64{16<<20 + 1}, 1, "a file is too large to search (0)"},
 		"large in all":      {make([]int64, 65), 1, "the repository is too large to search"},
-		"just possible":     {[]int64{16 << 20}, 16 << 20, ""},
+		"just possible":     {[]int64{16 << 20}, read, ""},
 		"too much to fetch": {make([]int64, 3), 11 << 20, "the repository is too large to search"},
 	} {
 		t.Run(name, func(t *testing.T) {

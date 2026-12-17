@@ -215,11 +215,12 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	case modulesFile:
 		material.Miss(review.MentionsSection, mentionsSubmodule, name)
 	}
-	if !changed && !wanted.anywhereIn(string(content)) {
+	lowered := strings.ToLower(string(content))
+	if !changed && !wanted.anywhereIn(lowered) {
 		return found
 	}
 	lines := strings.Split(string(content), "\n")
-	named := wanted.namedIn(lines)
+	named := wanted.namedIn(strings.Split(lowered, "\n"))
 	level := besideAPin
 	if !changed {
 		level = named.relevance()
@@ -232,7 +233,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	case isEncrypted(content):
 		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: encrypted})
 		return found
-	case !isText && !changed && !wanted.namesIn(string(content)):
+	case !isText && !changed && !wanted.namesIn(lowered):
 		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: wordNotText})
 		return found
 	case !isText, !utf8.Valid(content):
@@ -262,8 +263,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	mention := func(index int) review.Mention {
 		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
 		_, line.Setting = slices.BinarySearch(settings, index)
-		isNeeded := named[index] > unrelated || line.Setting || changed && belongsTogether.MatchString(lines[index])
-		if !isNeeded {
+		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
 			line.Text = clip(line.Text)
 		}
 		return line
@@ -280,46 +280,60 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	return found
 }
 
+// block is where a paragraph begins and ends, and the last line with text
+// before it, or -1.
+type block struct{ first, last, before int }
+
+func blocksOf(lines []string) []block {
+	blocks := make([]block, len(lines))
+	current, text := block{before: -1}, -1
+	for index, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			current = block{first: index + 1, before: text}
+			continue
+		}
+		blocks[index] = current
+		text = index
+	}
+	for index := len(lines) - 1; index >= 0; index-- {
+		blocks[index].last = index
+		if index+1 < len(lines) && strings.TrimSpace(lines[index+1]) != "" {
+			blocks[index].last = blocks[index+1].last
+		}
+	}
+	return blocks
+}
+
 // paragraphsWith returns the lines of every paragraph in which something is
 // named, each with the last line before it, which often introduces a list, in
 // order, and where a paragraph goes on that is too long to show.
 func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
-	isBlank := func(index int) bool {
-		return index < 0 || index >= len(lines) || strings.TrimSpace(lines[index]) == ""
-	}
+	blocks := blocksOf(lines)
 	goesOn = map[int]review.More{}
-	found := map[int]bool{}
+	next := 0
+	show := func(first, last int) {
+		for index := max(first, next); index <= last; index++ {
+			shown = append(shown, index)
+		}
+		next = max(next, last+1)
+	}
 	for index, level := range named {
 		if level <= unrelated {
 			continue
 		}
-		first, last := index, index
-		for !isBlank(first-1) && index-first < paragraphSide {
-			first--
+		around := blocks[index]
+		first, last := max(around.first, index-paragraphSide), min(around.last, index+paragraphSide)
+		if first > around.first {
+			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
+		} else if around.before >= 0 {
+			show(around.before, around.before)
 		}
-		for !isBlank(last+1) && last-index < paragraphSide {
-			last++
+		if last < around.last {
+			goesOn[last] = review.More{Above: goesOn[last].Above, Below: true}
 		}
-		for line := first; line <= last; line++ {
-			found[line] = true
-		}
-		if isBlank(first - 1) {
-			before := first - 1
-			for before >= 0 && isBlank(before) {
-				before--
-			}
-			if before >= 0 {
-				found[before] = true
-			}
-		}
-		start := goesOn[first]
-		start.Above = start.Above || !isBlank(first-1)
-		goesOn[first] = start
-		end := goesOn[last]
-		end.Below = end.Below || !isBlank(last+1)
-		goesOn[last] = end
+		show(first, last)
 	}
-	return slices.Sorted(maps.Keys(found)), goesOn
+	return shown, goesOn
 }
 
 // keepsOldVersion reports whether the readable part of an encrypted file still
@@ -413,8 +427,5 @@ func chooseLines(material *review.Material, name string, lines []string, named n
 
 // clip shortens a line that names nothing and is shown only for its place.
 func clip(line string) string {
-	if len(line) <= maxContextLine {
-		return line
-	}
 	return strings.ToValidUTF8(line[:maxContextLine], "") + "…"
 }

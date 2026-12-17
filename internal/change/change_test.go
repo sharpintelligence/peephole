@@ -80,7 +80,7 @@ func TestUpdates(t *testing.T) {
 		{"kustomize with a digest without its algorithm", edited("values.yaml", "name: web\nnewTag: 1.0.0\ndigest: {bare|web:1.0.0}", "name: web\nnewTag: 1.0.1\ndigest: {bare|web:1.0.1}"), policy.NeedsPerson, nil},
 		{"digest added in a Dockerfile", edited("Dockerfile", "FROM web:1.0.0", "FROM "+image("web", "1.0.1")), policy.NeedsPerson, nil},
 		{"tag added to a whole image", edited("values.yaml", "image: web@{web:1.0.0}", "image: "+image("web", "1.0.1")), policy.NeedsPerson, nil},
-		{"chart version that YAML reads as a number", edited("app.yaml", "repoURL: https://charts.example\nchart: c\ntargetRevision: 1.1", "repoURL: https://charts.example\nchart: c\ntargetRevision: 1.2"), policy.NeedsPerson, nil},
+		{"chart version that YAML reads as a number", edited("values.yaml", "repoURL: https://charts.example\nchart: c\ntargetRevision: 1.1", "repoURL: https://charts.example\nchart: c\ntargetRevision: 1.2"), policy.NeedsPerson, nil},
 		{"whole image beside another repository", edited("values.yaml", "repository: acme/other\nimage: "+image("web", "1.0.0"), "repository: acme/other\nimage: "+image("web", "1.0.1")), policy.NeedsPerson, nil},
 		{"whole repository beside another image", edited("values.yaml", "image: acme/other\nrepository: "+image("web", "1.0.0"), "image: acme/other\nrepository: "+image("web", "1.0.1")), policy.NeedsPerson, nil},
 		{"two whole images", edited("values.yaml", "image: "+image("api", "1.0.0")+"\nrepository: "+image("web", "1.0.0"), "image: "+image("api", "1.0.0")+"\nrepository: "+image("web", "1.0.1")), policy.NeedsPerson, nil},

@@ -37,7 +37,7 @@ const (
 var (
 	errMissing     = errors.New("the registry does not have it")
 	errUnsupported = errors.New("the registry cannot be asked about it")
-	errUnlisted    = errors.New("the registry did not list the tags")
+	errTooLarge    = errors.New("the answer is too large")
 )
 
 // DockerHub is the address of the API that knows when a tag was pushed.
@@ -82,11 +82,13 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	}
 	release, err := r.lookup(ctx, update)
 	release.CheckedAt = asked
+	var unlisted *unlistedError
 	switch {
 	case err == nil:
 		release.Availability = facts.Available
-	case errors.Is(err, errUnlisted):
+	case errors.As(err, &unlisted):
 		release.Availability = facts.Available
+		r.remember(key, release)
 		return release, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
@@ -134,7 +136,15 @@ func (e statusError) Error() string {
 	return fmt.Sprintf("the registry answered %d", int(e))
 }
 
-func (r *Resolver) fetch(ctx context.Context, method, address string, header http.Header) (http.Header, []byte, error) {
+func (r *Resolver) fetch(ctx context.Context, address string, header http.Header) (http.Header, []byte, error) {
+	answered, body, err := r.fetchUpTo(ctx, http.MethodGet, address, header, maxResponseBytes)
+	if errors.Is(err, errTooLarge) {
+		err = fmt.Errorf("%w: %w", errUnsupported, err)
+	}
+	return answered, body, err
+}
+
+func (r *Resolver) fetchUpTo(ctx context.Context, method, address string, header http.Header, limit int) (http.Header, []byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errUnsupported, err)
@@ -148,12 +158,12 @@ func (r *Resolver) fetch(ctx context.Context, method, address string, header htt
 		return nil, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(body) > maxResponseBytes {
-		return nil, nil, fmt.Errorf("%w: the answer is too large", errUnsupported)
+	if len(body) > limit {
+		return nil, nil, errTooLarge
 	}
 	switch response.StatusCode {
 	case http.StatusOK:
@@ -166,7 +176,7 @@ func (r *Resolver) fetch(ctx context.Context, method, address string, header htt
 }
 
 func (r *Resolver) fetchJSON(ctx context.Context, address string, out any) error {
-	_, body, err := r.fetch(ctx, http.MethodGet, address, nil)
+	_, body, err := r.fetch(ctx, address, nil)
 	if err != nil {
 		return err
 	}

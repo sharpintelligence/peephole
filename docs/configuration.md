@@ -156,6 +156,7 @@ rules:
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
+| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already). Nothing counts as newer for such a tag then. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module or action changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
@@ -230,7 +231,7 @@ unbuilt_modules_need_no_rule: [acme/shop]
 
 A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and no branches.
 
-Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict` or `tag-went-back`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
+Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict`, `tag-went-back` or `newer-release`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
 
 ### Renovate
 

@@ -158,7 +158,7 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	}
 	answer, found := r[request.URL.Path]
 	if !found && strings.HasSuffix(request.URL.Path, "/tags/list") {
-		answer, found = object{"tags": list{}}, true
+		answer, found = object{"tags": list{"v1.2.4", "v2.0.1"}}, true
 	}
 	if !found {
 		writer.WriteHeader(http.StatusNotFound)
@@ -351,7 +351,7 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 				r["/v2/acme-example/tool/tags/list"] = object{"tags": list{"v1.2.5", "v1.2.4"}}
 			}, nil,
 			"the registry has v1.2.5 today, which is newer than ghcr.io/acme-example/tool v1.2.4", func(c *replay.Case) bool {
-				return len(c.Releases[1].Tags) == 0 && !c.Releases[1].TagsUnlisted
+				return len(c.Releases[1].Tags) == 0 && c.Releases[1].TagsUnlisted == ""
 			},
 		},
 		"tag gone": {

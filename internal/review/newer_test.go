@@ -20,7 +20,7 @@ func TestANewerReleaseIsNamedWhereTheUpdateIsQuestioned(t *testing.T) {
 		}
 		for _, prompt := range bundle.Questions {
 			outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
-			named, explained := strings.Contains(prompt.Text, "image 2: "+tag), strings.Contains(outside, "A newer release of the same line")
+			named, explained := strings.Contains(prompt.Text, "image 2: "+tag), strings.Contains(outside, "A higher version of the same line")
 			if wanted := newer != nil && prompt.Question == review.ShouldExist; named != wanted || explained != wanted || strings.Contains(outside, tag) {
 				t.Errorf("%s: named = %t, explained = %t\n%s", prompt.Question, named, explained, prompt.Text)
 			}

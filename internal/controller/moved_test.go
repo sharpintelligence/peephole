@@ -431,3 +431,27 @@ func TestADigestThatRunsButWasNeverSeenIsNoted(t *testing.T) {
 		}
 	}
 }
+
+func TestTheOperatorCanSayThatATagMoves(t *testing.T) {
+	t.Parallel()
+
+	for setting, want := range map[string]string{"": "newer-release not-allowed verdict-missing", registrytest.Host + "/acme/web": "not-allowed verdict-missing"} {
+		story := newTagStory(t)
+		story.Push(newBuild, "1.5")
+		story.Push(nextBuild, "1.6")
+		for path, text := range story.gitHub.contents {
+			story.gitHub.contents[path] = strings.NewReplacer(":1.2.3@", ":1.4@", ":"+webTag+"@", ":1.5@").Replace(text)
+		}
+		story.gitHub.pulls[0].Title = "Update web to 1.5"
+		rules := *story.options.Policy
+		if setting != "" {
+			rules.MovingTags = []string{setting}
+		}
+		story.options.Policy = &rules
+		story.poll()
+		story.wait(8 * day)
+		if got := story.poll(); got.codes != want {
+			t.Errorf("%q: codes = %q, want %q", setting, got.codes, want)
+		}
+	}
+}

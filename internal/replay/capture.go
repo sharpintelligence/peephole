@@ -326,6 +326,7 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
+	r.policy.SettleTags(&snapshot)
 	prepared, err := (&material.Desk{GitHub: r, Policy: r.policy}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
@@ -485,7 +486,7 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	}
 	release.ClaimedAt = nil
 	recorded := Release{
-		TagsUnlisted: listsTags(update, release.Availability) && !release.TagsListed,
+		TagsUnlisted: release.TagsUnlisted,
 		Datasource:   update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
 		Availability: release.Availability, Serves: release.ServedDigest, URL: release.Source, PublishedAt: release.PublishedAt,
 	}

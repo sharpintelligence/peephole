@@ -143,7 +143,7 @@ type Release struct {
 	Withdrawn    string             `yaml:"withdrawn,omitempty"`
 	SupersededBy string             `yaml:"superseded_by,omitempty"`
 	Tags         []OtherTag         `yaml:"tags,omitempty"`
-	TagsUnlisted bool               `yaml:"tags_unlisted,omitempty"`
+	TagsUnlisted string             `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
 }
 

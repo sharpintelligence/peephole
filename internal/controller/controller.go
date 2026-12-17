@@ -274,6 +274,7 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if err != nil {
 		return "", err
 	}
+	c.options.Policy.SettleTags(&snapshot)
 	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
 	if err != nil {
 		return "", err

@@ -390,3 +390,5 @@ Choose a time well above `poll_interval` plus the ten minutes after which anothe
 ```promql
 absent(peephole_last_successful_poll_timestamp_seconds{repository="acme/shop"})
 ```
+
+Give both alerts a `for:` that is longer than a takeover, for example 15 minutes plus `poll_interval`. When the working replica crashes, its series ends at once, and until another one has taken over, the alerts only see that one's old value or none.

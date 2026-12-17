@@ -114,7 +114,7 @@ func judgeVersion(name, from, to string, kind version.Kind) []facts.RollbackReas
 	switch kind {
 	case version.Major:
 		return []facts.RollbackReason{{Code: facts.MajorVersion, Detail: detail}}
-	case version.Digest, version.Added, version.Patch, version.Minor:
+	case version.Digest, version.Patch, version.Minor:
 		return nil
 	case version.Unknown:
 		return []facts.RollbackReason{{Code: facts.VersionUnclear, Detail: detail}}

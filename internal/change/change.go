@@ -1,15 +1,16 @@
-// Package change works out which packages a pull request moves from which
-// version to which, and what it changes besides.
+// Package change works out which container images and charts a pull request
+// moves from which version to which, and whether it changes anything else.
 //
-// Nothing is dropped. Every difference ends up in exactly one place: an
-// update, a removed package, or an unexpected line. Lock files are read in
-// full and compared as data, other files line by line.
+// It reads YAML files and Dockerfiles, both versions in full. A file is
+// explained only if putting the recorded pins into the old text gives the new
+// text exactly. Everything else needs a person.
 package change
 
 import (
 	"bytes"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,223 +20,182 @@ import (
 
 const (
 	statusModified = "modified"
-	wholeFile      = "(whole file)"
+	lineBreak      = "\n"
 )
 
-// File is one changed file as GitHub reports it. Before and After hold the
-// whole content of the files NeedsContent asks for.
+// File is one changed file. Before and After hold the whole content of the
+// files NeedsContent asks for.
 type File struct {
-	Path      string
-	Status    string
-	Additions int
-	Deletions int
-	Patch     string
-	Before    []byte
-	After     []byte
+	Path   string
+	Status string
+	Patch  string
+	Before []byte
+	After  []byte
 }
 
 // Result is what the change says.
 type Result struct {
 	Updates     []facts.Update
-	Removed     []string
 	Unexpected  []facts.Line
 	SecretFiles []string
 	Incomplete  []string
 }
 
-// NeedsContent reports whether a file can only be read with its whole content.
-func NeedsContent(file File) bool {
-	_, isLock := lockParserFor(file.Path)
-	return file.Status == statusModified && (isLock || isGoFile(file.Path))
-}
+type reader func(before, after []byte) (pins []pin, problem string)
 
+// pin is one image or chart going from one version to another, with the
+// places in the old text that change for it.
 type pin struct {
-	version    string
-	digest     string
-	constraint string
-	hashes     []facts.Hash
-}
-
-type subject struct {
 	datasource facts.Datasource
 	registry   string
 	name       string
+	before     reference
+	after      reference
+	edits      []edit
 }
 
-// move is one package going from one pin to another in one file. Before is
-// nil when the package was not there.
-type move struct {
-	subject
-	before   *pin
-	after    pin
-	path     string
-	indirect bool
+type reference struct {
+	version string
+	digest  string
 }
 
-type findings struct {
-	moves      []move
-	manifests  []move
-	removed    []string
-	unexpected []string
+// edit replaces text at a position. Line and column count from zero, the column in characters.
+type edit struct {
+	line   int
+	column int
+	before string
+	after  string
 }
 
-// Analyze reads every changed file. Files it cannot read in full are reported
-// in Incomplete.
+var (
+	dockerfileName = regexp.MustCompile(`^(?:(?:Dockerfile|Containerfile)(?:\..+)?|.+\.Dockerfile)$`)
+	secretMarker   = regexp.MustCompile(`(?m)ENC\[[A-Z0-9_]+,|\$ANSIBLE_VAULT;|-----BEGIN [A-Z ]+-----|^[+ -]?\s*"?sops"?:\s*\{?\s*$|kind:\s*["']?(?:Sealed)?Secret["']?\s*$|AGE-SECRET-KEY-`)
+)
+
+func readerFor(file File) (reader, bool) {
+	switch base := path.Base(file.Path); {
+	case file.Status != statusModified:
+		return nil, false
+	case path.Ext(base) == ".yaml", path.Ext(base) == ".yml":
+		return readYAML, true
+	case dockerfileName.MatchString(base):
+		return readDockerfile, true
+	default:
+		return nil, false
+	}
+}
+
+// NeedsContent reports whether peephole can read a file, for which it needs the whole content.
+func NeedsContent(file File) bool {
+	_, readable := readerFor(file)
+	return readable
+}
+
+// Analyze reads every changed file. Files whose content is missing are reported in Incomplete.
 func Analyze(files []File) Result {
 	var result Result
-	var moves, manifests []move
-	locks := map[string][]lock{}
-	collect := func(filePath string, found findings) {
-		moves = append(moves, found.moves...)
-		manifests = append(manifests, found.manifests...)
-		result.Removed = append(result.Removed, found.removed...)
-		for _, text := range found.unexpected {
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: filePath, Text: text})
-		}
-	}
 	for _, file := range files {
-		if file.Status != statusModified {
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: wholeFile + " " + file.Status})
-			continue
-		}
-		if NeedsContent(file) {
-			if len(file.Before) == 0 || len(file.After) == 0 {
-				result.Incomplete = append(result.Incomplete, "content of "+file.Path)
-				continue
-			}
-			if secretMarker.Match(file.After) || secretMarker.Match(file.Before) {
-				result.SecretFiles = append(result.SecretFiles, file.Path)
-			}
-			if isGoFile(file.Path) {
-				continue
-			}
-			parse, _ := lockParserFor(file.Path)
-			before, after := parse(file.Before), parse(file.After)
-			collect(file.Path, withoutBlindSpot(file, compareLocks(file.Path, before, after)))
-			locks[path.Dir(file.Path)] = append(locks[path.Dir(file.Path)], after)
-			continue
-		}
-		hunks, err := parsePatch(file)
-		if err != nil {
-			result.Incomplete = append(result.Incomplete, fmt.Sprintf("diff of %s: %v", file.Path, err))
-			continue
-		}
-		if holdsSecret(hunks) {
+		if slices.ContainsFunc([][]byte{[]byte(file.Patch), file.Before, file.After}, secretMarker.Match) {
 			result.SecretFiles = append(result.SecretFiles, file.Path)
 		}
-		collect(file.Path, readPins(file.Path, hunks))
-	}
-	for _, file := range files {
-		if found, read := readGoModule(file, files); read {
-			collect(file.Path, withoutBlindSpot(file, found))
+		read, readable := readerFor(file)
+		switch {
+		case !readable:
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: fmt.Sprintf("(file %s) peephole does not read changes like this", file.Status)})
+			continue
+		case len(file.Before) == 0 || len(file.After) == 0:
+			result.Incomplete = append(result.Incomplete, "content of "+file.Path)
+			continue
+		}
+		if bytes.Equal(file.Before, file.After) {
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file mode) the file changed but its content did not"})
+			continue
+		}
+		pins, problem := read(file.Before, file.After)
+		if problem != "" {
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: problem})
+		}
+		for _, text := range unexplained(file, pins) {
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: text})
+		}
+		for _, found := range pins {
+			result.Updates = addUpdate(result.Updates, found.update(file.Path))
 		}
 	}
-	for _, manifest := range manifests {
-		moves = append(moves, resolveManifest(manifest, locks)...)
-	}
-	result.Updates = toUpdates(moves)
-	slices.Sort(result.Removed)
-	slices.SortFunc(result.Unexpected, func(first, second facts.Line) int {
-		return strings.Compare(first.Path+"\x00"+first.Text, second.Path+"\x00"+second.Text)
-	})
+	slices.SortFunc(result.Updates, func(first, second facts.Update) int { return strings.Compare(sortKey(first), sortKey(second)) })
 	return result
 }
 
-// withoutBlindSpot reports a file whose text changed although the comparison
-// found nothing, so that a part no parser looks at cannot change unseen.
-func withoutBlindSpot(file File, found findings) findings {
-	explained := len(found.moves) + len(found.manifests) + len(found.removed) + len(found.unexpected)
-	if explained == 0 && !bytes.Equal(file.Before, file.After) {
-		found.unexpected = append(found.unexpected, wholeFile+" changed, but not in anything peephole understands")
+// unexplained puts the pins into the old text and returns every line that still differs from the new one.
+func unexplained(file File, pins []pin) []string {
+	expected, possible := substitute(string(file.Before), pins)
+	if possible && expected == string(file.After) {
+		return nil
 	}
-	return found
+	if !possible {
+		return []string{"a pin is not written plainly in the file"}
+	}
+	want, got := strings.Split(expected, lineBreak), strings.Split(string(file.After), lineBreak)
+	if len(want) != len(got) {
+		return []string{"lines were added or removed"}
+	}
+	var lines []string
+	for index, text := range got {
+		if text != want[index] {
+			lines = append(lines, text)
+		}
+	}
+	return lines
 }
 
-// resolveManifest finds what the nearest lock file installs for a changed
-// manifest entry. Without such an entry the update keeps no hashes, so its
-// content cannot be verified.
-func resolveManifest(manifest move, locks map[string][]lock) []move {
-	for directory := path.Dir(manifest.path); ; directory = path.Dir(directory) {
-		governed := false
-		for _, candidate := range locks[directory] {
-			if candidate.datasource != manifest.datasource {
-				continue
-			}
-			governed = true
-			var resolved []move
-			for _, installed := range candidate.packages {
-				if installed.name == manifest.name && !installed.local && version.Satisfies(manifest.after.constraint, installed.version, manifest.datasource == facts.Crates) {
-					entry := manifest
-					entry.after.version, entry.after.hashes = installed.version, installed.hashes
-					resolved = append(resolved, entry)
-				}
-			}
-			if len(resolved) > 0 {
-				return resolved
-			}
+func substitute(text string, pins []pin) (result string, possible bool) {
+	lines := strings.Split(text, lineBreak)
+	var edits []edit
+	for _, found := range pins {
+		edits = append(edits, found.edits...)
+	}
+	slices.SortFunc(edits, func(first, second edit) int { return second.column - first.column })
+	for _, change := range edits {
+		if change.line >= len(lines) {
+			return "", false
 		}
-		if governed || directory == "." || directory == "/" {
-			return []move{manifest}
+		characters := []rune(lines[change.line])
+		if change.column > len(characters) {
+			return "", false
 		}
+		head, tail := string(characters[:change.column]), string(characters[change.column:])
+		rest, found := strings.CutPrefix(tail, change.before)
+		if !found {
+			return "", false
+		}
+		lines[change.line] = head + change.after + rest
+	}
+	return strings.Join(lines, lineBreak), true
+}
+
+func (p pin) update(filePath string) facts.Update {
+	return facts.Update{
+		Datasource: p.datasource, Package: p.name, Registry: p.registry,
+		OldVersion: p.before.version, NewVersion: p.after.version, OldDigest: p.before.digest, NewDigest: p.after.digest,
+		Kind: version.Classify(p.before.version, p.after.version), Files: []string{filePath},
 	}
 }
 
-func (m move) kind() version.Kind {
-	if m.before == nil {
-		return version.Added
+func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
+	index := slices.IndexFunc(updates, func(known facts.Update) bool { return sortKey(known) == sortKey(next) })
+	if index < 0 {
+		return append(updates, next)
 	}
-	kind := version.Classify(m.before.version, m.after.version)
-	if m.after.constraint != "" {
-		kind = version.Worse(kind, version.Classify(version.Trim(m.before.constraint), version.Trim(m.after.constraint)))
+	if !slices.Contains(updates[index].Files, next.Files[0]) {
+		updates[index].Files = append(updates[index].Files, next.Files[0])
 	}
-	return kind
-}
-
-func toUpdates(moves []move) []facts.Update {
-	var updates []facts.Update
-	for _, entry := range moves {
-		next := facts.Update{
-			Datasource: entry.datasource, Package: entry.name, Registry: entry.registry,
-			NewVersion: entry.after.version, NewDigest: entry.after.digest, Hashes: entry.after.hashes,
-			Kind: entry.kind(), Indirect: entry.indirect, Files: []string{entry.path},
-		}
-		if entry.before != nil {
-			next.OldVersion, next.OldDigest = entry.before.version, entry.before.digest
-		}
-		index := slices.IndexFunc(updates, func(known facts.Update) bool { return sameMove(known, next) })
-		if index < 0 {
-			next.Hashes = slices.Clone(next.Hashes)
-			updates = append(updates, next)
-			continue
-		}
-		updates[index] = merge(updates[index], next)
-	}
-	slices.SortFunc(updates, func(first, second facts.Update) int { return strings.Compare(sortKey(first), sortKey(second)) })
 	return updates
-}
-
-func sameMove(first, second facts.Update) bool {
-	return first.Datasource == second.Datasource && first.Registry == second.Registry && first.Package == second.Package &&
-		first.OldVersion == second.OldVersion && first.NewVersion == second.NewVersion &&
-		first.OldDigest == second.OldDigest && first.NewDigest == second.NewDigest && (len(first.Hashes) == 0) == (len(second.Hashes) == 0)
-}
-
-func merge(known, next facts.Update) facts.Update {
-	known.Kind = version.Worse(known.Kind, next.Kind)
-	known.Indirect = known.Indirect && next.Indirect
-	for _, file := range next.Files {
-		if !slices.Contains(known.Files, file) {
-			known.Files = append(known.Files, file)
-		}
-	}
-	for _, hash := range next.Hashes {
-		if !slices.Contains(known.Hashes, hash) {
-			known.Hashes = append(known.Hashes, hash)
-		}
-	}
-	return known
 }
 
 func sortKey(update facts.Update) string {
 	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}, "\x00")
+}
+
+func sameLineCount(before, after []byte) bool {
+	return bytes.Count(before, []byte(lineBreak)) == bytes.Count(after, []byte(lineBreak))
 }

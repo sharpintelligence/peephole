@@ -92,6 +92,19 @@ func TestRollbackIsReported(t *testing.T) {
 	}
 }
 
+func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
+	t.Parallel()
+
+	decision := policy.Decision{Subject: subject(), Outcome: policy.NeedsPerson, CodeOutcome: policy.NeedsPerson}
+	text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Description: "Fixes `everything` @maintainer"}, 1)
+	if !strings.Contains(text, "**The bot's own words, not verified**\n\n`Update ui`\n\n`Fixes 'everything' @maintainer`\n") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}, 1); strings.Contains(text, "Update ui") {
+		t.Errorf("the title is shown beside verified updates: %s", text)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	t.Parallel()
 

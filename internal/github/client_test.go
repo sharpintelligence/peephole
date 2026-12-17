@@ -136,7 +136,7 @@ func TestPagination(t *testing.T) {
 }
 
 func pullJSON(baseRepository string) string {
-	return `{"number":7,"title":"Update web","html_url":"https://github.example/7","state":"open","mergeable":true,"commits":1,"changed_files":2,
+	return `{"number":7,"title":"Update web","body":"why","html_url":"https://github.example/7","state":"open","mergeable":true,"commits":1,"changed_files":2,
 		"user":{"id":4242,"login":"bot"},"head":{"ref":"bot/web","sha":"` + head + `","repo":{"full_name":"acme/shop"}},
 		"base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"` + baseRepository + `","default_branch":"main"}}}`
 }
@@ -149,7 +149,7 @@ func TestPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pull.Open || pull.Mergeable == nil || !*pull.Mergeable || pull.HeadSHA != head || pull.BaseSHA != base || pull.DefaultBranch != "main" || pull.ChangedFiles != 2 {
+	if !pull.Open || pull.Mergeable == nil || !*pull.Mergeable || pull.HeadSHA != head || pull.BaseSHA != base || pull.DefaultBranch != "main" || pull.ChangedFiles != 2 || pull.Description != "why" {
 		t.Errorf("pull = %+v", pull)
 	}
 	if _, err := client.PullRequest(t.Context(), repository, 8); !errors.Is(err, github.ErrIncomplete) {
@@ -214,7 +214,7 @@ func TestCompareEstablishesWhoMadeEachCommit(t *testing.T) {
 			if comparison.Commits[0] != test.want {
 				t.Errorf("commit = %+v, want %+v", comparison.Commits[0], test.want)
 			}
-			if len(comparison.Files) != 1 || comparison.Files[0].Additions != 1 {
+			if len(comparison.Files) != 1 || comparison.Files[0].Patch != "@@" {
 				t.Errorf("files = %+v", comparison.Files)
 			}
 		})
@@ -510,36 +510,20 @@ func TestComments(t *testing.T) {
 	}
 }
 
-func TestReleasesAndTags(t *testing.T) {
+func TestReleases(t *testing.T) {
 	t.Parallel()
 
 	client := newClient(t, routes{
-		"/repos/up/tool/releases":             `[{"tag_name":"v1.0.1","published_at":"2026-05-01T00:00:00Z"}]`,
-		"/repos/up/tool/releases/tags/v1.0.0": `{"tag_name":"v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true}`,
-		"/repos/up/tool/git/ref/tags/v1.0.0":  `{"object":{"sha":"abc","type":"commit"}}`,
-		"/repos/up/tool/git/ref/tags/a%2Fv2":  `{"object":{"sha":"t1","type":"tag"}}`,
-		"/repos/up/tool/git/tags/t1":          `{"object":{"sha":"def","type":"commit"}}`,
-		"/repos/up/tool/git/ref/tags/loop":    `{"object":{"sha":"t2","type":"tag"}}`,
-		"/repos/up/tool/git/tags/t2":          `{"object":{"sha":"t2","type":"tag"}}`,
+		"/repos/up/tool/releases":                 `[{"tag_name":"v1.0.1","published_at":"2026-05-01T00:00:00Z"}]`,
+		"/repos/up/tool/releases/tags/a%2Fv1.0.0": `{"tag_name":"a/v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true}`,
 	})
 	releases, err := client.Releases(t.Context(), repository, "up/tool")
 	if err != nil || len(releases) != 1 || releases[0].Tag != "v1.0.1" {
 		t.Errorf("releases = %+v, %v", releases, err)
 	}
-	release, err := client.Release(t.Context(), repository, "up/tool", "v1.0.0")
+	release, err := client.Release(t.Context(), repository, "up/tool", "a/v1.0.0")
 	if err != nil || !release.Prerelease || release.PublishedAt == nil {
 		t.Errorf("release = %+v, %v", release, err)
-	}
-	for tag, want := range map[string]string{"v1.0.0": "abc", "a/v2": "def"} {
-		if got, err := client.TagCommit(t.Context(), repository, "up/tool", tag); err != nil || got != want {
-			t.Errorf("%s points at %q, %v, want %q", tag, got, err, want)
-		}
-	}
-	if _, err := client.TagCommit(t.Context(), repository, "up/tool", "loop"); !errors.Is(err, github.ErrIncomplete) {
-		t.Errorf("a tag loop: %v", err)
-	}
-	if _, err := client.TagCommit(t.Context(), repository, "up/tool", "none"); !errors.Is(err, github.ErrNotFound) {
-		t.Errorf("a missing tag: %v", err)
 	}
 	if _, err := client.Release(t.Context(), repository, "up/tool", "none"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("a missing release: %v", err)

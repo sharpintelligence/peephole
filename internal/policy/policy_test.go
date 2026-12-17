@@ -28,15 +28,15 @@ func TestParseRefuses(t *testing.T) {
 		{"check without application", "{name: test, app_id: 15368}", "{name: test}", "each check needs name and app_id"},
 		{"bad check path", `["images/**"]`, `["/images"]`, "required_checks of acme/shop"},
 		{"bad never-approve path", `["deploy/payments/**"]`, `["../x"]`, "never_approve_paths"},
-		{"bad protected path", `["deploy/merger/**"]`, `[""]`, "protected.merger.paths"},
-		{"bad severity", "[critical, high]", "[severe]", "unknown severity"},
-		{"security soak without severities", "severities: [critical, high], ", "", "security_soak needs"},
+		{"bad never-approve package", `["registry.example/models/**",`, `["/models",`, "never_approve_packages"},
+		{"shorter soak for security", "version: 1\n", "version: 1\nsecurity_soak: {severities: [critical], soak: 0s}\n", "security_soak"},
 		{"duplicate rule", "name: slow", "name: images", "unique name"},
 		{"rule without kinds", "    kinds: [patch]\n", "", "needs datasources"},
 		{"soak below the minimum", "soak: 14d", "soak: 23h", "soak of at least"},
 		{"no soak", "    soak: 14d\n", "", "soak of at least"},
 		{"bad rule repository", "repositories: [acme/shop]", "repositories: [shop]", "not owner/name"},
-		{"unknown datasource", "datasources: [go]", "datasources: [unknown]", "unknown datasource"},
+		{"chart datasource", "datasources: [docker]", "datasources: [helm]", "cannot be approved"},
+		{"package datasource", "datasources: [docker]", "datasources: [docker, npm]", "cannot be approved"},
 		{"unknown kind", "kinds: [patch]", "kinds: [unknown]", "unknown kind"},
 	}
 	for _, test := range tests {
@@ -71,26 +71,5 @@ func TestDigestFollowsTheText(t *testing.T) {
 	first, second := parse(t, policyText), parse(t, policyText+"\n")
 	if first.Digest() == second.Digest() || !strings.HasPrefix(first.Digest(), "sha256:") {
 		t.Errorf("digests = %s and %s", first.Digest(), second.Digest())
-	}
-}
-
-func TestReadyToApproveNeedsTheWholeProtectedList(t *testing.T) {
-	t.Parallel()
-
-	if err := parse(t, policyText).ReadyToApprove(); err != nil {
-		t.Errorf("complete list: %v", err)
-	}
-	for _, missing := range []string{
-		`packages: ["registry.example/tools/peephole"], `, `packages: ["registry.example/tools/merger"], `, `packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], `,
-		`, paths: ["deploy/peephole/**"]`, `, paths: ["deploy/merger/**"]`, `, paths: ["deploy/reviewer/**"]`,
-	} {
-		t.Run(missing, func(t *testing.T) {
-			t.Parallel()
-
-			err := parse(t, strings.Replace(policyText, missing, "", 1)).ReadyToApprove()
-			if !errors.Is(err, policy.ErrUnprotected) {
-				t.Errorf("error = %v, want ErrUnprotected", err)
-			}
-		})
 	}
 }

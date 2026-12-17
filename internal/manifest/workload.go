@@ -252,7 +252,7 @@ func versions(candidate pair) []finding {
 			found = append(found, finding{facts.MajorVersion, what})
 		case version.Unknown:
 			found = append(found, finding{facts.VersionUnclear, what + " cannot be compared"})
-		case version.Digest, version.Added, version.Patch, version.Minor:
+		case version.Digest, version.Patch, version.Minor:
 		}
 	}
 	return found

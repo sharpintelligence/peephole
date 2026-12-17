@@ -126,8 +126,8 @@ func (r *Resolver) hubPushDate(ctx context.Context, image imageName, update fact
 		Digest   string     `json:"digest"`
 		PushedAt *time.Time `json:"tag_last_pushed"`
 	}
-	err := r.fetchJSON(ctx, join(r.endpoints.DockerHub, "v2", "namespaces", namespace, "repositories", name, "tags", update.NewVersion), &tag)
-	if isMissing(err) {
+	err := r.fetchJSON(ctx, join(r.dockerHub, "v2", "namespaces", namespace, "repositories", name, "tags", update.NewVersion), &tag)
+	if errors.Is(err, errMissing) {
 		return nil, nil
 	}
 	if err != nil || tag.Digest != update.NewDigest {

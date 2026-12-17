@@ -19,6 +19,7 @@ const (
 	chartLayer      = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
 	chartManifest   = "application/vnd.oci.image.manifest.v1+json"
 	indexFile       = "index.yaml"
+	gitHubArchives  = "https://codeload.github.com"
 )
 
 // Chart downloads one version of a Helm chart and checks it against the hash
@@ -115,7 +116,7 @@ func (r *Resolver) registryChart(ctx context.Context, chart imageName, chartVers
 // SourceArchive downloads a public GitHub repository at one commit.
 func (r *Resolver) SourceArchive(ctx context.Context, repository, commit string) ([]byte, error) {
 	owner, name, _ := strings.Cut(repository, "/")
-	_, content, err := r.fetch(ctx, http.MethodGet, join(r.endpoints.GitHubArchives, owner, name, "tar.gz", commit), nil)
+	_, content, err := r.fetch(ctx, http.MethodGet, join(gitHubArchives, owner, name, "tar.gz", commit), nil)
 	if err != nil {
 		return nil, fmt.Errorf("download %s at %s: %w", repository, commit, err)
 	}

@@ -104,7 +104,7 @@ func TestChartFromARegistry(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			resolver := upstream.New(server.Client(), fakeGitHub{}, upstream.Endpoints{}, time.Now)
+			resolver := upstream.New(server.Client(), server.URL, time.Now)
 			registry := "oci://" + strings.TrimPrefix(server.URL, "https://") + "/charts"
 			content, err := resolver.Chart(t.Context(), registry, "web", "1.2.3+build")
 			checkChart(t, content, err, test.want)
@@ -115,11 +115,22 @@ func TestChartFromARegistry(t *testing.T) {
 	}
 }
 
+type redirected func(*http.Request) (*http.Response, error)
+
+func (r redirected) RoundTrip(request *http.Request) (*http.Response, error) { return r(request) }
+
 func TestSourceArchive(t *testing.T) {
 	t.Parallel()
 
 	r := newRegistry(t, map[string]string{"/acme/base/tar.gz/abc": chartContent})
-	resolver := upstream.New(r.server.Client(), fakeGitHub{}, upstream.Endpoints{GitHubArchives: r.server.URL}, time.Now)
+	client := &http.Client{Transport: redirected(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "codeload.github.com" {
+			t.Errorf("asked %s", request.URL)
+		}
+		request.URL.Host = r.host
+		return r.server.Client().Do(request)
+	})}
+	resolver := upstream.New(client, r.server.URL, time.Now)
 	content, err := resolver.SourceArchive(t.Context(), "acme/base", "abc")
 	checkChart(t, content, err, "")
 	_, err = resolver.SourceArchive(t.Context(), "acme/base", "def")

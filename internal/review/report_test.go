@@ -250,7 +250,7 @@ func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
 
 	for source, want := range map[string]string{
 		"app/[ ID]/x.yaml:3":                   "app/[ID]/x.yaml:3",
-		"src/< TITLE>.go:7":                 "src/<TITLE>.go:7",
+		"src/< TITLE>.go:7":                    "src/<TITLE>.go:7",
 		"https://example.test/a/[ INST]/notes": "https://example.test/a/[INST]/notes",
 		"deploy/web.yaml:3":                    "deploy/web.yaml:3",
 		"app/［ ID］/x.yaml:3":                   "app/［ID］/x.yaml:3",

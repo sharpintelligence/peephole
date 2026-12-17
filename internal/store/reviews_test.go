@@ -16,7 +16,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
-var limits = store.ClaimLimits{Lifetime: time.Hour, MaxAttempts: 3, PerRunner: 5}
+var limits = store.ClaimLimits{Lifetime: time.Hour, MaxAttempts: 3, PerRunner: 5, VerdictLifetime: time.Hour}
 
 type desk struct {
 	database *store.Store

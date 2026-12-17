@@ -14,7 +14,7 @@ import (
 // maxManifestBytes is far more than anybody writes into one manifest.
 const maxManifestBytes = 1 << 20
 
-var composeWords = regexp.MustCompile(`\b(?:services|include)\b`)
+var composeWords = regexp.MustCompile(`\b(?:services|include|secrets)\b`)
 
 // Manifests are the files of a repository that can say what a container is
 // given. The zero value is ready to use.
@@ -121,10 +121,28 @@ func (m *Manifests) otherCompose(file string, services []string) []string {
 	return found
 }
 
-func related(first, second string) bool {
-	within := func(inner, outer string) bool {
-		return outer == "." || inner == outer || strings.HasPrefix(inner, outer+"/")
+// composeDirectories lists the directories that have a Compose file.
+func (m *Manifests) composeDirectories() []string {
+	var found []string
+	for _, name := range m.files() {
+		isCompose := slices.ContainsFunc(m.documents[name], func(document any) bool {
+			project, _ := document.(fields)
+			_, hasServices := project["services"].(fields)
+			_, hasSecrets := project["secrets"].(fields)
+			return hasServices || hasSecrets || project["include"] != nil
+		})
+		if directory := path.Dir(name); isCompose && !slices.Contains(found, directory) {
+			found = append(found, directory)
+		}
 	}
+	return found
+}
+
+func within(inner, outer string) bool {
+	return outer == "." || inner == outer || strings.HasPrefix(inner, outer+"/")
+}
+
+func related(first, second string) bool {
 	return within(first, second) || within(second, first)
 }
 

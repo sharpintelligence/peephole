@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [newer-release]
+  why: >-
+    This database numbers its releases with two numbers, and no tag has a third one. 18.7 has been there
+    all along.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 170
+  title: "Update ghcr.io/acme-example/granary:18.6 Docker digest to 4e36393"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/granary, sha: 06f136af68361e8044994dc26c9bc3c92cc10543}
+  base: {name: main, sha: 1c981be8effdab48b0c1ad8f7aa1b792b2ae0f64}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 06f136af68361e8044994dc26c9bc3c92cc10543, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 06f136af68361e8044994dc26c9bc3c92cc10543, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/granary"
+    version: "18.6"
+    digest: sha256:4e36393d43052ca306a7f14203dc821284828939218df93eae601f020963ebe7
+    availability: available
+    serves: sha256:4e36393d43052ca306a7f14203dc821284828939218df93eae601f020963ebe7
+    tags: [{tag: "18.5"}, {tag: "18.7"}, {tag: "18"}, {tag: "19.0"}]
+    sightings:
+      - {digest: sha256:4e36393d43052ca306a7f14203dc821284828939218df93eae601f020963ebe7, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/granary, tag: 18.6}
+  - {repository: acme-example/granary, tag: 18.7}

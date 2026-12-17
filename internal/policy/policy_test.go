@@ -35,6 +35,7 @@ func TestParseRefuses(t *testing.T) {
 		{"check without application", "{name: test, app_id: 15368}", "{name: test}", "each check needs name and app_id"},
 		{"bad check path", `["images/**"]`, `["/images"]`, "required_checks of acme/shop"},
 		{"bad never-approve path", `["deploy/payments/**"]`, `["../x"]`, "never_approve_paths"},
+		{"bad moving tag", "version: 1", "two_number_tags_move: [\"/x\"]\nversion: 1", "two_number_tags_move"},
 		{"bad never-approve package", `["registry.example/models/**",`, `["/models",`, "never_approve_packages"},
 		{"shorter soak for security", "version: 1\n", "version: 1\nsecurity_soak: {severities: [critical], soak: 0s}\n", "security_soak"},
 		{"compiled rule for advisories switched off", "version: 1\n", "version: 1\nadvisories: {hold_introduced: critical}\n", "hold_introduced"},

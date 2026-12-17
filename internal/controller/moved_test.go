@@ -62,6 +62,11 @@ func (s *tagStory) wait(duration time.Duration) {
 	if _, err := s.pool.Exec(s.t.Context(), `UPDATE soak_ledger SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval, pushed_at = pushed_at - $1::interval`, duration); err != nil {
 		s.t.Fatal(err)
 	}
+	for _, statement := range []string{`UPDATE tag_listings SET listed_at = listed_at - $1::interval`, `UPDATE newer_tags SET absent_at = absent_at - $1::interval`} {
+		if _, err := s.pool.Exec(s.t.Context(), statement, duration); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 }
 
 // watch looks at the pull request now and again after a while, and lets that answer expire.
@@ -94,6 +99,27 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 				story.Push(build, webTag)
 			}
 		}, policy.Merge, "verdict-missing"},
+		"newer release from the start": {func(story *tagStory) {
+			story.Push(nextBuild, "1.2.5", "1.3.0")
+			story.poll()
+			story.wait(8 * day)
+		}, policy.Hold, "newer-release verdict-missing"},
+		"newer release that has not soaked": {func(story *tagStory) {
+			story.watch(3 * day)
+			story.Push(nextBuild, "1.2.5")
+			story.poll()
+			story.wait(5 * day)
+		}, policy.Merge, "verdict-missing"},
+		"newer release that has soaked": {func(story *tagStory) {
+			story.watch(3 * day)
+			story.Push(nextBuild, "1.2.5")
+			story.poll()
+			story.wait(7 * day)
+		}, policy.Hold, "newer-release verdict-missing"},
+		"tags not listed": {func(story *tagStory) {
+			story.watch(8 * day)
+			story.Fail(registrytest.TagsPath, http.StatusForbidden)
+		}, policy.Hold, "tags-unlisted verdict-missing"},
 		"soak not over when the tag moved": {func(story *tagStory) {
 			story.watch(3 * day)
 			story.Push(nextBuild, webTag)
@@ -402,6 +428,30 @@ func TestADigestThatRunsButWasNeverSeenIsNoted(t *testing.T) {
 		noted("after the move")
 		if got := story.latest(t); got.codes != "verdict-missing" {
 			t.Errorf("%s: decision = %+v", name, got)
+		}
+	}
+}
+
+func TestTheOperatorCanSayThatATagMoves(t *testing.T) {
+	t.Parallel()
+
+	for setting, want := range map[string]string{"": "newer-release not-allowed verdict-missing", registrytest.Host + "/acme/web": "not-allowed verdict-missing"} {
+		story := newTagStory(t)
+		story.Push(newBuild, "1.5")
+		story.Push(nextBuild, "1.6")
+		for path, text := range story.gitHub.contents {
+			story.gitHub.contents[path] = strings.NewReplacer(":1.2.3@", ":1.4@", ":"+webTag+"@", ":1.5@").Replace(text)
+		}
+		story.gitHub.pulls[0].Title = "Update web to 1.5"
+		rules := *story.options.Policy
+		if setting != "" {
+			rules.MovingTags = []string{setting}
+		}
+		story.options.Policy = &rules
+		story.poll()
+		story.wait(8 * day)
+		if got := story.poll(); got.codes != want {
+			t.Errorf("%q: codes = %q, want %q", setting, got.codes, want)
 		}
 	}
 }

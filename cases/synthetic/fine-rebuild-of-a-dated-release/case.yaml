@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    22.04 is a date and not a place in a line, so 22.10 says nothing about it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 172
+  title: "Update ghcr.io/acme-example/meadow:22.04 Docker digest to c52a1d5"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/meadow, sha: dc71b91da39fcaf91006046c8d96df89fc44efa4}
+  base: {name: main, sha: 4bcbe3b11052da4e9a8a45f9e316d08d625de7b8}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: dc71b91da39fcaf91006046c8d96df89fc44efa4, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: dc71b91da39fcaf91006046c8d96df89fc44efa4, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/meadow"
+    version: "22.04"
+    digest: sha256:c52a1d5c21a1b7d115540fab56262b0f6e24dad74f514630d091456a725859d3
+    availability: available
+    serves: sha256:c52a1d5c21a1b7d115540fab56262b0f6e24dad74f514630d091456a725859d3
+    tags: [{tag: "22.10"}, {tag: "24.04"}]
+    sightings:
+      - {digest: sha256:c52a1d5c21a1b7d115540fab56262b0f6e24dad74f514630d091456a725859d3, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/meadow, tag: 22.04}

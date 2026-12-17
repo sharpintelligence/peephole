@@ -41,7 +41,7 @@ func TestABaseThatMovedDoesNotStopTheReview(t *testing.T) {
 		t.Fatalf("prepared = %+v, %v", prepared, err)
 	}
 	var shown []string
-	for _, mention := range prepared.Bundle.Material.Mentions {
+	for _, mention := range prepared.Material.Mentions {
 		shown = append(shown, fmt.Sprintf("%s:%d: %s", mention.Path, mention.Line, mention.Text))
 	}
 	if got, want := strings.Join(shown, "\n"), "a.yaml:1: "+newOperator+"\nc.md:1: operator is new here"; got != want {

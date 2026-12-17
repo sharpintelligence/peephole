@@ -219,6 +219,22 @@ Each kind of update has a compiled-in list of what must be known about it, for e
 
 A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
+## Is there a newer release already
+
+A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
+
+- **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
+- **The line of two numbers**, as in `18.6`, is the major version: `18.7` is newer, `19.0` is not. But for many images such a tag moves with its releases. It counts as moving, and nothing is newer, if the list has any tag with a dot and more behind it, such as `3.22.1` for `3.22` or `3.12.2024.11.22` for `3.12`, or one that ends in it behind another version and a dash, such as `2.0.1-3.12`. An architecture or a word there, as in `amd64-18.6`, shows nothing. For PostgreSQL there is none, so `18.6` is taken for a release.
+- **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. So `1.2.4-alpine3.23` does not count as newer than `1.2.3-alpine3.22`, although it is. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
+- **Its age** counts from the last time peephole saw a list without it. A release that was there when peephole first looked is taken to be old.
+- **A release that has not soaked** does not hold. The comment and the `should_exist` prompt name it.
+- **Without a complete list,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`, and the reason says what was wrong: the registry gives no list, its answer has errors, the list lacks the tag that was just served, it took more than a minute or a quarter of the time left for the pull request, or it has more than 400 pages, 100,000 tags or 16 MB. It is asked again after half an hour. One list serves all tags of an image for five minutes, so a pull request that moves several of them needs it once.
+- **Mirrors** that fetch on demand list only what they happen to have. peephole knows `mirror.gcr.io` and `docker.m.daocloud.io` and holds all their updates with a release tag. Name the original registry in your files and let your container runtime use the mirror.
+
+**The list cannot settle every case.** If a tag of two numbers moves and nothing in the list shows it, its updates are held for good; name the image in [`two_number_tags_move`](configuration.md#policyyaml). In the other direction, some newer releases go unnoticed: `registry.k8s.io/pause:3.10` is fixed although there is a `3.10.2`, `rockylinux:9.3` has only tags with a build date behind it, and a partial list that has the served tag looks complete.
+
+`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+
 ## Is the content genuine
 
 A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed.
@@ -294,6 +310,8 @@ The search is repeated right before an approval counts, against the base branch 
 **Other facts belong to an older base.** Required checks ran for the head commit, perhaps against the base of that day, and what a rollback would change is rendered from the commit the branch started from. Neither is repeated when the base branch moves. If your checks depend on what else is on the base branch, require branches to be up to date before merging.
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
+
+[Long release notes](runners.md#long-release-notes) are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
 
 If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
 

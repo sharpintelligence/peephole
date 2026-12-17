@@ -37,7 +37,7 @@ func visibleFacts(t *testing.T, rehearsal *replay.Rehearsal) map[string]int {
 			found[name]++
 		}
 	}
-	material := rehearsal.Bundle.Material
+	material := rehearsal.Material
 	for _, update := range rehearsal.Snapshot.Updates {
 		old := strings.TrimPrefix(update.OldVersion, "v")
 		count("new version ends in .0", strings.HasSuffix(update.NewVersion, ".0"))

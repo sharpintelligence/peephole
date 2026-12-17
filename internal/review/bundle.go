@@ -2,7 +2,10 @@ package review
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"regexp"
 	"slices"
@@ -21,9 +24,11 @@ const (
 	QuestionsVersion = 2
 
 	promptSectionLimit = 48 << 10
+	maxParts           = 4
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
 	sectionCut         = "it was cut to fit this prompt"
+	tooManyParts       = "they are too long to be asked about in parts"
 )
 
 //go:embed questions/v2/*.md.tmpl
@@ -174,10 +179,14 @@ type Prompt struct {
 	Incomplete []string `json:"incomplete"`
 }
 
-// Bundle is everything a reviewer is given about one change.
+// Bundle is everything a reviewer is given at once about one change. Release
+// notes that do not fit one prompt are divided over several bundles, and each
+// needs a verdict of its own. Part counts from 1 to Parts.
 type Bundle struct {
 	Version          int            `json:"bundle_version"`
 	QuestionsVersion int            `json:"questions_version"`
+	Part             int            `json:"part"`
+	Parts            int            `json:"parts"`
 	Facts            facts.Snapshot `json:"facts"`
 	Material         Material       `json:"material"`
 	Questions        []Prompt       `json:"questions"`
@@ -201,16 +210,18 @@ type Assignment struct {
 	Bundle       Bundle        `json:"bundle"`
 }
 
-// Receipt confirms a recorded verdict.
+// Receipt confirms a recorded verdict. PartsLeft says how many parts of the
+// release notes still need one.
 type Receipt struct {
 	ReviewID       int64          `json:"review_id"`
 	Recommendation Recommendation `json:"recommendation"`
 	Risk           Risk           `json:"risk"`
 	Unchecked      []string       `json:"unchecked"`
 	ExpiresAt      time.Time      `json:"expires_at"`
+	PartsLeft      int            `json:"parts_left"`
 }
 
-// Asked lists the questions of this review.
+// Asked lists the questions of this bundle.
 func (b Bundle) Asked() []Question {
 	asked := make([]Question, len(b.Questions))
 	for index, prompt := range b.Questions {
@@ -229,6 +240,19 @@ func (b Bundle) IncompleteQuestions() []string {
 		}
 	}
 	return questions
+}
+
+// Obstacles says why these bundles cannot support a merge, each reason once.
+func Obstacles(bundles []Bundle) []Obstacle {
+	var found []Obstacle
+	for _, bundle := range bundles {
+		for _, obstacle := range bundle.Obstacles() {
+			if !slices.Contains(found, obstacle) {
+				found = append(found, obstacle)
+			}
+		}
+	}
+	return found
 }
 
 // Obstacles says why the bundle cannot support a merge, whatever a reviewer
@@ -254,21 +278,68 @@ func (b Bundle) Obstacles() []Obstacle {
 	return obstacles
 }
 
-// NewBundle adds a prompt for every question that code has not answered.
-func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
-	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Facts: snapshot, Material: material}
-	for _, question := range Questions() {
-		if material.answered(question) {
-			continue
-		}
-		var text strings.Builder
-		data := newPromptData(question, snapshot, material)
-		if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
-			return Bundle{}, err
-		}
-		bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
+// NewBundles adds a prompt for every question that code has not answered. The
+// questions about release notes are asked again for every part of them, and
+// each bundle has only the notes of its part. With more notes than are asked
+// about, all bundles have a gap.
+func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
+	parts := divide(material.ReleaseNotes)
+	if len(parts) > maxParts {
+		parts = parts[:maxParts]
+		material.Gaps = slices.Clone(material.Gaps)
+		material.Miss(NotesSection, tooManyParts, "")
 	}
-	return bundle, nil
+	bundles := make([]Bundle, len(parts))
+	for index, notes := range parts {
+		material.ReleaseNotes = notes
+		bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Part: index + 1, Parts: len(parts), Facts: snapshot, Material: material}
+		for _, question := range Questions() {
+			if material.answered(question) || index > 0 && !slices.Contains(sectionsOf[question], NotesSection) {
+				continue
+			}
+			var text strings.Builder
+			data := newPromptData(question, snapshot, material)
+			data.Part, data.Parts = bundle.Part, bundle.Parts
+			if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
+				return nil, err
+			}
+			bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
+		}
+		bundles[index] = bundle
+	}
+	return bundles, nil
+}
+
+// divide puts as many releases into each part as fit a prompt, in their order.
+// A release is never divided, because a heading can be about what stands far
+// below it. One that does not fit by itself is cut later.
+func divide(notes []ReleaseNote) [][]ReleaseNote {
+	parts := [][]ReleaseNote{nil}
+	used := 0
+	for _, note := range notes {
+		size := len(readable(describeNote(note)))
+		if used > 0 && used+size > promptSectionLimit {
+			parts, used = append(parts, nil), 0
+		}
+		last := len(parts) - 1
+		parts[last] = append(parts[last], note)
+		used += size
+	}
+	if len(notes) == 0 {
+		parts[0] = notes
+	}
+	return parts
+}
+
+// PartKey identifies what a verdict on this bundle is about: the version of
+// the questions, the place of its part and the notes in it.
+func (b Bundle) PartKey() (string, error) {
+	encoded, err := json.Marshal(b.Material.ReleaseNotes)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return fmt.Sprintf("%d:%d:%s", b.QuestionsVersion, b.Part, hex.EncodeToString(sum[:])), nil
 }
 
 var sectionsOf = map[Question][]Section{
@@ -284,6 +355,9 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images and Actions what kinds of update there are.
 type promptData struct {
+	Part       int
+	Parts      int
+	Newer      string
 	Images     bool
 	Actions    bool
 	Settings   bool
@@ -339,6 +413,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
 		withheld, whole := fit(describeWithheld(material))
@@ -377,6 +452,21 @@ func describeUpdates(snapshot facts.Snapshot) string {
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
+}
+
+// describeNewer names the newest release of the line of each image that is not at it.
+func describeNewer(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	for index, update := range snapshot.Updates {
+		if len(update.Release.Newer) > 0 {
+			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	fitted, _ := fit(text.String())
+	return fitted
 }
 
 // describeContents lists the facts with the names that belong to them. The
@@ -436,27 +526,26 @@ func describeWithheld(material Material) string {
 	return text.String()
 }
 
-// describeNotes gives every release an equal share when they do not all fit,
-// so that a padded one cannot push out the others.
 func describeNotes(material Material) string {
-	entries := make([]string, len(material.ReleaseNotes))
-	total := 0
-	for index, note := range material.ReleaseNotes {
-		entries[index] = fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text)
-		total += len(entries[index])
+	var text strings.Builder
+	for _, note := range material.ReleaseNotes {
+		text.WriteString(describeNote(note))
 	}
-	if total > promptSectionLimit {
-		for index, entry := range entries {
-			entries[index] = Cut(entry, promptSectionLimit/len(entries)) + "\n\n"
-		}
-	}
-	return strings.Join(entries, "")
+	return text.String()
+}
+
+func describeNote(note ReleaseNote) string {
+	return fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text)
+}
+
+func readable(text string) string {
+	return Visible(breakControlTokens(text))
 }
 
 // fit makes text readable and short enough for a prompt. It reports false
 // when anything was left out, here or before.
 func fit(text string) (fitted string, whole bool) {
-	text = Visible(breakControlTokens(strings.TrimSpace(text)))
+	text = readable(strings.TrimSpace(text))
 	if text == "" {
 		return nothing, true
 	}

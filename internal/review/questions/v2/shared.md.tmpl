@@ -13,6 +13,12 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Update}}
 END UNTRUSTED {{.Fence}}
 {{end}}
+{{define "newer"}}{{if .Newer}}
+Higher versions of the same line that the registry also lists, numbered as in the update:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Newer}}
+END UNTRUSTED {{.Fence}}
+{{end}}{{end}}
 {{define "diff"}}
 The diff:
 BEGIN UNTRUSTED {{.Fence}}
@@ -20,7 +26,8 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "notes"}}
-Release notes, each with its source:
+Release notes, each with its source:{{if gt .Parts 1}}
+All of them together do not fit here, so this question is asked {{.Parts}} times, each time with the notes of other releases, and code combines the answers. This is part {{.Part}} of {{.Parts}}. Judge the notes of this part only. That the other releases are not shown is no reason to answer "unknown".{{end}}
 BEGIN UNTRUSTED {{.Fence}}
 {{.Notes}}
 END UNTRUSTED {{.Fence}}

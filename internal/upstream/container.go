@@ -44,7 +44,7 @@ func (n imageName) host() string {
 	return n.registry
 }
 
-func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Release, error) {
+func (r *Resolver) container(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	image := parseImageName(update.Package)
 	release := facts.Release{Source: secureScheme + image.host() + "/v2/" + image.repository + "/manifests/" + update.NewVersion}
 	if update.NewVersion == "" {
@@ -59,12 +59,13 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	if release.Content == facts.ContentDiffers {
 		release.Gone, err = manifests.gone(ctx, update.NewDigest)
-		return release, err
-	}
-	if image.registry == hubHost {
+	} else if image.registry == hubHost {
 		release.PublishedAt, err = r.hubPushDate(ctx, image, update)
 	}
-	return release, err
+	if err != nil {
+		return release, err
+	}
+	return release, manifests.addNewer(ctx, update.NewVersion, min(maxAge, listShared), &release)
 }
 
 func isStatus(err error, status int) bool {
@@ -86,7 +87,7 @@ func (r *Resolver) anonymousToken(ctx context.Context, image imageName, challeng
 	query.Set("service", fields["service"])
 	query.Set("scope", "repository:"+image.repository+":pull")
 	realm.RawQuery = query.Encode()
-	_, body, err := r.fetch(ctx, http.MethodGet, realm.String(), nil)
+	_, body, err := r.fetch(ctx, realm.String(), nil)
 	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
 		return "", fmt.Errorf("%w: no anonymous access", errUnsupported)
 	}
@@ -127,7 +128,7 @@ func (r *Resolver) helm(ctx context.Context, update facts.Update) (facts.Release
 	if !strings.HasPrefix(update.Registry, secureScheme) {
 		return release, errUnsupported
 	}
-	_, body, err := r.fetch(ctx, http.MethodGet, release.Source, nil)
+	_, body, err := r.fetch(ctx, release.Source, nil)
 	if err != nil {
 		return release, err
 	}

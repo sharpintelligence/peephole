@@ -84,12 +84,16 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			_, err := old.SetOffered(ctx, lease, snapshot.Subject, true)
 			return err
 		},
-		"snapshot":     func(ctx context.Context) error { _, err := old.SaveSnapshot(ctx, lease, snapshot); return err },
-		"lease":        func(ctx context.Context) error { _, _, err := old.Acquire(ctx, "x", "y", time.Hour); return err },
-		"release":      func(ctx context.Context) error { return old.Release(ctx, lease) },
-		"sources":      func(ctx context.Context) error { return old.VoidOtherSources(ctx, "other") },
-		"soak ledger":  func(ctx context.Context) error { return old.Observe(ctx, facts.Update{}, facts.Observation{}) },
-		"git tag":      func(ctx context.Context) error { return old.RememberTag(ctx, store.TagProof{Repository: "a/b"}) },
+		"snapshot":    func(ctx context.Context) error { _, err := old.SaveSnapshot(ctx, lease, snapshot); return err },
+		"lease":       func(ctx context.Context) error { _, _, err := old.Acquire(ctx, "x", "y", time.Hour); return err },
+		"release":     func(ctx context.Context) error { return old.Release(ctx, lease) },
+		"sources":     func(ctx context.Context) error { return old.VoidOtherSources(ctx, "other") },
+		"soak ledger": func(ctx context.Context) error { return old.Observe(ctx, facts.Update{}, facts.Observation{}) },
+		"git tag":     func(ctx context.Context) error { return old.RememberTag(ctx, store.TagProof{Repository: "a/b"}) },
+		"newer tags": func(ctx context.Context) error {
+			_, err := old.SeenWithout(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
+			return err
+		},
 		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
 		"poll":         func(ctx context.Context) error { return old.RecordPoll(ctx, "a/b", time.Now(), store.PollOK) },
 		"token":        func(ctx context.Context) error { _, _, err := old.CreateRunnerToken(ctx, "other"); return err },

@@ -35,6 +35,7 @@ type Policy struct {
 	Version        int                        `yaml:"version"`
 	UpdateBot      Bot                        `yaml:"update_bot"`
 	RequiredChecks map[string][]RequiredCheck `yaml:"required_checks"`
+	Ignored        []IgnoredStatus            `yaml:"ignored_statuses"`
 	NeverPaths     []string                   `yaml:"never_approve_paths"`
 	NeverPackages  []string                   `yaml:"never_approve_packages"`
 	Advisories     Advisories                 `yaml:"advisories"`
@@ -49,6 +50,15 @@ type Policy struct {
 type Bot struct {
 	ID    int64  `yaml:"id"`
 	Login string `yaml:"login"`
+}
+
+// IgnoredStatus is a commit status that does not hold a pull request while it
+// is pending, because it only repeats what peephole measures itself. It must
+// have exactly this context and have been set by this account. GitHub names
+// the account that set a status, and an App appears as its bot account.
+type IgnoredStatus struct {
+	Context string `yaml:"context"`
+	SetBy   Bot    `yaml:"set_by"`
 }
 
 // RequiredCheck must have passed and must have been reported by the App with
@@ -128,6 +138,7 @@ func (p *Policy) problems() []string {
 			found.patterns("required_checks of "+repository, check.Paths)
 		}
 	}
+	p.ignoredStatusProblems(&found)
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
 	p.releaseSourceProblems(&found)
@@ -216,4 +227,45 @@ func (p *Policy) requiredChecks(repository string) []RequiredCheck {
 		}
 	}
 	return nil
+}
+
+func (p *Policy) ignoredStatusProblems(found *problemList) {
+	required := map[string]bool{}
+	for _, checks := range p.RequiredChecks {
+		for _, check := range checks {
+			required[check.Name] = true
+		}
+	}
+	listed := map[string]bool{}
+	for _, status := range p.Ignored {
+		switch {
+		case status.Context == "" || status.SetBy.ID <= 0 || status.SetBy.Login == "":
+			found.add("ignored_statuses: each needs context and set_by with id and login")
+		case required[status.Context]:
+			found.add("ignored_statuses: %s is a required check and can never be ignored", status.Context)
+		case listed[status.Context]:
+			found.add("ignored_statuses: %s is listed twice", status.Context)
+		}
+		if strings.ContainsAny(status.Context, "*?[") {
+			found.add("ignored_statuses: %s must be an exact context, not a pattern", status.Context)
+		}
+		listed[status.Context] = true
+	}
+}
+
+// ignoredWhilePending returns the policy entry that lets a pending status
+// pass: the exact context, set by the named account, which GitHub must have
+// reported (an unknown account is 0 and never matches, as a listed account
+// has a positive id). A required check never qualifies, because the policy
+// refuses to list one.
+func (p *Policy) ignoredWhilePending(check facts.Check) (IgnoredStatus, bool) {
+	if check.State != facts.CheckPending {
+		return IgnoredStatus{}, false
+	}
+	for _, status := range p.Ignored {
+		if status.Context == check.Name && status.SetBy.ID == check.CreatorID {
+			return status, true
+		}
+	}
+	return IgnoredStatus{}, false
 }

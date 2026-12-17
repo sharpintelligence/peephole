@@ -12,7 +12,7 @@
         "/^Dockerfile$/"
       ],
       "matchStrings": [
-        "ARG HELM_VERSION=(?<currentValue>[0-9.]+)"
+        "(?m)^ARG HELM_VERSION=(?<currentValue>[0-9.]+)$"
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "helm/helm",
@@ -25,7 +25,7 @@
         "/^Dockerfile$/"
       ],
       "matchStrings": [
-        "ARG KUSTOMIZE_VERSION=(?<currentValue>[0-9.]+)"
+        "(?m)^ARG KUSTOMIZE_VERSION=(?<currentValue>[0-9.]+)$"
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "kubernetes-sigs/kustomize",
@@ -39,8 +39,8 @@
         "/^\\.github/workflows/release\\.yml$/"
       ],
       "matchStrings": [
-        "ARG SYFT_VERSION=(?<currentValue>[0-9.]+)",
-        "syft-version: v(?<currentValue>[0-9.]+)"
+        "(?m)^ARG SYFT_VERSION=(?<currentValue>[0-9.]+)$",
+        "(?m)^ *syft-version: v(?<currentValue>[0-9.]+)$"
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "anchore/syft",
@@ -53,7 +53,7 @@
         "/^Dockerfile$/"
       ],
       "matchStrings": [
-        "ARG GRYPE_VERSION=(?<currentValue>[0-9.]+)"
+        "(?m)^ARG GRYPE_VERSION=(?<currentValue>[0-9.]+)$"
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "anchore/grype",

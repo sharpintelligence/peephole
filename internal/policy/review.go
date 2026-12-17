@@ -85,8 +85,3 @@ func (d Decision) withoutMerge(reason Reason) Decision {
 	d.Outcome, d.ExpiresAt = worst(d.Reasons), nil
 	return d
 }
-
-// HoldsSecrets reports whether a path looks like one that secrets are kept in.
-func HoldsSecrets(path string) bool {
-	return len(matchingPaths([]string{path}, secretPaths)) > 0
-}

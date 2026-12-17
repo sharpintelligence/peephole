@@ -88,7 +88,7 @@ func TestTheDocumentedScriptReviewsLongReleaseNotesInParts(t *testing.T) {
 		want    review.Recommendation
 	}{
 		"nothing against it":      {strings.NewReplacer("MIGRATION", "no", "SOURCE", "deploy/web.yaml:1").Replace(modelStandIn), review.Approve},
-		"a migration in part two": {strings.NewReplacer("$(cat)", "$(cat | tr -d '\\n')", `*"need a migration"*)`, `*"need a migration"*"This is part 2 of 2"*)`, "MIGRATION", "yes", "SOURCE", "deploy/web.yaml:1").Replace(modelStandIn), review.Hold},
+		"a migration in part two": {strings.NewReplacer("$(cat)", "$(cat | tr -d '\\n')", `*"need a migration"*)`, `*"This is part 2 of 2"*"need a migration"*)`, "MIGRATION", "yes", "SOURCE", "deploy/web.yaml:1").Replace(modelStandIn), review.Hold},
 	} {
 		t.Run(name, func(t *testing.T) {
 			verdict := followQuickStart(t, test.standIn, "1.2.5", "1.2.4")

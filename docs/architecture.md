@@ -342,7 +342,7 @@ The search is repeated right before an approval counts, against the base branch 
 
 A tag that names no full version has no release notes when it gets new content. The two images are compared instead, and if [newer packages of the same distribution release explain every difference](scanning.md#new-content-under-the-same-tag), code settles the questions that release notes would answer and says what stays unknown. A reviewer still has to agree. If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
-[Long release notes](runners.md#long-release-notes) are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
+[Long release notes](runners.md#reviews-in-parts), and many lines of the repository that use a common word an image is named after, are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
 
 If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
 

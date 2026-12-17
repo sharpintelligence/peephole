@@ -216,6 +216,7 @@ release_sources:
   - {image: quay.io/acme/web, repository: acme/web}
   - {image: quay.io/acme/open, repository: acme/web, image_tag: "{version}*", release_tag: "v{version}"}
   - {image: quay.io/acme/nightly, repository: acme/web, image_tag: "nightly-{version}", release_tag: "v{version}"}
+  - {image: docker.io/library/gcc, repository: acme/compiler}
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
 `
@@ -404,7 +405,7 @@ func TestLimitsAreReported(t *testing.T) {
 		updates = append(updates, image(fmt.Sprintf("quay.io/acme/web-%d", index), "1.2.4", "1.2.5"))
 	}
 	updates = append(updates, image("ghcr.io/acme/web", "1.2.4", "1.2.5"))
-	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": "acme/web" + strings.Repeat("x", 1200)}
+	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": strings.Repeat("acme/web"+strings.Repeat("x", 1200), 50)}
 	for index := range 70 {
 		files[fmt.Sprintf("deploy/%02d.yaml", index)] = strings.Repeat("image: acme/web "+strings.Repeat("y", 200)+"\n", 20)
 	}
@@ -415,7 +416,7 @@ func TestLimitsAreReported(t *testing.T) {
 	found := collect(t, gitHub, updates...)
 	for _, want := range []string{
 		"the diff: a file's diff is cut (big)", "the diff: a file's diff is cut (late)", "a file has no diff (image.png)", "too many updates to fetch release notes for all of them (quay.io/acme/web-20",
-		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that has to be read is cut (long)", "leaves files out of its archive", "submodule",
+		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that has to be read is too long to show (long)", "leaves files out of its archive", "submodule",
 	} {
 		if !strings.Contains(found.obstacles, want) {
 			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
@@ -468,7 +469,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	if want := []string{"charts/values.yaml", "tests/digest_test.go", "deploy/operator.yaml", "repeated.txt"}; !slices.Equal(order, want) {
 		t.Fatalf("files = %v, want %v, obstacles %q", order, want, found.obstacles)
 	}
-	if perFile["deploy/operator.yaml"] != 7 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
+	if perFile["deploy/operator.yaml"] != 9 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
 		t.Errorf("mentions = %v", perFile)
 	}
 	if clipped := found.Mentions[1].Text; !strings.HasSuffix(clipped, "é…") || len(clipped) > 1010 {
@@ -479,17 +480,43 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 func TestFilesThatCannotBeShownAreObstacles(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
-		"deploy/db.sops.yaml": "operator: hunter2", "binary": "operator\x00", "latin": "operator \xff", "huge": strings.Repeat("x", 17<<20),
-	})})
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"binary": "acme/operator\x00", "latin": "acme/operator \xff", "huge": strings.Repeat("x", 17<<20)})})
 	found := collect(t, gitHub, update)
-	for _, want := range []string{"may hold secrets and is not shown (deploy/db.sops.yaml)", "is not text and is not shown (binary)", "is not text and is not shown (latin)", "too large to search (huge)"} {
+	for _, want := range []string{"is not text and is not shown (binary)", "is not text and is not shown (latin)", "too large to search (huge)"} {
 		if !strings.Contains(found.obstacles, want) {
 			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
 		}
 	}
-	if strings.Contains(fmt.Sprint(found), "hunter2") {
-		t.Error("a secret is shown")
+}
+
+func TestOnlyTheContentOfAFileSaysThatItIsEncrypted(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
+		"deploy/db.sops.yaml": "image: acme/operator:1.2.5\npassword: ENC[AES256_GCM,data:x]", "deploy/plain.sops.yaml": "image: acme/operator:1.2.5 # plain", ".env": "IMAGE=acme/operator:1.2.5",
+		"deploy/other.sops.yaml": "a: ENC[AES256_GCM,data:x]",
+	})})
+	found := collect(t, gitHub, update)
+	if found.obstacles != "" {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
+	want := []review.NotShown{{Path: "deploy/db.sops.yaml", Reason: "it is encrypted"}}
+	if !slices.Equal(found.NotShown, want) {
+		t.Errorf("not shown = %+v, want %+v", found.NotShown, want)
+	}
+	for path, shown := range map[string]bool{"deploy/db.sops.yaml": false, "deploy/plain.sops.yaml": true, ".env": true} {
+		if slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == path }) != shown {
+			t.Errorf("%s: shown = %t", path, !shown)
+		}
+	}
+}
+
+func TestAnOldPinInAnEncryptedFileIsFound(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"deploy/db.sops.yaml": "image: acme/operator:1.2.4\npassword: ENC[AES256_GCM,data:x]\nother: ghcr.io/acme/operator:1.2.4"})})
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "deploy/db.sops.yaml:3 still has the old version") {
+		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }
 
@@ -585,9 +612,9 @@ func TestAnOldDigestWithoutItsAlgorithmIsFoundInFilesThatCannotBeShown(t *testin
 	t.Parallel()
 
 	before := strings.Repeat("a", 64)
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"db.sops.yaml": "x: " + before})})
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"db.sops.yaml": "x: " + before + "\ny: ENC[AES256_GCM,data:x]"})})
 	update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+strings.Repeat("b", 64)
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "(db.sops.yaml)") {
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "db.sops.yaml:1 still has the old version") {
 		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }

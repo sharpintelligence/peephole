@@ -1,0 +1,12 @@
+diff --git a/stacks/db/compose.yaml b/stacks/db/compose.yaml
+index 69a2922..d77967d 100644
+--- a/stacks/db/compose.yaml
++++ b/stacks/db/compose.yaml
+@@ -1,6 +1,6 @@
+ services:
+   db:
+-    image: ghcr.io/acme-example/storage:v4.6.1@sha256:c9e007978c9d5a075c24b64d711b7747ba1b6e71ba359844b02e518da36b69cc
++    image: ghcr.io/acme-example/storage:v4.6.2@sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+     volumes:
+       - data:/var/lib/storage
+ volumes:

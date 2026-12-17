@@ -107,13 +107,13 @@ func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
 		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
 		`ALTER TABLE verdicts DROP COLUMN token_ids`,
-		`DELETE FROM schema_migrations WHERE name LIKE '%git_tag_proofs%' OR name LIKE '%tags_remembered%' OR name LIKE '%newer_tags%' OR name LIKE '%review_parts%'`,
+		`DELETE FROM schema_migrations WHERE number >= 7`,
 	} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 4 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 5 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {

@@ -12,6 +12,10 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
 - **Doc comments are documentation, not comments**: write them for `go doc`, with `Example` functions.
 - **Tests run in parallel**: call `t.Parallel()` in each test and subtest unless it uses `t.Setenv` or
   `t.Chdir`, and write files under `t.TempDir()`, never into the checkout.
+- **A change in what stored data means needs a migration**, also when no column changes, for example a new
+  kind of entry in a JSON document. A replica of the build before only stops when it sees a migration it
+  does not know. Without one it goes on and reads the new data wrongly. `COMMENT ON COLUMN` with the new
+  meaning is enough. Never change a migration that is on `main`.
 - **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
   `uvx prek autoupdate --freeze`.
 - **Keep notes in the issue tracker, not docs.** Docs are for users.

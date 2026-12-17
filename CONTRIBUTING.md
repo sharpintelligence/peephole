@@ -28,6 +28,8 @@ just render-tools    # prints the export line to run next
 
 Tests that send image files through the real Syft are skipped unless `PEEPHOLE_SYFT` is set (`just scan-tools` on Linux, or any Syft of the version in the `Dockerfile`).
 
+`go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
+
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
 ## Conventions

@@ -92,10 +92,16 @@ func valueOf(mapping *yaml.Node, key string) *yaml.Node {
 // over several lines come whole, and other text with its first line, which
 // sets the indentation of a block. A line that is added can need others in turn.
 func Keys(content []byte, lines []int) []int {
+	keys, _ := keysWithSteps(content, lines)
+	return keys
+}
+
+// keysWithSteps also counts the values and lines that were looked at.
+func keysWithSteps(content []byte, lines []int) (keys []int, steps int) {
 	if !change.LinesAgree(content) {
-		return nil
+		return nil, 0
 	}
-	known := surroundings{layout: layoutOf(content), text: strings.Split(string(content), "\n"), parts: map[*yaml.Node][]element{}, whole: map[*yaml.Node]bool{}, found: map[int]bool{}}
+	known := surroundings{layout: layoutOf(content), text: strings.Split(string(content), "\n"), parts: map[*yaml.Node][]element{}, whole: map[*yaml.Node]bool{}, found: map[int]bool{}, steps: &steps}
 	for done := map[int]bool{}; len(lines) > 0; {
 		for _, line := range lines {
 			done[line] = true
@@ -105,7 +111,7 @@ func Keys(content []byte, lines []int) []int {
 		}
 		lines = slices.DeleteFunc(slices.Collect(maps.Keys(known.found)), func(line int) bool { return done[line] })
 	}
-	return slices.Sorted(maps.Keys(known.found))
+	return slices.Sorted(maps.Keys(known.found)), steps
 }
 
 // surroundings remembers the parts of each value, so that the time grows with
@@ -116,6 +122,7 @@ type surroundings struct {
 	parts map[*yaml.Node][]element
 	whole map[*yaml.Node]bool
 	found map[int]bool
+	steps *int
 }
 
 func (s surroundings) partsOf(node *yaml.Node) []element {
@@ -124,6 +131,7 @@ func (s surroundings) partsOf(node *yaml.Node) []element {
 		return parts
 	}
 	parts = elements(node)
+	*s.steps += len(parts)
 	if node.Kind == yaml.SequenceNode {
 		for index := range parts {
 			parts[index].line = s.dashOf(parts[index].value)
@@ -134,6 +142,7 @@ func (s surroundings) partsOf(node *yaml.Node) []element {
 }
 
 func (s surroundings) above(node *yaml.Node, line int) {
+	*s.steps++
 	parts := s.partsOf(node)
 	after := sort.Search(len(parts), func(index int) bool { return parts[index].line > line })
 	if after == 0 || s.last[parts[after-1].value] < line {
@@ -145,6 +154,7 @@ func (s surroundings) above(node *yaml.Node, line int) {
 	case value.Style&(yaml.FlowStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0:
 		for number := start; !s.whole[value] && number <= s.last[value]; number++ {
 			s.found[number] = true
+			*s.steps++
 		}
 		s.whole[value] = true
 	case value.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
@@ -160,6 +170,7 @@ func (s surroundings) above(node *yaml.Node, line int) {
 func (s surroundings) dashOf(item *yaml.Node) int {
 	line := min(item.Line, len(s.text))
 	for line > 1 {
+		*s.steps++
 		characters := []rune(s.text[line-1])
 		if strings.HasPrefix(strings.TrimSpace(string(characters[:min(len(characters), item.Column-1)])), "-") {
 			break

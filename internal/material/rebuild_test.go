@@ -295,3 +295,57 @@ func TestAReviewEndsWhenTheComparisonItRestsOnChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestAnIdenticalRebuildNeedsNoNotesAndNoMountedFiles(t *testing.T) {
+	t.Parallel()
+
+	const mounting = "services:\n  web:\n    image: quay.io/acme/web:latest@sha256:n\n    volumes: [\"./long.conf:/etc/web.conf\"]\n"
+	identical, other := &facts.Rebuild{Identical: true}, &facts.Rebuild{}
+	for name, test := range map[string]struct {
+		tag      string
+		rebuild  *facts.Rebuild
+		extra    []string
+		releases map[string]string
+		answer   review.Reply
+		obstacle string
+	}{
+		"nothing differs":               {"latest", identical, nil, nil, review.Explained, ""},
+		"although there are notes":      {"1.2", identical, nil, map[string]string{"acme/web@v1.2.0": "two"}, review.Explained, ""},
+		"a git tag proves it as well":   {"1.2.3", identical, []string{"acme/web@v1.2.3"}, nil, review.No, ""},
+		"packages explain what differs": {"latest", other, nil, nil, "", "too long to show"},
+		"something else speaks against": {"latest", &facts.Rebuild{Identical: true, Against: []facts.ImageChange{difference(facts.FilesDiffer, "/x")}}, nil, nil, "", "too long to show"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			update := image("quay.io/acme/web", test.tag, test.tag)
+			update.Files = []string{"compose.yaml"}
+			content := strings.ReplaceAll(mounting, ":latest@", ":"+test.tag+"@")
+			scans := plainScan([]facts.Update{update})
+			scans.Updates[0].Rebuild = test.rebuild
+			scans.Updates[0].Changes = []facts.ImageChange{difference(facts.SystemUnknown, "busybox")}
+			gitHub := &fakeGitHub{extra: test.extra, releases: test.releases, archive: pack(t, map[string]string{"compose.yaml": content, "long.conf": strings.Repeat("x", 41<<10)})}
+			reviews := &fakeStore{state: missing}
+			if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{update}, Advisories: scans}); err != nil {
+				t.Fatal(err)
+			}
+			if test.obstacle != "" {
+				if len(reviews.added) != 0 || !slices.ContainsFunc(reviews.obstacles, func(obstacle review.Obstacle) bool { return strings.Contains(obstacle.Detail, test.obstacle) }) {
+					t.Errorf("obstacles = %+v", reviews.obstacles)
+				}
+				return
+			}
+			if len(reviews.added) != 1 {
+				t.Fatalf("obstacles = %+v", reviews.obstacles)
+			}
+			for _, question := range []review.Question{review.Migrations, review.BreakingChanges} {
+				position := slices.IndexFunc(reviews.added[0].Findings, func(finding review.Finding) bool { return finding.Question == question })
+				if position < 0 || reviews.added[0].Findings[position].Answer != test.answer {
+					t.Errorf("%s: findings = %+v", question, reviews.added[0].Findings)
+				} else if finding := reviews.added[0].Findings[position]; test.answer == review.Explained && finding.Text != review.RebuildIdentical {
+					t.Errorf("text = %q", finding.Text)
+				}
+			}
+		})
+	}
+}

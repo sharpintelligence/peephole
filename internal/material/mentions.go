@@ -136,7 +136,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 	if err != nil {
 		return nil, err
 	}
-	if err := addMounted(material, repository, files, mountsOf(&manifests, snapshot.Updates), manifests.DeclaredSecrets()); err != nil {
+	if err := addMounted(material, repository, files, mountsOf(&manifests, changing(snapshot)), manifests.DeclaredSecrets()); err != nil {
 		return nil, err
 	}
 	var found []fileMentions

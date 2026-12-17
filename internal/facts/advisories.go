@@ -189,12 +189,14 @@ type ImageChange struct {
 // that is not, and everything that is not known. Harmless lists the
 // differences that every build of an image makes. Replaced counts the files of
 // packages that have another version, on all platforms.
-// Rules is the version of the rules that decided.
+// Rules is the version of the rules that decided. Identical means that nothing
+// at all differs on any platform, so that there is nothing to explain.
 type Rebuild struct {
-	Rules    int           `json:"rules"`
-	Against  []ImageChange `json:"against,omitempty"`
-	Harmless []ImageChange `json:"harmless,omitempty"`
-	Replaced int           `json:"replaced"`
+	Rules     int           `json:"rules"`
+	Identical bool          `json:"identical,omitempty"`
+	Against   []ImageChange `json:"against,omitempty"`
+	Harmless  []ImageChange `json:"harmless,omitempty"`
+	Replaced  int           `json:"replaced"`
 }
 
 // Explained reports whether nothing speaks against it. Without a comparison nothing is explained.

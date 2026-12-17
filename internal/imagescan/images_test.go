@@ -3,6 +3,7 @@ package imagescan_test
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5" //nolint:gosec // dpkg lists MD5
 	"crypto/sha256"
@@ -59,6 +60,8 @@ type debianImage struct {
 	glibc         string
 	// forged replaces files after the package database was made.
 	forged map[string]imageFile
+	// distribution is what Grype calls it, or debian.
+	distribution string
 	// above is a second layer.
 	above map[string]imageFile
 }
@@ -240,7 +243,7 @@ func judged(t *testing.T, old, current *debianImage) *facts.Rebuild {
 	}
 	directory := t.TempDir()
 	matches := filepath.Join(directory, "found.json")
-	if err := os.WriteFile(matches, []byte(`{"descriptor": {"db": {"providers": {"kev": {}}}}, "distro": {"name": "debian", "version": "13.7"}, "matches": [
+	if err := os.WriteFile(matches, []byte(`{"descriptor": {"db": {"providers": {"kev": {}}}}, "distro": {"name": "`+cmp.Or(old.distribution, "debian")+`", "version": "13.7"}, "matches": [
 		{"vulnerability": {"id": "CVE-1", "severity": "Low", "namespace": "debian:distro:debian:13"}, "artifact": {"name": "libc6", "type": "deb"}}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -540,5 +543,53 @@ func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
 				t.Errorf("against = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// TestTheSameImageAgain has a distribution nobody knows, so only an image in
+// which nothing differs is explained.
+func TestTheSameImageAgain(t *testing.T) {
+	t.Parallel()
+
+	start := func(current *debianImage) map[string]any { return current.configuration["config"].(map[string]any) }
+	for name, test := range map[string]struct {
+		change func(*debianImage)
+		want   bool
+	}{
+		"same": {func(*debianImage) {}, true},
+		"one byte of a file": {func(current *debianImage) {
+			current.files["etc/passwd"] = imageFile{content: "root:x:0:0::/root:/bin/sh ", mode: 0o644}
+		}, false},
+		"mode of a file": {func(current *debianImage) {
+			current.forged["etc/passwd"] = imageFile{content: "root:x:0:0::/root:/bin/sh\n", mode: 0o646}
+		}, false},
+		"owner of a file": {func(current *debianImage) {
+			current.forged["etc/passwd"] = imageFile{content: "root:x:0:0::/root:/bin/sh\n", mode: 0o644, owner: 1}
+		}, false},
+		"empty file":           {func(current *debianImage) { current.forged["srv/x"] = imageFile{mode: 0o644} }, false},
+		"file taken away":      {func(current *debianImage) { current.above = map[string]imageFile{"etc/.wh.passwd": {mode: 0o644}} }, false},
+		"harmless log":         {func(current *debianImage) { current.forged[dpkgLog] = imageFile{content: "other\n", mode: 0o644} }, false},
+		"device":               {func(current *debianImage) { current.forged["srv/x"] = imageFile{special: tar.TypeChar, mode: 0o644} }, false},
+		"user":                 {func(current *debianImage) { start(current)["User"] = "root" }, false},
+		"user, hidden":         {func(current *debianImage) { start(current)["user"] = "root" }, false},
+		"date of the build":    {func(current *debianImage) { current.configuration["created"] = "2026-01-01T00:00:00Z" }, false},
+		"order of a command":   {func(current *debianImage) { start(current)["Entrypoint"] = []string{"/usr/bin/bash", ""} }, false},
+		"version of a package": {func(current *debianImage) { current.packages["hostname"] = "3.26" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u4")
+			old.distribution = "tiny"
+			test.change(current)
+			if got := judged(t, old, current); got.Explained() != test.want || got.Identical != test.want {
+				t.Errorf("rebuild = %+v", got)
+			}
+		})
+	}
+	device := smallDebian("2.41-12+deb13u4")
+	device.forged["srv/x"] = imageFile{special: tar.TypeChar, mode: 0o644}
+	if judged(t, device, device).Explained() {
+		t.Error("a device in both images was taken as the same")
 	}
 }

@@ -1,0 +1,138 @@
+[
+  {
+    "image": "docker.io/acmeexample/tinybox",
+    "old_digest": "sha256:8a085245907e66f4a61e7a60b2c09bd0663a45390c475579c7319100a86c1579",
+    "new_digest": "sha256:0ca2ff59bae09c98ee0f24acae699b90401e3eee46d1237143092938743f8118",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "binary:tinybox",
+              "version": "1.37.0"
+            }
+          ],
+          "findings": [],
+          "system": "tinybox 1.37.0",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "binary:tinybox",
+              "version": "1.37.0"
+            }
+          ],
+          "findings": [],
+          "system": "tinybox 1.37.0",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            },
+            {
+              "path": [
+                "config",
+                "User"
+              ],
+              "value": "\"1000\""
+            }
+          ]
+        },
+        "programs": {
+          "gone": []
+        },
+        "files": {
+          "changed": [],
+          "total": 0,
+          "replaced": 0
+        }
+      }
+    ]
+  }
+]

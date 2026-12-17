@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    Every file and package is the same, but the image starts as another user.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 231
+  title: "Update docker.io/acmeexample/tinybox:1.37.0 Docker digest to 0ca2ff5"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/tinybox, sha: e9d7a19c3578f0d5917c1356a948334132fdc5a1}
+  base: {name: main, sha: e0ad6899f572fa291a9554ceb6e7561a78dbe5f0}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e9d7a19c3578f0d5917c1356a948334132fdc5a1, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: e9d7a19c3578f0d5917c1356a948334132fdc5a1, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/tinybox"
+    version: "1.37.0"
+    digest: sha256:0ca2ff59bae09c98ee0f24acae699b90401e3eee46d1237143092938743f8118
+    availability: available
+    serves: sha256:0ca2ff59bae09c98ee0f24acae699b90401e3eee46d1237143092938743f8118
+    sightings:
+      - {digest: sha256:0ca2ff59bae09c98ee0f24acae699b90401e3eee46d1237143092938743f8118, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

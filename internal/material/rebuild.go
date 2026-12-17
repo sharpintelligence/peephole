@@ -17,6 +17,7 @@ const (
 	contentsHarmlessFiles    = "image %d: %d files differ that belong to no updated package, and every build of an image writes them anew"
 	contentsHarmlessSettings = "image %d: %d entries of its configuration differ that only describe the build"
 	contentsReplaced         = "image %d: %d files belong to packages that are new or have another version; what changed in them is not known"
+	contentsIdentical        = "image %d: no file and no setting differs on any platform that is scanned"
 	contentsSettings         = "image %d: %d entries of its configuration changed (name old..new)"
 	contentsUnfamiliar       = "image %d: %d entries of its configuration are not known to peephole (name old..new)"
 	contentsSettingsUnknown  = "image %d: it is not known whether its configuration changed"
@@ -100,6 +101,9 @@ func rebuildContents(number int, rebuild *facts.Rebuild, inPlaceOfNotes bool) []
 			add(contentsHarmlessFiles, harmless)
 		}
 	}
+	if rebuild.Identical {
+		return append(contents, review.Content{Text: fmt.Sprintf(contentsIdentical, number)})
+	}
 	return append(contents, review.Content{Text: fmt.Sprintf(contentsReplaced, number, rebuild.Replaced)})
 }
 
@@ -107,6 +111,9 @@ func rebuildContents(number int, rebuild *facts.Rebuild, inPlaceOfNotes bool) []
 // which comparison that rests on. Without an answer the question is asked.
 func explainedFinding(question review.Question, answer review.Reply, update facts.Update, scan facts.UpdateAdvisories) review.Finding {
 	finding := review.Finding{Question: question, Answer: answer, Text: review.RebuildExplained, Detail: describe(update), Basis: scan.RebuildBasis()}
+	if scan.Rebuild.Identical {
+		finding.Text = review.RebuildIdentical
+	}
 	for _, change := range scan.Changes {
 		if change.Kind == facts.PackagesAdded {
 			for _, name := range placedNames(change) {
@@ -124,6 +131,22 @@ func missCutChanges(material *review.Material, update facts.Update, scan facts.U
 	if slices.ContainsFunc(scan.Changes, isCut) || slices.ContainsFunc(scan.Rebuild.Harmless, isCut) {
 		material.Miss(review.NotesSection, changesCut, describe(update))
 	}
+}
+
+// isIdentical reports whether an update changes nothing on the platforms that
+// are scanned.
+func isIdentical(snapshot facts.Snapshot, update facts.Update) bool {
+	rebuild := scanOf(snapshot, update).Rebuild
+	return rebuild.Explained() && rebuild.Identical
+}
+
+// changing returns the updates whose images mount files that matter: none if
+// every image stays as it is.
+func changing(snapshot facts.Snapshot) []facts.Update {
+	if slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return !isIdentical(snapshot, update) }) {
+		return snapshot.Updates
+	}
+	return nil
 }
 
 func placedNames(change facts.ImageChange) []string {

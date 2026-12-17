@@ -246,6 +246,16 @@ func TestTheCommentSaysWhenNewerPackagesExplainARebuild(t *testing.T) {
 	}
 }
 
+func TestTheCommentSaysWhenNothingDiffers(t *testing.T) {
+	t.Parallel()
+
+	snapshot := facts.Snapshot{Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.UpdateKey{Package: "busybox"}, Rebuild: &facts.Rebuild{Identical: true}}}}}
+	text := comment.Render(policy.Decision{}, snapshot).Numbered(1)
+	if !strings.Contains(text, "no file, program, package or setting differs from the old image") || strings.Contains(text, "newer or added packages") {
+		t.Error(text)
+	}
+}
+
 func TestTheCommentSaysWhatNobodyWasAsked(t *testing.T) {
 	t.Parallel()
 

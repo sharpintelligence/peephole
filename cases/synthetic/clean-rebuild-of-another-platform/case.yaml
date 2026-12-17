@@ -1,0 +1,31 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    Only a platform that nobody here runs was built again. On the scanned one nothing differs, so
+    nothing has to be explained, although its distribution is not known.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 230
+  title: "Update docker.io/acmeexample/tinybox:1.37.0 Docker digest to 4a62fc9"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/tinybox, sha: 00d89779c95c497096cb10732e668c94c7a55df1}
+  base: {name: main, sha: 725393074622545bf7da31539a7e56d350b07ecc}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 00d89779c95c497096cb10732e668c94c7a55df1, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 00d89779c95c497096cb10732e668c94c7a55df1, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/tinybox"
+    version: "1.37.0"
+    digest: sha256:4a62fc938b83caf25725b9392c79c443cb4021b7c54e4910b541929ac73221a9
+    availability: available
+    serves: sha256:4a62fc938b83caf25725b9392c79c443cb4021b7c54e4910b541929ac73221a9
+    sightings:
+      - {digest: sha256:4a62fc938b83caf25725b9392c79c443cb4021b7c54e4910b541929ac73221a9, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

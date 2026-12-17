@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -61,7 +62,7 @@ func TestANewerReleaseOfAnActionHasToSoakFirst(t *testing.T) {
 	if got.outcome != policy.Merge || !strings.Contains(f.gitHub.comments[101], "v1.2.6") {
 		t.Errorf("decision = %+v, comment %s", got, f.gitHub.comments[101])
 	}
-	if _, err := f.pool.Exec(t.Context(), `UPDATE newer_tags SET absent_at = absent_at - interval '8 days'`); err != nil {
+	if _, err := f.pool.Exec(t.Context(), `UPDATE listed_tags SET absent_at = absent_at - interval '15 days'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := controller.New(f.options).Poll(t.Context()); err != nil {
@@ -69,5 +70,55 @@ func TestANewerReleaseOfAnActionHasToSoakFirst(t *testing.T) {
 	}
 	if got := f.latest(t); got.outcome != policy.Hold || got.codes != string(policy.NewerRelease) {
 		t.Errorf("after the soak: %+v", got)
+	}
+}
+
+// TestADatedReleaseOfAnActionHoldsAfterTwoSoaks has a release that was there
+// when peephole first looked. Its date on GitHub says how long.
+func TestADatedReleaseOfAnActionHoldsAfterTwoSoaks(t *testing.T) {
+	t.Parallel()
+
+	for days, want := range map[int]policy.Outcome{10: policy.Merge, 15: policy.Hold} {
+		f, host := newActionFixture(t)
+		f.options.Verdicts = verdicts{recommendation: review.Approve}
+		at := time.Now().AddDate(0, 0, -days)
+		host.tags["v1.2.5"] = otherCommit
+		host.releases = append(host.releases, github.Release{Tag: "v1.2.5", PublishedAt: &at})
+		f.soaked(t)
+		if got := f.again(t, host); got.outcome != want {
+			t.Errorf("%d days: %+v", days, got)
+		}
+	}
+}
+
+// TestALineIsRememberedForTheNextUpdate has a registry without dates. The
+// first update of a line finds a newer release that nobody knows the age of.
+// When the bot proposes the next version of the line, peephole knows it.
+func TestALineIsRememberedForTheNextUpdate(t *testing.T) {
+	t.Parallel()
+
+	story := newTagStory(t)
+	if got := story.poll(); got.codes != "soaking verdict-missing" {
+		t.Fatalf("at first: %+v", got)
+	}
+	story.wait(6 * day)
+	story.poll()
+	story.wait(upstream.PollAnswerAge)
+	story.Push(nextBuild, "1.2.5")
+	story.Push(`{"layers":["after"]}`, "1.2.6")
+	story.poll()
+	story.wait(9 * day)
+	for path, text := range story.gitHub.contents {
+		story.gitHub.contents[path] = strings.NewReplacer(":"+webTag+"@"+story.pinned, ":1.2.5@"+story.Push(nextBuild, "1.2.5")).Replace(text)
+	}
+	story.gitHub.pulls[0].Title = "Update web to 1.2.5"
+	if got := story.poll(); got.codes != "soaking verdict-missing" {
+		t.Errorf("the next update of the line: %+v", got)
+	}
+
+	unknown := newTagStory(t)
+	unknown.Push(nextBuild, "1.2.5")
+	if got := unknown.poll(); got.codes != "newer-release soaking verdict-missing" {
+		t.Errorf("a newer release that was always there: %+v", got)
 	}
 }

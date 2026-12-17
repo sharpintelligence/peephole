@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -20,8 +21,10 @@ func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 }
 
 // newerRelease finds updates to a release that a higher one of the same line
-// follows, if that one exists for longer than the soak. Its age counts from the
-// last time peephole saw the registry without it. One that was always there is
+// follows, if that one is there for longer than the bot waits before it
+// proposes a release and the soak together. Before that, a bot that waits could
+// not have done better: nearly every release of a busy project has a successor
+// that is older than the soak. If nobody knows since when it is there, it is
 // old. A module whose version others choose does not count.
 func (e examination) newerRelease() []string {
 	var found []string
@@ -30,7 +33,7 @@ func (e examination) newerRelease() []string {
 			continue
 		}
 		for _, newer := range update.Release.Newer {
-			if e.hasSoaked(update, newer) {
+			if e.couldBeProposed(update, newer) {
 				found = append(found, alsoListed(update, newer))
 				break
 			}
@@ -39,6 +42,17 @@ func (e examination) newerRelease() []string {
 	return found
 }
 
+func (e examination) couldBeProposed(update facts.Update, newer facts.NewerTag) bool {
+	soak := e.soakFor(update)
+	wait := soak
+	if e.policy.BotWaits != nil {
+		wait = time.Duration(*e.policy.BotWaits)
+	}
+	return !e.now.Before(newer.Since().Add(wait + soak))
+}
+
+// hasSoaked goes only by what peephole saw, because it is for advice to take
+// the newer release, and a publisher can claim any date.
 func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
 	return !e.now.Before(newer.AbsentAt.Add(e.soakFor(update)))
 }
@@ -47,7 +61,12 @@ func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
 // what is left when nothing shows that it moves.
 func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	since := "which was there when peephole first looked"
-	if !newer.AbsentAt.IsZero() {
+	switch {
+	case newer.PublishedAt != nil && newer.Since().Equal(*newer.PublishedAt):
+		since = "which was published at " + timestamp(newer.Since())
+	case newer.PublishedAt != nil:
+		since = "which peephole first saw at " + timestamp(newer.FirstSeenAt)
+	case !newer.AbsentAt.IsZero():
 		since = "which appeared after " + timestamp(newer.AbsentAt)
 	}
 	text := fmt.Sprintf("%s: the registry also lists %s, %s", describe(update), newer.Version, since)

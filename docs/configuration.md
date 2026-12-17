@@ -161,6 +161,7 @@ rules:
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already). Nothing counts as newer for such a tag then. |
+| `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module or action changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
@@ -257,7 +258,7 @@ To refresh a pull request, tick its rebase checkbox or remove the label. [`"reba
 
 [`minimumReleaseAge`](https://docs.renovatebot.com/key-concepts/minimum-release-age/#digest-updates) does not replace this. On Docker Hub the age restarts with every push of the tag, and most other registries report no date, so by default such updates are never proposed. Use it only to have fewer pull requests.
 
-For actions GitHub has dates, so there the age works, but it defeats [the check for newer releases](architecture.md#is-there-a-newer-release-already): where patch releases come every few days, every release that is old enough has a successor, and peephole holds the update until a person merges it. For `jdx/mise-action` a patch followed within 7 days for 32 of 76 recent releases, for `anthropics/claude-code-action` for 98 of 99. Set no age for actions: peephole has its own soak.
+For actions GitHub has dates, so there the age works. peephole expects a bot that waits up to one soak. If yours waits longer, set [`update_bot_waits`](#policyyaml) to that time. Otherwise updates of projects with many patch releases are held for good by [the check for newer releases](architecture.md#is-there-a-newer-release-already). If it does not wait at all, `0d` holds an update as soon as the newer release is as old as the soak.
 
 ### Dependabot
 

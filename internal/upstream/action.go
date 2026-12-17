@@ -142,11 +142,14 @@ func (r *Resolver) keepReleased(ctx context.Context, name, current string, relea
 		case err != nil:
 			return err
 		case !found.Prerelease:
-			published = append(published, facts.NewerTag{Version: tag})
+			published = append(published, facts.NewerTag{Version: tag, PublishedAt: found.PublishedAt})
 			hasReleases = true
 		default:
 			hasReleases = true
 		}
+	}
+	for index, plain := range release.LineTags {
+		release.LineTags[index] = written[plain]
 	}
 	release.Newer = published
 	if !hasReleases {

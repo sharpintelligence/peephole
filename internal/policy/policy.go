@@ -22,6 +22,7 @@ import (
 const (
 	supportedVersion = 1
 	minimumSoak      = 24 * time.Hour
+	longestBotWait   = 60 * 24 * time.Hour
 	versionPrefix    = "sha256:"
 )
 
@@ -40,6 +41,7 @@ type Policy struct {
 	Rules          []Rule                     `yaml:"rules"`
 	UnbuiltPass    []string                   `yaml:"unbuilt_modules_need_no_rule"`
 	MovingTags     []string                   `yaml:"two_number_tags_move"`
+	BotWaits       *strictyaml.Duration       `yaml:"update_bot_waits"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
@@ -141,6 +143,9 @@ func (p *Policy) problems() []string {
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
 	found.patterns("two_number_tags_move", p.MovingTags)
+	if p.BotWaits != nil && (time.Duration(*p.BotWaits) < 0 || time.Duration(*p.BotWaits) > longestBotWait) {
+		found.add("update_bot_waits must be between 0 and %s", longestBotWait)
+	}
 	p.releaseSourceProblems(&found)
 	p.Advisories.problems(&found)
 	for _, repository := range p.UnbuiltPass {

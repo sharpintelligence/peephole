@@ -54,11 +54,11 @@ func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts
 	return f.Store.Sightings(ctx, update)
 }
 
-func (f *faultyStore) SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error) {
+func (f *faultyStore) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
 	if err := f.outcome("newer tags"); err != nil {
 		return nil, err
 	}
-	return f.Store.SeenWithout(ctx, update, newer, age)
+	return f.Store.DateTags(ctx, update, line, age)
 }
 
 func (f *faultyStore) SaveSnapshot(ctx context.Context, lease store.Lease, snapshot facts.Snapshot) (store.Comment, error) {

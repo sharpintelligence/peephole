@@ -169,6 +169,15 @@ type Update struct {
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
 }
 
+// Line names the line of the new version. For an action a v in front is an
+// accident of the publisher and makes no other line.
+func (u Update) Line() string {
+	if u.Datasource == GitHubActions {
+		return version.LineName(version.WithoutMark(u.NewVersion))
+	}
+	return version.LineName(u.NewVersion)
+}
+
 // ChosenByOthers reports whether other modules decide about the new version.
 // Then it nearly always is behind the newest, which says nothing about the update.
 func (u Update) ChosenByOthers() bool {
@@ -261,14 +270,40 @@ type Release struct {
 	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
 	TagMoves     bool         `json:"tag_moves,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
+
+	// LineTags is the whole line on the list, for the memory of when each was there.
+	LineTags []string `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
-// the same major and minor version with the same suffix. AbsentAt is when
-// peephole last saw the registry without it, and zero if it never did.
+// the same major and minor version with the same suffix. PublishedAt is the
+// date that its publisher or GitHub gives, if there is one.
 type NewerTag struct {
-	Version  string    `json:"version"`
-	AbsentAt time.Time `json:"absent_at,omitzero"`
+	Version     string     `json:"version"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+	TagDates
+}
+
+// TagDates is what peephole itself saw of a tag. AbsentAt is the last list
+// without it, and zero if there never was one. FirstSeenAt is the first with it.
+type TagDates struct {
+	AbsentAt    time.Time `json:"absent_at,omitzero"`
+	FirstSeenAt time.Time `json:"first_seen_at,omitzero"`
+}
+
+// Since returns since when the tag counts as being there. It is zero if
+// nobody knows. The date of a publisher is only a claim. It can make the tag
+// older than anything peephole saw, which only holds an update, and never
+// younger than the first time peephole saw it.
+func (n NewerTag) Since() time.Time {
+	switch {
+	case n.PublishedAt == nil:
+		return n.AbsentAt
+	case !n.FirstSeenAt.IsZero() && n.PublishedAt.After(n.FirstSeenAt):
+		return n.FirstSeenAt
+	default:
+		return *n.PublishedAt
+	}
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.

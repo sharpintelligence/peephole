@@ -688,17 +688,21 @@ func TestAVersionThatWasReplacedQuickly(t *testing.T) {
 		{"the successor is the highest", func(s *facts.Snapshot) {
 			s.Updates[0].Release.Newer, s.Updates[0].Raised = []facts.NewerTag{{Version: "1.2.5"}}, true
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line (go get example.com/web@1.2.5); its age is not known, and it has to soak too"},
+		{"its publisher dates it", func(s *facts.Snapshot) {
+			at := now.Add(-99 * day)
+			s.Updates[0].Release.Newer = []facts.NewerTag{{Version: "1.2.5", PublishedAt: &at}}
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line (go get example.com/web@1.2.5); its publisher dates it " + now.Add(-99*day).UTC().Format(time.RFC3339) + ", and it has to soak too"},
 		{"it is old", func(s *facts.Snapshot) {
-			s.Updates[0].Release.Newer, s.Updates[0].Raised = []facts.NewerTag{{Version: "1.2.5", AbsentAt: now.Add(-99 * day)}}, true
+			s.Updates[0].Release.Newer, s.Updates[0].Raised = []facts.NewerTag{{Version: "1.2.5", TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day)}}}, true
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line (go get example.com/web@1.2.5)"},
 		{"go.mod does not name it", func(s *facts.Snapshot) {
-			s.Updates[0].Release.Newer, s.Updates[0].Indirect = []facts.NewerTag{{Version: "1.2.5", AbsentAt: now.Add(-99 * day)}}, true
+			s.Updates[0].Release.Newer, s.Updates[0].Indirect = []facts.NewerTag{{Version: "1.2.5", TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day)}}}, true
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line"},
 		{"a higher one is young", func(s *facts.Snapshot) {
-			s.Updates[0].Release.Newer, s.Updates[0].Indirect = []facts.NewerTag{{Version: "1.2.6", AbsentAt: now.Add(-day)}}, true
+			s.Updates[0].Release.Newer, s.Updates[0].Indirect = []facts.NewerTag{{Version: "1.2.6", TagDates: facts.TagDates{AbsentAt: now.Add(-day)}}}, true
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.6, the highest release of its line, once it has soaked"},
 		{"an action", func(s *facts.Snapshot) {
-			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.GitHubActions, []facts.NewerTag{{Version: "1.2.5", AbsentAt: now.Add(-day)}}
+			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.GitHubActions, []facts.NewerTag{{Version: "1.2.5", TagDates: facts.TagDates{AbsentAt: now.Add(-day)}}}
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line, once it has soaked"},
 		{"without dates", func(s *facts.Snapshot) { s.Updates[0].Release.SupersededAt = nil }, policy.QuicklyReplaced, "example.com/web 1.2.4 was followed within days by 1.2.5, so it may have been replaced because it was broken; today's version 1.2.3 is older than both"},
 	}

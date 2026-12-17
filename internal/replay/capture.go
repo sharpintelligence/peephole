@@ -507,9 +507,9 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	return release, nil
 }
 
-// SeenWithout implements controller.Ledger. Newer tags are taken back before.
-func (r *recorder) SeenWithout(context.Context, facts.Update, []string, time.Duration) (map[string]time.Time, error) {
-	return map[string]time.Time{}, nil
+// DateTags implements controller.Ledger. Newer tags are taken back before.
+func (r *recorder) DateTags(context.Context, facts.Update, []string, time.Duration) (map[string]facts.TagDates, error) {
+	return map[string]facts.TagDates{}, nil
 }
 
 // Observe implements controller.Ledger.

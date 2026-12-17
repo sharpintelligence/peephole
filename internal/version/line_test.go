@@ -114,3 +114,29 @@ func TestLinePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestTheNameOfALine(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		first, second string
+		same          bool
+	}{
+		{"1.2.3", "1.2.14", true},
+		{"18.6", "18.7", true},
+		{"1.2.3-alpine", "1.2.4-alpine", true},
+		{"1.2.3", "1.3.0", false},
+		{"18.6", "19.0", false},
+		{"18.6", "18.6.1", false},
+		{"1.2.3", "v1.2.4", false},
+		{"1.2.3", "1.2.3-alpine", false},
+		{"1.2.3", "1.2.3.4", false},
+	} {
+		if same := version.LineName(test.first) == version.LineName(test.second); same != test.same || len(version.InLine(test.first, []string{test.second, "latest"})) == 1 != same {
+			t.Errorf("%s and %s: %q, %q", test.first, test.second, version.LineName(test.first), version.LineName(test.second))
+		}
+	}
+	if name := version.LineName("latest"); name != "" {
+		t.Errorf("latest is in the line %q", name)
+	}
+}

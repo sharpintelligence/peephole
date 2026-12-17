@@ -311,6 +311,8 @@ The search is repeated right before an approval counts, against the base branch 
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
+[Long release notes](runners.md#long-release-notes) are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
+
 If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
 
 - An approval is recorded last. Everything that can fail comes before it, also writing the text of the comment. Only publishing the comment comes after it. If that fails, the decision stands, and the next poll publishes again.

@@ -43,7 +43,7 @@ type Store interface {
 	Claim(ctx context.Context, runner, reviewID int64, limits store.ClaimLimits) (review.Assignment, error)
 	CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (store.OpenClaim, error)
 	CountSubmission(ctx context.Context, secret string) error
-	SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (time.Time, error)
+	SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (store.Recorded, error)
 }
 
 // GitHub reads the current state of a pull request.
@@ -217,7 +217,9 @@ func (s *service) claim(request exchange) (reply, error) {
 		return reply{}, err
 	}
 	defer done()
-	assignment, err := s.Store.Claim(request.Context(), runner, id, s.Limits)
+	limits := s.Limits
+	limits.VerdictLifetime = s.VerdictLifetime
+	assignment, err := s.Store.Claim(request.Context(), runner, id, limits)
 	if err != nil {
 		return reply{}, err
 	}
@@ -285,13 +287,13 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	if unusable != nil {
 		return review.Receipt{}, unusable
 	}
-	expiresAt, err := s.Store.SubmitVerdict(ctx, request.secret, id, report, head, s.VerdictLifetime)
+	recorded, err := s.Store.SubmitVerdict(ctx, request.secret, id, report, head, s.VerdictLifetime)
 	if err != nil {
 		return review.Receipt{}, err
 	}
 	s.Logger.InfoContext(ctx, "verdict recorded", "review", id, "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
-		"recommendation", report.Recommendation, "risk", report.Risk, "unchecked", len(report.Unchecked))
-	return review.Receipt{ReviewID: id, Recommendation: report.Recommendation, Risk: report.Risk, Unchecked: report.Unchecked, ExpiresAt: expiresAt}, nil
+		"recommendation", report.Recommendation, "risk", report.Risk, "unchecked", len(report.Unchecked), "parts_left", recorded.PartsLeft)
+	return review.Receipt{ReviewID: id, Recommendation: report.Recommendation, Risk: report.Risk, Unchecked: report.Unchecked, ExpiresAt: recorded.ExpiresAt, PartsLeft: recorded.PartsLeft}, nil
 }
 
 func unreadable(err error) error {

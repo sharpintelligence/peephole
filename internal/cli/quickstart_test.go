@@ -77,7 +77,31 @@ func TestTheDocumentedQuickStartWorks(t *testing.T) {
 	}
 }
 
-func followQuickStart(t *testing.T, standIn string) *review.Verdict {
+// The documented script knows nothing about parts of the release notes, like
+// every reviewer that was written before there were any.
+func TestTheDocumentedScriptReviewsLongReleaseNotesInParts(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("the documented script needs jq")
+	}
+	for name, test := range map[string]struct {
+		standIn string
+		want    review.Recommendation
+	}{
+		"nothing against it":      {strings.NewReplacer("MIGRATION", "no", "SOURCE", "deploy/web.yaml:1").Replace(modelStandIn), review.Approve},
+		"a migration in part two": {strings.NewReplacer("$(cat)", "$(cat | tr -d '\\n')", `*"need a migration"*)`, `*"need a migration"*"This is part 2 of 2"*)`, "MIGRATION", "yes", "SOURCE", "deploy/web.yaml:1").Replace(modelStandIn), review.Hold},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict := followQuickStart(t, test.standIn, "1.2.5", "1.2.4")
+			if verdict == nil || verdict.Recommendation != test.want {
+				t.Errorf("verdict = %+v, want %s", verdict, test.want)
+			}
+		})
+	}
+}
+
+// followQuickStart runs the reviewer once for each version with long release
+// notes, and once without any.
+func followQuickStart(t *testing.T, standIn string, long ...string) *review.Verdict {
 	t.Helper()
 	page, err := os.ReadFile("../../docs/runners.md")
 	if err != nil {
@@ -85,6 +109,9 @@ func followQuickStart(t *testing.T, standIn string) *review.Verdict {
 	}
 	database, databaseURL := storetest.OpenWithURL(t)
 	storetest.Offer(t, database, storetest.Snapshot(7))
+	if len(long) > 0 {
+		storetest.LongNotes(t, storetest.Pool(t, databaseURL), long...)
+	}
 	api := httptest.NewServer(runnerapi.New(runnerapi.Options{
 		Store: database, GitHub: unmovedPull{}, Limits: store.ClaimLimits{Lifetime: time.Hour, MaxAttempts: 1, PerRunner: 1}, VerdictLifetime: time.Hour,
 		Logger: slog.New(slog.DiscardHandler), Metrics: &metrics.Registry{}, Now: time.Now,
@@ -107,8 +134,10 @@ func followQuickStart(t *testing.T, standIn string) *review.Verdict {
 	}
 	start := strings.Replace(lines[1], "http://peephole:8081", api.URL, 1)
 	start = strings.Replace(start, " -- ", " --once -- ", 1)
-	if reviewed := run(t, strings.Fields(start)[1:]...); reviewed.code != cli.ExitSuccess {
-		t.Fatalf("%s: %+v", lines[1], reviewed)
+	for range max(1, len(long)) {
+		if reviewed := run(t, strings.Fields(start)[1:]...); reviewed.code != cli.ExitSuccess {
+			t.Fatalf("%s: %+v", lines[1], reviewed)
+		}
 	}
 	verdict, err := database.Verdict(t.Context(), storetest.Snapshot(7).Subject)
 	if err != nil {

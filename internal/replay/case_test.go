@@ -272,8 +272,8 @@ func TestFilesComeFromOneCommitOfAClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	rehearsal := rehearse(t, rules, filepath.Dir(directory), plainCase)[0]
-	if rehearsal.CodeOutcome() != policy.Merge || len(rehearsal.Bundle.Material.Mentions) == 0 {
-		t.Errorf("reasons = %v, %d mentions", rehearsal.Codes(), len(rehearsal.Bundle.Material.Mentions))
+	if rehearsal.CodeOutcome() != policy.Merge || len(rehearsal.Material.Mentions) == 0 {
+		t.Errorf("reasons = %v, %d mentions", rehearsal.Codes(), len(rehearsal.Material.Mentions))
 	}
 	if strings.Contains(bundleText(t, rehearsal), "later-fix") {
 		t.Error("the bundle shows a later commit")

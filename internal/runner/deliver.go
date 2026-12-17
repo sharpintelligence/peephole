@@ -36,7 +36,7 @@ func (r *Runner) deliver(ctx context.Context, logger *slog.Logger, assignment re
 	for repeated := false; ; repeated = true {
 		receipt, err := r.deliverOnce(ctx, assignment, document)
 		if err == nil {
-			logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked)
+			logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked, "parts_left", receipt.PartsLeft)
 			return nil
 		}
 		if repeated && refusedWith(err, review.TokenUsed) {

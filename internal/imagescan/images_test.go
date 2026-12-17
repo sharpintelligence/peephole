@@ -690,6 +690,7 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 			current.owned["hostname"], current.packages["hostname"] = append(current.owned["hostname"], changelog), "3.25-1"
 		}, "/" + changelog + " (properties)"},
 		"package was not updated":           {func(current *debianImage) { current.packages["libc6"] = "2.41-12+deb13u4" }, "/" + news + " (gone) /" + changelog + " (properties)"},
+		"program in the documentation":      {func(*debianImage) {}, "/" + news + " (gone)"},
 		"something used the news":           {func(*debianImage) {}, "/usr/bin/reader (redirected)"},
 		"link outside of it becomes a file": {func(current *debianImage) { current.files[checker] = written }, "/" + checker + " (properties)"},
 		"file outside of it is left out":    {func(current *debianImage) { delete(current.files, checker) }, "/" + checker + " (gone)"},
@@ -706,6 +707,9 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 			}
 			images[0].files[changelog], images[0].files[news] = imageFile{link: "../shared/changelog.gz"}, imageFile{link: "../shared/NEWS.gz"}
 			images[1].files[changelog] = written
+			if name == "program in the documentation" {
+				images[0].files[news] = imageFile{content: library, mode: 0o755}
+			}
 			if name == "something used the news" {
 				images[0].files[news+".real"] = written
 			}

@@ -75,7 +75,7 @@ Other packages without a usable version are listed as not judged.
 
 ## New content under the same tag
 
-When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say what changed, because there are none. The difference between the two images can. peephole records for every such update whether newer packages explain all of it. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
+When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no release notes say what changed. The difference between the two images can. If newer packages explain all of it, the update needs no release notes, and the [reviewer](runners.md#verdict) gets the list of changes in their place. Otherwise it goes to a person with the reason `review-impossible`, which names every difference that is not explained. If release notes or git tags already settle what the new content is, they count as before. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
 
 | Part | Explained if |
 | --- | --- |
@@ -85,9 +85,11 @@ When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say
 | Configuration | Every entry is the same. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
 | Files | Every file is the same, or belongs to a package of the distribution that is new or has another version. Harmless: the package database, the cache of the linker, logs of the installation, backups of debconf, the build number of Ubuntu in `/etc/cloud/build.info`, days of password changes, comments in `debian.sources`. Another type, mode or owner is never harmless. |
 
+The soak, the [vulnerability rule](#when-vulnerabilities-hold) and every other check apply as always, and so does the reviewer's verdict.
+
 **What nobody can see here:** which package a file belongs to is written in the image itself, so whoever publishes it could lie about that. The files of updated packages are not compared with what the distribution published, and what changed in them is not known. Extended attributes, such as the capabilities of a program, are not compared either.
 
-Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained.
+Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained. With a [release source](configuration.md#release-sources) for such an image, a tag that names a full version needs no explanation.
 
 ## The scan worker
 

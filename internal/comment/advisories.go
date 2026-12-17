@@ -68,6 +68,9 @@ func renderImages(scans []facts.UpdateAdvisories) string {
 		}
 		_, _ = fmt.Fprintf(&text, "- %s: %s\n", name, explain(scan.Balances))
 		_, _ = fmt.Fprintf(&text, "  - of any severity: %d no longer reported, %d unchanged, %s\n", len(scan.Fixed), len(scan.Unchanged), summarizeNew(scan.Introduced))
+		if scan.Rebuild.Explained() {
+			text.WriteString("  - newer packages of the same distribution release explain every difference to the old image\n")
+		}
 		writeStatements(&text, "", scan.Lost)
 		writeStatements(&text, "not judged: ", scan.NotJudged)
 	}

@@ -293,7 +293,7 @@ The search is repeated right before an approval counts, against the base branch 
 
 **Other facts belong to an older base.** Required checks ran for the head commit, perhaps against the base of that day, and what a rollback would change is rendered from the commit the branch started from. Neither is repeated when the base branch moves. If your checks depend on what else is on the base branch, require branches to be up to date before merging.
 
-If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
+A tag that names no full version has no release notes when it gets new content. The two images are compared instead, and if [newer packages of the same distribution release explain every difference](scanning.md#new-content-under-the-same-tag), the reviewer is given the differences. If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
 If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
 

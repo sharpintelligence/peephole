@@ -77,12 +77,11 @@ func rebuildContents(number int, rebuild *facts.Rebuild, inPlaceOfNotes bool) []
 		contents = append(contents, review.Content{Text: fmt.Sprintf(text, number, change.Total), Names: placedNames(change), Total: change.Total})
 	}
 	for _, objection := range rebuild.Against {
-		switch objection.Kind {
-		case facts.SettingsChanged:
+		if objection.Kind == facts.SettingsChanged {
 			add(contentsSettings, objection)
-		case facts.SettingsUnknown:
+		}
+		if objection.Kind == facts.SettingsUnknown {
 			contents = append(contents, review.Content{Text: fmt.Sprintf(contentsSettingsUnknown, number)})
-		default:
 		}
 	}
 	if !inPlaceOfNotes {

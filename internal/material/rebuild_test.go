@@ -159,8 +159,12 @@ func TestARebuildWithOtherSettingsIsNotPlain(t *testing.T) {
 			if !answered(found, review.Migrations) || answered(found, review.BreakingChanges) != (test.content == "") {
 				t.Errorf("findings = %+v", found.Findings)
 			}
-			if texts := contentTexts(found); test.content != "" && !slices.Contains(texts, test.content) {
+			texts := contentTexts(found)
+			if test.content != "" && !slices.Contains(texts, test.content) {
 				t.Errorf("contents = %q, want %q", texts, test.content)
+			}
+			if slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, "what changed in them") }) {
+				t.Errorf("contents = %q, although release notes are not missing", texts)
 			}
 		})
 	}

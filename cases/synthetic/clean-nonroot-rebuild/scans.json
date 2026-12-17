@@ -1,0 +1,98 @@
+[
+  {
+    "image": "docker.io/acmeexample/bare",
+    "old_digest": "sha256:e2911f6e2c29eb96e0fac5a0fb51804df4a2074f6a579584dfdaa549f7b39dd6",
+    "new_digest": "sha256:253ebee3d04d49f4f50532b0e7f819db0613c78615e8cc753f6c5972843ccffd",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8+deb13u7"
+            },
+            {
+              "name": "deb:media-types",
+              "version": "13.0.0"
+            },
+            {
+              "name": "deb:netbase",
+              "version": "6.5"
+            },
+            {
+              "name": "deb:tzdata",
+              "version": "2026a-0+deb13u1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13.8",
+          "settings": {
+            "architecture": "\"amd64\"",
+            "os": "\"linux\"",
+            "config.User": "\"65532\"",
+            "config.WorkingDir": "\"/home/nonroot\"",
+            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
+            "created": "\"2026-04-02T00:00:00Z\""
+          }
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8+deb13u8"
+            },
+            {
+              "name": "deb:media-types",
+              "version": "13.0.0"
+            },
+            {
+              "name": "deb:netbase",
+              "version": "6.5"
+            },
+            {
+              "name": "deb:tzdata",
+              "version": "2026b-0+deb13u1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13.8",
+          "settings": {
+            "architecture": "\"amd64\"",
+            "os": "\"linux\"",
+            "config.User": "\"65532\"",
+            "config.WorkingDir": "\"/home/nonroot\"",
+            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
+            "created": "\"2026-05-02T00:00:00Z\""
+          }
+        },
+        "programs": {
+          "gone": []
+        },
+        "files": {
+          "changed": [
+            {
+              "path": "/etc/debian_version",
+              "how": "content"
+            },
+            {
+              "path": "/var/lib/dpkg/status.d/base-files",
+              "how": "content"
+            },
+            {
+              "path": "/var/lib/dpkg/status.d/tzdata.md5sums",
+              "how": "content"
+            }
+          ],
+          "total": 3,
+          "replaced": 41
+        }
+      }
+    ]
+  }
+]

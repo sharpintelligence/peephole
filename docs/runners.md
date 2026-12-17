@@ -109,7 +109,7 @@ What code can prove is a check and not a question. These remain:
 | --- | --- | --- | --- |
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
 | `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
-| `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release | `no`, `not-here` | Only release notes say so, and only the configuration shows whether it concerns this repository |
+| `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release | `no`, `not-here` | Only release notes or the names of changed packages say so, and only the configuration shows whether it concerns this repository |
 | `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
 
 `not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. A line that says nothing but which image is used, by its name, registry, tag or digest, does not count, and neither does an empty one or a comment with only a version or a Renovate marker. Apart from that, peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
@@ -118,7 +118,9 @@ An image provably stays at its release when only its digest changes, its tag is 
 
 peephole remembers what each of these git tags pointed to when it was first used. It looks again at every poll while the update waits for a verdict, and before an approval counts. While an approved update soaks it does not look, so a tag that moved is reported when the soak ends, and one that moved and came back in that time is not noticed. A tag that points elsewhere or is gone sends the update to a person with the reason `source-tag-moved`, and so does every later rebuild of that version. A signed or annotated tag that was made again counts as moved even for the same commit. If the tag points to the first place again, the update is reviewed within six hours. A review for which these tags were not recorded, such as one that an older version opened during an upgrade, does not count and starts again. Holds stay.
 
-It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, and no package has a new major version. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
+For [new content under the same tag that newer packages explain](scanning.md#new-content-under-the-same-tag), there are no release notes, and that is not a gap. All questions are asked. The prompts of `should_exist`, `migrations` and `breaking_changes` say what code established about the two images and what it could not, and the last two list every change.
+
+It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, no package has a new major version, and its configuration is the same. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
@@ -152,6 +154,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
+      "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/keys.yaml", "withheld": "it is encrypted"}],
       "gaps": [],
       "findings": [],
       "contents": []
@@ -169,16 +172,33 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
-For an action these are the steps that use it, the job of each without its other steps, and everything outside `jobs`. Other steps and jobs are left out, and so is a workflow that calls this one; the prompt says so. If a line of another job is shown because of a comment or a version, the keys and the starts of the list items it stands under are shown with it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+For an action these are the steps that use it, the job of each without its other steps, and everything outside `jobs`. Other steps and jobs are left out, and so is a workflow that calls this one; the prompt says so. If a line of another job is shown because of a comment or a version, the keys and the starts of the list items it stands under are shown with it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps other than those below, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
 
-**The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
+`mounted` has the configuration files that the containers of the updated images are given. Only the `breaking_changes` prompt shows them. peephole looks for them in the files with the new image:
+
+- In a Compose file: bind mounts, `configs` and environment files (`env_file`) of the service. Paths are read from the directory of the file.
+- In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
+
+Each file is shown whole or not at all. A file encrypted with SOPS, age, git-crypt or Ansible Vault is never shown; each has its own mark. A file that a Compose file declares under `secrets`, or a kustomization under `secretGenerator`, is not shown either, whichever way the container gets it, unless the declared path has a variable or leads through a link. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
+
+What was found and is not shown, or not followed, is listed with the reason in `withheld`:
+
+- a path that is outside the repository, depends on a variable, leads through a link or is not there,
+- a link, a file that is not text, a directory whose files do not fit together, and what a Compose file declares under `secrets`,
+- a service that takes settings or volumes from another one (`extends`, `volumes_from`) and has the image on either side, and `include`,
+- every key of the Compose file, of the service or of the kustomization beside the workload that is not on a list of keys known to leave alone what is mounted, such as `develop`, `patches` or `components`, or a ConfigMap generator with a `behavior` other than `create`. A key that peephole does not know is listed too,
+- a kustomization elsewhere that builds on the directory or file with the image, and a Compose file that can be used together with this one: one that names it, or one above, beside or below it with the same service.
+
+These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
+
+**The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.
@@ -191,12 +211,15 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 | Question | Depends on |
 | --- | --- |
-| `should_exist`, `migrations`, `breaking_changes` | `release_notes`, `mentions` |
+| `should_exist`, `migrations` | `release_notes`, `mentions` |
+| `breaking_changes` | `release_notes`, `mentions`, `mounted` |
 | `companion_pins` | `diff`, `mentions` |
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
-`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
+`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and `migrations` if `rebuilt` is set, and only inside the untrusted text.
+
+`rebuilt` is there if images have `contents` in place of release notes. It lists their numbers, counted from 1 in the order of `facts.updates`.
 
 If GitHub does not answer, nothing is offered until it does.
 

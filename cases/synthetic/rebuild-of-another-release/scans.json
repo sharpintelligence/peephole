@@ -1,0 +1,114 @@
+[
+  {
+    "image": "docker.io/acmeexample/plainos",
+    "old_digest": "sha256:af9791d1499fe171c2054df21d8b791b8b25bf5b5f551cdaf139bb703f186dad",
+    "new_digest": "sha256:f9250a1c6f0d16666d42604cbdda029244060b831d61e237801b5c8d7424f9bb",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:bash",
+              "version": "5.2.21-2ubuntu4"
+            },
+            {
+              "name": "deb:base-files",
+              "version": "13ubuntu10.3"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.39-0ubuntu8.12"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.0.13-0ubuntu3.16"
+            },
+            {
+              "name": "deb:tar",
+              "version": "1.35+dfsg-3ubuntu0.4"
+            }
+          ],
+          "findings": [],
+          "system": "ubuntu 24.04",
+          "settings": {
+            "architecture": "\"amd64\"",
+            "os": "\"linux\"",
+            "config.Cmd": "[\"/bin/bash\"]",
+            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
+            "config.Labels.org.opencontainers.image.version": "\"24.04\"",
+            "created": "\"2026-04-02T00:00:00Z\""
+          }
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:bash",
+              "version": "5.2.21-2ubuntu4"
+            },
+            {
+              "name": "deb:base-files",
+              "version": "13ubuntu10.3"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.39-0ubuntu8.13"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.0.13-0ubuntu3.18"
+            },
+            {
+              "name": "deb:tar",
+              "version": "1.35+dfsg-3ubuntu0.5"
+            }
+          ],
+          "findings": [],
+          "system": "ubuntu 26.04",
+          "settings": {
+            "architecture": "\"amd64\"",
+            "os": "\"linux\"",
+            "config.Cmd": "[\"/bin/bash\"]",
+            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
+            "config.Labels.org.opencontainers.image.version": "\"24.04\"",
+            "created": "\"2026-05-02T00:00:00Z\""
+          }
+        },
+        "programs": {
+          "gone": []
+        },
+        "files": {
+          "changed": [
+            {
+              "path": "/etc/ld.so.cache",
+              "how": "content"
+            },
+            {
+              "path": "/etc/shadow",
+              "how": "dates"
+            },
+            {
+              "path": "/var/lib/dpkg/info/tar.md5sums",
+              "how": "content"
+            },
+            {
+              "path": "/var/lib/dpkg/status",
+              "how": "content"
+            },
+            {
+              "path": "/var/log/dpkg.log",
+              "how": "content"
+            }
+          ],
+          "total": 5,
+          "replaced": 41
+        }
+      }
+    ]
+  }
+]

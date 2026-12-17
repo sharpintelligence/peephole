@@ -205,3 +205,22 @@ func TestNotesAreQuotedAndLimited(t *testing.T) {
 		t.Errorf("comment = %s", text)
 	}
 }
+
+func TestTheCommentSaysWhenNewerPackagesExplainARebuild(t *testing.T) {
+	t.Parallel()
+
+	const line = "newer packages of the same distribution release explain every difference to the old image"
+	for name, test := range map[string]struct {
+		rebuild *facts.Rebuild
+		want    bool
+	}{
+		"explained":     {&facts.Rebuild{}, true},
+		"not explained": {&facts.Rebuild{Against: []facts.ImageChange{{Kind: facts.FilesDiffer}}}, false},
+		"not a rebuild": {nil, false},
+	} {
+		snapshot := facts.Snapshot{Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.UpdateKey{Package: "ubuntu"}, Rebuild: test.rebuild}}}}
+		if text := comment.Render(policy.Decision{}, snapshot).Numbered(1); strings.Contains(text, line) != test.want {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}

@@ -32,7 +32,7 @@ Of a YAML file with the updated image, these lines are shown as well:
 - Where the image stands under the key "image", every line of the mapping around that key. In a workload or a Compose file that is the container, with its arguments, environment, ports and probes. In chart values, settings of the same image can also stand in another part of the file, which is not shown.
 - Where it stands under any other key, every line of that YAML document, because nobody can tell which of them belong to the image.
 
-Never counted on to be here, and not reported as missing: Services, Ingresses, network policies, volumes of the pod and other objects, settings in files this update does not change, ConfigMaps and Secrets, and the instructions of Dockerfiles.{{end}}{{if and .Settings .Actions}}
+Never counted on to be here, and not reported as missing: Services, Ingresses, network policies, volumes of the pod and other objects, settings in files this update does not change, ConfigMaps and Secrets, and the instructions of Dockerfiles.{{if .Looked}} Mounted files have their own part below.{{end}}{{end}}{{if and .Settings .Actions}}
 
 Of a workflow with the updated action, these lines are shown as well: every step that uses it, the job of each of these steps without its other steps, and everything outside the jobs. So permissions, environment, container, services and strategy stand where they apply. A permission counts as granted only if these lines show it for that job: those of the job replace those of the workflow.
 
@@ -41,6 +41,28 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
 {{end}}
+{{define "mounted"}}{{if .Looked}}
+Files of this repository that a container of the updated image is given, the way they are once the update is merged. peephole looks for them only in the files with the new image:
+- In a Compose file: bind mounts, configs and environment files of the service. Their paths are read from the directory of this file. With several Compose files, Compose reads all paths from the directory of the first.
+- In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
+
+Every file here is complete, as path:line: text:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Mounted}}
+END UNTRUSTED {{.Fence}}
+
+Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named and temporary volumes, Kubernetes Secrets and other kinds of volumes of a workload.
+{{end}}{{end}}
+{{define "rebuilt"}}{{if .Rebuilt}}
+These have new content under the same tag and no release notes: {{.Rebuilt}}. That is not a gap. Code compared the old and the new image for every platform that is scanned, and what it found stands in place of notes. It has established for each of them:
+- The release of the distribution is the same.
+- Every package is still there, and none has a lower version in the order of its distribution. None has another major or minor version, except for versions that are dates, and systemd.
+- No program is gone.
+- The configuration (user, entrypoint, command, variables, ports, volumes and every other entry) is the same, apart from entries that only describe the build.
+- No file outside the updated packages differs, apart from those that every build of an image writes anew.
+
+It has not established what changed inside the packages that have another version, or that their files are the ones the distribution published: the image itself says which files belong to a package. Extended attributes of files, such as the capabilities of a program, were not compared.
+{{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:
 {{range .Contents}}- {{.}}
@@ -62,7 +84,12 @@ Details of what is missing:
 BEGIN UNTRUSTED {{.Fence}}
 {{.Missing}}
 END UNTRUSTED {{.Fence}}
-{{else}}Nothing is known to be missing from the text above.
+{{else if not .Withheld}}Nothing is known to be missing from the text above.
+{{end}}{{if .Withheld}}Files and settings of this repository are missing from the text above, because they are not shown or not followed. Each stands here with the reason:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Withheld}}
+END UNTRUSTED {{.Fence}}
+If the release notes, or what changed inside the images, could concern one of these, answer "unknown", unless what you read already speaks against the update.
 {{end}}
 Reply with one JSON object and nothing else:
 {"answer": "yes", "claims": [{"text": "one short sentence", "sources": ["https://... or path:line"]}]}

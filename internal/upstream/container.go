@@ -50,36 +50,21 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 	if update.NewVersion == "" {
 		return release, errUnsupported
 	}
-	current, err := r.tagDigest(ctx, image, release.Source)
+	manifests := &manifestReader{resolver: r, image: image}
+	header, _, err := manifests.read(ctx, http.MethodHead, update.NewVersion)
 	if err != nil {
 		return release, err
 	}
-	release.Content = compareDigest(update.NewDigest, current)
+	release.ServedDigest = header.Get(digestHeader)
+	release.Content = compareDigest(update.NewDigest, release.ServedDigest)
+	if release.Content == facts.ContentDiffers {
+		release.Gone, err = manifests.gone(ctx, update.NewDigest)
+		return release, err
+	}
 	if image.registry == hubHost {
 		release.PublishedAt, err = r.hubPushDate(ctx, image, update)
 	}
 	return release, err
-}
-
-func (r *Resolver) tagDigest(ctx context.Context, image imageName, address string) (string, error) {
-	header := http.Header{"Accept": {manifestFormats}}
-	answered, _, err := r.fetch(ctx, http.MethodHead, address, header)
-	if isStatus(err, http.StatusUnauthorized) {
-		var bearer string
-		bearer, err = r.anonymousToken(ctx, image, answered.Get(authenticate))
-		if err != nil {
-			return "", err
-		}
-		header.Set("Authorization", "Bearer "+bearer)
-		answered, _, err = r.fetch(ctx, http.MethodHead, address, header)
-	}
-	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
-		return "", fmt.Errorf("%w: access denied", errUnsupported)
-	}
-	if err != nil {
-		return "", err
-	}
-	return answered.Get(digestHeader), nil
 }
 
 func isStatus(err error, status int) bool {

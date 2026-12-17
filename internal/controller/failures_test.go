@@ -47,6 +47,13 @@ func (f *faultyStore) Acquire(ctx context.Context, name, owner string, duration 
 	return f.Store.Acquire(ctx, name, owner, duration)
 }
 
+func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
+	if err := f.outcome("sightings"); err != nil {
+		return facts.Sightings{}, err
+	}
+	return f.Store.Sightings(ctx, update)
+}
+
 func (f *faultyStore) SaveSnapshot(ctx context.Context, lease store.Lease, snapshot facts.Snapshot) (store.Comment, error) {
 	if err := f.outcome("snapshot"); err != nil {
 		return store.Comment{}, err
@@ -84,11 +91,12 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		reads, comments int
 		recorded        int
 	}{
-		"close":    {after: []string{"snapshot", "record", "comment"}},
-		"snapshot": {after: []string{"record", "comment"}, reads: 2},
-		"record":   {after: []string{"comment"}, reads: 2},
-		"comment":  {reads: 2, comments: 1, recorded: 1},
-		"lease":    {acquire: 2, after: []string{"snapshot", "record", "comment"}},
+		"close":     {after: []string{"snapshot", "record", "comment"}},
+		"sightings": {after: []string{"snapshot", "record", "comment"}, reads: 1},
+		"snapshot":  {after: []string{"record", "comment"}, reads: 2},
+		"record":    {after: []string{"comment"}, reads: 2},
+		"comment":   {reads: 2, comments: 1, recorded: 1},
+		"lease":     {acquire: 2, after: []string{"snapshot", "record", "comment"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

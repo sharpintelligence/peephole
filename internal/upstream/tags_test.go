@@ -194,3 +194,37 @@ func TestAListThatEndsWithThePollSaysNothing(t *testing.T) {
 		t.Errorf("%+v, %v", release, err)
 	}
 }
+
+func TestOneListServesEveryTagOfAnImage(t *testing.T) {
+	t.Parallel()
+
+	clock := now
+	var lists atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Docker-Content-Digest", digest)
+		if strings.HasSuffix(request.URL.Path, "/tags/list") {
+			lists.Add(1)
+			_, _ = io.WriteString(writer, `{"tags": ["1.2.3", "1.3.3", "1.3.4"]}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	resolver := upstream.New(server.Client(), server.URL, func() time.Time { return clock })
+	ask := func(image, tag string, maxAge time.Duration, newer int, want int32) {
+		t.Helper()
+		update := facts.Update{Datasource: facts.Container, Package: strings.TrimPrefix(server.URL, "https://") + image, NewVersion: tag, NewDigest: digest}
+		release, err := resolver.Resolve(t.Context(), update, maxAge)
+		if err != nil || !release.TagsListed || len(release.Newer) != newer || lists.Load() != want {
+			t.Errorf("%s:%s: %+v after %d lists, want %d, %v", image, tag, release, lists.Load(), want, err)
+		}
+		if want == 1 && !release.CheckedAt.Equal(now) {
+			t.Errorf("the answer says it is from %v, and its list is from %v", release.CheckedAt, now)
+		}
+	}
+	ask("/acme/web", "1.2.3", time.Hour, 0, 1)
+	clock = clock.Add(time.Minute)
+	ask("/acme/web", "1.3.3", time.Hour, 1, 1)
+	ask("/acme/api", "1.3.3", time.Hour, 1, 2)
+	ask("/acme/web", "1.3.3", upstream.MergeAnswerAge, 1, 3)
+	clock = clock.Add(5 * time.Minute)
+	ask("/acme/web", "1.3.4", time.Hour, 0, 4)
+}

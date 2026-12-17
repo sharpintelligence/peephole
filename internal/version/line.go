@@ -17,6 +17,8 @@ const (
 // leadingZero finds dates such as 22.04 or 2026.05.1, which count months and no releases.
 var leadingZero = regexp.MustCompile(`^[vV]?(?:\d+\.)*0\d`)
 
+var onlyNumbers = regexp.MustCompile(`^[vV]?\d+(?:\.\d+)*$`)
+
 // line is what versions of the same release line share: how they start, how
 // many numbers they have, the first of them, and the whole suffix. Versions
 // with three numbers or more also share the second.
@@ -81,11 +83,17 @@ func NewerInLine(current string, tags []string) []string {
 	return slices.Compact(names)
 }
 
-// showsMove reports whether a tag shows that one of two numbers moves.
+// showsMove reports whether a tag shows that one of two numbers moves. Before
+// the dash only a version counts. An architecture or another word there is
+// another name for the same release.
 func showsMove(current, suffix, tag string) bool {
 	whole := strings.TrimLeft(current, marks)
 	numbers := strings.TrimSuffix(whole, suffix)
-	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || strings.HasSuffix(tag, dash+whole) || strings.HasSuffix(tag, dash+numbers)
+	isBehindVersion := func(ending string) bool {
+		front, found := strings.CutSuffix(tag, dash+ending)
+		return found && onlyNumbers.MatchString(front)
+	}
+	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || isBehindVersion(whole) || isBehindVersion(numbers)
 }
 
 // TwoNumbers reports whether a version has a line and two numbers, such as 18.6.

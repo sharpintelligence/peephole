@@ -31,6 +31,10 @@ const (
 	listTime  = time.Minute
 	listShare = 4
 
+	// One list serves every tag of an image in a pull request.
+	listShared   = 5 * time.Minute
+	maxKeptBytes = 64 << 20
+
 	isMirror    = "the registry is a mirror, which lists only a part of what it serves"
 	isPartial   = "the list lacks the tag that the registry has just served"
 	isTooSlow   = "the list took too long"
@@ -59,11 +63,19 @@ func (e *unlistedError) Unwrap() error {
 	return e.cause
 }
 
+// tagList is a list as it was at a time, or why there is none.
+type tagList struct {
+	tags  []string
+	err   error
+	at    time.Time
+	bytes int
+}
+
 // addNewer lists the tags of the image and keeps the higher releases in the
 // line of a version that the registry has just served. Without a complete list
 // the release says why. It only fails if the time for everything has ended, or
 // for the operator's log, and the release can be used even then.
-func (m *manifestReader) addNewer(ctx context.Context, current string, release *facts.Release) error {
+func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge time.Duration, release *facts.Release) error {
 	if !version.HasLine(current) {
 		return nil
 	}
@@ -71,25 +83,20 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, release *
 		release.TagsUnlisted = isMirror
 		return nil
 	}
-	limited, cancel := context.WithTimeout(ctx, timeForList(ctx))
-	defer cancel()
-	tags, err := m.tags(limited)
+	list, err := m.list(ctx, maxAge)
+	if err != nil {
+		return err
+	}
+	release.CheckedAt = list.at
+	tags := list.tags
 	var failure *unlistedError
 	switch {
-	case ctx.Err() != nil:
-		return ctx.Err()
-	case limited.Err() != nil:
-		release.TagsUnlisted = isTooSlow
-		return &unlistedError{isTooSlow, limited.Err()}
-	case errors.Is(err, errUnsupported), errors.Is(err, errMissing):
+	case errors.Is(list.err, errUnsupported), errors.Is(list.err, errMissing):
 		release.TagsUnlisted = isNotGiving
 		return nil
-	case errors.As(err, &failure):
+	case errors.As(list.err, &failure):
 		release.TagsUnlisted = failure.why
 		return failure
-	case err != nil:
-		release.TagsUnlisted = isUnusable
-		return &unlistedError{isUnusable, err}
 	case !slices.Contains(tags, current):
 		release.TagsUnlisted = isPartial
 		return nil
@@ -104,6 +111,51 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, release *
 		release.Newer = append(release.Newer, facts.NewerTag{Version: name})
 	}
 	return nil
+}
+
+// list returns the list of the image, from an answer no older than maxAge. It
+// fails only if the time for everything has ended.
+func (m *manifestReader) list(ctx context.Context, maxAge time.Duration) (tagList, error) {
+	resolver := m.resolver
+	now := resolver.now()
+	resolver.mutex.Lock()
+	known, found := resolver.lists[m.image]
+	resolver.mutex.Unlock()
+	if found && now.Sub(known.at) < maxAge {
+		return known, nil
+	}
+	limited, cancel := context.WithTimeout(ctx, timeForList(ctx))
+	defer cancel()
+	asked := tagList{at: now}
+	asked.tags, asked.err = m.tags(limited)
+	var failure *unlistedError
+	switch {
+	case ctx.Err() != nil:
+		return tagList{}, ctx.Err()
+	case asked.err == nil, errors.Is(asked.err, errUnsupported), errors.Is(asked.err, errMissing), errors.As(asked.err, &failure):
+	case limited.Err() != nil:
+		asked.err = &unlistedError{isTooSlow, limited.Err()}
+	default:
+		asked.err = &unlistedError{isUnusable, asked.err}
+	}
+	for _, tag := range asked.tags {
+		asked.bytes += len(tag)
+	}
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	kept := asked.bytes
+	for image, other := range resolver.lists {
+		if now.Sub(other.at) >= listShared || image == m.image {
+			delete(resolver.lists, image)
+			continue
+		}
+		kept += other.bytes
+	}
+	if kept > maxKeptBytes || len(resolver.lists) >= maxCachedReleases {
+		clear(resolver.lists)
+	}
+	resolver.lists[m.image] = asked
+	return asked, nil
 }
 
 func timeForList(ctx context.Context) time.Duration {

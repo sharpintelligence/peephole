@@ -77,9 +77,11 @@ func TestADeclaredSecretIsWithheldWhereverItTurnsUp(t *testing.T) {
 		"declared directory": "volumes: ['./private/deep/db.txt:/x']",
 	} {
 		for place, files := range map[string]map[string]string{
-			"same file":       {composeFile: "services: {side: {image: busybox, secrets: [db]}, web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}" + declared},
-			"another file":    {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/prod.yaml": "services: {web: {}}" + declared},
-			"a kustomization": {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/kustomization.yaml": "secretGenerator: [{name: s, files: [key=keys/db.txt, private]}]"},
+			"same file":                {composeFile: "services: {side: {image: busybox, secrets: [db]}, web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}" + declared},
+			"another file":             {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/prod.yaml": "services: {web: {}}" + declared},
+			"a file with nothing else": {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/more.yaml": declared},
+			"a file below":             {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/env/prod/compose.yaml": "services: {web: {}}" + declared},
+			"a kustomization":          {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/kustomization.yaml": "secretGenerator: [{name: s, files: [key=keys/db.txt, private]}]"},
 		} {
 			maps.Copy(files, map[string]string{"web/keys/db.txt": "canary", "web/private/deep/db.txt": "canary", "web/keys/plain.txt": "plain"})
 			found, prompts := mountedBy(t, "", files)
@@ -87,6 +89,21 @@ func TestADeclaredSecretIsWithheldWhereverItTurnsUp(t *testing.T) {
 			if strings.Contains(text, "canary") || !strings.Contains(text, "db.txt: a Compose file or a kustomization declares it as a secret") || found.obstacles != "" || strings.Contains(name, "directory") && name != "declared directory" && !strings.Contains(text, "plain.txt:1: plain") {
 				t.Errorf("%s, %s: obstacles %q\n%s", name, place, found.obstacles, text)
 			}
+		}
+	}
+}
+
+func TestADeclaredPathIsReadFromNoUnrelatedDirectory(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"shop/compose.yaml", "compose.yaml", "web/env/keys.yaml"} {
+		text := "secrets: {db: {file: ./db.txt}}"
+		if name == "web/env/keys.yaml" {
+			text = "kind: List\nitems: [secrets]"
+		}
+		found, _ := mountedBy(t, "./db.txt:/x", map[string]string{"web/db.txt": "plain", name: text})
+		if len(found.Mounted) != 1 || found.Mounted[0].Text != "plain" {
+			t.Errorf("%s: mounted = %+v", name, found.Mounted)
 		}
 	}
 }

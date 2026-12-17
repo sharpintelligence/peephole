@@ -80,6 +80,7 @@ type reading struct {
 	change.Result
 	packageFiles []string
 	removed      []string
+	askAgain     bool
 }
 
 // trees are the files of the two commits that are compared.
@@ -178,7 +179,8 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 }
 
 // analyze reads the files that must be read in full and works out the
-// updates. The result depends only on two commits, so it is remembered.
+// updates. The result depends only on two commits, so it is remembered, unless
+// it says that something does not exist yet.
 func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
 	if known, found := g.diffs[key]; found {
@@ -214,6 +216,9 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
 			return result, err
 		}
+	}
+	if result.askAgain {
+		return result, nil
 	}
 	if len(g.diffs) >= maxRememberedDiffs {
 		clear(g.diffs)

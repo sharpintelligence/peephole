@@ -2,20 +2,20 @@ package gomodule
 
 import "testing"
 
-func TestMemoryIsLimited(t *testing.T) {
+func TestMemoryIsLimitedByBytes(t *testing.T) {
 	t.Parallel()
 
-	const limit = 3
-	answers := newMemory[int, string](limit)
-	for key := range limit {
-		answers.put(key, "answer")
-	}
-	if _, found := answers.get(0); !found {
-		t.Error("an answer is forgotten before the limit")
-	}
-	answers.put(limit, "one more")
-	if _, found := answers.get(0); found || len(answers.entries) != 1 {
-		t.Errorf("%d answers are remembered after the limit", len(answers.entries))
+	const limit = 10
+	answers := newMemory[string](limit)
+	for _, step := range []struct {
+		key, content string
+		known        int
+		size         int
+	}{{"a", "1234", 1, 4}, {"a", "123456", 1, 6}, {"b", "1234", 2, 10}, {"c", "1", 1, 1}, {"d", "much too long", 1, 13}} {
+		answers.put(step.key, []byte(step.content))
+		if content, found := answers.get(step.key); !found || string(content) != step.content || len(answers.entries) != step.known || answers.size != step.size {
+			t.Errorf("after %q: %q, %d answers of %d bytes, want %d of %d", step.key, content, len(answers.entries), answers.size, step.known, step.size)
+		}
 	}
 }
 

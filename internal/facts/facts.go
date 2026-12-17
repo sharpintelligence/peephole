@@ -125,7 +125,8 @@ const (
 )
 
 // Update is one image, chart or module version the change moves to. NotBuilt
-// means that the build cannot use any code of it, only its version counts.
+// means that go.sum has no hash of its content, so that a build that does not
+// add hashes cannot use any code of it.
 type Update struct {
 	Datasource Datasource   `json:"datasource"`
 	Package    string       `json:"package"`

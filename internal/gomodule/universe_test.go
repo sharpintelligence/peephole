@@ -38,48 +38,60 @@ const (
 // requirements of each version. Every module imports what it requires, except
 // for what is unused.
 var published = map[string][]string{
-	"example.com/tool v1.2.0":                {"1.21", "example.com/helper v1.0.0"},
-	"example.com/tool v1.3.0":                {"1.21", "example.com/helper v1.1.0"},
-	"example.com/tool v1.4.0":                {"1.21", "example.com/helper v1.1.0", "example.com/extra v1.0.0"},
-	"example.com/tool v1.5.0":                {"1.99", "example.com/helper v1.1.0"},
-	"example.com/helper v1.0.0":              {"1.21"},
-	"example.com/helper v1.1.0":              {"1.21"},
-	"example.com/helper v1.2.0":              {"1.21"},
-	"example.com/extra v1.0.0":               {"1.21"},
-	"example.com/web v1.0.0":                 {"1.21"},
-	"example.com/web v1.2.3":                 {"1.21"},
-	"example.com/web v1.3.0":                 {"1.21"},
-	"example.com/old v1.0.0":                 {"1.16", "example.com/middle v1.0.0"},
-	"example.com/old v1.1.0":                 {"1.16", "example.com/middle v1.1.0"},
-	"example.com/middle v1.0.0":              {"1.16", "example.com/deep v0.1.0"},
-	"example.com/middle v1.1.0":              {"1.16", "example.com/deep v0.2.0"},
-	"example.com/deep v0.1.0":                {"1.16"},
-	"example.com/deep v0.2.0":                {"1.16"},
-	"example.com/deep v0.3.0":                {"1.16"},
-	"example.com/slim v1.0.0":                {"1.21", "example.com/extra v1.0.0"},
-	"example.com/slim v1.1.0":                {"1.21"},
-	"example.com/loose v1.0.0":               {"1.21", "example.com/helper v1.2.0"},
-	"example.com/loose v1.1.0":               {"1.21", "example.com/helper v1.0.0"},
-	"example.com/legacy v2.0.0+incompatible": {""},
-	"example.com/legacy v2.1.0+incompatible": {""},
-	"example.com/nightly " + nightlyOld:      {"1.21"},
-	"example.com/nightly " + nightlyNew:      {"1.21"},
-	"example.com/hint v1.0.0":                {"1.21", "example.com/helper v1.0.0 unused"},
-	"example.com/hint v1.1.0":                {"1.21", "example.com/helper v1.1.0 unused"},
-	"example.com/ancient v1.0.0":             {undated, "example.com/relay v1.0.0 unused"},
-	"example.com/ancient v1.1.0":             {undated, "example.com/relay v1.1.0 unused"},
-	"example.com/relay v1.0.0":               {"1.21", "example.com/hint v1.0.0 unused"},
-	"example.com/relay v1.1.0":               {"1.21", "example.com/hint v1.1.0 unused"},
-	"example.com/broken v1.0.0":              {"1.21"},
-	"example.com/broken v1.1.0":              {"nonsense"},
-	"example.com/renamed v1.0.0":             {"1.21"},
-	"example.com/renamed v1.1.0":             {renamed},
-	"example.com/cycle v1.0.0":               {"1.21"},
-	"example.com/cycle v1.1.0":               {"1.21", "example.com/app v0.9.0"},
-	"example.com/app v0.9.0":                 {"1.21"},
-	"example.com/inside v1.0.0":              {"1.21"},
-	"example.com/inside v1.1.0":              {"1.21", "build.corp/lib v1.0.0"},
-	"build.corp/lib v1.0.0":                  {"1.21"},
+	"example.com/tool v1.2.0":                    {"1.21", "example.com/helper v1.0.0"},
+	"example.com/tool v1.3.0":                    {"1.21", "example.com/helper v1.1.0"},
+	"example.com/tool v1.4.0":                    {"1.21", "example.com/helper v1.1.0", "example.com/extra v1.0.0"},
+	"example.com/tool v1.5.0":                    {"1.99", "example.com/helper v1.1.0"},
+	"example.com/helper v1.0.0":                  {"1.21"},
+	"example.com/helper v1.1.0":                  {"1.21"},
+	"example.com/helper v1.2.0":                  {"1.21"},
+	"example.com/extra v1.0.0":                   {"1.21"},
+	"example.com/web v1.0.0":                     {"1.21"},
+	"example.com/web v1.2.3":                     {"1.21"},
+	"example.com/web v1.3.0":                     {"1.21"},
+	"example.com/old v1.0.0":                     {"1.16", "example.com/middle v1.0.0"},
+	"example.com/old v1.1.0":                     {"1.16", "example.com/middle v1.1.0"},
+	"example.com/middle v1.0.0":                  {"1.16", "example.com/deep v0.1.0"},
+	"example.com/middle v1.1.0":                  {"1.16", "example.com/deep v0.2.0"},
+	"example.com/deep v0.1.0":                    {"1.16"},
+	"example.com/deep v0.2.0":                    {"1.16"},
+	"example.com/deep v0.3.0":                    {"1.16"},
+	"example.com/slim v1.0.0":                    {"1.21", "example.com/extra v1.0.0"},
+	"example.com/slim v1.1.0":                    {"1.21"},
+	"example.com/loose v1.0.0":                   {"1.21", "example.com/helper v1.2.0"},
+	"example.com/loose v1.1.0":                   {"1.21", "example.com/helper v1.0.0"},
+	"example.com/legacy v2.0.0+incompatible":     {""},
+	"example.com/legacy v2.1.0+incompatible":     {""},
+	"example.com/nightly " + nightlyOld:          {"1.21"},
+	"example.com/nightly " + nightlyNew:          {"1.21"},
+	"example.com/hint v1.0.0":                    {"1.21", "example.com/helper v1.0.0 unused"},
+	"example.com/hint v1.1.0":                    {"1.21", "example.com/helper v1.1.0 unused"},
+	"example.com/ancient v1.0.0":                 {undated, "example.com/relay v1.0.0 unused"},
+	"example.com/ancient v1.1.0":                 {undated, "example.com/relay v1.1.0 unused"},
+	"example.com/relay v1.0.0":                   {"1.21", "example.com/hint v1.0.0 unused"},
+	"example.com/relay v1.1.0":                   {"1.21", "example.com/hint v1.1.0 unused"},
+	"example.com/broken v1.0.0":                  {"1.21"},
+	"example.com/broken v1.1.0":                  {"nonsense"},
+	"example.com/renamed v1.0.0":                 {"1.21"},
+	"example.com/renamed v1.1.0":                 {renamed},
+	"example.com/mixed v1.5.0":                   {"1.21"},
+	"example.com/mixed v1.6.0":                   {"1.21", "retract v1.5.0"},
+	"example.com/mixed v2.0.0+incompatible":      {""},
+	"example.com/preview v1.5.0":                 {"1.21"},
+	"example.com/preview v1.6.0":                 {"1.21", "retract v1.5.0"},
+	"example.com/preview v1.7.0-rc.1":            {"1.21"},
+	"example.com/preview v2.0.0+incompatible":    {""},
+	"example.com/unprepared v1.5.0":              {"1.21", "retract v1.5.0"},
+	"example.com/unprepared v1.6.0":              {""},
+	"example.com/unprepared v2.0.0+incompatible": {""},
+	"example.com/unreleased v0.1.0-rc.1":         {"1.21"},
+	"example.com/unreleased v0.1.0-rc.2":         {"1.21", "retract v0.1.0-rc.1"},
+	"example.com/cycle v1.0.0":                   {"1.21"},
+	"example.com/cycle v1.1.0":                   {"1.21", "example.com/app v0.9.0"},
+	"example.com/app v0.9.0":                     {"1.21"},
+	"example.com/inside v1.0.0":                  {"1.21"},
+	"example.com/inside v1.1.0":                  {"1.21", "build.corp/lib v1.0.0"},
+	"build.corp/lib v1.0.0":                      {"1.21"},
 }
 
 func parseVersion(text string) module.Version {
@@ -186,6 +198,10 @@ func (u *universe) publish(version module.Version, goVersion string, requires []
 	}
 	var imports []string
 	for _, line := range requires {
+		if strings.HasPrefix(line, "retract ") {
+			write("\n%s\n", line)
+			continue
+		}
 		required, unused := strings.CutSuffix(line, " unused")
 		write("\nrequire %s\n", required)
 		if !unused {
@@ -262,6 +278,7 @@ type internet struct {
 	keys     []string
 	override func(writer http.ResponseWriter, path string) bool
 	start    func() http.Handler
+	sumLines func(path, version string) ([]byte, error)
 
 	mutex    sync.Mutex
 	asked    []string
@@ -290,11 +307,12 @@ func newInternet(t *testing.T, override func(http.ResponseWriter, string) bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := func() http.Handler {
-		return sumdb.NewServer(doublySigned{sumdb.NewTestServer(signer, shared.sumLines), verifier, second})
-	}
 	files := http.FileServer(http.Dir(shared.proxy))
-	world := &internet{keys: []string{verifier, secondVerifier}, override: override, start: start, database: start()}
+	world := &internet{keys: []string{verifier, secondVerifier}, override: override, sumLines: shared.sumLines}
+	world.start = func() http.Handler {
+		return sumdb.NewServer(doublySigned{sumdb.NewTestServer(signer, world.sumLines), verifier, second})
+	}
+	world.restartDatabase()
 	world.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		world.mutex.Lock()
 		world.asked = append(world.asked, request.URL.Path)

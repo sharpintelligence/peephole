@@ -64,9 +64,9 @@ func (a analysis) selectVersions(ctx context.Context, file moduleFile, sums chec
 			}
 			read[current.version] = found
 			list.loaded[current.version] = true
-		}
-		if len(read) > a.client.maxGraph {
-			return buildList{}, refuse("the module graph is too large")
+			if err := list.checkSize(a); err != nil {
+				return buildList{}, err
+			}
 		}
 		for _, required := range found.requires {
 			if err := list.require(a, required); err != nil {
@@ -91,6 +91,15 @@ func (l buildList) require(a analysis, version module.Version) error {
 	}
 	if current, known := l.selected[version.Path]; !known || semver.Compare(version.Version, current) > 0 {
 		l.selected[version.Path] = version.Version
+	}
+	return l.checkSize(a)
+}
+
+// checkSize counts modules and read files: one file can name many modules,
+// and one module can be read in many versions.
+func (l buildList) checkSize(a analysis) error {
+	if max(len(l.selected), len(l.loaded)) > a.client.maxGraph {
+		return refuse("the module graph is too large")
 	}
 	return nil
 }

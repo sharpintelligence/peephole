@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,6 +75,43 @@ func TestRetraction(t *testing.T) {
 	}
 }
 
+// TestRetractionsAreThoseTheGoCommandReports asks the go command about every
+// version of modules whose newest version is not obvious.
+func TestRetractionsAreThoseTheGoCommandReports(t *testing.T) {
+	t.Parallel()
+
+	client := newInternet(t, nil).client()
+	retracted := 0
+	for text := range published {
+		subject := parseVersion(text)
+		if !slices.Contains([]string{"example.com/mixed", "example.com/preview", "example.com/unprepared", "example.com/unreleased", "example.com/web", "example.com/legacy"}, subject.Path) {
+			continue
+		}
+		versions, err := client.Versions(t.Context(), subject.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := client.Retraction(t.Context(), subject, versions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := goCommand(t, newProject(t, text).write(t), "list", "-m", "-u", "-f", "{{if .Retracted}}retracted{{end}}", subject.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got != "") != (strings.TrimSpace(want) != "") {
+			t.Errorf("%s: %q, the go command says %q", text, got, strings.TrimSpace(want))
+		}
+		if got != "" {
+			retracted++
+		}
+	}
+	const modulesWithARetraction = 3
+	if retracted != modulesWithARetraction {
+		t.Errorf("%d versions are retracted", retracted)
+	}
+}
+
 // TestDatabaseThatSaysTwoThings has a server that gives a forged answer to
 // the first key and the true one to the second.
 func TestDatabaseThatSaysTwoThings(t *testing.T) {
@@ -131,6 +169,22 @@ func TestLocate(t *testing.T) {
 	for path, want := range map[string]bool{"go.mod": true, "src/go.sum": true, "go.work": false, "go.mod/file": false, "cargo.lock": false} {
 		if gomodule.Reads(path) != want {
 			t.Errorf("Reads(%q) = %v", path, !want)
+		}
+	}
+}
+
+func TestValidatePattern(t *testing.T) {
+	t.Parallel()
+
+	for pattern, valid := range map[string]bool{
+		"git.example.com": true, "git.example.com/": true, "git.example.com/team/*": true, "*.corp.example.com": true, "github.com/acme-*": true, "*": true, "**": true,
+		"git.example.com/**": true, "git.example.com/[a-z]*": true, "git.example.com/~team/a_b": true, "*/team": true,
+		"": false, "/": false, "https://git.example.com": false, "/git.example.com": false, "git.example.com//team": false, "git.example.com:8443/team": false,
+		"git.example.com/../team": false, "git.example.com/./team": false, "git.example.com/[a": false, "a.example.com,b.example.com": false, "git.example.com /team": false,
+		"acme/lib": false, "**/team": false, "git.example.com/**/team": false, "git.example.com/a**": false, "git.example.com/lib@v1": false,
+	} {
+		if err := gomodule.ValidatePattern(pattern); (err == nil) != valid {
+			t.Errorf("%q: %v", pattern, err)
 		}
 	}
 }

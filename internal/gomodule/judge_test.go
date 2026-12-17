@@ -243,7 +243,7 @@ func TestUpdates(t *testing.T) {
 				mustAgree(t, before.mustBuild(t), after, result)
 			}
 			for _, update := range result.Updates {
-				if update.NewDigest == "" || update.Datasource != "go" {
+				if update.OldVersion != "" && update.NewDigest == "" || update.Datasource != "go" {
 					t.Errorf("%s has no digest or another datasource: %+v", update.Package, update)
 				}
 			}

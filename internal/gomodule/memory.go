@@ -2,29 +2,33 @@ package gomodule
 
 import "sync"
 
-// memory keeps answers that never change. When it is full it starts again.
-type memory[Key comparable, Value any] struct {
+// memory keeps answers that never change. When they need more than limit
+// bytes it starts again.
+type memory[Key comparable] struct {
 	limit   int
 	mutex   sync.Mutex
-	entries map[Key]Value
+	size    int
+	entries map[Key][]byte
 }
 
-func newMemory[Key comparable, Value any](limit int) *memory[Key, Value] {
-	return &memory[Key, Value]{limit: limit, entries: map[Key]Value{}}
+func newMemory[Key comparable](limit int) *memory[Key] {
+	return &memory[Key]{limit: limit, entries: map[Key][]byte{}}
 }
 
-func (m *memory[Key, Value]) get(key Key) (Value, bool) {
+func (m *memory[Key]) get(key Key) ([]byte, bool) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	value, found := m.entries[key]
-	return value, found
+	content, found := m.entries[key]
+	return content, found
 }
 
-func (m *memory[Key, Value]) put(key Key, value Value) {
+func (m *memory[Key]) put(key Key, content []byte) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	if len(m.entries) >= m.limit {
+	if m.size+len(content) > m.limit {
 		clear(m.entries)
+		m.size = 0
 	}
-	m.entries[key] = value
+	m.size += len(content) - len(m.entries[key])
+	m.entries[key] = content
 }

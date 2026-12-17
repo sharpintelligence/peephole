@@ -166,6 +166,25 @@ func TestOnlyOneModuleFileChanged(t *testing.T) {
 	}
 }
 
+// TestAMissingVersionIsAskedAboutAgain has a public service that did not know
+// a version when it was new.
+func TestAMissingVersionIsAskedAboutAgain(t *testing.T) {
+	t.Parallel()
+
+	f, modules := withModules(t, modulePolicy)
+	found := modules.result
+	watcher := controller.New(f.options)
+	for _, result := range []gomodule.Result{{Problems: []string{"not a public module version"}, AskAgain: true}, found} {
+		modules.result = result
+		if err := watcher.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.latest(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
+		t.Errorf("decision = %+v", got)
+	}
+}
+
 // TestFailedModuleLookupIsTriedAgain makes sure that only an answer is remembered.
 func TestFailedModuleLookupIsTriedAgain(t *testing.T) {
 	t.Parallel()

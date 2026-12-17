@@ -49,11 +49,13 @@ type Change struct {
 // is set where go.sum has no hash of the content, because the go command then
 // refuses to use it. An update
 // without an old version is new, or had no code in the build before. Removed lists modules the build no longer
-// has. With Problems, the other two are incomplete.
+// has. With Problems, the other two are incomplete. AskAgain is set if a public
+// service does not have a version, which can be because it is very new.
 type Result struct {
 	Updates  []facts.Update
 	Removed  []string
 	Problems []string
+	AskAgain bool
 }
 
 // refusal is something a person has to judge. Any other error means that an
@@ -121,8 +123,10 @@ func (c *Client) Analyze(ctx context.Context, change Change) (Result, error) {
 	switch {
 	case errors.As(err, &problem):
 		return Result{Problems: []string{string(problem)}}, nil
-	case errors.Is(err, ErrMissing):
+	case errors.Is(err, errTooLarge):
 		return Result{Problems: []string{err.Error()}}, nil
+	case errors.Is(err, ErrMissing):
+		return Result{Problems: []string{err.Error()}, AskAgain: true}, nil
 	default:
 		return result, err
 	}
@@ -229,7 +233,7 @@ func (a analysis) compare(ctx context.Context, before, after buildList, oldSums,
 		if entersBuild {
 			old.Version = ""
 		}
-		digest, err := a.digest(ctx, newSums, next)
+		digest, err := a.digest(ctx, newSums, next, old.Version == "")
 		if err != nil {
 			return Result{}, err
 		}
@@ -258,9 +262,10 @@ func pinned(hashes Hashes) string {
 
 // digest identifies the content of a version. A module that only takes part
 // in the selection can be missing from go.sum; then the checksum database
-// says what the version is.
-func (a analysis) digest(ctx context.Context, sums checksums, subject module.Version) (string, error) {
-	if known := pinned(sums[subject]); known != "" {
+// says what the version is. It is not asked about new modules, of which one
+// go.mod file can name any number and which need a person anyway.
+func (a analysis) digest(ctx context.Context, sums checksums, subject module.Version, isNew bool) (string, error) {
+	if known := pinned(sums[subject]); known != "" || isNew {
 		return known, nil
 	}
 	published, err := a.client.Hashes(ctx, subject)

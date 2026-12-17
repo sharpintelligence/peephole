@@ -75,7 +75,7 @@ func TestParseRefuses(t *testing.T) {
 	for _, test := range []struct{ name, old, new, want string }{
 		{"no version", "version: 1\n", "", "version must be 1"},
 		{"unknown field", "version: 1\n", "version: 1\nmerge: {enabled: true}\n", "merge"},
-		{"bad private module", "version: 1\n", "version: 1\ngo: {private_modules: [\"git.example//lib\"]}\n", "go.private_modules"},
+		{"private module that cannot match", "version: 1\n", "version: 1\ngo: {private_modules: [\"git.example//lib\"]}\n", "go.private_modules"},
 		{"unknown mode", "version: 1\n", "version: 1\nmode: yolo\n", "unknown mode"},
 		{"no policy", "policy_file: policy.yaml\n", "", "policy_file"},
 		{"no database", "{url_file: /run/secrets/database-url}", "{}", "database.url_file"},

@@ -62,7 +62,7 @@ func (g gatherer) addModules(ctx context.Context, subject facts.Subject, known t
 		update.Files = result.packageFiles
 		result.Updates = append(result.Updates, update)
 	}
-	result.removed = moved.Removed
+	result.removed, result.askAgain = moved.Removed, moved.AskAgain
 	return nil
 }
 

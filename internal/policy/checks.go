@@ -297,12 +297,18 @@ func (e examination) unknownKind() []string {
 func (e examination) notAllowed() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		movesUpUnbuilt := update.NotBuilt && update.Kind != version.Unknown
-		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed && !movesUpUnbuilt {
+		_, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update)
+		if !allowed && (!e.neverBuilt(update) || update.Kind == version.Unknown) {
 			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
 		}
 	}
 	return found
+}
+
+// neverBuilt reports whether no code of the update can get into the build. Only
+// the operator knows that the repository's build does not add missing hashes.
+func (e examination) neverBuilt(update facts.Update) bool {
+	return update.NotBuilt && slices.ContainsFunc(e.policy.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, e.snapshot.Subject.Repository) })
 }
 
 func (e examination) applicableChecks() []RequiredCheck {

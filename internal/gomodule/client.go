@@ -15,8 +15,6 @@ import (
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
-
-	"github.com/sharpintelligence/peephole/internal/pathglob"
 )
 
 // Addresses of the public services.
@@ -28,7 +26,8 @@ const (
 const (
 	userAgent          = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxResponseBytes   = 16 << 20
-	maxRememberedFiles = 20000
+	maxRememberedBytes = 64 << 20
+	maxModuleFileBytes = 1 << 20
 	maxModulesInGraph  = 10000
 	moduleFileName     = "go.mod"
 )
@@ -40,6 +39,8 @@ var (
 	ErrPrivate = errors.New("the module may be private, so no public service was asked about it")
 )
 
+var errTooLarge = errors.New("a service answered with too much data")
+
 var internalDomains = []string{"corp", "home", "internal", "intranet", "lan", "local", "localdomain", "localhost", "private"}
 
 // Client asks the public module proxy and the checksum database. It refuses
@@ -48,12 +49,12 @@ type Client struct {
 	http      *http.Client
 	proxy     string
 	checksums *checksumDatabase
-	private   []string
-	files     *memory[module.Version, []byte]
+	private   string
+	files     *memory[module.Version]
 	maxGraph  int
 }
 
-// Options configure a Client. Private holds patterns of module paths, and
+// Options configure a Client. Private holds patterns as in GOPRIVATE, and
 // every key in Keys must have signed what the checksum database says. Without
 // LogHeads its newest state is forgotten at exit.
 type Options struct {
@@ -67,10 +68,8 @@ type Options struct {
 
 // NewClient returns a Client.
 func NewClient(options Options) *Client {
-	client := &Client{http: options.HTTP, proxy: options.Proxy, files: newMemory[module.Version, []byte](maxRememberedFiles), maxGraph: maxModulesInGraph}
-	for _, pattern := range options.Private {
-		client.private = append(client.private, strings.ToLower(pattern))
-	}
+	client := &Client{http: options.HTTP, proxy: options.Proxy, files: newMemory[module.Version](maxRememberedBytes), maxGraph: maxModulesInGraph}
+	client.private = strings.ToLower(strings.Join(options.Private, ","))
 	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys, options.LogHeads)
 	return client
 }
@@ -82,7 +81,7 @@ func (c *Client) MayBePrivate(path string) bool {
 	host, _, _ := strings.Cut(path, "/")
 	labels := strings.Split(host, ".")
 	_, notAddress := netip.ParseAddr(host)
-	return len(labels) == 1 || notAddress == nil || slices.Contains(internalDomains, labels[len(labels)-1]) || pathglob.MatchAny(c.private, path)
+	return len(labels) == 1 || notAddress == nil || slices.Contains(internalDomains, labels[len(labels)-1]) || module.MatchPrefixPatterns(c.private, path)
 }
 
 // ModuleFile returns the go.mod file the proxy has for a version. The caller
@@ -91,7 +90,7 @@ func (c *Client) ModuleFile(ctx context.Context, version module.Version) ([]byte
 	if known, found := c.files.get(version); found {
 		return known, nil
 	}
-	content, err := c.ask(ctx, version.Path, "/@v/", version.Version, ".mod")
+	content, err := c.ask(ctx, version.Path, "/@v/", version.Version, ".mod", maxModuleFileBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +112,7 @@ func (c *Client) ClaimedTime(ctx context.Context, version module.Version) (time.
 
 // Versions lists the tagged versions of a module.
 func (c *Client) Versions(ctx context.Context, path string) ([]string, error) {
-	content, err := c.ask(ctx, path, "/@v/list", "", "")
+	content, err := c.ask(ctx, path, "/@v/list", "", "", maxResponseBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -121,23 +120,20 @@ func (c *Client) Versions(ctx context.Context, path string) ([]string, error) {
 }
 
 // Retraction returns why the author of a module withdrew a version, according
-// to the newest go.mod file. It is empty if the version was not withdrawn.
+// to the go.mod file of the version the go command takes as the latest. It is
+// empty if the version was not withdrawn.
 func (c *Client) Retraction(ctx context.Context, version module.Version, versions []string) (string, error) {
-	newest := newestVersion(versions)
-	if newest == "" {
-		info, err := c.info(ctx, version.Path, "/@latest", "", "")
-		if err != nil {
-			return "", err
-		}
-		newest = info.Version
+	latest, err := c.latest(ctx, version.Path, versions)
+	if err != nil {
+		return "", err
 	}
-	content, err := c.ModuleFile(ctx, module.Version{Path: version.Path, Version: newest})
+	content, err := c.ModuleFile(ctx, latest)
 	if err != nil {
 		return "", err
 	}
 	file, err := modfile.ParseLax(moduleFileName, content, nil)
 	if err != nil {
-		return "", fmt.Errorf("read go.mod of %s %s: %w", version.Path, newest, err)
+		return "", fmt.Errorf("read go.mod of %s: %w", latest, err)
 	}
 	for _, retract := range file.Retract {
 		if semver.Compare(retract.Low, version.Version) <= 0 && semver.Compare(version.Version, retract.High) <= 0 {
@@ -147,16 +143,30 @@ func (c *Client) Retraction(ctx context.Context, version module.Version, version
 	return "", nil
 }
 
-// newestVersion prefers releases, as the go command does.
-func newestVersion(versions []string) string {
+// latest chooses as the go command does: if the newest version without
+// +incompatible has a go.mod file, the +incompatible ones do not count, and a
+// release goes before any pre-release.
+func (c *Client) latest(ctx context.Context, path string, versions []string) (module.Version, error) {
+	isIncompatible := func(version string) bool { return strings.HasSuffix(version, incompatibleSuffix) }
+	compatible := slices.DeleteFunc(slices.Clone(versions), isIncompatible)
+	if len(compatible) > 0 && len(compatible) < len(versions) {
+		content, err := c.ModuleFile(ctx, module.Version{Path: path, Version: slices.MaxFunc(compatible, semver.Compare)})
+		if err != nil {
+			return module.Version{}, err
+		}
+		if string(content) != "module "+modfile.AutoQuote(path)+"\n" {
+			versions = compatible
+		}
+	}
 	releases := slices.DeleteFunc(slices.Clone(versions), func(version string) bool { return semver.Prerelease(version) != "" })
 	if len(releases) > 0 {
 		versions = releases
 	}
-	if len(versions) == 0 {
-		return ""
+	if len(versions) > 0 {
+		return module.Version{Path: path, Version: slices.MaxFunc(versions, semver.Compare)}, nil
 	}
-	return slices.MaxFunc(versions, semver.Compare)
+	info, err := c.info(ctx, path, "/@latest", "", "")
+	return module.Version{Path: path, Version: info.Version}, err
 }
 
 type versionInfo struct {
@@ -166,7 +176,7 @@ type versionInfo struct {
 
 func (c *Client) info(ctx context.Context, path, endpoint, version, suffix string) (versionInfo, error) {
 	var info versionInfo
-	content, err := c.ask(ctx, path, endpoint, version, suffix)
+	content, err := c.ask(ctx, path, endpoint, version, suffix, maxResponseBytes)
 	if err != nil {
 		return info, err
 	}
@@ -176,7 +186,7 @@ func (c *Client) info(ctx context.Context, path, endpoint, version, suffix strin
 	return info, nil
 }
 
-func (c *Client) ask(ctx context.Context, path, endpoint, version, suffix string) ([]byte, error) {
+func (c *Client) ask(ctx context.Context, path, endpoint, version, suffix string, limit int) ([]byte, error) {
 	if c.MayBePrivate(path) {
 		return nil, fmt.Errorf("%w: %s", ErrPrivate, path)
 	}
@@ -189,10 +199,10 @@ func (c *Client) ask(ctx context.Context, path, endpoint, version, suffix string
 			return nil, err
 		}
 	}
-	return c.fetch(ctx, c.proxy+"/"+escapedPath+endpoint+version+suffix)
+	return c.fetch(ctx, c.proxy+"/"+escapedPath+endpoint+version+suffix, limit)
 }
 
-func (c *Client) fetch(ctx context.Context, address string) ([]byte, error) {
+func (c *Client) fetch(ctx context.Context, address string, limit int) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -210,9 +220,9 @@ func (c *Client) fetch(ctx context.Context, address string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("%s answered %d", address, response.StatusCode)
 	}
-	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err == nil && len(content) > maxResponseBytes {
-		err = fmt.Errorf("%s answered with too much data", address)
+	content, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	if err == nil && len(content) > limit {
+		err = fmt.Errorf("%w: %s", errTooLarge, address)
 	}
 	return content, err
 }

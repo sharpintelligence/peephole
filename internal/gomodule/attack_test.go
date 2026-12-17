@@ -329,8 +329,10 @@ func TestModuleThatMayBePrivate(t *testing.T) {
 func TestHostsThatMayBePrivate(t *testing.T) {
 	t.Parallel()
 
-	client := newInternet(t, nil).client("git.example.com/team")
+	client := newInternet(t, nil).client("git.example.com/team", "*.corp.example.com", "github.com/acme-*", "forge.example.com/**", "code.example.com/a/")
 	for path, want := range map[string]bool{
+		"git.corp.example.com/team/secret": true, "corp.example.com/team/secret": false, "github.com/Acme-Labs/secret": true, "github.com/acme-labs": true,
+		"github.com/acme/public": false, "forge.example.com/a/b/c": true, "code.example.com/a/b": true, "code.example.com/b": false,
 		"golang.org/x/mod": false, "git.example.com/team/lib": true, "git.example.com/Team": true, "git.example.com/teams/lib": false,
 		"server/lib": true, "git.server.internal/lib": true, "build.CORP/lib": true, "10.1.2.3/lib": true,
 	} {
@@ -387,6 +389,9 @@ func TestServicesThatFailOrLie(t *testing.T) {
 			result, err := world.client().Analyze(t.Context(), before.change(after))
 			if (err != nil) != (test.problem == "") {
 				t.Fatalf("error = %v, problems = %q", err, result.Problems)
+			}
+			if err == nil && result.AskAgain != (strings.Contains(test.problem, "not a public") || strings.Contains(test.problem, "does not have")) {
+				t.Errorf("ask again = %t for %q", result.AskAgain, result.Problems)
 			}
 			if err == nil && !strings.Contains(strings.Join(result.Problems, "\n"), test.problem) {
 				t.Errorf("problems = %q, want %q", result.Problems, test.problem)
@@ -526,16 +531,74 @@ func TestProxyAndPullRequestAgreeOnALie(t *testing.T) {
 	}
 }
 
+// TestModuleThatNamesTooMany has one go.mod file name modules that are never read.
+func TestModuleThatNamesTooMany(t *testing.T) {
+	t.Parallel()
+
+	before := newProject(t, "example.com/web v1.2.3")
+	for name, test := range map[string]struct {
+		modules int
+		limit   int
+		padding int
+		want    string
+	}{
+		"few":           {modules: 5, limit: 10, want: ""},
+		"too many":      {modules: 50, limit: 10, want: "too large"},
+		"too much text": {modules: 1, limit: 10, padding: 2 << 20, want: "too much data"},
+	} {
+		lines := []string{"module example.com/web\n\ngo 1.21\n" + strings.Repeat("\n", test.padding)}
+		for index := range test.modules {
+			lines = append(lines, fmt.Sprintf("require example.com/unknown%d v1.0.0\n", index))
+		}
+		content := strings.Join(lines, "\n")
+		hash, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		known := made(t).sums[parseVersion("example.com/web v1.3.0")]
+		world := newInternet(t, func(writer http.ResponseWriter, path string) bool {
+			if path != "/example.com/web/@v/v1.3.0.mod" {
+				return false
+			}
+			_, _ = fmt.Fprint(writer, content)
+			return true
+		})
+		world.sumLines = func(path, version string) ([]byte, error) {
+			return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, known.Content, path, version, hash), nil
+		}
+		world.restartDatabase()
+		after := before.with(all(inModule("v1.2.3", "v1.3.0"), inSums(sums(t, "example.com/web v1.2.3"), fmt.Sprintf("example.com/web v1.3.0 %s\nexample.com/web v1.3.0/go.mod %s\n", known.Content, hash))))
+		result, err := world.client().LimitGraph(test.limit).Analyze(t.Context(), before.change(after))
+		if err != nil || approvable(result) || !strings.Contains(strings.Join(result.Problems, "\n"), test.want) || test.want != "" && len(result.Problems) == 0 {
+			t.Errorf("%s: problems %q, error %v", name, result.Problems, err)
+		}
+		if world.wasAskedAbout("unknown") {
+			t.Errorf("%s: the public services were asked about modules that need a person anyway", name)
+		}
+	}
+}
+
 func TestGraphThatIsTooLarge(t *testing.T) {
 	t.Parallel()
 
 	before := newProject(t, "example.com/tool v1.2.0")
-	change := before.change(before.settle(t, "example.com/tool v1.3.0"))
-	const modules = 2
-	for limit, want := range map[int]bool{modules: true, modules - 1: false} {
-		result, err := newInternet(t, nil).client().LimitGraph(limit).Analyze(t.Context(), change)
-		if err != nil || approvable(result) != want {
-			t.Errorf("limit %d: problems %q, error %v", limit, result.Problems, err)
+	modules := before.change(before.settle(t, "example.com/tool v1.3.0"))
+	before = newProject(t, "example.com/old v1.0.0", "example.com/web v1.2.3").settle(t, "example.com/deep v0.3.0")
+	versions := before.change(before.settle(t, "example.com/web v1.3.0"))
+	for _, test := range []struct {
+		name   string
+		change gomodule.Change
+		limit  int
+		want   bool
+	}{
+		{"2 modules", modules, 2, true},
+		{"1 too many", modules, 1, false},
+		{"4 modules in 5 versions", versions, 5, true},
+		{"1 version too many", versions, 4, false},
+	} {
+		result, err := newInternet(t, nil).client().LimitGraph(test.limit).Analyze(t.Context(), test.change)
+		if err != nil || approvable(result) != test.want {
+			t.Errorf("%s: problems %q, error %v", test.name, result.Problems, err)
 		}
 	}
 }

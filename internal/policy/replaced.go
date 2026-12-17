@@ -12,7 +12,7 @@ import (
 func (e examination) followed(soaking bool) []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Release.SupersededBy != "" && !update.NotBuilt && e.soaks(update) == soaking {
+		if update.Release.SupersededBy != "" && !e.neverBuilt(update) && e.soaks(update) == soaking {
 			found = append(found, e.describeSuccessor(update))
 		}
 	}

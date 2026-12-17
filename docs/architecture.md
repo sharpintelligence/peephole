@@ -110,15 +110,15 @@ Every `go.mod` file that is read must have the hash `go.sum` names, so the proxy
 | Requirement gone, module still in the graph | A person: the requirement may have held its version up |
 | Gone from the graph | Recorded in the log and the comment |
 
-**Modules that are not built.** Many modules in the graph only take part in the selection. If `go.sum` has no hash of the content of a module, the go command refuses to use any code of it, so nothing of it can be compiled. That is certain without reading source code. Such a module is recorded as not built. A higher version of it needs no rule, and it does not matter if another version followed quickly. It still needs the checksum, the soak and the vulnerability check. The soak is that of the rule that matches, or else the longest of all rules. A lower version or a new module still needs a person.
+**Modules that are not built.** Many modules in the graph only take part in the selection. If `go.sum` has no hash of the content of a module, the go command refuses to use any code of it. Such a module is recorded as not built, and treated like any other.
 
-This holds for builds with `-mod=readonly`, the default. A build that runs `go get`, `go mod tidy` or `-mod=mod` can add hashes by itself, and then it uses modules nobody has judged. Do not do that in a build you deploy.
+This is certain only for a build with `-mod=readonly`, the default, that never adds hashes. `go get`, `go mod tidy` and `-mod=mod` add them, and then code is compiled that `go.sum` did not name. peephole cannot see whether a repository does this. If yours does not, list it in [`unbuilt_modules_need_no_rule`](configuration.md#modules-that-are-not-built). A higher version of such a module then needs no rule, and it does not matter if another version followed quickly. It still needs the checksum, the soak and the vulnerability check. The soak is that of the rule that matches, or else the longest of all rules. A lower version or a new module still needs a person.
 
 If `go.sum` has the hash of the content although `go.mod` does not require the module, for example for the tests of a dependency, only the source code could show whether it is compiled. peephole does not read it, so such a module counts as built and needs a rule.
 
 **`go.sum`** may only have lines the go command writes, each once. A new hash must be one the new build uses, and the hash of a version cannot change. Every new hash is compared with the [checksum database](https://sum.golang.org), not only with the proxy. The answer must be in the database's signed log, signed with both keys the go command has built in, and the log must continue the one peephole saw before. Its newest state is kept in the database. Hashes that were there before and are no longer needed may stay or go.
 
-**When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held.
+**When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held. Retractions are read from the version the go command takes as the latest. The proxy could hide one by leaving that version out of its list.
 
 If another patch release followed within 72 hours by the publisher's dates, the version may have been broken. It is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. Waiting longer would change nothing, because an update bot rarely raises an indirect module further. The reason says which version followed and when, whether today's version is older than both, which known vulnerabilities the later one fixes, and why the version was retracted, if it was.
 
@@ -135,7 +135,7 @@ If another patch release followed within 72 hours by the publisher's dates, the 
 
 If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module.
 
-These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll.
+These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a graph of more than 10,000 modules; a `go.mod` file of a module of more than 1 MB; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll. If one says that a version does not exist, a person is needed, and peephole asks again at the next poll, because a very new version can be missing for a while.
 
 peephole does not check that the result compiles. Your required checks do that.
 

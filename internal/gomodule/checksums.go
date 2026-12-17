@@ -13,15 +13,14 @@ import (
 )
 
 const (
-	keyFile             = "key"
-	keySeparator        = "+"
-	lookupPrefix        = "/lookup/"
-	maxRememberedProofs = 20000
+	keyFile      = "key"
+	keySeparator = "+"
+	lookupPrefix = "/lookup/"
 )
 
 var errNotRemembered = errors.New("not remembered")
 
-type fetcher func(ctx context.Context, address string) ([]byte, error)
+type fetcher func(ctx context.Context, address string, limit int) ([]byte, error)
 
 // LogHeads keeps the newest signed state of the checksum database for each
 // key, so that a rewritten log is noticed also after a restart. Save reports
@@ -65,7 +64,7 @@ type checksumDatabase struct {
 
 type verifiedLog struct {
 	key    string
-	proofs *memory[string, []byte]
+	proofs *memory[string]
 }
 
 // name is the key without its long last part, which can contain the separator
@@ -82,7 +81,7 @@ func newChecksumDatabase(fetch fetcher, address string, keys []string, heads Log
 	}
 	database := &checksumDatabase{fetch: fetch, address: address, heads: heads}
 	for _, key := range keys {
-		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string, []byte](maxRememberedProofs)})
+		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string](maxRememberedBytes)})
 	}
 	return database
 }
@@ -138,7 +137,7 @@ type checksumSession struct {
 }
 
 func (s *checksumSession) ReadRemote(path string) ([]byte, error) {
-	content, err := s.database.fetch(s.context, s.database.address+path)
+	content, err := s.database.fetch(s.context, s.database.address+path, maxResponseBytes)
 	if errors.Is(err, ErrMissing) && strings.HasPrefix(path, lookupPrefix) {
 		s.missing = true
 	}

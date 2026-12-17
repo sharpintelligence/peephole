@@ -541,6 +541,11 @@ const moduleRules = policyText + `
     soak: 7d
 `
 
+// unbuiltRules also let modules that are not built pass without a rule.
+const unbuiltRules = moduleRules + `
+unbuilt_modules_need_no_rule: [Acme/Shop]
+`
+
 func moduleSnapshot() facts.Snapshot {
 	snapshot := goodSnapshot()
 	snapshot.Files, snapshot.PackageFiles = []string{"go.mod", "go.sum"}, []string{"go.mod", "go.sum"}
@@ -582,20 +587,23 @@ func TestModuleUpdates(t *testing.T) {
 		{"vulnerability of unknown severity", moduleRules, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.Unrated, Package: "example.com/web"}}
 		}, []policy.Code{policy.AdvisoryIntroduced}},
-		{"not built, higher, and no rule allows it", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, nil},
-		{"built, and no rule allows it", moduleRules, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, []policy.Code{policy.NotAllowed}},
-		{"not built and lower", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Unknown }, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
-		{"not built and protected", moduleRules, func(s *facts.Snapshot) {
+		{"not built, higher, and no rule allows it", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, nil},
+		{"not built, not switched on", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built, switched on elsewhere", strings.Replace(unbuiltRules, "Acme/Shop", "acme/other", 1), func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built and replaced quickly, not switched on", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, []policy.Code{policy.QuicklyReplaced}},
+		{"built, and no rule allows it", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built and lower", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Unknown }, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
+		{"not built and protected", unbuiltRules, func(s *facts.Snapshot) {
 			s.Updates[0].NotBuilt, s.Updates[0].Package = true, "guard"
 			scanned(s)
 		}, []policy.Code{policy.NeverApprovePackage}},
-		{"not built and soaking for the longest rule", moduleRules, func(s *facts.Snapshot) {
+		{"not built and soaking for the longest rule", unbuiltRules, func(s *facts.Snapshot) {
 			s.Updates[0].NotBuilt, s.Updates[0].Kind, s.Updates[0].Release.FirstSeenAt = true, version.Major, now.Add(-13*day)
 		}, []policy.Code{policy.Soaking}},
-		{"not built and unconfirmed", moduleRules, func(s *facts.Snapshot) {
+		{"not built and unconfirmed", unbuiltRules, func(s *facts.Snapshot) {
 			s.Updates[0].NotBuilt, s.Updates[0].Release.Content = true, facts.ContentDiffers
 		}, []policy.Code{policy.ContentMismatch, policy.Soaking}},
-		{"not built and replaced quickly", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, nil},
+		{"not built and replaced quickly", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, nil},
 		{"a service did not answer", moduleRules, func(s *facts.Snapshot) { s.Updates, s.Incomplete = nil, []string{"modules"} }, []policy.Code{policy.IncompleteData}},
 	}
 	for _, test := range tests {

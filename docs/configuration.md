@@ -31,7 +31,7 @@ comments:
 | `database.url_file` | required | File with a `postgres://` URL |
 | `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and the scan API |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
-| `go.private_modules` | none | Patterns of Go module paths that no public service may be asked about, such as `git.example.com/**`. Upper and lower case are the same. Set it before a rule names `go`; see [private modules](architecture.md#go-modules). |
+| `go.private_modules` | none | Patterns of Go module paths that no public service may be asked about, one per entry. They work as in `GOPRIVATE`: `git.example.com` and `github.com/acme-*` also cover everything below, and `*` stays within one segment. This differs from the patterns in `policy.yaml`. Upper and lower case are the same. A pattern that can never match is an error. Set it before a rule names `go`; see [private modules](architecture.md#go-modules). |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
 | `reviews.enabled` | `false` | Offer updates to [runners](runners.md) and use their verdicts |
 | `reviews.listen` | `:8081` | Address for the [runner API](runners.md), used only with `reviews.enabled` |
@@ -143,13 +143,14 @@ rules:
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
+| `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image or module changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
 Rules can only allow updates of container images pinned by tag and digest, and of Go modules. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
 - `datasources`: `docker` for images and `go` for Go modules. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
-- For `go`, a pull request needs a rule for every module that moves and can be compiled, also if `go.mod` does not name it. Modules that are [not built](architecture.md#go-modules) need none.
+- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built).
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
@@ -200,6 +201,16 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, nobody can tell what the new content is, and a person is needed. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.
+
+### Modules that are not built
+
+Many Go modules only take part in choosing versions. `go.sum` has no hash of their content, so the go command refuses to compile them. With this setting a higher version of such a module needs no rule:
+
+```yaml
+unbuilt_modules_need_no_rule: [acme/shop]
+```
+
+**List a repository only if nothing in its CI or its release build adds hashes to `go.sum`.** `go get`, `go mod tidy` and `go build -mod=mod` do. A build that runs one of them can compile a module that no rule allowed, and the checks are green. peephole cannot see this. `go mod tidy -diff` and `go mod download` are safe.
 
 ## Keep the digest through the soak
 

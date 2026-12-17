@@ -47,6 +47,7 @@ func TestParseRefuses(t *testing.T) {
 		{"bad rule repository", "repositories: [acme/shop]", "repositories: [shop]", "not owner/name"},
 		{"chart datasource", "datasources: [docker]", "datasources: [helm]", "cannot be approved"},
 		{"package datasource", "datasources: [docker]", "datasources: [docker, npm]", "cannot be approved"},
+		{"bad repository for unbuilt modules", "version: 1\n", "version: 1\nunbuilt_modules_need_no_rule: [shop]\n", "not owner/name"},
 		{"unknown kind", "kinds: [patch]", "kinds: [unknown]", "unknown kind"},
 	}
 	for _, test := range tests {

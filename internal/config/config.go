@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/pathglob"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -178,7 +178,7 @@ func (c *Config) problems() []string {
 		seen[strings.ToLower(repository)] = true
 	}
 	for _, pattern := range c.Go.PrivateModules {
-		err := pathglob.Validate(pattern)
+		err := gomodule.ValidatePattern(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
 	return slices.Concat(found, c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems())

@@ -128,7 +128,7 @@ func TestSourceArchive(t *testing.T) {
 			t.Errorf("asked %s", request.URL)
 		}
 		request.URL.Host = r.host
-		return r.server.Client().Do(request)
+		return r.server.Client().Transport.RoundTrip(request)
 	})}
 	resolver := upstream.New(client, r.server.URL, time.Now)
 	content, err := resolver.SourceArchive(t.Context(), "acme/base", "abc")

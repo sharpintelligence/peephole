@@ -2,7 +2,6 @@ package renderworker
 
 import (
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -24,8 +23,6 @@ const (
 var (
 	chartFiles       = []string{render.ChartFile, "Chart.lock", valuesFile}
 	chartDirectories = []string{templatesDirectory, "crds/", chartsDirectory}
-	askingTheCluster = regexp.MustCompile(`\.Capabilities\b|\blookup\b`)
-	onlyLookup       = regexp.MustCompile(`\blookup\b`)
 )
 
 func (s *side) inspectChart() error {
@@ -41,7 +38,7 @@ func (s *side) inspectChart() error {
 			content[relative] = data
 		}
 	}
-	s.templates = map[string]string{}
+	s.tree = &chartTree{files: map[string]string{}}
 	return s.walkChart("", content, 0)
 }
 
@@ -64,10 +61,11 @@ func (s *side) walkChart(location string, content map[string][]byte, depth int) 
 	if depth > maxChartDepth {
 		return failed(facts.RenderTooLarge, "charts are nested more than %d deep", maxChartDepth)
 	}
+	s.tree.charts = append(s.tree.charts, location)
 	children := map[string]map[string][]byte{}
 	for name, data := range content {
-		if strings.HasPrefix(name, templatesDirectory) && name != installationNotes {
-			s.templates[location+name] = string(data)
+		if isPackaged := strings.HasPrefix(name, chartsDirectory); !isPackaged {
+			s.tree.files[location+name] = string(data)
 		}
 		relative, isChild := strings.CutPrefix(name, chartsDirectory)
 		folder, inside, isFolder := strings.Cut(relative, "/")
@@ -132,21 +130,4 @@ func missingDependency(list []byte, children map[string]map[string][]byte) strin
 		}
 	}
 	return ""
-}
-
-func dependsOnCluster(unit render.Unit, before, after map[string]string) []string {
-	pattern := askingTheCluster
-	if len(unit.APIVersions) > 0 {
-		pattern = onlyLookup
-	}
-	var found []string
-	for _, side := range []map[string]string{before, after} {
-		for name, content := range side {
-			if before[name] != after[name] && pattern.MatchString(content) && !slices.Contains(found, name) {
-				found = append(found, name)
-			}
-		}
-	}
-	slices.Sort(found)
-	return found
 }

@@ -86,7 +86,8 @@ type Request struct {
 
 // Response is the result. Request repeats the digest of the request it
 // answers. Visible counts the resources with a difference that means
-// something. Unused lists changed files that do not take part in the
+// something. Complete says that everything the update can change was rendered
+// and judged. Unused lists changed files that do not take part in the
 // rendering. All fields have to be present.
 type Response struct {
 	Request       string                 `json:"request"`
@@ -95,6 +96,7 @@ type Response struct {
 	Changed       int                    `json:"changed"`
 	Removed       int                    `json:"removed"`
 	Visible       int                    `json:"visible"`
+	Complete      bool                   `json:"complete"`
 	LeftOut       []string               `json:"left_out"`
 	Unused        []string               `json:"unused"`
 	Diff          string                 `json:"diff"`

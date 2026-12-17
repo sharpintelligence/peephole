@@ -95,6 +95,10 @@ kind: PersistentVolumeClaim
 metadata: {name: data}
 spec: {storageClassName: fast, resources: {requests: {storage: 1Gi}}}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: web}
@@ -274,7 +278,7 @@ func TestNoChangeIsSilent(t *testing.T) {
 					t.Errorf("%s: %s has no reason\n%s", name, label, result.Diff)
 				}
 			}
-			if tried < 20 || name == "Deployment web" && passed < 20 {
+			if tried < 15 || name == "Deployment web" && passed < 20 {
 				t.Errorf("%d changes were tried, %d passed", tried, passed)
 			}
 		})

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"syscall"
 	"unsafe"
@@ -62,18 +63,40 @@ func enter(wanted confinement) error {
 	if err != nil {
 		return err
 	}
+	path, err := unix.BytePtrFromString(wanted.Path)
+	if err != nil {
+		return err
+	}
+	arguments, err := syscall.SlicePtrFromStrings(append([]string{wanted.Path}, wanted.Arguments...))
+	if err != nil {
+		return err
+	}
+	environment, err := syscall.SlicePtrFromStrings(wanted.Environment)
+	if err != nil {
+		return err
+	}
 	for resource, limit := range map[int]uint64{
-		unix.RLIMIT_CORE: 0, unix.RLIMIT_FSIZE: 0, unix.RLIMIT_NOFILE: openFiles, unix.RLIMIT_CPU: wanted.CPUSeconds, unix.RLIMIT_DATA: wanted.Memory,
+		unix.RLIMIT_CORE: 0, unix.RLIMIT_FSIZE: 0, unix.RLIMIT_NOFILE: openFiles, unix.RLIMIT_CPU: wanted.CPUSeconds,
 	} {
 		if err := syscall.Setrlimit(resource, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
 			return fmt.Errorf("limit resources: %w", err)
 		}
 	}
 	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
+	memory := unix.Rlimit{Cur: wanted.Memory, Max: wanted.Memory}
+	debug.SetGCPercent(-1)
 	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnsupported, err)
 	}
-	return syscall.Exec(wanted.Path, append([]string{wanted.Path}, wanted.Arguments...), wanted.Environment)
+	return limitMemoryAndStart(&memory, path, &arguments[0], &environment[0])
+}
+
+func limitMemoryAndStart(memory *unix.Rlimit, path *byte, arguments, environment **byte) error {
+	if _, _, failure := unix.RawSyscall6(unix.SYS_PRLIMIT64, ownProcess, unix.RLIMIT_DATA, uintptr(unsafe.Pointer(memory)), 0, 0, 0); failure != 0 {
+		return failure
+	}
+	_, _, failure := unix.RawSyscall(unix.SYS_EXECVE, uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(arguments)), uintptr(unsafe.Pointer(environment)))
+	return failure
 }
 
 func restrictFiles(wanted confinement) error {

@@ -41,7 +41,6 @@ var chartVersions = []struct {
 	{version: "version", names: []string{chartKey}, registries: nil},
 }
 
-// yamlReader compares two documents that must have the same structure.
 type yamlReader struct {
 	pins    []pin
 	problem string
@@ -135,8 +134,6 @@ func (r *yamlReader) compareMapping(old, next *yaml.Node) {
 	}
 }
 
-// wholeImage records a value that is an image with its tag or digest. Where
-// the key does not say so, it must have both.
 func (r *yamlReader) wholeImage(old, next *yaml.Node, key string) bool {
 	oldName, from, oldOK := parseImage(old.Value)
 	newName, to, newOK := parseImage(next.Value)

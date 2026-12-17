@@ -108,7 +108,7 @@ func (r *fakeRenderer) Render(ctx context.Context, request render.Request) (rend
 	if r.answer != nil {
 		return r.answer(ctx, request)
 	}
-	return render.Response{Changed: 1, Visible: 1, Diff: "~ Deployment web\n", Tool: "tool 1"}, nil
+	return render.Response{Changed: 1, Visible: 1, Complete: true, Diff: "~ Deployment web\n", Tool: "tool 1"}, nil
 }
 
 type fixture struct {
@@ -249,7 +249,7 @@ func TestChangesNoRenderingShowsAreNotReversible(t *testing.T) {
 
 			f := newFixture(change)
 			f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
-				return render.Response{Visible: 1, Unused: []string{"deploy/web/README.md"}}, nil
+				return render.Response{Visible: 1, Complete: true, Unused: []string{"deploy/web/README.md"}}, nil
 			}
 			if report := f.report(t); report.Result != facts.Undetermined || !slices.Equal(codes(report), []facts.RollbackCode{facts.NotCovered}) {
 				t.Errorf("report = %+v", report)
@@ -264,9 +264,9 @@ func TestAFileOnlyOneOfTwoRenderingsUsesIsCovered(t *testing.T) {
 	f := newFixture(files{"deploy/web/config/issuer.yaml": "b"})
 	f.renderer.answer = func(_ context.Context, request render.Request) (render.Response, error) {
 		if request.Unit.Kind == render.Chart {
-			return render.Response{Unused: []string{"deploy/web/config/issuer.yaml"}}, nil
+			return render.Response{Complete: true, Unused: []string{"deploy/web/config/issuer.yaml"}}, nil
 		}
-		return render.Response{Changed: 1, Visible: 1}, nil
+		return render.Response{Changed: 1, Visible: 1, Complete: true}, nil
 	}
 	if report := f.report(t); !report.CanRollBack() || len(report.Rendered) != 2 {
 		t.Errorf("report = %+v", report)
@@ -469,7 +469,7 @@ func TestEveryEntryForAChartIsJudged(t *testing.T) {
 	f.rules = []rendering.Rule{{Chart: "deploy/*", Release: "staging"}, {Chart: "deploy/web", Release: "production", Values: []string{"../values/web.yaml"}}, {Chart: "deploy/web", Release: "production", Values: []string{"../values/web.yaml"}}}
 	f.renderer.answer = func(_ context.Context, request render.Request) (render.Response, error) {
 		if request.Unit.Release == "staging" {
-			return render.Response{Visible: 1}, nil
+			return render.Response{Visible: 1, Complete: true}, nil
 		}
 		return render.Response{Reasons: []facts.RollbackReason{{Code: facts.StatefulChanged, Detail: "a"}}}, nil
 	}
@@ -479,14 +479,14 @@ func TestEveryEntryForAChartIsJudged(t *testing.T) {
 	}
 }
 
-func TestAnAnswerThatShowsNothingIsUnknown(t *testing.T) {
+func TestAnAnswerThatIsNotCompleteIsUnknown(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(files{"deploy/web/values.yaml": "x"})
 	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
-		return render.Response{Changed: 5}, nil
+		return render.Response{Changed: 5, Visible: 5}, nil
 	}
-	if report := f.report(t); !slices.Equal(codes(report), []facts.RollbackCode{facts.RenderUnchanged}) {
+	if report := f.report(t); !slices.Equal(codes(report), []facts.RollbackCode{facts.RenderIncomplete}) {
 		t.Errorf("report = %+v", report)
 	}
 }
@@ -522,7 +522,7 @@ func TestLongDiffsAreCut(t *testing.T) {
 
 	f := newFixture(files{"deploy/web/values.yaml": "x", "apps/shop/shop.yaml": "b"})
 	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
-		return render.Response{Changed: 1, Visible: 1, Diff: strings.Repeat("x", render.MaxDiffBytes)}, nil
+		return render.Response{Changed: 1, Visible: 1, Complete: true, Diff: strings.Repeat("x", render.MaxDiffBytes)}, nil
 	}
 	report := f.report(t)
 	if !report.DiffTruncated || len(report.Diff) < render.MaxDiffBytes || len(report.Diff) > 2*render.MaxDiffBytes-1 || len(report.Rendered) != 2 {

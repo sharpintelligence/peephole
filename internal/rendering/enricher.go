@@ -328,8 +328,8 @@ func (a *analysis) examine(ctx context.Context, unit render.Unit, taking []strin
 		a.mayPass = a.mayPass || reason.Code == facts.ToolMissing
 	}
 	isEffective := slices.ContainsFunc(taking, func(file string) bool { return !slices.Contains(response.Unused, file) })
-	if len(response.Reasons) == 0 && response.Visible == 0 && isEffective {
-		a.raise(nameOf(unit), problem{facts.RenderUnchanged, "the effect of the update is not visible"})
+	if len(response.Reasons) == 0 && !response.Complete && isEffective {
+		a.raise(nameOf(unit), problem{facts.RenderIncomplete, "the render worker did not confirm that it judged everything the update can change"})
 	}
 	if response.Tool != "" && !slices.Contains(a.report.Tools, response.Tool) {
 		a.report.Tools = append(a.report.Tools, response.Tool)

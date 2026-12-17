@@ -31,6 +31,7 @@ const (
 	MigrationJob      RollbackCode = "migration-job"
 	OperatedResource  RollbackCode = "operated-resource-changed"
 	ConfigurationUsed RollbackCode = "configuration-changed"
+	OperatorChanged   RollbackCode = "operator-changed"
 	RaisedByLabel     RollbackCode = "raised-by-label"
 	RaisedByReviewer  RollbackCode = "raised-by-reviewer"
 	RenderFailed      RollbackCode = "render-failed"
@@ -38,7 +39,7 @@ const (
 	RenderTooLarge    RollbackCode = "render-too-large"
 	RenderEmpty       RollbackCode = "render-empty"
 	RenderAmbiguous   RollbackCode = "render-ambiguous"
-	RenderUnchanged   RollbackCode = "render-unchanged"
+	RenderIncomplete  RollbackCode = "render-incomplete"
 	ToolMissing       RollbackCode = "tool-missing"
 	WorkerUnavailable RollbackCode = "worker-unavailable"
 	LayoutUnsupported RollbackCode = "layout-unsupported"
@@ -51,6 +52,7 @@ const (
 	NotKnownSafe      RollbackCode = "change-unrecognised"
 	HostPathWritten   RollbackCode = "host-path-written"
 	ContentNotShown   RollbackCode = "content-not-rendered"
+	AccessUnseen      RollbackCode = "access-unseen"
 	ClusterDependent  RollbackCode = "cluster-dependent"
 	SourceUnreadable  RollbackCode = "source-unreadable"
 	DependencyMissing RollbackCode = "dependency-missing"
@@ -58,7 +60,7 @@ const (
 
 var irreversibleCodes = []RollbackCode{
 	CRDAdded, CRDRemoved, CRDChanged, StatefulChanged, StorageChanged, ImmutableField, ResourceRemoved,
-	AccessWidened, MajorVersion, MigrationJob, OperatedResource, ConfigurationUsed, RaisedByLabel, RaisedByReviewer,
+	AccessWidened, MajorVersion, MigrationJob, OperatedResource, ConfigurationUsed, OperatorChanged, RaisedByLabel, RaisedByReviewer,
 }
 
 // RollbackReason is one reason. Detail contains text from the pull request or a chart.

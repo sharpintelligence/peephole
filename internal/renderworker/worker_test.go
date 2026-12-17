@@ -73,18 +73,18 @@ func TestCharts(t *testing.T) {
 		},
 		"values given by the configuration":     {files{"deploy/shared.yaml": "replicas: 3\n"}, nil, nil, "", "spec.replicas: 2 -> 3"},
 		"a file the chart does not use":         {files{"deploy/web/README.md": "other"}, nil, nil, "deploy/web/README.md", ""},
-		"a change without a visible effect":     {files{"deploy/web/values.yaml": "tag: 1.2.3\nother: 1\n"}, nil, []facts.RollbackCode{facts.RenderUnchanged}, "", ""},
+		"a value that nothing uses":             {files{"deploy/web/values.yaml": "tag: 1.2.3\nother: 1\n"}, nil, nil, "", ""},
 		"encrypted values":                      {files{"deploy/shared.yaml": "replicas: 3\nsops: {mac: a}\n"}, nil, []facts.RollbackCode{facts.SecretLeftOut}, "", ""},
 		"a template that fails":                 {files{"deploy/web/templates/web.yaml": "{{ fail \"no\" }}"}, nil, []facts.RollbackCode{facts.RenderFailed}, "", ""},
 		"a template that calls the cluster":     {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/templates/more.yaml": "{{ with lookup \"v1\" \"Secret\" \"shop\" \"a\" }}{{ fail \"found\" }}{{ end }}"}, nil, []facts.RollbackCode{facts.ClusterDependent}, "", ""},
 		"a resource rendered twice":             {files{"deploy/web/templates/more.yaml": "kind: Service\nmetadata: {name: a}\n---\nkind: Service\nmetadata: {name: a}\n"}, nil, []facts.RollbackCode{facts.RenderAmbiguous}, "", ""},
-		"only the version of the chart":         {files{"deploy/web/Chart.yaml": "apiVersion: v2\nname: web\nversion: 1.0.1\n"}, nil, []facts.RollbackCode{facts.RenderUnchanged}, "", ""},
+		"only the version of the chart":         {files{"deploy/web/Chart.yaml": "apiVersion: v2\nname: web\nversion: 1.0.1\n"}, nil, nil, "", ""},
 		"a migration that only an upgrade runs": {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/templates/more.yaml": "{{ if .Release.IsUpgrade }}\napiVersion: batch/v1\nkind: Job\nmetadata: {name: db-migrate, annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: a, command: [migrate]}]}}}\n{{ end }}"}, nil, []facts.RollbackCode{facts.MigrationJob}, "", ""},
 		"a job that only an installation runs":  {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/templates/more.yaml": "{{ if .Release.IsInstall }}\nkind: Job\nmetadata: {name: prepare}\n{{ end }}"}, nil, []facts.RollbackCode{facts.NotKnownSafe}, "", ""},
 		"a template for some clusters only": {
 			files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/templates/more.yaml": "{{ if .Capabilities.APIVersions.Has \"db.example/v1\" }}\nkind: Cluster\nmetadata: {name: db}\n{{ end }}"},
 			func(unit *render.Unit) { unit.APIVersions = nil },
-			[]facts.RollbackCode{facts.ClusterDependent},
+			[]facts.RollbackCode{facts.NotKnownSafe},
 			"", "",
 		},
 		"a template for some clusters, with their versions given": {files{"deploy/web/values.yaml": "tag: 1.2.4\n", "deploy/web/templates/more.yaml": "{{ if .Capabilities.APIVersions.Has \"db.example/v1\" }}\nkind: Cluster\nmetadata: {name: db}\n{{ end }}"}, nil, nil, "", ""},
@@ -248,7 +248,7 @@ func TestGeneratedPasswordsAreNoVisibleChange(t *testing.T) {
 
 	before := chart.with(files{"deploy/web/templates/secret.yaml": "apiVersion: v1\nkind: " + "Secret" + "\nmetadata: {name: a}\ndata: {value: {{ randAlphaNum 20 | b64enc | quote }}}\n"})
 	response := compare(t, newWorker(t), chartUnit, before, before.with(files{"deploy/web/Chart.yaml": "apiVersion: v2\nname: web\nversion: 1.0.1\n"}))
-	if got := codes(response); !slices.Equal(got, []facts.RollbackCode{facts.RenderUnchanged}) || response.Visible != 0 {
+	if len(response.Reasons) > 0 || response.Visible != 0 || !response.Complete {
 		t.Errorf("response = %+v", response)
 	}
 }
@@ -271,7 +271,7 @@ func TestPackagedChartsAreInspected(t *testing.T) {
 		after files
 		want  []facts.RollbackCode
 	}{
-		{"hidden behind the versions of the cluster", nil, packaged("17.1.0", ""), []facts.RollbackCode{facts.ClusterDependent}},
+		{"hidden behind the versions of the cluster", nil, packaged("17.1.0", ""), []facts.RollbackCode{facts.MajorVersion, facts.OperatedResource}},
 		{"with the versions of the cluster", []string{"db.example/v1"}, packaged("17.1.0", ""), []facts.RollbackCode{facts.MajorVersion, facts.OperatedResource}},
 		{"that lacks a dependency", nil, packaged("16.1.0", "dependencies: [{name: more}]\n"), []facts.RollbackCode{facts.DependencyMissing}},
 		{"that cannot be read", nil, files{"deploy/web/charts/db-1.0.0.tgz": "text"}, []facts.RollbackCode{facts.SourceUnreadable}},

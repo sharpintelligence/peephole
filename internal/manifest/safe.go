@@ -85,9 +85,6 @@ func sameProgram(before, after any) bool {
 	return kind == version.Digest || kind == version.Patch || kind == version.Minor
 }
 
-// notKnownSafe is the rule that decides: the others only explain. A
-// difference passes when it is one of a few that are known to leave nothing
-// behind, and the workload keeps no data.
 func notKnownSafe(candidate pair) []finding {
 	kind := candidate.identity().qualifiedKind()
 	switch {
@@ -102,15 +99,29 @@ func notKnownSafe(candidate pair) []finding {
 		checks = safeWorkloadChanges
 	}
 	var unsafe []string
+	newImage := false
 	for _, change := range differences(before, after) {
+		newImage = newImage || change.field() == imageFields[0]
 		if check := checks[generalPath(change.path)]; check == nil || !check(change.before, change.after) {
 			unsafe = append(unsafe, change.String())
 		}
 	}
 	if len(unsafe) == 0 {
-		return nil
+		return newProgram(candidate, newImage)
 	}
 	return []finding{{facts.NotKnownSafe, joined("changed %s, which is not known to be safe to undo", unsafe)}}
+}
+
+func newProgram(candidate pair, newImage bool) []finding {
+	if !newImage {
+		return nil
+	}
+	for _, workload := range []*Resource{candidate.before, candidate.after} {
+		if found := candidate.access.controlOf(workload); found.code != "" {
+			return []finding{{found.code, "it has a new image, and " + found.detail}}
+		}
+	}
+	return nil
 }
 
 func generalPath(path []string) string {

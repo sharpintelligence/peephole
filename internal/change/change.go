@@ -126,7 +126,6 @@ func Analyze(files []File) Result {
 	return result
 }
 
-// unexplained puts the pins into the old text and returns every line that still differs from the new one.
 func unexplained(file File, pins []pin) []string {
 	expected, possible := substitute(string(file.Before), pins)
 	if possible && expected == string(file.After) {

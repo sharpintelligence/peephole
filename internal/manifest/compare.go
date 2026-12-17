@@ -32,6 +32,7 @@ type pair struct {
 	before *Resource
 	after  *Resource
 	reader string
+	access accessIndex
 }
 
 func (p pair) identity() identity {
@@ -81,6 +82,7 @@ func Compare(before, after Rendering, diffLimit int) Result {
 	var changed []examined
 	current, generated := settle(before, after)
 	readers := findReaders(before.First, current)
+	access := newAccessIndex(before.First, current)
 	for _, candidate := range pairUp(before.First, current) {
 		oldContent, newContent := candidate.contents()
 		if sameValue(oldContent, newContent) {
@@ -90,6 +92,7 @@ func Compare(before, after Rendering, diffLimit int) Result {
 		if candidate.reader == "" && candidate.before != nil {
 			candidate.reader = readers[candidate.before.named()]
 		}
+		candidate.access = access
 		entry := examined{pair: candidate}
 		for _, apply := range rules {
 			entry.findings = append(entry.findings, apply(candidate)...)

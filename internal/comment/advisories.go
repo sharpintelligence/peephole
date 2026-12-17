@@ -12,14 +12,23 @@ import (
 const advisoriesShown = 10
 
 func renderAdvisories(report *facts.AdvisoryReport) string {
-	if report == nil || len(report.Updates) == 0 {
+	if report == nil {
+		return ""
+	}
+	images := slices.DeleteFunc(slices.Clone(report.Updates), ofAction)
+	actions := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofAction(scan) })
+	return renderImages(images) + renderActionAdvisories(actions)
+}
+
+func renderImages(scans []facts.UpdateAdvisories) string {
+	if len(scans) == 0 {
 		return ""
 	}
 	var text strings.Builder
 	text.WriteString("\n**What the image scanner reports**\n\nCritical and high vulnerabilities count. This is what the scanner reports, not proof, and it does not shorten the soak.\n\n")
-	for index, scan := range report.Updates {
+	for index, scan := range scans {
 		if index == listLimit {
-			_, _ = fmt.Fprintf(&text, "- and %d more\n", len(report.Updates)-listLimit)
+			_, _ = fmt.Fprintf(&text, "- and %d more\n", len(scans)-listLimit)
 			break
 		}
 		name := safetext.Code(scan.Update.Package, nameLimit)

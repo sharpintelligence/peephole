@@ -99,7 +99,7 @@ type Obstacle struct {
 	Detail string       `json:"detail"`
 }
 
-// Content is something code established about what is inside a new image. Text
+// Content is something code established about what is inside a new image or action. Text
 // is written by peephole and holds no name from the image. Names come from the
 // image and can be fewer than Total.
 type Content struct {
@@ -248,7 +248,10 @@ var sectionsOf = map[Question][]Section{
 	CompanionPins:   {DiffSection, MentionsSection},
 }
 
+// promptData says with Images and Actions what kinds of update there are.
 type promptData struct {
+	Images     bool
+	Actions    bool
 	Fence      string
 	Update     string
 	Diff       string
@@ -263,6 +266,9 @@ type promptData struct {
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
 	data := promptData{Fence: rand.Text(), Incomplete: []string{}}
+	isAction := func(update facts.Update) bool { return update.Datasource == facts.GitHubActions }
+	data.Actions = slices.ContainsFunc(snapshot.Updates, isAction)
+	data.Images = !data.Actions || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return !isAction(update) })
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
@@ -299,17 +305,28 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		data.Contents, details = describeContents(material)
 		names, whole := fit(details)
 		if data.Names = names; !whole {
-			data.Incomplete = append(data.Incomplete, "what is inside the images: "+sectionCut)
+			data.Incomplete = append(data.Incomplete, insideName(data)+": "+sectionCut)
 		}
 	}
 	return data
+}
+
+func insideName(data promptData) string {
+	if data.Images {
+		return "what is inside the images"
+	}
+	return "what is inside the actions"
 }
 
 func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for index, update := range snapshot.Updates {
-		_, _ = fmt.Fprintf(&text, "image %d: %s %s: %s %s -> %s %s in %s\n", index+1, update.Datasource, update.Package,
+		noun := "image"
+		if update.Datasource == facts.GitHubActions {
+			noun = "action"
+		}
+		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", noun, index+1, update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()

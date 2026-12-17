@@ -89,7 +89,8 @@ func (e examination) statements(from func(facts.UpdateAdvisories) []string) []st
 	return found
 }
 
-// advisoryIntroduced refuses what no number of fixes makes up for.
+// advisoryIntroduced refuses what no number of fixes makes up for. An action
+// is a single program that runs with a token, so for it every new one counts.
 func (e examination) advisoryIntroduced() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
@@ -98,7 +99,7 @@ func (e examination) advisoryIntroduced() []string {
 			switch {
 			case advisory.Exploited:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s, known to be exploited) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
-			case advisory.Severity == facts.Critical:
+			case advisory.Severity == facts.Critical, update.Datasource == facts.GitHubActions:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
 			}
 		}

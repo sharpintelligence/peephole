@@ -16,46 +16,54 @@ type Code string
 
 // Codes of the compiled checks.
 const (
-	IncompleteData      Code = "incomplete-data"
-	NotOpen             Code = "not-open"
-	MergeConflict       Code = "merge-conflict"
-	ForeignAuthor       Code = "foreign-author"
-	ForeignRepository   Code = "foreign-repository"
-	UnexpectedBase      Code = "unexpected-base"
-	ForeignPush         Code = "foreign-push"
-	PushHistoryBehind   Code = "push-history-behind"
-	UnverifiedCommit    Code = "unverified-commit"
-	WorkflowChange      Code = "workflow-change"
-	SecretChange        Code = "secret-change"
-	NeverApprovePath    Code = "never-approve-path"
-	NeverApprovePackage Code = "never-approve-package"
-	PackageFile         Code = "package-file"
-	UnexpectedChange    Code = "unexpected-change"
-	NoUpdate            Code = "no-update"
-	TitleMismatch       Code = "title-mismatch"
-	UnknownKind         Code = "unknown-kind"
-	NotAllowed          Code = "not-allowed"
-	ChecksUnconfigured  Code = "checks-unconfigured"
-	CheckMissing        Code = "check-missing"
-	CheckPending        Code = "check-pending"
-	CheckFailed         Code = "check-failed"
-	RegistryUnreachable Code = "registry-unreachable"
-	ReleaseMissing      Code = "release-missing"
-	ReleaseWithdrawn    Code = "release-withdrawn"
-	ReleaseSuperseded   Code = "release-superseded"
-	ContentMismatch     Code = "content-mismatch"
-	ContentUnverified   Code = "content-unverified"
-	ContentGone         Code = "content-gone"
-	TagWentBack         Code = "tag-went-back"
-	TagWasMissing       Code = "tag-was-missing"
-	QuicklyReplaced     Code = "quickly-replaced"
-	Soaking             Code = "soaking"
-	AdvisoriesUnscanned Code = "advisories-unscanned"
-	ScanImpossible      Code = "scan-impossible"
-	AdvisoryIntroduced  Code = "advisory-introduced"
-	MoreVulnerable      Code = "more-vulnerable"
-	PackagesUnjudged    Code = "packages-unjudged"
-	ProgramMissing      Code = "program-missing"
+	IncompleteData       Code = "incomplete-data"
+	NotOpen              Code = "not-open"
+	MergeConflict        Code = "merge-conflict"
+	ForeignAuthor        Code = "foreign-author"
+	ForeignRepository    Code = "foreign-repository"
+	UnexpectedBase       Code = "unexpected-base"
+	ForeignPush          Code = "foreign-push"
+	PushHistoryBehind    Code = "push-history-behind"
+	UnverifiedCommit     Code = "unverified-commit"
+	WorkflowChange       Code = "workflow-change"
+	SecretChange         Code = "secret-change"
+	NeverApprovePath     Code = "never-approve-path"
+	NeverApprovePackage  Code = "never-approve-package"
+	PackageFile          Code = "package-file"
+	UnexpectedChange     Code = "unexpected-change"
+	NoUpdate             Code = "no-update"
+	TitleMismatch        Code = "title-mismatch"
+	UnknownKind          Code = "unknown-kind"
+	NotAllowed           Code = "not-allowed"
+	ChecksUnconfigured   Code = "checks-unconfigured"
+	CheckMissing         Code = "check-missing"
+	CheckPending         Code = "check-pending"
+	CheckFailed          Code = "check-failed"
+	RegistryUnreachable  Code = "registry-unreachable"
+	ReleaseMissing       Code = "release-missing"
+	ReleaseWithdrawn     Code = "release-withdrawn"
+	ReleaseSuperseded    Code = "release-superseded"
+	ContentMismatch      Code = "content-mismatch"
+	ContentUnverified    Code = "content-unverified"
+	ContentGone          Code = "content-gone"
+	TagWentBack          Code = "tag-went-back"
+	TagWasMissing        Code = "tag-was-missing"
+	QuicklyReplaced      Code = "quickly-replaced"
+	Soaking              Code = "soaking"
+	AdvisoriesUnscanned  Code = "advisories-unscanned"
+	ScanImpossible       Code = "scan-impossible"
+	AdvisoryIntroduced   Code = "advisory-introduced"
+	MoreVulnerable       Code = "more-vulnerable"
+	PackagesUnjudged     Code = "packages-unjudged"
+	ProgramMissing       Code = "program-missing"
+	NotCovered           Code = "not-covered"
+	EvidenceMissing      Code = "evidence-missing"
+	TagMoved             Code = "tag-moved"
+	CommitNotOnBranch    Code = "commit-not-on-branch"
+	OldVersionWrong      Code = "old-version-wrong"
+	ActionUnreadable     Code = "action-unreadable"
+	ActionUseBroken      Code = "action-use-broken"
+	ActionReachesFurther Code = "action-reaches-further"
 )
 
 // Codes of the checks on a reviewer's verdict, or on whether one is needed.
@@ -123,6 +131,14 @@ var compiledChecks = []compiledCheck{
 	{MoreVulnerable, Hold, examination.moreVulnerable},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},
 	{ProgramMissing, Hold, examination.programMissing},
+	{NotCovered, NeedsPerson, examination.notCovered},
+	{EvidenceMissing, Hold, examination.evidenceMissing},
+	{TagMoved, NeedsPerson, examination.tagMoved},
+	{CommitNotOnBranch, NeedsPerson, actionsThat(notOnBranch)},
+	{OldVersionWrong, NeedsPerson, actionsThat(oldVersionWrong)},
+	{ActionUnreadable, NeedsPerson, actionsThat(actionUnreadable)},
+	{ActionUseBroken, NeedsPerson, actionsThat(actionBroken)},
+	{ActionReachesFurther, NeedsPerson, actionsThat(actionReaches)},
 }
 
 var (
@@ -241,7 +257,8 @@ func uncovered(files []string, what string) []string {
 }
 
 func (e examination) workflowChange() []string {
-	return uncovered(matchingPaths(e.snapshot.Files, workflowPaths), "CI workflows")
+	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.WorkflowFiles, file) })
+	return uncovered(matchingPaths(unread, workflowPaths), "CI workflows")
 }
 
 func (e examination) secretChange() []string {
@@ -276,7 +293,7 @@ func (e examination) unexpectedChange() []string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0, "no image or chart update was recognised")
+	return one(len(e.snapshot.Updates) == 0, "no image, chart or action update was recognised")
 }
 
 func (e examination) titleMismatch() []string {

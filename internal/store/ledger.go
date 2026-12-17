@@ -55,10 +55,11 @@ func (s *Store) Sightings(ctx context.Context, update facts.Update) (facts.Sight
 				WHERE other.last_seen_at > pinned.last_seen_at
 					AND (other.first_seen_at <= pinned.first_seen_at OR other.content = $6)
 			),
-			NOT EXISTS (SELECT FROM seen WHERE content = $6)
+			NOT EXISTS (SELECT FROM seen WHERE content = $6),
+			EXISTS (SELECT FROM seen WHERE content <> $5)
 		FROM seen pinned WHERE pinned.content = $5`,
 		append(ledgerKey(update), clean(update.NewDigest), clean(update.OldDigest), versionMissing)...).
-		Scan(&found.FirstSeenAt, &found.LastSeenAt, &found.PushedAt, &moved, &missing, &found.WentBack, &found.ReplacedUnseen)
+		Scan(&found.FirstSeenAt, &found.LastSeenAt, &found.PushedAt, &moved, &missing, &found.WentBack, &found.ReplacedUnseen, &found.OtherContent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return facts.Sightings{}, nil
 	}

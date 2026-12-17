@@ -1,7 +1,7 @@
-// Package change works out which container images and charts a pull request
-// moves from which version to which, and whether it changes anything else.
+// Package change works out which container images, charts and GitHub Actions a
+// pull request moves from which version to which, and whether it changes anything else.
 //
-// It reads YAML files and Dockerfiles, both versions in full. A file is
+// It reads YAML files, workflows and Dockerfiles, both versions in full. A file is
 // explained only if putting the recorded pins into the old text gives the new
 // text exactly. Everything else needs a person.
 package change
@@ -26,29 +26,33 @@ const (
 // File is one changed file. SHA is its new git object. For the files
 // NeedsContent asks for, Before and After hold the whole content. Regular
 // says that the path is a plain file on both sides, with the same mode, and
-// not a link or a submodule.
+// not a link or a submodule. Workflow asks for the actions of a GitHub
+// workflow; without it the file is YAML like any other.
 type File struct {
-	Path    string
-	SHA     string
-	Status  string
-	Patch   string
-	Regular bool
-	Before  []byte
-	After   []byte
+	Path     string
+	SHA      string
+	Status   string
+	Patch    string
+	Regular  bool
+	Workflow bool
+	Before   []byte
+	After    []byte
 }
 
-// Result is what the change says.
+// Result is what the change says. Workflows are the workflow files whose
+// actions were read.
 type Result struct {
 	Updates     []facts.Update
 	Unexpected  []facts.Line
 	SecretFiles []string
 	Incomplete  []string
+	Workflows   []string
 }
 
 // reader finds pins that moved. Problems explain to people why it found none.
 type reader func(before, after []byte) (pins []pin, problems []string)
 
-// pin is one image or chart going from one version to another, with the
+// pin is one image, chart or action going from one version to another, with the
 // places in the old text that change for it.
 type pin struct {
 	datasource facts.Datasource
@@ -57,6 +61,7 @@ type pin struct {
 	before     reference
 	after      reference
 	edits      []edit
+	use        *facts.ActionUse
 }
 
 type reference struct {
@@ -81,6 +86,8 @@ func readerFor(file File) (reader, bool) {
 	switch base := path.Base(file.Path); {
 	case file.Status != statusModified:
 		return nil, false
+	case file.Workflow:
+		return readWorkflow, true
 	case path.Ext(base) == ".yaml", path.Ext(base) == ".yml":
 		return yamlReaderFor(base), true
 	case dockerfileName.MatchString(base):
@@ -118,6 +125,9 @@ func Analyze(files []File) Result {
 		if bytes.Equal(file.Before, file.After) {
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(no difference) the file is listed as changed but its content is the same"})
 			continue
+		}
+		if file.Workflow {
+			result.Workflows = append(result.Workflows, file.Path)
 		}
 		pins, problems := read(file.Before, file.After)
 		for _, text := range append(problems, unexplained(file, pins)...) {
@@ -169,11 +179,17 @@ func substitute(text string, pins []pin) string {
 }
 
 func (p pin) update(filePath string) facts.Update {
-	return facts.Update{
+	update := facts.Update{
 		Datasource: p.datasource, Package: p.name, Registry: p.registry,
 		OldVersion: p.before.version, NewVersion: p.after.version, OldDigest: p.before.digest, NewDigest: p.after.digest,
 		Kind: version.Classify(p.before.version, p.after.version), Files: []string{filePath},
 	}
+	if p.use != nil {
+		use := *p.use
+		use.Path = filePath
+		update.Uses = []facts.ActionUse{use}
+	}
+	return update
 }
 
 func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
@@ -184,6 +200,7 @@ func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
 	if !slices.Contains(updates[index].Files, next.Files[0]) {
 		updates[index].Files = append(updates[index].Files, next.Files[0])
 	}
+	updates[index].Uses = append(updates[index].Uses, next.Uses...)
 	return updates
 }
 

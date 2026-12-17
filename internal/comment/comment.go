@@ -68,6 +68,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s\n", describe(update))
 		}
 	}
+	text.WriteString(renderActions(snapshot.Updates))
 	text.WriteString(renderAdvisories(snapshot.Advisories))
 	if len(snapshot.Updates) == 0 {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))

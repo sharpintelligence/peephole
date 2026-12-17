@@ -26,6 +26,7 @@ type Account struct {
 // Snapshot is everything known about a Subject when it was examined.
 // CollectedAt is the time before the first of these facts was read.
 // Description is the bot's own text: evidence for people, never a fact.
+// WorkflowFiles are the workflows whose actions a check has read in full.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
@@ -46,6 +47,7 @@ type Snapshot struct {
 	SecretFiles    []string        `json:"secret_files,omitempty"`
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
+	WorkflowFiles  []string        `json:"read_workflow_files,omitempty"`
 	Updates        []Update        `json:"updates"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
@@ -78,7 +80,7 @@ type Push struct {
 	At     time.Time `json:"at"`
 }
 
-// Line is a change that is not an image or chart pin.
+// Line is a change that is not a pin peephole can read.
 type Line struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -107,31 +109,36 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images and charts are read from a change. The others
+// Datasources. Only images, charts and actions are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
-	Container    Datasource = "docker"
-	GitHub       Datasource = "github"
-	Go           Datasource = "go"
-	Helm         Datasource = "helm"
-	NPM          Datasource = "npm"
-	PyPI         Datasource = "pypi"
-	Crates       Datasource = "crate"
-	Unrecognised Datasource = "unknown"
+	Container     Datasource = "docker"
+	GitHub        Datasource = "github"
+	GitHubActions Datasource = "github-actions"
+	Go            Datasource = "go"
+	Helm          Datasource = "helm"
+	NPM           Datasource = "npm"
+	PyPI          Datasource = "pypi"
+	Crates        Datasource = "crate"
+	Unrecognised  Datasource = "unknown"
 )
 
-// Update is one image or chart version the change moves to.
+// Update is one image, chart or action version the change moves to. Uses and
+// Action are set for GitHub Actions only: where the change uses it, and what
+// its repository says about the two commits.
 type Update struct {
-	Datasource Datasource   `json:"datasource"`
-	Package    string       `json:"package"`
-	Registry   string       `json:"registry,omitempty"`
-	OldVersion string       `json:"old_version,omitempty"`
-	NewVersion string       `json:"new_version,omitempty"`
-	OldDigest  string       `json:"old_digest,omitempty"`
-	NewDigest  string       `json:"new_digest,omitempty"`
-	Kind       version.Kind `json:"kind"`
-	Files      []string     `json:"files"`
-	Release    Release      `json:"release"`
+	Datasource Datasource    `json:"datasource"`
+	Package    string        `json:"package"`
+	Registry   string        `json:"registry,omitempty"`
+	OldVersion string        `json:"old_version,omitempty"`
+	NewVersion string        `json:"new_version,omitempty"`
+	OldDigest  string        `json:"old_digest,omitempty"`
+	NewDigest  string        `json:"new_digest,omitempty"`
+	Kind       version.Kind  `json:"kind"`
+	Files      []string      `json:"files"`
+	Release    Release       `json:"release"`
+	Uses       []ActionUse   `json:"uses,omitempty"`
+	Action     *ActionChange `json:"action,omitempty"`
 }
 
 // Availability says what the registry answered about a version.
@@ -182,7 +189,8 @@ type Release struct {
 // FirstSeenAt and LastSeenAt are about the pinned content, and zero if it was
 // never seen there. PushedAt is the latest push of it the registry reported.
 // ReplacedUnseen means that the content the update replaces was never seen for
-// this version. The others are set only for ContentMoved: MovedAt is when
+// this version, and OtherContent that the version was also seen with content
+// that is not the pinned one. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
@@ -194,6 +202,7 @@ type Sightings struct {
 	MissingAt      time.Time  `json:"missing_at,omitzero"`
 	WentBack       bool       `json:"went_back,omitempty"`
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
+	OtherContent   bool       `json:"other_content,omitempty"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it

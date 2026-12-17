@@ -12,6 +12,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -59,6 +60,7 @@ type Enricher interface {
 type gatherer struct {
 	gitHub    GitHub
 	releases  Releases
+	policy    *policy.Policy
 	ledger    Ledger
 	enrichers []Enricher
 	logger    *slog.Logger
@@ -144,6 +146,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	}
 	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
+	snapshot.WorkflowFiles = found.Workflows
 	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
 	}
@@ -162,6 +165,11 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
+	if g.policy.Names(subject.Repository, facts.GitHubActions) {
+		for index := range files {
+			files[index].Workflow = change.IsWorkflow(files[index].Path)
+		}
+	}
 	if slices.ContainsFunc(files, change.NeedsContent) {
 		if err := g.readFiles(ctx, subject, comparison.MergeBase, files); err != nil {
 			return change.Result{}, err
@@ -279,7 +287,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
 	}
 	return nil
 }

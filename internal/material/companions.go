@@ -15,8 +15,9 @@ var (
 	leadingNumbers = regexp.MustCompile(`^v?([0-9]+(?:\.[0-9]+)*)`)
 
 	// belongsTogether finds the lines of a changed file that can say what has
-	// to move with a pin: comments, versions, images and charts.
-	belongsTogether = regexp.MustCompile(`(?i)#|//|/\*|<!--|\d\.\d|sha256:|(?:image|repository|registry|chart|version|revision|tag|digest|newname)["']?\s*:`)
+	// to move with a pin: comments, versions, images and charts, and in a
+	// workflow the permissions of its token.
+	belongsTogether = regexp.MustCompile(`(?i)#|//|/\*|<!--|\d\.\d|sha256:|(?:image|repository|registry|chart|version|revision|tag|digest|newname|permissions)["']?\s*:|:\s*(?:read|write)\b`)
 )
 
 // numbersOf returns the numbers a version starts with, which is how a chart
@@ -30,7 +31,8 @@ func numbersOf(tag string) string {
 }
 
 // oldPins finds what still pins an updated image to its old version, in any
-// spelling of its name, or to its old digest.
+// spelling of its name, or to its old digest. The digest of an action is its
+// commit.
 func oldPins(name string, content []byte, updates []facts.Update) []review.Obstacle {
 	var found []review.Obstacle
 	report := func(line int, update facts.Update) {
@@ -40,19 +42,26 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 		}
 	}
 	pins := change.Pins(name, content)
+	lines := strings.Split(string(content), "\n")
 	for _, update := range updates {
 		for _, pin := range pins {
 			if pinsOldTag(pin, update) {
 				report(pin.Line, update)
 			}
 		}
+		if update.Datasource == facts.GitHubActions {
+			for number, line := range lines {
+				if namesOldAction(line, update) {
+					report(number+1, update)
+				}
+			}
+		}
 		if update.OldDigest == "" || update.OldDigest == update.NewDigest {
 			continue
 		}
-		number := 0
-		for line := range strings.SplitSeq(string(content), "\n") {
-			if number++; strings.Contains(line, update.OldDigest) {
-				report(number, update)
+		for number, line := range lines {
+			if strings.Contains(line, update.OldDigest) {
+				report(number+1, update)
 			}
 		}
 	}
@@ -65,4 +74,11 @@ func pinsOldTag(pin change.Pin, update facts.Update) bool {
 		return false
 	}
 	return update.OldVersion != "" && !onlyDigest(update) && pin.Tag == update.OldVersion
+}
+
+// namesOldAction finds an action by its old tag, which other files and tools
+// use where no commit is needed.
+func namesOldAction(line string, update facts.Update) bool {
+	_, after, found := strings.Cut(strings.ToLower(line), strings.ToLower(update.Package+"@"+update.OldVersion))
+	return found && (after == "" || !strings.ContainsAny(after[:1], "0123456789.-"))
 }

@@ -87,7 +87,7 @@ func New(options Options) *Controller {
 	return &Controller{
 		options: options,
 		gatherer: gatherer{
-			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store,
+			gitHub: options.GitHub, releases: options.Releases, policy: options.Policy, ledger: options.Store,
 			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
 		},
 		measured: measurements{

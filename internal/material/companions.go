@@ -50,14 +50,20 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 		if update.OldDigest == "" || update.OldDigest == update.NewDigest || update.Datasource == facts.Go {
 			continue
 		}
-		number := 0
+		number, old := 0, hexOf(update.OldDigest)
 		for line := range strings.SplitSeq(string(content), "\n") {
-			if number++; strings.Contains(line, update.OldDigest) {
+			if number++; strings.Contains(line, old) {
 				report(number, update)
 			}
 		}
 	}
 	return found
+}
+
+// hexOf returns a digest the way some files write it, without its algorithm.
+// Every other spelling contains it.
+func hexOf(digest string) string {
+	return digest[strings.IndexByte(digest, ':')+1:]
 }
 
 // pinsOldTag compares tags. A digest is found wherever it stands.

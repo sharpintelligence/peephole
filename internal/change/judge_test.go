@@ -35,7 +35,11 @@ func genuineDigest(image string) string {
 
 func fill(text string) string {
 	return placeholder.ReplaceAllStringFunc(strings.TrimPrefix(text, "\n"), func(found string) string {
-		return genuineDigest(strings.Trim(found, "{}"))
+		image, bare := strings.CutPrefix(strings.Trim(found, "{}"), "bare|")
+		if digest := genuineDigest(image); !bare {
+			return digest
+		}
+		return strings.TrimPrefix(genuineDigest(image), "sha256:")
 	})
 }
 

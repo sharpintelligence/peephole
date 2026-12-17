@@ -13,6 +13,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/cli"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/programtest"
 )
 
 func TestScanToken(t *testing.T) {
@@ -31,9 +32,7 @@ func TestScanToken(t *testing.T) {
 func fakeTool(t *testing.T, directory string) string {
 	t.Helper()
 	path := filepath.Join(directory, "tool")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho '{\"version\": \"1.2.3\"}'\n"), 0o700); err != nil { //nolint:gosec // the test runs this file
-		t.Fatal(err)
-	}
+	programtest.Write(t, path, "#!/bin/sh\necho '{\"version\": \"1.2.3\"}'\n")
 	return path
 }
 

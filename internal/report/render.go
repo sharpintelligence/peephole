@@ -70,6 +70,12 @@ func (r Report) Markdown(options RenderOptions) string {
 	writeSection(&text, options, "Needs a person", len(r.NeedsPerson), "Nothing needs a person.", func(index int) string {
 		return entryLine(r.NeedsPerson[index], true)
 	})
+	writeSection(&text, options, "Reviews that end without a verdict", len(r.Silent), "No review keeps ending without a verdict.", func(index int) string {
+		return silenceLine(r.Silent[index])
+	})
+	if len(r.Silent) > 0 {
+		text.WriteString("Check the runner first. If other updates get their verdicts, look for text in these updates that stops the reviewer.\n\n")
+	}
 	r.writeSecurity(&text, options)
 	writeSection(&text, options, "Oldest waiting", len(r.Oldest), "No update is waiting.", func(index int) string {
 		return oldestLine(r.Oldest[index])
@@ -116,8 +122,12 @@ func pullLink(entry Entry) string {
 	return safetext.Link(fmt.Sprintf("%s#%d", entry.Repository, entry.Number), entry.URL, titleLimit)
 }
 
+func entryName(entry Entry) string {
+	return pullLink(entry) + " " + safetext.Code(entry.Title, titleLimit)
+}
+
 func entryLine(entry Entry, withReasons bool) string {
-	line := fmt.Sprintf("%s %s", pullLink(entry), safetext.Code(entry.Title, titleLimit))
+	line := entryName(entry)
 	if withReasons {
 		line += reasonSummary(entry.Reasons)
 	}
@@ -177,6 +187,10 @@ func securityLine(fix SecurityFix) string {
 func oldestLine(entry Entry) string {
 	days := int(entry.Waiting / (hoursPerDay * time.Hour))
 	return fmt.Sprintf("%s %s: waiting %d days, %s%s", pullLink(entry), safetext.Code(entry.Title, titleLimit), days, outcomeText[entry.Outcome], decisionNote(entry))
+}
+
+func silenceLine(silence Silence) string {
+	return fmt.Sprintf("%s: claims without a verdict: %d, the first on %s UTC%s", entryName(silence.Entry), silence.Claims.Claims, silence.Claims.Since.UTC().Format(dateTimeLayout), decisionNote(silence.Entry))
 }
 
 func changeLine(change Change) string {

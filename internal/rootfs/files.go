@@ -387,7 +387,7 @@ func (p comparedPath) isDocumentation() bool {
 // whatever is in there.
 func (p comparedPath) wasRead() bool {
 	target, found := p.before.image.behind(p.name)
-	return !found && p.before.entry.Type == Link || target.isPlain()
+	return !found || target.isPlain()
 }
 
 func (p comparedPath) sameOwners() bool {

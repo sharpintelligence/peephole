@@ -442,7 +442,7 @@ func (s *Store) CountSubmission(ctx context.Context, secret string) error {
 
 // ReturnSubmission takes back one CountSubmission.
 func (s *Store) ReturnSubmission(ctx context.Context, secret string) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE review_claims SET submissions = submissions - 1 WHERE digest = $1 AND submissions > 0`, digestOf(secret)); err != nil {
+	if _, err := s.writeOnce(ctx, `UPDATE review_claims SET submissions = submissions - 1 WHERE digest = $1`, digestOf(secret)); err != nil {
 		return fmt.Errorf("return submission: %w", err)
 	}
 	return nil

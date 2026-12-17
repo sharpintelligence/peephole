@@ -46,7 +46,7 @@ The command starts in a temporary directory that is removed afterwards:
 
 Besides these it gets only `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and what `--pass-env` names. A command with a relative path is looked up in the directory `run-reviewer` was started in. No token is in its environment, arguments or directory. If the command fails, is stopped or writes no file, nothing is submitted and the claim expires.
 
-If peephole does not answer within 30 seconds, cannot be reached or refuses for the moment, `run-reviewer` delivers the same verdict again until the claim ends, after a pause that grows from a second to a minute and is at least as long as `Retry-After`, up to a minute. A verdict that is still not delivered by then is lost, also a hold, and so is one that waits when `run-reviewer` is stopped.
+If peephole does not answer within 45 seconds, cannot be reached or refuses for the moment, `run-reviewer` delivers the same verdict again until the claim ends, after a pause that grows from a second to a minute and is at least as long as `Retry-After`, up to a minute. A verdict that is still not delivered by then is lost, also a hold, and so is one that waits when `run-reviewer` is stopped.
 
 `run-reviewer` is not a sandbox. The command runs as the same user, so it could read the token file by its path. A process that starts its own session (`setsid`) survives both the timeout and the end of the command; only a container or a cgroup can guarantee that nothing is left running. If it runs an agent, let it start that agent in a container or another account without access to that file or to any credential worth stealing.
 
@@ -264,37 +264,49 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |
 | 503 | `outdated` | This replica is older than its database, recorded nothing and is ending. Try again after `Retry-After`; the new one answers. |
 
-The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. A try that ends with a 503 does not count. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
+The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. A try that ends with a 5xx does not count, unless the runner hung up before the answer. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
 
 ### Deliver a verdict until it arrives
 
-A verdict that does not arrive does not count. If it was a hold, the review is offered again, and the next reviewer may see no reason to hold. So keep the verdict and deliver it again until one of these happens:
+A verdict that does not arrive does not count. If it was a hold, the review is offered again, and the next reviewer may see no reason to hold. `run-reviewer` takes care of this. If you deliver verdicts yourself, keep the verdict and deliver it again until one of these happens:
 
-- `201`, or `token-used` on a later try: an earlier try arrived and only its answer was lost. Delivering twice is harmless, because a token records one verdict.
-- Any other 4xx answer with an `error` from peephole: it is final. When the claim has ended it is `token-expired`.
+- `201` with the `review_id` of the review.
+- `token-used` on a later try: an earlier one arrived and only its answer was lost. Delivering twice is harmless, because a token records one verdict. On the first try it means that somebody else used the token.
+- Another 4xx with a code from the table above: it is final.
+- The claim has ended.
 
-Everything else is temporary: no connection, no answer in time, a 5xx, and any answer without an `error` in it, which comes from a proxy and not from peephole. Wait at least as long as `Retry-After` says and longer each time.
+Everything else is temporary: no connection, no answer in time, a 5xx, and any answer without a code from the table, which comes from a proxy and not from peephole. Wait at least as long as `Retry-After` says and longer each time, up to a minute. Wait 45 seconds for an answer, because peephole may need 30 to ask GitHub.
+
+This script does that with `claim.json`, the answer to the claim, and `verdict.json`. It starts with a longer pause than peephole asks for instead of reading `Retry-After`.
 
 ```sh
 #!/bin/sh
 set -eu
+id=$(jq .review_id claim.json)
+ends=$(jq '.expires_at[:19] + "Z" | fromdateiso8601' claim.json)
+final=" unauthorized wrong-review token-expired too-many-submissions review-unknown review-unavailable
+ too-many-claims wrong-commit head-moved review-void commit-held too-large malformed unsupported-merge too-many-failures "
 pause=6
+first=yes
 while :; do
   rm -f answer.json
-  status=$(printf 'Authorization: Bearer %s' "$VERDICT_TOKEN" |
-    curl -s -m 30 -o answer.json -w '%{http_code}' -H @- --data-binary @verdict.json \
-      "$PEEPHOLE_URL/runner/v1/reviews/$REVIEW_ID/verdict") || status=none
-  code=$(jq -r '.error.code // empty' answer.json 2>/dev/null) || code=
-  case "$status $code" in
-    201*|*" token-used") exit 0 ;;
-    4*" "?*) echo "peephole refused the verdict: $code" >&2; exit 1 ;;
+  status=$(jq -r '"Authorization: Bearer " + .verdict_token' claim.json |
+    curl -s -m 45 -o answer.json -w '%{http_code}' -H @- --data-binary @verdict.json \
+      "$PEEPHOLE_URL/runner/v1/reviews/$id/verdict") || status=none
+  answer=$(jq -r --argjson id "$id" 'if .review_id == $id then "recorded" else .error.code | strings end' answer.json 2>/dev/null) || answer=
+  case "$status $answer $first" in
+    "201 recorded "*|"409 token-used no") exit 0 ;;
+    "409 token-used yes") echo "somebody else used the token" >&2; exit 1 ;;
   esac
+  case "$final" in
+    *[[:space:]]"${answer:-none}"[[:space:]]*) echo "peephole refused the verdict: $answer" >&2; exit 1 ;;
+  esac
+  if [ "$(($(date +%s) + pause))" -ge "$ends" ]; then echo "the claim ends before another try" >&2; exit 1; fi
   sleep "$pause"
+  first=no
   pause=$((pause < 30 ? pause * 2 : 60))
 done
 ```
-
-The script waits longer than the five to six seconds that peephole asks for.
 
 ### Limits
 

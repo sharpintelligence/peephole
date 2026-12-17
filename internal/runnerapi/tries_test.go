@@ -72,6 +72,29 @@ func TestAFailureOfPeepholeUsesUpNoTry(t *testing.T) {
 	}
 }
 
+// TestATryIsGivenBackAfterTheTimeIsUp has a GitHub that answers later than
+// peephole may take for a request.
+func TestATryIsGivenBackAfterTheTimeIsUp(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, 7)
+	assignment := f.claim(t, f.offers(t, f.token)[0].ID)
+	document, err := json.Marshal(storetest.Report())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	asked := false
+	f.gitHub.err, f.gitHub.hook = errors.New("too late"), func() { asked = true; <-ctx.Done() }
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/runner/v1/reviews/%d/verdict", assignment.ReviewID), bytes.NewReader(document))
+	request.Header.Set("Authorization", "Bearer "+assignment.VerdictToken)
+	f.handler(f.database).ServeHTTP(httptest.NewRecorder(), request)
+	if tries := f.count(t, `SELECT submissions FROM review_claims`); !asked || tries != 0 {
+		t.Errorf("asked = %t, %d tries are counted", asked, tries)
+	}
+}
+
 type panickingStore struct{ *store.Store }
 
 func (panickingStore) SubmitVerdict(context.Context, string, int64, review.Report, store.LiveHead, time.Duration) (store.Recorded, error) {

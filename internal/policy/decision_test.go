@@ -158,6 +158,14 @@ func compiledRefusals() []refusal {
 		{"digest of something else", policy.ContentMismatch, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
 		{"nothing to compare the content with", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentUnverified })},
 		{"registry cannot be asked", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, "" })},
+		{"pinned content deleted", policy.ContentGone, policy.Hold, moved(func(r *facts.Release) { r.Gone = "the pinned content is gone" })},
+		{"tag back on older content", policy.TagWentBack, policy.Hold, moved(func(r *facts.Release) { r.WentBack = true })},
+		{"replaced within hours", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt.Add(day - time.Second) })},
+		{"moved at an unknown time", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = time.Time{} })},
+		{"newer content not compared yet", policy.SuccessorUnscanned, policy.Hold, moved(func(r *facts.Release) { r.Successor.State = facts.ComparisonPending })},
+		{"newer content fixes a serious problem", policy.SuccessorFixes, policy.Hold, moved(fixes(facts.Low, facts.High))},
+		{"newer content fixes a problem nobody rated", policy.SuccessorFixes, policy.Hold, moved(fixes("unknown"))},
+		{"soaking although the tag moved on", policy.Soaking, policy.Hold, moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7*day + time.Second) })},
 		{"published recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.PublishedAt = pointer(now.Add(-6 * day)) })},
 		{"published long ago but seen recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-6 * day) })},
 		{"publisher claims an old date", policy.Soaking, policy.Hold, release(func(r *facts.Release) {
@@ -338,7 +346,7 @@ func TestExactReasons(t *testing.T) {
 			s.Checks = []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckFailed}, {Name: "docs", AppID: 15368, State: facts.CheckPassed}}
 		}, []string{"check-missing: test has not passed, or was not reported by App 15368", "check-failed: test"}},
 		"forged digest": {func(s *facts.Snapshot) { s.Updates[0].Release.Content = facts.ContentDiffers }, []string{
-			"content-mismatch: registry.example/acme/web 1.2.4: the pinned content is not what the registry serves for this version", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+			"content-mismatch: registry.example/acme/web 1.2.4: the pinned content is not what the registry serves for this version, and peephole never saw it there", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
 		}},
 		"registry down": {func(s *facts.Snapshot) {
 			s.Updates[0].Release = facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified}

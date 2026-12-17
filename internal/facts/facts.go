@@ -148,9 +148,12 @@ const (
 // ContentState compares what the change pins with what the version published.
 type ContentState string
 
-// Results of the comparison.
+// Results of the comparison. ContentMoved means that the registry now serves
+// something else for the version, and that peephole itself saw it serve the
+// pinned content before.
 const (
 	ContentMatches    ContentState = "matches"
+	ContentMoved      ContentState = "moved"
 	ContentDiffers    ContentState = "differs"
 	ContentUnverified ContentState = "unverified"
 )
@@ -158,26 +161,58 @@ const (
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
 // have chosen is kept in ClaimedAt and never counts towards the soak.
-// FirstSeenAt is when peephole first saw the registry serve exactly this
-// content for this version, and is zero until then. CheckedAt is when the
-// registry was asked.
+// CheckedAt is when the registry was asked, and ServedDigest what it served
+// for the version then. Gone says what can no longer be pulled of pinned
+// content that the version no longer serves.
 type Release struct {
 	Availability Availability `json:"availability"`
 	Source       string       `json:"source,omitempty"`
 	PublishedAt  *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt    *time.Time   `json:"claimed_at,omitempty"`
-	FirstSeenAt  time.Time    `json:"first_seen_at"`
+	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
 	SupersededBy string       `json:"superseded_by,omitempty"`
 	Content      ContentState `json:"content"`
+	ServedDigest string       `json:"served_digest,omitempty"`
+	Gone         string       `json:"gone,omitempty"`
+	Successor    Comparison   `json:"successor,omitzero"`
+}
+
+// Sightings is what peephole itself saw a registry serve for a version.
+// FirstSeenAt and LastSeenAt are about the pinned content, and zero if it was
+// never seen there. The others are set only for ContentMoved: MovedAt is when
+// content that was new at the time was first seen in its place, and WentBack
+// means that content from before it returned.
+type Sightings struct {
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	LastSeenAt  time.Time `json:"last_seen_at,omitzero"`
+	MovedAt     time.Time `json:"moved_at,omitzero"`
+	WentBack    bool      `json:"went_back,omitempty"`
+}
+
+// ComparisonState says how far a comparison got. It is empty if nothing is configured that compares.
+type ComparisonState string
+
+// States of a comparison.
+const (
+	ComparisonPending ComparisonState = "pending"
+	ComparisonDone    ComparisonState = "done"
+)
+
+// Comparison holds the advisories that the content a version serves now fixes
+// and the pinned content still has.
+type Comparison struct {
+	State ComparisonState `json:"state"`
+	Fixed []Advisory      `json:"fixed,omitempty"`
 }
 
 // SoakStart is when the soak began: the later of the registry's publish date
-// and the first time it was seen to serve this content. It reports false
-// until the content is confirmed, which only a registry that has it can do.
+// and the first time it was seen to serve this content. It keeps running
+// when the version moves on to other content. It reports false until the
+// content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches {
+	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
 	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {

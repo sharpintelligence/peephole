@@ -212,7 +212,7 @@ func newFixture(t *testing.T) *fixture {
 	published := time.Now().Add(-30 * 24 * time.Hour)
 	f := &fixture{
 		gitHub:   newGitHub(),
-		releases: &fakeReleases{release: facts.Release{Availability: facts.Available, PublishedAt: &published, CheckedAt: time.Now().Add(time.Hour), Content: facts.ContentMatches}},
+		releases: &fakeReleases{release: facts.Release{Availability: facts.Available, PublishedAt: &published, CheckedAt: time.Now().Add(time.Hour), Content: facts.ContentMatches, ServedDigest: "sha256:" + strings.Repeat("b", 64)}},
 		registry: &metrics.Registry{},
 		pool:     storetest.Pool(t, databaseURL),
 	}

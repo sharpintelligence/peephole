@@ -80,7 +80,7 @@ func TestMigrateTwiceAndAtOnce(t *testing.T) {
 	for count := range applied {
 		total += count
 	}
-	if total != 1 {
+	if total != 2 {
 		t.Errorf("%d migrations were applied by all processes together, want each once", total)
 	}
 	if err := database.Ping(t.Context()); err != nil {
@@ -191,8 +191,11 @@ func TestZeroCharactersDoNotKeepADecisionOutOfTheLog(t *testing.T) {
 	if _, recorded, err := database.Record(t.Context(), lease, refusal, facts, build); err != nil || !recorded {
 		t.Errorf("recorded = %t, %v", recorded, err)
 	}
-	if _, err := database.FirstSeen(t.Context(), updateOf(hostile)); err != nil {
+	if err := database.Observe(t.Context(), updateOf(hostile), hostile, 0); err != nil {
 		t.Error(err)
+	}
+	if seen, err := database.Sightings(t.Context(), updateOf(hostile)); err != nil || seen.FirstSeenAt.IsZero() {
+		t.Errorf("sightings = %+v, %v", seen, err)
 	}
 	var detail, title string
 	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT reasons->0->>'detail', facts->>'title' FROM decisions`).Scan(&detail, &title); err != nil || detail != "a\uFFFDb \\u0000 \\" || title != detail {
@@ -308,41 +311,6 @@ func TestSnapshotsAndComments(t *testing.T) {
 	}
 }
 
-func TestSoakLedgerRestartsForNewContent(t *testing.T) {
-	t.Parallel()
-
-	database, databaseURL := storetest.OpenWithURL(t)
-	known := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "sha256:a"}
-	if _, err := database.FirstSeen(t.Context(), known); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), `UPDATE soak_ledger SET first_seen_at = now() - interval '9 days'`); err != nil {
-		t.Fatal(err)
-	}
-	for name, test := range map[string]struct {
-		change func(*facts.Update)
-		old    bool
-	}{
-		"same":                  {func(*facts.Update) {}, true},
-		"another spelling":      {func(u *facts.Update) { u.Package = "docker.io/library/Web" }, true},
-		"new digest":            {func(u *facts.Update) { u.NewDigest = "sha256:b" }, false},
-		"new version":           {func(u *facts.Update) { u.NewVersion = "1.2.5" }, false},
-		"another image":         {func(u *facts.Update) { u.Package = "acme/web" }, false},
-		"another registry":      {func(u *facts.Update) { u.Registry = "https://charts.example" }, false},
-		"another kind of thing": {func(u *facts.Update) { u.Datasource = facts.Helm }, false},
-	} {
-		update := known
-		test.change(&update)
-		seen, err := database.FirstSeen(t.Context(), update)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if old := time.Since(seen) > 8*24*time.Hour; old != test.old {
-			t.Errorf("%s: first seen at %v", name, seen)
-		}
-	}
-}
-
 // TestMissingTablesAreReported makes every statement fail in turn and checks
 // that the first failure is the one reported.
 func TestMissingTablesAreReported(t *testing.T) {
@@ -361,8 +329,8 @@ func TestMissingTablesAreReported(t *testing.T) {
 			return err
 		},
 		"soak_ledger": func(database *store.Store, _ store.Lease) error {
-			_, err := database.FirstSeen(t.Context(), facts.Update{})
-			return err
+			_, err := database.Sightings(t.Context(), facts.Update{})
+			return errors.Join(database.Observe(t.Context(), facts.Update{}, "", 0), err)
 		},
 	} {
 		database, databaseURL := storetest.OpenWithURL(t)
@@ -386,10 +354,10 @@ func TestFailuresAreReported(t *testing.T) {
 	cancel()
 	_, _, acquireErr := database.Acquire(ctx, "x", "me", time.Minute)
 	_, migrateErr := database.Migrate(ctx)
-	_, seenErr := database.FirstSeen(ctx, facts.Update{})
+	_, seenErr := database.Sightings(ctx, facts.Update{})
 	_, saveErr := database.SaveSnapshot(ctx, lease, snapshot(7, "a"))
 	_, _, recordErr := database.Record(ctx, lease, decision("a"), snapshot(7, "a"), build)
-	for name, err := range map[string]error{"acquire": acquireErr, "migrate": migrateErr, "ledger": seenErr, "snapshot": saveErr, "record": recordErr, "release": database.Release(ctx, lease)} {
+	for name, err := range map[string]error{"acquire": acquireErr, "migrate": migrateErr, "ledger": seenErr, "observe": database.Observe(ctx, facts.Update{}, "", 0), "snapshot": saveErr, "record": recordErr, "release": database.Release(ctx, lease)} {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: error = %v", name, err)
 		}

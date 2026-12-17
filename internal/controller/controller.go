@@ -41,7 +41,7 @@ type Store interface {
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
 
-// Options configure a Controller. Enrichers may be empty.
+// Options configure a Controller. Enrichers may be empty and Comparer nil.
 type Options struct {
 	GitHub       GitHub
 	Releases     Releases
@@ -49,6 +49,7 @@ type Options struct {
 	Policy       *policy.Policy
 	Verdicts     review.Source
 	Enrichers    []Enricher
+	Comparer     Comparer
 	Repositories []string
 	Interval     time.Duration
 	Comment      bool
@@ -80,7 +81,7 @@ func New(options Options) *Controller {
 	return &Controller{
 		options: options,
 		gatherer: gatherer{
-			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store,
+			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store, comparer: options.Comparer,
 			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
 		},
 		measured: measurements{

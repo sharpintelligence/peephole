@@ -45,6 +45,11 @@ const (
 	ReleaseSuperseded   Code = "release-superseded"
 	ContentMismatch     Code = "content-mismatch"
 	ContentUnverified   Code = "content-unverified"
+	ContentGone         Code = "content-gone"
+	TagWentBack         Code = "tag-went-back"
+	QuicklyReplaced     Code = "quickly-replaced"
+	SuccessorUnscanned  Code = "successor-unscanned"
+	SuccessorFixes      Code = "successor-fixes"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
@@ -101,6 +106,11 @@ var compiledChecks = []compiledCheck{
 	{ReleaseSuperseded, Hold, releasesThat(superseded)},
 	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
+	{ContentGone, Hold, releasesThat(contentGone)},
+	{TagWentBack, Hold, releasesThat(tagWentBack)},
+	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
+	{SuccessorUnscanned, Hold, releasesThat(successorUnscanned)},
+	{SuccessorFixes, Hold, releasesThat(successorFixes)},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
@@ -341,12 +351,12 @@ func superseded(release facts.Release) (string, bool) {
 }
 
 func contentDiffers(release facts.Release) (string, bool) {
-	return "the pinned content is not what the registry serves for this version", release.Content == facts.ContentDiffers
+	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
 }
 
 func contentUnverified(release facts.Release) (string, bool) {
 	answered := release.Availability == facts.Available || release.Availability == facts.Unsupported
-	return "nothing to compare the pinned content with", answered && release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers
+	return "nothing to compare the pinned content with", answered && !slices.Contains(comparedStates, release.Content)
 }
 
 func releasesThat(problem releaseProblem) func(examination) []string {

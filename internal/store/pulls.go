@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -71,18 +70,4 @@ func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string
 		return fmt.Errorf("close pull requests: %w", err)
 	}
 	return nil
-}
-
-// FirstSeen returns when this version with this content was first seen, and
-// records it as seen now if it never was.
-func (s *Store) FirstSeen(ctx context.Context, update facts.Update) (time.Time, error) {
-	var seen time.Time
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO soak_ledger (datasource, registry, package, version, content) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET first_seen_at = soak_ledger.first_seen_at
-		RETURNING first_seen_at`, update.Datasource, clean(update.Registry), clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion), clean(update.NewDigest)).Scan(&seen)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("read soak ledger: %w", err)
-	}
-	return seen, nil
 }

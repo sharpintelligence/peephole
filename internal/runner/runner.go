@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,6 +52,8 @@ var (
 
 // Options configure a Runner. Client may be nil if only Review is used. PassEnv names variables the command gets on top
 // of a short list of harmless ones; nothing else of the environment reaches it.
+// FirstPause comes before a verdict is delivered again, and AnswerTimeout is
+// how long one delivery may take. Both have a default.
 type Options struct {
 	Client   *Client
 	Command  []string
@@ -59,6 +62,9 @@ type Options struct {
 	Interval time.Duration
 	Output   io.Writer
 	Logger   *slog.Logger
+
+	FirstPause    time.Duration
+	AnswerTimeout time.Duration
 }
 
 // Runner reviews one update at a time.
@@ -81,6 +87,8 @@ func New(options Options) (*Runner, error) {
 	if program, err = filepath.Abs(program); err != nil {
 		return nil, fmt.Errorf("find the command: %w", err)
 	}
+	options.FirstPause = cmp.Or(options.FirstPause, defaultFirstPause)
+	options.AnswerTimeout = cmp.Or(options.AnswerTimeout, defaultAnswerTimeout)
 	runner := &Runner{options: options, program: program}
 	for _, name := range append(slices.Clone(passedByDefault), options.PassEnv...) {
 		value, set := os.LookupEnv(name)
@@ -148,11 +156,9 @@ func (r *Runner) review(ctx context.Context, assignment review.Assignment) error
 	if err != nil {
 		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
 	}
-	receipt, err := r.options.Client.Submit(ctx, assignment, document)
-	if err != nil {
+	if err := r.deliver(ctx, logger, assignment, document); err != nil {
 		return fmt.Errorf("submit verdict for review %d: %w", assignment.ReviewID, err)
 	}
-	logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked, "parts_left", receipt.PartsLeft)
 	return nil
 }
 

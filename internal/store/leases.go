@@ -12,6 +12,9 @@ import (
 // ErrLeaseLost means another process may now own the work, so nothing was written.
 var ErrLeaseLost = errors.New("lease lost")
 
+// RepositoryLease is how the names of the leases begin that are needed to work on a repository.
+const RepositoryLease = "repository:"
+
 // Lease is a named claim on work. Writes made under it fail once it has expired or moved.
 type Lease struct {
 	Name  string

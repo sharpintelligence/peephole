@@ -28,12 +28,13 @@ func (s *Store) OnNewerSchema(act func(error)) {
 // write runs work in a transaction that changes the database. A newer build
 // can have rules this one does not know, so nothing is written once its
 // migrations are applied: the shared lock keeps a migration from starting
-// before the transaction ends, and waits for one that runs. The check reads
+// before the transaction ends, and waits for one that runs. If this process
+// dies in between, Postgres ends the transaction after idleLimit. The check reads
 // what is committed by then, which needs a statement and an isolation level
 // that look again after the wait.
 func (s *Store) write(ctx context.Context, work func(pgx.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite}, func(transaction pgx.Tx) error {
-		if _, err := transaction.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtext($1 || current_schema()))`, migrationLock); err != nil {
+		if _, err := transaction.Exec(ctx, `SELECT set_config('idle_in_transaction_session_timeout', $2, true), pg_advisory_xact_lock_shared(hashtext($1 || current_schema()))`, migrationLock, idleLimit); err != nil {
 			return err
 		}
 		if err := s.checkSchema(ctx, transaction); err != nil {

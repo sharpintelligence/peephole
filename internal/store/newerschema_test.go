@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 	if after := rows(t, d.pool); after != before {
 		t.Error("the old replica changed the database")
 	}
-	if _, _, err := later.Record(t.Context(), lease, decision("a"), snapshot, build); err != nil {
+	if _, _, err := later.Record(t.Context(), storetest.Lease(t, later), decision("a"), snapshot, build); err != nil {
 		t.Errorf("the later build cannot go on: %v", err)
 	}
 }
@@ -205,5 +206,133 @@ func TestANewerSchemaIsReportedOnce(t *testing.T) {
 	_ = database.Release(t.Context(), store.Lease{})
 	if len(reports) != 1 || !errors.Is(<-reports, store.ErrNewerSchema) {
 		t.Errorf("%d more reports", len(reports))
+	}
+}
+
+// TestAnUpgradeHandsOverTheRepositories has a lease that the old replica can
+// no longer give back.
+func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
+	t.Parallel()
+
+	old, databaseURL := storetest.OpenWithURL(t)
+	const repositoryLease, reportLease = "repository:acme/shop", "report:2026-12-07"
+	for _, name := range []string{repositoryLease, reportLease} {
+		if _, held, err := old.Acquire(t.Context(), name, "old", time.Hour); err != nil || !held {
+			t.Fatalf("%s: %t, %v", name, held, err)
+		}
+	}
+	free := func(replica *store.Store, name string) bool {
+		t.Helper()
+		_, acquired, err := replica.Acquire(t.Context(), name, "new", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return acquired
+	}
+	if applied, err := old.Migrate(t.Context()); err != nil || len(applied) != 0 || free(old, repositoryLease) {
+		t.Errorf("a start that migrates nothing took the lease away: %v, %v", applied, err)
+	}
+	later := upgrade(t, databaseURL)
+	if !free(later, repositoryLease) || free(later, reportLease) {
+		t.Error("want the lease of the repository free and the other one kept")
+	}
+}
+
+func TestAStartWithoutMigrationsWaitsForNobody(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	hanging, err := storetest.Pool(t, databaseURL).Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hanging.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := hanging.Exec(t.Context(), `SELECT pg_advisory_xact_lock_shared(hashtext('peephole-migrations' || current_schema()))`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if applied, err := database.Migrate(ctx); err != nil || len(applied) != 0 {
+		t.Errorf("applied %v, %v", applied, err)
+	}
+	upgraded := storetest.Pool(t, databaseURL)
+	if _, err := upgraded.Exec(t.Context(), `INSERT INTO schema_migrations (number, name) VALUES (999, 'later')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(ctx); !errors.Is(err, store.ErrNewerSchema) {
+		t.Errorf("a start after an upgrade: %v", err)
+	}
+}
+
+// TestALostProcessHoldsTheLockOnlyForAWhile reads the limit inside a write and
+// inside a migration.
+func TestALostProcessHoldsTheLockOnlyForAWhile(t *testing.T) {
+	t.Parallel()
+
+	const limit, setting = "1min", `current_setting('idle_in_transaction_session_timeout')`
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	if _, err := pool.Exec(t.Context(), `ALTER TABLE leases ADD COLUMN idle text DEFAULT `+setting); err != nil {
+		t.Fatal(err)
+	}
+	acquire(t, database)
+	later, err := store.OpenLater(t.Context(), databaseURL, `CREATE TABLE later AS SELECT `+setting+` AS idle`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(later.Close)
+	var before, writing, migrating string
+	if err := pool.QueryRow(t.Context(), `SELECT `+setting+`, idle FROM leases`).Scan(&before, &writing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := later.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT idle FROM later`).Scan(&migrating); err != nil || writing != limit || migrating != limit || before == limit {
+		t.Errorf("a write has %s, a migration %s, %v", writing, migrating, err)
+	}
+}
+
+// TestAStartThatWasOvertakenKeepsTheLeases waits for the lock while another
+// start applies the same migration and takes a repository.
+func TestAStartThatWasOvertakenKeepsTheLeases(t *testing.T) {
+	t.Parallel()
+
+	_, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	first, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := first.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtext('peephole-migrations' || current_schema()))`); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.OpenLater(t.Context(), databaseURL, laterMigration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	migrated := make(chan error, 1)
+	go func() {
+		applied, err := second.Migrate(t.Context())
+		if len(applied) != 0 {
+			err = errors.Join(err, errors.New("the migration ran twice"))
+		}
+		migrated <- err
+	}()
+	waitForLock(t, pool, "ExclusiveLock", false)
+	sum := sha256.Sum256([]byte(laterMigration))
+	if _, err := first.Exec(t.Context(), `INSERT INTO schema_migrations (number, name, checksum) SELECT max(number) + 1, 'later', $1 FROM schema_migrations`, sum[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Exec(t.Context(), `INSERT INTO leases (name, owner, expires_at) VALUES ('repository:acme/shop', 'first', now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(first.Commit(t.Context()), <-migrated); err != nil {
+		t.Fatal(err)
+	}
+	if _, acquired, err := second.Acquire(t.Context(), "repository:acme/shop", "second", time.Hour); err != nil || acquired {
+		t.Errorf("the lease of the first was taken: %v", err)
 	}
 }

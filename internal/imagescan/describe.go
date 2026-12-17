@@ -29,7 +29,12 @@ func describe(platform string, old, current Scanned) advisory.Image {
 	return image
 }
 
+// compareFiles returns nothing if the names of the files are not clear, so
+// that the comparison counts as not known.
 func compareFiles(old, current Scanned) *advisory.ChangedFiles {
+	if !old.Files.IsClear() || !current.Files.IsClear() {
+		return nil
+	}
 	changed, replaced := rootfs.CompareFiles(old.Files, current.Files, advisory.Moved(old.Packages, current.Packages))
 	files := &advisory.ChangedFiles{Changed: []rootfs.FileChange{}, Total: len(changed), Replaced: replaced}
 	for _, change := range changed[:min(len(changed), maxFiles)] {

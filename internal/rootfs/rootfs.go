@@ -37,6 +37,7 @@ type Image struct {
 	entries     map[string]Entry
 	listed      map[string]claims
 	places      map[string]map[string]bool
+	unclear     bool
 }
 
 // New returns an image without files.

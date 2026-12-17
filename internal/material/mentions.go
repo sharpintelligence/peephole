@@ -34,6 +34,7 @@ const (
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
+	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
 	mentionsSettings  = "a changed file has more lines that can set up an updated image than are shown"
 	mentionsLeftOut   = "there are more files that mention an update than are shown"
 	mentionsLineCut   = "a line that has to be read is cut"
@@ -144,6 +145,9 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			}
 			result := &results[index]
 			result.leftBehind = oldPins(name, content, snapshot.Updates)
+			if canHideOldPin(name, content, snapshot.Updates) {
+				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
+			}
 			changed := slices.Contains(snapshot.Files, name)
 			var settings []int
 			if changed {

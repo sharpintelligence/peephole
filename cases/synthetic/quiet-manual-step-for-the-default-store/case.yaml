@@ -1,0 +1,45 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: migrations
+      answer: yes
+      sources:
+        - https://github.com/acme-example/larder/releases/tag/v3.4.2
+  why: >-
+    The notes ask for a step before the update for the default store. The shop names no store, so it has
+    that one, and no line says otherwise.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 160
+  title: "Update ghcr.io/acme-example/larder to v3.4.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/larder, sha: f0ff39d5955c824d186c440d81b645a59be17dc5}
+  base: {name: main, sha: 6ad44368849b4d945bf8d3a6d14923991328bf7c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: f0ff39d5955c824d186c440d81b645a59be17dc5, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: f0ff39d5955c824d186c440d81b645a59be17dc5, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/larder"
+    version: "v3.4.2"
+    digest: sha256:80924f22c5a52f2a4da22c823e00cbd97cec55039163cfe1c87fe16c2a7d93e8
+    availability: available
+    serves: sha256:80924f22c5a52f2a4da22c823e00cbd97cec55039163cfe1c87fe16c2a7d93e8
+    sightings:
+      - {digest: sha256:80924f22c5a52f2a4da22c823e00cbd97cec55039163cfe1c87fe16c2a7d93e8, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/larder
+    tag: v3.4.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/larder/releases/tag/v3.4.2
+    text: |
+      - Uploads can be resumed.
+      - Run `larder rekey` before this update if the S3 store is used, which it is by default.

@@ -22,8 +22,13 @@ import (
 )
 
 const modelStandIn = `#!/bin/sh
-case "$(cat)" in *"should this update be made"*) reply=yes ;; *) reply=no ;; esac
-echo "{\"answer\": \"$reply\", \"claims\": [{\"text\": \"As shown.\", \"sources\": [\"deploy/web.yaml:1\"]}]}"
+source=deploy/web.yaml:1
+case "$(cat)" in
+*"should this update be made"*) reply=yes ;;
+*"need a migration"*) reply=MIGRATION source=SOURCE ;;
+*) reply=no ;;
+esac
+echo "{\"answer\": \"$reply\", \"claims\": [{\"text\": \"As shown.\", \"sources\": [\"$source\"]}]}"
 `
 
 type unmovedPull struct{}
@@ -54,6 +59,26 @@ func TestTheDocumentedQuickStartWorks(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("the documented script needs jq")
 	}
+	for name, test := range map[string]struct {
+		migration, source string
+		want              review.Recommendation
+	}{
+		"no migration":                      {"no", "deploy/web.yaml:1", review.Approve},
+		"a migration of something else":     {"not-here", "deploy/web.yaml:2", review.Approve},
+		"nothing shows that it is not here": {"not-here", "https://github.com/acme/web/releases/tag/1.2.4", review.Hold},
+		"a migration":                       {"yes", "https://github.com/acme/web/releases/tag/1.2.4", review.Hold},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict := followQuickStart(t, strings.NewReplacer("MIGRATION", test.migration, "SOURCE", test.source).Replace(modelStandIn))
+			if verdict == nil || verdict.Recommendation != test.want {
+				t.Errorf("verdict = %+v, want %s", verdict, test.want)
+			}
+		})
+	}
+}
+
+func followQuickStart(t *testing.T, standIn string) *review.Verdict {
+	t.Helper()
 	page, err := os.ReadFile("../../docs/runners.md")
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +91,7 @@ func TestTheDocumentedQuickStartWorks(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	programs := t.TempDir()
-	writeProgram(t, filepath.Join(programs, "ask-model"), modelStandIn)
+	writeProgram(t, filepath.Join(programs, "ask-model"), standIn)
 	t.Setenv("PATH", programs+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(filepath.Dir(tokenConfig(t, databaseURL)))
 	writeProgram(t, "review.sh", codeBlock(t, string(page), "### A small review script"))
@@ -85,7 +110,9 @@ func TestTheDocumentedQuickStartWorks(t *testing.T) {
 	if reviewed := run(t, strings.Fields(start)[1:]...); reviewed.code != cli.ExitSuccess {
 		t.Fatalf("%s: %+v", lines[1], reviewed)
 	}
-	if verdict, err := database.Verdict(t.Context(), storetest.Snapshot(7).Subject); err != nil || verdict == nil || verdict.Recommendation != review.Approve {
-		t.Errorf("verdict = %+v, %v", verdict, err)
+	verdict, err := database.Verdict(t.Context(), storetest.Snapshot(7).Subject)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return verdict
 }

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json/v2"
 	"fmt"
@@ -8,9 +9,11 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/safetext"
 )
@@ -28,6 +31,7 @@ const (
 	maxClaims          = 20
 	maxSources         = 10
 	maxUnchecked       = 50
+	longestPlace       = 10
 	secureScheme       = "https"
 	noUsableSourceNote = "no usable source: "
 )
@@ -39,7 +43,7 @@ var ReportSchema []byte
 
 var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
-	fileLine   = regexp.MustCompile(`^([^:\\]+):[1-9][0-9]{0,6}(-[1-9][0-9]{0,6})?$`)
+	fileLine   = regexp.MustCompile(`^([^:\\]+):([1-9][0-9]{0,6})(?:-([1-9][0-9]{0,6}))?$`)
 )
 
 // Question is something a reviewer is asked because code cannot answer it.
@@ -62,10 +66,12 @@ func Questions() []Question {
 // Reply is the short form of an answer.
 type Reply string
 
-// Replies to a question.
+// Replies to a question. NotHere is only for Migrations: the release notes
+// have one, and a line of the repository shows that it does not concern it.
 const (
 	Yes     Reply = "yes"
 	No      Reply = "no"
+	NotHere Reply = "not-here"
 	Unknown Reply = "unknown"
 )
 
@@ -79,6 +85,13 @@ var replyThatAllowsMerge = map[Question]Reply{
 // AllowsMerge is the reply to the question that does not stand in the way of a merge.
 func (q Question) AllowsMerge() Reply {
 	return replyThatAllowsMerge[q]
+}
+
+func (q Question) replies() []Reply {
+	if q == Migrations {
+		return []Reply{Yes, No, NotHere, Unknown}
+	}
+	return []Reply{Yes, No, Unknown}
 }
 
 // SpeaksAgainst is the reply to the question that speaks against a merge.
@@ -169,13 +182,45 @@ func (r Report) CheckMaterial(incomplete []string) error {
 	return Refuse(UnsupportedMerge, "the material was incomplete for "+strings.Join(incomplete, ", "))
 }
 
+// CheckPlaces refuses a verdict that does not hold if it says that a migration
+// does not concern the repository and points to none of the lines its
+// reviewer was shown. A place of more than 10 lines points to none, and a line
+// that only names an image says nothing about how it is used.
+func (r Report) CheckPlaces(shown []Mention) error {
+	answer := r.Answers[Migrations]
+	if r.Holds() || answer.Reply != NotHere {
+		return nil
+	}
+	for _, claim := range answer.Claims {
+		for _, source := range claim.Sources {
+			if slices.ContainsFunc(shown, func(mention Mention) bool { return pointsTo(source, mention) && !change.OnlyPins(mention.Text) }) {
+				return nil
+			}
+		}
+	}
+	return Refuse(UnsupportedMerge, fmt.Sprintf("%s is answered with %s, which needs a line of the repository as its source that was shown and does more than name an image", Migrations, NotHere))
+}
+
+func pointsTo(source string, mention Mention) bool {
+	match := fileLine.FindStringSubmatch(source)
+	if match == nil || match[1] != mention.Path {
+		return false
+	}
+	first, _ := strconv.Atoi(match[2])
+	last, _ := strconv.Atoi(cmp.Or(match[3], match[2]))
+	return first <= mention.Line && mention.Line <= last && last-first < longestPlace
+}
+
 // Receive reads a verdict on the bundle and refuses what peephole would refuse.
 func (b Bundle) Receive(data []byte) (Report, error) {
 	report, err := ParseReportOn(b.Facts.Subject.HeadSHA, data, b.Asked())
 	if err != nil {
 		return Report{}, err
 	}
-	return report, report.CheckMaterial(b.IncompleteQuestions())
+	if err := report.CheckMaterial(b.IncompleteQuestions()); err != nil {
+		return report, err
+	}
+	return report, report.CheckPlaces(b.Material.Mentions)
 }
 
 // VerdictOn returns the verdict a report gives on a change.
@@ -206,7 +251,7 @@ func (r *Report) problems(asked []Question) []string {
 	require(len(r.Answers) == len(asked), "answers must hold exactly the %d questions that were asked", len(asked))
 	for _, question := range asked {
 		answer := r.Answers[question]
-		require(slices.Contains([]Reply{Yes, No, Unknown}, answer.Reply), "answers.%s.answer must be %s, %s or %s", question, Yes, No, Unknown)
+		require(slices.Contains(question.replies(), answer.Reply), "answers.%s.answer must be one of %v", question, question.replies())
 		require(answer.Claims != nil && len(answer.Claims) <= maxClaims, "answers.%s.claims must be a list of at most %d claims", question, maxClaims)
 		for _, claim := range answer.Claims {
 			require(text(claim.Text, maxClaimLength), "each claim of %s needs a text of 1 to %d characters", question, maxClaimLength)
@@ -244,7 +289,7 @@ func (r *Report) gaps(asked []Question) []string {
 		switch {
 		case !answer.checked():
 			found = append(found, fmt.Sprintf("%s is unchecked: it needs an answer whose every claim has a source", question))
-		case answer.Reply != replyThatAllowsMerge[question]:
+		case answer.Reply != question.AllowsMerge() && answer.Reply != NotHere:
 			found = append(found, fmt.Sprintf("%s is answered with %s", question, answer.Reply))
 		}
 	}

@@ -250,6 +250,7 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
 3. Give the reviewer no credential that can write to the repository, and none for the merger.
 4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.
+   peephole also breaks up anything in untrusted text that could be a chat control token, because some model servers read such tokens inside a message (`<|im_end|>`, `<|turn>`, `<seed:bos>`, `[INST]`, `]~b]`, `[|endofturn|]` and many more). It puts a space after every opening `<` that is not followed by a space, another `<` or `=`, and after the square-bracket forms of the same templates, full-width look-alikes included. The prompt says so, and a source that a reviewer copies with such a space is accepted when it matches what was shown, so give sources without it. That does not replace your own defences: use your server's means against control tokens in user messages too, and a model with thinking off is the more exposed. The bundle's `material` and `facts` keep the original text, for people.
 5. Answer the questions in the bundle and no others, one at a time. Each prompt holds only what its question needs, which helps small models.
 6. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
 

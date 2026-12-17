@@ -1,4 +1,8 @@
 ARG TARGETARCH
+ARG HELM_VERSION=4.3.3
+ARG KUSTOMIZE_VERSION=5.8.3
+ARG SYFT_VERSION=1.57.2
+ARG GRYPE_VERSION=0.122.1
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -20,12 +24,16 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     -o /out/peephole ./cmd/peephole
 
 FROM scratch AS render-archives-amd64
-ADD --checksum=sha256:6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz /helm.tar.gz
-ADD --checksum=sha256:cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61 https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz /kustomize.tar.gz
+ARG HELM_VERSION
+ARG KUSTOMIZE_VERSION
+ADD --checksum=sha256:6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz /helm.tar.gz
+ADD --checksum=sha256:cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61 https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz /kustomize.tar.gz
 
 FROM scratch AS render-archives-arm64
-ADD --checksum=sha256:4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz /helm.tar.gz
-ADD --checksum=sha256:9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_arm64.tar.gz /kustomize.tar.gz
+ARG HELM_VERSION
+ARG KUSTOMIZE_VERSION
+ADD --checksum=sha256:4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 https://get.helm.sh/helm-v${HELM_VERSION}-linux-arm64.tar.gz /helm.tar.gz
+ADD --checksum=sha256:9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_arm64.tar.gz /kustomize.tar.gz
 
 FROM render-archives-${TARGETARCH} AS render-archives
 
@@ -43,12 +51,16 @@ USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/peephole", "render-worker"]
 
 FROM scratch AS scanners-amd64
-ADD --checksum=sha256:ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz /syft.tar.gz
-ADD --checksum=sha256:f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538 https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz /grype.tar.gz
+ARG SYFT_VERSION
+ARG GRYPE_VERSION
+ADD --checksum=sha256:ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538 https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz /grype.tar.gz
 
 FROM scratch AS scanners-arm64
-ADD --checksum=sha256:8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6 https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_arm64.tar.gz /syft.tar.gz
-ADD --checksum=sha256:819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_arm64.tar.gz /grype.tar.gz
+ARG SYFT_VERSION
+ARG GRYPE_VERSION
+ADD --checksum=sha256:8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6 https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_arm64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_arm64.tar.gz /grype.tar.gz
 
 FROM scanners-${TARGETARCH} AS scanner-archives
 

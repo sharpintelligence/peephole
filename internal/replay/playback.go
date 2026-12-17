@@ -198,11 +198,11 @@ func (p *playback) Public(_ context.Context, _, source string) (bool, error) {
 	return !slices.Contains(p.recorded.PrivateSources, source), nil
 }
 
-func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]string, error) {
-	var tags []string
+func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]github.Tag, error) {
+	var tags []github.Tag
 	add := func(repository, tag string) {
 		if repository == source && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, tag)
+			tags = append(tags, github.Tag{Name: tag})
 		}
 	}
 	for _, note := range p.recorded.ReleaseNotes {

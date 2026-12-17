@@ -50,6 +50,58 @@ job:
     tag: 3.0.0
     digest: {registry.example/acme/job:3.0.0}
 `
+	digestInTag = `
+web:
+  image:
+    repository: registry.example/acme/web
+    tag: 1.2.3@{registry.example/acme/web:1.2.3}
+    pullPolicy: IfNotPresent
+job:
+  image:
+    registry: registry.example
+    repository: acme/job
+    tag: "3.0.0@{registry.example/acme/job:3.0.0}"
+side:
+  name: registry.example/acme/side
+  tag: 1.2.3@{registry.example/acme/side:1.2.3}
+`
+	digestWithoutAlgorithm = `
+web:
+  registry: registry.example
+  image: acme/web
+  tag: v1.2.3
+  digest: {bare|registry.example/acme/web:v1.2.3}
+`
+	digestTwice = `
+web:
+  image:
+    repository: registry.example/acme/web
+    tag: 1.2.3@{registry.example/acme/web:1.2.3}
+    digest: {bare|registry.example/acme/web:1.2.3}
+`
+	kustomizeDigestInTag = `
+images:
+  - name: web
+    newName: registry.example/acme/web
+    newTag: 1.2.3@{registry.example/acme/web:1.2.3}
+`
+	fluxRelease = `
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: web
+  values:
+    controllers:
+      web:
+        containers:
+          app:
+            image:
+              repository: registry.example/acme/web
+              tag: 1.2.3@{registry.example/acme/web:1.2.3}
+            env: {TZ: Etc/UTC}
+`
 	variables = `
 # images
 über_image: registry.example/acme/web:1.2.3@{registry.example/acme/web:1.2.3}
@@ -104,11 +156,16 @@ func bumped(path, text string) source {
 
 func genuineChanges() map[string]source {
 	return map[string]source{
-		"workload":  bumped("deploy/web.yaml", workload),
-		"kustomize": bumped("deploy/kustomization.yaml", kustomization),
-		"values":    bumped("deploy/values.yml", values),
-		"variables": bumped("deploy/values-extra.yml", variables),
-		"docker":    bumped("images/web/Dockerfile", dockerfile),
+		"workload":                             bumped("deploy/web.yaml", workload),
+		"kustomize":                            bumped("deploy/kustomization.yaml", kustomization),
+		"values":                               bumped("deploy/values.yml", values),
+		"variables":                            bumped("deploy/values-extra.yml", variables),
+		"digest in the tag":                    bumped("deploy/values.yaml", digestInTag),
+		"digest without its algorithm":         bumped("deploy/values.yaml", digestWithoutAlgorithm),
+		"digest twice":                         bumped("deploy/values.yaml", digestTwice),
+		"kustomize with the digest in the tag": bumped("deploy/kustomization.yaml", kustomizeDigestInTag),
+		"flux release":                         bumped("deploy/web.yaml", fluxRelease),
+		"docker":                               bumped("images/web/Dockerfile", dockerfile),
 	}
 }
 

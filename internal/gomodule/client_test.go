@@ -84,7 +84,7 @@ func TestRetractionsAreThoseTheGoCommandReports(t *testing.T) {
 	retracted := 0
 	for text := range published {
 		subject := parseVersion(text)
-		if !slices.Contains([]string{"example.com/mixed", "example.com/preview", "example.com/unprepared", "example.com/unreleased", "example.com/web", "example.com/legacy"}, subject.Path) {
+		if !slices.Contains([]string{"example.com/mixed", "example.com/preview", "example.com/unprepared", "example.com/undecided", "example.com/unreleased", "example.com/web", "example.com/legacy"}, subject.Path) {
 			continue
 		}
 		versions, err := client.Versions(t.Context(), subject.Path)

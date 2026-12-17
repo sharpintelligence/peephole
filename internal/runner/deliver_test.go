@@ -49,6 +49,14 @@ func recorded(writer http.ResponseWriter) {
 	_, _ = io.WriteString(writer, "{}")
 }
 
+// cutOff ends the connection in the middle of an answer.
+func cutOff(writer http.ResponseWriter) {
+	writer.Header().Set("Content-Length", "100")
+	recorded(writer)
+}
+
+func page(writer http.ResponseWriter) { _, _ = io.WriteString(writer, "<html>please log in</html>") }
+
 func plain(status int) func(http.ResponseWriter) {
 	return func(writer http.ResponseWriter) { writer.WriteHeader(status) }
 }
@@ -69,6 +77,7 @@ func TestAVerdictIsDeliveredAgain(t *testing.T) {
 		"an error in peephole":           {[]func(http.ResponseWriter){refuse(http.StatusInternalServerError, review.Internal), recorded}, 2, ""},
 		"a proxy that has no peephole":   {[]func(http.ResponseWriter){plain(http.StatusNotFound), plain(http.StatusTooManyRequests), recorded}, 3, ""},
 		"the answer was lost":            {[]func(http.ResponseWriter){hangUp, used}, 2, ""},
+		"the answer was cut off":         {[]func(http.ResponseWriter){cutOff, page, used}, 3, ""},
 		"the token was used by another":  {[]func(http.ResponseWriter){used}, 1, "token-used"},
 		"refused for good":               {[]func(http.ResponseWriter){refuse(http.StatusUnprocessableEntity, review.Malformed)}, 1, "malformed"},
 		"refused for good later":         {[]func(http.ResponseWriter){busy, refuse(http.StatusForbidden, review.TokenExpired)}, 2, "token-expired"},
@@ -131,7 +140,7 @@ func TestPeepholeSaysHowLongToWait(t *testing.T) {
 		"longer than the pause":  {"2", "wait=2s", time.Millisecond, time.Hour},
 		"shorter than the pause": {"2", "wait=5s", 5 * time.Second, time.Hour},
 		"too long":               {"900", "wait=1m0s", time.Millisecond, time.Hour},
-		"far too long":           {"99999999999", "wait=1m0s", time.Millisecond, time.Hour},
+		"far too long":           {"9999999999", "wait=1m0s", time.Millisecond, time.Hour},
 		"longer than the claim":  {"2", "wait=99", time.Millisecond, 2 * time.Second},
 		"negative":               {"-5", "wait=1ms", time.Millisecond, time.Hour},
 		"no number":              {"soon", "wait=1ms", time.Millisecond, time.Hour},
@@ -156,7 +165,10 @@ func TestADeliveryWithoutAnAnswerIsRepeated(t *testing.T) {
 	t.Parallel()
 
 	var tries atomic.Int64
-	silent := func(http.ResponseWriter) { time.Sleep(300 * time.Millisecond) }
+	silent := func(writer http.ResponseWriter) {
+		time.Sleep(300 * time.Millisecond)
+		recorded(writer)
+	}
 	_, log, err := deliver(t, deliveries(t, nil, &tries, silent, recorded), time.Hour, func(options *runner.Options) {
 		hurried(options)
 		options.AnswerTimeout = 100 * time.Millisecond

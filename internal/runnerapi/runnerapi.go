@@ -271,7 +271,7 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	}
 	defer done()
 	var head store.LiveHead
-	if unusable == nil && !report.Holds() && !claim.Void {
+	if !report.Holds() && !claim.Void {
 		live, err := s.GitHub.PullRequest(ctx, subject.Repository, subject.Number)
 		if err != nil {
 			s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)

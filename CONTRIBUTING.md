@@ -63,4 +63,4 @@ done
 
 ## Updating the pinned tools
 
-helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the four `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). Syft is also pinned in the release workflow, and Renovate updates both.
+helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the two `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). Syft is also pinned in the release workflow, and Renovate updates both.

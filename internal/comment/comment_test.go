@@ -40,7 +40,7 @@ func TestRender(t *testing.T) {
 		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
-	if got := comment.Render(decision, snapshot, 12); got != want {
+	if got := comment.Render(decision, snapshot).Numbered(12); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
@@ -57,7 +57,7 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	for range 40 {
 		snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.NPM, Package: hostile, OldVersion: hostile, NewVersion: hostile + "2", Kind: version.Unknown})
 	}
-	text := comment.Render(decision, snapshot, 1)
+	text := comment.Render(decision, snapshot).Numbered(1)
 	outside := regexp.MustCompile("`[^`\n]+`").ReplaceAllString(text, "")
 	for _, marker := range []string{"`", "@", "<img", "](", "evil", "#1"} {
 		if strings.Contains(outside, marker) {
@@ -76,17 +76,17 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 func TestRollbackIsReported(t *testing.T) {
 	t.Parallel()
 
-	if text := comment.Render(policy.Decision{}, facts.Snapshot{}, 1); strings.Contains(text, "Rollback") {
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{}).Numbered(1); strings.Contains(text, "Rollback") {
 		t.Errorf("a rollback that was not analysed is reported:\n%s", text)
 	}
-	if text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: facts.NewRollbackReport()}, 1); !strings.Contains(text, "**Rollback**: reversible\n") {
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: facts.NewRollbackReport()}).Numbered(1); !strings.Contains(text, "**Rollback**: reversible\n") {
 		t.Errorf("comment =\n%s", text)
 	}
 	report := facts.NewRollbackReport(facts.RollbackReason{Code: facts.CRDAdded, Source: "deploy/`web", Detail: "@maintainer"})
 	for index := range 30 {
 		report.Raise(facts.RollbackReason{Code: facts.ResourceRemoved, Detail: strings.Repeat("x", index)})
 	}
-	text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: report}, 1)
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: report}).Numbered(1)
 	for _, want := range []string{"**Rollback**: not-reversible\n", "- crd-added: `deploy/'web: @maintainer`\n", "- and 6 more\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the comment lacks %q:\n%s", want, text)
@@ -106,7 +106,7 @@ func TestRenderAdvisories(t *testing.T) {
 		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
 		{Update: facts.UpdateKey{Package: "api"}, Balances: []facts.Balance{balance, other}, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Low, Fix: facts.NoFix, Exploited: true, Package: "b"}}},
 	}}
-	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}).Numbered(1)
 	for _, want := range []string{
 		"not proof, and it does not shorten the soak.",
 		"- `web`: 15 critical and high before, 7 after; 3 new, none critical\n  - of any severity: 2 no longer reported, 3 unchanged, 12 new: `CVE-1 in a (high, a fix is available)`, ", ", 2 more\n",
@@ -120,7 +120,7 @@ func TestRenderAdvisories(t *testing.T) {
 		}
 	}
 	report.Updates = slices.Repeat(report.Updates, 10)
-	if text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1); !strings.Contains(text, "- and 5 more\n") {
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}).Numbered(1); !strings.Contains(text, "- and 5 more\n") {
 		t.Errorf("the list is not limited:\n%s", text)
 	}
 }
@@ -129,11 +129,11 @@ func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 	t.Parallel()
 
 	decision := policy.Decision{Subject: subject(), Outcome: policy.NeedsPerson, CodeOutcome: policy.NeedsPerson}
-	text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Description: "Fixes `everything` @maintainer"}, 1)
+	text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Description: "Fixes `everything` @maintainer"}).Numbered(1)
 	if !strings.Contains(text, "**The bot's own words, not verified**\n\n`Update ui`\n\n`Fixes 'everything' @maintainer`\n") {
 		t.Errorf("text = %s", text)
 	}
-	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}, 1); strings.Contains(text, "Update ui") {
+	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}).Numbered(1); strings.Contains(text, "Update ui") {
 		t.Errorf("the title is shown beside verified updates: %s", text)
 	}
 }
@@ -141,11 +141,11 @@ func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 func TestAnApprovalHasNoReasons(t *testing.T) {
 	t.Parallel()
 
-	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}, 1)
+	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}).Numbered(1)
 	if strings.Contains(text, "**Why**") || !strings.Contains(text, "**Updates**") || strings.Contains(text, "not verified**") {
 		t.Errorf("text = %s", text)
 	}
-	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}, 1); strings.Contains(text, "**Updates**") {
+	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}).Numbered(1); strings.Contains(text, "**Updates**") {
 		t.Errorf("text = %s", text)
 	}
 }
@@ -171,7 +171,7 @@ func TestModuleVulnerabilities(t *testing.T) {
 		{Update: module("example.com/lost"), Unscanned: "no answer"},
 	}}
 	render := func() string {
-		return comment.Render(policy.Decision{Subject: subject()}, facts.Snapshot{Advisories: &report}, 1)
+		return comment.Render(policy.Decision{Subject: subject()}, facts.Snapshot{Advisories: &report}).Numbered(1)
 	}
 	want := "every new vulnerability holds the update.\n\n" +
 		"- `example.com/web`: 1 fixed, 0 unchanged, 1 new: `GO-2026-0001 in example.com/web (unknown, fix unknown)`\n" +
@@ -196,12 +196,12 @@ func TestNotesAreQuotedAndLimited(t *testing.T) {
 	for range 25 {
 		decision.Notes = append(decision.Notes, "the tag of @somebody has moved on")
 	}
-	text := comment.Render(decision, facts.Snapshot{}, 1)
+	text := comment.Render(decision, facts.Snapshot{}).Numbered(1)
 	if !strings.Contains(text, "**Also good to know**\n\n- `the tag of @somebody has moved on`\n") || strings.Count(text, "moved on") != 25 || strings.Contains(text, "more") {
 		t.Errorf("comment = %s", text)
 	}
 	decision.Notes = append(decision.Notes, "one", "another")
-	if text := comment.Render(decision, facts.Snapshot{}, 1); !strings.Contains(text, "- and 2 more\n") || strings.Contains(text, "another") {
+	if text := comment.Render(decision, facts.Snapshot{}).Numbered(1); !strings.Contains(text, "- and 2 more\n") || strings.Contains(text, "another") {
 		t.Errorf("comment = %s", text)
 	}
 }

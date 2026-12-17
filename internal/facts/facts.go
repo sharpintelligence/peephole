@@ -141,7 +141,8 @@ const (
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
-// its version. Uses and Action are set for GitHub
+// its version. Raised means that another module of the change requires exactly
+// this version. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
 // the two commits. StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
@@ -158,6 +159,7 @@ type Update struct {
 	Files      []string      `json:"files"`
 	NotBuilt   bool          `json:"not_built,omitempty"`
 	Indirect   bool          `json:"indirect,omitempty"`
+	Raised     bool          `json:"raised,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
@@ -165,6 +167,12 @@ type Update struct {
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
+}
+
+// ChosenByOthers reports whether other modules decide about the new version.
+// Then it nearly always is behind the newest, which says nothing about the update.
+func (u Update) ChosenByOthers() bool {
+	return u.Indirect || u.Raised
 }
 
 // NamesRelease reports whether the new version names one release of a line, so

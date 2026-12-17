@@ -22,12 +22,11 @@ func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 // newerRelease finds updates to a release that a higher one of the same line
 // follows, if that one exists for longer than the soak. Its age counts from the
 // last time peephole saw the registry without it. One that was always there is
-// old. The version of an indirect module is chosen by the modules that need it,
-// and nearly always is behind the newest, so that says nothing about the update.
+// old. A module whose version others choose does not count.
 func (e examination) newerRelease() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Indirect || e.neverBuilt(update) {
+		if update.ChosenByOthers() || e.neverBuilt(update) {
 			continue
 		}
 		for _, newer := range update.Release.Newer {
@@ -70,7 +69,7 @@ func tagsUnlisted(e examination) []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
 		release := update.Release
-		if !update.NamesRelease() || update.Indirect || e.neverBuilt(update) || release.Availability != facts.Available || release.TagsListed || release.TagMoves {
+		if !update.NamesRelease() || update.ChosenByOthers() || e.neverBuilt(update) || release.Availability != facts.Available || release.TagsListed || release.TagMoves {
 			continue
 		}
 		why := release.TagsUnlisted

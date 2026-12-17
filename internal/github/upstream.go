@@ -18,6 +18,9 @@ const (
 	smallestPage     = "1"
 )
 
+// NewestReleases is how many releases Releases lists at most.
+const NewestReleases = pageSize
+
 // Upstream reads repositories that others publish, with the credential of a
 // repository that peephole watches.
 type Upstream struct {

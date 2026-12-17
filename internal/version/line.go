@@ -45,6 +45,18 @@ func lineOf(text string) (line, Version, bool) {
 	return own, parsed, true
 }
 
+// WithoutMark returns a version without the v in front.
+func WithoutMark(text string) string {
+	return strings.TrimLeft(text, marks)
+}
+
+// SameLine reports whether two versions are releases of one line.
+func SameLine(first, second string) bool {
+	one, _, found := lineOf(first)
+	other, _, alsoFound := lineOf(second)
+	return found && alsoFound && one == other
+}
+
 // HasLine reports whether a version can name one release of a line, such as
 // 1.2.3, v1.2.3-alpine or 18.6. Others, such as 18, 22.04 or latest, have
 // nothing to compare.

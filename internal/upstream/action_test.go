@@ -3,6 +3,8 @@ package upstream_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ type fakeActions struct {
 	repository github.Repository
 	tags       map[string]string
 	releases   []github.Release
+	older      []github.Release
 	failures   map[string]error
 }
 
@@ -50,7 +53,7 @@ func (f fakeActions) Releases(context.Context, string) ([]github.Release, error)
 }
 
 func (f fakeActions) Release(_ context.Context, _, tag string) (github.Release, error) {
-	for _, release := range f.releases {
+	for _, release := range append(slices.Clone(f.releases), f.older...) {
 		if release.Tag == tag {
 			return release, f.failures["release"]
 		}
@@ -129,40 +132,78 @@ func TestNewerReleasesOfActions(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
-		version string
-		tags    []string
-		marked  string
-		failure error
-		want    string
-		listed  bool
+		version  string
+		tags     string
+		releases string
+		marked   string
+		failure  error
+		want     string
+		listed   bool
 	}{
-		"none":                      {"v1.2.4", []string{"v1", "v1.2.3", "v1.3.0", "1.2.5"}, "", nil, "", true},
-		"two, the highest first":    {"v1.2.4", []string{"v1.2.5", "v1.2.10"}, "", nil, " v1.2.10 v1.2.5", true},
-		"a pre-release by its name": {"v1.2.4", []string{"v1.2.5-rc.1"}, "", nil, "", true},
-		"marked as a pre-release":   {"v1.2.4", []string{"v1.2.5", "v1.2.6"}, "v1.2.6", nil, " v1.2.5", true},
-		"is itself marked so":       {"v1.2.4", []string{"v1.2.5"}, "v1.2.4", nil, " v1.2.5", true},
-		"two numbers":               {"v1.2", []string{"v1.3", "v2.0"}, "", nil, " v1.3", true},
-		"two numbers that move":     {"v1.2", []string{"v1.3", "v1.2.1"}, "", nil, "", true},
-		"a tag that moves":          {"v1", []string{"v2"}, "", nil, "", false},
-		"a list that is too long":   {"v1.2.4", []string{"v1.2.5"}, "", github.ErrIncomplete, "the registry gave no usable list", false},
+		"none":                             {"v1.2.4", "v1 v1.2.3 v1.3.0", "", "", nil, "", true},
+		"two, the highest first":           {"v1.2.4", "v1.2.5 v1.2.10", "v1.2.5 v1.2.10", "", nil, " v1.2.10 v1.2.5", true},
+		"a pre-release by its name":        {"v1.2.4", "v1.2.5-rc.1", "", "", nil, "", true},
+		"marked as a pre-release":          {"v1.2.4", "v1.2.5 v1.2.6", "v1.2.5", "v1.2.6", nil, " v1.2.5", true},
+		"is itself marked so":              {"v1.2.4", "v1.2.5", "v1.2.5", "v1.2.4", nil, " v1.2.5", true},
+		"no releases at all":               {"v1.2.4", "v1.2.5 v1.2.6", "", "", nil, " v1.2.6 v1.2.5", true},
+		"releases of another line":         {"v1.2.4", "v1.2.5", "v1.3.0 v2.0.0", "", nil, " v1.2.5", true},
+		"a tag without its release":        {"v1.2.4", "v1.2.5", "v1.2.4", "", nil, "", true},
+		"only an earlier one has one":      {"v1.2.4", "v1.2.5", "v1.2.3", "", nil, "", true},
+		"only some have one":               {"v1.2.4", "v1.2.5 v1.2.6", "v1.2.5", "", nil, " v1.2.5", true},
+		"the next one has no v":            {"v1.2.4", "1.2.5", "1.2.5", "", nil, " 1.2.5", true},
+		"only the next one has a v":        {"1.2.4", "v1.2.5", "v1.2.5", "", nil, " v1.2.5", true},
+		"written both ways":                {"v1.2.4", "v1.2.5 1.2.5", "1.2.5", "", nil, " v1.2.5", true},
+		"a pre-release under another name": {"v1.2.4", "v1.2.5 1.2.5", "v1.2.4", "1.2.5", nil, "", true},
+		"two numbers":                      {"v1.2", "v1.3 v2.0", "", "", nil, " v1.3", true},
+		"two numbers that move":            {"v1.2", "v1.3 1.2.1", "", "", nil, "", true},
+		"a tag that moves":                 {"v1", "v2", "", "", nil, "", false},
+		"a list that is too long":          {"v1.2.4", "v1.2.5", "", "", github.ErrIncomplete, "the registry gave no usable list", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			actions := fakeActions{repository: github.Repository{FullName: "acme/tools", Public: true}, tags: map[string]string{test.version: "new"}, failures: map[string]error{"tags": test.failure}}
-			for _, tag := range test.tags {
+			for _, tag := range strings.Fields(test.tags) {
 				actions.tags[tag] = "other"
 			}
+			for _, tag := range strings.Fields(test.releases) {
+				actions.releases = append(actions.releases, github.Release{Tag: tag})
+			}
 			if test.marked != "" {
-				actions.releases = []github.Release{{Tag: test.marked, Prerelease: true}}
+				actions.releases = append(actions.releases, github.Release{Tag: test.marked, Prerelease: true})
 			}
-			actions.releases = append(actions.releases, github.Release{Tag: "v1.2.5"})
-			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
-			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: test.version, NewDigest: "new"}, upstream.PollAnswerAge)
-			if err != nil || release.Availability != facts.Available || following(release) != test.want || release.TagsListed != test.listed || test.version != "v1" && !release.TagsListedAt.Equal(now) {
-				t.Errorf("newer = %q, %+v, %v", following(release), release, err)
-			}
+			wantNewer(t, actions, test.version, test.want, test.listed)
 		})
+	}
+}
+
+func wantNewer(t *testing.T, actions fakeActions, current, want string, listed bool) {
+	t.Helper()
+	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+	release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: current, NewDigest: "new"}, upstream.PollAnswerAge)
+	if err != nil || release.Availability != facts.Available || following(release) != want || release.TagsListed != listed || current != "v1" && !release.TagsListedAt.Equal(now) {
+		t.Errorf("newer = %q, want %q, %+v, %v", following(release), want, release, err)
+	}
+}
+
+// TestReleasesThatAreNotAmongTheNewest has an old line: GitHub lists only the
+// newest 100 releases, and the one of the updated version is not there.
+func TestReleasesThatAreNotAmongTheNewest(t *testing.T) {
+	t.Parallel()
+
+	actions := fakeActions{repository: github.Repository{FullName: "acme/tools", Public: true}, tags: map[string]string{"v1.2.4": "new", "v1.2.5": "other", "v1.2.6": "other", "v1.2.7": "other"}, failures: map[string]error{}}
+	for number := range 100 {
+		actions.releases = append(actions.releases, github.Release{Tag: fmt.Sprintf("v9.0.%d", number)})
+	}
+	wantNewer(t, actions, "v1.2.4", " v1.2.7 v1.2.6 v1.2.5", true)
+	actions.older = []github.Release{{Tag: "v1.2.4"}}
+	wantNewer(t, actions, "v1.2.4", "", true)
+	actions.older = []github.Release{{Tag: "v1.2.4"}, {Tag: "v1.2.5"}, {Tag: "v1.2.6", Prerelease: true}}
+	wantNewer(t, actions, "v1.2.4", " v1.2.5", true)
+	actions.failures["release"] = errDown
+	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+	if release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4", NewDigest: "new"}, upstream.PollAnswerAge); err == nil || release.TagsListed && len(release.Newer) == 0 {
+		t.Errorf("release = %+v, %v", release, err)
 	}
 }
 

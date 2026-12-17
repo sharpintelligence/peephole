@@ -86,6 +86,8 @@ func TestModulesThatNobodyChoseHere(t *testing.T) {
 		"required here":                 {moduleRules, func(*facts.Update) {}, []policy.Code{policy.NewerRelease}},
 		"required by others":            {moduleRules, func(u *facts.Update) { u.Indirect = true }, nil},
 		"required by others, no list":   {moduleRules, func(u *facts.Update) { u.Indirect, u.Release.TagsListed, u.Release.Newer = true, false, nil }, nil},
+		"raised by another":             {moduleRules, func(u *facts.Update) { u.Raised = true }, nil},
+		"raised by another, no list":    {moduleRules, func(u *facts.Update) { u.Raised, u.Release.TagsListed, u.Release.Newer = true, false, nil }, nil},
 		"not built":                     {unbuiltRules, func(u *facts.Update) { u.NotBuilt = true }, nil},
 		"not built, no list":            {unbuiltRules, func(u *facts.Update) { u.NotBuilt, u.Release.TagsListed, u.Release.Newer = true, false, nil }, nil},
 		"not built, and no such policy": {moduleRules, func(u *facts.Update) { u.NotBuilt = true }, []policy.Code{policy.NewerRelease}},
@@ -98,7 +100,7 @@ func TestModulesThatNobodyChoseHere(t *testing.T) {
 			t.Errorf("%s: %+v", name, decision.Reasons)
 		}
 		noted := slices.ContainsFunc(decision.Notes, func(note string) bool { return strings.Contains(note, "also lists") })
-		if named := len(snapshot.Updates[0].Release.Newer) > 0 && !snapshot.Updates[0].Indirect; noted != named {
+		if named := len(snapshot.Updates[0].Release.Newer) > 0 && !snapshot.Updates[0].Indirect && !snapshot.Updates[0].Raised; noted != named {
 			t.Errorf("%s: notes = %q", name, decision.Notes)
 		}
 	}

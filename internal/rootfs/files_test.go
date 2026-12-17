@@ -308,6 +308,39 @@ func TestAFileThatAnUpdatedPackageListsAndTheImageLacks(t *testing.T) {
 	}
 }
 
+func TestSameFiles(t *testing.T) {
+	t.Parallel()
+
+	image := func(entries map[string]rootfs.Entry, places ...string) *rootfs.Image {
+		made := tree(entries)
+		for _, place := range places {
+			made.Found("go:tool", place)
+		}
+		return made
+	}
+	tool, executable := map[string]rootfs.Entry{"/bin/tool": regular("a"), "/bin/copy": regular("a")}, regular("a")
+	executable.Mode = program
+	for name, test := range map[string]struct {
+		before, after *rootfs.Image
+		want          bool
+	}{
+		"same":            {image(tool, "/bin/tool", "/bin/copy"), image(tool, "/bin/copy", "/bin/./tool"), true},
+		"nowhere":         {image(tool), image(tool), false},
+		"new":             {image(tool), image(tool, "/bin/tool"), false},
+		"one place less":  {image(tool, "/bin/tool", "/bin/copy"), image(tool, "/bin/tool"), false},
+		"another place":   {image(tool, "/bin/copy"), image(tool, "/bin/tool"), false},
+		"other content":   {image(tool, "/bin/tool"), image(map[string]rootfs.Entry{"/bin/tool": regular("b")}, "/bin/tool"), false},
+		"other mode":      {image(tool, "/bin/tool"), image(map[string]rootfs.Entry{"/bin/tool": executable}, "/bin/tool"), false},
+		"content unknown": {image(map[string]rootfs.Entry{"/bin/tool": regular("")}, "/bin/tool"), image(map[string]rootfs.Entry{"/bin/tool": regular("")}, "/bin/tool"), false},
+		"file not listed": {image(nil, "/bin/tool"), image(nil, "/bin/tool"), false},
+		"found in a link": {image(map[string]rootfs.Entry{"/bin/tool": {Type: rootfs.Link, Target: "x"}}, "/bin/tool"), image(map[string]rootfs.Entry{"/bin/tool": {Type: rootfs.Link, Target: "x"}}, "/bin/tool"), false},
+	} {
+		if got := rootfs.SameFiles(test.before, test.after, "go:tool"); got != test.want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+}
+
 func TestNamesThatAreNotClear(t *testing.T) {
 	t.Parallel()
 

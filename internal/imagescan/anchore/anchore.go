@@ -256,9 +256,17 @@ func addListed(image *rootfs.Image, entry fileEntry) {
 	}
 }
 
-// addOwners records which files each package lists, and their checksums.
+// addOwners records in which files each package was found, and which files it
+// lists with their checksums.
 func (i inventory) addOwners(image *rootfs.Image) {
 	for _, artifact := range i.artifacts {
+		locations, _ := artifact["locations"].([]any)
+		for _, location := range locations {
+			described, _ := location.(map[string]any)
+			if path := text(described, "path"); path != "" {
+				image.Found(packageName(text(artifact, "type"), text(artifact, "name")), path)
+			}
+		}
 		metadata, _ := artifact["metadata"].(map[string]any)
 		files, _ := metadata["files"].([]any)
 		for _, file := range files {

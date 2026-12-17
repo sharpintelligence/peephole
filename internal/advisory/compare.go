@@ -54,11 +54,13 @@ type Programs struct {
 
 // ChangedFiles says which files differ between the old and the new image. Changed can
 // be fewer than Total. Replaced counts those that are left out because they
-// belong to a package of the distribution that has another version.
+// belong to a package of the distribution that has another version. Kept names
+// the packages without a usable version of which no file differs.
 type ChangedFiles struct {
 	Changed  []rootfs.FileChange `json:"changed"`
 	Total    int                 `json:"total"`
 	Replaced int                 `json:"replaced"`
+	Kept     []string            `json:"kept,omitempty"`
 }
 
 // Image is the old and the new image for one platform. Programs and Files are nil if the files could not be compared.

@@ -106,7 +106,7 @@ func goodImage(platform string) object {
 	return object{
 		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}, "settings": []object{{"path": []string{"config", "User"}, "value": `"root"`}}},
 		"programs": object{"gone": []string{"curl"}},
-		"files":    object{"changed": []object{{"path": "/etc/ld.so.cache", "how": "content"}}, "total": 2, "replaced": 3},
+		"files":    object{"changed": []object{{"path": "/etc/ld.so.cache", "how": "content"}}, "total": 2, "replaced": 3, "kept": []string{"go-module:a"}},
 	}
 }
 
@@ -287,6 +287,8 @@ func TestResultIsRefused(t *testing.T) {
 		"file that differs somehow":    {withFiles(1, 0, object{"path": "/a", "how": "harmless"}), http.StatusUnprocessableEntity},
 		"fewer files than listed":      {withFiles(0, 0, object{"path": "/a", "how": "added"}), http.StatusUnprocessableEntity},
 		"fewer than no files replaced": {withFiles(1, -1, object{"path": "/a", "how": "added"}), http.StatusUnprocessableEntity},
+		"kept package with control":    {inFirstImage("files", object{"changed": []object{}, "total": 0, "replaced": 0, "kept": []string{"go:a\nb"}}), http.StatusUnprocessableEntity},
+		"too many kept packages":       {inFirstImage("files", object{"changed": []object{}, "total": 0, "replaced": 0, "kept": slices.Repeat([]string{"go:a"}, 20_001)}), http.StatusUnprocessableEntity},
 		"too many files":               {withFiles(3000, 0, slices.Repeat([]object{{"path": "/a", "how": "added"}}, 2001)...), http.StatusUnprocessableEntity},
 		"old image missing":            {func(body object) { delete(body["images"].([]object)[0], "old") }, http.StatusUnprocessableEntity},
 		"no list of findings":          {contents("findings", nil), http.StatusUnprocessableEntity},

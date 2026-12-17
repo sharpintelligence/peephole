@@ -48,6 +48,11 @@ func Moved(before, after []Package) map[string]bool {
 	return moved
 }
 
+// WithoutVersion lists the packages of an image whose version cannot be used.
+func WithoutVersion(packages []Package) []string {
+	return slices.Sorted(maps.Keys(newPackageList(packages).unreadable))
+}
+
 type packageList struct {
 	readable   map[string]bool
 	unreadable map[string]bool

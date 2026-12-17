@@ -36,12 +36,13 @@ type Image struct {
 	links       map[string]string
 	entries     map[string]Entry
 	listed      map[string]claims
+	places      map[string]map[string]bool
 	unclear     bool
 }
 
 // New returns an image without files.
 func New(config Config) *Image {
-	return &Image{Config: config, executables: map[string]bool{}, links: map[string]string{}, entries: map[string]Entry{}, listed: map[string]claims{}}
+	return &Image{Config: config, executables: map[string]bool{}, links: map[string]string{}, entries: map[string]Entry{}, listed: map[string]claims{}, places: map[string]map[string]bool{}}
 }
 
 // AddFile records a regular file.

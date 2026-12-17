@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -591,6 +592,70 @@ func TestTheSameImageAgain(t *testing.T) {
 	device.forged["srv/x"] = imageFile{special: tar.TypeChar, mode: 0o644}
 	if judged(t, device, device).Explained() {
 		t.Error("a device in both images was taken as the same")
+	}
+}
+
+// goProgram builds a program that Syft finds without a usable version, like
+// the tools in an image of Go.
+func goProgram(t *testing.T, text string) string {
+	t.Helper()
+	directory := t.TempDir()
+	for name, content := range map[string]string{"go.mod": "module cmd/tool\n\ngo 1.27\n", "main.go": "package main\n\nfunc main() { println(\"" + text + "\") }\n"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-o", "tool", ".")
+	command.Dir = directory
+	command.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	built, err := os.ReadFile(filepath.Join(directory, "tool")) //nolint:gosec // built above
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(built)
+}
+
+func TestToolsWithoutAVersion(t *testing.T) {
+	t.Parallel()
+
+	if os.Getenv(syftVariable) == "" {
+		t.Skipf("%s is not set", syftVariable)
+	}
+	first, second := goProgram(t, "first"), goProgram(t, "second")
+	const at = "usr/local/go/bin/tool"
+	place := func(path, content string, mode int64) map[string]imageFile {
+		return map[string]imageFile{path: {content: content, mode: mode}}
+	}
+	for name, test := range map[string]struct {
+		after map[string]imageFile
+		want  string
+	}{
+		"same":         {place(at, first, 0o755), ""},
+		"another tool": {place(at, second, 0o755), "go-module:cmd/tool@"},
+		"other mode":   {place(at, first, 0o775), "go-module:cmd/tool@"},
+		"other place":  {place("usr/bin/tool", first, 0o755), "go-module:cmd/tool@"},
+		"one more":     {map[string]imageFile{at: {content: first, mode: 0o755}, "usr/bin/tool": {content: second, mode: 0o755}}, "go-module:cmd/tool@"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")
+			maps.Copy(old.forged, place(at, first, 0o755))
+			maps.Copy(current.forged, test.after)
+			rebuild := judged(t, old, current)
+			var names []string
+			for _, objection := range rebuild.Against {
+				if objection.Kind == facts.PackagesNotOrdered {
+					names = append(names, objection.Names...)
+				}
+			}
+			if got := strings.Join(names, " "); rebuild.Explained() != (test.want == "") || (got == "") != (test.want == "") || !strings.Contains(got, test.want) {
+				t.Errorf("against = %+v", rebuild.Against)
+			}
+		})
 	}
 }
 

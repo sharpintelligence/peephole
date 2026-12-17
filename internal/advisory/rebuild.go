@@ -73,6 +73,7 @@ var harmlessFiles = map[string][]rootfs.ChangeKind{
 	"/var/lib/dpkg/available":                {rootfs.OtherText},
 	"/var/lib/dpkg/status":                   {rootfs.OtherText},
 	"/var/lib/dpkg/status-old":               {rootfs.OtherText},
+	"/var/log/apk.log":                       {rootfs.OtherText},
 	"/var/log/alternatives.log":              {rootfs.OtherText},
 	"/var/log/apt/eipp.log.xz":               {rootfs.OtherArchive, rootfs.AddedArchive, rootfs.GoneArchive},
 	"/var/log/apt/history.log":               {rootfs.OtherText},
@@ -195,7 +196,7 @@ func (r rebuildFindings) judgePackages(image Image) {
 			}
 			continue
 		}
-		if old == version && readable {
+		if old == version && (readable || image.Files != nil && slices.Contains(image.Files.Kept, name)) {
 			continue
 		}
 		step := name + versionSeparator + old + versionStep + version

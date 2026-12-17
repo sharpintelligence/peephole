@@ -20,7 +20,7 @@ Two things have to hold. Both lists are compiled in.
 - in values files: the tag or digest of an image, or the same image with another tag;
 - lock files, documents such as `README.md`, licence and changelog, pictures, folders with tests or examples, and the words in a values schema.
 
-If a template reads `.Files`, documents and folders with tests or examples have to be the same too. Also, **every template has to produce a resource**, because one that produces none here may do so in your cluster. A chart with an optional part that is switched off is therefore `unknown`. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
+If a template reads `.Files`, documents and folders with tests or examples have to be the same too. Also, **every template has to produce a resource**, because one that produces none here may do so in your cluster. A chart with an optional part that is switched off is therefore `unknown`, and nearly every public chart has one. Small charts of your own and kustomizations are what can be `reversible`. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
 
 **This gives something up on purpose: an update that changes any template is `unknown`, even if the rendering looks harmless.** Most releases of most charts change one. The names of the changed files and the differences in the rendering are in the report, for a person or a reviewer to judge.
 

@@ -11,7 +11,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/review"
 )
 
-const reach = 10
+const reach = 40
 
 // inventedFile has names, versions, paragraphs and blank lines in any order.
 func inventedFile(random *rand.Rand, lines int) []string {
@@ -32,13 +32,23 @@ func inventedFile(random *rand.Rand, lines int) []string {
 }
 
 // expected returns the places that have to be read: every line with the name
-// and the lines around it up to a blank one.
+// and the lines around it up to a blank one, and the last line before those.
 func expected(files map[string][]string) map[string]string {
 	places := map[string]string{}
 	for path, lines := range files {
 		for index, line := range lines {
 			if !strings.Contains(line, "postgres") {
 				continue
+			}
+			first := index
+			for first > 0 && lines[first-1] != "" {
+				first--
+			}
+			for before := first - 1; before >= 0 && index-first <= reach; before-- {
+				if lines[before] != "" {
+					places[path+":"+strconv.Itoa(before+1)] = lines[before]
+					break
+				}
 			}
 			for _, step := range []int{-1, 1} {
 				for near := index; near >= 0 && near < len(lines) && lines[near] != "" && (near-index)*step <= reach; near += step {

@@ -31,6 +31,7 @@ const (
 	moreBelow          = "[more lines stand directly below and are not shown]\n"
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
+	cutLine            = "…"
 	sectionCut         = "it was cut to fit this prompt"
 	tooManyParts       = "they are too long to be asked about in parts"
 	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
@@ -434,6 +435,7 @@ type promptData struct {
 	Mentions   string
 	OtherLines string
 	NotShown   string
+	Cut        bool
 	Looked     bool
 	Mounted    string
 	Withheld   string
@@ -467,6 +469,9 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 			miss(MentionsSection, sectionCut)
 		}
 	}
+	data.Cut = slices.ContainsFunc(slices.Concat(material.Mentions, material.OtherLines), func(line Mention) bool {
+		return line.More != (More{}) || strings.HasSuffix(line.Text, cutLine)
+	})
 	if len(material.OtherLines) > 0 {
 		var whole bool
 		if data.OtherLines, whole = fitWithin(describeOthers(material.OtherLines), paragraphsLimit); !whole {

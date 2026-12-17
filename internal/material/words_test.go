@@ -82,6 +82,10 @@ func TestAnImageNamedLikeACommonWordCanBeReviewed(t *testing.T) {
 func numbered(text string) string {
 	var shown strings.Builder
 	for index, line := range strings.Split(text, "\n") {
+		if line == "" {
+			shown.WriteString("file: a/list.md\n")
+			continue
+		}
 		_, _ = fmt.Fprintf(&shown, "%d: %s\n", index+1, line)
 	}
 	return shown.String()
@@ -98,6 +102,8 @@ func TestNoLineWithTheWordIsLeftOut(t *testing.T) {
 		"renovate.json": `{"matchPackageNames": ["postgres"], "enabled": false}`, "other.json": `{"ignoreDeps": ["postgres"]}`,
 		"dependabot.yml": "ignore:\n  - dependency-name: postgres\n    versions: \">=19\"", "run.sh": "docker run --rm postgres pg_dump",
 		"a/values.yaml": "# Held back, see the data team.\npostgres:", "a/wrap.md": "Please do not update the database\npostgres\nbefore the extension is rebuilt.",
+		"a/list.md":       "These must not be updated until the extension is rebuilt:\n\n- postgres\n- redis",
+		"a/long.yaml":     "# Held back, ask the data team first.\n" + strings.Repeat("key: value\n", 11) + "postgres:",
 		"a/renovate.json": "{\n\"description\": \"held back until the extension works\",\n\"matchPackageNames\": [\"postgres\"],\n\"enabled\": false\n}",
 	}
 	gitHub, update := database(t, "postgres", manyDocuments(holding))
@@ -111,7 +117,7 @@ func TestNoLineWithTheWordIsLeftOut(t *testing.T) {
 	}
 	lines, want := 0, 40*30+len(strings.Split(compose, "\n"))-1
 	for path, text := range holding {
-		want += len(strings.Split(text, "\n"))
+		want += len(strings.Split(text, "\n")) - strings.Count(text, "\n\n")
 		parts := 0
 		for _, bundle := range bundles {
 			isShown := false
@@ -201,12 +207,12 @@ func TestFilesThatOnlyHaveTheWord(t *testing.T) {
 func TestAParagraphIsShownAroundAName(t *testing.T) {
 	t.Parallel()
 
-	before, after := strings.Repeat("above\n", 12), strings.Repeat("below\n", 12)
+	before, after := strings.Repeat("above\n", 42), strings.Repeat("below\n", 42)
 	files := map[string]string{
-		"compose.yaml": "image: postgres:18.7-alpine", "word.md": before + "postgres\n" + after, "two.md": before + "postgres\n" + strings.Repeat("between\n", 15) + "postgres\n\nfar away",
-		"near.md": before + "library/postgres\n" + after, "image.md": "far away\n\n# wait\n# for it\nimage: postgres:17.2\nlast\n\nfar away",
+		"compose.yaml": "image: postgres:18.7-alpine", "word.md": before + "postgres\n" + after, "two.md": before + "postgres\n" + strings.Repeat("between\n", 60) + "postgres\n\nfar away",
+		"near.md": before + "library/postgres\n" + after, "image.md": "\n\n# wait\n# for it\nimage: postgres:17.2\nlast\n\nfar away",
 	}
-	want := map[string]string{"word.md": "3^ 23v", "two.md": "3^ 29", "near.md": "3^ 23v", "image.md": "3 6"}
+	want := map[string]string{"word.md": "3^ 83v", "two.md": "3^ 104", "near.md": "3^ 83v", "image.md": "3 6"}
 	check := func(name string, shown []review.Mention) {
 		t.Helper()
 		for path, span := range want {

@@ -366,3 +366,30 @@ func TestAParagraphForMoreThanOnePromptSaysThatItGoesOn(t *testing.T) {
 		t.Errorf("%d and %d lines", len(first), len(second))
 	}
 }
+
+func TestAPromptWithCutTextDoesNotSayThatNothingIsMissing(t *testing.T) {
+	t.Parallel()
+
+	line := func(text string, more review.More) []review.Mention {
+		return []review.Mention{{Path: "a.yaml", Line: 12, Text: text, More: more}}
+	}
+	const complete, cut = "Nothing is known to be missing from the text above.", "go on beyond what is shown"
+	for name, test := range map[string]struct {
+		lines []review.Mention
+		isCut bool
+	}{
+		"whole": {line("web:", review.More{}), false}, "above": {line("web:", review.More{Above: true}), true},
+		"below": {line("web:", review.More{Below: true}), true}, "a long line": {line("other…", review.More{}), true},
+	} {
+		for place, material := range map[string]review.Material{"one prompt": {Mentions: test.lines}, "parts": {OtherLines: test.lines}} {
+			bundles, err := review.NewBundles(facts.Snapshot{}, material)
+			if err != nil || len(review.Obstacles(bundles)) != 0 {
+				t.Fatal(err, review.Obstacles(bundles))
+			}
+			text := bundles[len(bundles)-1].Questions[0].Text
+			if strings.Contains(text, complete) == test.isCut || strings.Contains(text, cut) != test.isCut {
+				t.Errorf("%s in %s:\n%s", name, place, text[len(text)-1500:])
+			}
+		}
+	}
+}

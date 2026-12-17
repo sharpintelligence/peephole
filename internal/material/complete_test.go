@@ -3,6 +3,7 @@ package material_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func inventedFile(random *rand.Rand, lines int) []string {
 }
 
 // expected returns the places that have to be read: every line with the name
-// and the lines around it up to a blank one, and the last line before those.
+// and the lines around it up to a blank one, and the paragraph before those.
 func expected(files map[string][]string) map[string]string {
 	places := map[string]string{}
 	for path, lines := range files {
@@ -45,10 +46,13 @@ func expected(files map[string][]string) map[string]string {
 				first--
 			}
 			for before := first - 1; before >= 0 && index-first <= reach; before-- {
-				if lines[before] != "" {
-					places[path+":"+strconv.Itoa(before+1)] = lines[before]
-					break
+				if lines[before] == "" {
+					continue
 				}
+				for near := before; near >= 0 && lines[near] != "" && before-near < reach; near-- {
+					places[path+":"+strconv.Itoa(near+1)] = lines[near]
+				}
+				break
 			}
 			for _, step := range []int{-1, 1} {
 				for near := index; near >= 0 && near < len(lines) && lines[near] != "" && (near-index)*step <= reach; near += step {
@@ -86,6 +90,18 @@ func readIn(bundles []review.Bundle, question review.Question) map[string]string
 	return places
 }
 
+func shownTwice(lines []review.Mention) string {
+	seen := map[string]bool{}
+	for _, line := range lines {
+		place := fmt.Sprintf("%s:%d", line.Path, line.Line)
+		if seen[place] {
+			return place
+		}
+		seen[place] = true
+	}
+	return ""
+}
+
 func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 	t.Parallel()
 
@@ -112,6 +128,11 @@ func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 			t.Fatal(err)
 		}
 		most = max(most, len(bundles))
+		for _, bundle := range bundles {
+			if twice := shownTwice(slices.Concat(bundle.Material.Mentions, bundle.Material.OtherLines)); twice != "" {
+				t.Fatalf("seed %d, part %d of %d: %s is shown twice", seed, bundle.Part, len(bundles), twice)
+			}
+		}
 		shown := readIn(bundles, review.ShouldExist)
 		for place, text := range expected(files) {
 			if shown[place] != text {

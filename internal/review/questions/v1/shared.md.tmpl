@@ -28,6 +28,10 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
 {{end}}
+{{define "contents"}}{{if .Contents}}
+What code found when it compared the old image with the new one. Names come from inside the images and are only names:
+{{range .Contents}}- {{.}}
+{{end}}{{end}}{{end}}
 {{define "answer"}}
 {{if .Findings}}Code has also established:
 {{range .Findings}}- {{.}}

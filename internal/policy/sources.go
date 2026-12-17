@@ -13,22 +13,28 @@ import (
 
 const (
 	versionMark      = "{version}"
+	underscoredMark  = "{version_}"
+	underscore       = "_"
+	dot              = "."
 	anyText          = "*"
 	patternCharacter = anyText + "?[]{}"
 	versionLetter    = "v"
 )
 
 var (
-	plainVersion   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-	leadingVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
-	tagPattern     = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
+	plainVersion       = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	leadingVersion     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
+	leadingUnderscored = regexp.MustCompile(`^[0-9]+(_[0-9]+)*`)
+	tagPattern         = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
 )
 
 // ReleaseSource names the repository in which an image's releases are
 // published. The operator writes it, because it decides what a reviewer
 // believes about an image. ImageTag and ReleaseTag say where the version is in
-// a tag, such as {version}-alpine and v{version}. Without them both tags are
-// the version, with or without a leading v.
+// a tag, such as {version}-alpine and v{version}; {version_} in a release tag
+// stands for a version written with underscores. The git tags of the
+// repository follow ReleaseTag as well. Without patterns both tags are the
+// version, with or without a leading v.
 type ReleaseSource struct {
 	Image      string `yaml:"image" json:"image"`
 	Repository string `yaml:"repository" json:"repository"`
@@ -45,17 +51,28 @@ func (s ReleaseSource) VersionOfImage(tag string) (string, bool) {
 // VersionOfRelease returns the version a release tag starts with, and whether
 // the tag is nothing but this version in the form of the source.
 func (s ReleaseSource) VersionOfRelease(tag string) (version string, plain bool) {
-	before, after := "", ""
+	before, after, underscored := s.releasePattern()
 	rest := strings.TrimPrefix(tag, versionLetter)
 	if s.ReleaseTag != "" {
-		before, after, _ = strings.Cut(s.ReleaseTag, versionMark)
 		found := false
 		if rest, found = strings.CutPrefix(tag, before); !found {
 			return "", false
 		}
 	}
-	version = leadingVersion.FindString(rest)
-	return version, version != "" && rest == version+after
+	if !underscored {
+		version = leadingVersion.FindString(rest)
+		return version, version != "" && rest == version+after
+	}
+	version = leadingUnderscored.FindString(rest)
+	return strings.ReplaceAll(version, underscore, dot), version != "" && rest == version+after
+}
+
+func (s ReleaseSource) releasePattern() (before, after string, underscored bool) {
+	if before, after, underscored = strings.Cut(s.ReleaseTag, underscoredMark); underscored {
+		return before, after, true
+	}
+	before, after, _ = strings.Cut(s.ReleaseTag, versionMark)
+	return before, after, false
 }
 
 // ReleasePrefixes returns what release tags start with whose version starts
@@ -64,7 +81,10 @@ func (s ReleaseSource) ReleasePrefixes(version string) []string {
 	if s.ReleaseTag == "" {
 		return []string{version, versionLetter + version}
 	}
-	before, _, _ := strings.Cut(s.ReleaseTag, versionMark)
+	before, _, underscored := s.releasePattern()
+	if underscored {
+		version = strings.ReplaceAll(version, dot, underscore)
+	}
 	return []string{before + version}
 }
 
@@ -127,6 +147,9 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 			found.add("release_sources of %s: image_tag and release_tag belong together", source.Image)
 		}
 		for field, pattern := range map[string]string{"image_tag": source.ImageTag, "release_tag": source.ReleaseTag} {
+			if field == "release_tag" {
+				pattern = strings.Replace(pattern, underscoredMark, versionMark, 1)
+			}
 			if pattern != "" && (!tagPattern.MatchString(pattern) || strings.Count(pattern, versionMark) != 1) {
 				found.add("release_sources of %s: %s needs {version} once, and may end in *", source.Image, field)
 			}

@@ -136,6 +136,8 @@ update_bot: {id: 1, login: bot}
 release_sources:
   - {image: docker.io/library/nginx, repository: nginx/nginx, image_tag: "{version}-alpine*", release_tag: "release-{version}"}
   - {image: quay.io/acme/web, repository: acme/web}
+  - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
+  - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
@@ -263,23 +265,20 @@ func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 		gitHub *fakeGitHub
 		want   string
 	}{
-		"no mapping":            {image("docker.io/acme/other", "1.2.4", "1.2.5"), &fakeGitHub{releases: good}, "no repository is known"},
-		"a chart repository":    {facts.Update{Datasource: facts.Helm, Package: "web", OldVersion: "1.2.4", NewVersion: "1.2.5"}, &fakeGitHub{}, "no repository is known"},
-		"bad name on ghcr":      {image("ghcr.io/acme", "1.2.4", "1.2.5"), &fakeGitHub{}, "no repository is known"},
-		"no release":            {web("1.2.4", "1.2.5"), &fakeGitHub{extra: []string{"acme/web@v1.2.5"}}, "no release for the new version"},
-		"no tag":                {web("1.2.4", "1.2.5"), &fakeGitHub{}, "no release for the new version"},
-		"release missing":       {web("1.2.3", "1.2.5"), &fakeGitHub{releases: good, extra: []string{"acme/web@v1.2.4"}}, "has a tag and no release (quay.io/acme/web 1.2.4)"},
-		"list is cut":           {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"tags": github.ErrIncomplete}}, "too many tags"},
-		"too many releases":     {web("1.2.1", "1.2.19"), &fakeGitHub{releases: many}, "too many releases"},
-		"notes are cut":         {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut"},
-		"notes are empty":       {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": " "}}, "a release has no notes"},
-		"tag of another form":   {image("nginx", "1.29.1-alpine", "1.29.2"), &fakeGitHub{}, "cannot be read from an image tag"},
-		"old version unknown":   {web("", "1.2.5"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
-		"repository private":    {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, private: map[string]bool{"acme/web": true}}, "not public"},
-		"repository hidden":     {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"public": github.ErrNotFound}}, "not public"},
-		"digest of latest":      {web("latest", "latest"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
-		"digest, no such tag":   {web("1.2", "1.2"), &fakeGitHub{}, "no release for the new version"},
-		"digest without source": {image("docker.io/library/debian", "13", "13"), &fakeGitHub{}, "no repository is known"},
+		"no mapping":          {image("docker.io/acme/other", "1.2.4", "1.2.5"), &fakeGitHub{releases: good}, "no repository is known"},
+		"a chart repository":  {facts.Update{Datasource: facts.Helm, Package: "web", OldVersion: "1.2.4", NewVersion: "1.2.5"}, &fakeGitHub{}, "no repository is known"},
+		"bad name on ghcr":    {image("ghcr.io/acme", "1.2.4", "1.2.5"), &fakeGitHub{}, "no repository is known"},
+		"no release":          {web("1.2.4", "1.2.5"), &fakeGitHub{extra: []string{"acme/web@v1.2.5"}}, "no release for the new version"},
+		"no tag":              {web("1.2.4", "1.2.5"), &fakeGitHub{}, "no release for the new version"},
+		"release missing":     {web("1.2.3", "1.2.5"), &fakeGitHub{releases: good, extra: []string{"acme/web@v1.2.4"}}, "has a tag and no release (quay.io/acme/web 1.2.4)"},
+		"list is cut":         {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"tags": github.ErrIncomplete}}, "too many tags"},
+		"too many releases":   {web("1.2.1", "1.2.19"), &fakeGitHub{releases: many}, "too many releases"},
+		"notes are cut":       {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut"},
+		"notes are empty":     {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": " "}}, "a release has no notes"},
+		"tag of another form": {image("nginx", "1.29.1-alpine", "1.29.2"), &fakeGitHub{}, "cannot be read from an image tag"},
+		"old version unknown": {web("", "1.2.5"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
+		"repository private":  {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, private: map[string]bool{"acme/web": true}}, "not public"},
+		"repository hidden":   {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"public": github.ErrNotFound}}, "not public"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

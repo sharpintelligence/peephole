@@ -20,25 +20,41 @@ func TestADigestIsTheSameVersionOnlyWhenProven(t *testing.T) {
 		asked    bool
 		notes    int
 	}{
-		"full release":               {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"v1.2.3", "v1.2.4"}, "", false, 1},
+		"full release":               {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"v1.2.3", "v1.2.4"}, "", false, 0},
 		"longer versions exist":      {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"1.2.3", "1.2.3.10", "1.2.3.11"}, "", true, 3},
 		"moving tag, no release":     {image("quay.io/acme/web", "1.2", "1.2"), []string{"v1.2.0", "v1.2.1", "v1.3.0"}, "", true, 2},
 		"security rebuild exists":    {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"v1.2.3", "v1.2.3-hotfix1"}, "", true, 2},
 		"release candidate":          {image("quay.io/acme/web", "1.2.3-rc.1", "1.2.3-rc.1"), []string{"v1.2.3-rc.1"}, "", true, 1},
-		"nightly":                    {image("quay.io/acme/web", "1.2.3-nightly", "1.2.3-nightly"), []string{"v1.2.3"}, "cannot be read from an image tag", false, 0},
-		"development":                {image("quay.io/acme/web", "0.0.0-dev", "0.0.0-dev"), nil, "cannot be read from an image tag", false, 0},
-		"no such release":            {image("quay.io/acme/web", "1.2.3", "1.2.3"), nil, "no release for the new version", false, 0},
+		"nightly":                    {image("quay.io/acme/web", "1.2.3-nightly", "1.2.3-nightly"), []string{"v1.2.3"}, "names no full version", false, 0},
+		"development":                {image("quay.io/acme/web", "0.0.0-dev", "0.0.0-dev"), nil, "names no full version", false, 0},
+		"latest":                     {image("quay.io/acme/web", "latest", "latest"), []string{"v1.2.3"}, "names no full version", false, 0},
+		"no such tag":                {image("quay.io/acme/web", "1.2.3", "1.2.3"), nil, "names no full version", false, 0},
+		"git tags alone":             {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"-v1.2.3", "-v1.2.4"}, "", false, 0},
+		"moving, git tags alone":     {image("quay.io/acme/web", "1.2", "1.2"), []string{"-v1.2", "-v1.2.1"}, "names no full version", false, 0},
+		"mapped, git tags alone":     {image("golang", "1.26.1-alpine3.22", "1.26.1-alpine3.22"), []string{"-go1.26.1", "-go1.26.10", "-go1.26rc1"}, "", false, 0},
+		"underscores":                {image("postgres", "18.1-alpine", "18.1-alpine"), []string{"-REL_18_1", "-REL_18_BETA1", "-REL_18_10"}, "", false, 0},
+		"no source, short":           {image("ubuntu", "24.04", "24.04"), nil, "names no full version", false, 0},
+		"no source, a name":          {image("docker.io/library/debian", "trixie-slim", "trixie-slim"), nil, "names no full version", false, 0},
+		"new version, git tags":      {image("golang", "1.26.1-alpine", "1.26.2-alpine"), []string{"-go1.26.1", "-go1.26.2"}, "no release for the new version", false, 0},
 		"no source":                  {image("docker.io/acme/web", "1.2.3", "1.2.3"), nil, "no repository is known", false, 0},
 		"version changes to a short": {image("quay.io/acme/web", "1.2", "1.3"), []string{"v1.2.9", "v1.3.0", "v1.3.1"}, "", true, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			releases := map[string]string{}
-			for _, tag := range test.upstream {
-				releases["acme/web@"+tag] = "notes of " + tag
+			gitHub := &fakeGitHub{releases: map[string]string{}}
+			repository := map[string]string{"golang": "golang/go", "postgres": "postgres/postgres"}[test.update.Package]
+			if repository == "" {
+				repository = "acme/web"
 			}
-			found := collect(t, &fakeGitHub{releases: releases}, test.update)
+			for _, tag := range test.upstream {
+				if tag, found := strings.CutPrefix(tag, "-"); found {
+					gitHub.extra = append(gitHub.extra, repository+"@"+tag)
+					continue
+				}
+				gitHub.releases[repository+"@"+tag] = "notes of " + tag
+			}
+			found := collect(t, gitHub, test.update)
 			if !strings.Contains(found.obstacles, test.obstacle) || (test.obstacle == "") != (found.obstacles == "") {
 				t.Fatalf("obstacles = %q, want %q", found.obstacles, test.obstacle)
 			}

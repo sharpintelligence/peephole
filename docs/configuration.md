@@ -141,13 +141,21 @@ release_sources:
     repository: redis/redis
     image_tag: "{version}-alpine"
     release_tag: "{version}"
+  - image: docker.io/library/golang
+    repository: golang/go
+    image_tag: "{version}-alpine*"
+    release_tag: "go{version}"
+  - image: docker.io/library/postgres
+    repository: postgres/postgres
+    image_tag: "{version}-alpine"
+    release_tag: "REL_{version_}"
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
 | `repository` | `owner/name` of a public GitHub repository |
-| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. |
+| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
 
@@ -160,6 +168,6 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 - an image tag does not fit the pattern, such as `latest` or a nightly build,
 - there are more than 12 releases in between, or notes are empty or too long.
 
-A new digest under the same tag needs a source as well. Only then can peephole tell whether the tag still means the same release.
+A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version and none for a longer one. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, nobody can tell what the new content is, and a person is needed. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.

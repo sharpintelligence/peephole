@@ -151,3 +151,23 @@ func TestObstaclesNameEachGapOnce(t *testing.T) {
 		t.Errorf("obstacles = %q", got)
 	}
 }
+
+func TestContentsAreFactsOutsideTheFence(t *testing.T) {
+	t.Parallel()
+
+	items := []string{"libssl3", hostile, "/usr/bin/curl"}
+	for range 100 {
+		items = append(items, "pkg")
+	}
+	bundle, err := review.NewBundle(facts.Snapshot{}, review.Material{Contents: []review.Content{{Package: "docker.io/library/golang", Text: "no longer contains", Items: items}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range bundle.Questions {
+		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
+		stated := strings.Contains(outside, "- docker.io/library/golang: no longer contains: libssl3, (a name with unusual characters), /usr/bin/curl, pkg") && strings.Contains(outside, "and 3 more\n")
+		if stated != (prompt.Question != review.Migrations) || strings.Contains(prompt.Text, hostile) {
+			t.Errorf("%s:\n%s", prompt.Question, outside)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -23,7 +24,11 @@ const (
 	cutNote            = "\n[cut here: the rest is missing]"
 	nothing            = "(nothing)"
 	sectionCut         = "it was cut to fit this prompt"
+	maxContentItems    = 100
 )
+
+// unremarkable matches package names, versions and paths, which have no spaces.
+var unremarkable = regexp.MustCompile(`^[A-Za-z0-9@/._+:~-]{1,120}$`)
 
 //go:embed questions/v1/*.md.tmpl
 var questionFiles embed.FS
@@ -99,6 +104,14 @@ type Obstacle struct {
 	Detail string       `json:"detail"`
 }
 
+// Content is something code established about what is inside a new image. Text
+// is written by peephole. Items are names found in the image.
+type Content struct {
+	Package string   `json:"package"`
+	Text    string   `json:"text"`
+	Items   []string `json:"items,omitempty"`
+}
+
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
 // code established.
@@ -108,6 +121,7 @@ type Material struct {
 	Mentions     []Mention     `json:"mentions"`
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
+	Contents     []Content     `json:"contents"`
 }
 
 // Miss records a gap.
@@ -247,6 +261,7 @@ type promptData struct {
 	Missing    string
 	Incomplete []string
 	Findings   []string
+	Contents   []string
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
@@ -282,6 +297,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Contents = describeContents(material)
 	return data
 }
 
@@ -293,6 +309,34 @@ func describeUpdates(snapshot facts.Snapshot) string {
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
+}
+
+// describeContents writes facts that stand outside the fence, so a name that
+// could be read as a sentence is not repeated.
+func describeContents(material Material) []string {
+	var lines []string
+	for _, content := range material.Contents {
+		line := plainName(content.Package) + ": " + content.Text
+		if len(content.Items) > 0 {
+			names := make([]string, min(len(content.Items), maxContentItems))
+			for index := range names {
+				names[index] = plainName(content.Items[index])
+			}
+			line += ": " + strings.Join(names, ", ")
+		}
+		if left := len(content.Items) - maxContentItems; left > 0 {
+			line += fmt.Sprintf(", and %d more", left)
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+func plainName(name string) string {
+	if !unremarkable.MatchString(name) {
+		return "(a name with unusual characters)"
+	}
+	return name
 }
 
 func describeDiff(material Material) string {

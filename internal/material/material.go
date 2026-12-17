@@ -145,7 +145,7 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 // collect fails when something may work next time, such as GitHub not
 // answering. What will stay missing becomes a gap.
 func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
-	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}}
+	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}, Contents: []review.Content{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
 		return review.Material{}, err

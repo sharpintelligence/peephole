@@ -60,18 +60,19 @@ func TestReleaseSourcesAreValidated(t *testing.T) {
 
 	const good = "{image: quay.io/acme/web, repository: acme/web}"
 	for name, test := range map[string]struct{ entries, want string }{
-		"short name":         {"[{image: nginx, repository: nginx/nginx}]", "canonical form"},
-		"upper case":         {"[{image: quay.io/Acme/web, repository: acme/web}]", "canonical form"},
-		"pattern":            {"[{image: \"quay.io/acme/*\", repository: acme/web}]", "canonical form"},
-		"no name":            {"[{repository: acme/web}]", "canonical form"},
-		"listed twice":       {"[" + good + ", " + good + "]", "listed twice"},
-		"another host":       {"[{image: quay.io/acme/web, repository: \"https://example.com/acme/web\"}]", "not owner/name"},
-		"one pattern":        {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}-alpine\"}]", "belong together"},
-		"no version":         {"[{image: quay.io/acme/web, repository: acme/web, image_tag: latest, release_tag: \"v{version}\"}]", "image_tag needs {version}"},
-		"two versions":       {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}\", release_tag: \"{version}-{version}\"}]", "release_tag needs {version}"},
-		"star in the middle": {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"*{version}\", release_tag: \"v{version}\"}]", "image_tag needs {version}"},
-		"open release tag":   {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}\", release_tag: \"v{version}*\"}]", "must not end in *"},
-		"unknown field":      {"[{image: quay.io/acme/web, repository: acme/web, label: true}]", "label"},
+		"short name":           {"[{image: nginx, repository: nginx/nginx}]", "canonical form"},
+		"upper case":           {"[{image: quay.io/Acme/web, repository: acme/web}]", "canonical form"},
+		"pattern":              {"[{image: \"quay.io/acme/*\", repository: acme/web}]", "canonical form"},
+		"no name":              {"[{repository: acme/web}]", "canonical form"},
+		"listed twice":         {"[" + good + ", " + good + "]", "listed twice"},
+		"another host":         {"[{image: quay.io/acme/web, repository: \"https://example.com/acme/web\"}]", "not owner/name"},
+		"one pattern":          {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}-alpine\"}]", "belong together"},
+		"no version":           {"[{image: quay.io/acme/web, repository: acme/web, image_tag: latest, release_tag: \"v{version}\"}]", "image_tag needs {version}"},
+		"two versions":         {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}\", release_tag: \"{version}-{version}\"}]", "release_tag needs {version}"},
+		"star in the middle":   {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"*{version}\", release_tag: \"v{version}\"}]", "image_tag needs {version}"},
+		"open release tag":     {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}\", release_tag: \"v{version}*\"}]", "must not end in *"},
+		"underscores in image": {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version_}\", release_tag: \"v{version}\"}]", "image_tag needs {version}"},
+		"unknown field":        {"[{image: quay.io/acme/web, repository: acme/web, label: true}]", "label"},
 	} {
 		if _, err := policy.Parse([]byte(policyText + "release_sources: " + test.entries + "\n")); !errors.Is(err, policy.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, test.want)
@@ -109,11 +110,17 @@ func TestVersionsInReleaseTags(t *testing.T) {
 		{"release-{version}", "v1.2", "", false},
 		{"{version}-ce", "1.2-ce", "1.2", true},
 		{"{version}-ce", "1.2-ee", "1.2", false},
+		{"REL_{version_}", "REL_18_1", "18.1", true},
+		{"REL_{version_}", "REL_18_BETA1", "18", false},
+		{"go{version}", "go1.26rc1", "1.26", false},
 	} {
 		source := policy.ReleaseSource{ReleaseTag: test.pattern}
 		if found, plain := source.VersionOfRelease(test.tag); found != test.version || plain != test.plain {
 			t.Errorf("%q in %q = %q, %t", test.pattern, test.tag, found, plain)
 		}
+	}
+	if prefixes := (policy.ReleaseSource{ReleaseTag: "REL_{version_}"}).ReleasePrefixes("18.1"); len(prefixes) != 1 || prefixes[0] != "REL_18_1" {
+		t.Errorf("prefixes = %v", prefixes)
 	}
 	if prefixes := (policy.ReleaseSource{ReleaseTag: "release-{version}"}).ReleasePrefixes("1.2"); len(prefixes) != 1 || prefixes[0] != "release-1.2" {
 		t.Errorf("prefixes = %v", prefixes)

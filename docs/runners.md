@@ -112,7 +112,7 @@ What code can prove is a check and not a question. These remain:
 | `migrations`: does it need a migration or another step that cannot be undone? | unless every image provably stays at its release | `no` | Only release notes say so |
 | `breaking_changes`: does a breaking change touch this repository's configuration? | unless every image provably stays at its release | `no` | It takes release notes and this repository's configuration together |
 
-An image provably stays at its release when only its digest changes, its tag is the version of a release of the [source repository](configuration.md#release-sources), and that repository has no longer or suffixed version the tag could also mean.
+An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
@@ -147,7 +147,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
       "gaps": [],
-      "findings": []
+      "findings": [],
+      "contents": []
     },
     "questions": [{"question": "should_exist", "prompt": "…", "incomplete": []}]
   }
@@ -180,6 +181,8 @@ When the base branch moves, the repository is searched again: at the next poll f
 | `companion_pins` | `diff`, `mentions` |
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
+
+`contents` is reserved for what an image scan found when it compared the old and the new image. Prompts state it outside the untrusted text, without names that have unusual characters.
 
 If GitHub does not answer, nothing is offered until it does.
 

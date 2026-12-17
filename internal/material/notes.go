@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -23,6 +24,7 @@ const (
 	sourceUnknown  = "no repository is known that publishes the releases of an image"
 	sourcePrivate  = "the repository that publishes the releases of an image is not public"
 	tagUnreadable  = "the version cannot be read from an image tag"
+	tagNotFull     = "an image has new content under a tag that names no full version, so what changed is not known"
 	releaseAbsent  = "the source repository has no release for the new version"
 	onlySuffixed   = "a version between the old and the new one exists only with a suffix"
 	releaseSkipped = "a version between the old and the new one has a tag and no release"
@@ -31,8 +33,11 @@ const (
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
 
-	sameVersion = "an image changes only its digest, its tag is a full release of the source repository, and no longer version there could be meant by it"
+	sameVersion = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
 )
+
+// fullVersion is what a tag of most projects looks like when it names one release.
+var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-|$)`)
 
 // sourceOf returns the operator's mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
@@ -55,50 +60,96 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 }
 
 // addNotes adds the notes of every release the new image can contain and the
-// old one did not. It reports whether the image provably stays at one release.
-func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (same bool, err error) {
-	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
+// old one did not. It reports whether the image is a rebuild of the same
+// version, for which there are none. The git tags of the source prove that.
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (rebuilt bool, err error) {
+	if !onlyDigest(update) {
+		return false, d.addVersionNotes(ctx, repository, update, material)
+	}
 	source, known := d.sourceOf(update)
-	if !known {
-		miss(sourceUnknown)
+	if rebuilt, err := d.provenRebuild(ctx, repository, source, known, update); rebuilt || err != nil {
+		return rebuilt, err
+	}
+	possible := *material
+	possible.Gaps = nil
+	if known {
+		if err := d.addVersionNotes(ctx, repository, update, &possible); err != nil {
+			return false, err
+		}
+	}
+	switch {
+	case !known && fullVersion.MatchString(update.NewVersion):
+		material.Miss(review.NotesSection, sourceUnknown, describe(update))
+	case !known || len(possible.Gaps) > 0:
+		material.Miss(review.NotesSection, tagNotFull, describe(update))
+	default:
+		material.ReleaseNotes = possible.ReleaseNotes
+	}
+	return false, nil
+}
+
+func (d *Desk) provenRebuild(ctx context.Context, repository string, source policy.ReleaseSource, known bool, update facts.Update) (bool, error) {
+	name, plain := source.VersionOfImage(update.NewVersion)
+	if !known || !plain {
 		return false, nil
 	}
 	public, err := d.GitHub.Public(ctx, repository, source.Repository)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
-		miss(sourcePrivate)
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	upstream, err := d.releasesBetween(ctx, repository, source, name, name)
+	if errors.Is(err, github.ErrIncomplete) {
+		return false, nil
+	}
+	return err == nil && len(upstream.releases) == 1 && upstream.releases[0].name == name, err
+}
+
+func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
+	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
+	source, known := d.sourceOf(update)
+	if !known {
+		miss(sourceUnknown)
+		return nil
+	}
+	public, err := d.GitHub.Public(ctx, repository, source.Repository)
+	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
+		miss(sourcePrivate)
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
 	after, afterKnown := source.VersionOfImage(update.NewVersion)
 	if !beforeKnown || !afterKnown {
-		return false, d.addNamedRelease(ctx, repository, source, update, material)
+		return d.addNamedRelease(ctx, repository, source, update, material)
 	}
 	upstream, err := d.releasesBetween(ctx, repository, source, before, after)
 	if errors.Is(err, github.ErrIncomplete) {
 		miss(tagsTooMany)
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	for _, version := range upstream.onlySuffixed {
 		material.Miss(review.NotesSection, onlySuffixed, update.Package+" "+version)
 	}
 	if len(upstream.releases) > maxNotesPerUpdate {
 		miss(notesTooMany)
-		return false, nil
+		return nil
 	}
-	newest, err := d.addReleases(ctx, repository, source, update, upstream.releases, after, material)
+	found, err := d.addReleases(ctx, repository, source, update, upstream.releases, after, material)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if !newest {
+	if !found {
 		miss(releaseAbsent)
 	}
-	return onlyDigest(update) && newest && len(upstream.releases) == 1 && upstream.releases[0].name == after, nil
+	return nil
 }
 
 // addNamedRelease handles a tag that is not a plain version, such as a

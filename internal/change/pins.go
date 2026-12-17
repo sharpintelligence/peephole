@@ -10,7 +10,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Pin is an image with a tag or digest, as a file names it. Line counts from one.
+// Pin is an image with a tag or digest, as a file names it. Line counts from one,
+// and is zero if it is not known.
 type Pin struct {
 	Name   string
 	Tag    string
@@ -41,12 +42,18 @@ func Pins(filePath string, content []byte) []Pin {
 	if extension := path.Ext(filePath); extension != ".yaml" && extension != ".yml" {
 		return found
 	}
+	agree := LinesAgree(content)
 	for decoder := yaml.NewDecoder(bytes.NewReader(content)); ; {
 		var document yaml.Node
 		if decoder.Decode(&document) != nil {
 			return found
 		}
-		found = append(found, splitPins(&document)...)
+		for _, pin := range splitPins(&document) {
+			if !agree {
+				pin.Line = 0
+			}
+			found = append(found, pin)
+		}
 	}
 }
 

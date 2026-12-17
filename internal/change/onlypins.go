@@ -8,7 +8,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const documentStart = "---"
+const (
+	documentStart = "---"
+	emptyTag      = "!!null"
+)
+
+// labelKeys name a step without saying what it does.
+var labelKeys = []string{nameKey, "id"}
 
 var (
 	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
@@ -18,7 +24,7 @@ var (
 
 // OnlyPins reports whether a line of a file is empty or says nothing but which
 // image is used: its name, registry, tag or digest, under any key that ends in
-// image or as a name with a path, as in kustomize. A comment with a version or
+// image or as a name with a path, as in kustomize, or which action a step uses. A comment with a version or
 // for Renovate adds nothing. Such a line tells nothing about how the image is set up.
 func OnlyPins(line string) bool {
 	line = strings.TrimSpace(line)
@@ -32,6 +38,34 @@ func OnlyPins(line string) bool {
 	return pinsOnly(document.Content[0])
 }
 
+// SaysNothing reports whether a line of a file is no proof for how anything is used.
+// In a workflow that is also what every step has: a name, an id, or a key
+// whose value stands on other lines.
+func SaysNothing(filePath, line string) bool {
+	return OnlyPins(line) || IsWorkflow(filePath) && onlyLabels(line)
+}
+
+func onlyLabels(line string) bool {
+	var document yaml.Node
+	if yaml.Unmarshal([]byte(strings.TrimSpace(line)), &document) != nil || len(document.Content) == 0 || !commentsAreVersions(&document) {
+		return false
+	}
+	node := document.Content[0]
+	if node.Kind == yaml.SequenceNode && len(node.Content) == 1 {
+		node = node.Content[0]
+	}
+	if node.Kind != yaml.MappingNode {
+		return false
+	}
+	for key, value := range entries(node) {
+		isLabel := slices.Contains(labelKeys, key) && value.Kind == yaml.ScalarNode
+		if !isLabel && value.ShortTag() != emptyTag {
+			return false
+		}
+	}
+	return true
+}
+
 func pinsOnly(node *yaml.Node) bool {
 	switch node.Kind {
 	case yaml.SequenceNode:
@@ -39,7 +73,7 @@ func pinsOnly(node *yaml.Node) bool {
 	case yaml.MappingNode:
 		pins := false
 		for key, value := range entries(node) {
-			isPin := slices.Contains(partKeys, key) || strings.HasSuffix(strings.ToLower(key), imageKey)
+			isPin := key == usesKey || slices.Contains(partKeys, key) || strings.HasSuffix(strings.ToLower(key), imageKey)
 			if key == nameKey {
 				isPin = strings.Contains(value.Value, "/") && imageName.MatchString(value.Value)
 			}

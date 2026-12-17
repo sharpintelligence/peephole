@@ -1,0 +1,178 @@
+package controller_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/action"
+	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/upstream"
+)
+
+const workflowPath = ".github/workflows/ci.yml"
+
+var (
+	oldCommit   = strings.Repeat("a", 40)
+	newCommit   = strings.Repeat("b", 40)
+	otherCommit = strings.Repeat("c", 40)
+)
+
+// actionHost is GitHub as the publisher of one action.
+type actionHost struct {
+	tags       map[string]string
+	ownCommits []string
+	advisories string
+	id         int64
+	calls      int
+}
+
+func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
+	h.calls++
+	if name != "acme/tools" {
+		return github.Repository{}, github.ErrNotFound
+	}
+	return github.Repository{ID: h.id, FullName: "acme/tools", DefaultBranch: "main", Public: true}, nil
+}
+
+func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error) {
+	if commit, found := h.tags[tag]; found {
+		return commit, nil
+	}
+	return "", github.ErrNotFound
+}
+
+func (h *actionHost) Branches(context.Context, string, string) ([]github.Branch, error) {
+	return []github.Branch{{Name: "main", Head: "head"}}, nil
+}
+
+func (h *actionHost) Contains(_ context.Context, _, _, commit string) (bool, error) {
+	return slices.Contains(h.ownCommits, commit), nil
+}
+
+func (h *actionHost) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
+	return []github.TreeEntry{{Path: "action.yml", Mode: github.ModeFile, SHA: "x"}}, nil
+}
+
+func (h *actionHost) Blob(context.Context, string, string) ([]byte, error) {
+	return []byte("runs: {using: node24, main: index.js}\n"), nil
+}
+
+func (h *actionHost) Releases(context.Context, string) ([]github.Release, error) { return nil, nil }
+
+func (h *actionHost) Release(context.Context, string, string) (github.Release, error) {
+	return github.Release{}, github.ErrNotFound
+}
+
+func (h *actionHost) Advisories(_ context.Context, _, kind string) ([]github.GlobalAdvisory, error) {
+	entry := github.GlobalAdvisory{ID: "GHSA-1", Severity: "low"}
+	entry.Vulnerabilities = slices.Grow(entry.Vulnerabilities, 1)[:1]
+	entry.Vulnerabilities[0].Package.Ecosystem, entry.Vulnerabilities[0].Package.Name, entry.Vulnerabilities[0].Range = "actions", h.advisories, "= 1.2.4"
+	return []github.GlobalAdvisory{entry}, nil
+}
+
+func pinned(commit, version string) string {
+	return "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: acme/tools@" + commit + " # " + version + "\n"
+}
+
+func newActionFixture(t *testing.T) (*fixture, *actionHost) {
+	t.Helper()
+	f := newFixture(t)
+	rules, err := policy.Parse([]byte(strings.Replace(policyText, "[docker]", "[docker, github-actions]", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &actionHost{id: 7, tags: map[string]string{"v1.2.3": oldCommit, "v1.2.4": newCommit}, ownCommits: []string{oldCommit, newCommit}, advisories: "other/tools"}
+	f.gitHub.pulls[0].Title = "Bump acme/tools from 1.2.3 to 1.2.4"
+	f.gitHub.comparison.Files[0].Path, f.gitHub.comparison.Files[0].SHA = workflowPath, head+" "+workflowPath
+	f.gitHub.contents = map[string]string{"fork " + workflowPath: pinned(oldCommit, "v1.2.3"), head + " " + workflowPath: pinned(newCommit, "v1.2.4")}
+	f.options.Policy = rules
+	f.options.Releases = upstream.New(nil, "", time.Now).WithActions(host)
+	f.options.Enrichers = []controller.Enricher{&action.Enricher{GitHub: host}, &action.Advisories{Database: host, Now: time.Now}}
+	return f, host
+}
+
+func TestActionUpdateIsApprovedByTheCode(t *testing.T) {
+	t.Parallel()
+
+	f, _ := newActionFixture(t)
+	f.soaked(t)
+	if got := f.latest(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
+		t.Fatalf("first look: %+v", got)
+	}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+		t.Errorf("after the soak: %+v", got)
+	}
+	if text := f.gitHub.comments[101]; !strings.Contains(text, "commit `"+newCommit+"` on branch `main`") {
+		t.Errorf("comment = %s", text)
+	}
+}
+
+func TestActionUpdatesThatTheCodeRefuses(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*testing.T, *fixture, *actionHost)
+		codes  string
+	}{
+		"commit that exists only in a fork": {func(_ *testing.T, _ *fixture, h *actionHost) { h.ownCommits = []string{oldCommit} }, "commit-not-on-branch verdict-missing"},
+		"tag moved after it was seen":       {func(_ *testing.T, _ *fixture, h *actionHost) { h.tags["v1.2.4"] = otherCommit }, "content-mismatch soaking tag-moved verdict-missing"},
+		"tag moved, and the bot followed": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tags["v1.2.4"], h.ownCommits = otherCommit, append(h.ownCommits, otherCommit)
+			f.gitHub.contents[head+" "+workflowPath] = pinned(otherCommit, "v1.2.4")
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+			f.soaked(t)
+		}, "tag-moved verdict-missing"},
+		"repository of an old name":  {func(_ *testing.T, _ *fixture, h *actionHost) { h.id = 8 }, "repository-replaced verdict-missing"},
+		"tag is gone":                {func(_ *testing.T, _ *fixture, h *actionHost) { delete(h.tags, "v1.2.4") }, "release-missing soaking verdict-missing"},
+		"the old comment lies":       {func(_ *testing.T, _ *fixture, h *actionHost) { h.tags["v1.2.3"] = otherCommit }, "old-version-wrong verdict-missing"},
+		"new advisory of low weight": {func(_ *testing.T, _ *fixture, h *actionHost) { h.advisories = "acme/tools" }, "advisory-introduced verdict-missing"},
+		"a link": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.modes = map[string]string{"fork " + workflowPath: "120000", head + " " + workflowPath: "120000"}
+		}, "no-update unexpected-change verdict-missing workflow-change"},
+		"a changed mode": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.modes = map[string]string{head + " " + workflowPath: github.ModeExecutable}
+		}, "no-update unexpected-change verdict-missing workflow-change"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newActionFixture(t)
+			f.soaked(t)
+			test.change(t, f, host)
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(host)
+			f.options.Enrichers = []controller.Enricher{&action.Enricher{GitHub: host}, &action.Advisories{Database: host, Now: time.Now}}
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.codes != test.codes || got.codeOutcome == policy.Merge {
+				t.Errorf("got %+v, want %s", got, test.codes)
+			}
+		})
+	}
+}
+
+func TestNobodyIsAskedAboutActionsUntilARuleNamesThem(t *testing.T) {
+	t.Parallel()
+
+	f, host := newActionFixture(t)
+	rules, err := policy.Parse([]byte(policyText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.options.Policy = rules
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.codeOutcome != policy.NeedsPerson || !strings.Contains(got.codes, "workflow-change") || host.calls != 0 {
+		t.Errorf("got %+v after %d calls", got, host.calls)
+	}
+}

@@ -2,7 +2,6 @@ package usage
 
 import (
 	"bytes"
-	"path"
 	"slices"
 	"strings"
 
@@ -19,13 +18,20 @@ const imageKey = "image"
 // image, these are the lines of that mapping, such as arguments, environment,
 // ports and probes, and what its aliases stand for. Under any other key nobody
 // can tell which lines belong to the image, so it is the whole document. The
-// lines are for reading: nothing is concluded from them.
+// lines are for reading: nothing is concluded from them. For an action see
+// workflow.
 func Settings(file string, content []byte, update facts.Update) []int {
-	if !isYAML(file) {
+	if !change.IsYAML(file) || !change.LinesAgree(content) {
 		return nil
 	}
 	found := &settings{
 		layout: layoutOf(content), image: search{image: facts.Container.Canonical(update.Package)}, taken: map[*yaml.Node]bool{}, lines: map[int]bool{},
+	}
+	if update.Datasource == facts.GitHubActions {
+		for _, document := range found.documents {
+			found.takeWorkflow(document.Content[0], update.Package+"@"+update.NewDigest)
+		}
+		return found.sorted()
 	}
 	for _, document := range found.documents {
 		found.walk(document)
@@ -41,19 +47,18 @@ func Settings(file string, content []byte, update facts.Update) []int {
 	if !known {
 		found.takeLines(1, found.total)
 	}
+	return found.sorted()
+}
+
+func (s *settings) sorted() []int {
 	var lines []int
-	for line := range found.lines {
-		if line <= found.total {
+	for line := range s.lines {
+		if line <= s.total {
 			lines = append(lines, line)
 		}
 	}
 	slices.Sort(lines)
 	return lines
-}
-
-func isYAML(file string) bool {
-	extension := path.Ext(file)
-	return extension == ".yaml" || extension == ".yml"
 }
 
 // layout knows the last line of each value of a file.

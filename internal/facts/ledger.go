@@ -45,6 +45,7 @@ func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
 		case replaced:
 			found.ReplacedUnseen = false
 		}
+		found.OtherContent = true
 		cameAfter := entry.FirstSeenAt.After(known.FirstSeenAt)
 		found.WentBack = found.WentBack || later && (!cameAfter || entry.Content == replaced)
 		if cameAfter && (found.MovedAt.IsZero() || entry.FirstSeenAt.Before(found.MovedAt)) {

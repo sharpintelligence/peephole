@@ -1,8 +1,8 @@
 [
   {
     "image": "ghcr.io/acme-example/lantern",
-    "old_digest": "sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2",
-    "new_digest": "sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40",
+    "old_digest": "sha256:09833c2937cee31e44c7eafcfc3ca4b346e53cefdd13d2abc33ca33b654a2606",
+    "new_digest": "sha256:cbc6a535d1af609fbaad1ccaa029224da90675c08337d403f52fd05a47bacc71",
     "platforms": [
       "linux/amd64"
     ],

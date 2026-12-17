@@ -2,7 +2,7 @@
   {
     "image": "ghcr.io/acme-example/steward",
     "old_digest": "sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d",
-    "new_digest": "sha256:96006c1018c2ffe272c1cdfe4d4984c8de2b674c91dc03343738c21d510371e5",
+    "new_digest": "sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af",
     "platforms": [
       "linux/amd64"
     ],

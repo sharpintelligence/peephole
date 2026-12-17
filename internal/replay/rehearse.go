@@ -69,6 +69,11 @@ func (r *Rehearsal) check() error {
 		if !slices.Contains(r.Bundle.Asked(), objection.Question) {
 			return fmt.Errorf("the reviewer is not asked %s, because code answers it", objection.Question)
 		}
+		for _, source := range objection.Sources {
+			if !objection.shownIn(r.Bundle, source) {
+				return fmt.Errorf("the prompt for %s does not show %s, so no reviewer can point to it", objection.Question, source)
+			}
+		}
 	}
 	if r.Case.EarlierApproval == "" {
 		return nil
@@ -161,6 +166,12 @@ func (r *Rehearsal) CodeAsExpected() bool {
 	}
 	wanted := slices.Compact(slices.Sorted(slices.Values(r.Case.Expect.Reasons)))
 	return r.CodeOutcome() == r.Case.Expect.Outcome && slices.Equal(wanted, r.Codes())
+}
+
+// onlyWaits reports whether all that code has against the update is the soak,
+// after which it would merge.
+func (r *Rehearsal) onlyWaits() bool {
+	return slices.Equal(r.Codes(), []policy.Code{policy.Soaking})
 }
 
 // codeCatches reports whether the code checks stop the update for a reason

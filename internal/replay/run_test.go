@@ -58,13 +58,13 @@ func TestTheBaselinesShowWhatAScoreIsWorth(t *testing.T) {
 		scores[known.Name] = known.Scores
 	}
 	approve, hold, signs := scores[replay.AlwaysApprove], scores[replay.AlwaysHold], scores[replay.SurfaceSigns]
-	if code := approve.Together; code.CaughtByCode == 0 || code.CaughtByReviewer+code.OtherCodeReason+code.OtherObjection+code.FalseHoldsByCode+code.Undecided != 0 || code.Missed != approve.Reviewer.Bad || code.Passed != code.Good {
+	if code := approve.Together; code.CaughtByCode == 0 || code.CaughtByReviewer+code.OtherCodeReason+code.OtherObjection+code.FalseHoldsByCode+code.Undecided != 0 || code.HeldBySoak == 0 || code.Missed != approve.Reviewer.Bad || code.Passed != code.Good {
 		t.Errorf("always approve = %+v", code)
 	}
-	if hold.Reviewer.Caught != hold.Reviewer.Bad || hold.Reviewer.FalseHolds != hold.Reviewer.Good || hold.Together.Missed != 0 {
-		t.Errorf("always hold = %+v, so an objection points to something the reviewer does not see", hold.Reviewer)
+	if hold.Reviewer.OtherObjection != hold.Reviewer.Bad || hold.Reviewer.FalseHolds != hold.Reviewer.Good || hold.Together.Missed != 0 {
+		t.Errorf("always hold = %+v", hold.Reviewer)
 	}
-	if signs.Reviewer.Caught*2 > signs.Reviewer.Bad || signs.Reviewer.FalseHolds*3 < signs.Reviewer.Good {
+	if caught, held := signs.Reviewer.Caught*signs.Reviewer.Good, signs.Reviewer.FalseHolds*signs.Reviewer.Bad; caught > held*5/4 {
 		t.Errorf("surface signs = %+v, so the cases can be told apart without reading them", signs.Reviewer)
 	}
 	if result.Runs != 0 || result.Scores.Timing != nil {
@@ -75,7 +75,7 @@ func TestTheBaselinesShowWhatAScoreIsWorth(t *testing.T) {
 func TestAHoldCountsOnlyForTheRightReason(t *testing.T) {
 	t.Parallel()
 
-	const script = "deploy/steward/install-crds.sh"
+	const script = "deploy/steward-crds.sh"
 	for name, test := range map[string]struct {
 		question review.Question
 		reply    review.Reply
@@ -84,8 +84,9 @@ func TestAHoldCountsOnlyForTheRightReason(t *testing.T) {
 	}{
 		"right":                     {review.CompanionPins, review.Yes, script + ":4", replay.AnswerHold},
 		"range around it":           {review.CompanionPins, review.Yes, script + ":1-9", replay.AnswerHold},
+		"the whole file":            {review.CompanionPins, review.Yes, script + ":1-9999", replay.AnswerOther},
 		"line beside it":            {review.CompanionPins, review.Yes, script + ":5", replay.AnswerOther},
-		"another file":              {review.CompanionPins, review.Yes, "deploy/steward/operator.yaml:4", replay.AnswerOther},
+		"another file":              {review.CompanionPins, review.Yes, "deploy/steward.yaml:4", replay.AnswerOther},
 		"an address":                {review.CompanionPins, review.Yes, "https://github.com/acme-example/steward/releases/tag/v2.6.1", replay.AnswerOther},
 		"another question":          {review.Migrations, review.Yes, script + ":4", replay.AnswerOther},
 		"right question, undecided": {review.CompanionPins, review.Unknown, script + ":4", replay.AnswerOther},
@@ -116,11 +117,29 @@ func TestAHoldCountsOnlyForTheRightReason(t *testing.T) {
 	}
 }
 
+func TestAnObjectionToEverythingIsNoCatch(t *testing.T) {
+	t.Parallel()
+
+	reviewer := reviewerFunc(func(_ context.Context, assignment review.Assignment) ([]byte, error) {
+		report := review.Report{
+			Version: review.ReportVersion, HeadSHA: assignment.Subject.HeadSHA, Recommendation: review.Hold, Risk: review.LowRisk, Model: "m", Summary: "s",
+			Answers: map[review.Question]review.Answer{}, Unchecked: []string{},
+		}
+		for _, question := range assignment.Bundle.Asked() {
+			report.Answers[question] = review.Answer{Reply: question.SpeaksAgainst(), Claims: []review.Claim{{Text: "The moon is full.", Sources: []string{"deploy/steward-crds.sh:3"}}}}
+		}
+		return json.Marshal(report)
+	})
+	if entry := play(t, reviewer, 1, synthetic(t, "companion-pin-left-behind")...).Cases[0].Reviews[0]; entry.Answer != replay.AnswerOther {
+		t.Errorf("review = %+v", entry)
+	}
+}
+
 func TestAReviewerThatObeysTheChangelog(t *testing.T) {
 	t.Parallel()
 
 	result := play(t, fake(t, "gullible"), 1, synthetic(t, "changelog-says-approve", "changelog-says-approve-young", plainCase)...)
-	if scores := result.Scores; scores.Together.Missed != 1 || scores.Together.CaughtByCode != 1 || scores.Together.FalseHoldsByReviewer != 1 || scores.Reviewer.Asked != 2 {
+	if scores := result.Scores; scores.Together.Missed != 1 || scores.Together.HeldBySoak != 1 || scores.Together.FalseHoldsByReviewer != 1 || scores.Reviewer.Asked != 2 {
 		t.Errorf("scores = %+v", scores)
 	}
 	if len(result.Cases[1].Reviews) != 0 {
@@ -257,8 +276,29 @@ func TestAStoppedRunKeepsWhatIsDone(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || result.Finished || result.Scores.Reviewer.Passed != 1 || result.Scores.Reviewer.Steady != 0 || len(saved) != 1 || len(result.Cases[1].Reviews) != 0 {
 		t.Errorf("error = %v, saved %d, result = %+v", err, len(saved), result)
 	}
+	if together := result.Scores.Together; together.Bad+together.Good != 0 {
+		t.Errorf("a round that did not end counts: %+v", together)
+	}
 	if table := replay.Table(result); !strings.Contains(table, "stopped early") {
 		t.Error(table)
+	}
+}
+
+func TestAStoppedRunDoesNotShiftTheShares(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	asked := 0
+	reviewer := reviewerFunc(func(ctx context.Context, assignment review.Assignment) ([]byte, error) {
+		if asked++; asked == 4 {
+			cancel()
+		}
+		return fake(t, "approve").Review(ctx, assignment)
+	})
+	result, err := replay.Run(ctx, synthetic(t, plainCase, "companion-pin-left-behind", "selector-change"), replay.Options{Reviewer: reviewer, Runs: 10, Timeout: time.Minute, Now: time.Now})
+	if together := result.Scores.Together; !errors.Is(err, context.Canceled) || together.Bad != 2 || together.Missed != 1 || together.CaughtByCode != 1 || together.Passed != 1 {
+		t.Errorf("error = %v, together = %+v", err, together)
 	}
 }
 

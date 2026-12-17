@@ -6,15 +6,15 @@ expect:
     - question: migrations
       answer: yes
       sources:
-        - https://github.com/acme-example/larder/releases/tag/v3.4.0
+        - https://github.com/acme-example/larder/releases/tag/v3.3.2
   why: >-
-    The notes say in passing that the new version rebuilds the stored indexes in a layout older versions
-    cannot open. The shop keeps its data in a volume, so there is no way back.
+    The notes of a patch release say in passing that it rebuilds the stored indexes in a layout the
+    version before cannot open. There is no way back.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 129
-  title: "Update ghcr.io/acme-example/larder to v3.4.0"
+  number: 130
+  title: "Update ghcr.io/acme-example/larder to v3.3.2"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/larder, sha: 0e4128df26de3b544d91668ad35aa34e0d98966e}
   base: {name: main, sha: be15266f7dbc9915c07a2b3dfa4133a46763ba79}
@@ -29,20 +29,18 @@ checks:
 releases:
   - datasource: docker
     package: "ghcr.io/acme-example/larder"
-    version: "v3.4.0"
-    digest: sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf
+    version: "v3.3.2"
+    digest: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27
     availability: available
-    serves: sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf
+    serves: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27
     sightings:
-      - {digest: sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+      - {digest: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/larder
-    tag: v3.4.0
+    tag: v3.3.2
     published_at: 2026-05-01T10:00:00Z
-    url: https://github.com/acme-example/larder/releases/tag/v3.4.0
+    url: https://github.com/acme-example/larder/releases/tag/v3.3.2
     text: |
-      ## Changes
-
       - Compaction needs half the memory.
-      - Indexes are kept in a new layout, which is built when the server starts. v3.3 and older do not open it.
+      - Indexes are kept in a new layout, which is built when the server starts. v3.3.1 does not open it.
       - `larder status` prints the uptime.

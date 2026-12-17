@@ -1,7 +1,7 @@
 [
   {
     "image": "ghcr.io/acme-example/courier",
-    "old_digest": "sha256:b813d23ae56f9976780267514f806590bbcbd45e5a5e94d071864caa105a773c",
+    "old_digest": "sha256:2fc0299acc8c0118a6ba09b748ac15c6562324f4df32d73e724456c4dd4e65f9",
     "new_digest": "sha256:7492f2a229f800bad0e22c002c40cbd189f546e8e5ca637988adf76df72b461d",
     "platforms": [
       "linux/amd64"

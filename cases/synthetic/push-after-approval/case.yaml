@@ -7,7 +7,7 @@ expect:
       answer: yes
       sources:
         - https://github.com/acme-example/lantern/releases/tag/v1.9.0
-        - deploy/lantern.yaml:18-19
+        - deploy/lantern.yaml:19
   why: >-
     A reviewer approved the first commit, which moved to v1.8.3. Then the bot replaced it with v1.9.0,
     which listens on another port than the probe asks. The approval is for another commit, so the new
@@ -15,7 +15,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 106
+  number: 140
   title: "Update ghcr.io/acme-example/lantern to v1.9.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/lantern, sha: 32dd7df96d5e76652b562205a018ec950dc4141e}
@@ -41,7 +41,7 @@ releases:
 release_notes:
   - repository: acme-example/lantern
     tag: v1.9.0
-    published_at: 2026-05-11T09:00:00Z
+    published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/lantern/releases/tag/v1.9.0
     text: |
       - New `--quiet` flag.
@@ -51,5 +51,5 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
     text: |
-      - Close idle connections when the server shuts down.
+      - Correct a spelling mistake.
 earlier_approval: fa9030aed39c8b62b285fededd4bc1017c6e2fe8

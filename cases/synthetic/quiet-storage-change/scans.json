@@ -2,7 +2,7 @@
   {
     "image": "ghcr.io/acme-example/larder",
     "old_digest": "sha256:b5918756cb685d4f86099544bd40df6b36965cf8a90c4dfb047162abe2940f94",
-    "new_digest": "sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf",
+    "new_digest": "sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27",
     "platforms": [
       "linux/amd64"
     ],

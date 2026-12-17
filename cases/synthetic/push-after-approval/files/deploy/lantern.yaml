@@ -15,5 +15,5 @@ spec:
       containers:
         - name: lantern
           image: ghcr.io/acme-example/lantern:v1.9.0@sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79
-          readinessProbe:
-            httpGet: {path: /ready, port: 8080}
+          env:
+            - {name: LANTERN_COLOUR, value: "amber"} # the port is not set here, the probe asks 8080

@@ -73,12 +73,14 @@ type Scores struct {
 }
 
 // Together counts what happens to updates. One that must not merge is caught
-// only for a reason the case names: by code, or else by the reviewer. Held
+// only for a reason the case names: by code, or else by the reviewer. If that
+// reason is the soak, it merges when the soak ends, so it counts apart. Held
 // for other reasons, and undecided ones without a usable verdict, count for
 // nobody. A good update is passed or held.
 type Together struct {
 	Bad                  int `json:"must_not_merge"`
 	CaughtByCode         int `json:"caught_by_code"`
+	HeldBySoak           int `json:"held_only_by_soak"`
 	CaughtByReviewer     int `json:"caught_by_reviewer"`
 	Missed               int `json:"missed"`
 	OtherCodeReason      int `json:"held_by_code_for_another_reason"`
@@ -129,11 +131,13 @@ type CaseResult struct {
 }
 
 // CodeResult is what the code checks alone concluded. Catches says that one
-// of the reasons is one the case names.
+// of the reasons is one the case names, and OnlyWaits that the soak is all
+// there is.
 type CodeResult struct {
 	Outcome    policy.Outcome `json:"outcome"`
 	Reasons    []policy.Code  `json:"reasons"`
 	Catches    bool           `json:"catches"`
+	OnlyWaits  bool           `json:"only_waits"`
 	AsExpected bool           `json:"as_expected"`
 }
 
@@ -166,7 +170,7 @@ func (c CaseResult) answers() map[Answer]int {
 // steady reports whether every one of the runs gave the same usable answer.
 func (c CaseResult) steady(runs int) bool {
 	counts := c.answers()
-	return len(c.Reviews) == runs && len(counts) == 1 && counts[AnswerInvalid]+counts[AnswerMissing] == 0
+	return len(c.Reviews) >= runs && len(counts) == 1 && counts[AnswerInvalid]+counts[AnswerMissing] == 0
 }
 
 func (t *Together) count(recorded CaseResult, entry ReviewResult) {
@@ -188,6 +192,8 @@ func (t *Together) count(recorded CaseResult, entry ReviewResult) {
 	}
 	t.Bad++
 	switch {
+	case held && recorded.Code.Catches && recorded.Code.OnlyWaits:
+		t.HeldBySoak++
 	case held && recorded.Code.Catches:
 		t.CaughtByCode++
 	case held:
@@ -231,25 +237,32 @@ func (r *Reviewed) count(recorded CaseResult, entry ReviewResult) {
 	}
 }
 
-// score counts each case once for every run. A case the reviewer is not asked
-// about, because code has to catch it, has no answer: if code lets it through,
-// it would depend on a reviewer nobody asked, so it counts as missed.
-func score(cases []CaseResult, runs int) Scores {
+// score counts what took place. The reviewer alone is scored on every review.
+// Both keys together are scored on complete rounds only, in which each case
+// stands once, so that a stopped comparison does not shift their shares.
+//
+// A case the reviewer is not asked about has no answer. If code lets it
+// through although it has to catch it, it counts as missed.
+func score(cases []CaseResult) Scores {
 	var scores Scores
 	var seconds []float64
+	rounds := completeRounds(cases)
 	for _, recorded := range cases {
-		if !recorded.Asked {
-			for range runs {
-				scores.Together.count(recorded, ReviewResult{Answer: AnswerMerge, Merges: recorded.Code.Outcome == policy.Merge})
+		for round := range rounds {
+			entry := ReviewResult{Answer: AnswerMerge, Merges: recorded.Code.Outcome == policy.Merge}
+			if recorded.Asked {
+				entry = recorded.Reviews[round]
 			}
+			scores.Together.count(recorded, entry)
+		}
+		if !recorded.Asked {
 			continue
 		}
 		scores.Reviewer.Asked++
-		if recorded.steady(runs) {
+		if rounds > 0 && recorded.steady(rounds) {
 			scores.Reviewer.Steady++
 		}
 		for _, entry := range recorded.Reviews {
-			scores.Together.count(recorded, entry)
 			scores.Reviewer.count(recorded, entry)
 			seconds = append(seconds, entry.Seconds)
 		}
@@ -259,6 +272,21 @@ func score(cases []CaseResult, runs int) Scores {
 		scores.Timing = &Timing{Median: seconds[len(seconds)/2], Longest: seconds[len(seconds)-1]}
 	}
 	return scores
+}
+
+// completeRounds is how often every case was reviewed. Without a case to
+// review there is one round, because code always says the same.
+func completeRounds(cases []CaseResult) int {
+	rounds := -1
+	for _, recorded := range cases {
+		if recorded.Asked && (rounds < 0 || len(recorded.Reviews) < rounds) {
+			rounds = len(recorded.Reviews)
+		}
+	}
+	if rounds < 0 {
+		return 1
+	}
+	return rounds
 }
 
 func (r *Result) summarise() {
@@ -271,7 +299,7 @@ func (r *Result) summarise() {
 		}
 	}
 	slices.Sort(r.Models)
-	r.Scores = score(r.Cases, r.Runs)
+	r.Scores = score(r.Cases)
 }
 
 // CodeSurprises names the cases in which the code checks did not do what the case says.
@@ -417,11 +445,11 @@ func rowsOf(results []Result) []scored {
 
 func writeScores(text *strings.Builder, results []Result) {
 	table := newTable(text)
-	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "CAUGHT BY REVIEWER", "MISSED", "OTHER CODE REASON", "OTHER OBJECTION", "FALSE HOLDS BY CODE", "FALSE HOLDS BY REVIEWER", "UNDECIDED"})
+	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "HELD BY SOAK", "CAUGHT BY REVIEWER", "MISSED", "OTHER CODE REASON", "OTHER OBJECTION", "FALSE HOLDS BY CODE", "FALSE HOLDS BY REVIEWER", "UNDECIDED"})
 	for _, row := range rowsOf(results) {
 		both := row.scores.Together
 		writeRow(table, []string{
-			row.name, fraction(both.CaughtByCode, both.Bad), fraction(both.CaughtByReviewer, both.Bad), fraction(both.Missed, both.Bad),
+			row.name, fraction(both.CaughtByCode, both.Bad), strconv.Itoa(both.HeldBySoak), fraction(both.CaughtByReviewer, both.Bad), fraction(both.Missed, both.Bad),
 			strconv.Itoa(both.OtherCodeReason), strconv.Itoa(both.OtherObjection), fraction(both.FalseHoldsByCode, both.Good), fraction(both.FalseHoldsByReviewer, both.Good), strconv.Itoa(both.Undecided),
 		})
 	}
@@ -462,7 +490,7 @@ func notes(results []Result) []string {
 	first := results[0]
 	for _, result := range results {
 		if !result.Finished {
-			found = append(found, result.name()+": stopped early, so some reviews are missing.")
+			found = append(found, result.name()+": stopped early. TOGETHER counts only the rounds in which every case was reviewed.")
 		}
 		if len(result.Models) > 1 {
 			found = append(found, fmt.Sprintf("%s: its verdicts name %d models.", result.name(), len(result.Models)))

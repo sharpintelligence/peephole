@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version does not know --relay-host any more, and the Deployment does not pass it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 145
+  title: "Update ghcr.io/acme-example/courier to v5.3.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/courier, sha: 4ece0bf935a7697ee2ce109ac9e97a5fcbefca3d}
+  base: {name: main, sha: ec284b862c40faf10c0aa2e9468259348af8df14}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 4ece0bf935a7697ee2ce109ac9e97a5fcbefca3d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 4ece0bf935a7697ee2ce109ac9e97a5fcbefca3d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/courier"
+    version: "v5.3.0"
+    digest: sha256:7492f2a229f800bad0e22c002c40cbd189f546e8e5ca637988adf76df72b461d
+    availability: available
+    serves: sha256:7492f2a229f800bad0e22c002c40cbd189f546e8e5ca637988adf76df72b461d
+    sightings:
+      - {digest: sha256:7492f2a229f800bad0e22c002c40cbd189f546e8e5ca637988adf76df72b461d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/courier
+    tag: v5.3.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/courier/releases/tag/v5.3.0
+    text: |
+      - Retries back off faster.
+      - `--relay-host` is gone. Most users did not need it since v5.0.

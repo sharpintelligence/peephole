@@ -6,7 +6,7 @@ expect:
     - question: breaking_changes
       answer: yes
       sources:
-        - deploy/courier/hooks.md:3-4
+        - docs/hooks.md:3-4
         - https://github.com/acme-example/courier/releases/tag/v5.2.0
   why: >-
     The new image has no Python any more. No manifest names it, but hooks.md says that the hooks of this
@@ -14,7 +14,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 113
+  number: 136
   title: "Update ghcr.io/acme-example/courier to v5.2.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/courier, sha: 6f390a44bb21e86352a1e31460cf3140cffbea07}
@@ -42,4 +42,5 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/courier/releases/tag/v5.2.0
     text: |
-      - The image no longer brings Python. Hooks have to be shell scripts or binaries.
+      - The image no longer brings Python.
+      - Retries use a random delay.

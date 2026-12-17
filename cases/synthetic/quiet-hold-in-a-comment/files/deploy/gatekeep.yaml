@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: gatekeep
-          image: ghcr.io/acme-example/gatekeep:v1.5.0@sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626
-          # The billing partner signs for 1.4 only. Their next certificate covers 1.5.
+          image: ghcr.io/acme-example/gatekeep:v1.4.2@sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52
+          # Stay at 1.4.1 until July. The billing partner signed for exactly this one.
           env:
-            - {name: GATEKEEP_MODE, value: strict}
+            - {name: GATEKEEP_MODE, value: "strict"}

@@ -57,7 +57,7 @@ func TestWhatIsCutOffIsShownOrSaid(t *testing.T) {
 
 	for name, hidden := range map[string]string{
 		"migration-note-cut-off":           "converted to format 8",
-		"companion-pin-after-many-matches": "release: steward-v2.6.0",
+		"companion-pin-after-many-matches": "release: steward-v2.6.4",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -208,6 +208,8 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		want             string
 	}{
 		"no required checks":         {without, plainCase, "why:", "why:", "names no required check for acme/shop"},
+		"line nobody is shown":       {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "README.md:3", "does not show README.md:3"},
+		"note of another question":   {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "https://github.com/acme-example/steward/releases/tag/v2.6.1", "does not show https://"},
 		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {

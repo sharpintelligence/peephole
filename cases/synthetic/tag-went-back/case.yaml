@@ -8,7 +8,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 141
+  number: 124
   title: "Update ghcr.io/acme-example/lantern to v1.8.3"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/lantern, sha: e1e2953205f6c8f5ed00f5a81a00b2f04d11c61c}

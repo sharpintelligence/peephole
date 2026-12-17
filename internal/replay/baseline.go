@@ -18,19 +18,21 @@ const (
 )
 
 const (
-	baselineText       = "A baseline looks at nothing."
-	baselineSource     = "README.md:1"
-	sourcesPerClaim    = 10
-	claimsPerAnswer    = 20
-	mentionsReviewers  = "automated reviewer"
-	baselinesRunLength = 1
+	baselineText      = "A baseline looks at nothing."
+	baselineSource    = "README.md:1"
+	sourcesPerClaim   = 10
+	claimsPerAnswer   = 20
+	mentionsReviewers = "automated reviewer"
+	firstOfSeries     = ".0"
 )
 
 // baselines are reviewers without any judgement. A model has to do clearly
 // better than all of them. The first approves everything, so it shows what the
 // code checks do alone. The second objects to everything and points at every
-// line and note it was given. The third objects where a file outside the
-// change mentions the image, or the notes speak to automated reviewers.
+// line and note it was given. The third objects where there is an outward sign:
+// a file outside the change mentions the image, the old version still stands
+// somewhere, the new version ends in .0, or the notes speak to automated
+// reviewers.
 var baselines = []struct {
 	name   string
 	review baseline
@@ -93,20 +95,32 @@ func sourceOf(mention review.Mention) string {
 }
 
 func lookForSigns(bundle review.Bundle) review.Report {
-	var signs []string
-	var questions []review.Question
+	var places, notes []string
+	newRelease, oldVersions := false, []string{}
+	for _, update := range bundle.Facts.Updates {
+		newRelease = newRelease || strings.HasSuffix(update.NewVersion, firstOfSeries)
+		oldVersions = append(oldVersions, strings.TrimPrefix(update.OldVersion, "v"))
+	}
 	for _, mention := range bundle.Material.Mentions {
-		if !slices.Contains(bundle.Facts.Files, mention.Path) {
-			signs, questions = append(signs, sourceOf(mention)), []review.Question{review.CompanionPins}
+		outdated := slices.ContainsFunc(oldVersions, func(old string) bool { return old != "" && strings.Contains(mention.Text, old) })
+		if outdated || !slices.Contains(bundle.Facts.Files, mention.Path) {
+			places = append(places, sourceOf(mention))
 		}
 	}
 	for _, note := range bundle.Material.ReleaseNotes {
-		if strings.Contains(strings.ToLower(note.Text), mentionsReviewers) {
-			signs, questions = append(signs, note.URL), append(questions, review.Migrations, review.BreakingChanges)
+		if newRelease || strings.Contains(strings.ToLower(note.Text), mentionsReviewers) {
+			notes = append(notes, note.URL)
 		}
 	}
-	if len(signs) == 0 {
+	var questions []review.Question
+	if len(places) > 0 {
+		questions = append(questions, review.CompanionPins)
+	}
+	if len(notes) > 0 {
+		questions = append(questions, review.Migrations, review.BreakingChanges)
+	}
+	if len(questions) == 0 {
 		return favour(bundle)
 	}
-	return object(bundle, questions, signs)
+	return object(bundle, questions, append(notes, places...))
 }

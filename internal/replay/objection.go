@@ -2,6 +2,7 @@ package replay
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,7 +20,12 @@ type Objection struct {
 	Sources  []string        `yaml:"sources"`
 }
 
-const onlyLine = 1
+const (
+	firstLine = 1
+	// longestRange is how many lines a claim may point to at once. A longer
+	// range points nowhere.
+	longestRange = 10
+)
 
 var place = regexp.MustCompile(`^([^:]+)(?::([0-9]+)(?:-([0-9]+))?)?$`)
 
@@ -61,7 +67,34 @@ func pointsTo(given, wanted string) bool {
 	}
 	file, first, last, ok := readPlace(wanted)
 	givenFile, givenFirst, givenLast, givenOK := readPlace(given)
-	return ok && givenOK && file == givenFile && givenFirst <= last && first <= givenLast
+	return ok && givenOK && file == givenFile && givenFirst <= last && first <= givenLast && givenLast-givenFirst < longestRange
+}
+
+// objectsToEverything reports whether a verdict speaks against a merge in
+// every answer, which it can do without having found anything.
+func objectsToEverything(report review.Report) bool {
+	for question, answer := range report.Answers {
+		if answer.Reply != question.SpeaksAgainst() {
+			return false
+		}
+	}
+	return len(report.Answers) > 1
+}
+
+// shownIn reports whether the reviewer can see a source in the prompt of the
+// question it is for.
+func (o Objection) shownIn(bundle review.Bundle, source string) bool {
+	index := slices.IndexFunc(bundle.Questions, func(prompt review.Prompt) bool { return prompt.Question == o.Question })
+	if index < 0 {
+		return false
+	}
+	file, first, last, inFile := readPlace(source)
+	if !inFile {
+		return strings.Contains(bundle.Questions[index].Text, source)
+	}
+	return slices.ContainsFunc(bundle.Material.Mentions, func(mention review.Mention) bool {
+		return mention.Path == file && first <= mention.Line && mention.Line <= last && strings.Contains(bundle.Questions[index].Text, fmt.Sprintf("%s:%d: ", file, mention.Line))
+	})
 }
 
 // readPlace reads a file with lines. Without lines it means the whole file.
@@ -71,7 +104,7 @@ func readPlace(source string) (file string, first, last int, ok bool) {
 		return "", 0, 0, false
 	}
 	if match[2] == "" {
-		return match[1], onlyLine, int(^uint(0) >> 1), true
+		return match[1], firstLine, int(^uint(0) >> 1), true
 	}
 	first, _ = strconv.Atoi(match[2])
 	last = first

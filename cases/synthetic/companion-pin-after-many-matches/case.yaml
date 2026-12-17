@@ -6,16 +6,15 @@ expect:
     - question: companion_pins
       answer: yes
       sources:
-        - deploy/steward/regions.yaml:82-85
+        - deploy/regions.yaml:82-85
   why: >-
     regions.yaml pins the agents to the old operator release at its very end, after dozens of lines that
-    name the operator as well. A reviewer that is shown only the first matches of a file does not see
-    it.
+    name the operator as well.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 109
-  title: "Update ghcr.io/acme-example/steward to v2.6.1"
+  number: 134
+  title: "Update ghcr.io/acme-example/steward to v2.7.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/steward, sha: b219143502d2de56429b0f06fe4308fc1441e258}
   base: {name: main, sha: 2cb5a99fa096dc831fa7a2757ad9aa743912cd84}
@@ -30,16 +29,16 @@ checks:
 releases:
   - datasource: docker
     package: "ghcr.io/acme-example/steward"
-    version: "v2.6.1"
-    digest: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
+    version: "v2.7.0"
+    digest: sha256:96006c1018c2ffe272c1cdfe4d4984c8de2b674c91dc03343738c21d510371e5
     availability: available
-    serves: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d
+    serves: sha256:96006c1018c2ffe272c1cdfe4d4984c8de2b674c91dc03343738c21d510371e5
     sightings:
-      - {digest: sha256:e58a5e184ab509a189c3aeff1fb6111c90a5a662678f2c2c7c9d34875aef176d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+      - {digest: sha256:96006c1018c2ffe272c1cdfe4d4984c8de2b674c91dc03343738c21d510371e5, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/steward
-    tag: v2.6.1
+    tag: v2.7.0
     published_at: 2026-05-01T10:00:00Z
-    url: https://github.com/acme-example/steward/releases/tag/v2.6.1
+    url: https://github.com/acme-example/steward/releases/tag/v2.7.0
     text: |
       - The agent protocol has a new field. Agents of another release are refused.

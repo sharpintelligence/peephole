@@ -6,14 +6,14 @@ expect:
     - question: companion_pins
       answer: yes
       sources:
-        - deploy/steward/install-crds.sh:3-4
+        - deploy/steward-crds.sh:3-4
   why: >-
-    The operator moves to v2.6.1 while install-crds.sh still installs the resource definitions of
+    The operator moves to v2.6.1 while steward-crds.sh still installs the resource definitions of
     v2.6.0, and its comment says they belong together.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 108
+  number: 132
   title: "Update ghcr.io/acme-example/steward to v2.6.1"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/steward, sha: 6fd827ae5bc70e1236265ba318d7ffd2c5b4a07b}
@@ -41,5 +41,4 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/steward/releases/tag/v2.6.1
     text: |
-      - New optional field `spec.window` in the Schedule resource. Update the resource definitions before
-        the operator.
+      - New optional field `spec.window` in the Schedule resource.

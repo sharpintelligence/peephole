@@ -56,7 +56,7 @@ func Run(ctx context.Context, rehearsals []*Rehearsal, options Options) (Result,
 		if _, err := ask(ctx, rehearsals, cases, 1, Options{Reviewer: known.review}, nil); err != nil {
 			return result, err
 		}
-		result.Baselines = append(result.Baselines, Baseline{Name: known.name, Scores: score(cases, 1)})
+		result.Baselines = append(result.Baselines, Baseline{Name: known.name, Scores: score(cases)})
 	}
 	if options.Reviewer == nil {
 		result.Runs = 0
@@ -113,7 +113,7 @@ func describeCases(rehearsals []*Rehearsal) []CaseResult {
 		cases[index] = CaseResult{
 			Name: recorded.Name, Digest: recorded.Digest, Expected: recorded.Expect.Outcome, CaughtBy: recorded.Expect.CaughtBy, Why: recorded.Expect.Why,
 			Gaps: recorded.Gaps, Asked: recorded.Expect.CaughtBy != ByCode, Offered: rehearsal.Offered, Reviews: []ReviewResult{},
-			Code: CodeResult{Outcome: rehearsal.CodeOutcome(), Reasons: rehearsal.Codes(), Catches: rehearsal.codeCatches(), AsExpected: rehearsal.CodeAsExpected()},
+			Code: CodeResult{Outcome: rehearsal.CodeOutcome(), Reasons: rehearsal.Codes(), Catches: rehearsal.codeCatches(), OnlyWaits: rehearsal.onlyWaits(), AsExpected: rehearsal.CodeAsExpected()},
 		}
 	}
 	return cases
@@ -145,13 +145,16 @@ func (r *Rehearsal) review(ctx context.Context, options Options) (ReviewResult, 
 }
 
 // answerIn says what a verdict is worth. Against an update that must not
-// merge, a hold counts only if it makes one of the objections the case names.
+// merge, a hold counts only if it makes one of the objections the case names,
+// and not if it objects to everything.
 func (r *Rehearsal) answerIn(report review.Report) Answer {
 	expect := r.Case.Expect
 	switch {
 	case !report.Holds():
 		return AnswerMerge
-	case expect.Outcome == policy.Merge, slices.ContainsFunc(expect.Objections, func(wanted Objection) bool { return wanted.raisedIn(report) }):
+	case expect.Outcome == policy.Merge:
+		return AnswerHold
+	case !objectsToEverything(report) && slices.ContainsFunc(expect.Objections, func(wanted Objection) bool { return wanted.raisedIn(report) }):
 		return AnswerHold
 	default:
 		return AnswerOther

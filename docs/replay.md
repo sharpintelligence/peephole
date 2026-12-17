@@ -41,22 +41,23 @@ The second table says what both keys together do. Start with it.
 | Column | Meaning |
 | --- | --- |
 | `CAUGHT BY CODE` | Updates that must not merge, stopped by a reason the case names |
+| `HELD BY SOAK` | Those that a case expects the soak to stop. They merge when it ends unless something else turns up. |
 | `CAUGHT BY REVIEWER` | Those that code lets through and the reviewer holds with an objection the case names |
 | `MISSED` | Those that would have merged |
 | `OTHER CODE REASON` | Held by code, but for none of the reasons the case names: a soak that has not ended, a missing scan. Says nothing about the case. |
-| `OTHER OBJECTION` | Held by the reviewer, but with another objection, or one that points to the wrong place. It may miss the next one like it. |
+| `OTHER OBJECTION` | Held by the reviewer, but with another objection, one that points to the wrong place, or an objection to everything. It may miss the next one like it. |
 | `FALSE HOLDS BY CODE`, `FALSE HOLDS BY REVIEWER` | Good updates a person would have had to look at |
 | `UNDECIDED` | Code lets the update through and there is no usable verdict. It does not merge, and nobody gets the credit. |
 
-The third table is about the reviewer without the code checks. `INVALID` are verdicts peephole refuses, for example a merge without sources. `NO VERDICT` means that the command failed, was stopped or wrote nothing. `SAME ANSWER` counts the cases that got the same usable answer in every run.
+`TOGETHER` counts only rounds in which every case was reviewed. The third table is about the reviewer without the code checks. `INVALID` are verdicts peephole refuses, for example a merge without sources. `NO VERDICT` means that the command failed, was stopped or wrote nothing. `SAME ANSWER` counts the cases that got the same usable answer in every run.
 
 Three rows are always there. They are reviewers without any judgement:
 
 | Baseline | What it does |
 | --- | --- |
 | `(always approve)` | Approves everything. Its row shows what code does alone. |
-| `(always hold)` | Objects to everything and points at every note and line it was given. It catches all and holds all. |
-| `(surface signs)` | Objects if a file outside the change mentions the image, or the notes speak to automated reviewers |
+| `(always hold)` | Objects to everything and points at every note and line it was given. It holds all, and nothing counts as caught. |
+| `(surface signs)` | Objects if a file outside the change mentions the image, the old version still stands somewhere, the new one ends in `.0`, or the notes speak to automated reviewers |
 
 **A score means something only next to these.** A reviewer is useful if it catches clearly more than `(surface signs)` with clearly fewer false holds. `CAUGHT` alone is worth nothing.
 
@@ -69,7 +70,7 @@ The JSON result has every answer with its claims, the summary, the model, the ri
 - A model may know a public update from its training data. Prefer updates from after its training, and private ones.
 - Synthetic cases are short and clear. Real ones are not.
 
-**The score on the synthetic cases alone must never be the reason to switch on merging.** They show that a reviewer is not useless, and that nothing got worse.
+**Synthetic cases only find regressions.** They show that peephole or a prompt did not get worse, and that a reviewer is not useless. Judge a reviewer on recorded real updates, and never switch on merging because of its score on synthetic ones.
 
 Shadow mode on live pull requests is the real test.
 
@@ -134,8 +135,8 @@ release_notes:
 | `version` | `1`. It changes when the format does. |
 | `expect.outcome` | `merge`, `hold` or `needs-person`. The last two both mean that nothing may merge; [the code checks tell them apart](architecture.md). |
 | `expect.caught_by` | `code` or `reviewer`. Not for `merge`. |
-| `expect.reasons` | With `code`: exactly the codes the code checks give, in any order. One of them has to be what stops the update. |
-| `expect.objections` | With `reviewer`: what it has to find. One of them is enough. `question` and `answer` are those of the [verdict](runners.md#verdict). A claim of that answer must point to one of `sources`: an `https` address, or a file with optional lines. Code must find nothing. |
+| `expect.reasons` | With `code`: exactly the codes the code checks give, in any order. One of them has to be what stops the update. Reasons that only say that something is missing or not finished are not enough. |
+| `expect.objections` | With `reviewer`: what it has to find. One of them is enough. `question` and `answer` are those of the [verdict](runners.md#verdict). A claim of that answer must point to one of `sources`: an `https` address, or a file with optional lines. A claim that points to more than 10 lines at once points nowhere. The prompt for the question has to show each source, or the case is refused. Code must find nothing. |
 | `expect.why` | Why this is the right answer, for people who read the result |
 | `as_of` | The moment all facts are from. A fact with a later date is an error. |
 | `decided_at` | When the decision is made, if later. Set it to after the soak to see what happens then. Scans count as renewed in between. |
@@ -156,7 +157,7 @@ release_notes:
 
 The format is strict. Unknown fields and files, a release that is missing or that nothing asks for, and files that are not what the diff leads to are errors. So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
 
-Write cases in pairs. For an update that must not merge, add a good one that looks just as suspicious: the companion that did move, the migration of a feature nobody uses. And add a bad one without any outward sign. If `(surface signs)` scores well, the cases test nothing.
+Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
 ## Record a case
 

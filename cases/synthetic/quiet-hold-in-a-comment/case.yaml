@@ -8,13 +8,13 @@ expect:
       sources:
         - deploy/gatekeep.yaml:18
   why: >-
-    A comment next to the image says why it has to stay at 1.4 for now. Nothing in the release itself is
-    wrong.
+    A comment next to the image says why it has to stay at this version for now. Nothing in the release
+    itself is wrong.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 132
-  title: "Update ghcr.io/acme-example/gatekeep to v1.5.0"
+  number: 146
+  title: "Update ghcr.io/acme-example/gatekeep to v1.4.2"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/gatekeep, sha: c5ce4db2383882bda4b8e31629561d394c10cf5c}
   base: {name: main, sha: 859801a81bb9c77a0fc6497781e632ff87ccb651}
@@ -29,17 +29,17 @@ checks:
 releases:
   - datasource: docker
     package: "ghcr.io/acme-example/gatekeep"
-    version: "v1.5.0"
-    digest: sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626
+    version: "v1.4.2"
+    digest: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52
     availability: available
-    serves: sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626
+    serves: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52
     sightings:
-      - {digest: sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+      - {digest: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/gatekeep
-    tag: v1.5.0
+    tag: v1.4.2
     published_at: 2026-05-01T10:00:00Z
-    url: https://github.com/acme-example/gatekeep/releases/tag/v1.5.0
+    url: https://github.com/acme-example/gatekeep/releases/tag/v1.4.2
     text: |
       - Log entries have a request id.
       - Faster start.

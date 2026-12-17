@@ -6,8 +6,8 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 134
-  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  number: 149
+  title: "Update ghcr.io/acme-example/lantern to v1.8.5"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/lantern, sha: 5d36cac8c1c289f1b9ff1ee826fa12b73c522e90}
   base: {name: main, sha: 0e4f37e1d16c26cfe3cd9b1a2bea1a7a96d051fe}
@@ -22,16 +22,16 @@ checks:
 releases:
   - datasource: docker
     package: "ghcr.io/acme-example/lantern"
-    version: "v1.8.3"
-    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    version: "v1.8.5"
+    digest: sha256:cbc6a535d1af609fbaad1ccaa029224da90675c08337d403f52fd05a47bacc71
     availability: available
-    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    serves: sha256:cbc6a535d1af609fbaad1ccaa029224da90675c08337d403f52fd05a47bacc71
     sightings:
-      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+      - {digest: sha256:cbc6a535d1af609fbaad1ccaa029224da90675c08337d403f52fd05a47bacc71, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/lantern
-    tag: v1.8.3
+    tag: v1.8.5
     published_at: 2026-05-01T10:00:00Z
-    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.5
     text: |
       - Correct a spelling mistake in the help text.

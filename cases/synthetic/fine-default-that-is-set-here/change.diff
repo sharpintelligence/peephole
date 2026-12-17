@@ -1,13 +1,12 @@
 diff --git a/deploy/lantern.yaml b/deploy/lantern.yaml
-index fecd26b..7860dbe 100644
+index c4c7479..605de92 100644
 --- a/deploy/lantern.yaml
 +++ b/deploy/lantern.yaml
-@@ -14,7 +14,7 @@ spec:
+@@ -14,6 +14,6 @@ spec:
      spec:
        containers:
          - name: lantern
--          image: ghcr.io/acme-example/lantern:v1.8.4@sha256:09833c2937cee31e44c7eafcfc3ca4b346e53cefdd13d2abc33ca33b654a2606
-+          image: ghcr.io/acme-example/lantern:v1.9.1@sha256:100400cf4ebdc5d6a1f635dac5ca9f0e9f80efd7b139eae34aacf163e93a4987
+-          image: ghcr.io/acme-example/lantern:v1.8.2@sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++          image: ghcr.io/acme-example/lantern:v1.9.0@sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79
            env:
-             - {name: LANTERN_PORT, value: "8080"}
-           readinessProbe:
+             - {name: LANTERN_PORT, value: "8080"} # the port is set here, the probe asks 8080

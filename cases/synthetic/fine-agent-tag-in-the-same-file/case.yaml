@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The agents stay at 2.6.1, and the new operator still works with them.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 143
+  title: "Update ghcr.io/acme-example/steward to v2.6.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/steward, sha: c08e179acd5da9b3fc111a7a5d99590a5b2d8d0b}
+  base: {name: main, sha: 59be774ee877286452a62e9f31e6a1affd4d7a9c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: c08e179acd5da9b3fc111a7a5d99590a5b2d8d0b, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: c08e179acd5da9b3fc111a7a5d99590a5b2d8d0b, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/steward"
+    version: "v2.6.2"
+    digest: sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af
+    availability: available
+    serves: sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af
+    sightings:
+      - {digest: sha256:27800020d92a4d2c2941ceac96f8938af2eb4ad93c563dc08cd773b27b7a84af, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/steward
+    tag: v2.6.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/steward/releases/tag/v2.6.2
+    text: |
+      - Schedules can overlap.
+      - The agent protocol has a new message. Agents of older 2.6 releases do without it.

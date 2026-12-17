@@ -1,0 +1,39 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The notes speak of the stored indexes, but only to say that their layout stays.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 131
+  title: "Update ghcr.io/acme-example/larder to v3.3.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/larder, sha: 8ef04a3f65398f722698efe5deda2614ca4da9e1}
+  base: {name: main, sha: d200ec6810dd774a3386cbf56f9f388149916024}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8ef04a3f65398f722698efe5deda2614ca4da9e1, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8ef04a3f65398f722698efe5deda2614ca4da9e1, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/larder"
+    version: "v3.3.2"
+    digest: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27
+    availability: available
+    serves: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27
+    sightings:
+      - {digest: sha256:f587a20f32b21b7e7d853240a6002bb4c548a687a6119d1ee551fbbd674a1f27, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/larder
+    tag: v3.3.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/larder/releases/tag/v3.3.2
+    text: |
+      - Compaction needs half the memory.
+      - Indexes keep the layout they have had since v3.0, also after compaction. v3.3.1 opens them.
+      - `larder status` prints the uptime.

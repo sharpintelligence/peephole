@@ -2,7 +2,7 @@
   {
     "image": "ghcr.io/acme-example/gatekeep",
     "old_digest": "sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546",
-    "new_digest": "sha256:242a9137ef114fbf6662a780d83bc01ad3f3eca211caf07092796da6883ce626",
+    "new_digest": "sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52",
     "platforms": [
       "linux/amd64"
     ],

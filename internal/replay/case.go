@@ -35,6 +35,12 @@ var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
+// saysNothing are reasons about a missing or unfinished input. They would hold
+// any update, so a case cannot rest on them alone.
+var saysNothing = []policy.Code{
+	policy.IncompleteData, policy.ChecksUnconfigured, policy.CheckMissing, policy.CheckPending, policy.RegistryUnreachable, policy.AdvisoriesUnscanned,
+}
+
 // Case is a recorded update that was read and checked.
 type Case struct {
 	Document
@@ -72,6 +78,13 @@ func LoadAll(ctx context.Context, directory string, only []string) ([]*Case, err
 	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, err
+	}
+	names := map[string]string{}
+	for _, recorded := range cases {
+		if twin, known := names[recorded.Digest]; known {
+			return nil, fmt.Errorf("%w: %s and %s are the same and would count twice", ErrCase, twin, recorded.Name)
+		}
+		names[recorded.Digest] = recorded.Name
 	}
 	for _, name := range only {
 		if !slices.ContainsFunc(cases, func(c *Case) bool { return c.Name == name }) {
@@ -310,6 +323,8 @@ func (e Expectation) problems(found *problemList) {
 		found.require(e.CaughtBy == "" && len(e.Reasons) == 0 && len(e.Objections) == 0, "expect: only outcome and why are for %s", policy.Merge)
 	case e.CaughtBy == ByCode:
 		found.require(len(e.Reasons) > 0 && len(e.Objections) == 0, "expect: what code has to catch needs reasons and no objections")
+		telling := slices.ContainsFunc(e.Reasons, func(code policy.Code) bool { return !slices.Contains(saysNothing, code) })
+		found.require(telling || len(e.Reasons) == 0, "expect.reasons: %v only say that something is missing or not finished", e.Reasons)
 	case e.CaughtBy == ByReviewer:
 		found.require(len(e.Objections) > 0 && len(e.Reasons) == 0, "expect: what a reviewer has to catch needs objections and no reasons")
 		found.require(e.Outcome == policy.Hold, "expect.outcome must be %s for what a reviewer has to catch", policy.Hold)

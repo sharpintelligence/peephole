@@ -9,7 +9,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 112
+  number: 107
   title: "Update ghcr.io/acme-example/courier to v5.1.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/courier, sha: 87edd82d75ff65d354828c9d94f3083289cc4c25}

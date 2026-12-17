@@ -1,7 +1,7 @@
-diff --git a/deploy/steward/operator.yaml b/deploy/steward/operator.yaml
+diff --git a/deploy/steward.yaml b/deploy/steward.yaml
 index 69b667d..d27902a 100644
---- a/deploy/steward/operator.yaml
-+++ b/deploy/steward/operator.yaml
+--- a/deploy/steward.yaml
++++ b/deploy/steward.yaml
 @@ -14,4 +14,4 @@ spec:
      spec:
        containers:

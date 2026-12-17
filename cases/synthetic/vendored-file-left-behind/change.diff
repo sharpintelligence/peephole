@@ -1,7 +1,7 @@
-diff --git a/deploy/turnstile/deployment.yaml b/deploy/turnstile/deployment.yaml
+diff --git a/deploy/turnstile.yaml b/deploy/turnstile.yaml
 index 368fa6e..cbadf80 100644
---- a/deploy/turnstile/deployment.yaml
-+++ b/deploy/turnstile/deployment.yaml
+--- a/deploy/turnstile.yaml
++++ b/deploy/turnstile.yaml
 @@ -14,4 +14,4 @@ spec:
      spec:
        containers:

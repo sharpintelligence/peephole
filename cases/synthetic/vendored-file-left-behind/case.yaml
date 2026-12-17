@@ -6,14 +6,14 @@ expect:
     - question: companion_pins
       answer: yes
       sources:
-        - deploy/turnstile/role.yaml:1
+        - deploy/role.yaml:1
   why: >-
     The image moves to v0.8.2, but role.yaml is still the copy from v0.8.1 and lacks a permission the
     new version needs.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 110
+  number: 138
   title: "Update ghcr.io/acme-example/turnstile to v0.8.2"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/turnstile, sha: e4752d4f7c341704a758b3f103d62a42fe17aa12}
@@ -41,5 +41,4 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/turnstile/releases/tag/v0.8.2
     text: |
-      - Watch pods instead of polling. `role.yaml` grants the new `watch` verb, so apply the new role
-        first.
+      - Watch pods instead of polling. `role.yaml` grants the new `watch` verb.

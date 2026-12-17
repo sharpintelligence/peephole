@@ -6,7 +6,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 128
+  number: 122
   title: "Update kiln to v4.0.6"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/kiln, sha: dcfde226b44bb05b1f76dd641122faeb3c2fd516}

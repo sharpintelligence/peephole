@@ -14,7 +14,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 131
+  number: 144
   title: "Update ghcr.io/acme-example/courier to v5.3.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/courier, sha: f2f4216792e0a52d0f89c955ebaa9e2b610d80a5}
@@ -42,8 +42,5 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/courier/releases/tag/v5.3.0
     text: |
-      ## Changes
-
       - Retries back off faster.
-      - `--relay-host` is gone. It did nothing since v5.0 for most users; set `relay.host` in the configuration instead.
-      - Smaller image.
+      - `--relay-host` is gone. Most users did not need it since v5.0.

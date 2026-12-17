@@ -29,6 +29,8 @@ const (
 // ErrAddress means the address of peephole is not usable.
 var ErrAddress = errors.New("the address of peephole must be an http or https URL without a query")
 
+var errNoReceipt = errors.New("the answer is not a receipt for this review")
+
 // Client calls the runner API.
 type Client struct {
 	base  string
@@ -67,6 +69,9 @@ func (c *Client) Claim(ctx context.Context, id int64) (review.Assignment, error)
 func (c *Client) Submit(ctx context.Context, assignment review.Assignment, document []byte) (review.Receipt, error) {
 	var receipt review.Receipt
 	err := c.call(ctx, http.MethodPost, reviewPath(assignment.ReviewID, "verdict"), assignment.VerdictToken, document, &receipt)
+	if err == nil && receipt.ReviewID != assignment.ReviewID {
+		err = &temporaryError{cause: errNoReceipt}
+	}
 	return receipt, err
 }
 
@@ -75,7 +80,7 @@ func reviewPath(id int64, action string) string {
 }
 
 // call returns a temporaryError unless peephole itself refused the request for
-// good. A proxy without a peephole behind it can give any other answer.
+// good. Anything else can come from a proxy without a peephole behind it.
 func (c *Client) call(ctx context.Context, method, path, token string, payload []byte, out any) error {
 	request, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(payload))
 	if err != nil {
@@ -105,7 +110,7 @@ func (c *Client) call(ctx context.Context, method, path, token string, payload [
 	switch {
 	case json.Unmarshal(body, &problem) != nil || problem.Error == nil:
 		return &temporaryError{cause: fmt.Errorf("peephole answered %d", response.StatusCode), after: after}
-	case response.StatusCode >= http.StatusInternalServerError:
+	case !runnerapi.Final(problem.Error.Code):
 		return &temporaryError{cause: problem.Error, after: after}
 	default:
 		return problem.Error

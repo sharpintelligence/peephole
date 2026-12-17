@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/metrics"
@@ -46,7 +47,7 @@ func deliveries(t *testing.T, claim func(http.ResponseWriter), tries *atomic.Int
 
 func recorded(writer http.ResponseWriter) {
 	writer.WriteHeader(http.StatusCreated)
-	_, _ = io.WriteString(writer, "{}")
+	_, _ = io.WriteString(writer, `{"review_id": 1}`)
 }
 
 // cutOff ends the connection in the middle of an answer.
@@ -56,6 +57,20 @@ func cutOff(writer http.ResponseWriter) {
 }
 
 func page(writer http.ResponseWriter) { _, _ = io.WriteString(writer, "<html>please log in</html>") }
+
+func gateway(body string) func(http.ResponseWriter) {
+	return func(writer http.ResponseWriter) {
+		writer.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(writer, body)
+	}
+}
+
+func other(body string) func(http.ResponseWriter) {
+	return func(writer http.ResponseWriter) {
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(writer, body)
+	}
+}
 
 func plain(status int) func(http.ResponseWriter) {
 	return func(writer http.ResponseWriter) { writer.WriteHeader(status) }
@@ -71,17 +86,19 @@ func TestAVerdictIsDeliveredAgain(t *testing.T) {
 		tries   int64
 		failure string
 	}{
-		"at once":                        {[]func(http.ResponseWriter){recorded}, 1, ""},
-		"peephole is busy":               {[]func(http.ResponseWriter){busy, busy, recorded}, 3, ""},
-		"peephole is replaced":           {[]func(http.ResponseWriter){outdated, hangUp, plain(http.StatusBadGateway), recorded}, 4, ""},
-		"an error in peephole":           {[]func(http.ResponseWriter){refuse(http.StatusInternalServerError, review.Internal), recorded}, 2, ""},
-		"a proxy that has no peephole":   {[]func(http.ResponseWriter){plain(http.StatusNotFound), plain(http.StatusTooManyRequests), recorded}, 3, ""},
-		"the answer was lost":            {[]func(http.ResponseWriter){hangUp, used}, 2, ""},
-		"the answer was cut off":         {[]func(http.ResponseWriter){cutOff, page, used}, 3, ""},
-		"the token was used by another":  {[]func(http.ResponseWriter){used}, 1, "token-used"},
-		"refused for good":               {[]func(http.ResponseWriter){refuse(http.StatusUnprocessableEntity, review.Malformed)}, 1, "malformed"},
-		"refused for good later":         {[]func(http.ResponseWriter){busy, refuse(http.StatusForbidden, review.TokenExpired)}, 2, "token-expired"},
-		"the pull request moved by then": {[]func(http.ResponseWriter){hangUp, refuse(http.StatusConflict, review.HeadMoved)}, 2, "head-moved"},
+		"at once":                          {[]func(http.ResponseWriter){recorded}, 1, ""},
+		"peephole is busy":                 {[]func(http.ResponseWriter){busy, busy, recorded}, 3, ""},
+		"peephole is replaced":             {[]func(http.ResponseWriter){outdated, hangUp, plain(http.StatusBadGateway), recorded}, 4, ""},
+		"an error in peephole":             {[]func(http.ResponseWriter){refuse(http.StatusInternalServerError, review.Internal), recorded}, 2, ""},
+		"a proxy that has no peephole":     {[]func(http.ResponseWriter){plain(http.StatusNotFound), plain(http.StatusTooManyRequests), recorded}, 3, ""},
+		"a gateway with errors of its own": {[]func(http.ResponseWriter){gateway(`{"error": {"message": "no route"}}`), gateway(`{"error": {"code": "NOT_FOUND"}}`), gateway(`{"error": {"code": 404}}`), recorded}, 4, ""},
+		"a 201 of something else":          {[]func(http.ResponseWriter){other(`{}`), other(`{"review_id": 2}`), recorded}, 3, ""},
+		"the answer was lost":              {[]func(http.ResponseWriter){hangUp, used}, 2, ""},
+		"the answer was cut off":           {[]func(http.ResponseWriter){cutOff, page, used}, 3, ""},
+		"the token was used by another":    {[]func(http.ResponseWriter){used}, 1, "token-used"},
+		"refused for good":                 {[]func(http.ResponseWriter){refuse(http.StatusUnprocessableEntity, review.Malformed)}, 1, "malformed"},
+		"refused for good later":           {[]func(http.ResponseWriter){busy, refuse(http.StatusForbidden, review.TokenExpired)}, 2, "token-expired"},
+		"the pull request moved by then":   {[]func(http.ResponseWriter){hangUp, refuse(http.StatusConflict, review.HeadMoved)}, 2, "head-moved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -122,6 +139,38 @@ func TestDeliveryEndsWithTheClaim(t *testing.T) {
 	if _, _, err := deliver(t, deliveries(t, nil, &late, recorded), -time.Hour, hurried); err != nil || late.Load() != 1 {
 		t.Errorf("a runner whose clock is ahead delivered nothing: %v", err)
 	}
+}
+
+type unreachable struct{ tries *int }
+
+func (u unreachable) RoundTrip(*http.Request) (*http.Response, error) {
+	if *u.tries++; *u.tries > 10000 {
+		panic("there is no pause any more")
+	}
+	return nil, errors.New("connection refused")
+}
+
+// TestThePauseStaysAMinute lives through a whole claim on a simulated clock.
+func TestThePauseStaysAMinute(t *testing.T) {
+	t.Parallel()
+
+	client, err := runner.NewClient("http://peephole.example", runnerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tries := 0
+	client.SetTransport(unreachable{&tries})
+	reviewer, err := runner.New(runner.Options{Client: client, Command: []string{"true"}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		err := reviewer.Deliver(t.Context(), review.Assignment{ReviewID: 1, ExpiresAt: started.Add(4 * time.Hour)}, nil)
+		if took := time.Since(started); err == nil || took < 4*time.Hour-time.Minute || tries < 240 || tries > 260 {
+			t.Errorf("%d tries in %s, %v", tries, took, err)
+		}
+	})
 }
 
 func TestPeepholeSaysHowLongToWait(t *testing.T) {

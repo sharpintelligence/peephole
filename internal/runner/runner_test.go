@@ -144,7 +144,7 @@ func (f *fakeAPI) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		f.submitted = append(f.submitted, string(body))
 		writer.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(writer, "{}")
+		_, _ = io.WriteString(writer, `{"review_id": 1}`)
 	default:
 		list := runnerapi.OfferList{}
 		for id := range f.offers {

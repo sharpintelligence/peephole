@@ -11,7 +11,7 @@ import (
 
 const (
 	defaultFirstPause    = time.Second
-	defaultAnswerTimeout = 30 * time.Second
+	defaultAnswerTimeout = 45 * time.Second
 	longestPause         = time.Minute
 )
 
@@ -55,7 +55,7 @@ func (r *Runner) deliver(ctx context.Context, logger *slog.Logger, assignment re
 			return err
 		case <-time.After(wait):
 		}
-		pause *= 2
+		pause = min(2*pause, longestPause)
 	}
 }
 

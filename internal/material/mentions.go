@@ -244,7 +244,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		settings = settings[:maxMentionsPerFile]
 	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
-		isSetting := slices.Contains(settings, index)
+		_, isSetting := slices.BinarySearch(settings, index)
 		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
 		if !whole && (isSetting || wanted.relevanceOf(lines[index]) > unrelated || changed && belongsTogether.MatchString(lines[index])) {
 			material.Miss(review.MentionsSection, mentionsLineCut, name)
@@ -285,10 +285,12 @@ func inPlace(content []byte, indexes []int) []int {
 	return slices.Compact(all)
 }
 
-// withoutBlank keeps the settings that say something and are not shown anyway.
+// withoutBlank keeps the settings that say something and are not among the
+// chosen ones, which are in order.
 func withoutBlank(lines []string, settings, chosen []int) []int {
 	return slices.DeleteFunc(settings, func(index int) bool {
-		return strings.TrimSpace(lines[index]) == "" || slices.Contains(chosen, index)
+		_, shown := slices.BinarySearch(chosen, index)
+		return shown || strings.TrimSpace(lines[index]) == ""
 	})
 }
 

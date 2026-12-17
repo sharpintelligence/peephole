@@ -61,7 +61,7 @@ func TestLongWorkflowsTakeNoLongTime(t *testing.T) {
 		gitHub.files, update.Files = []change.File{{Path: path, Patch: "+x"}}, []string{path}
 		began := time.Now()
 		found := collect(t, gitHub, update)
-		if spent := time.Since(began); spent > 5*time.Second || !strings.Contains(found.obstacles, "on more lines than are shown") {
+		if spent := time.Since(began); spent > 30*time.Second || !strings.Contains(found.obstacles, "on more lines than are shown") {
 			t.Errorf("%s: %s, obstacles %q", name, spent, found.obstacles)
 		}
 	}

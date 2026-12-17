@@ -391,6 +391,32 @@ func TestNothingIsWrittenWithoutTheLease(t *testing.T) {
 	}
 }
 
+func TestLastFailed(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	lease := acquire(t, database)
+	failed := policy.Reason{Code: policy.InternalError, Outcome: policy.Hold}
+	other := policy.Reason{Code: policy.Recovering, Outcome: policy.Hold, Detail: "not internal-error"}
+	check := func(when string, want bool) {
+		t.Helper()
+		if got, err := database.LastFailed(t.Context(), decision("a").Subject); err != nil || got != want {
+			t.Errorf("%s: %t, %v", when, got, err)
+		}
+	}
+	check("without a decision", false)
+	for _, step := range []struct {
+		when   string
+		next   policy.Decision
+		failed bool
+	}{{"after a failure", decision("a", failed), true}, {"after another hold", decision("a", other), false}, {"after a failure on another commit", decision("b", other, failed), true}, {"after an approval", decision("a"), false}} {
+		if _, _, err := database.Record(t.Context(), lease, step.next, facts.Snapshot{Subject: step.next.Subject}, build); err != nil {
+			t.Fatal(err)
+		}
+		check(step.when, step.failed)
+	}
+}
+
 func TestSnapshotsAndComments(t *testing.T) {
 	t.Parallel()
 
@@ -407,6 +433,14 @@ func TestSnapshotsAndComments(t *testing.T) {
 	}
 	if got, err := database.SaveSnapshot(t.Context(), lease, snapshot(7, "b")); err != nil || got != want {
 		t.Errorf("comment = %+v, %v, want %+v", got, err, want)
+	}
+	for number, stored := range map[int]store.Comment{7: want, 8: {}} {
+		if got, err := database.Comment(t.Context(), snapshot(number, "b").Subject); err != nil || got != stored {
+			t.Errorf("comment of %d = %+v, %v", number, got, err)
+		}
+	}
+	if _, err := database.Comment(t.Context(), snapshot(9, "a").Subject); err == nil {
+		t.Error("a pull request that was never saved has a comment")
 	}
 	if err := database.CloseMissing(t.Context(), lease, repository, []int{8}); err != nil {
 		t.Fatal(err)
@@ -434,8 +468,9 @@ func TestMissingTablesAreReported(t *testing.T) {
 			return err
 		},
 		"decisions": func(database *store.Store, lease store.Lease) error {
-			_, _, err := database.Record(t.Context(), lease, decision("a"), snapshot(7, "a"), build)
-			return err
+			_, err := database.LastFailed(t.Context(), decision("a").Subject)
+			_, _, recording := database.Record(t.Context(), lease, decision("a"), snapshot(7, "a"), build)
+			return errors.Join(recording, err)
 		},
 		"soak_ledger": func(database *store.Store, _ store.Lease) error {
 			_, err := database.Sightings(t.Context(), facts.Update{})

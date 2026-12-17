@@ -11,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/render"
 )
 
@@ -186,7 +187,7 @@ func (r revision) load(ctx context.Context, files []string) ([]render.File, erro
 	}
 	loaded, failures := make([]render.File, len(files)), make([]error, len(files))
 	slots := make(chan struct{}, simultaneousReads)
-	var group sync.WaitGroup
+	var group guard.Group
 	for index, file := range files {
 		slots <- struct{}{}
 		group.Go(func() {

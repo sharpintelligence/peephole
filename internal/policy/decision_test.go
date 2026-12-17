@@ -532,6 +532,29 @@ func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
 	}
 }
 
+func TestAChangeThatCouldNotBeExaminedHolds(t *testing.T) {
+	t.Parallel()
+
+	subject := goodSnapshot().Subject
+	decision := parse(t, policyText).Broken(subject, now)
+	if decision.Subject != subject || decision.Outcome != policy.Hold || decision.CodeOutcome != policy.Hold || !slices.Equal(codes(decision), []policy.Code{policy.InternalError}) || decision.AwaitsReview() || decision.PolicyVersion == "" || decision.ExpiresAt != nil {
+		t.Errorf("decision = %+v", decision)
+	}
+}
+
+func TestNoApprovalRightAfterAFailure(t *testing.T) {
+	t.Parallel()
+
+	approved := parse(t, policyText).Evaluate(goodSnapshot(), goodVerdict(), now)
+	if held := approved.AfterFailure(); approved.Outcome != policy.Merge || held.Outcome != policy.Hold || held.CodeOutcome != policy.Merge || held.ExpiresAt != nil || !slices.Equal(codes(held), []policy.Code{policy.Recovering}) {
+		t.Errorf("decision = %+v", held)
+	}
+	waiting := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	if after := waiting.AfterFailure(); !slices.Equal(codes(after), codes(waiting)) {
+		t.Errorf("a decision that is no approval became %+v", after)
+	}
+}
+
 func TestAMergeThatCannotBeForeseenHolds(t *testing.T) {
 	t.Parallel()
 

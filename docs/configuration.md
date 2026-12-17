@@ -39,6 +39,7 @@ comments:
 | `reviews.verdict_lifetime` | `14d` | How long an approval counts, `1h` to `60d`. It should outlast your longest soak. A hold never expires. |
 | `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
+| `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
 | `report.*` | off | The weekly report: an issue and a webhook. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
@@ -74,7 +75,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Permission | Access | Used for |
 | --- | --- | --- |
 | Metadata | read | Always needed |
-| Contents | read | Commits, changed files, who pushed to the branch; with `reviews.enabled` all files of the head commit |
+| Contents | read | Commits, changed files, who pushed to the branch, charts and manifests to render; with `reviews.enabled` all files of the head commit |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 

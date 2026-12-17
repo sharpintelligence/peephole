@@ -29,6 +29,9 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `registry` | Downloads images by digest, in the worker |
 | `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
+| `rendering` | Finds the charts and kustomizations an update changes and what they need |
+| `render`, `renderworker`, `sandbox` | The contract with the render worker, the worker, and how it confines helm and kustomize |
+| `manifest` | Compares rendered resources |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | Verdict schema, review questions, the bundle a reviewer gets |
 | `material` | Collects the diff, release notes and mentions for that bundle |
@@ -201,6 +204,10 @@ Images are read by a separate worker, because an image can attack the program th
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
+
+## Can it be rolled back
+
+peephole renders what an update changes before and after, in a separate worker without credentials, and looks for changes that stay after a rollback. The result is the `rollback` field of the facts. It does not decide whether an update may merge. Whoever requests or performs the merge must treat everything except `reversible`, including a missing result, as not reversible. See [Which updates cannot be rolled back](rollback.md).
 
 ## When a reviewer is asked
 

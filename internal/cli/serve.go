@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/render"
+	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/report"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
@@ -77,11 +80,14 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			return err
 		}
 	}
+	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules)
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
-		Releases:     upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules),
-		Modules:      modules,
-		Enrichers:    append([]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}}, enrichers(settings, gitHub, database, logger)...),
+		Releases: releases, Modules: modules,
+		Enrichers: slices.Concat(
+			[]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}},
+			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
+		),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
@@ -118,6 +124,16 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 type endpoint struct {
 	address string
 	handler http.Handler
+}
+
+func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases *upstream.Resolver, logger *slog.Logger) []controller.Enricher {
+	if settings.Rendering == nil {
+		return nil
+	}
+	return []controller.Enricher{rendering.New(rendering.Options{
+		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{}},
+		Rules: settings.Rendering.Repositories, Label: settings.Rendering.NotReversibleLabel, Logger: logger,
+	})}
 }
 
 func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {

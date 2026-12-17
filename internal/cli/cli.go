@@ -9,6 +9,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
 	"github.com/sharpintelligence/peephole/internal/config"
+	"github.com/sharpintelligence/peephole/internal/sandbox"
 )
 
 // Exit codes returned by Run.
@@ -22,6 +23,7 @@ const (
 	programName    = "peephole"
 	versionCommand = "version"
 	serveCommand   = "serve"
+	workerCommand  = "render-worker"
 	configCommand  = "config"
 	reportCommand  = "report"
 	validateAction = "validate"
@@ -38,6 +40,7 @@ Usage:
 
 Commands:
   serve --config <file>             watch pull requests and report decisions
+  render-worker [listen address]    render charts and kustomizations for another peephole
   report --config <file> [--week <week>]
                                     print the report of a week, like 2026-W07, "last" (the default) or "current"
   config validate --config <file>   check the configuration and its policy file
@@ -73,6 +76,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runVersion(rest, stdout, stderr, build)
 	case serveCommand:
 		return runServe(ctx, rest, stderr, build)
+	case workerCommand:
+		return runRenderWorker(ctx, rest, stderr)
+	case sandbox.EnterCommand:
+		return sandbox.Enter(strings.Join(rest, " "), stderr)
 	case scanTokenCommand:
 		return runScanToken(rest, stdout, stderr)
 	case scanWorkerCommand:

@@ -283,6 +283,9 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 		c.gatherer.markIncomplete(ctx, &snapshot, "reviewer verdict", err)
 		verdict = nil
 	}
+	if snapshot.Rollback != nil {
+		snapshot.Rollback.Raise(verdict.RollbackReasons()...)
+	}
 	decision := c.options.Policy.Evaluate(snapshot, verdict, c.options.Now())
 	var offering error
 	if c.options.Reviews != nil {

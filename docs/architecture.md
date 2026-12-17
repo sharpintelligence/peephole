@@ -224,6 +224,26 @@ A change is offered for review only if nothing but the soak and the verdict itse
 
 Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
 
+### What the merge will contain
+
+GitHub keeps a trial merge of every pull request, but does not renew it when the base branch moves. peephole therefore works the merge out itself, from the files of three commits: the newest one of the base branch, the head of the pull request, and the commit both started from. A file only one side changed is taken from that side. For a branch of one ordinary commit, merging, squashing and rebasing all do that.
+
+If it cannot be known this way, the update is held with the reason `base-changed`. That ends when the bot rebases the branch:
+
+- a file the pull request changes was changed, removed or got another mode on the base branch as well. Git might join the lines of both, and nobody has judged the result,
+- the base branch moved and the pull request adds or removes files,
+- the base branch moved and the pull request has more than one commit. A rebase repeats every commit, so a change that a later commit takes back can still undo something on the base branch,
+- the pull request contains a merge commit, which a rebase leaves out,
+- the base branch already has a part of the pull request.
+
+Every file is compared with its hash, also one that is read on its own. If one differs, or a name in the repository is not valid text or stands there twice, the update needs a person.
+
+The files are read once as an archive and then kept in memory for up to 8 repositories, at most 32 MB packed each. When the base branch moves, only files with new content are read, or a new archive if more than 50 have to be. Measured on a repository with 6,500 files over 25 moves of its base branch, that was about five requests for each pull request and move, with the archive read four times in all. While nothing moves, nothing is read.
+
+The search is repeated right before an approval counts, against the base branch of that moment. **One gap remains:** an approval names the commit of the base branch that was searched, as `searched_base`, but nothing checks it when the pull request is merged. If someone pushes to the base between the last search and the merge, the merge contains that commit too, and it can bring an old pin or a change to the same file that nobody compared. The gap is as long as the time from the decision to the merge, at most the 15 minutes an approval lives. Only the merger can close it, by refusing when the base branch is not at that commit.
+
+**Other facts belong to an older base.** Required checks ran for the head commit, perhaps against the base of that day, and what a rollback would change is rendered from the commit the branch started from. Neither is repeated when the base branch moves. If your checks depend on what else is on the base branch, require branches to be up to date before merging.
+
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
 The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.

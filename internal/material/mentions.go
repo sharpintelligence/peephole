@@ -1,12 +1,9 @@
 package material
 
 import (
-	"archive/tar"
 	"bytes"
 	"cmp"
-	"compress/gzip"
-	"errors"
-	"io"
+	"context"
 	"maps"
 	"path"
 	"slices"
@@ -14,14 +11,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
 
 const (
-	maxUnpackedBytes   = 1 << 30
-	maxSearchedFile    = 16 << 20
 	maxMentionBytes    = 128 << 10
 	maxMentionsPerFile = 300
 	maxMentionLine     = 1000
@@ -33,8 +29,8 @@ const (
 	modulesFile        = ".gitmodules"
 	leftOutOfArchive   = "export-ignore"
 
+	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
 	mentionsTooLarge  = "a file is too large to search"
-	mentionsUnpacked  = "the repository is too large to search completely"
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
@@ -114,61 +110,76 @@ type fileMentions struct {
 }
 
 // addMentions also returns the pins that still have the old content of an
-// updated image.
-func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, error) {
-	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
+// updated image. What is found is in the order of the paths, wherever a file
+// was read from.
+func (d *Desk) addMentions(ctx context.Context, material *review.Material, files []github.TreeEntry, base string, snapshot facts.Snapshot) ([]review.Obstacle, error) {
+	files = slices.SortedFunc(slices.Values(files), func(first, second github.TreeEntry) int { return strings.Compare(first.Path, second.Path) })
+	for index, entry := range files {
+		if strings.ContainsRune(entry.Path, utf8.RuneError) || index > 0 && files[index-1].Path == entry.Path {
+			material.Miss(review.MentionsSection, nameNotClear, entry.Path)
+		}
+	}
+	objects, err := needed(files)
 	if err != nil {
 		return nil, err
 	}
-	limited := &io.LimitedReader{R: unpacked, N: maxUnpackedBytes}
-	files := tar.NewReader(limited)
+	repository, err := d.provide(ctx, snapshot.Subject.Repository, base, objects)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string][]int{}
+	for index, entry := range files {
+		if searchable(entry) {
+			paths[entry.SHA] = append(paths[entry.SHA], index)
+		}
+	}
 	wanted := needlesFor(snapshot.Updates)
 	nearby := withPublishers(wanted, snapshot.Updates)
+	results := make([]inFile, len(files))
+	err = repository.contents(objects, func(object string, content []byte) {
+		for _, index := range paths[object] {
+			name := files[index].Path
+			looked := wanted
+			if slices.ContainsFunc(snapshot.Files, func(changed string) bool { return path.Dir(changed) == path.Dir(name) }) {
+				looked = nearby
+			}
+			result := &results[index]
+			result.leftBehind = oldPins(name, content, snapshot.Updates)
+			if canHideOldPin(name, content, snapshot.Updates) {
+				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
+			}
+			changed := slices.Contains(snapshot.Files, name)
+			var settings []int
+			if changed {
+				settings = settingsIn(name, content, snapshot.Updates)
+			}
+			result.mentions = search(&result.gaps, name, content, looked, changed, settings)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	var found []fileMentions
 	var leftBehind []review.Obstacle
-	for {
-		header, err := files.Next()
-		if errors.Is(err, io.EOF) {
-			break
+	for index, result := range results {
+		if entry := files[index]; entry.Regular() && !searchable(entry) {
+			material.Miss(review.MentionsSection, mentionsTooLarge, entry.Path)
 		}
-		if err != nil && limited.N <= 0 {
-			material.Miss(review.MentionsSection, mentionsUnpacked, "")
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if header.Typeflag != tar.TypeReg {
-			continue
-		}
-		_, name, _ := strings.Cut(header.Name, "/")
-		if header.Size > maxSearchedFile {
-			material.Miss(review.MentionsSection, mentionsTooLarge, name)
-			continue
-		}
-		content, err := io.ReadAll(files)
-		if err != nil {
-			return nil, err
-		}
-		leftBehind = append(leftBehind, oldPins(name, content, snapshot.Updates)...)
-		if canHideOldPin(name, content, snapshot.Updates) {
-			material.Miss(review.MentionsSection, mentionsMerges, name)
-		}
-		looked := wanted
-		if slices.ContainsFunc(snapshot.Files, func(changed string) bool { return path.Dir(changed) == path.Dir(name) }) {
-			looked = nearby
-		}
-		changed := slices.Contains(snapshot.Files, name)
-		var settings []int
-		if changed {
-			settings = settingsIn(name, content, snapshot.Updates)
-		}
-		if mentions := search(material, name, content, looked, changed, settings); mentions.relevance > unrelated {
-			found = append(found, mentions)
+		material.Gaps = append(material.Gaps, result.gaps.Gaps...)
+		leftBehind = append(leftBehind, result.leftBehind...)
+		if result.mentions.relevance > unrelated {
+			found = append(found, result.mentions)
 		}
 	}
 	keepMostRelevant(material, found)
 	return leftBehind, nil
+}
+
+// inFile is what one file says about the updates.
+type inFile struct {
+	leftBehind []review.Obstacle
+	gaps       review.Material
+	mentions   fileMentions
 }
 
 func keepMostRelevant(material *review.Material, found []fileMentions) {

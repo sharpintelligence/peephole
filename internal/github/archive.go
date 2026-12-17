@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 )
 
 const publicVisibility = "public"
-
-var errNoTrialMerge = errors.New("GitHub has no trial merge of the pull request")
 
 // Archive downloads the files of a commit as a gzip-compressed tar archive.
 // An archive larger than the limit for any answer is ErrIncomplete.
@@ -44,40 +41,6 @@ func (c *Client) Public(ctx context.Context, credentialRepository, name string) 
 		return false, fmt.Errorf("read repository: %w", err)
 	}
 	return repository.Private != nil && !*repository.Private && repository.Visibility == publicVisibility, nil
-}
-
-// MergeCommit is GitHub's trial merge of a pull request.
-type MergeCommit struct {
-	SHA  string
-	Base string
-	Head string
-}
-
-// MergeCommit returns the trial merge of an open pull request and the two
-// commits it joins. It can be behind for a moment after either of them moved.
-func (c *Client) MergeCommit(ctx context.Context, repository string, number int) (MergeCommit, error) {
-	var pull struct {
-		SHA string `json:"merge_commit_sha"`
-	}
-	if _, err := c.get(ctx, repository, c.endpoint(nil, repositoryEndpoint(repository, "pulls", strconv.Itoa(number))...), &pull); err != nil {
-		return MergeCommit{}, fmt.Errorf("read trial merge: %w", err)
-	}
-	if pull.SHA == "" {
-		return MergeCommit{}, errNoTrialMerge
-	}
-	var commit struct {
-		Parents []struct {
-			SHA string `json:"sha"`
-		} `json:"parents"`
-	}
-	if _, err := c.get(ctx, repository, c.endpoint(nil, repositoryEndpoint(repository, "git", "commits", pull.SHA)...), &commit); err != nil {
-		return MergeCommit{}, fmt.Errorf("read trial merge: %w", err)
-	}
-	const joined = 2
-	if len(commit.Parents) != joined {
-		return MergeCommit{}, errNoTrialMerge
-	}
-	return MergeCommit{SHA: pull.SHA, Base: commit.Parents[0].SHA, Head: commit.Parents[1].SHA}, nil
 }
 
 // BranchHead returns the newest commit of a branch.

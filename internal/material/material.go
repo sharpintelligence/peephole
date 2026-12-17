@@ -75,8 +75,8 @@ type Desk struct {
 //
 // The repository is searched again whenever the base branch moved, before a
 // review is handed out and before an approval counts. The git tags that prove
-// a version are compared with their first use every time. The decision is
-// usable even with an error.
+// a version are compared with their first use at the same moments, so not
+// while an approved change soaks. The decision is usable even with an error.
 func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
 	awaits := decision.AwaitsReview()
 	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, awaits)

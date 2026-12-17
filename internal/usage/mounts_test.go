@@ -44,7 +44,7 @@ func TestWhatAComposeServiceIsGiven(t *testing.T) {
 		"named volumes":          {"services: {web: {image: nginx, volumes: ['data:/data', /cache, {type: volume, source: data, target: /d}, {type: tmpfs, target: /t}]}}", nil},
 		"outside":                {"services: {web: {image: nginx, volumes: ['/etc/ssl:/ssl', '~/x:/x', '../../../up:/up']}}", []usage.Mount{{Path: "/etc/ssl", Reason: usage.OutsideRepository}, {Path: "~/x", Reason: usage.OutsideRepository}, {Path: "../../../up", Reason: usage.OutsideRepository}}},
 		"variables":              {"services: {web: {image: nginx, volumes: ['${DIR:-./conf}:/a', {type: bind, source: './$X', target: /x}]}}", []usage.Mount{{Path: "${DIR:-./conf}:/a", Reason: usage.PathHasVariable}, {Path: "./$X", Reason: usage.PathHasVariable}}},
-		"environment, secrets":   {"services: {web: {image: nginx, env_file: [web.env, {path: b.env}], secrets: [key, {source: two}], volumes: ['./plain:/run/secrets/k']}}", append(shown("apps/web/plain", "apps/web/web.env", "apps/web/b.env"), usage.Mount{Path: "secret key", Reason: usage.DeclaredSecret}, usage.Mount{Path: "secret two", Reason: usage.DeclaredSecret})},
+		"environment, secrets":   {"services: {web: {image: nginx, env_file: [web.env, {path: b.env}], secrets: [key, {source: two}], volumes: ['./plain:/run/secrets/k']}}", append(shown("apps/web/plain", "apps/web/web.env", "apps/web/b.env"), usage.Mount{Path: "secret key", Reason: usage.DeclaredPrivate}, usage.Mount{Path: "secret two", Reason: usage.DeclaredPrivate})},
 		"variable in the target": {"services: {web: {image: nginx, volumes: ['./a:${T}/a', 'data:${T}/b']}}", shown("apps/web/a")},
 		"one environment file":   {"services: {web: {image: nginx, env_file: web.env}}", shown("apps/web/web.env")},
 		"config without file":    {"services: {web: {image: nginx, configs: [main, gone]}}\nconfigs: {main: {content: x}}", []usage.Mount{{Path: "config main", Reason: usage.NoFileNamed}, {Path: "config gone", Reason: usage.NoFileNamed}}},
@@ -103,10 +103,14 @@ func TestWhatAKustomizationGeneratesForAWorkload(t *testing.T) {
 		"partly":                {"resources: [./job.yaml]\nconfigMapGenerator: [{name: conf, files: [nginx.conf]}, {name: conf, files: [second.conf]}]", append(shown("jobs/nginx.conf", "jobs/second.conf"), missing("joined", "environment", "single")...)},
 		"workload not listed":   {"resources: [other.yaml]\nconfigMapGenerator: [{name: conf, files: [nginx.conf]}]", missing("conf", "joined", "environment", "single")},
 		"no kustomization":      {"", missing("conf", "joined", "environment", "single")},
-		"broken kustomization":  {"resources: [", missing("conf", "joined", "environment", "single")},
-		"several kustomization": {"resources: [job.yaml]\n---\nresources: [job.yaml]", missing("conf", "joined", "environment", "single")},
+		"broken kustomization":  {"resources: [", append(missing("conf", "joined", "environment", "single"), usage.Mount{Path: "jobs/kustomization.yml", Reason: usage.CannotBeRead})},
+		"several kustomization": {"resources: [job.yaml]\n---\nresources: [job.yaml]", append(missing("conf", "joined", "environment", "single"), usage.Mount{Path: "jobs/kustomization.yml", Reason: usage.CannotBeRead})},
 	} {
-		if got := mounts("jobs/job.yaml", workload, "docker.io/nginx", map[string]string{"jobs/kustomization.yml": test.kustomization}); !slices.Equal(got, test.want) {
+		others := map[string]string{}
+		if test.kustomization != "" {
+			others["jobs/kustomization.yml"] = test.kustomization
+		}
+		if got := mounts("jobs/job.yaml", workload, "docker.io/nginx", others); !slices.Equal(got, test.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, test.want)
 		}
 	}

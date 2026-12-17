@@ -58,7 +58,7 @@ func mountsOf(manifests *usage.Manifests, updates []facts.Update) []usage.Mount 
 // each as a whole or not at all. What is not shown is listed with the reason.
 // Only a file that is named itself and too long is a gap: a directory can hold
 // anything, and an encrypted file can never be shown.
-func addMounted(material *review.Material, repository *kept, files []github.TreeEntry, mounts []usage.Mount) error {
+func addMounted(material *review.Material, repository *kept, files []github.TreeEntry, mounts []usage.Mount, secrets []string) error {
 	material.Mounted = []review.MountedFile{}
 	objects := map[string]bool{}
 	for _, mount := range mounts {
@@ -75,7 +75,7 @@ func addMounted(material *review.Material, repository *kept, files []github.Tree
 			return err
 		}
 	}
-	shelf := shelf{material: material, contents: contents, left: maxMountedBytes}
+	shelf := shelf{material: material, contents: contents, secrets: secrets, left: maxMountedBytes}
 	var directories []usage.Mount
 	for _, mount := range mounts {
 		entries := below(files, mount)
@@ -126,6 +126,7 @@ func bytesIn(entries []github.TreeEntry) int64 {
 type shelf struct {
 	material *review.Material
 	contents map[string][]byte
+	secrets  []string
 	left     int
 }
 
@@ -140,7 +141,12 @@ func (s *shelf) has(name string) bool {
 // read returns a file as it would be shown, or why it cannot be.
 func (s *shelf) read(entry github.TreeEntry) (shown review.MountedFile, reason string) {
 	content := s.contents[entry.SHA]
+	isDeclared := slices.ContainsFunc(s.secrets, func(secret string) bool {
+		return secret == "." || entry.Path == secret || strings.HasPrefix(entry.Path, secret+"/")
+	})
 	switch {
+	case isDeclared:
+		return shown, usage.DeclaredPrivate
 	case !entry.Regular():
 		return shown, notRegular
 	case isEncrypted(content):

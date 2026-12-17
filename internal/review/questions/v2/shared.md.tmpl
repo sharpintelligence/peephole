@@ -51,7 +51,7 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mounted}}
 END UNTRUSTED {{.Fence}}
 
-Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named volumes and Kubernetes Secrets.
+Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named and temporary volumes, Kubernetes Secrets and other kinds of volumes of a workload.
 {{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:

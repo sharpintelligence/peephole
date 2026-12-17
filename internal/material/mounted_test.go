@@ -64,6 +64,33 @@ func TestAnEncryptedFileIsNamedAndNeverShown(t *testing.T) {
 	}
 }
 
+func TestADeclaredSecretIsWithheldWhereverItTurnsUp(t *testing.T) {
+	t.Parallel()
+
+	const declared = "\nsecrets: {db: {file: ./keys/db.txt}, all: {file: ./private}}\nconfigs: {c: {file: keys/db.txt}}\n"
+	for name, service := range map[string]string{
+		"directory":          "secrets: [db], volumes: ['./keys:/run/keys']",
+		"whole directory":    "volumes: ['.:/app']",
+		"file":               "volumes: ['./keys/db.txt:/x']",
+		"environment":        "env_file: keys/db.txt",
+		"config":             "configs: [c]",
+		"declared directory": "volumes: ['./private/deep/db.txt:/x']",
+	} {
+		for place, files := range map[string]map[string]string{
+			"same file":       {composeFile: "services: {side: {image: busybox, secrets: [db]}, web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}" + declared},
+			"another file":    {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/prod.yaml": "services: {web: {}}" + declared},
+			"a kustomization": {composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', " + service + "}}\nconfigs: {c: {file: keys/db.txt}}\n", "web/kustomization.yaml": "secretGenerator: [{name: s, files: [key=keys/db.txt, private]}]"},
+		} {
+			maps.Copy(files, map[string]string{"web/keys/db.txt": "canary", "web/private/deep/db.txt": "canary", "web/keys/plain.txt": "plain"})
+			found, prompts := mountedBy(t, "", files)
+			text := prompts[2].Text
+			if strings.Contains(text, "canary") || !strings.Contains(text, "db.txt: a Compose file or a kustomization declares it as a secret") || found.obstacles != "" || strings.Contains(name, "directory") && name != "declared directory" && !strings.Contains(text, "plain.txt:1: plain") {
+				t.Errorf("%s, %s: obstacles %q\n%s", name, place, found.obstacles, text)
+			}
+		}
+	}
+}
+
 func TestEveryOtherFileIsShownAsItIs(t *testing.T) {
 	t.Parallel()
 
@@ -92,6 +119,7 @@ func TestWhatIsMissingIsTheLastThingSaid(t *testing.T) {
 		"absent":             {"./a:/a", nil, "web/a: it is not in the repository"},
 		"outside":            {"/a:/a", nil, "/a: it is outside the repository"},
 		"another Compose":    {"", map[string]string{"web/prod.yaml": "services: {web: {ports: [80]}}"}, "web/prod.yaml: not followed: this Compose file"},
+		"unknown key":        {"", map[string]string{composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', later: 1}}"}, "web/compose.yaml, service web, key later: not followed"},
 		"another service":    {"", map[string]string{composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', extends: base}}"}, "service web: not followed"},
 	} {
 		_, prompts := mountedBy(t, test.volumes, test.files)

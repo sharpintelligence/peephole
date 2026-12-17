@@ -177,13 +177,14 @@ For an action these are the steps that use it, the job of each without its other
 - In a Compose file: bind mounts, `configs` and environment files (`env_file`) of the service. Paths are read from the directory of the file.
 - In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
 
-Each file is shown whole or not at all. An encrypted file is never shown. peephole recognises SOPS, age, git-crypt and Ansible Vault by their own marks. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
+Each file is shown whole or not at all. A file encrypted with SOPS, age, git-crypt or Ansible Vault is never shown; each has its own mark. A file that a Compose file declares under `secrets`, or a kustomization under `secretGenerator`, is not shown either, whichever way the container gets it, unless the declared path has a variable or leads through a link. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
 
 What was found and is not shown, or not followed, is listed with the reason in `withheld`:
 
 - a path that is outside the repository, depends on a variable, leads through a link or is not there,
 - a link, a file that is not text, a directory whose files do not fit together, and what a Compose file declares under `secrets`,
 - a service that takes settings or volumes from another one (`extends`, `volumes_from`) and has the image on either side, and `include`,
+- every key of the Compose file, of the service or of the kustomization beside the workload that is not on a list of keys known to leave alone what is mounted, such as `develop`, `patches` or `components`, or a ConfigMap generator with a `behavior` other than `create`. A key that peephole does not know is listed too,
 - a kustomization elsewhere that builds on the directory or file with the image, and a Compose file that can be used together with this one: one that names it, or one above, beside or below it with the same service.
 
 These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.

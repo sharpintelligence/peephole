@@ -23,15 +23,19 @@ type Manifests struct {
 }
 
 // Add keeps a file if it is one with an updated image, a kustomization or can
-// be a Compose file. One that cannot be read counts as empty.
+// be a Compose file. One that cannot be read counts as empty, but a
+// kustomization is remembered as such.
 func (m *Manifests) Add(file string, content []byte, updated bool) {
 	isKustomization := slices.Contains(render.KustomizationNames, path.Base(file))
 	if !isKustomization && !change.IsYAML(file) || !updated && (len(content) > maxManifestBytes || !isKustomization && !composeWords.Match(content)) {
 		return
 	}
 	documents, err := decodeAll(content)
-	if err != nil {
+	if err != nil && !isKustomization {
 		return
+	}
+	if err != nil {
+		documents = nil
 	}
 	if m.documents == nil {
 		m.documents = map[string][]any{}
@@ -43,18 +47,21 @@ func (m *Manifests) files() []string {
 	return sortedKeys(m.documents)
 }
 
-// kustomizationIn returns the one kustomize would read in a directory.
-func (m *Manifests) kustomizationIn(directory string) fields {
+// kustomizationIn returns the one kustomize would read in a directory, and
+// its path. The path is empty if there is none, and the content is nil if it
+// cannot be read.
+func (m *Manifests) kustomizationIn(directory string) (file string, content fields) {
 	for _, name := range render.KustomizationNames {
-		if documents, present := m.documents[path.Join(directory, name)]; present {
+		file := path.Join(directory, name)
+		if documents, present := m.documents[file]; present {
 			if len(documents) != 1 {
-				return nil
+				return file, nil
 			}
 			content, _ := documents[0].(fields)
-			return content
+			return file, content
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // namedBy returns what a kustomization in a directory builds on.
@@ -83,7 +90,8 @@ func (m *Manifests) overlays(file string) []string {
 			if directory == path.Dir(file) || slices.Contains(found, name) || !slices.Contains(render.KustomizationNames, path.Base(name)) {
 				continue
 			}
-			named := namedBy(directory, m.kustomizationIn(directory))
+			_, content := m.kustomizationIn(directory)
+			named := namedBy(directory, content)
 			if slices.ContainsFunc(named, func(target string) bool { return slices.Contains(reached, target) }) {
 				found, reached, grown = append(found, name), append(reached, directory), true
 			}
@@ -186,7 +194,15 @@ func (m *Manifests) Mounts(file string, update facts.Update) []Mount {
 		found.composeProject(document)
 		found.workload(document)
 	}
-	found.configMaps(m.kustomizationIn(found.directory))
+	beside, content := m.kustomizationIn(found.directory)
+	found.configMaps(content)
+	switch {
+	case !found.isWorkload || beside == "":
+	case content == nil:
+		found.leaveOut(beside, CannotBeRead)
+	default:
+		found.kustomizationKeysOf(beside, content)
+	}
 	if !found.known {
 		found.leaveOut(file, NoContainerFound)
 	}

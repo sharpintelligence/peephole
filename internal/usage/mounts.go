@@ -19,13 +19,15 @@ const (
 	NoContainerFound  = "no container of the image was found in this file, so what it mounts is not known"
 	PathHasVariable   = "its path depends on a variable"
 	OutsideRepository = "it is outside the repository"
-	DeclaredSecret    = "the Compose file declares it as a secret"
+	DeclaredPrivate   = "a Compose file or a kustomization declares it as a secret"
 	RemoteAddress     = "it is an address outside the repository"
 	NoFileNamed       = "no file is named for it"
 	NotGenerated      = "the kustomization next to the workload does not generate it, or does not list the workload"
 	HasLiterals       = "the kustomization sets some of its values itself"
 	TakesFromService  = "not followed: it takes settings or volumes from another service"
 	IncludesOthers    = "not followed: the Compose file includes other files"
+	KeyNotFollowed    = "not followed: this key is not on the list of those known to leave alone what is mounted"
+	CannotBeRead      = "not followed: it cannot be read"
 	IsOverlay         = "not followed: this kustomization builds on the file with the image and can add, replace or remove what is shown"
 	OtherCompose      = "not followed: this Compose file can be used together with the one that has the image, and can add, replace or remove what is shown"
 )
@@ -75,6 +77,7 @@ type mounts struct {
 	image      string
 	known      bool
 	services   []string
+	isWorkload bool
 	configured []string
 	list       []Mount
 }
@@ -124,8 +127,9 @@ func (m *mounts) composeProject(document any) {
 		}
 		m.known = true
 		m.services = append(m.services, name)
+		m.serviceKeysOf(name, service)
 		for _, volume := range listOf(service["volumes"]) {
-			m.composeVolume(volume)
+			m.composeVolume(name, volume, project)
 		}
 		configs, _ := project["configs"].(fields)
 		for _, used := range listOf(service["configs"]) {
@@ -141,23 +145,32 @@ func (m *mounts) composeProject(document any) {
 			m.local(nameIn(used, "path"))
 		}
 		for _, used := range listOf(service["secrets"]) {
-			m.leaveOut(secretPrefix+nameIn(used, "source"), DeclaredSecret)
+			m.leaveOut(secretPrefix+nameIn(used, "source"), DeclaredPrivate)
 		}
 	}
 	for _, name := range connected(services, m.services) {
 		m.leaveOut(servicePrefix+name, TakesFromService)
 	}
-	if len(m.services) > 0 && project["include"] != nil {
+	if len(m.services) == 0 {
+		return
+	}
+	if project["include"] != nil {
 		m.leaveOut("include", IncludesOthers)
 	}
+	m.composeKeysOf(project)
 }
 
 // composeVolume tells a path from the name of a volume as Compose does: a path
 // begins with a dot, a slash or a tilde.
-func (m *mounts) composeVolume(volume any) {
+func (m *mounts) composeVolume(service string, volume any, project fields) {
 	source := nameIn(volume, "source")
 	if long, isLong := volume.(fields); isLong {
-		if kind := word(long, "type"); kind != bindMount {
+		switch kind := word(long, "type"); {
+		case slices.Contains(volumeKindsWithoutFiles, kind):
+			m.namedVolume(source, project)
+			return
+		case kind != bindMount:
+			m.notFollowed(servicePrefix + service + ", volume " + source)
 			return
 		}
 	} else {
@@ -168,10 +181,21 @@ func (m *mounts) composeVolume(volume any) {
 		}
 		source = before
 		if !hasTarget || !strings.ContainsAny(source[:min(1, len(source))], "./~") {
+			m.namedVolume(source, project)
 			return
 		}
 	}
 	m.local(source)
+}
+
+// namedVolume only looks whether options of a driver can make it a directory of
+// the repository.
+func (m *mounts) namedVolume(name string, project fields) {
+	volumes, _ := project["volumes"].(fields)
+	volume, _ := volumes[name].(fields)
+	if volume["driver_opts"] != nil {
+		m.notFollowed("volume " + name + ", key driver_opts")
+	}
 }
 
 // workload looks for pods wherever they stand in a document.
@@ -185,7 +209,7 @@ func (m *mounts) workload(node any) {
 		for _, key := range []string{"containers", "initContainers"} {
 			for _, entry := range listOf(typed[key]) {
 				if container, _ := entry.(fields); m.runsImage(container) {
-					m.known = true
+					m.known, m.isWorkload = true, true
 					m.podContainer(container, listOf(typed["volumes"]))
 				}
 			}
@@ -248,18 +272,27 @@ func (m *mounts) configMaps(content fields) {
 }
 
 func (m *mounts) generator(name string, generator fields) {
+	for _, written := range filesOf(generator) {
+		m.local(written)
+	}
+	if len(listOf(generator["literals"])) > 0 {
+		m.leaveOut(configMapPrefix+name, HasLiterals)
+	}
+}
+
+// filesOf returns the paths a generator reads, as they are written.
+func filesOf(generator fields) []string {
+	var found []string
 	for _, key := range []string{"files", "envs", "env"} {
 		for _, entry := range listOf(generator[key]) {
 			written, _ := entry.(string)
 			if _, file, renamed := strings.Cut(written, assignment); renamed {
 				written = file
 			}
-			m.local(written)
+			found = append(found, written)
 		}
 	}
-	if len(listOf(generator["literals"])) > 0 {
-		m.leaveOut(configMapPrefix+name, HasLiterals)
-	}
+	return found
 }
 
 // listOf returns the entries of a list, or a single value as a list.

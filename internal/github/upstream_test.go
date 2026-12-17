@@ -2,9 +2,9 @@ package github_test
 
 import (
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -18,7 +18,7 @@ const (
 
 func recorded(t *testing.T, name string) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join("testdata", "fork", name+".json"))
+	content, err := fs.ReadFile(os.DirFS("testdata/fork"), name+".json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"io/fs"
 	"os"
 	"regexp"
 	"testing"
@@ -15,7 +16,7 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 	}
 	var tests []byte
 	for _, name := range []string{"decision_test.go", "datasources_test.go"} {
-		content, err := os.ReadFile(name)
+		content, err := fs.ReadFile(os.DirFS("."), name)
 		if err != nil {
 			t.Fatal(err)
 		}

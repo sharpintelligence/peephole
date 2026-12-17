@@ -209,6 +209,13 @@ func TestExactReasonsForActions(t *testing.T) {
 		}, []string{"commit-not-on-branch (needs-person): acme/tools v1.2.4: the commit is not on the default branch and 2 release branches of its repository. GitHub shows commits that exist only in a fork in the same way"}},
 		"tag moved to this commit":         {func(s *facts.Snapshot) { s.Updates[0].Release.OtherContent = true }, []string{"tag-moved (needs-person): acme/tools v1.2.4: peephole saw the tag point to another commit as well, so it was moved"}},
 		"tag moved away after a long time": {moved(func(*facts.Release) {}), []string{"tag-moved (needs-person): acme/tools v1.2.4: peephole saw the tag point to another commit as well, so it was moved"}},
+		"tag moved away": {func(s *facts.Snapshot) {
+			s.Updates[0].Release.Content, s.Updates[0].Release.OtherContent = facts.ContentDiffers, true
+		}, []string{
+			"content-mismatch (needs-person): acme/tools v1.2.4: the pinned content is not what the registry serves for this version",
+			"soaking (hold): acme/tools v1.2.4: starts when the registry serves this content",
+			"tag-moved (needs-person): acme/tools v1.2.4: peephole saw the tag point to another commit as well, so it was moved",
+		}},
 		"same version again": {func(s *facts.Snapshot) {
 			s.Updates[0].Kind, s.Updates[0].OldVersion = version.Digest, "v1.2.4"
 			scanned(s)

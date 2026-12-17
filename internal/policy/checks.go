@@ -381,7 +381,11 @@ func withdrawn(release facts.Release) (string, bool) {
 }
 
 func contentDiffers(release facts.Release) (string, bool) {
-	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
+	text := "the pinned content is not what the registry serves for this version"
+	if !release.OtherContent {
+		text += ", and peephole never saw it there"
+	}
+	return text, release.Content == facts.ContentDiffers
 }
 
 func contentUnverified(release facts.Release) (string, bool) {

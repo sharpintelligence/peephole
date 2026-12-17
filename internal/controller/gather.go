@@ -331,6 +331,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	switch {
 	case seen.FirstSeenAt.IsZero():
 	case release.Content == facts.ContentDiffers && update.Datasource != facts.Container:
+		release.OtherContent = seen.OtherContent
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:

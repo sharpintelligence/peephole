@@ -6,12 +6,13 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
 func TestRememberedDiffsAreLimited(t *testing.T) {
 	t.Parallel()
 
-	g := gatherer{diffs: map[string]reading{}}
+	g := gatherer{policy: &policy.Policy{}, diffs: map[string]reading{}}
 	for index := range maxRememberedDiffs + 1 {
 		if _, err := g.analyze(t.Context(), facts.Subject{HeadSHA: strconv.Itoa(index)}, github.Comparison{}); err != nil {
 			t.Fatal(err)

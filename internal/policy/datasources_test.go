@@ -69,6 +69,7 @@ func everyCheck() map[policy.Code]spoiled {
 		noPlatforms = "an action is one program for all platforms, and every new advisory about it counts on its own"
 		noAction    = "every module is an update of its own, with its content checked against the checksum log"
 		noImage     = "an image has a scan of its contents instead"
+		notListed   = "only the tags of images are listed to find newer releases; staying behind one is not checked here yet"
 		tagMoves    = "image tags are rebuilt as a matter of course, so other checks judge a moved one"
 	)
 	return map[policy.Code]spoiled{
@@ -107,6 +108,8 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.TagWentBack:         {every: moved(func(r *facts.Release) { r.WentBack = true })},
 		policy.TagWasMissing:       {every: moved(func(r *facts.Release) { r.MissingAt = now })},
 		policy.QuicklyReplaced:     {every: moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt })},
+		policy.NewerRelease:        {facts.Container: release(func(r *facts.Release) { r.Newer = []facts.NewerTag{{Version: "1.2.5"}} }), facts.GitHubActions: notListed, facts.Go: notListed},
+		policy.TagsUnlisted:        {facts.Container: release(func(r *facts.Release) { r.TagsListed = false }), facts.GitHubActions: notListed, facts.Go: notListed},
 		policy.Soaking:             {every: release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-day) })},
 		policy.AdvisoriesUnscanned: {every: scan(func(a *facts.UpdateAdvisories) { a.Unscanned = "no answer" })},
 		policy.ScanImpossible:      {every: scan(func(a *facts.UpdateAdvisories) { a.Unscanned, a.Final = "never", true })},

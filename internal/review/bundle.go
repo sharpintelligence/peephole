@@ -284,6 +284,7 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images and Actions what kinds of update there are.
 type promptData struct {
+	Newer      string
 	Images     bool
 	Actions    bool
 	Settings   bool
@@ -339,6 +340,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
 		withheld, whole := fit(describeWithheld(material))
@@ -377,6 +379,21 @@ func describeUpdates(snapshot facts.Snapshot) string {
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
+}
+
+// describeNewer names the newest release of the line of each image that is not at it.
+func describeNewer(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	for index, update := range snapshot.Updates {
+		if len(update.Release.Newer) > 0 {
+			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	fitted, _ := fit(text.String())
+	return fitted
 }
 
 // describeContents lists the facts with the names that belong to them. The

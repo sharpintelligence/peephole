@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: heath
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: heath
+  template:
+    metadata:
+      labels:
+        app: heath
+    spec:
+      containers:
+        - name: heath
+          image: ghcr.io/acme-example/heath:3.25@sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d

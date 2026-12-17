@@ -13,6 +13,12 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Update}}
 END UNTRUSTED {{.Fence}}
 {{end}}
+{{define "newer"}}{{if .Newer}}
+Higher versions of the same line that the registry also lists, numbered as in the update:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Newer}}
+END UNTRUSTED {{.Fence}}
+{{end}}{{end}}
 {{define "diff"}}
 The diff:
 BEGIN UNTRUSTED {{.Fence}}

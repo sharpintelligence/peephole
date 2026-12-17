@@ -45,6 +45,10 @@ const (
 	ReleaseSuperseded   Code = "release-superseded"
 	ContentMismatch     Code = "content-mismatch"
 	ContentUnverified   Code = "content-unverified"
+	ContentGone         Code = "content-gone"
+	TagWentBack         Code = "tag-went-back"
+	TagWasMissing       Code = "tag-was-missing"
+	QuicklyReplaced     Code = "quickly-replaced"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	ScanImpossible      Code = "scan-impossible"
@@ -108,6 +112,10 @@ var compiledChecks = []compiledCheck{
 	{ReleaseSuperseded, Hold, releasesThat(superseded)},
 	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
+	{ContentGone, Hold, releasesThat(contentGone)},
+	{TagWentBack, Hold, releasesThat(tagWentBack)},
+	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
+	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{ScanImpossible, NeedsPerson, examination.scanImpossible},
@@ -352,12 +360,12 @@ func superseded(release facts.Release) (string, bool) {
 }
 
 func contentDiffers(release facts.Release) (string, bool) {
-	return "the pinned content is not what the registry serves for this version", release.Content == facts.ContentDiffers
+	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
 }
 
 func contentUnverified(release facts.Release) (string, bool) {
 	answered := release.Availability == facts.Available || release.Availability == facts.Unsupported
-	return "nothing to compare the pinned content with", answered && release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers
+	return "nothing to compare the pinned content with", answered && !slices.Contains(comparedStates, release.Content)
 }
 
 func releasesThat(problem releaseProblem) func(examination) []string {

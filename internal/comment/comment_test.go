@@ -156,3 +156,20 @@ func TestDigest(t *testing.T) {
 		t.Error("the digest does not identify the text")
 	}
 }
+
+func TestNotesAreQuotedAndLimited(t *testing.T) {
+	t.Parallel()
+
+	decision := policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge}
+	for range 25 {
+		decision.Notes = append(decision.Notes, "the tag of @somebody has moved on")
+	}
+	text := comment.Render(decision, facts.Snapshot{}, 1)
+	if !strings.Contains(text, "**Also good to know**\n\n- `the tag of @somebody has moved on`\n") || strings.Count(text, "moved on") != 25 || strings.Contains(text, "more") {
+		t.Errorf("comment = %s", text)
+	}
+	decision.Notes = append(decision.Notes, "one", "another")
+	if text := comment.Render(decision, facts.Snapshot{}, 1); !strings.Contains(text, "- and 2 more\n") || strings.Contains(text, "another") {
+		t.Errorf("comment = %s", text)
+	}
+}

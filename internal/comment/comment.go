@@ -16,6 +16,7 @@ import (
 const (
 	nameLimit   = 120
 	detailLimit = 240
+	noteLimit   = 400
 	listLimit   = 25
 	quoteLimit  = 600
 	digestShown = 19
@@ -45,6 +46,16 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 				break
 			}
 			write("- %s (%s): %s\n", reason.Code, outcomeText[reason.Outcome], safetext.Code(reason.Detail, detailLimit))
+		}
+	}
+	if len(decision.Notes) > 0 {
+		write("\n**Also good to know**\n\n")
+		for index, note := range decision.Notes {
+			if index == listLimit {
+				write("- and %d more\n", len(decision.Notes)-listLimit)
+				break
+			}
+			write("- %s\n", safetext.Code(note, noteLimit))
 		}
 	}
 	if len(snapshot.Updates) > 0 {

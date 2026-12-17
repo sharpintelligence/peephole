@@ -14,12 +14,11 @@ import (
 )
 
 const (
-	ociScheme       = "oci://"
-	digestAlgorithm = "sha256:"
-	chartLayer      = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
-	chartManifest   = "application/vnd.oci.image.manifest.v1+json"
-	indexFile       = "index.yaml"
-	gitHubArchives  = "https://codeload.github.com"
+	ociScheme      = "oci://"
+	chartLayer     = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+	chartManifest  = "application/vnd.oci.image.manifest.v1+json"
+	indexFile      = "index.yaml"
+	gitHubArchives = "https://codeload.github.com"
 )
 
 // Chart downloads one version of a Helm chart and checks it against the hash

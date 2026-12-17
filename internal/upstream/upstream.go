@@ -49,16 +49,18 @@ type Resolver struct {
 
 	mutex   sync.Mutex
 	answers map[string]facts.Release
+	indexes map[string][]platformManifest
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
-	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}}
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}}
 }
 
 // Resolve describes the release an update moves to, from an answer no older
 // than maxAge. The returned release always says how far the lookup got; the
-// error is for the operator's log. FirstSeenAt is left for the caller.
+// error is for the operator's log. Sightings are left for the caller, who has
+// to record ServedDigest. It is set even if a later step of the lookup failed.
 func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	key := cacheKey(update)
 	r.mutex.Lock()
@@ -76,9 +78,9 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
-		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, nil
+		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest}, nil
 	default:
-		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	}
 	r.remember(key, release)
 	return release, nil

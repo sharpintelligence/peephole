@@ -99,6 +99,10 @@ Postgres with a database or schema of its own. `serve` applies its migrations at
 
 Each migration's SHA-256 is recorded when it is applied, and every start compares the applied ones with the files in the binary. A changed file, or a migration the binary does not have (a newer build ran against this database), stops the start with an error that names it: run the build that applied it, or put the file back and add a new migration for the change. A database from before checksums existed is refused the same way and has to be recreated; no release was made without them.
 
+A process that runs while a newer build migrates the database stops working with it, because the newer build can have rules that the older one does not know. Every write checks the schema in its own transaction, under a lock that a migration excludes, so nothing is written after the migration: no claim, verdict or decision, and no hold either. The newer replica examines every pull request again, and a runner whose verdict was refused has to deliver it again while its claim lasts; after that the review is offered anew. The old process says once in its log that a newer peephole has taken over, answers `/readyz` and the runner API with 503 and ends with exit code 1, also if it is the only replica. Started again, it refuses the database as described above. Upgrade by replacing every replica; until the new one is ready there can be a gap.
+
+Builds from before this check do not have it and cannot learn it: upgrading from one of them, stop all its replicas before the first new one starts.
+
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
 ## policy.yaml

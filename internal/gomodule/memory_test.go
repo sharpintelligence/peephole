@@ -34,3 +34,13 @@ func TestHeldHeadIsReplacedOnlyByWhoKnowsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadsOfThePublicKeysHaveShortNames(t *testing.T) {
+	t.Parallel()
+
+	for index, want := range []string{"sum.golang.org+c987407f", "sum.golang.org+033de0ae"} {
+		if got := (&verifiedLog{key: PublicKeys()[index]}).name(); got != want {
+			t.Errorf("name = %q, want %q", got, want)
+		}
+	}
+}

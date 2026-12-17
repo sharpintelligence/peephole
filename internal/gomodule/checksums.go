@@ -68,9 +68,12 @@ type verifiedLog struct {
 	proofs *memory[string, []byte]
 }
 
-// name is the key without its long last part: the server and the key's hash.
+// name is the key without its long last part, which can contain the separator
+// too: it leaves the server and the hash of the key.
 func (l *verifiedLog) name() string {
-	return l.key[:max(strings.LastIndex(l.key, keySeparator), 0)]
+	server, rest, _ := strings.Cut(l.key, keySeparator)
+	hash, _, _ := strings.Cut(rest, keySeparator)
+	return server + keySeparator + hash
 }
 
 func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads) *checksumDatabase {

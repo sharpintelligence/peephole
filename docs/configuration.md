@@ -29,7 +29,7 @@ comments:
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
-| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and the scan API |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
 | `reviews.enabled` | `false` | Offer updates to [runners](runners.md) and use their verdicts |
@@ -78,6 +78,16 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 
 Never give peephole write access to contents. It has no use for it.
 
+### Scan worker
+
+```yaml
+scan:
+  token_hashes: ["sha256:..."]
+  platforms: [linux/amd64, linux/arm64]
+```
+
+Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. List in `platforms` every one that images run on in your installation; both are the default. See [image scans](scanning.md).
+
 ### Database
 
 Postgres with a database or schema of its own. `serve` applies its migrations at start. Several replicas can run: one of them works on a repository at a time. If it crashes, another takes over within `poll_interval` plus ten minutes.
@@ -97,6 +107,8 @@ required_checks:
     - {name: build image, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["registry.example/models/**"]
+advisories:
+  max_database_age: 5d
 release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
 rules:
@@ -113,6 +125,7 @@ rules:
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
 

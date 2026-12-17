@@ -81,8 +81,12 @@ func TestMigrateTwiceAndAtOnce(t *testing.T) {
 	for count := range applied {
 		total += count
 	}
-	if files, err := os.ReadDir("migrations"); err != nil || total != len(files) {
-		t.Errorf("%d migrations were applied by all processes together, want each once", total)
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != len(known) {
+		t.Errorf("%d migrations were applied by all processes together, want each of %d once", total, len(known))
 	}
 	if err := database.Ping(t.Context()); err != nil {
 		t.Error(err)

@@ -62,6 +62,11 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {
 		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
+		for _, scan := range snapshot.Advisories.Updates {
+			if outdated := scan.DataFrom.Add(p.MaxDatabaseAge()); outdated.Before(expiry) {
+				expiry = outdated
+			}
+		}
 		if verdict.ExpiresAt.Before(expiry) {
 			expiry = verdict.ExpiresAt
 		}
@@ -72,15 +77,12 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 
 // oldestAnswer makes an approval expire with the oldest fact it rests on. An
 // answer remembered for longer than approvalLifetime gives an approval that
-// has already expired, so whoever acts on it has to ask again first. It is
-// only asked about approvals, which cannot exist without an advisory scan.
+// has already expired, so whoever acts on it has to ask again first. Image
+// scans are read again for every decision and have an age limit of their own.
 func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
 	oldest := now
 	if snapshot.CollectedAt.Before(oldest) {
 		oldest = snapshot.CollectedAt
-	}
-	if snapshot.Advisories.ScannedAt.Before(oldest) {
-		oldest = snapshot.Advisories.ScannedAt
 	}
 	for _, update := range snapshot.Updates {
 		if update.Release.CheckedAt.Before(oldest) {

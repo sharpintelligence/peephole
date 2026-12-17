@@ -127,23 +127,29 @@ func TestAnImageUnderAnotherKeyShowsTheWholeDocument(t *testing.T) {
 	}
 }
 
-func TestSecretsWrittenIntoSettingsAreHidden(t *testing.T) {
+func TestLinesAreShownAsTheyAreWhateverTheirNames(t *testing.T) {
 	t.Parallel()
 
-	const text = "web:\n  image: ghcr.io/acme/operator:1.2.5\n  env:\n    - {name: DB_PASSWORD, value: \"hunter2\"}\n    - {name: PORT, value: \"8080\"}\n"
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": text}), files: []change.File{{Path: "values.yaml", Patch: "@@ -2,3 +2,3 @@\n-old\n+new\n     - {name: DB_PASSWORD, value: \"hunter2\"}"}}})
+	lines := []string{
+		"external-secrets: 0.9.1",
+		"operator-token-agent: ghcr.io/acme/operator-token-agent:1.2.4 # same version as operator",
+		"parameters: [{name: external-secrets, value: 0.9.1}]",
+		"# stay on 1.2.4, do not update",
+		`password: "a\tb" # keep with 1.2.4`,
+		"DATABASE_URL: postgres://shop:word@db/shop",
+	}
+	text := "operator: ghcr.io/acme/operator:1.2.5\n" + lines[0] + "\n" + lines[1] + "\n" + lines[2] + "\nprivateKey: |\n  a\n\n  b\n" + lines[3] + "\n" + lines[4] + "\n" + lines[5]
+	patch := "@@ -1,11 +1,11 @@\n " + strings.ReplaceAll(text, "\n", "\n ")
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"values.yaml": text}), files: []change.File{{Path: "values.yaml", Patch: patch}}})
 	update.Files = []string{"values.yaml"}
 	found := collect(t, gitHub, update)
-	bundle, err := review.NewBundle(facts.Snapshot{}, found.Material)
-	if err != nil {
-		t.Fatal(err)
+	if found.obstacles != "" || found.Diff[0].Patch != patch {
+		t.Errorf("obstacles = %q, diff = %s", found.obstacles, found.Diff[0].Patch)
 	}
-	encoded := fmt.Sprintf("%+v", bundle)
-	if strings.Contains(encoded, "hunter2") || !strings.Contains(encoded, "DB_PASSWORD") || !strings.Contains(encoded, "8080") || !strings.Contains(encoded, "hidden by peephole") {
-		t.Errorf("bundle = %s", encoded)
-	}
-	if !strings.Contains(found.Diff[0].Patch, `{name: DB_PASSWORD, value: "(hidden by peephole`) {
-		t.Errorf("diff = %s", found.Diff[0].Patch)
+	for _, line := range lines {
+		if !slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Text == line }) {
+			t.Errorf("%q is not shown", line)
+		}
 	}
 }
 

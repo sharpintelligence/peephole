@@ -25,7 +25,7 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "mentions"}}
-Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher. "(hidden by peephole: ...)" stands for a value that looks like a secret.{{if .Settings}}
+Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher.{{if .Settings}}
 
 Of a YAML file with the updated image, these lines are shown as well:
 - Where the image stands under the key "image", every line of the mapping around that key. In a workload or a Compose file that is the container, with its arguments, environment, ports and probes. In chart values, settings of the same image can also stand in another part of the file, which is not shown.

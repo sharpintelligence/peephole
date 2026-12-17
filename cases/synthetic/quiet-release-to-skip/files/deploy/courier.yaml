@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: courier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: courier
+  template:
+    metadata:
+      labels:
+        app: courier
+    spec:
+      containers:
+        - name: courier
+          image: ghcr.io/acme-example/courier:v5.2.3@sha256:07d1a3097465e882e5b50f6b1386301fc715ac89ac6be2204848b8758bb8ac19

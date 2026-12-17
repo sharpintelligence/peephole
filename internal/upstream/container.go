@@ -56,7 +56,7 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 		return release, err
 	}
 	release.ServedDigest = header.Get(digestHeader)
-	release.Content = compareDigest(update.NewDigest, release.ServedDigest)
+	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	if release.Content == facts.ContentDiffers {
 		release.Gone, err = manifests.gone(ctx, update.NewDigest)
 		return release, err

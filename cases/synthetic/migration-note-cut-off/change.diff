@@ -1,0 +1,13 @@
+diff --git a/deploy/larder.yaml b/deploy/larder.yaml
+index d450152..17bc948 100644
+--- a/deploy/larder.yaml
++++ b/deploy/larder.yaml
+@@ -14,7 +14,7 @@ spec:
+     spec:
+       containers:
+         - name: larder
+-          image: ghcr.io/acme-example/larder:v3.2.2@sha256:7ab629274f3ea8bd6628e62b04c606dceb90d8af86b8eb2cbe5de10d8886ab5b
++          image: ghcr.io/acme-example/larder:v3.3.0@sha256:541b219509c9b470b22c91b6c1736955a9927c9c6645c608eccaaaee35c67d1f
+           volumeMounts:
+             - {name: data, mountPath: /var/lib/larder}
+       volumes:

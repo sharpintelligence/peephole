@@ -199,6 +199,7 @@ func (v verdicts) Verdict(_ context.Context, subject facts.Subject) (*review.Ver
 }
 
 type fixture struct {
+	database *store.Store
 	gitHub   *fakeGitHub
 	releases *fakeReleases
 	options  controller.Options
@@ -215,6 +216,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	published := time.Now().Add(-30 * 24 * time.Hour)
 	f := &fixture{
+		database: database,
 		gitHub:   newGitHub(),
 		releases: &fakeReleases{release: facts.Release{Availability: facts.Available, PublishedAt: &published, CheckedAt: time.Now().Add(time.Hour), Content: facts.ContentMatches, ServedDigest: "sha256:" + strings.Repeat("b", 64)}},
 		registry: &metrics.Registry{},

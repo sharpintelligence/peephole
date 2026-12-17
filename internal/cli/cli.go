@@ -23,6 +23,7 @@ const (
 	versionCommand = "version"
 	serveCommand   = "serve"
 	configCommand  = "config"
+	reportCommand  = "report"
 	validateAction = "validate"
 	configFlag     = "--config"
 	helpCommand    = "help"
@@ -37,6 +38,8 @@ Usage:
 
 Commands:
   serve --config <file>             watch pull requests and report decisions
+  report --config <file> [--week <week>]
+                                    print the report of a week, like 2026-W07, "last" (the default) or "current"
   config validate --config <file>   check the configuration and its policy file
   token create --config <file> <name>   create a runner token and print it once
   token list --config <file>        list runner tokens without their secrets
@@ -46,6 +49,11 @@ Commands:
   scan-token                        create a token for a scan worker
   scan-worker --server <url> --token-file <file> --work-dir <directory>
                                     scan container images for a peephole server
+  replay run --cases <directory> [--runs <n>] [--json <file>] [-- <command>]
+                                    score the code checks and a reviewer on recorded updates
+  replay report <file>...           compare the results of several runs
+  replay capture --repository <owner/name> --number <n> --expect <outcome> --why <text> --output <directory>
+                                    record a pull request as a case
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -69,12 +77,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runScanToken(rest, stdout, stderr)
 	case scanWorkerCommand:
 		return runScanWorker(ctx, rest, stderr)
+	case reportCommand:
+		return runReport(ctx, rest, stdout, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
 	case tokenCommand:
 		return runToken(ctx, rest, stdout, stderr)
 	case reviewerCommand:
 		return runReviewer(ctx, rest, stderr)
+	case replayCommand:
+		return runReplay(ctx, rest, stdout, stderr, build)
 	case helpCommand, shortHelpFlag, longHelpFlag:
 		return runHelp(rest, stdout, stderr)
 	default:

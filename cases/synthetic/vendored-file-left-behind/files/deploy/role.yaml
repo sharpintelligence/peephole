@@ -1,0 +1,9 @@
+# Copied from https://github.com/acme-example/turnstile/releases/download/v0.8.1/role.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: turnstile
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]

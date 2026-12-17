@@ -1,0 +1,10 @@
+diff --git a/deploy/granary.yaml b/deploy/granary.yaml
+index 2eafa89..4a7295a 100644
+--- a/deploy/granary.yaml
++++ b/deploy/granary.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: granary
+-          image: ghcr.io/acme-example/granary:17.5-bookworm20260301@sha256:c4c1217b839ebfbe19ee072b52d3d57fad96fcae1b72711634a770ee26d63a87
++          image: ghcr.io/acme-example/granary:17.2-trixie20260501@sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d

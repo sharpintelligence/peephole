@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: steward-backup
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: steward-backup
+  template:
+    metadata:
+      labels:
+        app: steward-backup
+    spec:
+      containers:
+        - name: steward-backup
+          image: ghcr.io/acme-example/steward:v2.6.0

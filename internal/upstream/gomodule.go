@@ -25,7 +25,7 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 	if update.NewDigest == published.ModuleFile {
 		release.ServedDigest = published.ModuleFile
 	}
-	release.Content = compareDigest(update.NewDigest, release.ServedDigest)
+	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	claimed, err := r.modules.ClaimedTime(ctx, subject)
 	if err != nil {
 		return release, moduleError(err)

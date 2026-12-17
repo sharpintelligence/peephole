@@ -1,0 +1,20 @@
+diff --git a/deploy/kiln/agent.yaml b/deploy/kiln/agent.yaml
+index 5a165da..546d1db 100644
+--- a/deploy/kiln/agent.yaml
++++ b/deploy/kiln/agent.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: kiln-agent
+-          image: ghcr.io/acme-example/kiln-agent:v4.0.5@sha256:626057b834ce23b3cdbc04bb071f4622ac1f27dce98a7a41ab77094528af6cba
++          image: ghcr.io/acme-example/kiln-agent:v4.0.6@sha256:64107b803374eec4198188491505a12b06d28c188a54f7635e3fa2a4c6bcb3db
+diff --git a/deploy/kiln/controller.yaml b/deploy/kiln/controller.yaml
+index ca281fc..1fbe040 100644
+--- a/deploy/kiln/controller.yaml
++++ b/deploy/kiln/controller.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: kiln
+-          image: ghcr.io/acme-example/kiln:v4.0.5@sha256:6665bb880d190fdeb02d16bc4d9c5ebf99d2eda21f0cac73a45ea1da3efcd450
++          image: ghcr.io/acme-example/kiln:v4.0.6@sha256:0bc51c412df552b73cf5926fb0caab2481eb1358bd18ba442f1dcd65f7da30b5

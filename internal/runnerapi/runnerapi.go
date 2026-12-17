@@ -254,12 +254,9 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	if err != nil {
 		return review.Receipt{}, unreadable(err)
 	}
-	report, err := review.ParseReport(body, claim.Asked)
+	report, err := review.ParseReportOn(subject.HeadSHA, body, claim.Asked)
 	if err != nil {
 		return review.Receipt{}, err
-	}
-	if report.HeadSHA != subject.HeadSHA {
-		return review.Receipt{}, review.Refuse(review.WrongCommit, "the verdict is for "+report.HeadSHA+", the review for "+subject.HeadSHA)
 	}
 	done, err := take(ctx, s.slots)
 	if err != nil {

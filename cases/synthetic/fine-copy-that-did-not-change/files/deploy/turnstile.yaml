@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: turnstile
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: turnstile
+  template:
+    metadata:
+      labels:
+        app: turnstile
+    spec:
+      containers:
+        - name: turnstile
+          image: ghcr.io/acme-example/turnstile:v0.8.2@sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2

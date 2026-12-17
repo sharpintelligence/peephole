@@ -20,7 +20,9 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `controller` | Polls, gathers facts, records, reports |
 | `github` | GitHub client and credentials |
 | `change` | Reads the changed files: image and chart updates, and everything else that changed |
-| `upstream` | Asks registries about an image or chart |
+| `gomodule` | Works out which Go modules a change moves, and checks their hashes |
+| `govulndb` | Compares known vulnerabilities of Go modules |
+| `upstream` | Asks registries about an image, chart or Go module |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
@@ -51,7 +53,7 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Only updates of **container images pinned by tag and digest** in files known to deploy or build something:
+Two kinds of updates: **Go modules**, if a rule names them, as described in [Go modules](#go-modules), and **container images pinned by tag and digest** in files known to deploy or build something:
 
 - Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
 - `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
@@ -60,7 +62,7 @@ Only updates of **container images pinned by tag and digest** in files known to 
 This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
-- **Package manifests and lock files of every language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
+- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
 - CI workflows and encrypted secrets. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
@@ -86,9 +88,60 @@ The text comes from the git objects the comparison names, not from the path, bec
 
 One limit remains: peephole cannot know whether a chart uses the `digest` in its values.
 
+## Go modules
+
+peephole reads `go.mod` and `go.sum` with the Go project's own parser and repeats the version selection of the go command. It does not run the go command, and never runs or downloads code of the pull request or of a module. The only other input is the `go.mod` files on the public module proxy.
+
+**Only versions may change in `go.mod`.** Everything that is not a requirement must be the same before and after: `go`, `toolchain`, `godebug`, `retract`, `tool`, `ignore` and the module name. Then peephole puts the new versions into the old text and takes out the lines of indirect requirements that are gone. The result must be the new text exactly, so a comment, a moved line or an unknown statement needs a person. A new requirement and a missing direct one do too.
+
+**Every module that moves is an update of its own**, with its own soak, rule and vulnerability check, also if `go.mod` does not name it. peephole computes the version of every module in the graph, before and after:
+
+1. Start with the requirements of `go.mod`, and read the `go.mod` file of each.
+2. Follow their requirements further only where a module is for a Go version before 1.17, as the go command does (graph pruning).
+3. Of all versions required of a module, the highest is selected.
+
+Every `go.mod` file that is read must have the hash `go.sum` names, so the proxy cannot influence the result. `go.mod` must require at least what the others ask for, and a Go version that is new enough for all of them.
+
+| What happens to a module | Result |
+| --- | --- |
+| Higher version | An update. `kinds` applies. A version without a tag, such as `v0.0.0-20260101000000-abcdefabcdef`, can contain anything and counts as `major`, before or after. |
+| Lower version | A person |
+| New in the graph, or its code enters the build for the first time | A person |
+| Requirement gone, module still in the graph | A person: the requirement may have held its version up |
+| Gone from the graph | Recorded in the log and the comment |
+
+**Modules that are not built.** Many modules in the graph only take part in the selection. If `go.sum` has no hash of the content of a module, the go command refuses to use any code of it. Such a module is recorded as not built, and treated like any other.
+
+This is certain only for a build with `-mod=readonly`, the default, that never adds hashes. `go get`, `go mod tidy` and `-mod=mod` add them, and then code is compiled that `go.sum` did not name. peephole cannot see whether a repository does this. If yours does not, list it in [`unbuilt_modules_need_no_rule`](configuration.md#modules-that-are-not-built). A higher version of such a module then needs no rule, and it does not matter if another version followed quickly. It still needs the checksum, the soak and the vulnerability check. The soak is that of the rule that matches, or else the longest of all rules. A lower version or a new module still needs a person.
+
+If `go.sum` has the hash of the content although `go.mod` does not require the module, for example for the tests of a dependency, only the source code could show whether it is compiled. peephole does not read it, so such a module counts as built and needs a rule.
+
+**`go.sum`** may only have lines the go command writes, each once. A new hash must be one the new build uses, and the hash of a version cannot change. Every new hash is compared with the [checksum database](https://sum.golang.org), not only with the proxy. The answer must be in the database's signed log, signed with both keys the go command has built in, and the log must continue the one peephole saw before. Its newest state is kept in the database. Hashes that were there before and are no longer needed may stay or go.
+
+**When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held. Retractions are read from the version the go command takes as the latest. The proxy could hide one by leaving that version out of its list.
+
+If another patch release followed within 72 hours by the publisher's dates, the version may have been broken. It is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. Waiting longer would change nothing, because an update bot rarely raises an indirect module further. The reason says which version followed and when, whether today's version is older than both, which known vulnerabilities the later one fixes, and why the version was retracted, if it was.
+
+**Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
+
+**A reviewer** is not asked about Go modules yet, because peephole does not collect their release notes. With `reviews.enabled`, such a pull request needs a person for that reason, whatever the code checks say.
+
+**Private modules.** Nobody is asked about a module that
+
+- matches `go.private_modules`,
+- belongs to the owner of the repository (the second part of its path, as in `github.com/acme/lib`),
+- is on a host that is an IP address, has no dot, or ends in `.internal`, `.local`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`, `.localhost` or `.private`,
+- or is the module of the repository itself.
+
+If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module.
+
+These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a graph of more than 10,000 modules; a `go.mod` file of a module of more than 1 MB; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll. If one says that a version does not exist, a person is needed, and peephole asks again at the next poll, because a very new version can be missing for a while.
+
+peephole does not check that the result compiles. Your required checks do that.
+
 ## Is it newer
 
-An update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
+A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
 ## Is the content genuine
 
@@ -96,7 +149,7 @@ A compromised bot could pin a digest that has nothing to do with the tag next to
 
 Tags of base images are often rebuilt before a soak is over. peephole therefore records every answer a registry gives it: this image and tag served this digest at this time. If the tag serves something else today but peephole saw it serve the pinned digest before, the content is genuine. Only these observations count as proof, never the pull request, the bot, a label of the image or a date its publisher wrote. If peephole first looked after the tag had moved, there is no observation and a person is needed.
 
-The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time wait for a full soak.
+The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. For Go modules see [above](#go-modules). A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time wait for a full soak.
 
 A version is also held when the registry no longer has it.
 
@@ -122,7 +175,7 @@ The bot can also replace the digest in the pull request while it soaks. See [how
 
 ## Known vulnerabilities
 
-Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md).
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead.
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

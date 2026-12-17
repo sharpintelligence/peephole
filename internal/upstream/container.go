@@ -160,7 +160,7 @@ func (r *Resolver) helm(ctx context.Context, update facts.Update) (facts.Release
 		return release, errMissing
 	}
 	if release.ClaimedAt != nil {
-		release.SupersededBy = replacement(update.NewVersion, *release.ClaimedAt, others)
+		release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, *release.ClaimedAt, others)
 	}
 	return release, nil
 }

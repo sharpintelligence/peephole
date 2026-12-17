@@ -76,11 +76,16 @@ func (e *Enricher) Name() string {
 	return enricherName
 }
 
-// Enrich looks up every update. A missing scan leaves that update unscanned.
+// Enrich looks up every update that has no entry yet. A missing scan leaves
+// that update unscanned.
 // It fails if ctx ended or a file of the repository cannot be read.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	report := &facts.AdvisoryReport{}
 	for _, update := range snapshot.Updates {
+		if known, found := snapshot.Advisories.For(update); found {
+			report.Updates = append(report.Updates, known)
+			continue
+		}
 		entry := facts.UpdateAdvisories{Update: update.Key()}
 		scan, err := e.scan(ctx, update)
 		var unscanned *UnscannedError

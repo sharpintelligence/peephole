@@ -16,6 +16,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/govulndb"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -57,6 +59,11 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	public := guardedhttp.NewClient()
+	modules := gomodule.NewClient(gomodule.Options{
+		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
+		LogHeads: database,
+	})
 	registry := &metrics.Registry{}
 	endpoints := []endpoint{{settings.Listen, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger)}}
 	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
@@ -69,8 +76,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
-		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
-		Enrichers:    enrichers(settings, gitHub, database, logger),
+		Releases:     upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules),
+		Modules:      modules,
+		Enrichers:    append([]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}}, enrichers(settings, gitHub, database, logger)...),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})

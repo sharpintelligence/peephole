@@ -78,6 +78,17 @@ END UNTRUSTED {{.Fence}}
 
 Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named and temporary volumes, Kubernetes Secrets and other kinds of volumes of a workload.
 {{end}}{{end}}
+{{define "rebuilt"}}{{if .Rebuilt}}
+These have new content under the same tag and no release notes: {{.Rebuilt}}. That is not a gap. Code compared the old and the new image for every platform that is scanned, and what it found stands in place of notes. It has established for each of them:
+- The release of the distribution is the same.
+- Every package is still there, and none has a lower version in the order of its distribution. None has another epoch, major or minor version, except for versions that are dates, and systemd. Packages that are new are listed.
+- No program is gone.
+- The configuration (user, entrypoint, command, variables, ports, volumes and every other entry) is the same, apart from entries that only describe the build.
+- Every file of an updated or new package has the checksum that the package database of the image lists, and every link of one that changed or is new leads straight to such a file of the same package, in its own directory and with a name that begins with that of the link. No file that the database lists for one is missing, apart from documentation, manuals and translations, and from what was missing before.
+- No other file differs, apart from those that every build of an image writes anew. Code has read them and found what is expected there.
+
+It has not established what changed inside the packages that have another version, what a new package does, or that any of their files are the ones the distribution published: the package database is part of the image, and whoever publishes it can change both. Extended attributes of files, such as the capabilities of a program, were not compared.
+{{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:
 {{range .Contents}}- {{.}}

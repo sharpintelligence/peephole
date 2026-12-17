@@ -75,7 +75,7 @@ Other packages without a usable version are listed as not judged.
 
 ## New content under the same tag
 
-When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say what changed, because there are none. The difference between the two images can. peephole records for every such update whether newer packages explain all of it. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
+When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no release notes say what changed. The difference between the two images can. If newer packages explain all of it, the update needs no release notes, and code [settles the questions about migrations and breaking changes](runners.md#verdict), saying what stays unknown. Otherwise it goes to a person with the reason `review-impossible`, which names every difference that is not explained. If release notes or git tags already settle what the new content is, they count as before. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
 
 | Part | Explained if |
 | --- | --- |
@@ -104,9 +104,11 @@ Being on the list is not enough. Apart from the two exceptions in it, the file m
 
 So an image needs a person if a package brings another installation script, or if any other log comes or goes. That is stricter than necessary for honest images, and it is meant to be.
 
+The soak, the [vulnerability rule](#when-vulnerabilities-hold) and every other check apply as always, and so does the reviewer's verdict.
+
 **What nobody can see here:** the package database is part of the image, so whoever publishes it can forge the list of packages, their files and the checksums together. Nothing is compared with what the distribution published, and what changed inside updated packages is not known. Extended attributes, such as the capabilities of a program, are not compared either.
 
-Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained.
+Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained. With a [release source](configuration.md#release-sources) for such an image, a tag that names a full version needs no explanation.
 
 ## The scan worker
 
@@ -144,7 +146,7 @@ The worker needs HTTPS to the internet, and access to peephole. It downloads ima
 
 ### What a stolen scan token can do
 
-Claim scans and answer them. A false answer can hide a new vulnerability. It cannot approve anything or shorten a soak: every other check and the reviewer's verdict are still required.
+Claim scans and answer them. A false answer can hide a new vulnerability. It can also make [new content under the same tag](#new-content-under-the-same-tag) look explained by newer packages. Then no person is asked, code settles what release notes would say, and a reviewer is told that the comparison is established. It cannot approve anything or shorten a soak: every other check and the reviewer's verdict are still required.
 
 ### Scan API
 

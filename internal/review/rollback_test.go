@@ -2,6 +2,7 @@ package review_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -27,6 +28,8 @@ func TestAVerdictOnlyRaisesTheRiskOfARollback(t *testing.T) {
 		"no verdict yet":                {nil, nil},
 		"no migration, low risk":        {verdict(review.LowRisk, no), nil},
 		"code answered the question":    {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.No}), nil},
+		"code explained the update":     {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.Explained}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"code explained one of two":     {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.No}, review.Finding{Question: review.Migrations, Answer: review.Explained}), []facts.RollbackCode{facts.MigrationUnclear}},
 		"nobody answered it":            {verdict(review.LowRisk, nil), []facts.RollbackCode{facts.MigrationUnclear}},
 		"another question is answered":  {verdict(review.LowRisk, nil, review.Finding{Question: review.CompanionPins, Answer: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
 		"a migration":                   {verdict(review.LowRisk, &review.Answer{Reply: review.Yes, Claims: sourced}), []facts.RollbackCode{facts.RaisedByReviewer}},
@@ -45,6 +48,9 @@ func TestAVerdictOnlyRaisesTheRiskOfARollback(t *testing.T) {
 			var got []facts.RollbackCode
 			for _, reason := range report.Reasons[len(start):] {
 				got = append(got, reason.Code)
+				if byCode := strings.HasPrefix(name, "code explained"); (reason.Source == "code") != byCode {
+					t.Errorf("%s: source = %q", name, reason.Source)
+				}
 				if reason.Detail == "" || slices.Contains([]string{"@maintainer"}, reason.Detail) {
 					t.Errorf("%s: detail = %q", name, reason.Detail)
 				}

@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: larder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: larder
+  template:
+    metadata:
+      labels:
+        app: larder
+    spec:
+      containers:
+        - name: larder
+          image: ghcr.io/acme-example/larder:v3.4.1@sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+          env:
+            - {name: LARDER_STORE, value: "sqlite"} # one file in the volume of the shop

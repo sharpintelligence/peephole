@@ -36,7 +36,7 @@ func TestAPlainRebuildIsExplained(t *testing.T) {
 
 	got := advisory.JudgeRebuild([]advisory.Image{rebuilt()})
 	platform := []string{"linux/amd64"}
-	want := &facts.Rebuild{Replaced: 9, Harmless: []facts.ImageChange{
+	want := &facts.Rebuild{Rules: 1, Replaced: 9, Harmless: []facts.ImageChange{
 		{Kind: facts.FilesDiffer, Platforms: platform, Names: []string{"/var/lib/dpkg/status (text)"}, Total: 1},
 		{Kind: facts.SettingsChanged, Platforms: platform, Names: []string{`created "2026-01-01".."2026-02-01"`}, Total: 1},
 	}}

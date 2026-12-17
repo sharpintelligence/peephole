@@ -78,8 +78,9 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 
 // addNotes adds the notes of every release the new image can contain and the
 // old one did not. For a rebuild of the same version there are none, and it
-// returns the git tags of the source that prove that.
-func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (proofs []store.TagProof, err error) {
+// returns the git tags of the source that prove that. If neither is possible,
+// a rebuild that newer packages explain needs no notes either.
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, scan facts.UpdateAdvisories, number int, material *review.Material) (proofs []store.TagProof, err error) {
 	if !onlyDigest(update) {
 		return nil, d.addVersionNotes(ctx, repository, update, material)
 	}
@@ -95,12 +96,15 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 		}
 	}
 	switch {
-	case !known && fullVersion.MatchString(update.NewVersion):
-		material.Miss(review.NotesSection, sourceUnknown, describe(update))
-	case !known || len(possible.Gaps) > 0:
-		material.Miss(review.NotesSection, tagNotFull, describe(update))
-	default:
+	case known && len(possible.Gaps) == 0:
 		material.ReleaseNotes = possible.ReleaseNotes
+	case scan.Rebuild.Explained():
+		material.Rebuilt = append(material.Rebuilt, number)
+		missCutChanges(material, update, scan)
+	case !known && fullVersion.MatchString(update.NewVersion):
+		missRebuild(material, sourceUnknown, update, scan.Rebuild)
+	default:
+		missRebuild(material, tagNotFull, update, scan.Rebuild)
 	}
 	return nil, nil
 }
@@ -216,14 +220,26 @@ func onlyDigest(update facts.Update) bool {
 // establishRebuilds answers what only release notes could say when every image
 // is a rebuild of the same version. Upstream then migrated nothing. What the
 // rebuild itself can break is a question, unless the scanner saw that the image
-// kept its distribution, its packages and their major versions.
+// kept its distribution, its packages with their major versions, and its settings.
+//
+// Newer packages that explain every difference settle both questions as well,
+// with an answer that says what stays unknown.
 func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapshot facts.Snapshot) {
 	unchanged := slices.DeleteFunc(slices.Clone(rebuilt), func(update facts.Update) bool { return !plainRebuild(snapshot.Advisories, update) })
 	answer := func(settled []facts.Update) review.Reply {
-		if len(settled) == len(snapshot.Updates) {
+		switch {
+		case len(settled)+len(material.Rebuilt) < len(snapshot.Updates):
+			return ""
+		case len(material.Rebuilt) > 0:
+			return review.Explained
+		default:
 			return review.No
 		}
-		return ""
+	}
+	for _, number := range material.Rebuilt {
+		scan := scanOf(snapshot, snapshot.Updates[number-1])
+		material.Establish(explainedFinding(review.Migrations, answer(rebuilt), snapshot.Updates[number-1], scan))
+		material.Establish(explainedFinding(review.BreakingChanges, answer(unchanged), snapshot.Updates[number-1], scan))
 	}
 	for _, update := range rebuilt {
 		material.Establish(review.Finding{Question: review.Migrations, Answer: answer(rebuilt), Text: sameVersion, Detail: describe(update)})
@@ -237,7 +253,7 @@ func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapsh
 
 func plainRebuild(report *facts.AdvisoryReport, update facts.Update) bool {
 	scan, scanned := report.For(update)
-	return scanned && scan.Unscanned == "" && !slices.ContainsFunc(scan.Changes, func(change facts.ImageChange) bool { return change.Kind.Disruptive() })
+	return scanned && scan.Unscanned == "" && keepsSettings(scan.Rebuild) && !slices.ContainsFunc(scan.Changes, func(change facts.ImageChange) bool { return change.Kind.Disruptive() })
 }
 
 // release is one version of an upstream repository and the tags it has.

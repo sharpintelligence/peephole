@@ -247,7 +247,7 @@ func TestOtherLinesAreReadInPartsOfTheirOwn(t *testing.T) {
 		parts int
 	}{"short notes": {releases(noteBytes), 3}, "notes in two parts": {releases(noteBytes*2, noteBytes*2), 4}} {
 		update := facts.Update{Datasource: facts.Container, Package: "registry.example/web", OldVersion: "1.2.3", NewVersion: "1.2.4"}
-		bundles, err := review.NewBundles(facts.Snapshot{Updates: []facts.Update{update}}, review.Material{ReleaseNotes: test.notes, Mentions: named, OtherLines: lines, NotShown: []review.NotShown{{Path: "keys.yaml", Reason: "it is encrypted"}}})
+		bundles, err := review.NewBundles(facts.Snapshot{Updates: []facts.Update{update}}, review.Material{ReleaseNotes: test.notes, Mentions: named, OtherLines: lines, Rebuilt: []int{1}, NotShown: []review.NotShown{{Path: "keys.yaml", Reason: "it is encrypted"}}})
 		if err != nil || len(bundles) != test.parts || len(review.Obstacles(bundles)) != 0 {
 			t.Fatalf("%s: %d parts, obstacles %v, %v", name, len(bundles), review.Obstacles(bundles), err)
 		}
@@ -271,7 +271,7 @@ func TestOtherLinesAreReadInPartsOfTheirOwn(t *testing.T) {
 				if strings.Contains(prompt.Text, "deploy/web.yaml:3: image: web") == isOther || isOther != (len(bundle.Material.Mentions) == 0) {
 					t.Errorf("%s: part %d, %s repeats the lines of the first part, or lacks them", name, bundle.Part, prompt.Question)
 				}
-				if strings.Contains(prompt.Text, "Does anything here speak against this update now") != isOther || strings.Contains(prompt.Text, "Release notes, each with its source") == isOther && prompt.Question != review.CompanionPins {
+				if strings.Contains(prompt.Text, "Does anything here speak against this update now") != isOther || strings.Contains(prompt.Text, "Release notes, each with its source") == isOther && prompt.Question != review.CompanionPins || strings.Contains(prompt.Text, "These have new content under the same tag") == isOther && prompt.Question == review.ShouldExist {
 					t.Errorf("%s: part %d, %s shows the wrong things", name, bundle.Part, prompt.Question)
 				}
 				for _, line := range lines {

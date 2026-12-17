@@ -1,0 +1,9 @@
+diff --git a/images/Dockerfile b/images/Dockerfile
+index 958b033..a0a5a07 100644
+--- a/images/Dockerfile
++++ b/images/Dockerfile
+@@ -1,3 +1,3 @@
+-FROM docker.io/acmeexample/plainos:24.04@sha256:373647369ac9164098931e7499f5ad89831d88227439ba8ea1cb09b6897a09dd
++FROM docker.io/acmeexample/plainos:24.04@sha256:6cc4ffeab521851432878bb7261d3ea8195804fd58c3a55184e61f538b33d021
+ COPY report.sh /usr/local/bin/report.sh
+ ENTRYPOINT ["/usr/local/bin/report.sh"]

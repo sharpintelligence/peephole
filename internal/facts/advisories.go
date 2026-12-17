@@ -1,6 +1,9 @@
 package facts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -186,7 +189,9 @@ type ImageChange struct {
 // that is not, and everything that is not known. Harmless lists the
 // differences that every build of an image makes. Replaced counts the files of
 // packages that have another version, on all platforms.
+// Rules is the version of the rules that decided.
 type Rebuild struct {
+	Rules    int           `json:"rules"`
 	Against  []ImageChange `json:"against,omitempty"`
 	Harmless []ImageChange `json:"harmless,omitempty"`
 	Replaced int           `json:"replaced"`
@@ -195,6 +200,27 @@ type Rebuild struct {
 // Explained reports whether nothing speaks against it. Without a comparison nothing is explained.
 func (r *Rebuild) Explained() bool {
 	return r != nil && len(r.Against) == 0
+}
+
+// RebuildBasis identifies what an explanation of this update rests on. It is a
+// hash of the digests, of every change by name and of the whole Rebuild, which
+// has the version of the rules in Rules. None of it may become a summary: a
+// result that differs in any part has to end what rests on the earlier one. It
+// is empty if nothing is explained.
+func (u UpdateAdvisories) RebuildBasis() string {
+	if !u.Rebuild.Explained() {
+		return ""
+	}
+	encoded, err := json.Marshal(struct {
+		Update  UpdateKey
+		Changes []ImageChange
+		Rebuild *Rebuild
+	}{u.Update, u.Changes, u.Rebuild})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }
 
 // UpdateAdvisories compares what a scanner reports for the old and the new

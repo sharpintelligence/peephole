@@ -32,6 +32,7 @@ const (
 	searchFailed    = "the repository could not be searched again for what belongs together with this change"
 	searchUnknown   = "it is not known which state of the repository the reviewer saw"
 	searchDiffers   = "the base branch changed what the reviewer was shown, so the change is reviewed again"
+	comparisonEnded = "the images were compared again with another result, so the change is reviewed again"
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 )
 
@@ -103,6 +104,8 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	switch {
 	case state.Missing:
 		return d.open(ctx, lease, decision, snapshot)
+	case reviewed && len(decision.Verdict.EndedComparisons(snapshot.Advisories)) > 0:
+		return decision.WithoutApproval(comparisonEnded), d.Store.VoidReview(ctx, lease, state.ReviewID)
 	case reviewed:
 		return d.searchAgain(ctx, lease, decision, snapshot, state)
 	case decision.Outcome == policy.Merge:
@@ -234,7 +237,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}
-		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material)
+		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)
 		if err != nil {
 			return review.Material{}, nil, err
 		}

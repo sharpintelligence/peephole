@@ -39,7 +39,7 @@ just doorstep-contract                                  # the default branch of 
 just doorstep-contract ../doorstep some-branch          # a checkout, with a branch, tag or commit
 ```
 
-It builds doorstep in a temporary clone, with doorstep's own stand-ins for GitHub and Argo CD, and needs a container engine. It is not part of CI. Correct `internal/merger/mergertest` if the answers differ.
+It runs the client and the whole controller. It builds doorstep in a temporary clone, with doorstep's own stand-ins for GitHub and Argo CD, and needs a container engine. It is not part of CI. Correct `internal/merger/mergertest` if the answers differ.
 
 ## Conventions
 

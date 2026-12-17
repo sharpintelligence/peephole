@@ -36,7 +36,7 @@ Never counted on to be here, and not reported as missing: Services, Ingresses, n
 
 Of a workflow with the updated action, these lines are shown as well: every step that uses it, the job of each of these steps without its other steps, and everything outside the jobs. So permissions, environment, container, services and strategy stand where they apply. A permission counts as granted only if these lines show it for that job: those of the job replace those of the workflow.
 
-Never counted on to be here, and not reported as missing: the other steps and other jobs, and so what their outputs hold, the scripts and reusable workflows they run, a workflow that calls this one, which decides about its inputs and secrets and can limit its token, and settings of the repository. Some lines of other steps and jobs can be shown, because they have or stand near a comment, a version or an action. Each stands below the key of its own job and says nothing about the job or step that uses the action.{{end}}
+Never counted on to be here, and not reported as missing: the other steps and other jobs, and so what their outputs hold, the scripts and reusable workflows they run, a workflow that calls this one, which decides about its inputs and secrets and can limit its token, and settings of the repository. Some lines of other steps and jobs can be shown, because they have or stand near a comment, a version or an action. Each stands below the key of its own job and the start of its own step, and says nothing about the job or step that uses the action.{{end}}
 BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}

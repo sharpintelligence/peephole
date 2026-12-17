@@ -93,9 +93,29 @@ func TestKeysAboveALine(t *testing.T) {
 	t.Parallel()
 
 	const workflow = "a: 1\njobs:\n  one:\n    steps:\n      - name: x\n        with:\n          b: 1\n  two:\n    c: |\n      d\n"
-	for line, want := range map[int][]int{1: {1}, 5: {2, 3, 4, 5}, 7: {2, 3, 4, 6, 7}, 10: {2, 8, 9}, 99: nil} {
+	for line, want := range map[int][]int{1: {1}, 5: {2, 3, 4, 5}, 7: {2, 3, 4, 5, 6, 7}, 10: {2, 8, 9, 10}, 99: nil} {
 		if got := usage.Keys([]byte(workflow), []int{line}); !slices.Equal(got, want) {
 			t.Errorf("line %d: %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestKeysAtTheEdges(t *testing.T) {
+	t.Parallel()
+
+	deep := strings.Repeat(" ", 100)
+	for content, test := range map[string]struct {
+		line int
+		want []int
+	}{
+		"a:\n  -\n    -1":                     {3, []int{1, 2}},
+		"a: |":                                {1, []int{1}},
+		"a: |\n\n":                            {1, []int{1, 3}},
+		"a:\n  -\n\n" + deep + "b: 1":         {4, []int{1, 2, 4}},
+		"a:\n  -\n# - c\n    b: 1\n  -\n   c": {4, []int{1, 2, 4}},
+	} {
+		if got := usage.Keys([]byte(content), []int{test.line}); !slices.Equal(got, test.want) {
+			t.Errorf("%q: %v, want %v", content, got, test.want)
 		}
 	}
 }

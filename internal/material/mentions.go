@@ -230,14 +230,13 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	found.relevance = level
 	lines := strings.Split(string(content), "\n")
 	chosen := chooseLines(material, name, lines, wanted, changed)
+	if change.IsWorkflow(name) {
+		chosen = inPlace(content, chosen)
+	}
 	settings = withoutBlank(lines, settings, chosen)
 	if len(settings) > maxMentionsPerFile {
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
-	}
-	if change.IsWorkflow(name) {
-		chosen = underTheirKeys(content, chosen)
-		settings = withoutBlank(lines, settings, chosen)
 	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
 		isSetting := slices.Contains(settings, index)
@@ -266,9 +265,9 @@ func settingsIn(name string, content []byte, updates []facts.Update) []int {
 	return slices.Compact(found)
 }
 
-// underTheirKeys adds the lines with the keys that lines of a workflow stand
-// under. A line of one job would otherwise look like one of the job before it.
-func underTheirKeys(content []byte, indexes []int) []int {
+// inPlace adds the lines that lines of a workflow need to keep their place. One
+// of another job or step would otherwise look like one of the step before it.
+func inPlace(content []byte, indexes []int) []int {
 	lines := make([]int, len(indexes))
 	for position, index := range indexes {
 		lines[position] = index + 1

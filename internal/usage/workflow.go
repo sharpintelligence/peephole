@@ -3,6 +3,7 @@ package usage
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -82,27 +83,75 @@ func valueOf(mapping *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// Keys returns the numbers of the lines with the keys that some lines of a YAML
-// file stand under, from the top of the file down to each of them.
+// Keys returns the numbers of the lines that some lines of a YAML file need to
+// keep their place when nothing else is shown: every key and every start of a
+// list item they stand under. Text in quotes and lists in brackets that go on
+// over several lines come whole, and other text with its first line, which
+// sets the indentation of a block. A line that is added can need others in turn.
 func Keys(content []byte, lines []int) []int {
-	known := layoutOf(content)
-	found := map[int]bool{}
-	for _, document := range known.documents {
-		for _, line := range lines {
-			known.keysAbove(document.Content[0], line, found)
+	known := surroundings{layout: layoutOf(content), text: strings.Split(string(content), "\n"), found: map[int]bool{}}
+	for before := -1; before < len(known.found); {
+		before = len(known.found)
+		for _, document := range known.documents {
+			for _, line := range lines {
+				known.above(document.Content[0], line)
+			}
 		}
+		lines = slices.Sorted(maps.Keys(known.found))
 	}
-	return slices.Sorted(maps.Keys(found))
+	return lines
 }
 
-func (l layout) keysAbove(node *yaml.Node, line int, found map[int]bool) {
-	for _, entry := range elements(node) {
-		if entry.line > line || l.last[entry.value] < line {
+type surroundings struct {
+	layout
+	text  []string
+	found map[int]bool
+}
+
+func (s surroundings) above(node *yaml.Node, line int) {
+	entries := elements(node)
+	if node.Kind == yaml.SequenceNode {
+		for index := range entries {
+			entries[index].line = s.dashOf(entries[index].value)
+		}
+	}
+	for index, entry := range entries {
+		start, value, last := entry.line, entry.value, s.last[entry.value]
+		if start > line || last < line || index+1 < len(entries) && entries[index+1].line <= line {
 			continue
 		}
-		if entry.key != "" {
-			found[entry.line] = true
+		s.found[start] = true
+		switch {
+		case value.Style&(yaml.FlowStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0:
+			for number := start; number <= last; number++ {
+				s.found[number] = true
+			}
+		case value.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+			s.found[s.firstText(value.Line+1)] = true
+		case value.Kind == yaml.ScalarNode && line > value.Line:
+			s.found[value.Line] = true
+		default:
+			s.above(value, line)
 		}
-		l.keysAbove(entry.value, line, found)
 	}
+}
+
+// dashOf finds the dash of a list item, which can stand alone on a line before it.
+func (s surroundings) dashOf(item *yaml.Node) int {
+	line := item.Line
+	for line > 1 {
+		characters := []rune(s.text[line-1])
+		if strings.HasPrefix(strings.TrimSpace(string(characters[:min(len(characters), item.Column-1)])), "-") {
+			break
+		}
+		line--
+	}
+	return line
+}
+
+func (s surroundings) firstText(line int) int {
+	for line < len(s.text) && strings.TrimSpace(s.text[line-1]) == "" {
+		line++
+	}
+	return min(line, len(s.text))
 }

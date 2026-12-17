@@ -24,38 +24,38 @@ func TestUpdates(t *testing.T) {
 		outcome policy.Outcome
 		updates []string
 	}{
-		{"same tag, new content", change.File{Path: "a.yaml", Status: "modified", Before: []byte("image: cache:8@sha256:" + strings.Repeat("a", 64)), After: []byte(fill("image: " + image("cache", "8")))}, policy.Merge, []string{"docker cache 8->8 digest digest in a.yaml"}},
-		{"major update", edited("a.yaml", "image: "+image("web", "1.0.0"), "image: "+image("web", "2.0.0")), policy.NeedsPerson, []string{"docker web 1.0.0->2.0.0 major digest in a.yaml"}},
-		{"downgrade", edited("a.yaml", "image: "+image("web", "1.2.0"), "image: "+image("web", "1.1.0")), policy.NeedsPerson, []string{"docker web 1.2.0->1.1.0 unknown digest in a.yaml"}},
-		{"older build revision", edited("a.yaml", "image: "+image("web", "1.2.3-r5"), "image: "+image("web", "1.2.3-r4")), policy.NeedsPerson, []string{"docker web 1.2.3-r5->1.2.3-r4 unknown digest in a.yaml"}},
-		{"another image", edited("a.yaml", "image: "+image("web", "1.0.0"), "image: "+image("evil", "1.0.1")), policy.NeedsPerson, nil},
-		{"digest of another image", edited("a.yaml", "image: "+image("web", "1.0.0"), "image: web:1.0.1@{evil:1.0.1}"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
-		{"digest removed", edited("a.yaml", "image: "+image("web", "1.0.0"), "image: web:1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in a.yaml"}},
-		{"tag only", edited("a.yaml", "image: web:1.0.0", "image: web:1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in a.yaml"}},
-		{"digest only", edited("a.yaml", "image: web@{web:1}", "image: web@{web:2}"), policy.NeedsPerson, []string{"docker web -> digest digest in a.yaml"}},
-		{"digest added", edited("a.yaml", "image: web:1.0.0", "image: "+image("web", "1.0.1")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
-		{"tag only under another key", edited("a.yaml", "server: web:1.0.0", "server: web:1.0.1"), policy.NeedsPerson, nil},
-		{"tag only in a list", edited("a.yaml", "- web:1.0.0", "- web:1.0.1"), policy.NeedsPerson, nil},
-		{"image in an argument", edited("a.yaml", "- --image="+image("web", "1.0.0"), "- --image="+image("web", "1.0.1")), policy.NeedsPerson, nil},
-		{"digest only under another key", edited("a.yaml", "server: web@{web:1}", "server: web@{web:2}"), policy.NeedsPerson, nil},
-		{"unchanged images around the changed one", edited("a.yaml", "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.0")+"\n- image: "+image("api", "1.0.0"), "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.1")+"\n- image: "+image("api", "1.0.0")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
-		{"image beside a chart version", edited("a.yaml", "chart: c\nversion: 1.0.0\nimage: "+image("web", "1.0.0"), "chart: c\nversion: 1.0.1\nimage: "+image("web", "1.0.1")), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml", "helm c 1.0.0->1.0.1 patch in a.yaml"}},
-		{"text becomes an image", edited("a.yaml", "a: b", "a: "+image("b", "1.0.0")), policy.NeedsPerson, []string{"docker b ->1.0.0 unknown digest in a.yaml"}},
-		{"address", edited("a.yaml", "server: 10.0.0.1", "server: 10.0.0.2"), policy.NeedsPerson, nil},
-		{"number", edited("a.yaml", "replicas: 1", "replicas: 2"), policy.NeedsPerson, nil},
-		{"tag that YAML reads as a number", edited("a.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.2\ndigest: {web:1.2}"), policy.NeedsPerson, nil},
+		{"same tag, new content", change.File{Path: "values.yaml", Status: "modified", Regular: true, Before: []byte("image: cache:8@sha256:" + strings.Repeat("a", 64)), After: []byte(fill("image: " + image("cache", "8")))}, policy.Merge, []string{"docker cache 8->8 digest digest in values.yaml"}},
+		{"major update", edited("values.yaml", "image: "+image("web", "1.0.0"), "image: "+image("web", "2.0.0")), policy.NeedsPerson, []string{"docker web 1.0.0->2.0.0 major digest in values.yaml"}},
+		{"downgrade", edited("values.yaml", "image: "+image("web", "1.2.0"), "image: "+image("web", "1.1.0")), policy.NeedsPerson, []string{"docker web 1.2.0->1.1.0 unknown digest in values.yaml"}},
+		{"older build revision", edited("values.yaml", "image: "+image("web", "1.2.3-r5"), "image: "+image("web", "1.2.3-r4")), policy.NeedsPerson, []string{"docker web 1.2.3-r5->1.2.3-r4 unknown digest in values.yaml"}},
+		{"another image", edited("values.yaml", "image: "+image("web", "1.0.0"), "image: "+image("evil", "1.0.1")), policy.NeedsPerson, nil},
+		{"digest of another image", edited("values.yaml", "image: "+image("web", "1.0.0"), "image: web:1.0.1@{evil:1.0.1}"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml"}},
+		{"digest removed", edited("values.yaml", "image: "+image("web", "1.0.0"), "image: web:1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in values.yaml"}},
+		{"tag only", edited("values.yaml", "image: web:1.0.0", "image: web:1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in values.yaml"}},
+		{"digest only", edited("values.yaml", "image: web@{web:1}", "image: web@{web:2}"), policy.NeedsPerson, []string{"docker web -> digest digest in values.yaml"}},
+		{"digest added", edited("values.yaml", "image: web:1.0.0", "image: "+image("web", "1.0.1")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml"}},
+		{"tag only under another key", edited("values.yaml", "server: web:1.0.0", "server: web:1.0.1"), policy.NeedsPerson, nil},
+		{"tag only in a list", edited("values.yaml", "- web:1.0.0", "- web:1.0.1"), policy.NeedsPerson, nil},
+		{"image in an argument", edited("values.yaml", "- --image="+image("web", "1.0.0"), "- --image="+image("web", "1.0.1")), policy.NeedsPerson, nil},
+		{"digest only under another key", edited("values.yaml", "server: web@{web:1}", "server: web@{web:2}"), policy.NeedsPerson, nil},
+		{"unchanged images around the changed one", edited("values.yaml", "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.0")+"\n- image: "+image("api", "1.0.0"), "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.1")+"\n- image: "+image("api", "1.0.0")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml"}},
+		{"image beside a chart version", edited("values.yaml", "chart: c\nversion: 1.0.0\nimage: "+image("web", "1.0.0"), "chart: c\nversion: 1.0.1\nimage: "+image("web", "1.0.1")), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml", "helm c 1.0.0->1.0.1 patch in values.yaml"}},
+		{"text becomes an image", edited("values.yaml", "a: b", "a: "+image("b", "1.0.0")), policy.NeedsPerson, []string{"docker b ->1.0.0 unknown digest in values.yaml"}},
+		{"address", edited("values.yaml", "server: 10.0.0.1", "server: 10.0.0.2"), policy.NeedsPerson, nil},
+		{"number", edited("values.yaml", "replicas: 1", "replicas: 2"), policy.NeedsPerson, nil},
+		{"tag that YAML reads as a number", edited("values.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.2\ndigest: {web:1.2}"), policy.NeedsPerson, nil},
 
-		{"only the tag of a pinned image", edited("a.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web\ntag: 1.0.1\ndigest: {web:1.0.0}"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
-		{"tag without a digest", edited("a.yaml", "repository: web\ntag: 1.0.0", "repository: web\ntag: 1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in a.yaml"}},
-		{"digest without a tag", edited("a.yaml", "repository: web\ndigest: {web:1.0.0}", "repository: web\ndigest: {web:1.0.1}"), policy.NeedsPerson, []string{"docker web -> digest digest in a.yaml"}},
-		{"tag and digest of different places", edited("a.yaml", "a: {repository: web, tag: 1.0.0}\nb: {repository: web, digest: '{web:1.0.0}'}", "a: {repository: web, tag: 1.0.1}\nb: {repository: web, digest: '{web:1.0.1}'}"), policy.NeedsPerson, []string{"docker web -> digest digest in a.yaml", "docker web 1.0.0->1.0.1 patch in a.yaml"}},
-		{"repository changed too", edited("a.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: evil\ntag: 1.0.1\ndigest: {evil:1.0.1}"), policy.NeedsPerson, nil},
-		{"tag without a repository", edited("a.yaml", "tag: 1.0.0", "tag: 1.0.1"), policy.NeedsPerson, nil},
-		{"tag that is no tag", edited("a.yaml", "repository: web\ntag: 1.0.0", "repository: web\ntag: '1.0.1 evil'"), policy.NeedsPerson, nil},
-		{"digest that is no digest", edited("a.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web\ntag: 1.0.1\ndigest: latest"), policy.NeedsPerson, nil},
-		{"repository with a tag of its own", edited("a.yaml", "repository: web:2\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web:2\ntag: 1.0.1\ndigest: {web:1.0.1}"), policy.NeedsPerson, nil},
-		{"image beside its tag", edited("a.yaml", "image: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "image: web\ntag: 1.0.1\ndigest: {web:1.0.1}"), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
-		{"new name of a kustomize image counts", edited("a.yaml", "- name: web\n  newName: web2\n  newTag: 1.0.0\n  digest: {web2:1.0.0}", "- name: web\n  newName: web2\n  newTag: 1.0.1\n  digest: {web:1.0.1}"), policy.NeedsPerson, []string{"docker web2 1.0.0->1.0.1 patch digest in a.yaml"}},
+		{"only the tag of a pinned image", edited("values.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web\ntag: 1.0.1\ndigest: {web:1.0.0}"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml"}},
+		{"tag without a digest", edited("values.yaml", "repository: web\ntag: 1.0.0", "repository: web\ntag: 1.0.1"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch in values.yaml"}},
+		{"digest without a tag", edited("values.yaml", "repository: web\ndigest: {web:1.0.0}", "repository: web\ndigest: {web:1.0.1}"), policy.NeedsPerson, []string{"docker web -> digest digest in values.yaml"}},
+		{"tag and digest of different places", edited("values.yaml", "a: {repository: web, tag: 1.0.0}\nb: {repository: web, digest: '{web:1.0.0}'}", "a: {repository: web, tag: 1.0.1}\nb: {repository: web, digest: '{web:1.0.1}'}"), policy.NeedsPerson, []string{"docker web -> digest digest in values.yaml", "docker web 1.0.0->1.0.1 patch in values.yaml"}},
+		{"repository changed too", edited("values.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: evil\ntag: 1.0.1\ndigest: {evil:1.0.1}"), policy.NeedsPerson, nil},
+		{"tag without a repository", edited("values.yaml", "tag: 1.0.0", "tag: 1.0.1"), policy.NeedsPerson, nil},
+		{"tag that is no tag", edited("values.yaml", "repository: web\ntag: 1.0.0", "repository: web\ntag: '1.0.1 evil'"), policy.NeedsPerson, nil},
+		{"digest that is no digest", edited("values.yaml", "repository: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web\ntag: 1.0.1\ndigest: latest"), policy.NeedsPerson, nil},
+		{"repository with a tag of its own", edited("values.yaml", "repository: web:2\ntag: 1.0.0\ndigest: {web:1.0.0}", "repository: web:2\ntag: 1.0.1\ndigest: {web:1.0.1}"), policy.NeedsPerson, nil},
+		{"image beside its tag", edited("values.yaml", "image: web\ntag: 1.0.0\ndigest: {web:1.0.0}", "image: web\ntag: 1.0.1\ndigest: {web:1.0.1}"), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in values.yaml"}},
+		{"new name of a kustomize image counts", edited("values.yaml", "- name: web\n  newName: web2\n  newTag: 1.0.0\n  digest: {web2:1.0.0}", "- name: web\n  newName: web2\n  newTag: 1.0.1\n  digest: {web:1.0.1}"), policy.NeedsPerson, []string{"docker web2 1.0.0->1.0.1 patch digest in values.yaml"}},
 
 		{"chart application", bumped("app.yaml", application).file(), policy.NeedsPerson, []string{"helm ingress 1.2.3->1.2.4 patch from https://charts.example/stable in app.yaml"}},
 		{"chart dependency", bumped("Chart.yaml", chartFile).file(), policy.NeedsPerson, []string{"helm database 1.2.3->1.2.4 patch from https://charts.example/db in Chart.yaml"}},
@@ -63,7 +63,7 @@ func TestUpdates(t *testing.T) {
 		{"the chart's own version", edited("Chart.yaml", chartFile, replace(chartFile, "0.1.0", "0.1.1")), policy.NeedsPerson, nil},
 		{"chart and something else", edited("app.yaml", application, replace(application, "1.2.3", "1.2.4", "ingress", "egress")), policy.NeedsPerson, nil},
 		{"chart renamed", edited("app.yaml", application, replace(application, "ingress", "egress")), policy.NeedsPerson, nil},
-		{"text tag replaces a number", edited("a.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.1.1\ndigest: {web:1.1.1}"), policy.NeedsPerson, []string{"docker web 1.1->1.1.1 unknown digest in a.yaml"}},
+		{"text tag replaces a number", edited("values.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.1.1\ndigest: {web:1.1.1}"), policy.NeedsPerson, []string{"docker web 1.1->1.1.1 unknown digest in values.yaml"}},
 		{"git revision", edited("app.yaml", "repoURL: https://git.example/a\ntargetRevision: v1.0.0", "repoURL: https://git.example/a\ntargetRevision: v1.0.1"), policy.NeedsPerson, nil},
 
 		{"lower-case FROM", edited("Dockerfile", "from "+image("web", "1.0.0"), "from "+image("web", "1.0.1")), policy.NeedsPerson, nil},
@@ -103,7 +103,7 @@ func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if decision, result := judge(t, []change.File{edited("a.yaml", pin+rest, next+rest)}); decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 {
+			if decision, result := judge(t, []change.File{edited("values.yaml", pin+rest, next+rest)}); decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 {
 				t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 			}
 		})
@@ -121,7 +121,7 @@ func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if decision, result := judge(t, []change.File{edited("a.yaml", texts[0], texts[1])}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) == 0 {
+			if decision, result := judge(t, []change.File{edited("values.yaml", texts[0], texts[1])}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) == 0 {
 				t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 			}
 		})
@@ -137,7 +137,7 @@ func TestLineBreaksOnlyYAMLKnows(t *testing.T) {
 		"inside another line":    {"a: 1\r", "\nccccccccccccccccccccccccccc: 2\n"},
 	} {
 		before, after := around[0]+"image: "+image("web", "1.0.0")+around[1], around[0]+"image: "+image("web", "1.0.1")+around[1]
-		if decision, result := judge(t, []change.File{edited("a.yaml", before, after)}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) == 0 {
+		if decision, result := judge(t, []change.File{edited("values.yaml", before, after)}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) == 0 {
 			t.Errorf("%s: outcome = %s\n%s", name, decision.CodeOutcome, explain(result))
 		}
 	}
@@ -157,7 +157,7 @@ func TestExplanations(t *testing.T) {
 		"new line":          {"a: 1", "a: 1\nb: 2", []string{"lines were added or removed"}},
 	} {
 		var got []string
-		for _, line := range change.Analyze([]change.File{edited("a.yaml", test.before, test.after)}).Unexpected {
+		for _, line := range change.Analyze([]change.File{edited("values.yaml", test.before, test.after)}).Unexpected {
 			got = append(got, line.Text)
 		}
 		if !slices.Equal(got, test.want) {
@@ -188,11 +188,16 @@ func TestOtherFilesNeedAPerson(t *testing.T) {
 	}
 }
 
-func TestModeChangeIsSeen(t *testing.T) {
+func TestLinksAndModesAreSeen(t *testing.T) {
 	t.Parallel()
 
-	same := edited("b.yaml", "a: 1", "a: 1")
-	if decision, result := judge(t, []change.File{bumped("a.yaml", workload).file(), same}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) != 1 {
+	link := bumped("deploy/web.yaml", workload).file()
+	link.Regular = false
+	if decision, result := judge(t, []change.File{link}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) != 1 || len(result.Updates) != 0 {
+		t.Errorf("link: outcome = %s\n%s", decision.CodeOutcome, explain(result))
+	}
+	same := edited("values-b.yaml", "a: 1", "a: 1")
+	if decision, result := judge(t, []change.File{bumped("values.yaml", workload).file(), same}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) != 1 {
 		t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 	}
 }
@@ -219,8 +224,8 @@ func TestFilesAreJudgedOnTheirOwn(t *testing.T) {
 		files   []change.File
 		updates []string
 	}{
-		"several old versions": {[]change.File{file("a.yaml", "3.0.0", "3.1.0"), file("b.yaml", "2.0.0", "3.1.0")}, []string{"docker web 2.0.0->3.1.0 major digest in b.yaml", "docker web 3.0.0->3.1.0 minor digest in a.yaml"}},
-		"versions swapped":     {[]change.File{file("a.yaml", "1.3.0", "1.2.0"), file("b.yaml", "1.2.0", "1.3.0")}, []string{"docker web 1.3.0->1.2.0 unknown digest in a.yaml", "docker web 1.2.0->1.3.0 minor digest in b.yaml"}},
+		"several old versions": {[]change.File{file("values.yaml", "3.0.0", "3.1.0"), file("values-b.yaml", "2.0.0", "3.1.0")}, []string{"docker web 2.0.0->3.1.0 major digest in values-b.yaml", "docker web 3.0.0->3.1.0 minor digest in values.yaml"}},
+		"versions swapped":     {[]change.File{file("values.yaml", "1.3.0", "1.2.0"), file("values-b.yaml", "1.2.0", "1.3.0")}, []string{"docker web 1.3.0->1.2.0 unknown digest in values.yaml", "docker web 1.2.0->1.3.0 minor digest in values-b.yaml"}},
 	} {
 		decision, result := judge(t, test.files)
 		var updates []string
@@ -231,7 +236,7 @@ func TestFilesAreJudgedOnTheirOwn(t *testing.T) {
 			t.Errorf("%s: outcome = %s\n%s", name, decision.CodeOutcome, explain(result))
 		}
 	}
-	if _, result := judge(t, []change.File{file("a.yaml", "1.0.0", "1.0.1"), file("b.yaml", "1.0.0", "1.0.1"), file("b.yaml", "1.0.0", "1.0.1")}); len(result.Updates) != 1 || len(result.Updates[0].Files) != 2 {
+	if _, result := judge(t, []change.File{file("values.yaml", "1.0.0", "1.0.1"), file("values-b.yaml", "1.0.0", "1.0.1"), file("values-b.yaml", "1.0.0", "1.0.1")}); len(result.Updates) != 1 || len(result.Updates[0].Files) != 2 {
 		t.Errorf("one move in two files:\n%s", explain(result))
 	}
 }
@@ -243,8 +248,8 @@ func TestSecurityUpdateWaitsLikeEverythingElse(t *testing.T) {
 	t.Parallel()
 
 	files := []change.File{
-		edited("a.yaml", "image: "+image("acme-forms", "1.2.3"), "image: "+image("acme-forms", "1.2.4")),
-		edited("b.yaml", "image: "+image("acme-core", "2.0.0"), "image: "+image("acme-core", "2.0.1")),
+		edited("values.yaml", "image: "+image("acme-forms", "1.2.3"), "image: "+image("acme-forms", "1.2.4")),
+		edited("values-b.yaml", "image: "+image("acme-core", "2.0.0"), "image: "+image("acme-core", "2.0.1")),
 	}
 	const day = 24 * time.Hour
 	for name, test := range map[string]struct {

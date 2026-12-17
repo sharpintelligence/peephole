@@ -15,7 +15,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/sandbox"
 )
 
-var limits = sandbox.Limits{Memory: 256 << 20, Time: 20 * time.Second, Output: 1 << 20}
+var limits = sandbox.Limits{Memory: 1 << 30, Time: 20 * time.Second, Output: 1 << 20}
 
 var buildHostile = sync.OnceValues(func() (string, error) {
 	directory, err := os.MkdirTemp("", "hostile-")

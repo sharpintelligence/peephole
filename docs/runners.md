@@ -167,7 +167,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Some updates are not offered at all and go to a person:
 
-- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
+- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases.
 - `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
 
 peephole looks again after six hours.
@@ -240,6 +240,8 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 - passes on `Authorization` and does not log it.
 
 ## Writing a runner
+
+[Replay](replay.md) runs your command on recorded updates and counts what it misses.
 
 1. List the reviews, claim one, and go on to the next when the answer is `review-unavailable`. Stop when it is `unauthorized` or `too-many-failures`: both mean that the token is wrong.
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.

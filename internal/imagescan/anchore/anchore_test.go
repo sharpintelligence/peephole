@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
+	"github.com/sharpintelligence/peephole/internal/programtest"
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
@@ -59,9 +60,7 @@ func (m tools) script(t *testing.T, name, text string) string {
 	t.Helper()
 	path := filepath.Join(m.directory, name)
 	content := "#!/bin/sh\nset -e\nANSWERS='" + m.directory + "'\n" + text + "\n"
-	if err := os.WriteFile(path, []byte(content), 0o700); err != nil { //nolint:gosec // the test runs this file
-		t.Fatal(err)
-	}
+	programtest.Write(t, path, content)
 	return path
 }
 

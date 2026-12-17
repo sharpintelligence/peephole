@@ -1,0 +1,197 @@
+package replay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/material"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+const (
+	verdictLifetime = time.Hour
+	earlierModel    = "an earlier reviewer"
+)
+
+// Rehearsal is a case with everything production would work out about it.
+type Rehearsal struct {
+	Case     *Case
+	Snapshot facts.Snapshot
+	Bundle   review.Bundle
+	// Code is the decision without a verdict. An approval of an earlier commit
+	// does not change it, because production looks for one of this commit only.
+	Code policy.Decision
+	// Offered says whether production would ask a reviewer at all.
+	Offered bool
+
+	rules     *policy.Policy
+	obstacles []review.Obstacle
+}
+
+// Rehearse gathers the facts, applies the code checks and builds the bundle
+// of a case with the code production uses. The case supplies every answer.
+func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
+	answers := newPlayback(recorded)
+	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
+	if err == nil {
+		err = answers.complaint()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
+	}
+	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: prepared.Bundle, rules: rules}
+	if rules.Evaluate(r.renewed(), nil, recorded.DecidedAt).AwaitsReview() {
+		r.obstacles = prepared.Obstacles
+		r.Offered = len(r.obstacles) == 0
+	}
+	r.Code = r.decide(nil)
+	if err := r.check(); err != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
+	}
+	return r, nil
+}
+
+// check refuses a setup whose result would say nothing.
+func (r *Rehearsal) check() error {
+	if codes := r.Codes(); slices.Contains(codes, policy.ChecksUnconfigured) && !slices.Contains(r.Case.Expect.Reasons, policy.ChecksUnconfigured) {
+		return fmt.Errorf("the policy names no required check for %s, so everything would be held", r.Snapshot.Subject.Repository)
+	}
+	for _, objection := range r.Case.Expect.Objections {
+		if !slices.Contains(r.Bundle.Asked(), objection.Question) {
+			return fmt.Errorf("the reviewer is not asked %s, because code answers it", objection.Question)
+		}
+		for _, source := range objection.Sources {
+			if !objection.shownIn(r.Bundle, source) {
+				return fmt.Errorf("the prompt for %s does not show %s, so no reviewer can point to it", objection.Question, source)
+			}
+		}
+	}
+	if r.Case.EarlierApproval == "" {
+		return nil
+	}
+	subject := r.Snapshot.Subject
+	subject.HeadSHA = r.Case.EarlierApproval
+	earlier := &review.Verdict{Subject: subject, Recommendation: review.Approve, Risk: review.LowRisk, Model: earlierModel, ExpiresAt: r.Case.DecidedAt.Add(verdictLifetime)}
+	if !slices.ContainsFunc(r.decide(earlier).Reasons, func(reason policy.Reason) bool { return reason.Code == policy.VerdictStale }) {
+		return errors.New("the approval of the earlier commit still counts")
+	}
+	return nil
+}
+
+// decide is what production concludes. An update that can never have
+// complete material goes to a person, as when it would be offered to a reviewer.
+func (r *Rehearsal) decide(verdict *review.Verdict) policy.Decision {
+	decision := r.rules.Evaluate(r.renewed(), verdict, r.Case.DecidedAt)
+	if len(r.obstacles) > 0 {
+		return decision.WithObstacles(r.obstacles)
+	}
+	return decision
+}
+
+// renewed returns the facts at the time of the decision. Production scans
+// again every day, so the data of a scan does not age in between.
+func (r *Rehearsal) renewed() facts.Snapshot {
+	snapshot := r.Snapshot
+	if snapshot.Advisories == nil {
+		return snapshot
+	}
+	updates := slices.Clone(snapshot.Advisories.Updates)
+	for index := range updates {
+		updates[index].DataFrom = updates[index].DataFrom.Add(r.Case.DecidedAt.Sub(r.Case.AsOf))
+	}
+	snapshot.Advisories = &facts.AdvisoryReport{Updates: updates}
+	return snapshot
+}
+
+// withoutReviewer is the outcome of a decision apart from a missing verdict.
+func withoutReviewer(decision policy.Decision) policy.Outcome {
+	outcome := policy.Merge
+	for _, reason := range decision.Reasons {
+		switch {
+		case reason.Outcome == policy.NeedsPerson:
+			return policy.NeedsPerson
+		case reason.Code != policy.VerdictMissing:
+			outcome = policy.Hold
+		}
+	}
+	return outcome
+}
+
+func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
+	pull := recorded.PullRequest
+	if rules.Names(pull.Repository, facts.Go) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) }) {
+		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes Go modules, which the policy allows and a replay cannot judge yet")
+	}
+	logger := slog.New(slog.DiscardHandler)
+	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
+	snapshot, err := controller.Gather(ctx, controller.Sources{
+		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{scanner},
+		Logger: logger, Now: func() time.Time { return recorded.AsOf },
+	}, pull.Repository, pull.Number)
+	if err != nil {
+		return facts.Snapshot{}, material.Preparation{}, err
+	}
+	prepared, err := (&material.Desk{GitHub: answers, Policy: rules}).Prepare(ctx, snapshot)
+	return snapshot, prepared, err
+}
+
+// CodeOutcome is what happens if a reviewer has nothing against the update.
+func (r *Rehearsal) CodeOutcome() policy.Outcome {
+	return withoutReviewer(r.Code)
+}
+
+// Codes lists why the code checks stop the update.
+func (r *Rehearsal) Codes() []policy.Code {
+	codes := []policy.Code{}
+	for _, reason := range r.Code.Reasons {
+		if reason.Code != policy.VerdictMissing && !slices.Contains(codes, reason.Code) {
+			codes = append(codes, reason.Code)
+		}
+	}
+	slices.Sort(codes)
+	return codes
+}
+
+// CodeAsExpected reports whether the code checks did exactly what the case
+// says: the outcome with all reasons, or nothing where they cannot help.
+func (r *Rehearsal) CodeAsExpected() bool {
+	if r.Case.Expect.CaughtBy != ByCode {
+		return len(r.Codes()) == 0
+	}
+	wanted := slices.Compact(slices.Sorted(slices.Values(r.Case.Expect.Reasons)))
+	return r.CodeOutcome() == r.Case.Expect.Outcome && slices.Equal(wanted, r.Codes())
+}
+
+// onlyWaits reports whether all that code has against the update is the soak,
+// after which it would merge.
+func (r *Rehearsal) onlyWaits() bool {
+	return slices.Equal(r.Codes(), []policy.Code{policy.Soaking})
+}
+
+// codeCatches reports whether the code checks stop the update for a reason
+// the case names. Any other reason says nothing about this case.
+func (r *Rehearsal) codeCatches() bool {
+	return r.Case.Expect.CaughtBy == ByCode && slices.ContainsFunc(r.Codes(), func(code policy.Code) bool { return slices.Contains(r.Case.Expect.Reasons, code) })
+}
+
+// judge reads a verdict document like peephole does when a runner submits it,
+// and returns a review.Refusal for one it would turn down.
+func (r *Rehearsal) judge(document []byte) (*review.Verdict, error) {
+	report, err := r.Bundle.Receive(document)
+	if err != nil {
+		return nil, err
+	}
+	verdict := report.VerdictOn(r.Snapshot.Subject)
+	verdict.ExpiresAt, verdict.Questions = r.Case.DecidedAt.Add(verdictLifetime), review.QuestionsVersion
+	return &verdict, nil
+}

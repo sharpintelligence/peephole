@@ -26,15 +26,20 @@ const (
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
 
-// GitHub is what the controller needs from the GitHub client.
-type GitHub interface {
-	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
+// PullRequests reads one pull request, its commits and their files.
+type PullRequests interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
 	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
 	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
+}
+
+// GitHub is what the controller needs from the GitHub client.
+type GitHub interface {
+	PullRequests
+	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
 	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
 	UpdateComment(ctx context.Context, repository string, id int64, text string) error
 	Remaining() int
@@ -63,8 +68,28 @@ type Enricher interface {
 	Enrich(ctx context.Context, snapshot *facts.Snapshot) error
 }
 
+// Sources are where the facts about a pull request come from. They do not
+// include Go modules, so a change of one is a file nobody reads.
+type Sources struct {
+	PullRequests PullRequests
+	Releases     Releases
+	Ledger       Ledger
+	Enrichers    []Enricher
+	Logger       *slog.Logger
+	Now          func() time.Time
+}
+
+// Gather collects the facts about one pull request the way a poll does. It
+// records and reports nothing.
+func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
+	return gatherer{
+		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, enrichers: sources.Enrichers,
+		logger: sources.Logger, now: sources.Now, diffs: map[string]reading{},
+	}.gather(ctx, repository, number)
+}
+
 type gatherer struct {
-	gitHub    GitHub
+	gitHub    PullRequests
 	releases  Releases
 	modules   Modules
 	policy    *policy.Policy

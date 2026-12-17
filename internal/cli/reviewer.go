@@ -29,10 +29,7 @@ func runReviewer(ctx context.Context, args []string, stderr io.Writer) int {
 	interval := flags.Duration("interval", defaultInterval, "")
 	once := flags.Bool("once", false, "")
 	var passed []string
-	flags.Func("pass-env", "", func(name string) error {
-		passed = append(passed, name)
-		return nil
-	})
+	passEnvFlag(flags, &passed)
 	if err := flags.Parse(args); err != nil {
 		return usageError(stderr, fmt.Sprintf("%s: %v", reviewerCommand, err))
 	}

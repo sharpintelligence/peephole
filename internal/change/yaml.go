@@ -15,22 +15,10 @@ import (
 )
 
 const (
-	textTag     = "!!str"
-	mergeKey    = "<<"
-	imageKey    = "image"
-	registryKey = "registry"
-	tagKey      = "tag"
-	newTagKey   = "newTag"
-	digestKey   = "digest"
-	chartKey    = "chart"
+	textTag  = "!!str"
+	mergeKey = "<<"
+	chartKey = "chart"
 )
-
-// A place that holds an image in parts: which keys name it, the first one
-// present counts, and which keys hold its tag and digest.
-var splitImages = []struct{ names, pins []string }{
-	{names: []string{"repository", imageKey}, pins: []string{tagKey, digestKey}},
-	{names: []string{"newName", "name"}, pins: []string{newTagKey, digestKey}},
-}
 
 // A place that holds a chart version.
 var chartVersions = []struct {
@@ -162,9 +150,12 @@ func (r *yamlReader) compare(old, next *yaml.Node) {
 
 func (r *yamlReader) compareMapping(old, next *yaml.Node) {
 	var changed []string
+	around := partsOf(entries(next))
 	for index := 0; index < len(old.Content); index += 2 {
 		key, oldValue, newValue := old.Content[index].Value, old.Content[index+1], next.Content[index+1]
-		if oldValue.Value != newValue.Value && !r.wholeImage(oldValue, newValue, key) {
+		whole := !slices.Contains(partKeys, key) || !around.surrounded(key)
+		recorded := whole && oldValue.Value != newValue.Value && r.wholeImage(oldValue, newValue, key)
+		if oldValue.Value != newValue.Value && !recorded {
 			changed = append(changed, key)
 		}
 		r.compare(oldValue, newValue)
@@ -195,19 +186,16 @@ func (r *yamlReader) splitPin(old, next map[string]*yaml.Node, changed []string)
 		}
 		edits = append(edits, replacing(old[key], next[key]))
 	}
-	for _, place := range splitImages {
-		name := firstOf(next, place.names)
-		if registry := text(next, registryKey); registry != "" {
-			name = registry + "/" + name
+	if !slices.ContainsFunc(changed, func(key string) bool { return !slices.Contains(pinKeys, key) }) {
+		before, after := partsOf(old), partsOf(next)
+		from, oldClear := before.image()
+		to, newClear := after.image()
+		if oldClear && newClear && to.Name != "" && before.form() == after.form() {
+			r.pins = append(r.pins, pin{
+				datasource: facts.Container, name: to.Name, before: reference{version: from.Tag, digest: from.Digest}, after: reference{version: to.Tag, digest: to.Digest}, edits: edits,
+			})
 		}
-		if slices.ContainsFunc(changed, func(key string) bool { return !slices.Contains(place.pins, key) }) || !imageName.MatchString(name) {
-			continue
-		}
-		from, to := partsOf(old, place.pins), partsOf(next, place.pins)
-		if validParts(to) {
-			r.pins = append(r.pins, pin{datasource: facts.Container, name: name, before: from, after: to, edits: edits})
-			return
-		}
+		return
 	}
 	for _, place := range chartVersions {
 		name, registry := firstOf(next, place.names), firstOf(next, place.registries)
@@ -219,14 +207,6 @@ func (r *yamlReader) splitPin(old, next map[string]*yaml.Node, changed []string)
 			return
 		}
 	}
-}
-
-func partsOf(values map[string]*yaml.Node, keys []string) reference {
-	return reference{version: text(values, keys[0]), digest: text(values, keys[1])}
-}
-
-func validParts(found reference) bool {
-	return (found.version == "" || imageTag.MatchString(found.version)) && (found.digest == "" || imageDigest.MatchString(found.digest))
 }
 
 func entries(mapping *yaml.Node) map[string]*yaml.Node {

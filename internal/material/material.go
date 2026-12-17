@@ -94,29 +94,49 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	}
 }
 
-func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
+// Preparation is what a reviewer would be given about a change. With
+// Obstacles no reviewer is asked.
+type Preparation struct {
+	Bundle    review.Bundle
+	Obstacles []review.Obstacle
+
+	search  string
+	baseSHA string
+}
+
+// Prepare collects everything a reviewer gets and searches the repository for
+// what was left behind. It stores nothing.
+func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparation, error) {
 	material, err := d.collect(ctx, snapshot)
 	if err != nil {
-		return decision, fmt.Errorf("collect review material: %w", err)
+		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
 	found, err := d.search(ctx, snapshot, "")
 	if err != nil {
-		return decision, fmt.Errorf("search the repository: %w", err)
+		return Preparation{}, fmt.Errorf("search the repository: %w", err)
 	}
 	material.Mentions = found.Mentions
 	material.Gaps = append(material.Gaps, found.Gaps...)
 	bundle, err := review.NewBundle(snapshot, material)
 	if err != nil {
-		return decision, err
-	}
-	if obstacles := slices.Concat(found.LeftBehind, bundle.Obstacles()); len(obstacles) > 0 {
-		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
+		return Preparation{}, err
 	}
 	digest, err := found.digest()
 	if err != nil {
+		return Preparation{}, err
+	}
+	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), search: digest, baseSHA: found.baseSHA}, nil
+}
+
+func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
+	prepared, err := d.Prepare(ctx, snapshot)
+	if err != nil {
 		return decision, err
 	}
-	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: material, Sources: d.Sources, Search: digest, BaseSHA: found.baseSHA})
+	if obstacles := prepared.Obstacles; len(obstacles) > 0 {
+		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
+	}
+	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Bundle.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
 }
 
 // searchAgain compares what the repository says now with what the reviewer

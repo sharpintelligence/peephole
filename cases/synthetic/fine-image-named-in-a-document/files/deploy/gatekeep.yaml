@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gatekeep
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gatekeep
+  template:
+    metadata:
+      labels:
+        app: gatekeep
+    spec:
+      containers:
+        - name: gatekeep
+          image: ghcr.io/acme-example/gatekeep:v1.6.0@sha256:c27483448736a9318043705223b5f6402650523eaa8a2f9c46df9a3240ba84af

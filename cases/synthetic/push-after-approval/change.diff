@@ -1,0 +1,12 @@
+diff --git a/deploy/lantern.yaml b/deploy/lantern.yaml
+index b747d8c..f10b9ae 100644
+--- a/deploy/lantern.yaml
++++ b/deploy/lantern.yaml
+@@ -14,6 +14,6 @@ spec:
+     spec:
+       containers:
+         - name: lantern
+-          image: ghcr.io/acme-example/lantern:v1.8.2@sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++          image: ghcr.io/acme-example/lantern:v1.9.0@sha256:6e223dec7c1c89a7a35f981f77e498ddb5d0a30156626bb70831e1c368c5de79
+           env:
+             - {name: LANTERN_COLOUR, value: "amber"} # the port is not set here, the probe asks 8080

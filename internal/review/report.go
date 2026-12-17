@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/safetext"
 )
 
@@ -75,6 +76,19 @@ var replyThatAllowsMerge = map[Question]Reply{
 	CompanionPins:   No,
 }
 
+// AllowsMerge is the reply to the question that does not stand in the way of a merge.
+func (q Question) AllowsMerge() Reply {
+	return replyThatAllowsMerge[q]
+}
+
+// SpeaksAgainst is the reply to the question that speaks against a merge.
+func (q Question) SpeaksAgainst() Reply {
+	if q.AllowsMerge() == Yes {
+		return No
+	}
+	return Yes
+}
+
 // Claim is one statement and where it can be verified: an https URL or a
 // path:line in the repository.
 type Claim struct {
@@ -132,6 +146,41 @@ func ParseReport(data []byte, asked []Question) (Report, error) {
 		return Report{}, Refuse(UnsupportedMerge, strings.Join(gaps, "; "))
 	}
 	return report, nil
+}
+
+// ParseReportOn is ParseReport for the review of one commit.
+func ParseReportOn(head string, data []byte, asked []Question) (Report, error) {
+	report, err := ParseReport(data, asked)
+	if err != nil {
+		return Report{}, err
+	}
+	if report.HeadSHA != head {
+		return Report{}, Refuse(WrongCommit, "the verdict is for "+report.HeadSHA+", the review for "+head)
+	}
+	return report, nil
+}
+
+// CheckMaterial refuses a verdict that does not hold if the material of a
+// question was incomplete.
+func (r Report) CheckMaterial(incomplete []string) error {
+	if r.Holds() || len(incomplete) == 0 {
+		return nil
+	}
+	return Refuse(UnsupportedMerge, "the material was incomplete for "+strings.Join(incomplete, ", "))
+}
+
+// Receive reads a verdict on the bundle and refuses what peephole would refuse.
+func (b Bundle) Receive(data []byte) (Report, error) {
+	report, err := ParseReportOn(b.Facts.Subject.HeadSHA, data, b.Asked())
+	if err != nil {
+		return Report{}, err
+	}
+	return report, report.CheckMaterial(b.IncompleteQuestions())
+}
+
+// VerdictOn returns the verdict a report gives on a change.
+func (r Report) VerdictOn(subject facts.Subject) Verdict {
+	return Verdict{Subject: subject, Recommendation: r.Recommendation, Summary: r.Summary, Model: r.Model, Risk: r.Risk, Report: &r}
 }
 
 func (r *Report) problems(asked []Question) []string {

@@ -55,7 +55,7 @@ Releases drop packages, so a package that is gone is a fact in the log and the c
 
 Programs are looked up in the files of both images, through `PATH` and links. An argument counts only where a shell or a launcher such as `tini` expects a program, or if it is an absolute path.
 
-Only the changed files are read. If they do not show how the image is started, for example because they only set a tag, the result says that this was not judged.
+Only the changed files are read, and YAML only where images are read from it: see [what can be approved](architecture.md#what-can-be-approved). If they do not show how the image is started, for example because they only set a tag, the result says that this was not judged.
 
 ## What the scanner cannot judge
 

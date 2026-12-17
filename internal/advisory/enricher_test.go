@@ -10,6 +10,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 )
 
 type source struct {
@@ -71,11 +72,23 @@ func TestEnricherStopsWithItsContext(t *testing.T) {
 type files struct {
 	content map[string]string
 	reads   int
+	err     error
 }
 
-func (f *files) FileContent(_ context.Context, repository, path, commit string) ([]byte, error) {
+func (f *files) Tree(_ context.Context, repository, commit string) ([]github.TreeEntry, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	entries := []github.TreeEntry{{Path: "link.yaml", Mode: "120000", SHA: "link"}}
+	for path := range f.content {
+		entries = append(entries, github.TreeEntry{Path: path, Mode: github.ModeFile, SHA: repository + " " + commit + " " + path})
+	}
+	return entries, nil
+}
+
+func (f *files) Blob(_ context.Context, _, object string) ([]byte, error) {
 	f.reads++
-	content, found := f.content[repository+" "+commit+" "+path]
+	content, found := f.content[strings.TrimPrefix(object, "acme/shop head ")]
 	if !found {
 		return nil, errors.New("not readable")
 	}
@@ -85,7 +98,7 @@ func (f *files) FileContent(_ context.Context, repository, path, commit string) 
 func TestEnricherFindsWhatStillUsesAProgram(t *testing.T) {
 	t.Parallel()
 
-	const probe = "containers:\n  - image: web:1.1\n    livenessProbe: {exec: {command: [curl, -f, http://localhost]}}\n"
+	const probe = "apiVersion: v1\nkind: Pod\ncontainers:\n  - image: web:1.1\n    livenessProbe: {exec: {command: [curl, -f, http://localhost]}}\n"
 	scan := func(programs *advisory.Programs) source {
 		return source{scan: advisory.Scan{Images: []advisory.Image{{Platform: "linux/amd64", Programs: programs}, {Platform: "linux/arm64"}}}}
 	}
@@ -97,7 +110,7 @@ func TestEnricherFindsWhatStillUsesAProgram(t *testing.T) {
 		reads             int
 	}{
 		"probe":              {scan(gone), "a.yaml", probe, "does not have curl any more, which a.yaml names in livenessProbe", "which programs are gone", 1},
-		"not used":           {scan(gone), "a.yaml", "containers: [{image: web, command: [server]}]", "", "which programs are gone", 1},
+		"not used":           {scan(gone), "a.yaml", "apiVersion: v1\nkind: Pod\ncontainers: [{image: web, command: [server]}]", "", "which programs are gone", 1},
 		"usage unknown":      {scan(gone), "a.yaml", "newTag: 1.1", "", "a.yaml does not show how the image is started", 1},
 		"installed again":    {scan(gone), "Dockerfile", "FROM web\nRUN apk add curl\nCMD curl x", "", "whether Dockerfile installs curl", 1},
 		"nothing is gone":    {scan(&advisory.Programs{}), "a.yaml", probe, "", "which programs are gone", 0},
@@ -107,7 +120,7 @@ func TestEnricherFindsWhatStillUsesAProgram(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			repository := &files{content: map[string]string{"acme/shop head " + test.path: test.content}}
+			repository := &files{content: map[string]string{test.path: test.content}}
 			enricher := &advisory.Enricher{Images: test.source, Files: repository, Logger: slog.New(slog.DiscardHandler)}
 			update := facts.Update{Datasource: facts.Container, Package: "docker.io/library/web", Files: []string{test.path}}
 			snapshot := facts.Snapshot{Subject: facts.Subject{Repository: "acme/shop", HeadSHA: "head"}, Updates: []facts.Update{update}}
@@ -128,9 +141,17 @@ func TestEnricherFindsWhatStillUsesAProgram(t *testing.T) {
 			}
 		})
 	}
-	unreadable := &advisory.Enricher{Images: scan(gone), Files: &files{}}
-	snapshot := facts.Snapshot{Updates: []facts.Update{{Datasource: facts.Container, Files: []string{"a.yaml"}}}}
-	if err := unreadable.Enrich(t.Context(), &snapshot); err == nil || snapshot.Advisories != nil {
-		t.Errorf("a file that cannot be read: error = %v", err)
+	for name, unreadable := range map[string]struct {
+		files *files
+		path  string
+	}{
+		"no tree": {&files{err: errors.New("down")}, "a.yaml"}, "no such file": {&files{}, "a.yaml"}, "a link": {&files{}, "link.yaml"},
+		"no content": {&files{content: map[string]string{"a.yaml": probe}}, "a.yaml"},
+	} {
+		enricher := &advisory.Enricher{Images: scan(gone), Files: unreadable.files}
+		snapshot := facts.Snapshot{Subject: facts.Subject{Repository: "another"}, Updates: []facts.Update{{Datasource: facts.Container, Files: []string{unreadable.path}}}}
+		if err := enricher.Enrich(t.Context(), &snapshot); err == nil || snapshot.Advisories != nil {
+			t.Errorf("%s: error = %v", name, err)
+		}
 	}
 }

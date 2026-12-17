@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
 
@@ -54,9 +55,10 @@ type Enricher struct {
 	contents map[fileVersion][]byte
 }
 
-// Files reads files of the repository a change belongs to.
+// Files reads git objects of the repository a change belongs to.
 type Files interface {
-	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 }
 
 type fileVersion struct {
@@ -149,7 +151,15 @@ func (e *Enricher) read(ctx context.Context, wanted fileVersion) ([]byte, error)
 	if content, known := e.contents[wanted]; known {
 		return content, nil
 	}
-	content, err := e.Files.FileContent(ctx, wanted.repository, wanted.path, wanted.commit)
+	tree, err := e.Files.Tree(ctx, wanted.repository, wanted.commit)
+	if err != nil {
+		return nil, err
+	}
+	position := slices.IndexFunc(tree, func(entry github.TreeEntry) bool { return entry.Path == wanted.path && entry.Regular() })
+	if position < 0 {
+		return nil, fmt.Errorf("%w: %s is not a file", github.ErrIncomplete, wanted.path)
+	}
+	content, err := e.Files.Blob(ctx, wanted.repository, tree[position].SHA)
 	if err != nil {
 		return nil, err
 	}

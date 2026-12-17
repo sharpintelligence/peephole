@@ -3,10 +3,7 @@
 package usage
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -14,12 +11,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
-	maxNodes     = 200_000
 	imageKey     = "image"
 	scriptStart  = "#!"
 	scriptPlace  = "a script"
@@ -48,7 +45,6 @@ var (
 	instruction       = regexp.MustCompile(`(?im)^\s*([a-z]+)\s+(.*)$`)
 	startInstructions = []string{"CMD", "ENTRYPOINT", "HEALTHCHECK", "SHELL"}
 	buildInstructions = []string{"RUN", "COPY", "ADD"}
-	errTooComplex     = errors.New("too many nodes")
 )
 
 // Find looks for the programs in gone in a YAML file or a Dockerfile that refers to the image.
@@ -58,90 +54,59 @@ func Find(file string, content []byte, image string, gone []string) Result {
 		wanted[program] = true
 	}
 	if extension := path.Ext(file); extension == ".yaml" || extension == ".yml" {
-		return findInYAML(content, image, wanted)
+		return findInYAML(file, content, image, wanted)
 	}
 	return findInDockerfile(string(content), wanted)
 }
 
 type search struct {
-	image   string
-	gone    map[string]bool
-	result  Result
-	visited int
+	image  string
+	gone   map[string]bool
+	result Result
 }
 
-func findInYAML(content []byte, image string, gone map[string]bool) Result {
+func findInYAML(file string, content []byte, image string, gone map[string]bool) Result {
+	documents, readable := change.Documents(file, content)
+	if !readable {
+		return Result{}
+	}
 	found := &search{image: facts.Container.Canonical(image), gone: gone}
-	decoder := yaml.NewDecoder(bytes.NewReader(content))
-	for {
-		var document yaml.Node
-		err := decoder.Decode(&document)
-		if errors.Is(err, io.EOF) {
-			return found.result
-		}
-		if err == nil {
-			err = found.walk(&document)
-		}
-		if err != nil {
-			return Result{}
-		}
+	for _, document := range documents {
+		found.walk(document.Root, document.Deploys)
 	}
+	return found.result
 }
 
-func (s *search) walk(node *yaml.Node) error {
-	if s.visited++; s.visited > maxNodes {
-		return errTooComplex
+func (s *search) walk(node *yaml.Node, deploys bool) {
+	if node.Kind == yaml.ScalarNode && strings.HasPrefix(node.Value, scriptStart) {
+		s.match(scriptPlace, []string{strings.TrimPrefix(node.Value, scriptStart) + "\n"})
 	}
-	switch node.Kind {
-	case yaml.ScalarNode:
-		if strings.HasPrefix(node.Value, scriptStart) {
-			s.match(scriptPlace, []string{strings.TrimPrefix(node.Value, scriptStart) + "\n"})
-		}
-	case yaml.AliasNode:
-		return s.walk(node.Alias)
-	case yaml.MappingNode:
-		if s.startsImage(node) {
-			s.result.Known = true
-			for key, value := range pairs(node) {
-				if slices.Contains(startKeys, key) {
-					if err := s.collect(key, value); err != nil {
-						return err
-					}
-				}
+	if deploys && node.Kind == yaml.MappingNode && s.startsImage(node) {
+		s.result.Known = true
+		for key, value := range pairs(node) {
+			if slices.Contains(startKeys, key) {
+				s.collect(key, value)
 			}
 		}
-	case yaml.DocumentNode, yaml.SequenceNode:
 	}
 	for _, child := range node.Content {
-		if err := s.walk(child); err != nil {
-			return err
-		}
+		s.walk(child, deploys)
 	}
-	return nil
 }
 
-func (s *search) collect(place string, node *yaml.Node) error {
-	if s.visited++; s.visited > maxNodes {
-		return errTooComplex
-	}
-	if node.Kind == yaml.AliasNode {
-		return s.collect(place, node.Alias)
-	}
+func (s *search) collect(place string, node *yaml.Node) {
 	var arguments []string
+	if node.Kind == yaml.ScalarNode {
+		arguments = []string{node.Value}
+	}
 	for _, child := range node.Content {
 		if node.Kind == yaml.SequenceNode && child.Kind == yaml.ScalarNode {
 			arguments = append(arguments, child.Value)
 			continue
 		}
-		if err := s.collect(place, child); err != nil {
-			return err
-		}
-	}
-	if node.Kind == yaml.ScalarNode {
-		arguments = []string{node.Value}
+		s.collect(place, child)
 	}
 	s.match(place, arguments)
-	return nil
 }
 
 func (s *search) match(place string, arguments []string) {

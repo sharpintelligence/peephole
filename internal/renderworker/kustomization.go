@@ -73,7 +73,7 @@ func (i *inspection) kustomization(directory string) error {
 			return err
 		}
 	}
-	if err := changes.apply(i.files.files, file); err != nil {
+	if err := changes.apply(i.files, file); err != nil {
 		return err
 	}
 	for _, field := range harmlessFields {
@@ -92,12 +92,12 @@ type edits struct {
 	dropped map[string]bool
 }
 
-func (e edits) apply(files map[string][]byte, file string) error {
+func (e edits) apply(files *fileSet, file string) error {
 	if len(e.moved)+len(e.dropped) == 0 {
 		return nil
 	}
 	var document yaml.Node
-	if err := yaml.Unmarshal(files[file], &document); err != nil {
+	if err := yaml.Unmarshal(files.files[file], &document); err != nil {
 		return err
 	}
 	fields := document.Content[0].Content
@@ -111,7 +111,7 @@ func (e edits) apply(files map[string][]byte, file string) error {
 		}
 	}
 	rewritten, err := yaml.Marshal(&document)
-	files[file] = rewritten
+	files.originals[file], files.files[file] = files.files[file], rewritten
 	return err
 }
 
@@ -121,7 +121,7 @@ func (i *inspection) bases(directory string, content map[string]any, field strin
 		entry, _ := value.(string)
 		target := i.files.remotes[entry]
 		if target == "" && render.IsRemote(entry) {
-			return failed(facts.SourceUnpinned, "%s is remote content that does not name a commit of a public GitHub repository, or is named by one", entry)
+			return failed(facts.SourceUnpinned, "%s names remote content without a commit of a public GitHub repository, or is part of such content", directory)
 		}
 		if target != "" {
 			changes.moved[entry] = strings.Repeat("../", depth(directory)) + target

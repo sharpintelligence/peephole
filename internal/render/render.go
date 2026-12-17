@@ -30,6 +30,7 @@ const (
 	MaxReasons       = 100
 	MaxDetailBytes   = 400
 	MaxFiles         = 2000
+	MaxNamedFiles    = 200
 )
 
 // Path is where the worker answers requests.
@@ -49,14 +50,12 @@ const (
 // Unit is one chart or kustomization and how it is installed. Directory and
 // Values are relative to the root of the repository.
 type Unit struct {
-	Kind        Kind     `json:"kind"`
-	Directory   string   `json:"directory"`
-	Release     string   `json:"release,omitempty"`
-	Namespace   string   `json:"namespace,omitempty"`
-	Values      []string `json:"values,omitempty"`
-	SkipCRDs    bool     `json:"skip_crds,omitempty"`
-	KubeVersion string   `json:"kube_version,omitempty"`
-	APIVersions []string `json:"api_versions,omitempty"`
+	Kind      Kind     `json:"kind"`
+	Directory string   `json:"directory"`
+	Release   string   `json:"release,omitempty"`
+	Namespace string   `json:"namespace,omitempty"`
+	Values    []string `json:"values,omitempty"`
+	SkipCRDs  bool     `json:"skip_crds,omitempty"`
 }
 
 // File is one file of the repository, or a downloaded chart put where helm expects it.
@@ -85,19 +84,19 @@ type Request struct {
 }
 
 // Response is the result. Request repeats the digest of the request it
-// answers. Visible counts the resources with a difference that means
-// something. Complete says that everything the update can change was rendered
-// and judged. Unused lists changed files that do not take part in the
-// rendering. All fields have to be present.
+// answers. Complete says that everything was rendered and judged without a
+// reason. Files lists what changed other than versions and images, and Unused
+// the changed files that take no part in the rendering. All fields have to be
+// present.
 type Response struct {
 	Request       string                 `json:"request"`
 	Reasons       []facts.RollbackReason `json:"reasons"`
 	Added         int                    `json:"added"`
 	Changed       int                    `json:"changed"`
 	Removed       int                    `json:"removed"`
-	Visible       int                    `json:"visible"`
 	Complete      bool                   `json:"complete"`
 	LeftOut       []string               `json:"left_out"`
+	Files         []string               `json:"files"`
 	Unused        []string               `json:"unused"`
 	Diff          string                 `json:"diff"`
 	DiffTruncated bool                   `json:"diff_truncated"`
@@ -170,9 +169,9 @@ func parseResponse(body []byte, question string) (Response, error) {
 	if err := decoder.Decode(&response); err != nil {
 		return Response{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	negative := min(response.Added, response.Changed, response.Removed, response.Visible) < 0
+	negative := min(response.Added, response.Changed, response.Removed) < 0
 	unnamed := slices.ContainsFunc(response.Reasons, func(reason facts.RollbackReason) bool { return !reasonCode.MatchString(string(reason.Code)) })
-	if response.Request != question || negative || unnamed || len(response.Reasons) > MaxReasons+1 || len(response.Diff) > MaxDiffBytes {
+	if response.Request != question || negative || unnamed || len(response.Reasons) > MaxReasons+1 || len(response.Diff) > MaxDiffBytes || len(response.Files) > MaxNamedFiles {
 		return Response{}, ErrMalformed
 	}
 	return response, nil

@@ -22,24 +22,26 @@ const (
 	deviceVersion   = 5
 	scopeVersion    = 6
 
-	syscallNumberOffset = 0
-	architectureOffset  = 4
-	firstArgumentOffset = 16
-	ownProcess          = 0
-	loadWord            = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
-	jumpEqual           = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
-	jumpAnySet          = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
-	answer              = unix.BPF_RET | unix.BPF_K
+	syscallNumberOffset  = 0
+	architectureOffset   = 4
+	firstArgumentOffset  = 16
+	secondArgumentOffset = 24
+	ownProcess           = 0
+	loadWord             = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
+	jumpEqual            = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
+	jumpAnySet           = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
+	answer               = unix.BPF_RET | unix.BPF_K
 
 	openFiles = 256
 )
 
 var (
-	architectures   = map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}
-	allowedSyscalls = []uint32{
+	architectures      = map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}
+	signallingCommands = []uint32{unix.F_SETOWN, unix.F_SETOWN_EX, unix.F_SETSIG}
+	allowedSyscalls    = []uint32{
 		unix.SYS_READ, unix.SYS_WRITE, unix.SYS_READV, unix.SYS_WRITEV, unix.SYS_PREAD64, unix.SYS_PWRITE64, unix.SYS_CLOSE, unix.SYS_LSEEK,
 		unix.SYS_OPENAT, unix.SYS_FSTAT, unix.SYS_NEWFSTATAT, unix.SYS_STATX, unix.SYS_READLINKAT, unix.SYS_FACCESSAT, unix.SYS_FACCESSAT2,
-		unix.SYS_GETDENTS64, unix.SYS_GETCWD, unix.SYS_FCNTL, unix.SYS_DUP, unix.SYS_DUP3, unix.SYS_PIPE2, unix.SYS_FADVISE64,
+		unix.SYS_GETDENTS64, unix.SYS_GETCWD, unix.SYS_DUP, unix.SYS_DUP3, unix.SYS_PIPE2, unix.SYS_FADVISE64,
 		unix.SYS_MMAP, unix.SYS_MUNMAP, unix.SYS_MPROTECT, unix.SYS_MADVISE, unix.SYS_MINCORE, unix.SYS_BRK, unix.SYS_MREMAP,
 		unix.SYS_RT_SIGACTION, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGRETURN, unix.SYS_SIGALTSTACK,
 		unix.SYS_EXECVE, unix.SYS_EXIT, unix.SYS_EXIT_GROUP, unix.SYS_FUTEX, unix.SYS_SET_TID_ADDRESS, unix.SYS_SET_ROBUST_LIST, unix.SYS_RSEQ,
@@ -164,6 +166,11 @@ func syscallFilter(architecture string, process uint32) ([]unix.SockFilter, erro
 	for _, number := range append(slices.Clone(allowedSyscalls), platformSyscalls...) {
 		filter = append(filter, unix.SockFilter{Code: jumpEqual, K: number, Jf: 1}, allow)
 	}
+	filter = append(filter, unix.SockFilter{Code: jumpEqual, K: unix.SYS_FCNTL, Jf: uint8(len(signallingCommands))*2 + 2}, unix.SockFilter{Code: loadWord, K: secondArgumentOffset})
+	for _, command := range signallingCommands {
+		filter = append(filter, unix.SockFilter{Code: jumpEqual, K: command, Jf: 1}, unix.SockFilter{Code: answer, K: refuse})
+	}
+	filter = append(filter, allow)
 	return append(filter,
 		unix.SockFilter{Code: jumpEqual, K: unix.SYS_CLONE3, Jf: 1},
 		unix.SockFilter{Code: answer, K: uint32(unix.SECCOMP_RET_ERRNO | unix.ENOSYS)},

@@ -29,8 +29,6 @@ type Rule struct {
 	Release       string   `yaml:"release"`
 	Namespace     string   `yaml:"namespace"`
 	SkipCRDs      bool     `yaml:"skip_crds"`
-	KubeVersion   string   `yaml:"kube_version"`
-	APIVersions   []string `yaml:"api_versions"`
 }
 
 // Validate reports whether the rule can be used.
@@ -43,8 +41,8 @@ func (r Rule) Validate() error {
 			return err
 		}
 	}
-	if r.Kustomization != "" && (len(r.Values)+len(r.APIVersions) > 0 || r.Release+r.KubeVersion != "" || r.SkipCRDs) {
-		return errors.New("only a chart can have values, release, kube_version, api_versions and skip_crds")
+	if r.Kustomization != "" && (len(r.Values) > 0 || r.Release != "" || r.SkipCRDs) {
+		return errors.New("only a chart can have values, release and skip_crds")
 	}
 	for _, file := range r.Values {
 		if file == "" || path.IsAbs(file) || strings.Contains(file, ",") {
@@ -76,7 +74,7 @@ func (r Rule) unit(kind render.Kind, directory string) render.Unit {
 	if kind == render.Kustomization {
 		return unit
 	}
-	unit.Release, unit.SkipCRDs, unit.KubeVersion, unit.APIVersions = r.Release, r.SkipCRDs, r.KubeVersion, r.APIVersions
+	unit.Release, unit.SkipCRDs = r.Release, r.SkipCRDs
 	if unit.Release == "" {
 		unit.Release = path.Base(directory)
 		if directory == repositoryRoot {

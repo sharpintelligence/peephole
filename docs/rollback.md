@@ -4,7 +4,7 @@ peephole renders each Helm chart and kustomization that an update changes, once 
 
 | Result | Meaning |
 | --- | --- |
-| `reversible` | Everything the update can change was rendered and judged, and every difference is on the list below. An update that changes nothing but version labels and generated values is reversible too. |
+| `reversible` | Only versions and images changed, and every difference in the rendering is on the list below |
 | `not-reversible` | At least one change is known to stay after a rollback |
 | `unknown` | Something else changed, or could not be rendered or compared. **Treat it as not reversible.** |
 
@@ -12,17 +12,33 @@ The result does not hold an update. It says whether going back is safe, so that 
 
 ## What counts as reversible
 
-The list is short and compiled in. A kind, field or volume type that is not on it gives a reason.
+Two things have to hold. Both lists are compiled in.
 
-- In a **Deployment or DaemonSet that keeps no data**: a new patch or minor version or digest of the same image, replicas, requests and limits for CPU and memory, the pull policy, the timing and address of probes, and the deadlines and history limit of the rollout.
-- In **any resource**: the labels and annotations that repeat the version of the chart or application. Checksums of configuration count only for a workload that keeps no data and is not a job.
-- In a **custom resource definition**: descriptions.
+**1. Nothing but versions and images changed in the files.** Every file of a chart, and of every chart inside it, has to be the same byte for byte, except for:
 
-A new image passes only for an application, not for an **operator**: a workload whose ServiceAccount may write something that others depend on, such as custom resources, webhooks, workloads, secrets or storage. Its new version may act on all of them. Allowed are events, leases, access reviews and the status of routes. The roles have to be visible: if the ServiceAccount or a role bound to it is not part of the rendering, the result is `unknown`. Setting `automountServiceAccountToken: false` on a workload that needs no access settles that.
+- in `Chart.yaml`: the version, the app version, the versions of dependencies, and fields that only describe the chart;
+- in values files: the tag or digest of an image, or the same image with another tag;
+- lock files, documents such as `README.md`, licence and changelog, pictures, folders with tests or examples, and the words in a values schema.
 
-A workload keeps no data when all its volumes are configuration, secrets, scratch space or images. A `hostPath` volume has to be mounted read-only. Every other type of volume counts as keeping data.
+Templates, conditions, hooks and the switches of inner charts are then the same, so nothing can hide in them, whatever the cluster looks like. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
 
-Everything else is `unknown` at best: a new resource, a changed ConfigMap, argument, variable or port, any change to a job or a custom resource.
+**This gives something up on purpose: an update that changes any template is `unknown`, even if the rendering looks harmless.** Most releases of most charts change one. The names of the changed files and the differences in the rendering are in the report, for a person or a reviewer to judge.
+
+**2. Every difference in the rendering is known to be safe to undo:**
+
+- in a Deployment or DaemonSet that keeps no data: a new patch or minor version or digest of the same image, replicas, requests and limits for CPU and memory, the pull policy, the timing and address of probes, the deadlines and history limit of the rollout;
+- in any resource: the labels and annotations that repeat the version of the chart or application, and checksums of configuration unless the workload keeps data or is a job;
+- in a custom resource definition: descriptions.
+
+A new resource, or a kind, field or volume type that is not listed, gives a reason. A workload keeps no data when all its volumes are configuration, secrets, scratch space or images.
+
+### A new image
+
+A new version of a program can do more than run. Its image is on the list only if the workload
+
+- **cannot reach its node:** no `hostPath`, not even read-only, no privileged container, no `hostPID` or `hostIPC`, no added capability except `NET_BIND_SERVICE`, and none at all with `hostNetwork`;
+- **is not an operator:** its ServiceAccount may not write anything that others depend on. Events, leases, access reviews and the status of routes are fine. The account and its roles have to be part of the rendering. Setting `automountServiceAccountToken: false` on a workload that needs no access settles this;
+- **shows no sign of a database:** no init container with a new image, no address such as `postgres://`, and no variable, argument, ConfigMap or Secret that is named for a database.
 
 ## Reasons
 
@@ -39,7 +55,7 @@ These codes mean `not-reversible`:
 | `resource-removed` | Any other resource disappears. A rename is a removal. |
 | `access-widened` | A role or binding is new, allows more, or applies to more subjects |
 | `major-version` | A package, chart or image moves to a new major version. Before 1.0, a new minor version counts. |
-| `migration-job` | A new or changed container whose name or command looks like a data migration |
+| `migration-job` | A new or changed container whose name or command says that it migrates data |
 | `operated-resource-changed` | The image, version, size or number of instances in a custom resource changes, so its operator will act |
 | `operator-changed` | An operator has a new image |
 | `raised-by-label` | The pull request has the label in `not_reversible_label` |
@@ -48,13 +64,14 @@ These codes mean `unknown`:
 
 | Code | Reason |
 | --- | --- |
-| `change-unrecognised` | A change that is not on the list above |
-| `host-path-written` | A changed workload can write to the disk of its node |
+| `files-changed` | More than versions and images changed. The report lists the files. |
+| `change-unrecognised` | A difference in the rendering that is not on the list |
+| `migration-possible` | A workload with a new image shows a sign of a database |
+| `node-access` | A changed workload can reach its node |
+| `access-unseen` | What the ServiceAccount of a workload with a new image may do cannot be seen |
+| `template-not-rendered` | The new version may matter in an unchanged template that rendered nothing here but may in your cluster, because it asks for API versions, the Kubernetes version, existing resources or the number of upgrades |
 | `content-not-rendered` | A resource that deploys something else changed, such as an Argo CD `Application` or a Flux source |
-| `access-unseen` | A workload has a new image, and what its ServiceAccount may do cannot be seen |
-| `cluster-dependent` | The update may change what the named template renders, and that depends on the cluster. See below. |
-| `render-incomplete` | The render worker did not confirm that it judged everything |
-| `render-failed`, `render-timed-out`, `render-too-large`, `render-empty`, `render-ambiguous` | The tool failed or went over a limit, nothing was rendered, or two resources have the same name |
+| `render-failed`, `render-timed-out`, `render-too-large`, `render-empty`, `render-ambiguous`, `render-incomplete` | The tool failed or went over a limit, nothing was rendered, two resources have the same name, or the worker did not confirm that it judged everything. What a chart says when it fails is not repeated, because it can hold a secret. |
 | `tool-missing`, `worker-unavailable` | The render worker cannot do its work |
 | `layout-unsupported` | See below |
 | `dependency-missing` | A chart inside the chart needs another one that is not there |
@@ -64,32 +81,15 @@ These codes mean `unknown`:
 | `not-covered` | A changed file did not take part in any rendering. For a kustomization this is tested by rendering without the file. |
 | `version-unclear` | Two versions cannot be compared, or the image comes from another repository |
 
-Each chart is rendered as a first installation and as an upgrade, and the reasons of both count. Each rendering runs twice, so that passwords and certificates that are generated anew every time are not mistaken for an effect of the update.
-
-### Templates that ask the cluster
-
-A template can ask which API versions the cluster has, which Kubernetes version it runs, and what a resource contains. An update matters there only if it changes the template, a definition it uses, or a value or file it refers to. For such a template:
-
-- **API versions** named in it are tried: none of them, each of them, and all of them. The reasons of every rendering count.
-- **Other questions** are tested by rendering the template with each question replaced by an error. If that works, the question is never asked with your values. If not, the result is `cluster-dependent`.
-
-`kube_version` and `api_versions` settle the first two kinds of question, and the chart is then rendered only for your cluster. Get both from the cluster, and update them when you upgrade it or install new custom resource definitions:
-
-```sh
-kubectl version -o json | jq -r .serverVersion.gitVersion
-{ kubectl api-versions
-  kubectl api-resources --no-headers | awk '{ print $(NF-2) "/" $NF }'
-} | sort -u
-```
-
-The second command lists group and version, and the same with the kind, which some charts ask for. A resource read with `lookup` cannot be settled this way.
+Each chart is rendered as a first installation and as an upgrade, with its hooks and tests, and the reasons of both count. A chart that generates a password or a name at random differs in every rendering, and is therefore never reversible.
 
 ## What is not detected
 
-- **A new storage format or default that the manifests do not show.** Only release notes say it. A workload without volumes can migrate an external database when it starts.
+- **A new storage format or default that nothing in the manifests shows.** Only release notes say it.
 - **Everything outside the rendering:** commands a person runs, and changes the new version makes to other systems.
 - **How the update combines with newer commits on the base branch.** The comparison is between the start of the branch and its head.
-- **Access granted elsewhere.** A ServiceAccount that is part of the rendering, or the default one, counts as having only the roles bound to it there.
+- **Part of a template that is left out** because of what the cluster has, while the rest of it is rendered. The template itself is unchanged, but a new version in that part is not seen.
+- **Access granted elsewhere** to the default ServiceAccount, or in addition to the roles in the rendering.
 - **Values that are set elsewhere,** such as in an Argo CD `Application` or a Flux `HelmRelease`. List them as files, or the rendering differs from what you run.
 - **A chart that was published again under the same version.** The report names the SHA-256 of every download.
 
@@ -120,7 +120,6 @@ rendering:
 | `release` | name of the directory | Release name |
 | `namespace` | release name | Namespace it is installed into |
 | `skip_crds` | `false` | Leave out the chart's `crds/` directory. Set it if your installation does. |
-| `kube_version`, `api_versions` | helm's own | What the chart is told about the cluster |
 
 Without `rendering`, the report is missing, which also counts as not reversible.
 

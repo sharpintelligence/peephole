@@ -321,7 +321,8 @@ func (a *analysis) examine(ctx context.Context, unit render.Unit, taking []strin
 		a.raise(nameOf(unit), a.explain(ctx, err))
 		return nil, nil
 	}
-	summary.Added, summary.Changed, summary.Removed, summary.LeftOut = response.Added, response.Changed, response.Removed, response.LeftOut
+	summary.Added, summary.Changed, summary.Removed = response.Added, response.Changed, response.Removed
+	summary.LeftOut, summary.Files = response.LeftOut, response.Files
 	a.report.Rendered = append(a.report.Rendered, summary)
 	for _, reason := range response.Reasons {
 		a.raise(nameOf(unit), problem{reason.Code, reason.Detail})

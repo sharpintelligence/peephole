@@ -112,8 +112,8 @@ func statefulWorkload(candidate pair) []finding {
 		return nil
 	}
 	code, what := facts.StatefulChanged, "it writes to a volume that keeps its data and "
-	if kept == hostWritten {
-		code, what = facts.HostPathWritten, "it writes to the disk of its node and "
+	if kept == nodeMounted {
+		code, what = facts.NodeAccess, "it mounts a directory of its node and "
 	}
 	if candidate.before == nil {
 		return []finding{{code, what + "is new"}}
@@ -138,9 +138,8 @@ func migrates(resource *Resource) (container string, found bool) {
 }
 
 func migrationJob(candidate pair) []finding {
-	before, after := candidate.quiet()
 	sign, found := migrates(candidate.after)
-	if !found || sameValue(before, after) {
+	if !found || sameValue(podSpec(candidate.before), podSpec(candidate.after)) {
 		return nil
 	}
 	return []finding{{facts.MigrationJob, sign + " says that it migrates data"}}

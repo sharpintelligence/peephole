@@ -23,7 +23,7 @@ func compare(t *testing.T, before, after string) manifest.Result {
 		}
 		parsed[text] = resources
 	}
-	return manifest.Compare(manifest.Rendering{First: parsed[before]}, manifest.Rendering{First: parsed[after]}, diffLimit)
+	return manifest.Compare(parsed[before], parsed[after], diffLimit)
 }
 
 func codes(result manifest.Result) []facts.RollbackCode {
@@ -126,11 +126,12 @@ func TestRules(t *testing.T) {
 		"disk of the node": {
 			resource("apps/v1", "DaemonSet", "spec: {template: {spec: {volumes: [{name: a, hostPath: {path: /a}}], containers: [{name: web, image: 'a:1.0.0', volumeMounts: [{name: a}]}]}}}"),
 			resource("apps/v1", "DaemonSet", "spec: {template: {spec: {volumes: [{name: a, hostPath: {path: /a}}], containers: [{name: web, image: 'a:1.0.1', volumeMounts: [{name: a}]}]}}}"),
-			[]facts.RollbackCode{facts.HostPathWritten},
+			[]facts.RollbackCode{facts.NodeAccess},
 		},
 		"disk of the node that is only read": {
 			resource("apps/v1", "DaemonSet", "spec: {template: {spec: {volumes: [{name: a, hostPath: {path: /a}}], containers: [{name: web, image: 'a:1.0.0', volumeMounts: [{name: a, readOnly: yes}]}]}}}"),
-			resource("apps/v1", "DaemonSet", "spec: {template: {spec: {volumes: [{name: a, hostPath: {path: /a}}], containers: [{name: web, image: 'a:1.0.1', volumeMounts: [{name: a, readOnly: yes}]}]}}}"), nil,
+			resource("apps/v1", "DaemonSet", "spec: {template: {spec: {volumes: [{name: a, hostPath: {path: /a}}], containers: [{name: web, image: 'a:1.0.1', volumeMounts: [{name: a, readOnly: yes}]}]}}}"),
+			[]facts.RollbackCode{facts.NodeAccess},
 		},
 		"stateful set of another project": {
 			resource("apps.kruise.example/v1", "StatefulSet", "spec: {volumeClaimTemplates: [], template: {a: 1}}"), resource("apps.kruise.example/v1", "StatefulSet", "spec: {volumeClaimTemplates: [], template: {a: 2}}"), []facts.RollbackCode{facts.StatefulChanged},
@@ -159,6 +160,9 @@ func TestRules(t *testing.T) {
 		"immutable in older YAML": {resource("v1", "ConfigMap", "immutable: yes\ndata: {a: b}"), resource("v1", "ConfigMap", "immutable: yes\ndata: {a: c}"), []facts.RollbackCode{facts.ImmutableField}},
 		"immutable with a generated name": {
 			strings.Replace(resource("v1", "ConfigMap", "immutable: true\ndata: {a: b}"), "web", "web-5k2f8ttbkm", 1), strings.Replace(resource("v1", "ConfigMap", "immutable: true\ndata: {a: c}"), "web", "web-mmmm8ttbkm", 1), []facts.RollbackCode{facts.NotKnownSafe},
+		},
+		"init container with a new image": {
+			resource("apps/v1", "Deployment", "spec: {template: {spec: {initContainers: [{name: a, image: 'a:1.0.0', command: [alembic, upgrade, head]}]}}}"), resource("apps/v1", "Deployment", "spec: {template: {spec: {initContainers: [{name: a, image: 'a:1.0.1', command: [alembic, upgrade, head]}]}}}"), []facts.RollbackCode{facts.MigrationPossible},
 		},
 		"stateful set": {
 			resource("apps/v1", "StatefulSet", pod("db:1.2.3", "")), resource("apps/v1", "StatefulSet", pod("db:1.2.4", "")), []facts.RollbackCode{facts.StatefulChanged},

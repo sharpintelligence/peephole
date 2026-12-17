@@ -46,6 +46,11 @@ func main() {
 		err = syscall.Kill(os.Getppid(), syscall.SIGTERM)
 	case "kill-thread":
 		err = syscall.Tgkill(os.Getppid(), os.Getppid(), syscall.SIGTERM)
+	case "own-signal", "own-signal-again", "choose-signal":
+		const setOwner, chooseSignal, setOwnerAgain = 8, 10, 15
+		command := map[string]uintptr{"own-signal": setOwner, "choose-signal": chooseSignal, "own-signal-again": setOwnerAgain}[action]
+		_, _, failure := syscall.RawSyscall(syscall.SYS_FCNTL, 0, command, uintptr(os.Getppid()))
+		err = asError(failure)
 	case "limit-parent":
 		_, _, failure := syscall.RawSyscall6(syscall.SYS_PRLIMIT64, uintptr(os.Getppid()), syscall.RLIMIT_NOFILE, 0, 0, 0, 0)
 		err = asError(failure)

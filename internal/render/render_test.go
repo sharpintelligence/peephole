@@ -62,7 +62,7 @@ func TestBases(t *testing.T) {
 }
 
 func answer(reasons, diff string) string {
-	return `{"request":"DIGEST","reasons":` + reasons + `,"added":0,"changed":0,"removed":0,"visible":0,"complete":true,"left_out":[],"unused":[],"diff":"` + diff + `","diff_truncated":false,"tool":"helm"}`
+	return `{"request":"DIGEST","reasons":` + reasons + `,"added":0,"changed":0,"removed":0,"complete":true,"left_out":[],"files":[],"unused":[],"diff":"` + diff + `","diff_truncated":false,"tool":"helm"}`
 }
 
 func TestClientRefusesWhatTheContractDoesNotAllow(t *testing.T) {

@@ -44,8 +44,8 @@ spec:
           resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 128Mi}}
           livenessProbe: {periodSeconds: 5, httpGet: {path: /live, port: http}}
           readinessProbe: {exec: {command: [ready]}}
-          volumeMounts: [{name: settings, mountPath: /etc/web}, {name: node, mountPath: /node, readOnly: true}]
-      volumes: [{name: settings, configMap: {name: settings}}, {name: scratch, emptyDir: {}}, {name: node, hostPath: {path: /proc}}]
+          volumeMounts: [{name: settings, mountPath: /etc/web}]
+      volumes: [{name: settings, configMap: {name: settings}}, {name: scratch, emptyDir: {}}]
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -63,6 +63,11 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: files}
 spec: {template: {spec: {containers: [{name: files, image: "files:1.0.0"}], volumes: [{name: data, nfs: {server: nas, path: /data}}]}}}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: agent}
+spec: {template: {spec: {containers: [{name: agent, image: "agent:1.0.0", volumeMounts: [{name: node, mountPath: /node, readOnly: true}]}], volumes: [{name: node, hostPath: {path: /proc}}]}}}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -150,7 +155,7 @@ var knownSafe = regexp.MustCompile(strings.Join([]string{
 	`^Deployment web: spec\.(replicas|revisionHistoryLimit) (deleted|became (7|0))$`,
 	`^Deployment web: spec\.template\.metadata\.(labels\.app\.kubernetes\.io/version|annotations\.checksum/config) `,
 	`^Deployment web: spec\.template\.spec\.terminationGracePeriodSeconds (deleted|became (7|0))$`,
-	`^Deployment web: spec\.template\.spec\.(initC|c)ontainers\.0\.image (became registry\.example/web:1\.3\.0|moved to a patch version)$`,
+	`^Deployment web: spec\.template\.spec\.containers\.0\.image (became registry\.example/web:1\.3\.0|moved to a patch version)$`,
 	`^Deployment web: spec\.template\.spec\.containers\.0\.imagePullPolicy deleted$`,
 	`^Deployment web: spec\.template\.spec\.containers\.0\.resources(\.(requests|limits)(\.(cpu|memory))?)? (deleted|became (7|0))$`,
 	`^Deployment web: spec\.template\.spec\.containers\.0\.livenessProbe(\.(periodSeconds|httpGet(\.(path|port))?))? (deleted|became (7|0))$`,
@@ -244,7 +249,7 @@ func TestNoChangeIsSilent(t *testing.T) {
 	const image = "registry.example/web:1.2.3\n          imagePullPolicy"
 	before := everyKind
 	after := strings.Replace(everyKind, image, strings.Replace(image, "1.2.3", "1.2.4", 1), 1)
-	if result := compare(t, before, after); len(result.Reasons) > 0 || result.Visible != 1 {
+	if result := compare(t, before, after); len(result.Reasons) > 0 {
 		t.Fatalf("the harmless update has reasons: %+v", result.Reasons)
 	}
 	documents := parseDocuments(t, after)
@@ -269,7 +274,7 @@ func TestNoChangeIsSilent(t *testing.T) {
 					continue
 				}
 				tried++
-				result := manifest.Compare(manifest.Rendering{First: previous}, manifest.Rendering{First: current}, diffLimit)
+				result := manifest.Compare(previous, current, diffLimit)
 				if len(result.Reasons) > 0 {
 					continue
 				}

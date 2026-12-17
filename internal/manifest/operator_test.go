@@ -36,7 +36,7 @@ func TestNoOperatorIsTakenForAnApplication(t *testing.T) {
 
 	before, after := agent("serviceAccountName: agent")
 	resources := map[string][]string{
-		"":                             {"pods", "pods/exec", "pods/status", "services", "configmaps", "secrets", "persistentvolumeclaims", "persistentvolumes", "nodes", "nodes/status", "namespaces", "serviceaccounts/token", "events", "*"},
+		"":                             {"pods", "pods/exec", "pods/status", "services", "configmaps", "secrets", "persistentvolumeclaims", "persistentvolumes", "nodes", "nodes/status", "nodes/proxy", "namespaces", "serviceaccounts/token", "events", "*"},
 		"apps":                         {"deployments", "deployments/scale", "statefulsets", "*"},
 		"batch":                        {"jobs", "cronjobs"},
 		"storage.k8s.io":               {"storageclasses", "volumeattachments"},
@@ -64,7 +64,8 @@ func TestNoOperatorIsTakenForAnApplication(t *testing.T) {
 
 					access := account + role(fmt.Sprintf("rules: [{apiGroups: [%q], resources: [%q], verbs: [%q]}]", group, name, verb)) + accessBound
 					result := compare(t, before+access, after+access)
-					isSafe := slices.Contains([]string{"get", "list", "watch"}, verb) || mayBeWritten.MatchString(name+"."+group+" ")
+					runsCommands := strings.Contains(name, "/exec") || strings.Contains(name, "/proxy") || name == "*" && (group == "" || group == "*")
+					isSafe := slices.Contains([]string{"get", "list", "watch"}, verb) && !runsCommands || mayBeWritten.MatchString(name+"."+group+" ")
 					if got := codes(result); isSafe != (len(got) == 0) || !isSafe && !slices.Equal(got, []facts.RollbackCode{facts.OperatorChanged}) {
 						t.Errorf("reasons = %+v, want safe %t", result.Reasons, isSafe)
 					}
@@ -93,7 +94,7 @@ func TestAccessThatCannotBeSeen(t *testing.T) {
 		want   facts.RollbackCode
 	}{
 		"no access at all":                    {"hostNetwork: false", "", ""},
-		"an account without a binding":        {"serviceAccountName: agent", account, ""},
+		"an account without a binding":        {"serviceAccountName: agent", account, facts.AccessUnseen},
 		"an account from elsewhere":           {"serviceAccountName: agent", "", facts.AccessUnseen},
 		"an account from elsewhere, not used": {"serviceAccountName: agent, automountServiceAccountToken: false", "", ""},
 		"an account that is not mounted":      {"serviceAccountName: agent", strings.Replace(account, "metadata", "automountServiceAccountToken: false\nmetadata", 1) + role(writes) + accessBound, ""},
@@ -105,7 +106,7 @@ func TestAccessThatCannotBeSeen(t *testing.T) {
 		"a role that only reads":              {"serviceAccountName: agent", account + boundTo("view"), ""},
 		"an aggregated role":                  {"serviceAccountName: agent", account + role("aggregationRule: {a: b}") + accessBound, facts.AccessUnseen},
 		"a role with too many rules":          {"serviceAccountName: agent", account + role("rules: [{apiGroups: [a], verbs: [get], resources: ["+strings.Repeat("a, ", 5001)+"b]}]") + accessBound, facts.AccessUnseen},
-		"another account":                     {"serviceAccountName: agent", account + role(writes) + subject("{kind: ServiceAccount, name: other}"), ""},
+		"another account":                     {"serviceAccountName: agent", account + role(writes) + subject("{kind: ServiceAccount, name: other}"), facts.AccessUnseen},
 		"every account":                       {"hostNetwork: false", role(writes) + subject("{kind: Group, name: 'system:serviceaccounts'}"), facts.OperatorChanged},
 		"every account of a namespace":        {"hostNetwork: false", role(writes) + subject("{kind: Group, name: 'system:serviceaccounts:shop'}"), facts.OperatorChanged},
 		"everyone":                            {"hostNetwork: false", role(writes) + subject("{kind: Group, name: 'system:authenticated'}"), facts.OperatorChanged},

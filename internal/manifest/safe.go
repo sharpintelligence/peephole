@@ -14,6 +14,7 @@ const (
 	daemonSetKind  = "apps/DaemonSet"
 	anyItem        = "[]"
 	hostPathVolume = "hostPath"
+	portCapability = "NET_BIND_SERVICE"
 )
 
 type valueCheck func(before, after any) bool
@@ -117,6 +118,12 @@ func newProgram(candidate pair, newImage bool) []finding {
 		return nil
 	}
 	for _, workload := range []*Resource{candidate.before, candidate.after} {
+		if sign := controlsNode(podSpec(workload)); sign != "" {
+			return []finding{{facts.NodeAccess, "it has a new image, and " + sign}}
+		}
+		if sign := candidate.access.mayMigrate(candidate, podSpec(workload)); sign != "" {
+			return []finding{{facts.MigrationPossible, "its new version may change a database when it starts: " + sign}}
+		}
 		if found := candidate.access.controlOf(workload); found.code != "" {
 			return []finding{{found.code, "it has a new image, and " + found.detail}}
 		}
@@ -144,7 +151,7 @@ type retention int
 
 const (
 	nothingKept retention = iota
-	hostWritten
+	nodeMounted
 	dataKept
 )
 
@@ -165,9 +172,7 @@ func keptData(resource *Resource) retention {
 			case field == nameField:
 				continue
 			case field == hostPathVolume:
-				if writtenTo(spec, text(fields[nameField])) {
-					found = max(found, hostWritten)
-				}
+				found = max(found, nodeMounted)
 			case !slices.Contains(forgettingTypes, field):
 				return dataKept
 			}
@@ -180,15 +185,29 @@ func keptData(resource *Resource) retention {
 	return found
 }
 
-func writtenTo(spec any, volume string) bool {
-	for _, field := range append(slices.Clone(containerFields), "ephemeralContainers") {
-		for _, container := range list(at(spec, field)) {
-			for _, mount := range append(slices.Clone(list(at(container, "volumeMounts"))), list(at(container, "volumeDevices"))...) {
-				if text(at(mount, nameField)) == volume && at(mount, "readOnly") != true {
-					return true
-				}
+func controlsNode(spec any) string {
+	for _, field := range []string{"hostPID", "hostIPC"} {
+		if at(spec, field) == true {
+			return "it uses " + field
+		}
+	}
+	for _, container := range containersOf(spec) {
+		security := at(container, "securityContext")
+		if at(security, "privileged") == true || at(security, "windowsOptions", "hostProcess") == true {
+			return "a container is privileged"
+		}
+		for _, capability := range texts(at(security, "capabilities", "add")) {
+			if at(spec, "hostNetwork") == true || capability != portCapability {
+				return "a container has the capability " + shownWord(capability)
 			}
 		}
 	}
-	return false
+	if at(spec, "securityContext", "windowsOptions", "hostProcess") == true {
+		return "it runs as a process of the node"
+	}
+	return ""
+}
+
+func containersOf(spec any) []any {
+	return slices.Concat(list(at(spec, "initContainers")), list(at(spec, "containers")), list(at(spec, "ephemeralContainers")))
 }

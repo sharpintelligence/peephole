@@ -22,8 +22,6 @@ var (
 	plainValue     = regexp.MustCompile(`^[A-Za-z0-9 ._:/*-]{0,80}$`)
 	unbroken       = regexp.MustCompile(`[A-Za-z0-9+/=_]+`)
 	contentAddress = regexp.MustCompile(`^(sha256:)?([0-9a-f]{40}|[0-9a-f]{64})$`)
-	sensitiveLine  = regexp.MustCompile(`(?i)(pass\w*|secret|token|key|credentials?|auth\w*|dsn)["']?\s*[:=]|PRIVATE KEY`)
-	addressLogin   = regexp.MustCompile(`://[^/@\s]+@`)
 
 	privatePositions = []string{
 		envFieldName, "args", "command", "data", "stringData", "binaryData", "annotations", "httpHeaders", "parameters", "volumeAttributes", "options", "attributes",
@@ -41,7 +39,6 @@ const envFieldName = "env"
 
 type diffWriter struct {
 	limit     int
-	generated int
 	text      strings.Builder
 	quiet     int
 	truncated bool
@@ -88,10 +85,7 @@ func (w *diffWriter) write(entry string) {
 
 func (w *diffWriter) finish() (text string, truncated bool) {
 	if w.quiet > 0 {
-		w.write(fmt.Sprintf("%d resources changed only in version labels, checksums, descriptions or generated values\n", w.quiet))
-	}
-	if w.generated > 0 {
-		w.write(fmt.Sprintf("%d values are generated anew by every rendering\n", w.generated))
+		w.write(fmt.Sprintf("%d resources changed only in version labels, checksums or descriptions\n", w.quiet))
 	}
 	return w.text.String(), w.truncated
 }

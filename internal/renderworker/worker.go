@@ -36,15 +36,17 @@ const (
 	sideAfter      = "after"
 	asideSuffix    = ".peephole-aside"
 	maxProbedFiles = 50
-	usualVariants  = 2
+	shownFiles     = 5
 	healthPath     = "/healthz"
 	outOfMemory    = "out of memory"
 	noAllocation   = "cannot allocate memory"
 )
 
 var (
-	installName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`)
-	apiName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9./+-]*$`)
+	installName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`)
+	chartActions  = [][]string{nil, {"--is-upgrade"}}
+	chartPosition = regexp.MustCompile(`\(([A-Za-z0-9_./-]+:[0-9]+:[0-9]+)\)`)
+	renderedFrom  = regexp.MustCompile(`(?m)^# Source: [^/\n]+/(.+)$`)
 )
 
 // Worker answers render requests one at a time.
@@ -128,7 +130,7 @@ func (w *Worker) serve(writer http.ResponseWriter, request *http.Request) {
 // Compare renders both versions and compares them. The error is a problem of
 // the worker itself; everything wrong with the content is a reason in the response.
 func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Response, error) {
-	response := render.Response{Reasons: []facts.RollbackReason{}, LeftOut: []string{}, Unused: []string{}, Tool: w.versions[request.Unit.Kind]}
+	response := render.Response{Reasons: []facts.RollbackReason{}, LeftOut: []string{}, Files: []string{}, Unused: []string{}, Tool: w.versions[request.Unit.Kind]}
 	directory, err := os.MkdirTemp("", "peephole-render-")
 	if err != nil {
 		return response, err
@@ -141,12 +143,6 @@ func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Re
 	before, after := w.newSide(request.Unit, path.Join(directory, sideBefore)), w.newSide(request.Unit, path.Join(directory, sideAfter))
 	failures := map[string]error{sideBefore: before.prepare(request.Before), sideAfter: after.prepare(request.After)}
 	if failures[sideBefore] == nil && failures[sideAfter] == nil {
-		variantsComplete := true
-		if request.Unit.Kind == render.Chart {
-			before.variants, variantsComplete = chartVariants(request.Unit, before, after)
-			after.variants = before.variants
-		}
-		before.allVersions, after.allVersions = variantsComplete, variantsComplete
 		failures[sideBefore] = before.render(ctx)
 		failures[sideAfter] = after.render(ctx)
 	}
@@ -188,9 +184,7 @@ func validUnit(unit render.Unit) bool {
 		inside, err := render.Within(".", file)
 		return err != nil || inside != file || strings.Contains(file, ",")
 	})
-	return unit.Kind == render.Chart && installName.MatchString(unit.Release) && installName.MatchString(unit.Namespace) && valuesValid &&
-		(unit.KubeVersion == "" || apiName.MatchString(unit.KubeVersion)) &&
-		!slices.ContainsFunc(unit.APIVersions, func(name string) bool { return !apiName.MatchString(name) })
+	return unit.Kind == render.Chart && installName.MatchString(unit.Release) && installName.MatchString(unit.Namespace) && valuesValid
 }
 
 func explain(name string, err error) (facts.RollbackReason, bool) {
@@ -200,7 +194,7 @@ func explain(name string, err error) (facts.RollbackReason, bool) {
 	var content failure
 	switch {
 	case errors.As(err, &content):
-		return reason(content.code, manifest.SafeMessage(content.detail))
+		return reason(content.code, content.detail)
 	case errors.Is(err, sandbox.ErrTimedOut):
 		return reason(facts.RenderTimedOut, err.Error())
 	case errors.Is(err, sandbox.ErrOutputLimit):
@@ -209,28 +203,33 @@ func explain(name string, err error) (facts.RollbackReason, bool) {
 		return reason(facts.ToolMissing, err.Error())
 	case errors.Is(err, sandbox.ErrFailed) && (strings.Contains(err.Error(), outOfMemory) || strings.Contains(err.Error(), noAllocation)):
 		return reason(facts.RenderTooLarge, "it needs too much memory")
-	case errors.Is(err, sandbox.ErrFailed), errors.Is(err, manifest.ErrUnreadable):
-		return reason(facts.RenderFailed, manifest.SafeMessage(err.Error()))
+	case errors.Is(err, sandbox.ErrFailed):
+		position := ""
+		if match := chartPosition.FindStringSubmatch(err.Error()); match != nil {
+			position = " at " + match[1]
+		}
+		return reason(facts.RenderFailed, "the tool failed"+position+"; run it yourself to see its message")
+	case errors.Is(err, manifest.ErrUnreadable):
+		return reason(facts.RenderFailed, manifest.ErrUnreadable.Error())
 	case errors.Is(err, manifest.ErrAmbiguous):
-		return reason(facts.RenderAmbiguous, manifest.SafeMessage(err.Error()))
+		return reason(facts.RenderAmbiguous, "a resource was rendered twice")
 	default:
 		return facts.RollbackReason{}, false
 	}
 }
 
 type side struct {
-	worker      *Worker
-	unit        render.Unit
-	directory   string
-	inspected   *inspection
-	program     sandbox.Program
-	renderings  []manifest.Rendering
-	encrypted   []string
-	tree        *chartTree
-	unpacked    int
-	variants    [][]string
-	allVersions bool
-	output      []byte
+	worker     *Worker
+	unit       render.Unit
+	directory  string
+	inspected  *inspection
+	program    sandbox.Program
+	renderings [][]manifest.Resource
+	encrypted  []string
+	tree       *chartTree
+	unpacked   int
+	output     []byte
+	rendered   map[string]bool
 }
 
 func (w *Worker) newSide(unit render.Unit, directory string) *side {
@@ -258,42 +257,30 @@ func (s *side) prepare(source render.Source) error {
 }
 
 func (s *side) render(ctx context.Context) error {
+	s.program.Path, s.rendered = s.worker.Helm, map[string]bool{}
+	actions := chartActions
 	if s.unit.Kind == render.Kustomization {
 		s.program.Path, s.program.Arguments = s.worker.Kustomize, []string{"build", "./" + s.unit.Directory}
+		actions = [][]string{nil}
+	}
+	for _, action := range actions {
+		if s.unit.Kind == render.Chart {
+			s.program.Arguments = append(s.helmArguments(), action...)
+		}
 		output, err := sandbox.Run(ctx, s.program, s.worker.Limits)
 		if err != nil {
 			return err
 		}
-		resources, err := manifest.Parse(output, manifest.Origin{Namespace: s.unit.Namespace})
-		s.output, s.renderings = output, []manifest.Rendering{{First: resources}}
-		return err
-	}
-	s.program.Path = s.worker.Helm
-	for index, variant := range s.variants {
-		s.program.Arguments = append(s.helmArguments(s.directory), variant...)
-		first, err := s.runChart(ctx)
-		if index >= usualVariants && errors.Is(err, sandbox.ErrFailed) {
-			s.allVersions = false
-			return nil
-		}
+		resources, err := manifest.Parse(output, manifest.Origin{Namespace: s.unit.Namespace, Chart: s.unit.Kind == render.Chart})
 		if err != nil {
 			return err
 		}
-		second, err := s.runChart(ctx)
-		if err != nil {
-			return err
+		for _, match := range renderedFrom.FindAllStringSubmatch(string(output), -1) {
+			s.rendered[match[1]] = true
 		}
-		s.renderings = append(s.renderings, manifest.Rendering{First: first, Second: second})
+		s.output, s.renderings = output, append(s.renderings, resources)
 	}
 	return nil
-}
-
-func (s *side) runChart(ctx context.Context) ([]manifest.Resource, error) {
-	output, err := sandbox.Run(ctx, s.program, s.worker.Limits)
-	if err != nil {
-		return nil, err
-	}
-	return manifest.Parse(output, manifest.Origin{Namespace: s.unit.Namespace, Chart: true})
 }
 
 func (s *side) reads(ctx context.Context, name string) (bool, error) {
@@ -311,19 +298,13 @@ func (s *side) reads(ctx context.Context, name string) (bool, error) {
 	return err != nil || !bytes.Equal(s.output, without), os.Rename(file+asideSuffix, file)
 }
 
-func (s *side) helmArguments(directory string) []string {
-	arguments := []string{"template", s.unit.Release, "./" + s.unit.Directory, "--namespace", s.unit.Namespace, "--skip-tests", "--skip-schema-validation"}
+func (s *side) helmArguments() []string {
+	arguments := []string{"template", s.unit.Release, "./" + s.unit.Directory, "--namespace", s.unit.Namespace, "--skip-schema-validation"}
 	if !s.unit.SkipCRDs {
 		arguments = append(arguments, "--include-crds")
 	}
-	if s.unit.KubeVersion != "" {
-		arguments = append(arguments, "--kube-version", s.unit.KubeVersion)
-	}
-	for _, name := range s.unit.APIVersions {
-		arguments = append(arguments, "--api-versions", name)
-	}
 	for _, file := range s.unit.Values {
-		arguments = append(arguments, "--values", path.Join(directory, file))
+		arguments = append(arguments, "--values", path.Join(s.directory, file))
 	}
 	return arguments
 }
@@ -332,21 +313,19 @@ func conclude(ctx context.Context, request render.Request, before, after *side, 
 	raise := func(code facts.RollbackCode, detail string) {
 		response.Reasons = append(response.Reasons, facts.RollbackReason{Code: code, Detail: detail})
 	}
-	compared := min(len(before.renderings), len(after.renderings))
-	for index := range compared {
-		result := manifest.Compare(before.renderings[index], after.renderings[index], render.MaxDiffBytes/compared)
+	for index := range before.renderings {
+		result := manifest.Compare(before.renderings[index], after.renderings[index], render.MaxDiffBytes/len(before.renderings))
 		for _, reason := range result.Reasons {
 			if !slices.Contains(response.Reasons, reason) {
 				response.Reasons = append(response.Reasons, reason)
 			}
 		}
-		response.Added, response.Changed = max(response.Added, result.Added), max(response.Changed, result.Changed)
-		response.Removed, response.Visible = max(response.Removed, result.Removed), max(response.Visible, result.Visible)
+		response.Added, response.Changed, response.Removed = max(response.Added, result.Added), max(response.Changed, result.Changed), max(response.Removed, result.Removed)
 		response.DiffTruncated = response.DiffTruncated || result.DiffTruncated
 		if !strings.Contains(response.Diff, result.Diff) {
 			response.Diff += result.Diff
 		}
-		if len(before.renderings[index].First)+len(after.renderings[index].First) == 0 {
+		if len(before.renderings[index])+len(after.renderings[index]) == 0 {
 			raise(facts.RenderEmpty, "nothing was rendered")
 		}
 	}
@@ -354,21 +333,27 @@ func conclude(ctx context.Context, request render.Request, before, after *side, 
 		raise(facts.SecretLeftOut, "the values in "+encrypted[0]+" are encrypted, so the rendering is not what would be installed")
 	}
 	judgeLeftOut(before.inspected, after.inspected, response, raise)
+	var changed []string
+	var err error
 	if request.Unit.Kind == render.Chart {
-		if !before.allVersions || !after.allVersions {
-			raise(facts.ClusterDependent, "a template the update may change asks for API versions that could not all be tried")
-		}
-		dependent, err := dependsOnCluster(ctx, request.Unit, before, after)
-		if err != nil {
-			return err
-		}
-		for _, template := range dependent {
-			raise(facts.ClusterDependent, "the update may change what "+template+" renders, and that depends on the cluster")
-		}
+		changed = compareCharts(request, before, after, response, raise)
+	} else {
+		changed, err = compareKustomizations(ctx, request, before, after, response)
 	}
-	err := findUnused(ctx, request, before, after, response)
+	if len(changed) > 0 {
+		raise(facts.FilesChanged, "more than versions and images changed: "+nameSome(changed))
+		response.Files = changed[:min(len(changed), render.MaxNamedFiles)]
+	}
 	response.Complete = err == nil && len(response.Reasons) == 0
 	return err
+}
+
+func nameSome(files []string) string {
+	named := strings.Join(files[:min(len(files), shownFiles)], ", ")
+	if len(files) > shownFiles {
+		named += fmt.Sprintf(" and %d more", len(files)-shownFiles)
+	}
+	return named
 }
 
 func judgeLeftOut(before, after *inspection, response *render.Response, raise func(facts.RollbackCode, string)) {
@@ -380,31 +365,6 @@ func judgeLeftOut(before, after *inspection, response *render.Response, raise fu
 	} else if len(omitted) > 0 && !maps.Equal(before.settings, after.settings) {
 		raise(facts.SecretLeftOut, "settings that apply to the output of a generator that cannot run here changed")
 	}
-}
-
-func findUnused(ctx context.Context, request render.Request, before, after *side, response *render.Response) error {
-	changed := changedFiles(request.Before, request.After)
-	if request.Unit.Kind == render.Kustomization && len(changed) > maxProbedFiles {
-		response.Reasons = append(response.Reasons, facts.RollbackReason{Code: facts.RenderTooLarge, Detail: fmt.Sprintf("more than %d files changed", maxProbedFiles)})
-		return nil
-	}
-	for _, name := range changed {
-		isUsed := before.usesInChart(name) || after.usesInChart(name)
-		if request.Unit.Kind == render.Kustomization {
-			_, leftOutBefore := before.inspected.leftOut[name]
-			_, leftOutAfter := after.inspected.leftOut[name]
-			readBefore, beforeErr := before.reads(ctx, name)
-			readAfter, afterErr := after.reads(ctx, name)
-			if err := errors.Join(beforeErr, afterErr); err != nil {
-				return err
-			}
-			isUsed = leftOutBefore || leftOutAfter || readBefore || readAfter
-		}
-		if !isUsed {
-			response.Unused = append(response.Unused, name)
-		}
-	}
-	return nil
 }
 
 func changedFiles(before, after render.Source) []string {

@@ -42,24 +42,27 @@ type fileSet struct {
 	files       map[string][]byte
 	directories map[string]bool
 	remotes     map[string]string
+	originals   map[string][]byte
 }
 
 func newFileSet(source render.Source) (*fileSet, error) {
 	if len(source.Files) > render.MaxFiles {
 		return nil, failed(facts.RenderTooLarge, "more than %d files are needed", render.MaxFiles)
 	}
-	set := &fileSet{files: map[string][]byte{}, directories: map[string]bool{".": true}, remotes: map[string]string{}}
+	set := &fileSet{files: map[string][]byte{}, directories: map[string]bool{".": true}, remotes: map[string]string{}, originals: map[string][]byte{}}
 	for _, file := range source.Files {
 		if err := set.add(file.Path, file.Content); err != nil {
 			return nil, err
 		}
 	}
-	for index, remote := range source.Remotes {
+	copies := map[string]int{}
+	for _, remote := range source.Remotes {
 		parsed, pinned := render.ParseRemote(remote.Entry)
 		if !pinned {
 			return nil, failed(facts.SourceUnpinned, "%s does not name a commit", remote.Entry)
 		}
-		root := fmt.Sprintf("%s%d", remotePrefix, index)
+		root := fmt.Sprintf("%s%s-%d", remotePrefix, strings.ReplaceAll(parsed.Repository, "/", "-"), copies[parsed.Repository])
+		copies[parsed.Repository]++
 		if err := set.extract(root, remote.Archive); err != nil {
 			return nil, err
 		}
@@ -83,6 +86,14 @@ func (s *fileSet) add(name string, content []byte) error {
 	return nil
 }
 
+func (s *fileSet) original(name string) ([]byte, bool) {
+	if content, isEdited := s.originals[name]; isEdited {
+		return content, true
+	}
+	content, found := s.files[name]
+	return content, found
+}
+
 func (s *fileSet) has(name string) bool {
 	_, found := s.files[name]
 	return found
@@ -100,13 +111,16 @@ func (s *fileSet) below(directory string) []string {
 }
 
 func (s *fileSet) extract(root string, archive []byte) error {
-	return unpack(archive, func(name string, content []byte) error {
-		_, inside, _ := strings.Cut(name, "/")
+	return unpack(archive, func(header *tar.Header, content []byte) error {
+		_, inside, isBelow := strings.Cut(header.Name, "/")
+		if header.Typeflag != tar.TypeReg || !isBelow {
+			return nil
+		}
 		return s.add(root+"/"+inside, content)
 	})
 }
 
-func unpack(archive []byte, keep func(name string, content []byte) error) error {
+func unpack(archive []byte, keep func(header *tar.Header, content []byte) error) error {
 	unreadable := func(err error) error {
 		return failed(facts.SourceUnreadable, "a downloaded archive cannot be read: %v", err)
 	}
@@ -127,9 +141,6 @@ func unpack(archive []byte, keep func(name string, content []byte) error) error 
 		if err != nil {
 			return unreadable(err)
 		}
-		if header.Typeflag != tar.TypeReg || !strings.Contains(header.Name, "/") {
-			continue
-		}
 		content, err := io.ReadAll(reader)
 		if limited.N <= 0 {
 			break
@@ -137,10 +148,7 @@ func unpack(archive []byte, keep func(name string, content []byte) error) error 
 		if err != nil {
 			return unreadable(err)
 		}
-		if _, inside, _ := strings.Cut(header.Name, "/"); !filepath.IsLocal(inside) {
-			return failed(facts.PathUnsafe, "the path %s is not usable", header.Name)
-		}
-		if err := keep(header.Name, content); err != nil {
+		if err := keep(header, content); err != nil {
 			return err
 		}
 	}

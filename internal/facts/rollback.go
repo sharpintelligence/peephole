@@ -50,10 +50,12 @@ const (
 	NotCovered        RollbackCode = "not-covered"
 	VersionUnclear    RollbackCode = "version-unclear"
 	NotKnownSafe      RollbackCode = "change-unrecognised"
-	HostPathWritten   RollbackCode = "host-path-written"
+	NodeAccess        RollbackCode = "node-access"
 	ContentNotShown   RollbackCode = "content-not-rendered"
 	AccessUnseen      RollbackCode = "access-unseen"
-	ClusterDependent  RollbackCode = "cluster-dependent"
+	FilesChanged      RollbackCode = "files-changed"
+	TemplateUnseen    RollbackCode = "template-not-rendered"
+	MigrationPossible RollbackCode = "migration-possible"
 	SourceUnreadable  RollbackCode = "source-unreadable"
 	DependencyMissing RollbackCode = "dependency-missing"
 )
@@ -70,7 +72,8 @@ type RollbackReason struct {
 	Detail string       `json:"detail"`
 }
 
-// RenderedSource is one chart or kustomization that was rendered before and after.
+// RenderedSource is one chart or kustomization that was rendered before and
+// after. Files lists what changed in it other than versions and images.
 type RenderedSource struct {
 	Path     string        `json:"path"`
 	Release  string        `json:"release,omitempty"`
@@ -79,6 +82,7 @@ type RenderedSource struct {
 	Changed  int           `json:"changed"`
 	Removed  int           `json:"removed"`
 	LeftOut  []string      `json:"left_out,omitempty"`
+	Files    []string      `json:"files,omitempty"`
 	Archives []ArchiveUsed `json:"archives,omitempty"`
 }
 

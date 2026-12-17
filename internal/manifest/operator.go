@@ -29,6 +29,7 @@ var (
 	readingRoles  = []string{
 		"view", "system:auth-delegator", "system:basic-user", "system:discovery", "system:public-info-viewer", "extension-apiserver-authentication-reader", "system:monitoring",
 	}
+	commandSuffixes = []string{"/exec", "/attach", "/portforward", "/proxy", "/*"}
 	everyonesGroups = []string{"system:authenticated", "system:unauthenticated"}
 )
 
@@ -41,13 +42,16 @@ type accessIndex struct {
 	bindings []*Resource
 	roles    map[string][]*Resource
 	accounts map[string]*Resource
+
+	configuration map[string][]*Resource
 }
 
 func newAccessIndex(sides ...[]Resource) accessIndex {
-	index := accessIndex{roles: map[string][]*Resource{}, accounts: map[string]*Resource{}}
+	index := accessIndex{roles: map[string][]*Resource{}, accounts: map[string]*Resource{}, configuration: map[string][]*Resource{}}
 	for _, resources := range sides {
 		for position := range resources {
 			resource := &resources[position]
+			index.addConfiguration(resource)
 			switch resource.qualifiedKind() {
 			case bindingKind, clusterBindingKind:
 				index.bindings = append(index.bindings, resource)
@@ -75,12 +79,16 @@ func (a accessIndex) controlOf(workload *Resource) control {
 		return control{}
 	}
 	var unseen control
-	if account == nil && name != defaultAccount {
-		unseen = control{facts.AccessUnseen, "its ServiceAccount " + name + " is not part of the rendering, so what it may do is not known"}
+	if name != defaultAccount {
+		unseen = control{facts.AccessUnseen, "what its ServiceAccount " + name + " may do cannot be seen in the rendering"}
 	}
+	bound := false
 	for _, binding := range a.bindings {
 		if !slices.ContainsFunc(list(binding.content["subjects"]), func(subject any) bool { return applies(subject, name, workload.namespace) }) {
 			continue
+		}
+		if !bound && account != nil {
+			bound, unseen = true, control{}
 		}
 		granted := a.grantedBy(binding)
 		if granted.code == facts.OperatorChanged {
@@ -149,7 +157,8 @@ func (a accessIndex) grantedBy(binding *Resource) control {
 }
 
 func harmless(request grant) bool {
-	if request.address != "" || slices.Contains(readingVerbs, request.verb) {
+	runsCommands := request.resource == everything && slices.Contains([]string{"", everything}, request.group) || slices.ContainsFunc(commandSuffixes, func(suffix string) bool { return strings.HasSuffix(request.resource, suffix) })
+	if request.address != "" || slices.Contains(readingVerbs, request.verb) && !runsCommands {
 		return true
 	}
 	target := request.resource

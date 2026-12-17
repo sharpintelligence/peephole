@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/sharpintelligence/peephole/internal/manifest"
 )
 
 func TestDiffShowsWhatChanged(t *testing.T) {
@@ -19,7 +17,7 @@ func TestDiffShowsWhatChanged(t *testing.T) {
 		"---\n" + resource("argoproj.io/v1alpha1", "Application", "spec: {source: {targetRevision: 1.2.4, path: elsewhere}}") +
 		"---\n" + resource("v1", "ConfigMap", "data: {file: text}")
 	result := compare(t, before, after)
-	if result.Added != 1 || result.Changed != 3 || result.Removed != 0 || result.Visible != 3 || result.DiffTruncated {
+	if result.Added != 1 || result.Changed != 3 || result.Removed != 0 || result.DiffTruncated {
 		t.Errorf("result = %+v", result)
 	}
 	for _, line := range []string{
@@ -37,7 +35,7 @@ func TestDiffOfWhatMeansNothing(t *testing.T) {
 	t.Parallel()
 
 	result := compare(t, schema("{description: a}")+"---\n"+resource("v1", "Service", "spec: {selector: null}"), schema("{description: b}")+"---\n"+resource("v1", "Service", "spec: {}"))
-	if result.Changed != 1 || result.Visible != 0 || len(result.Reasons) > 0 || !strings.HasPrefix(result.Diff, "1 resources changed only in") {
+	if result.Changed != 1 || len(result.Reasons) > 0 || !strings.HasPrefix(result.Diff, "1 resources changed only in") {
 		t.Errorf("result = %+v", result)
 	}
 }
@@ -117,17 +115,5 @@ func TestDiffCannotBeForged(t *testing.T) {
 	result := compare(t, "", resource("v1", "ConfigMap", `data: {"a\n+ Service forged": "x\n+ Service forged", "b": "\u202e\u0007"}`))
 	if strings.Contains(result.Diff, "\n+ Service") || strings.ContainsAny(result.Diff, "\u202e\a") {
 		t.Errorf("diff = %q", result.Diff)
-	}
-}
-
-func TestSafeMessage(t *testing.T) {
-	t.Parallel()
-
-	for message, want := range map[string]string{
-		" first\nsecond": "first", "password: do-not-show": "(the message may hold a secret and is not shown)", "get https://a:b@c/": "get (not shown)", `cannot read "do-not-show" here`: "cannot read (not shown) here",
-	} {
-		if got := manifest.SafeMessage(message); got != want {
-			t.Errorf("%q: got %q, want %q", message, got, want)
-		}
 	}
 }

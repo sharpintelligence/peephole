@@ -15,15 +15,12 @@ const (
 	maxDetailLength = 300
 )
 
-// Result is the outcome of a comparison. Visible counts the resources that
-// differ in more than version labels, checksums, descriptions and generated
-// values. Diff shows only values whose meaning is known.
+// Result is the outcome of a comparison. Diff shows only values whose meaning is known.
 type Result struct {
 	Reasons       []facts.RollbackReason
 	Added         int
 	Changed       int
 	Removed       int
-	Visible       int
 	Diff          string
 	DiffTruncated bool
 }
@@ -77,13 +74,12 @@ var rules = []func(pair) []finding{
 
 // Compare pairs the resources by kind, namespace and name. A pair that differs
 // has a reason unless every difference is known to be safe to undo.
-func Compare(before, after Rendering, diffLimit int) Result {
+func Compare(before, after []Resource, diffLimit int) Result {
 	var result Result
 	var changed []examined
-	current, generated := settle(before, after)
-	readers := findReaders(before.First, current)
-	access := newAccessIndex(before.First, current)
-	for _, candidate := range pairUp(before.First, current) {
+	readers := findReaders(before, after)
+	access := newAccessIndex(before, after)
+	for _, candidate := range pairUp(before, after) {
 		oldContent, newContent := candidate.contents()
 		if sameValue(oldContent, newContent) {
 			continue
@@ -100,9 +96,6 @@ func Compare(before, after Rendering, diffLimit int) Result {
 		if len(entry.findings) == 0 {
 			entry.findings = notKnownSafe(candidate)
 		}
-		if quietBefore, quietAfter := candidate.quiet(); candidate.before == nil || candidate.after == nil || !sameValue(quietBefore, quietAfter) {
-			result.Visible++
-		}
 		changed = append(changed, entry)
 		switch {
 		case candidate.before == nil:
@@ -114,7 +107,7 @@ func Compare(before, after Rendering, diffLimit int) Result {
 		}
 	}
 	slices.SortStableFunc(changed, flaggedFirst)
-	writer := diffWriter{limit: diffLimit, generated: generated}
+	writer := diffWriter{limit: diffLimit}
 	for _, entry := range changed {
 		for _, found := range entry.findings {
 			result.Reasons = append(result.Reasons, facts.RollbackReason{Code: found.code, Detail: safetext.Line(entry.pair.identity().String()+": "+found.detail, maxDetailLength)})

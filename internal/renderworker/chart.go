@@ -1,7 +1,9 @@
 package renderworker
 
 import (
+	"archive/tar"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,7 +16,6 @@ import (
 const (
 	chartsDirectory    = "charts/"
 	templatesDirectory = "templates/"
-	installationNotes  = templatesDirectory + "NOTES.txt"
 	archiveSuffix      = ".tgz"
 	legacyDependencies = "requirements.yaml"
 	maxChartDepth      = 5
@@ -24,6 +25,13 @@ var (
 	chartFiles       = []string{render.ChartFile, "Chart.lock", valuesFile}
 	chartDirectories = []string{templatesDirectory, "crds/", chartsDirectory}
 )
+
+// chartTree holds the files of a chart and of every chart inside it, with
+// packaged ones unpacked. Names start with the location of their chart.
+type chartTree struct {
+	files  map[string][]byte
+	charts []string
+}
 
 func (s *side) inspectChart() error {
 	for _, name := range append(slices.Clone(s.unit.Values), path.Join(s.unit.Directory, valuesFile)) {
@@ -38,7 +46,7 @@ func (s *side) inspectChart() error {
 			content[relative] = data
 		}
 	}
-	s.tree = &chartTree{files: map[string]string{}}
+	s.tree = &chartTree{files: map[string][]byte{}}
 	return s.walkChart("", content, 0)
 }
 
@@ -64,25 +72,15 @@ func (s *side) walkChart(location string, content map[string][]byte, depth int) 
 	s.tree.charts = append(s.tree.charts, location)
 	children := map[string]map[string][]byte{}
 	for name, data := range content {
-		if isPackaged := strings.HasPrefix(name, chartsDirectory); !isPackaged {
-			s.tree.files[location+name] = string(data)
-		}
 		relative, isChild := strings.CutPrefix(name, chartsDirectory)
 		folder, inside, isFolder := strings.Cut(relative, "/")
 		switch {
-		case !isChild:
+		case !isChild, !isFolder && !strings.HasSuffix(relative, archiveSuffix):
+			s.tree.files[location+name] = data
 		case isFolder:
 			addTo(children, folder, inside, data)
-		case strings.HasSuffix(relative, archiveSuffix):
-			err := unpack(data, func(name string, data []byte) error {
-				if s.unpacked += len(data); s.unpacked > maxArchiveBytes {
-					return failed(facts.RenderTooLarge, "the packaged charts are too large")
-				}
-				folder, inside, _ := strings.Cut(name, "/")
-				addTo(children, folder, inside, data)
-				return nil
-			})
-			if err != nil {
+		default:
+			if err := s.unpackChart(data, children); err != nil {
 				return err
 			}
 		}
@@ -98,6 +96,27 @@ func (s *side) walkChart(location string, content map[string][]byte, depth int) 
 		}
 	}
 	return nil
+}
+
+func (s *side) unpackChart(archive []byte, children map[string]map[string][]byte) error {
+	own := ""
+	return unpack(archive, func(header *tar.Header, content []byte) error {
+		if slices.Contains([]byte{tar.TypeDir, tar.TypeXGlobalHeader}, header.Typeflag) {
+			return nil
+		}
+		if s.unpacked += len(content); s.unpacked > maxArchiveBytes {
+			return failed(facts.RenderTooLarge, "the packaged charts are too large")
+		}
+		folder, inside, isBelow := strings.Cut(header.Name, "/")
+		_, isKnown := children[folder][inside]
+		isOther := own != "" && own != folder || own == "" && children[folder] != nil
+		if header.Typeflag != tar.TypeReg || !isBelow || path.Clean(inside) != inside || !filepath.IsLocal(inside) || isKnown || isOther {
+			return failed(facts.SourceUnreadable, "a packaged chart holds more than the plain files of one chart")
+		}
+		own = folder
+		addTo(children, folder, inside, content)
+		return nil
+	})
 }
 
 func addTo(children map[string]map[string][]byte, folder, name string, data []byte) {

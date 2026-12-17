@@ -75,7 +75,7 @@ Other packages without a usable version are listed as not judged.
 
 ## The scan worker
 
-Reading an image means parsing files written by strangers. The main process never does that. `peephole scan-worker` is a separate program with its own container image, and holds only a scan token.
+Reading an image means parsing files written by strangers. The main process never does that. `peephole scan-worker` is a separate program with its own container image (`ghcr.io/sharpintelligence/peephole-scan-worker`), and holds only a scan token.
 
 1. Create a token. The output has the token and the line for `config.yaml`:
 

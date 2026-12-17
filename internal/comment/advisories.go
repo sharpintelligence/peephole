@@ -12,14 +12,52 @@ import (
 const advisoriesShown = 10
 
 func renderAdvisories(report *facts.AdvisoryReport) string {
-	if report == nil || len(report.Updates) == 0 {
+	if report == nil {
+		return ""
+	}
+	ofModule := func(scan facts.UpdateAdvisories) bool { return scan.Update.Datasource == facts.Go }
+	images := slices.DeleteFunc(slices.Clone(report.Updates), ofModule)
+	modules := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofModule(scan) })
+	return renderImages(images) + renderModules(modules)
+}
+
+func renderModules(scans []facts.UpdateAdvisories) string {
+	if len(scans) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("\n**What the Go vulnerability database says**\n\nIt does not rate severity, so every new vulnerability holds the update.\n\n")
+	var lines []string
+	for _, scan := range scans {
+		name := safetext.Code(scan.Update.Package, nameLimit)
+		switch {
+		case scan.Unscanned != "":
+			lines = append(lines, fmt.Sprintf("- %s was not looked up: %s\n", name, safetext.Code(scan.Unscanned, detailLimit)))
+		case len(scan.Fixed)+len(scan.Unchanged)+len(scan.Introduced) > 0:
+			lines = append(lines, fmt.Sprintf("- %s: %d fixed, %d unchanged, %s\n", name, len(scan.Fixed), len(scan.Unchanged), summarizeNew(scan.Introduced)))
+		}
+	}
+	for _, line := range lines[:min(len(lines), listLimit)] {
+		text.WriteString(line)
+	}
+	if hidden := len(lines) - listLimit; hidden > 0 {
+		_, _ = fmt.Fprintf(&text, "- and %d more\n", hidden)
+	}
+	if silent := len(scans) - len(lines); silent > 0 {
+		_, _ = fmt.Fprintf(&text, "- %d with no known vulnerability before or after\n", silent)
+	}
+	return text.String()
+}
+
+func renderImages(scans []facts.UpdateAdvisories) string {
+	if len(scans) == 0 {
 		return ""
 	}
 	var text strings.Builder
 	text.WriteString("\n**What the image scanner reports**\n\nCritical and high vulnerabilities count. This is what the scanner reports, not proof, and it does not shorten the soak.\n\n")
-	for index, scan := range report.Updates {
+	for index, scan := range scans {
 		if index == listLimit {
-			_, _ = fmt.Fprintf(&text, "- and %d more\n", len(report.Updates)-listLimit)
+			_, _ = fmt.Fprintf(&text, "- and %d more\n", len(scans)-listLimit)
 			break
 		}
 		name := safetext.Code(scan.Update.Package, nameLimit)

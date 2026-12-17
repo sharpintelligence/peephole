@@ -58,6 +58,26 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 	}
 }
 
+func TestEnricherKeepsWhatOthersFound(t *testing.T) {
+	t.Parallel()
+
+	module := facts.Update{Datasource: facts.Go, Package: "example.com/web", NewVersion: "v1.1.0"}
+	image := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.1"}
+	snapshot := facts.Snapshot{
+		Updates:    []facts.Update{image, module},
+		Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: module.Key(), Scanner: "another"}}},
+	}
+	enricher := &advisory.Enricher{Images: source{scan: advisory.Scan{Scanner: "test"}}, Logger: slog.New(slog.DiscardHandler)}
+	if err := enricher.Enrich(t.Context(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for scanner, update := range map[string]facts.Update{"another": module, "test": image} {
+		if entry, _ := snapshot.Advisories.For(update); entry.Scanner != scanner {
+			t.Errorf("%s: entry = %+v", update.Package, entry)
+		}
+	}
+}
+
 func TestEnricherStopsWithItsContext(t *testing.T) {
 	t.Parallel()
 

@@ -59,6 +59,15 @@ func TestParseAcceptsEveryCredential(t *testing.T) {
 	}
 }
 
+func TestParseReadsPrivateModules(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "\ngo: {private_modules: [\"git.example/**\"]}\n"))
+	if err != nil || !slices.Equal(parsed.Go.PrivateModules, []string{"git.example/**"}) {
+		t.Errorf("configuration = %+v, error %v", parsed, err)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -66,6 +75,7 @@ func TestParseRefuses(t *testing.T) {
 	for _, test := range []struct{ name, old, new, want string }{
 		{"no version", "version: 1\n", "", "version must be 1"},
 		{"unknown field", "version: 1\n", "version: 1\nmerge: {enabled: true}\n", "merge"},
+		{"private module that cannot match", "version: 1\n", "version: 1\ngo: {private_modules: [\"git.example//lib\"]}\n", "go.private_modules"},
 		{"unknown mode", "version: 1\n", "version: 1\nmode: yolo\n", "unknown mode"},
 		{"no policy", "policy_file: policy.yaml\n", "", "policy_file"},
 		{"no database", "{url_file: /run/secrets/database-url}", "{}", "database.url_file"},

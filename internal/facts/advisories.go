@@ -178,6 +178,7 @@ type UpdateAdvisories struct {
 	Fixed      []Advisory    `json:"fixed,omitempty"`
 	Introduced []Advisory    `json:"introduced,omitempty"`
 	Unchanged  []Advisory    `json:"unchanged,omitempty"`
+	FixedNext  []Advisory    `json:"fixed_by_successor,omitempty"`
 	Lost       []string      `json:"lost,omitempty"`
 	Unreadable []string      `json:"unreadable,omitempty"`
 	Broken     []string      `json:"broken,omitempty"`

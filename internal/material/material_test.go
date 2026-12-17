@@ -465,6 +465,11 @@ func TestOldDigestsAreFoundAnywhere(t *testing.T) {
 	if found := collect(t, gitHub, update); found.obstacles != "" {
 		t.Errorf("obstacles = %q for a digest that did not change", found.obstacles)
 	}
+	gitHub = &fakeGitHub{archive: pack(t, map[string]string{"go.sum": "example.com/web v1.0.0 h1:aaaa"})}
+	module := facts.Update{Datasource: facts.Go, Package: "example.com/web", OldVersion: "v1.0.0", NewVersion: "v1.1.0", OldDigest: "h1:aaaa", NewDigest: "h1:bbbb"}
+	if found := collect(t, gitHub, module); strings.Contains(found.obstacles, "still has the old version") {
+		t.Errorf("obstacles = %q for an old hash in go.sum", found.obstacles)
+	}
 }
 
 func TestOldPinsAreFoundInEveryFormThatUpdatesAreReadFrom(t *testing.T) {

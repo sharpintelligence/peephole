@@ -46,10 +46,13 @@ type ReleaseNote struct {
 }
 
 // Mention is one line of the repository near a mention of what is updated.
+// Setting means that it is shown only because it belongs to a container that
+// runs an updated image.
 type Mention struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Text string `json:"text"`
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Text    string `json:"text"`
+	Setting bool   `json:"setting,omitempty"`
 }
 
 // Section is one part of the material.
@@ -249,7 +252,12 @@ var sectionsOf = map[Question][]Section{
 	CompanionPins:   {DiffSection, MentionsSection},
 }
 
+// withoutSettings are the questions about what texts and versions in the
+// repository say, for which the settings of a container mean nothing.
+var withoutSettings = []Question{ShouldExist, CompanionPins}
+
 type promptData struct {
+	Settings   bool
 	NotHere    bool
 	Fence      string
 	Update     string
@@ -264,14 +272,14 @@ type promptData struct {
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
-	data := promptData{Fence: rand.Text(), Incomplete: []string{}, NotHere: question == Migrations}
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
 			data.Incomplete = append(data.Incomplete, entry)
 		}
 	}
-	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material)}
+	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material, data.Settings)}
 	for _, finding := range material.Findings {
 		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
@@ -343,9 +351,12 @@ func describeDiff(material Material) string {
 	return text.String()
 }
 
-func describeMentions(material Material) string {
+func describeMentions(material Material, settings bool) string {
 	var text strings.Builder
 	for _, mention := range material.Mentions {
+		if mention.Setting && !settings {
+			continue
+		}
 		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
 	}
 	return text.String()

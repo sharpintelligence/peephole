@@ -182,7 +182,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
-`contents` is reserved for what an image scan found when it compared the old and the new image. Prompts state it outside the untrusted text, without names that have unusual characters.
+`contents` is what the [image scan](scanning.md) found when it compared the old and the new image: packages added, gone or with another version, programs that are gone, and the number of vulnerabilities. For a rebuild it takes the place of release notes. Prompts state it outside the untrusted text, without names that have unusual characters.
 
 If GitHub does not answer, nothing is offered until it does.
 

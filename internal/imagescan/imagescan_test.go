@@ -400,3 +400,23 @@ func TestSourceGivesAReasonForEveryUnscannedImage(t *testing.T) {
 		t.Error("no error")
 	}
 }
+
+func TestSourceSaysWhatNeverEnds(t *testing.T) {
+	t.Parallel()
+
+	digest := func(letter string) string { return "sha256:" + strings.Repeat(letter, 64) }
+	update := facts.Update{Datasource: facts.Container, Package: "web", OldDigest: digest("a"), NewDigest: digest("b")}
+	for failure, want := range map[imagescan.Failure]bool{"": false, imagescan.PullFailed: false, imagescan.TimedOut: false, imagescan.NoPackages: true, imagescan.UnsupportedSystem: true, imagescan.ExpiredSystem: true} {
+		_, err := (&imagescan.Source{Scans: fixedState{Failure: failure}}).Scan(t.Context(), update)
+		var unscanned *advisory.UnscannedError
+		if !errors.As(err, &unscanned) || unscanned.Final != want {
+			t.Errorf("%q: error = %+v, want final %t", failure, err, want)
+		}
+	}
+}
+
+type fixedState imagescan.State
+
+func (f fixedState) WantScan(context.Context, imagescan.Target) (imagescan.State, error) {
+	return imagescan.State(f), nil
+}

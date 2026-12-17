@@ -64,6 +64,9 @@ const (
 	ResultNotAccepted Failure = "result-not-accepted"
 )
 
+// finalFailures do not end by themselves.
+var finalFailures = []Failure{NoPackages, UnsupportedSystem, ExpiredSystem}
+
 var failureTexts = map[Failure]string{
 	PullFailed:        "the image could not be pulled",
 	TimedOut:          "the image scan took too long",

@@ -8,6 +8,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
 )
 
 func TestADigestIsTheSameVersionOnlyWhenProven(t *testing.T) {
@@ -150,5 +151,37 @@ func TestOtherImagesOfThePublisherAreShownNearby(t *testing.T) {
 	}
 	if want := []string{"stack/controller.yaml", "stack/webhook.yaml"}; !slices.Equal(shown, want) {
 		t.Errorf("shown = %v, want %v", shown, want)
+	}
+}
+
+func TestTheScannersFindingsReplaceReleaseNotes(t *testing.T) {
+	t.Parallel()
+
+	rebuilt, unscanned := image("golang", "1.26.1-alpine", "1.26.1-alpine"), image("ghcr.io/acme/web", "1.2.3", "1.2.3")
+	snapshot := facts.Snapshot{Updates: []facts.Update{rebuilt, unscanned}, Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{
+			Update: rebuilt.Key(), NotJudged: []string{"which programs are gone"}, Balances: []facts.Balance{{Platform: "linux/amd64"}},
+			Changes: []facts.ImageChange{{Kind: facts.PackagesUpdated, Platforms: []string{"linux/amd64", "linux/arm64"}, Names: []string{"apk:openssl@3.0.1..3.0.2"}, Total: 140}},
+		},
+		{Update: unscanned.Key()},
+	}}}
+	gitHub, reviews := &fakeGitHub{extra: []string{"golang/go@go1.26.1", "acme/web@v1.2.3"}}, &fakeStore{state: missing}
+	if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+		t.Fatalf("%d reviews, obstacles %v, %v", len(reviews.added), reviews.obstacles, err)
+	}
+	bundle, err := review.NewBundle(snapshot, reviews.added[0])
+	if err != nil || !slices.Equal(bundle.Asked(), []review.Question{review.ShouldExist, review.CompanionPins}) {
+		t.Fatalf("asked %v, %v", bundle.Asked(), err)
+	}
+	for _, want := range []string{
+		"- golang: 140 packages changed their version (name@old..new) on linux/amd64, linux/arm64: apk:openssl@3.0.1..3.0.2, and 139 more\n",
+		"- golang: vulnerabilities on linux/amd64: 0 critical and high before, 0 after; 0 new\n",
+		"- golang: the scanner left 1 things unjudged, listed with the update\n",
+		"- ghcr.io/acme/web: the scanner found no difference in packages or programs\n",
+		"not judged by the scanner: which programs are gone\n",
+	} {
+		if !strings.Contains(bundle.Questions[0].Text, want) {
+			t.Errorf("%q is missing in\n%s", want, bundle.Questions[0].Text)
+		}
 	}
 }

@@ -105,11 +105,13 @@ type Obstacle struct {
 }
 
 // Content is something code established about what is inside a new image. Text
-// is written by peephole. Items are names found in the image.
+// is written by peephole. Items are names found in the image, and can be fewer
+// than Total.
 type Content struct {
 	Package string   `json:"package"`
 	Text    string   `json:"text"`
 	Items   []string `json:"items,omitempty"`
+	Total   int      `json:"total,omitempty"`
 }
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
@@ -307,6 +309,11 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	for _, update := range snapshot.Updates {
 		_, _ = fmt.Fprintf(&text, "%s %s: %s %s -> %s %s in %s\n", update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
+		if scan, scanned := snapshot.Advisories.For(update); scanned {
+			for _, statement := range scan.NotJudged {
+				_, _ = fmt.Fprintf(&text, "not judged by the scanner: %s\n", statement)
+			}
+		}
 	}
 	return text.String()
 }
@@ -324,7 +331,7 @@ func describeContents(material Material) []string {
 			}
 			line += ": " + strings.Join(names, ", ")
 		}
-		if left := len(content.Items) - maxContentItems; left > 0 {
+		if left := max(content.Total, len(content.Items)) - min(len(content.Items), maxContentItems); left > 0 {
 			line += fmt.Sprintf(", and %d more", left)
 		}
 		lines = append(lines, line)

@@ -166,6 +166,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 		}
 	}
 	establishSameVersions(&material, same, len(snapshot.Updates))
+	addContents(&material, snapshot)
 	return material, nil
 }
 

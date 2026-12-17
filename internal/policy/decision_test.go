@@ -168,6 +168,9 @@ func compiledRefusals() []refusal {
 		{"never seen", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = time.Time{} })},
 		{"not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories = nil }},
 		{"scan failed", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Unscanned = "the image scan took too long" }},
+		{"no scan can succeed", policy.ScanImpossible, policy.NeedsPerson, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unscanned, s.Advisories.Updates[0].Final = "there is no vulnerability data", true
+		}},
 		{"scan of another digest", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Update.NewDigest = "sha256:other" }},
 		{"one of two updates not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) {
 			other := s.Updates[0]

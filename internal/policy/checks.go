@@ -47,6 +47,7 @@ const (
 	ContentUnverified   Code = "content-unverified"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
+	ScanImpossible      Code = "scan-impossible"
 	AdvisoryIntroduced  Code = "advisory-introduced"
 	MoreVulnerable      Code = "more-vulnerable"
 	PackagesUnjudged    Code = "packages-unjudged"
@@ -109,6 +110,7 @@ var compiledChecks = []compiledCheck{
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
+	{ScanImpossible, NeedsPerson, examination.scanImpossible},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
 	{MoreVulnerable, Hold, examination.moreVulnerable},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},

@@ -260,9 +260,12 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if err != nil {
 		return err
 	}
+	if !comparison.Linear {
+		return errors.New("its branch contains a merge, which a case cannot show and production always holds")
+	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
-		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit")
+		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
 	}
 	pull.Base.SHA = comparison.MergeBase
 	for _, commit := range comparison.Commits {
@@ -444,11 +447,6 @@ func (r *recorder) Blob(ctx context.Context, repository, sha string) ([]byte, er
 // BranchHead implements material.GitHub.
 func (r *recorder) BranchHead(ctx context.Context, repository, branch string) (string, error) {
 	return r.sofar().BranchHead(ctx, repository, branch)
-}
-
-// MergeCommit implements material.GitHub.
-func (r *recorder) MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error) {
-	return r.sofar().MergeCommit(ctx, repository, number)
 }
 
 // Resolve asks the registry and takes back what it can only have said later.

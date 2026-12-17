@@ -52,6 +52,7 @@ type Case struct {
 
 	changed []changedFile
 	before  map[string]string
+	moved   map[string]string
 	files   tree
 	scans   []Scan
 }
@@ -141,7 +142,13 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if c.scans, err = ReadScans(filepath.Join(directory, ScansName), c.AsOf); err != nil {
 		return err
 	}
-	recorded, err := readBefore(filepath.Join(directory, BeforeName))
+	if c.moved, err = readFiles(filepath.Join(directory, MovedName)); err != nil {
+		return err
+	}
+	if (len(c.moved) > 0) != (c.PullRequest.Base.MovedTo != "") {
+		return fmt.Errorf("pull_request.base.moved_to and the files in %s belong together", MovedName)
+	}
+	recorded, err := readFiles(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
 	}
@@ -169,7 +176,11 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if err != nil {
 		return err
 	}
-	c.Digest = digestOf(text, diff, c.files.archive, []byte(fmt.Sprint(recorded)), scans)
+	parts := [][]byte{text, diff, c.files.archive, []byte(fmt.Sprint(recorded)), scans}
+	if len(c.moved) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.moved)))
+	}
+	c.Digest = digestOf(parts...)
 	return nil
 }
 
@@ -187,7 +198,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, ScansName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -196,7 +207,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	return nil
 }
 
-func readBefore(directory string) (map[string]string, error) {
+func readFiles(directory string) (map[string]string, error) {
 	found := map[string]string{}
 	root, err := os.OpenRoot(directory)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -261,7 +272,10 @@ func (c *Case) findPlaces() error {
 			if !inFile {
 				continue
 			}
-			content, present := c.files.files[file]
+			content, present := c.moved[file]
+			if !present {
+				content, present = c.files.files[file]
+			}
 			if !present || first > strings.Count(content, "\n")+1 {
 				return fmt.Errorf("%w: expect.objections points to %s, which is not there", ErrFiles, source)
 			}
@@ -343,6 +357,8 @@ func (p PullRequest) problems(found *problemList) {
 		found.require(branch.Name != "" && commitHash.MatchString(branch.SHA), "pull_request: head and base need a name and a full commit hash")
 	}
 	found.require(p.Head.Repository == "" || github.ValidRepository(p.Head.Repository), "pull_request.head.repository must be owner/name")
+	found.require(p.Base.MovedTo == "" || commitHash.MatchString(p.Base.MovedTo) && p.Base.MovedTo != p.Base.SHA, "pull_request.base.moved_to must be the full hash of another commit")
+	found.require(p.Head.MovedTo == "", "pull_request.head.moved_to cannot be set")
 	found.require(p.Base.Repository == "", "pull_request.base.repository cannot be set")
 }
 

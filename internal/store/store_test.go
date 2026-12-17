@@ -472,3 +472,19 @@ func TestFailuresAreReported(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLogNamesTheBaseAnApprovalRestsOn(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	lease := acquire(t, database)
+	approval := decision("a")
+	approval.Outcome, approval.SearchedBase = policy.Merge, "searched"
+	if _, _, err := database.Record(t.Context(), lease, approval, snapshot(7, "a"), build); err != nil {
+		t.Fatal(err)
+	}
+	var base string
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT facts->>'searched_base' FROM decisions`).Scan(&base); err != nil || base != "searched" {
+		t.Errorf("searched base %q, %v", base, err)
+	}
+}

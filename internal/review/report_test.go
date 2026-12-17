@@ -250,7 +250,7 @@ func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
 
 	for source, want := range map[string]string{
 		"app/[ ID]/x.yaml:3":                   "app/[ID]/x.yaml:3",
-		"src/< PASSWORD>.go:7":                 "src/<PASSWORD>.go:7",
+		"src/< TITLE>.go:7":                 "src/<TITLE>.go:7",
 		"https://example.test/a/[ INST]/notes": "https://example.test/a/[INST]/notes",
 		"deploy/web.yaml:3":                    "deploy/web.yaml:3",
 		"app/［ ID］/x.yaml:3":                   "app/［ID］/x.yaml:3",
@@ -263,7 +263,7 @@ func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
 			t.Errorf("%q: %+v, %v", source, report.Answers[review.Migrations].Claims, err)
 		}
 	}
-	for _, source := range []string{"app/x y.yaml:3", "app/[ ab]/x.yaml:3", "app/ [ID]/x.yaml:3", "app/<  PASSWORD>.go:1", "app/[ ID ]/x.yaml:3"} {
+	for _, source := range []string{"app/x y.yaml:3", "app/[ ab]/x.yaml:3", "app/ [ID]/x.yaml:3", "app/<  TITLE>.go:1", "app/[ ID ]/x.yaml:3"} {
 		changed := document()
 		changed["recommendation"] = "hold"
 		answersOf(changed)["migrations"] = answer("no", claims(source))

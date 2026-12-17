@@ -41,20 +41,15 @@ func (a *Advisories) problems(found *problemList) {
 
 func (e examination) scanOf(update facts.Update) (scan facts.UpdateAdvisories, problem string) {
 	scan, found := e.snapshot.Advisories.For(update)
-	return scan, e.unusable(scan, found)
-}
-
-// unusable says why a scan cannot be judged.
-func (e examination) unusable(scan facts.UpdateAdvisories, found bool) string {
 	switch {
 	case !found:
-		return "no advisory scan covers this update"
+		return scan, "no advisory scan covers this update"
 	case scan.Unscanned != "":
-		return scan.Unscanned
+		return scan, scan.Unscanned
 	case scan.DataFrom.IsZero() || scan.DataFrom.After(e.now.Add(clockTolerance)) || e.now.Sub(scan.DataFrom) > e.policy.MaxDatabaseAge():
-		return "the advisory data is older than the policy allows"
+		return scan, "the advisory data is older than the policy allows"
 	default:
-		return ""
+		return scan, ""
 	}
 }
 

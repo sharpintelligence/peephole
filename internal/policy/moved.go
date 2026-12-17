@@ -24,65 +24,8 @@ func tagWentBack(release facts.Release) (string, bool) {
 
 func quicklyReplaced(release facts.Release) (string, bool) {
 	quick := release.Content == facts.ContentMoved && !release.WentBack && release.MovedAt.Sub(release.FirstSeenAt) < correctionWindow
-	return fmt.Sprintf("the publisher replaced the pinned content within %.0f hours of its first sighting, which can mean that it was broken", correctionWindow.Hours()), quick
-}
-
-// WantsSuccessorScan reports whether the content the tag of an update serves
-// now has to be compared with the pinned content. That is so only once a rule
-// allows the update, its soak is over and nothing else speaks against the
-// pinned content, so that not every move of a tag causes a scan.
-func (p *Policy) WantsSuccessorScan(repository string, update facts.Update, now time.Time) bool {
-	rule, allowed := p.ruleFor(repository, update)
-	if !allowed || update.Release.Content != facts.ContentMoved {
-		return false
-	}
-	for _, problem := range []releaseProblem{contentGone, tagWentBack, quicklyReplaced} {
-		if _, found := problem(update.Release); found {
-			return false
-		}
-	}
-	start, started := update.Release.SoakStart()
-	return started && !now.Before(start.Add(time.Duration(*rule.Soak)))
-}
-
-func (e examination) successorScans(judge func(scan facts.UpdateAdvisories, problem string) []string) []string {
-	var found []string
-	for _, update := range e.snapshot.Updates {
-		if !e.policy.WantsSuccessorScan(e.snapshot.Subject.Repository, update, e.now) {
-			continue
-		}
-		scan, scanned := e.snapshot.Advisories.ForSuccessor(update)
-		for _, text := range judge(scan, e.unusable(scan, scanned)) {
-			found = append(found, describe(update)+": "+text)
-		}
-	}
-	return found
-}
-
-func (e examination) successorUnscanned() []string {
-	return e.successorScans(func(_ facts.UpdateAdvisories, problem string) []string {
-		return one(problem != "", "the content the tag serves now is not compared with the pinned content: %s", problem)
-	})
-}
-
-// successorBetter applies the rule for updates to the step from what the tag
-// serves now to the pinned content. Before is therefore the newer content.
-func (e examination) successorBetter() []string {
-	return e.successorScans(func(scan facts.UpdateAdvisories, _ string) []string {
-		var found []string
-		for _, advisory := range scan.Introduced {
-			if advisory.Exploited {
-				found = append(found, fmt.Sprintf("the content the tag serves now fixes %s (%s, known to be exploited) in %s", advisory.ID, advisory.Severity, advisory.Package))
-			}
-		}
-		for _, balance := range scan.Balances {
-			if balance.Worse() {
-				found = append(found, fmt.Sprintf("the content the tag serves now is better: %d critical and %d high vulnerabilities, the pinned content has %d and %d (%s)",
-					balance.Before.Critical, balance.Before.High, balance.After.Critical, balance.After.High, balance.Platform))
-			}
-		}
-		return found
-	})
+	return fmt.Sprintf("peephole first saw the pinned content at %s and other content in its place at %s, less than %.0f hours later, which can mean that it was broken",
+		timestamp(release.FirstSeenAt), timestamp(release.MovedAt), correctionWindow.Hours()), quick
 }
 
 func movedTags(updates []facts.Update) []string {

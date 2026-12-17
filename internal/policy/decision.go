@@ -64,7 +64,7 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {
 		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
-		for _, scan := range slices.Concat(snapshot.Advisories.Updates, snapshot.Advisories.Successors) {
+		for _, scan := range snapshot.Advisories.Updates {
 			if outdated := scan.DataFrom.Add(p.MaxDatabaseAge()); outdated.Before(expiry) {
 				expiry = outdated
 			}

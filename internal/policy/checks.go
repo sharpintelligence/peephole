@@ -48,8 +48,6 @@ const (
 	ContentGone         Code = "content-gone"
 	TagWentBack         Code = "tag-went-back"
 	QuicklyReplaced     Code = "quickly-replaced"
-	SuccessorUnscanned  Code = "successor-unscanned"
-	SuccessorBetter     Code = "successor-better"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
@@ -112,8 +110,6 @@ var compiledChecks = []compiledCheck{
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
 	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
-	{SuccessorUnscanned, Hold, examination.successorUnscanned},
-	{SuccessorBetter, Hold, examination.successorBetter},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},

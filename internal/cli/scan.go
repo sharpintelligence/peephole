@@ -17,7 +17,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
-	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
@@ -136,15 +135,12 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 
 // enrichers lists what adds facts about a pull request. It is empty without a
 // scan worker, and then every update is unscanned and holds.
-func enrichers(settings *config.Config, rules *policy.Policy, files advisory.Files, database *store.Store, logger *slog.Logger) []controller.Enricher {
+func enrichers(settings *config.Config, files advisory.Files, database *store.Store, logger *slog.Logger) []controller.Enricher {
 	if settings.Scan == nil {
 		return nil
 	}
 	return []controller.Enricher{&advisory.Enricher{
 		Images: &imagescan.Source{Scans: database, Platforms: settings.Scan.Platforms}, Files: files, Logger: logger,
-		WantsSuccessor: func(repository string, update facts.Update) bool {
-			return rules.WantsSuccessorScan(repository, update, time.Now())
-		},
 	}}
 }
 

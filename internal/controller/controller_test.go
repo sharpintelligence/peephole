@@ -184,7 +184,6 @@ func (s scan) Enrich(_ context.Context, snapshot *facts.Snapshot) error {
 	snapshot.Advisories = &facts.AdvisoryReport{}
 	for _, update := range snapshot.Updates {
 		snapshot.Advisories.Updates = append(snapshot.Advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), Scanner: "test", DataFrom: time.Now()})
-		snapshot.Advisories.Successors = append(snapshot.Advisories.Successors, facts.UpdateAdvisories{Update: update.FromSuccessor().Key(), Scanner: "test", DataFrom: time.Now()})
 	}
 	return s.err
 }

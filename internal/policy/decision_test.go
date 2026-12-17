@@ -43,11 +43,10 @@ func TestApprovalExpiresWithItsOldestAnswer(t *testing.T) {
 	t.Parallel()
 
 	for name, change := range map[string]func(*facts.Snapshot){
-		"registry answer":               func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = now.Add(-20 * time.Minute) },
-		"snapshot":                      func(s *facts.Snapshot) { s.CollectedAt = now.Add(-20 * time.Minute) },
-		"comparison with newer content": compared(func(s *facts.AdvisoryReport) { s.Successors[0].DataFrom = now.Add(-5 * day) }),
-		"advisory data":                 func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5 * day) },
-		"no age":                        func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = time.Time{} },
+		"registry answer": func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = now.Add(-20 * time.Minute) },
+		"snapshot":        func(s *facts.Snapshot) { s.CollectedAt = now.Add(-20 * time.Minute) },
+		"advisory data":   func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5 * day) },
+		"no age":          func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = time.Time{} },
 	} {
 		snapshot := goodSnapshot()
 		change(&snapshot)
@@ -165,16 +164,6 @@ func compiledRefusals() []refusal {
 		{"tag back on older content", policy.TagWentBack, policy.Hold, moved(func(r *facts.Release) { r.WentBack = true })},
 		{"replaced within hours", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt.Add(day - time.Second) })},
 		{"moved at an unknown time", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = time.Time{} })},
-		{"newer content not compared", policy.SuccessorUnscanned, policy.Hold, compared(func(s *facts.AdvisoryReport) { s.Successors = nil })},
-		{"newer content compared in vain", policy.SuccessorUnscanned, policy.Hold, compared(func(s *facts.AdvisoryReport) { s.Successors[0].Unscanned = "the image scan took too long" })},
-		{"comparison too old", policy.SuccessorUnscanned, policy.Hold, compared(func(s *facts.AdvisoryReport) { s.Successors[0].DataFrom = now.Add(-5*day - time.Second) })},
-		{"even newer content compared", policy.SuccessorUnscanned, policy.Hold, compared(func(s *facts.AdvisoryReport) { s.Successors[0].Update.OldDigest = "sha256:newest" })},
-		{"newer content has fewer high vulnerabilities", policy.SuccessorBetter, policy.Hold, compared(func(s *facts.AdvisoryReport) {
-			s.Successors[0].Balances = []facts.Balance{{Platform: "linux/amd64"}, {Platform: "linux/arm64", Before: facts.Counts{High: 2}, After: facts.Counts{High: 3}}}
-		})},
-		{"newer content fixes what is exploited", policy.SuccessorBetter, policy.Hold, compared(func(s *facts.AdvisoryReport) {
-			s.Successors[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0003", Severity: facts.Low, Exploited: true, Package: "web"}}
-		})},
 		{"soaking although the tag moved on", policy.Soaking, policy.Hold, moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7*day + time.Second) })},
 		{"published recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.PublishedAt = pointer(now.Add(-6 * day)) })},
 		{"published long ago but seen recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-6 * day) })},

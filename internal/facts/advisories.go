@@ -121,19 +121,10 @@ func (u Update) Key() UpdateKey {
 	}
 }
 
-// FromSuccessor returns the step back from what the tag serves now to the
-// pinned content. If that step is worse, the newer content is better.
-func (u Update) FromSuccessor() Update {
-	u.OldVersion, u.OldDigest = u.NewVersion, u.Release.ServedDigest
-	return u
-}
-
 // AdvisoryReport holds one entry for each update that was looked at. An
-// update without an entry was not scanned. Successors has the entries of
-// FromSuccessor, for updates whose tag has moved on.
+// update without an entry was not scanned.
 type AdvisoryReport struct {
-	Updates    []UpdateAdvisories `json:"updates"`
-	Successors []UpdateAdvisories `json:"successors,omitempty"`
+	Updates []UpdateAdvisories `json:"updates"`
 }
 
 // UpdateAdvisories compares what a scanner reports for the old and the new
@@ -164,19 +155,7 @@ func (r *AdvisoryReport) For(update Update) (UpdateAdvisories, bool) {
 	if r == nil {
 		return UpdateAdvisories{}, false
 	}
-	return find(r.Updates, update)
-}
-
-// ForSuccessor returns the comparison of the pinned content with what the tag of an update serves now.
-func (r *AdvisoryReport) ForSuccessor(update Update) (UpdateAdvisories, bool) {
-	if r == nil {
-		return UpdateAdvisories{}, false
-	}
-	return find(r.Successors, update.FromSuccessor())
-}
-
-func find(entries []UpdateAdvisories, update Update) (UpdateAdvisories, bool) {
-	for _, entry := range entries {
+	for _, entry := range r.Updates {
 		if wanted := update.Key(); wanted.Datasource.SamePackage(entry.Update.Package, wanted.Package) {
 			wanted.Package = entry.Update.Package
 			if entry.Update == wanted {

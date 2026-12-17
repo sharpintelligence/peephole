@@ -2,17 +2,13 @@ package controller_test
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/policy"
-	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/upstream/registrytest"
 )
@@ -297,87 +293,5 @@ func TestOnlyAnswersAreRecorded(t *testing.T) {
 	var rows int
 	if err := story.pool.QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger`).Scan(&rows); err != nil || rows != 0 {
 		t.Errorf("%d observations without an answer, %v", rows, err)
-	}
-}
-
-// TestTheNewerContentIsScanned uses the real scan queue and plays the worker.
-func TestTheNewerContentIsScanned(t *testing.T) {
-	t.Parallel()
-
-	high := advisory.Finding{ID: "CVE-0000-0001", Severity: facts.High, Fix: facts.FixAvailable, Package: "deb:a"}
-	for name, test := range map[string]struct {
-		pinned, next []advisory.Finding
-		outcome      policy.Outcome
-		codes        string
-	}{
-		"newer content is as good": {[]advisory.Finding{high}, []advisory.Finding{high}, policy.Merge, "verdict-missing"},
-		"newer content is better":  {[]advisory.Finding{high}, nil, policy.Hold, "successor-better verdict-missing"},
-		"newer content is worse":   {nil, []advisory.Finding{high}, policy.Merge, "verdict-missing"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			story := newTagStory(t)
-			database := story.scanWithWorkers()
-			old := story.Push(oldBuild)
-			findings := map[string][]advisory.Finding{old: {high, high}, story.pinned: test.pinned}
-			story.poll()
-			story.work(database, findings, old+" "+story.pinned)
-			story.wait(4 * day)
-			for _, build := range []string{`{"layers":["second"]}`, nextBuild} {
-				findings[story.Push(build, webTag)] = test.next
-				story.poll()
-			}
-			story.work(database, findings)
-			story.wait(4 * day)
-			if got := story.poll(); got.codes != "successor-unscanned verdict-missing" {
-				t.Errorf("before the comparison: %+v", got)
-			}
-			story.work(database, findings, story.Push(nextBuild)+" "+story.pinned)
-			if got := story.poll(); got.codeOutcome != test.outcome || got.codes != test.codes {
-				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
-			}
-		})
-	}
-}
-
-func (s *tagStory) scanWithWorkers() *store.Store {
-	s.t.Helper()
-	database, isStore := s.options.Store.(*store.Store)
-	if !isStore {
-		s.t.Fatal("the fixture has no database")
-	}
-	s.options.Enrichers = []controller.Enricher{&advisory.Enricher{
-		Images: &imagescan.Source{Scans: database, Platforms: []string{"linux/amd64"}}, Files: s.gitHub, Logger: s.options.Logger,
-		WantsSuccessor: func(repository string, update facts.Update) bool {
-			return s.options.Policy.WantsSuccessorScan(repository, update, time.Now())
-		},
-	}}
-	return database
-}
-
-// work answers every scan that is due and checks that it compares exactly the wanted pairs.
-func (s *tagStory) work(database *store.Store, findings map[string][]advisory.Finding, wanted ...string) {
-	s.t.Helper()
-	var scanned []string
-	for {
-		job, found, err := database.ClaimScan(s.t.Context(), time.Minute)
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		if !found {
-			break
-		}
-		scanned = append(scanned, job.OldDigest+" "+job.NewDigest)
-		packages := []advisory.Package{{Name: "deb:a", Version: "1", Origin: "a"}}
-		report := &imagescan.Report{Scanner: "test", DatabaseBuiltAt: time.Now(), Images: []advisory.Image{{
-			Platform: "linux/amd64", Old: advisory.Contents{Packages: packages, Findings: findings[job.OldDigest]}, New: advisory.Contents{Packages: packages, Findings: findings[job.NewDigest]},
-		}}}
-		if stored, err := database.FinishScan(s.t.Context(), imagescan.Result{ID: job.ID, Claim: job.Claim, Target: job.Target, Report: report}); err != nil || !stored {
-			s.t.Fatalf("not stored: %v", err)
-		}
-	}
-	if !slices.Equal(scanned, wanted) {
-		s.t.Errorf("scanned %v, want %v", scanned, wanted)
 	}
 }

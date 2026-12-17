@@ -69,21 +69,3 @@ func TestAdvisoryReportFor(t *testing.T) {
 		}
 	}
 }
-
-func TestAdvisoryReportForSuccessor(t *testing.T) {
-	t.Parallel()
-
-	update := facts.Update{Datasource: facts.Container, Package: "web", OldVersion: "1", NewVersion: "2", OldDigest: "a", NewDigest: "b", Release: facts.Release{ServedDigest: "c"}}
-	want := facts.UpdateKey{Datasource: facts.Container, Package: "web", OldVersion: "2", NewVersion: "2", OldDigest: "c", NewDigest: "b"}
-	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key()}}}
-	if _, found := report.ForSuccessor(update); found || update.FromSuccessor().Key() != want {
-		t.Errorf("found %t, key %+v", found, update.FromSuccessor().Key())
-	}
-	report.Successors = []facts.UpdateAdvisories{{Update: want}}
-	if _, found := report.ForSuccessor(update); !found {
-		t.Error("the comparison is not found")
-	}
-	if _, found := (*facts.AdvisoryReport)(nil).ForSuccessor(update); found {
-		t.Error("a missing report has an entry")
-	}
-}

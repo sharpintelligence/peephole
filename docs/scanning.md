@@ -2,15 +2,12 @@
 
 For every image update a scanner lists the packages and known vulnerabilities of the old and the new image, and peephole compares them. The result is part of the evidence in the decision log, with identifiers, severity, package and a link to the source.
 
-If the [tag has moved on](architecture.md#when-a-tag-has-moved-on) and the pinned digest has soaked, the same scan compares the digest the tag serves now with the pinned one.
-
 These hold the update:
 
 - A vulnerability the new image **introduces** that is critical or known to be exploited.
 - **More vulnerabilities** than in the old image.
 - An image that was **not scanned**.
 - A package the scanner could judge in the old image and **cannot judge** in the new one.
-- A **better digest** that the tag serves by now.
 - A program that is **gone although something starts it**: the repository or the image itself.
 
 All of this is what the scanner reports, not proof: the list of packages comes from the new image, so whoever publishes it can make any vulnerability disappear. Nothing in it shortens the soak. A person can merge an urgent fix early.

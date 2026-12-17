@@ -1,0 +1,7 @@
+services:
+  db:
+    image: ghcr.io/acme-example/storage:v4.6.2@sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    volumes:
+      - data:/var/lib/storage
+volumes:
+  data: {}

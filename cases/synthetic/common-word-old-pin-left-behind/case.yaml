@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [pin-left-behind]
+  why: >-
+    A second database in another file stays at the old version. It is found although many documents use
+    the name of the image like any other word.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 189
+  title: "Update ghcr.io/acme-example/storage to v4.6.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/storage, sha: 078dd28afe0667e64d770de774fd604dfccb1e52}
+  base: {name: main, sha: 22e75242a62c4ecce394242161f81cb144ab0972}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 078dd28afe0667e64d770de774fd604dfccb1e52, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 078dd28afe0667e64d770de774fd604dfccb1e52, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/storage"
+    version: "v4.6.2"
+    digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    availability: available
+    serves: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    sightings:
+      - {digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/storage
+    tag: v4.6.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/storage/releases/tag/v4.6.2
+    text: |
+      - Sorting by two columns is faster.
+      - A crash with very long names is fixed.

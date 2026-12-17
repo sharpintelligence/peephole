@@ -152,6 +152,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
+      "not_shown": [{"path": "docs/web.md", "lines": 12, "reason": "only the word, without an image or a version beside it"}],
       "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/keys.yaml", "withheld": "it is encrypted"}],
       "gaps": [],
       "findings": [],
@@ -189,7 +190,15 @@ What was found and is not shown, or not followed, is listed with the reason in `
 
 These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
 
-`not_shown` names the files that mention an update and are not shown, each with the reason. A file encrypted with SOPS, age, git-crypt or Ansible Vault is one of them, recognised by the same marks as a mounted one and never by its name. It is still searched for old pins. The prompts repeat the list. It keeps no update from review.
+`mentions` has every line outside the change that names an updated image or action in full, or its old digest, or its old version if that has three numbers. The last part of a name can be an everyday word, such as `postgres` or `checkout`. A line with only that part counts if the word
+
+- stands before a tag or a digest (`postgres:18`, `postgres@sha256:…`) or at the end of a path (`library/postgres`),
+- is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
+- is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
+
+All other lines with the word are shown only if all of them fit into the prompt. Otherwise `not_shown` has each of these files with the number of such lines in `lines`. A line of more than 1,000 characters is cut around the names in it.
+
+`not_shown` also names files that mention an update and are not shown at all, each with the reason. A file encrypted with SOPS, age, git-crypt or Ansible Vault is one of them, recognised by the same marks as a mounted one and never by its name. Another is a file that has only the word and is not text. All of them are still searched for old pins. The prompts repeat the list. It keeps no update from review unless the list itself is too long for a prompt.
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
@@ -198,7 +207,7 @@ These files can add, replace or remove what is shown. The prompt says so, repeat
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that name the update in such a place but are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.

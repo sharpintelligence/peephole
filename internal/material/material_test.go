@@ -216,6 +216,7 @@ release_sources:
   - {image: quay.io/acme/web, repository: acme/web}
   - {image: quay.io/acme/open, repository: acme/web, image_tag: "{version}*", release_tag: "v{version}"}
   - {image: quay.io/acme/nightly, repository: acme/web, image_tag: "nightly-{version}", release_tag: "v{version}"}
+  - {image: docker.io/library/gcc, repository: acme/compiler}
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
 `
@@ -404,7 +405,7 @@ func TestLimitsAreReported(t *testing.T) {
 		updates = append(updates, image(fmt.Sprintf("quay.io/acme/web-%d", index), "1.2.4", "1.2.5"))
 	}
 	updates = append(updates, image("ghcr.io/acme/web", "1.2.4", "1.2.5"))
-	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": "acme/web" + strings.Repeat("x", 1200)}
+	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": strings.Repeat("acme/web"+strings.Repeat("x", 1200), 20)}
 	for index := range 70 {
 		files[fmt.Sprintf("deploy/%02d.yaml", index)] = strings.Repeat("image: acme/web "+strings.Repeat("y", 200)+"\n", 20)
 	}

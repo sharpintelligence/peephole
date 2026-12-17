@@ -450,14 +450,31 @@ func describeMentions(material Material, settings bool) string {
 	return text.String()
 }
 
+// MentionsFit reports whether a prompt can show all of these lines.
+func MentionsFit(mentions []Mention) bool {
+	_, whole := fit(describeMentions(Material{Mentions: mentions}, true))
+	return whole
+}
+
 func describeNotShown(material Material) string {
 	var text strings.Builder
+	var reasons []string
 	for _, file := range material.NotShown {
-		if file.Lines > 0 {
-			_, _ = fmt.Fprintf(&text, "%s: %d lines: %s\n", file.Path, file.Lines, file.Reason)
-			continue
+		if !slices.Contains(reasons, file.Reason) {
+			reasons = append(reasons, file.Reason)
 		}
-		_, _ = fmt.Fprintf(&text, "%s: %s\n", file.Path, file.Reason)
+	}
+	for _, reason := range reasons {
+		_, _ = fmt.Fprintf(&text, "%s:\n", reason)
+		for _, file := range material.NotShown {
+			switch {
+			case file.Reason != reason:
+			case file.Lines > 0:
+				_, _ = fmt.Fprintf(&text, "- %s (lines: %d)\n", file.Path, file.Lines)
+			default:
+				_, _ = fmt.Fprintf(&text, "- %s\n", file.Path)
+			}
+		}
 	}
 	return text.String()
 }

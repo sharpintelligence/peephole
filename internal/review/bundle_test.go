@@ -334,12 +334,12 @@ func TestFilesThatAreNotShownAreNamed(t *testing.T) {
 	}
 	for _, prompt := range bundle.Questions {
 		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
-		for _, want := range []string{"deploy/" + injected + ": it is encrypted\n", "docs/a.md: 3 lines: only a word\n"} {
+		for _, want := range []string{"it is encrypted:\n- deploy/" + injected + "\n", "only a word:\n- docs/a.md (lines: 3)\n"} {
 			if !strings.Contains(prompt.Text, want) || strings.Contains(outside, want) {
 				t.Errorf("%s: %q is not named inside the fence", prompt.Question, want)
 			}
 		}
-		if strings.Contains(outside, "Nothing is known to be missing") || !strings.Contains(outside, "Their lines are not shown here") {
+		if strings.Contains(outside, "Nothing is known to be missing") || !strings.Contains(outside, "Lines of them are not shown here") {
 			t.Errorf("%s does not say that lines are missing:\n%s", prompt.Question, outside)
 		}
 	}

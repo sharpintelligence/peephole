@@ -1,0 +1,39 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    Many documents use the name of the image like any other word. None of them is about its version, and
+    the one line that is says that nothing has to move with it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 187
+  title: "Update ghcr.io/acme-example/storage to v4.6.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/storage, sha: 263c7db3effb1adfe0fe32605e4b858bc4bb25e7}
+  base: {name: main, sha: 83cb089c7e855e31d918e971fedc8151a547edf2}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 263c7db3effb1adfe0fe32605e4b858bc4bb25e7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 263c7db3effb1adfe0fe32605e4b858bc4bb25e7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/storage"
+    version: "v4.6.2"
+    digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    availability: available
+    serves: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9
+    sightings:
+      - {digest: sha256:aa77e28df279f9ad917394da76aae01492078e42aeb97c6002dd5f4888aa70c9, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/storage
+    tag: v4.6.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/storage/releases/tag/v4.6.2
+    text: |
+      - Sorting by two columns is faster.
+      - A crash with very long names is fixed.

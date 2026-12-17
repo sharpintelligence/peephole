@@ -22,8 +22,6 @@ const (
 	maxMentionsPerFile = 300
 	maxMentionLine     = 1000
 	contextLines       = 3
-	shortestName       = 4
-	versionComponents  = 3
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
@@ -41,72 +39,24 @@ const (
 	mentionsExcluded  = "the repository leaves files out of its archive"
 	mentionsSubmodule = "the files of a submodule were not searched"
 
+	onlyTheWord  = "only the word, without an image or a version beside it"
+	wordNotText  = "it has only the word and is not text"
+	wordOddLines = "it has only the word and counts its lines in another way"
+
 	stillPinned = "%s still has the old version of %s"
 )
-
-// relevance orders lines: what still names the old version or digest is most
-// likely a pin that was left behind.
-type relevance int
-
-const (
-	unrelated relevance = iota
-	namedByPart
-	namedInFull
-	namesOldContent
-	besideAPin
-)
-
-type needles map[relevance][]string
-
-func needlesFor(updates []facts.Update) needles {
-	wanted := needles{}
-	add := func(level relevance, text string) { wanted[level] = append(wanted[level], strings.ToLower(text)) }
-	for _, update := range updates {
-		add(namedInFull, update.Package)
-		if registry, rest, found := strings.Cut(update.Package, "/"); found && strings.Contains(registry, ".") && strings.Contains(rest, "/") {
-			add(namedInFull, rest)
-		}
-		if update.OldDigest != "" && update.OldDigest != update.NewDigest {
-			add(namesOldContent, hexOf(update.OldDigest))
-		}
-		if name := path.Base(update.Package); len(name) >= shortestName {
-			add(namedByPart, name)
-		}
-		if old := numbersOf(update.OldVersion); !onlyDigest(update) && len(strings.Split(old, ".")) >= versionComponents {
-			add(namesOldContent, old)
-		}
-	}
-	return wanted
-}
-
-// withPublishers also looks for other images of the same publisher, which is
-// worth it only next to a changed file.
-func withPublishers(wanted needles, updates []facts.Update) needles {
-	extended := maps.Clone(wanted)
-	extended[namedByPart] = slices.Clone(wanted[namedByPart])
-	for _, update := range updates {
-		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
-		if publisher != officialImages {
-			extended[namedByPart] = append(extended[namedByPart], publisher+"/")
-		}
-	}
-	return extended
-}
-
-func (n needles) relevanceOf(text string) relevance {
-	text = strings.ToLower(text)
-	for level := namesOldContent; level > unrelated; level-- {
-		if slices.ContainsFunc(n[level], func(name string) bool { return strings.Contains(text, name) }) {
-			return level
-		}
-	}
-	return unrelated
-}
 
 type fileMentions struct {
 	path      string
 	relevance relevance
-	lines     []review.Mention
+	lines     []mentionedLine
+}
+
+// mentionedLine has in onlyWords the names that are the only reason to show it.
+type mentionedLine struct {
+	review.Mention
+
+	onlyWords []string
 }
 
 // addMentions also returns the pins that still have the old content of an
@@ -188,23 +138,66 @@ type inFile struct {
 	mentions   fileMentions
 }
 
+// keepMostRelevant shows every line that names an update in a place for an
+// image or beside a version. Lines that have nothing but the word follow if all
+// of them fit into a prompt, or else are counted.
 func keepMostRelevant(material *review.Material, found []fileMentions) {
 	slices.SortStableFunc(found, func(first, second fileMentions) int {
 		return cmp.Or(cmp.Compare(second.relevance, first.relevance), strings.Compare(first.path, second.path))
 	})
+	var words, allowed []string
+	for _, file := range found {
+		for _, line := range file.lines {
+			words = append(words, line.onlyWords...)
+		}
+	}
+	slices.Sort(words)
+	chosen := choose(found, nil)
+	for _, word := range slices.Compact(words) {
+		extended := append(slices.Clone(allowed), word)
+		if candidate := choose(found, extended); len(candidate.leftOut) == 0 && review.MentionsFit(candidate.mentions) {
+			chosen, allowed = candidate, extended
+		}
+	}
+	for _, path := range chosen.leftOut {
+		material.Miss(review.MentionsSection, mentionsLeftOut, path)
+	}
+	material.Mentions = append(material.Mentions, chosen.mentions...)
+	material.NotShown = append(material.NotShown, chosen.notShown...)
+	slices.SortFunc(material.NotShown, func(first, second review.NotShown) int { return strings.Compare(first.Path, second.Path) })
+}
+
+type choice struct {
+	mentions []review.Mention
+	notShown []review.NotShown
+	leftOut  []string
+}
+
+func choose(found []fileMentions, words []string) choice {
+	var chosen choice
 	used := 0
 	for _, file := range found {
-		size := 0
+		var lines []review.Mention
+		size, hidden := 0, 0
 		for _, line := range file.lines {
+			if len(line.onlyWords) > 0 && !slices.ContainsFunc(line.onlyWords, func(word string) bool { return slices.Contains(words, word) }) {
+				hidden++
+				continue
+			}
+			lines = append(lines, line.Mention)
 			size += len(line.Path) + len(line.Text)
 		}
+		if hidden > 0 {
+			chosen.notShown = append(chosen.notShown, review.NotShown{Path: review.Visible(file.path), Lines: hidden, Reason: onlyTheWord})
+		}
 		if used+size > maxMentionBytes {
-			material.Miss(review.MentionsSection, mentionsLeftOut, file.path)
+			chosen.leftOut = append(chosen.leftOut, file.path)
 			continue
 		}
 		used += size
-		material.Mentions = append(material.Mentions, file.lines...)
+		chosen.mentions = append(chosen.mentions, lines...)
 	}
+	return chosen
 }
 
 func search(material *review.Material, name string, content []byte, wanted needles, changed bool, settings []int) fileMentions {
@@ -217,28 +210,36 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	case modulesFile:
 		material.Miss(review.MentionsSection, mentionsSubmodule, name)
 	}
-	level := wanted.relevanceOf(string(content))
-	if changed {
-		level = besideAPin
-	}
-	if level == unrelated {
+	if !changed && !wanted.anywhereIn(string(content)) {
 		return found
+	}
+	lines := strings.Split(string(content), "\n")
+	named := wanted.namedIn(lines)
+	level := besideAPin
+	if !changed {
+		level = named.relevance()
 	}
 	if isEncrypted(content) {
 		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: encrypted})
 		return found
 	}
+	withhold := func(gap, reason string) {
+		if level == onlyNamedByWord {
+			material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: reason})
+			return
+		}
+		material.Miss(review.MentionsSection, gap, name)
+	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
-		material.Miss(review.MentionsSection, mentionsBinary, name)
+		withhold(mentionsBinary, wordNotText)
 		return found
 	}
 	if change.IsYAML(name) && !change.LinesAgree(content) {
-		material.Miss(review.MentionsSection, mentionsLines, name)
+		withhold(mentionsLines, wordOddLines)
 		return found
 	}
 	found.relevance = level
-	lines := strings.Split(string(content), "\n")
-	chosen := chooseLines(material, name, lines, wanted, changed)
+	chosen := chooseLines(material, name, lines, named, changed)
 	if change.IsWorkflow(name) {
 		chosen = inPlace(content, chosen)
 	}
@@ -247,13 +248,28 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
+	var onlyWords []int
+	for index, line := range named {
+		_, isChosen := slices.BinarySearch(chosen, index)
 		_, isSetting := slices.BinarySearch(settings, index)
-		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
-		if !whole && (isSetting || wanted.relevanceOf(lines[index]) > unrelated || changed && belongsTogether.MatchString(lines[index])) {
+		if line.level == onlyNamedByWord && !isChosen && !isSetting {
+			onlyWords = append(onlyWords, index)
+		}
+	}
+	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings, onlyWords))) {
+		_, isSetting := slices.BinarySearch(settings, index)
+		_, isOnlyWord := slices.BinarySearch(onlyWords, index)
+		needsAll := isSetting || changed && belongsTogether.MatchString(lines[index])
+		line := review.Visible(strings.TrimSuffix(lines[index], "\r"))
+		text, showsNames := wanted.clip(line)
+		if needsAll && len(line) > maxMentionLine || !showsNames {
 			material.Miss(review.MentionsSection, mentionsLineCut, name)
 		}
-		found.lines = append(found.lines, review.Mention{Path: review.Visible(name), Line: index + 1, Text: text, Setting: isSetting})
+		mention := mentionedLine{Mention: review.Mention{Path: review.Visible(name), Line: index + 1, Text: text, Setting: isSetting}}
+		if isOnlyWord {
+			mention.onlyWords = named[index].words
+		}
+		found.lines = append(found.lines, mention)
 	}
 	return found
 }
@@ -301,7 +317,7 @@ func withoutBlank(lines []string, settings, chosen []int) []int {
 // chooseLines returns the numbers of the lines to show, in order. Lines that
 // name the update in full or its old content come with the lines around them.
 // Of a changed file, every line with a comment, a version or an image is shown.
-func chooseLines(material *review.Material, name string, lines []string, wanted needles, changed bool) []int {
+func chooseLines(material *review.Material, name string, lines []string, named namedLines, changed bool) []int {
 	byRelevance := map[relevance][]int{}
 	shown := map[int]bool{}
 	total := 0
@@ -311,7 +327,7 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 			total++
 			continue
 		}
-		if level := wanted.relevanceOf(line); level > unrelated {
+		if level := named[index].level; level > onlyNamedByWord {
 			byRelevance[level] = append(byRelevance[level], index)
 			total++
 		}
@@ -320,10 +336,10 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 		material.Miss(review.MentionsSection, mentionsCut, name)
 	}
 	left := maxMentionsPerFile
-	for level := namesOldContent; level > unrelated; level-- {
+	for level := namesOldContent; level > onlyNamedByWord; level-- {
 		around := contextLines
 		if level == namedByPart {
-			around = 0
+			around = 1
 		}
 		hits := byRelevance[level]
 		hits = hits[:min(left, len(hits))]
@@ -334,17 +350,5 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 			}
 		}
 	}
-	chosen := make([]int, 0, len(shown))
-	for index := range shown {
-		chosen = append(chosen, index)
-	}
-	slices.Sort(chosen)
-	return chosen
-}
-
-func clip(line string) (clipped string, whole bool) {
-	if len(line) <= maxMentionLine {
-		return line, true
-	}
-	return strings.ToValidUTF8(line[:maxMentionLine], "") + "…", false
+	return slices.Sorted(maps.Keys(shown))
 }

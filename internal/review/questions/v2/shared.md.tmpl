@@ -47,11 +47,11 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
 {{if .NotShown}}
-These files mention {{if .Images}}the image{{else}}the action{{end}} or its name too. Their lines are not shown here, each with the reason:
+These files mention {{if .Images}}the image{{else}}the action{{end}} or a word of its name too. Lines of them are not shown here, under each reason:
 BEGIN UNTRUSTED {{.Fence}}
 {{.NotShown}}
 END UNTRUSTED {{.Fence}}
-Code has searched them for the old version as well. This list alone is no reason to answer "unknown". It is one if something you read above depends on such a file.
+Code has searched them for pins of the old version as well. This list alone is no reason to answer "unknown". It is one if something you read above depends on such a file.
 {{end}}{{end}}
 {{define "mounted"}}{{if .Looked}}
 Files of this repository that a container of the updated image is given, the way they are once the update is merged. peephole looks for them only in the files with the new image:

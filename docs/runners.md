@@ -179,9 +179,11 @@ For an action these are the steps that use it, the job of each without its other
 
 Release notes that do not fit one prompt (48 KiB) are divided into parts of whole releases. Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and the questions about release notes. `companion_pins` is asked only with the first part. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 
-peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. Different runners can review different parts.
+peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than four reviews take. Different runners can review different parts.
 
 **A runner does not have to know about this.** One that claims what is listed and answers what the bundle asks, like `run-reviewer` with any command, reviews one part after the other. Only a runner that never claims a review twice leaves such an update unfinished.
+
+While you upgrade from a version without parts and a replica of it still runs, the database refuses its approvals of a part. If it hands out such a review itself, the notes are cut as before and the reviewer is told to answer `unknown`. That usually becomes a hold, which is final for the commit.
 
 An update that needs more than 4 parts, or has a release that does not fit by itself, goes to a person.
 

@@ -62,11 +62,13 @@ func partKeys(bundles []review.Bundle) ([]string, error) {
 }
 
 // approvedParts returns the approvals of single parts, oldest first. Those of
-// a runner whose token was revoked do not count.
-func approvedParts(ctx context.Context, transaction pgx.Tx, reviewID int64) (partApprovals, error) {
+// a runner whose token was revoked do not count, and neither do those older
+// than a verdict may be, because the verdict would end before it began.
+func approvedParts(ctx context.Context, transaction pgx.Tx, reviewID int64, lifetime time.Duration) (partApprovals, error) {
 	rows, err := transaction.Query(ctx, `
 		SELECT c.part, c.token_id, c.used_at, c.report FROM review_claims c JOIN api_tokens t ON t.id = c.token_id
-		WHERE c.review_id = $1 AND c.report IS NOT NULL AND t.revoked_at IS NULL ORDER BY c.used_at`, reviewID)
+		WHERE c.review_id = $1 AND c.report IS NOT NULL AND t.revoked_at IS NULL AND c.used_at > clock_timestamp() - $2::interval
+		ORDER BY c.used_at`, reviewID, lifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +85,7 @@ func approvedParts(ctx context.Context, transaction pgx.Tx, reviewID int64) (par
 // approve keeps an approval of one part, or records the verdict on the change
 // if it was the last part without one.
 func approve(ctx context.Context, transaction pgx.Tx, claim heldClaim, report review.Report, lifetime time.Duration) (Recorded, error) {
-	approved, err := approvedParts(ctx, transaction, claim.reviewID)
+	approved, err := approvedParts(ctx, transaction, claim.reviewID, lifetime)
 	if err != nil {
 		return Recorded{}, err
 	}

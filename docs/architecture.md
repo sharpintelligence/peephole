@@ -218,6 +218,19 @@ Each kind of update has a compiled-in list of what must be known about it, for e
 
 A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
+## Is there a newer release already
+
+A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
+
+- **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
+- **The line of two numbers**, as in `18.6`, depends on the list. If it has a third number for this version, such as `3.25.1` for `3.25`, with the same suffix or none, then `3.25` is a tag that moves with these releases and nothing is newer. If it has none, as for PostgreSQL, `18.6` is a release itself. Its line is the major version: `18.7` is newer, `19.0` is not.
+- **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. So `1.2.4-alpine3.23` does not count as newer than `1.2.3-alpine3.22`, although it is. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
+- **Its age** counts from the last time peephole saw a list without it. A release that was there when peephole first looked is taken to be old.
+- **A release that has not soaked** does not hold. The comment and the `should_exist` prompt name it.
+- **If the registry does not list its tags,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`.
+
+If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+
 ## Is the content genuine
 
 A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed.

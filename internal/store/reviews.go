@@ -26,11 +26,14 @@ const (
 	maxSubmissions = 10
 )
 
-// ClaimLimits bound what runners can hold.
+// ClaimLimits bound what runners can hold. VerdictLifetime is how long an
+// approval of one part of the release notes counts.
 type ClaimLimits struct {
 	Lifetime    time.Duration
 	MaxAttempts int
 	PerRunner   int
+
+	VerdictLifetime time.Duration
 }
 
 // LiveHead is what GitHub says about a pull request right now.
@@ -305,7 +308,7 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		if err != nil {
 			return err
 		}
-		approved, err := approvedParts(ctx, transaction, reviewID)
+		approved, err := approvedParts(ctx, transaction, reviewID, limits.VerdictLifetime)
 		if err != nil {
 			return err
 		}

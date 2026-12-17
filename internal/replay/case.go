@@ -311,6 +311,9 @@ func (c *Case) problems() []string {
 	for _, release := range c.Releases {
 		release.problems(&found)
 		found.require(release.PublishedAt == nil || !release.PublishedAt.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
+		for _, other := range release.Tags {
+			found.require(!other.AbsentAt.After(c.AsOf), "releases: %s of %s has a date after as_of", other.Tag, release.Package)
+		}
 		for _, seen := range release.Sightings {
 			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))
 			found.require(ordered && seen.Digest != "", "releases: a sighting of %s needs digest, first_seen_at and last_seen_at, in order and not after as_of", release.Package)
@@ -397,6 +400,8 @@ func (r Release) problems(found *problemList) {
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)
+	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
+	found.require(!r.TagsUnlisted || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    3.25 moves with its releases, as 3.25.1 shows, so it is at the newest of them. 3.26 is another line.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 171
+  title: "Update ghcr.io/acme-example/heath:3.25 Docker digest to 02869e8"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/heath, sha: 5a34a2888aa47ddb92dbc6f5466aa2c1251ad018}
+  base: {name: main, sha: 6b207dcd209add02d6696f66a2154adb1e406dbf}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 5a34a2888aa47ddb92dbc6f5466aa2c1251ad018, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 5a34a2888aa47ddb92dbc6f5466aa2c1251ad018, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/heath"
+    version: "3.25"
+    digest: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d
+    availability: available
+    serves: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d
+    tags: [{tag: "3.24"}, {tag: 3.25.1}, {tag: 3.25.0}, {tag: "3.26"}]
+    sightings:
+      - {digest: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/heath
+    tag: 3.25.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/heath/releases/tag/3.25.1
+    text: |
+      - A corrected time zone file. Nothing else changes.

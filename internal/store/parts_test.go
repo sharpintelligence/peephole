@@ -1,8 +1,13 @@
 package store_test
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -193,5 +198,102 @@ func TestAnUnreadablePartIsAnError(t *testing.T) {
 	}
 	if err := d.submit(t, assignment); err == nil || d.verdict(t) != nil {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// submitLikeAnOldReplica records a verdict the way the version before parts of
+// release notes did. Such a replica keeps running during an upgrade.
+func (d desk) submitLikeAnOldReplica(t *testing.T, assignment review.Assignment, recommendation review.Recommendation) error {
+	t.Helper()
+	return pgx.BeginFunc(t.Context(), d.pool, func(transaction pgx.Tx) error {
+		if _, err := transaction.Exec(t.Context(), `UPDATE reviews SET state = 'reviewed', offered = false, material = NULL WHERE id = $1`, assignment.ReviewID); err != nil {
+			return err
+		}
+		_, err := transaction.Exec(t.Context(), `
+			INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, expires_at)
+			SELECT review_id, id, 'acme/shop', head_sha, $2 <> 'merge', jsonb_build_object('recommendation', $2::text, 'risk', 'low'), clock_timestamp() + interval '1 hour'
+			FROM review_claims WHERE review_id = $1 AND used_at IS NULL`, assignment.ReviewID, recommendation)
+		return err
+	})
+}
+
+func TestAnOldReplicaCannotApproveWithAPart(t *testing.T) {
+	t.Parallel()
+
+	versions := []string{"1.2.6", "1.2.5", "1.2.4"}
+	for approved := range versions {
+		for _, recommendation := range []review.Recommendation{review.Approve, review.Hold} {
+			d := newDeskWithParts(t, versions...)
+			for range approved {
+				d.approve(t, d.claim(t), "fine")
+			}
+			err := d.submitLikeAnOldReplica(t, d.claim(t), recommendation)
+			var failure *pgconn.PgError
+			switch {
+			case recommendation == review.Hold && err != nil:
+				t.Errorf("after %d parts: a hold was refused: %v", approved, err)
+			case recommendation == review.Approve && (!errors.As(err, &failure) || failure.Code != "23001" || d.verdict(t) != nil):
+				t.Errorf("after %d parts: error = %v, verdict %+v", approved, err, d.verdict(t))
+			}
+		}
+	}
+	whole := newDesk(t)
+	if err := whole.submitLikeAnOldReplica(t, whole.claim(t), review.Approve); err != nil || whole.verdict(t) == nil {
+		t.Errorf("an approval of notes in one part was refused: %v", err)
+	}
+}
+
+func TestTheDatabaseCountsNoPartOfARevokedRunner(t *testing.T) {
+	t.Parallel()
+
+	first := newDeskWithParts(t, "1.2.5", "1.2.4")
+	first.approve(t, first.claim(t), "fine")
+	last := first.as(t, "second").claim(t)
+	if err := first.database.RevokeToken(t.Context(), first.runner); err != nil {
+		t.Fatal(err)
+	}
+	_, err := first.pool.Exec(t.Context(), `
+		INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, token_ids, expires_at)
+		SELECT review_id, id, 'acme/shop', head_sha, false, '{"recommendation": "merge", "risk": "low"}', ARRAY[$2::bigint], clock_timestamp() + interval '1 hour'
+		FROM review_claims WHERE review_id = $1 AND used_at IS NULL`, last.ReviewID, first.runner)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "23001" {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestAnOutdatedPartIsAskedAgainAlone(t *testing.T) {
+	t.Parallel()
+
+	for name, outdatedBeforeTheClaim := range map[string]bool{"before the last claim": true, "after the last claim": false} {
+		d := newDeskWithParts(t, "1.2.6", "1.2.5", "1.2.4")
+		for range 2 {
+			d.approve(t, d.claim(t), "early")
+		}
+		expire := func() {
+			if _, err := d.pool.Exec(t.Context(), `UPDATE review_claims SET used_at = used_at - interval '1 hour' WHERE id = (SELECT min(id) FROM review_claims)`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var parts []int
+		if outdatedBeforeTheClaim {
+			expire()
+		}
+		for range 2 {
+			assignment := d.claim(t)
+			if len(parts) == 0 && !outdatedBeforeTheClaim {
+				expire()
+			}
+			parts = append(parts, assignment.Bundle.Part)
+			d.approve(t, assignment, "late")
+		}
+		want := []int{3, 1}
+		if outdatedBeforeTheClaim {
+			want = []int{1, 3}
+		}
+		verdict := d.verdict(t)
+		if !slices.Equal(parts, want) || verdict == nil || verdict.Summary != "early late late" || !verdict.ExpiresAt.After(time.Now()) {
+			t.Errorf("%s: parts %v, verdict %+v", name, parts, verdict)
+		}
 	}
 }

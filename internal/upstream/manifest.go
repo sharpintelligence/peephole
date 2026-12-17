@@ -35,8 +35,13 @@ type platformManifest struct {
 }
 
 func (m *manifestReader) read(ctx context.Context, method, reference string) (http.Header, []byte, error) {
-	address := secureScheme + m.image.host() + "/v2/" + m.image.repository + "/manifests/" + reference
-	header := http.Header{"Accept": {manifestFormats}}
+	return m.ask(ctx, method, "/manifests/"+reference, manifestFormats)
+}
+
+// ask sends a request about the image, with an anonymous token if the registry wants one.
+func (m *manifestReader) ask(ctx context.Context, method, path, formats string) (http.Header, []byte, error) {
+	address := secureScheme + m.image.host() + "/v2/" + m.image.repository + path
+	header := http.Header{"Accept": {formats}}
 	if m.bearer != "" {
 		header.Set("Authorization", "Bearer "+m.bearer)
 	}

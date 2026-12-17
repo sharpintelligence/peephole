@@ -37,6 +37,7 @@ const (
 var (
 	errMissing     = errors.New("the registry does not have it")
 	errUnsupported = errors.New("the registry cannot be asked about it")
+	errUnlisted    = errors.New("the registry did not list the tags")
 )
 
 // DockerHub is the address of the API that knows when a tag was pushed.
@@ -84,6 +85,9 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	switch {
 	case err == nil:
 		release.Availability = facts.Available
+	case errors.Is(err, errUnlisted):
+		release.Availability = facts.Available
+		return release, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):

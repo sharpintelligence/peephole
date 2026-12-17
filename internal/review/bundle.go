@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -309,15 +308,15 @@ func divide(notes []ReleaseNote) [][]ReleaseNote {
 	return parts
 }
 
-// PartKey identifies what a verdict on this bundle is about: the place of its
-// part and the notes in it.
+// PartKey identifies what a verdict on this bundle is about: the version of
+// the questions, the place of its part and the notes in it.
 func (b Bundle) PartKey() (string, error) {
 	encoded, err := json.Marshal(b.Material.ReleaseNotes)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(encoded)
-	return strconv.Itoa(b.Part) + ":" + hex.EncodeToString(sum[:]), nil
+	return fmt.Sprintf("%d:%d:%s", b.QuestionsVersion, b.Part, hex.EncodeToString(sum[:])), nil
 }
 
 var sectionsOf = map[Question][]Section{
@@ -335,6 +334,7 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 type promptData struct {
 	Part       int
 	Parts      int
+	Newer      string
 	Images     bool
 	Actions    bool
 	Settings   bool
@@ -387,6 +387,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		var details string
 		data.Contents, details = describeContents(material)
@@ -417,6 +418,21 @@ func describeUpdates(snapshot facts.Snapshot) string {
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
+}
+
+// describeNewer names the newest release of the line of each image that is not at it.
+func describeNewer(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	for index, update := range snapshot.Updates {
+		if len(update.Release.Newer) > 0 {
+			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	fitted, _ := fit(text.String())
+	return fitted
 }
 
 // describeContents lists the facts with the names that belong to them. The

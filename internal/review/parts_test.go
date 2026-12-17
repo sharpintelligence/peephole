@@ -161,6 +161,11 @@ func TestAPartIsKnownByItsPlaceAndItsNotes(t *testing.T) {
 		}
 		keys[key] = true
 	}
+	reworded := bundlesFor(t, other)[0]
+	reworded.QuestionsVersion++
+	if key, err := reworded.PartKey(); err != nil || keys[key] {
+		t.Errorf("answers to other questions count: %s, %v", key, err)
+	}
 	if len(keys) != 3 {
 		t.Errorf("%d keys for two places with the same notes and one with others", len(keys))
 	}

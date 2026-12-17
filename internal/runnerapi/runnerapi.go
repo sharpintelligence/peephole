@@ -210,7 +210,9 @@ func (s *service) claim(request exchange) (reply, error) {
 		return reply{}, err
 	}
 	defer done()
-	assignment, err := s.Store.Claim(request.Context(), runner, id, s.Limits)
+	limits := s.Limits
+	limits.VerdictLifetime = s.VerdictLifetime
+	assignment, err := s.Store.Claim(request.Context(), runner, id, limits)
 	if err != nil {
 		return reply{}, err
 	}

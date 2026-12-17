@@ -304,8 +304,8 @@ func TestScanReadsWhatCanBeComparedLater(t *testing.T) {
 		t.Errorf("settings = %v", old.Settings)
 	}
 	changed, replaced := rootfs.CompareFiles(old.Files, current.Files, advisory.Moved(old.Packages, current.Packages))
-	want := []rootfs.FileChange{{Path: "/etc/shadow", How: rootfs.OtherDates}, {Path: "/srv/module", How: rootfs.OtherContent}, {Path: "/srv/tool", How: rootfs.OtherProperties}, {Path: "/srv/unread", How: rootfs.OtherContent}, {Path: "/usr/bin/other", How: rootfs.OtherContent}}
-	if !slices.Equal(changed, want) || replaced != 2 {
+	want := []rootfs.FileChange{{Path: "/etc/shadow", How: rootfs.OtherDates}, {Path: "/srv/module", How: rootfs.OtherContent}, {Path: "/srv/tool", How: rootfs.OtherProperties}, {Path: "/srv/unread", How: rootfs.OtherContent}, {Path: "/usr/bin/other", How: rootfs.OtherContent}, {Path: "/usr/bin/rbash", How: rootfs.Redirected}}
+	if !slices.Equal(changed, want) || replaced != 1 {
 		t.Errorf("changed = %+v and %d replaced, want %+v", changed, replaced, want)
 	}
 }

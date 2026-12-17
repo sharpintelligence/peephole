@@ -35,7 +35,9 @@ type ChangeKind string
 
 // Kinds of change. OtherProperties means another type, mode, owner or group.
 // Unlisted is a file of an updated package that does not have the checksum
-// its package database lists, or has none there. Claimed is a path that
+// its package database lists, or has none there. Redirected is a link of an
+// updated package that leads to anything but a file of the same package, or
+// any link that leads nowhere now and did not before. Claimed is a path that
 // belonged to another package or to none before.
 const (
 	Added           ChangeKind = "added"
@@ -43,6 +45,7 @@ const (
 	OtherContent    ChangeKind = "content"
 	OtherProperties ChangeKind = "properties"
 	Unlisted        ChangeKind = "unlisted"
+	Redirected      ChangeKind = "redirected"
 	Claimed         ChangeKind = "claimed"
 )
 
@@ -50,7 +53,9 @@ const (
 // no programs. The old and the new one are both text, an xz archive of text or
 // what ldconfig remembers of the libraries it saw. Or everything else in them is
 // the same, apart from the version of ldconfig in its cache, days of password
-// changes, or comments.
+// changes, or comments. Of what ldconfig remembers only the start is read. That
+// is enough for this one file and for no other, because only ldconfig reads
+// it, to save time, and nothing is loaded from it.
 const (
 	AddedText        ChangeKind = "added-text"
 	OtherText        ChangeKind = "text"
@@ -72,7 +77,7 @@ const (
 
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
-	Added, Removed, OtherContent, OtherProperties, Unlisted, Claimed,
+	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Claimed,
 	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty,
 }
 
@@ -95,6 +100,24 @@ var programDirectories = regexp.MustCompile(`^/(?:usr|bin|sbin|lib|lib32|lib64|l
 // Add records a path of the image.
 func (i *Image) Add(name string, entry Entry) {
 	i.entries[path.Clean(name)] = entry
+	if entry.Type == Link {
+		i.AddLink(name, entry.Target)
+	}
+}
+
+// reaches reports whether a path leads to something that is there.
+func (i *Image) reaches(name string) bool {
+	for range maxLinks {
+		if entry, found := i.entries[name]; found && entry.Type != Link {
+			return true
+		}
+		next, linked := i.follow(name)
+		if !linked {
+			return false
+		}
+		name = next
+	}
+	return false
 }
 
 // claims are the packages that list a path, each with the checksum it lists.
@@ -144,17 +167,17 @@ func (i *Image) owners() map[string]claims {
 // moved, which have another version than before. Those are only counted if
 // nothing but the update explains them.
 func CompareFiles(before, after *Image, moved map[string]bool) (changed []FileChange, replaced int) {
-	oldOwners, newOwners := before.owners(), after.owners()
+	old, current := side{before, before.owners()}, side{after, after.owners()}
 	paths := maps.Clone(before.entries)
 	maps.Copy(paths, after.entries)
 	for _, name := range slices.Sorted(maps.Keys(paths)) {
-		old, existed := before.entries[name]
-		current, exists := after.entries[name]
-		place := comparedPath{name: name, before: oldOwners[name], after: newOwners[name], moved: moved}
+		_, existed := before.entries[name]
+		_, exists := after.entries[name]
+		place := comparedPath{name: name, before: old.at(name), after: current.at(name), moved: moved}
 		var how ChangeKind
 		switch {
 		case !existed:
-			if how = place.added(current); how == Added {
+			if how = place.added(); how == Added {
 				how = after.comesAndGoes(name, AddedArchive, AddedEmpty, Added)
 			}
 		case !exists:
@@ -162,7 +185,7 @@ func CompareFiles(before, after *Image, moved map[string]bool) (changed []FileCh
 				how = before.comesAndGoes(name, GoneArchive, GoneEmpty, Removed)
 			}
 		default:
-			how = place.changed(old, current)
+			how = place.changed()
 		}
 		if how == byUpdate {
 			replaced++
@@ -210,10 +233,27 @@ func (i *Image) hasBelow(directory string) bool {
 // byUpdate means that a path differs because its package was updated.
 const byUpdate ChangeKind = "update"
 
+// side is one of the two images, with the claims on its paths.
+type side struct {
+	image   *Image
+	claimed map[string]claims
+}
+
+// place is what one image has at a path. The entry is empty if it has nothing there.
+type place struct {
+	side
+	entry  Entry
+	owners claims
+}
+
+func (s side) at(name string) place {
+	return place{side: s, entry: s.image.entries[name], owners: s.claimed[name]}
+}
+
 type comparedPath struct {
 	name   string
-	before claims
-	after  claims
+	before place
+	after  place
 	moved  map[string]bool
 }
 
@@ -227,15 +267,16 @@ func (p comparedPath) allMoved(owners claims) bool {
 	return len(owners) > 0
 }
 
-func (p comparedPath) added(current Entry) ChangeKind {
-	if p.allMoved(p.after) {
-		switch known := current.Type == Directory || current.Type == Link || current.Type == Regular && current.Mode <= ordinaryModes; {
-		case !known || !programDirectories.MatchString(p.name):
+func (p comparedPath) added() ChangeKind {
+	current := p.after.entry
+	if p.allMoved(p.after.owners) {
+		switch {
+		case !current.canBeCompared() || current.Type == Regular && current.Mode > ordinaryModes || !programDirectories.MatchString(p.name):
 			return Added
-		case !current.isListed(p.after):
-			return Unlisted
-		default:
+		case current.Type == Directory:
 			return byUpdate
+		default:
+			return p.byItsPackage(path.Dir(p.name))
 		}
 	}
 	if check, listed := checkOf(p.name); listed && check.how == OtherText && current.isPlain() && isText(current.Content) {
@@ -244,28 +285,32 @@ func (p comparedPath) added(current Entry) ChangeKind {
 	return Added
 }
 
+// removed explains what an updated package does not list any more. If it still
+// does, somebody took the file away.
 func (p comparedPath) removed() ChangeKind {
-	if p.allMoved(p.before) {
+	if p.allMoved(p.before.owners) && len(p.after.owners) == 0 && p.before.entry.canBeCompared() {
 		return byUpdate
 	}
 	return Removed
 }
 
-func (p comparedPath) changed(old, current Entry) ChangeKind {
-	if old.same(current) {
-		return ""
-	}
-	samePlace := old.sameProperties(current) || old.Type != current.Type && old.isFile() && current.isFile()
-	updated := p.allMoved(p.after)
+func (p comparedPath) changed() ChangeKind {
+	old, current := p.before.entry, p.after.entry
 	switch {
-	case !samePlace, old.Type != current.Type && !updated:
+	case old.same(current) && p.before.image.reaches(p.name) && !p.after.image.reaches(p.name):
+		return Redirected
+	case old.same(current):
+		return ""
+	case !old.sameProperties(current):
 		return OtherProperties
-	case updated && !maps.EqualFunc(p.before, p.after, func(string, string) bool { return true }):
+	case p.allMoved(p.after.owners) && !maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true }):
 		return Claimed
-	case updated && !current.isListed(p.after):
-		return Unlisted
-	case updated:
-		return byUpdate
+	case p.allMoved(p.after.owners):
+		directory, ofPackage := p.before.linkedFile(p.name)
+		if current.Type == Link && !ofPackage {
+			return Redirected
+		}
+		return p.byItsPackage(directory)
 	}
 	if check, listed := checkOf(p.name); listed && current.isPlain() && check.fits(old.Content, current.Content) && (check.how != OtherArchive || current.User == 0 && current.Group == 0) {
 		return check.how
@@ -273,9 +318,48 @@ func (p comparedPath) changed(old, current Entry) ChangeKind {
 	return OtherContent
 }
 
-// isFile is true for a file and a link, which packages replace by each other.
-func (e Entry) isFile() bool {
-	return e.Type == Regular || e.Type == Link
+// byItsPackage explains a file that has the checksum its package lists, and a
+// link to such a file of the same package in the given directory. Anything
+// else, such as a device or a pipe, is never explained.
+func (p comparedPath) byItsPackage(directory string) ChangeKind {
+	switch p.after.entry.Type {
+	case Regular:
+		if p.after.entry.isListed(p.after.owners) {
+			return byUpdate
+		}
+		return Unlisted
+	case Link:
+		if found, ofPackage := p.after.linkedFile(p.name); ofPackage && found == directory {
+			return byUpdate
+		}
+		return Redirected
+	default:
+		return OtherContent
+	}
+}
+
+// linkedFile returns the directory a link leads to, and whether it leads
+// straight to an ordinary file that one of the owners of the link lists with
+// its checksum.
+func (p place) linkedFile(name string) (directory string, ofPackage bool) {
+	target := p.entry.Target
+	if !path.IsAbs(target) {
+		target = path.Join(path.Dir(name), target)
+	}
+	target = path.Clean(target)
+	file := p.at(target)
+	shared := maps.Clone(file.owners)
+	maps.DeleteFunc(shared, func(owner, _ string) bool {
+		_, both := p.owners[owner]
+		return !both
+	})
+	return path.Dir(target), file.entry.Type == Regular && file.entry.isListed(shared)
+}
+
+// canBeCompared is false for devices, pipes and sockets. Nobody knows what is
+// behind them.
+func (e Entry) canBeCompared() bool {
+	return e.Type == Regular || e.Type == Link || e.Type == Directory
 }
 
 // isPlain is true for an ordinary file that nobody can execute.
@@ -294,11 +378,8 @@ func (e Entry) isPlain() bool {
 }
 
 // isListed reports whether a file has the checksum one of its packages
-// lists. Links and directories have none.
+// lists.
 func (e Entry) isListed(owners claims) bool {
-	if e.Type != Regular {
-		return true
-	}
 	return slices.ContainsFunc(slices.Collect(maps.Values(owners)), func(checksum string) bool {
 		return slices.Contains(e.Checksums, checksum)
 	})
@@ -308,7 +389,7 @@ func (e Entry) sameProperties(other Entry) bool {
 	return e.Type == other.Type && e.Mode == other.Mode && e.User == other.User && e.Group == other.Group
 }
 
-// same is false for a file that could not be read.
+// same is false for a file that could not be read, and for a device.
 func (e Entry) same(other Entry) bool {
-	return e.sameProperties(other) && e.Digest == other.Digest && e.Target == other.Target && (e.Type != Regular || e.Digest != "")
+	return e.canBeCompared() && e.sameProperties(other) && e.Digest == other.Digest && e.Target == other.Target && (e.Type != Regular || e.Digest != "")
 }

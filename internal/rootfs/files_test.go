@@ -52,7 +52,7 @@ func TestCompareFiles(t *testing.T) {
 		"gone from a moved package":    {map[string]rootfs.Entry{"/usr/a": regular("a")}, nil, "deb:moved", "", nil, 1},
 		"link":                         {map[string]rootfs.Entry{"/usr/a": link("b")}, map[string]rootfs.Entry{"/usr/a": link("c")}, "", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherContent}}, 0},
 		"link becomes a file":          {map[string]rootfs.Entry{"/usr/a": link("b")}, map[string]rootfs.Entry{"/usr/a": regular("b")}, "", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
-		"link becomes a file, moved":   {map[string]rootfs.Entry{"/usr/a": link("b")}, map[string]rootfs.Entry{"/usr/a": regular("b")}, "deb:moved", "", nil, 1},
+		"link becomes a file, moved":   {map[string]rootfs.Entry{"/usr/a": link("b")}, map[string]rootfs.Entry{"/usr/a": regular("b")}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
 		"mode":                         {map[string]rootfs.Entry{"/usr/a": regular("b")}, map[string]rootfs.Entry{"/usr/a": setuid}, "", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
 		"mode in a moved package":      {map[string]rootfs.Entry{"/usr/a": regular("a")}, map[string]rootfs.Entry{"/usr/a": setuid}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
 		"owner in a moved package":     {map[string]rootfs.Entry{"/usr/a": regular("a")}, map[string]rootfs.Entry{"/usr/a": foreign}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
@@ -60,7 +60,7 @@ func TestCompareFiles(t *testing.T) {
 		"directory in a moved one":     {map[string]rootfs.Entry{"/usr/a": directory}, map[string]rootfs.Entry{"/usr/a": open}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
 		"directory becomes a link":     {map[string]rootfs.Entry{"/usr/a": directory}, map[string]rootfs.Entry{"/usr/a": link("b")}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherProperties}}, 0},
 		"file that cannot be read":     {map[string]rootfs.Entry{"/usr/a": regular("")}, map[string]rootfs.Entry{"/usr/a": regular("")}, "", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherContent}}, 0},
-		"device that stays":            {map[string]rootfs.Entry{"/usr/a": {Type: "CharacterDevice"}}, map[string]rootfs.Entry{"/usr/a": {Type: "CharacterDevice"}}, "", "", nil, 0},
+		"device that stays":            {map[string]rootfs.Entry{"/usr/a": {Type: "CharacterDevice"}}, map[string]rootfs.Entry{"/usr/a": {Type: "CharacterDevice"}}, "", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.OtherContent}}, 0},
 		"other than its package says":  {map[string]rootfs.Entry{"/usr/a": regular("a")}, map[string]rootfs.Entry{"/usr/a": regular("c")}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.Unlisted}}, 0},
 		"new, other than it says":      {nil, map[string]rootfs.Entry{"/usr/a": regular("c")}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.Unlisted}}, 0},
 		"new device of a moved one":    {nil, map[string]rootfs.Entry{"/usr/a": {Type: "CharacterDevice"}}, "deb:moved", "", []rootfs.FileChange{{Path: "/usr/a", How: rootfs.Added}}, 0},
@@ -73,7 +73,9 @@ func TestCompareFiles(t *testing.T) {
 			before, after := tree(test.before), tree(test.after)
 			if test.owner != "" {
 				before.Own("/usr/a", test.owner, "sum of a")
-				after.Own("/usr/a", test.owner, cmp.Or(test.sum, "sum of b"))
+				if test.after != nil {
+					after.Own("/usr/a", test.owner, cmp.Or(test.sum, "sum of b"))
+				}
 			}
 			changed, replaced := rootfs.CompareFiles(before, after, map[string]bool{"deb:moved": true})
 			if !slices.Equal(changed, test.want) || replaced != test.replaced {
@@ -86,15 +88,18 @@ func TestCompareFiles(t *testing.T) {
 func TestOwnersAreFoundThroughLinks(t *testing.T) {
 	t.Parallel()
 
-	before := tree(map[string]rootfs.Entry{"/usr/bin/ls": regular("a"), "/usr/bin/sh": {Type: rootfs.Link, Target: "dash"}})
-	after := tree(map[string]rootfs.Entry{"/usr/bin/ls": regular("b"), "/usr/bin/sh": {Type: rootfs.Link, Target: "bash"}})
+	before := tree(map[string]rootfs.Entry{"/usr/bin/ls": regular("a"), "/usr/lib/libz.so.1": {Type: rootfs.Link, Target: "libz.so.1.2"}, "/usr/lib/libz.so.1.2": regular("b")})
+	after := tree(map[string]rootfs.Entry{"/usr/bin/ls": regular("b"), "/usr/lib/libz.so.1": {Type: rootfs.Link, Target: "libz.so.1.3"}, "/usr/lib/libz.so.1.3": regular("b")})
 	for _, image := range []*rootfs.Image{before, after} {
 		image.AddLink("/bin", "usr/bin")
 		image.Own("/bin/ls", "deb:coreutils", "sum of b")
-		image.Own("/bin/sh", "deb:dash", "")
+		image.AddLink("/lib", "usr/lib")
+		image.Own("/lib/libz.so.1", "deb:zlib", "")
 	}
-	changed, replaced := rootfs.CompareFiles(before, after, map[string]bool{"deb:coreutils": true, "deb:dash": true})
-	if len(changed) != 0 || replaced != 2 {
+	before.Own("/lib/libz.so.1.2", "deb:zlib", "sum of b")
+	after.Own("/lib/libz.so.1.3", "deb:zlib", "sum of b")
+	changed, replaced := rootfs.CompareFiles(before, after, map[string]bool{"deb:coreutils": true, "deb:zlib": true})
+	if len(changed) != 0 || replaced != 4 {
 		t.Errorf("changed = %+v, %d replaced", changed, replaced)
 	}
 }
@@ -149,6 +154,105 @@ func TestNewFilesOfAnUpdatedPackageBelongWherePackagesPutThem(t *testing.T) {
 		after.Own(path, "deb:moved", "sum of a")
 		if _, replaced := rootfs.CompareFiles(before, after, map[string]bool{"deb:moved": true}); replaced != want {
 			t.Errorf("%s: %d explained, want %d", path, replaced, want)
+		}
+	}
+}
+
+func TestWhereALinkOfAnUpdatedPackageMayLead(t *testing.T) {
+	t.Parallel()
+
+	const link = "/usr/lib/libz.so.1"
+	image := func(target string) *rootfs.Image {
+		made := tree(map[string]rootfs.Entry{
+			"/usr/lib/libz.so.1.2": regular("2"), "/usr/lib/libz.so.1.3": regular("3"), "/usr/lib/z/libz.so.1.3": regular("3"), "/usr/lib/libother.so.1": regular("o"),
+			"/usr/lib/unlisted.so": regular("u"), "/usr/lib/changed.so": regular("c"), "/usr/lib/libz.so": {Type: rootfs.Link, Target: "libz.so.1.2", Checksums: []string{"sum of link"}},
+			"/usr/lib/device": {Type: "CharacterDevice"}, "/usr/lib/z": {Type: rootfs.Directory},
+		})
+		for path, sum := range map[string]string{
+			link: "", "/usr/lib/libz.so.1.2": "sum of 2", "/usr/lib/libz.so.1.3": "sum of 3", "/usr/lib/z/libz.so.1.3": "sum of 3", "/usr/lib/unlisted.so": "", "/usr/lib/changed.so": "sum of x",
+			"/usr/lib/libz.so": "sum of link", "/usr/lib/device": "", "/usr/lib/z": "",
+		} {
+			made.Own(path, "deb:zlib", sum)
+		}
+		made.Own("/usr/lib/libother.so.1", "deb:other", "sum of o")
+		if target != "" {
+			made.Add(link, rootfs.Entry{Type: rootfs.Link, Target: target})
+		}
+		return made
+	}
+	for name, test := range map[string]struct {
+		before, after string
+		want          rootfs.ChangeKind
+	}{
+		"next version":                     {"libz.so.1.2", "libz.so.1.3", ""},
+		"next version, whole path":         {"/usr/lib/libz.so.1.2", "/usr/lib/libz.so.1.3", ""},
+		"next version, long way":           {"libz.so.1.2", "../lib/./libz.so.1.3", ""},
+		"another directory":                {"libz.so.1.2", "z/libz.so.1.3", rootfs.Redirected},
+		"file of another package":          {"libz.so.1.2", "libother.so.1", rootfs.Redirected},
+		"file that has no checksum":        {"libz.so.1.2", "unlisted.so", rootfs.Redirected},
+		"file with another checksum":       {"libz.so.1.2", "changed.so", rootfs.Redirected},
+		"another link":                     {"libz.so.1.2", "libz.so", rootfs.Redirected},
+		"device":                           {"libz.so.1.2", "device", rootfs.Redirected},
+		"directory":                        {"libz.so.1.2", "z", rootfs.Redirected},
+		"nothing":                          {"libz.so.1.2", "gone.so", rootfs.Redirected},
+		"itself":                           {"libz.so.1.2", "libz.so.1", rootfs.Redirected},
+		"it led to another package before": {"libother.so.1", "libz.so.1.3", rootfs.Redirected},
+		"it led to nothing before":         {"gone.so", "libz.so.1.3", rootfs.Redirected},
+		"new":                              {"", "libz.so.1.3", ""},
+		"new, to another directory":        {"", "z/libz.so.1.3", rootfs.Redirected},
+		"new, to another package":          {"", "libother.so.1", rootfs.Redirected},
+	} {
+		changed, _ := rootfs.CompareFiles(image(test.before), image(test.after), map[string]bool{"deb:zlib": true, "deb:other": true})
+		changed = slices.DeleteFunc(changed, func(change rootfs.FileChange) bool { return change.Path != link })
+		if test.want == "" && len(changed) != 0 || test.want != "" && (len(changed) != 1 || changed[0].How != test.want) {
+			t.Errorf("%s: changed = %+v, want %q", name, changed, test.want)
+		}
+	}
+}
+
+func TestALinkThatLosesItsTarget(t *testing.T) {
+	t.Parallel()
+
+	image := func(targets ...string) *rootfs.Image {
+		made := tree(map[string]rootfs.Entry{
+			"/usr/lib/a.so": {Type: rootfs.Link, Target: "b.so"}, "/usr/lib/b.so": {Type: rootfs.Link, Target: "/lib/c.so"}, "/lib": {Type: rootfs.Link, Target: "usr/lib"},
+			"/usr/lib/loop": {Type: rootfs.Link, Target: "loop"}, "/usr/lib/broken": {Type: rootfs.Link, Target: "nowhere"},
+		})
+		for _, target := range targets {
+			made.Add(target, regular("c"))
+		}
+		return made
+	}
+	changed, _ := rootfs.CompareFiles(image("/usr/lib/c.so"), image(), nil)
+	want := []rootfs.FileChange{{Path: "/usr/lib/a.so", How: rootfs.Redirected}, {Path: "/usr/lib/b.so", How: rootfs.Redirected}, {Path: "/usr/lib/c.so", How: rootfs.Removed}}
+	if !slices.Equal(changed, want) {
+		t.Errorf("changed = %+v, want %+v", changed, want)
+	}
+	if changed, _ := rootfs.CompareFiles(image("/usr/lib/c.so"), image("/usr/lib/c.so"), nil); len(changed) != 0 {
+		t.Errorf("the same image: %+v", changed)
+	}
+}
+
+func TestAFileTakenAwayFromAnUpdatedPackage(t *testing.T) {
+	t.Parallel()
+
+	moved := map[string]bool{"deb:moved": true}
+	for name, test := range map[string]struct {
+		entry       rootfs.Entry
+		stillListed bool
+		want        int
+	}{
+		"not listed any more":         {regular("a"), false, 1},
+		"still listed":                {regular("a"), true, 0},
+		"device, not listed any more": {rootfs.Entry{Type: "BlockDevice"}, false, 0},
+	} {
+		before, after := tree(map[string]rootfs.Entry{"/usr/a": test.entry}), tree(nil)
+		before.Own("/usr/a", "deb:moved", "sum of a")
+		if test.stillListed {
+			after.Own("/usr/a", "deb:moved", "sum of a")
+		}
+		if changed, replaced := rootfs.CompareFiles(before, after, moved); replaced != test.want || test.want == 0 && changed[0].How != rootfs.Removed {
+			t.Errorf("%s: changed = %+v, %d replaced", name, changed, replaced)
 		}
 	}
 }

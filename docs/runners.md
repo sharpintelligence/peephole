@@ -152,6 +152,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
+      "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/web.env", "withheld": "it may hold secrets"}],
       "gaps": [],
       "findings": [],
       "contents": []
@@ -169,16 +170,25 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
-The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps other than those below, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
 
-**The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
+`mounted` has the configuration files that the containers of the updated images are given. Only the `breaking_changes` prompt shows them. peephole looks for them in the files with the new image:
+
+- In a Compose file: bind mounts and `configs` of the service. Paths are read from the directory of the file.
+- In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
+
+Each file is shown whole or not at all. What was found and is not shown is listed with the reason in `withheld`, in the prompt too: the path is outside the repository, depends on a variable or is not there, or the file is a link, is not text or may hold secrets. Of a directory, all files are shown or none. Environment files (`env_file`) and `secrets` of a service are never shown. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
+
+A file may hold secrets if its name says so (`.env`, `*.sops.*`, `secrets/…`, `*password*` and similar), if it is encrypted, or if it has a private key, an address with a password or a setting such as `password:` with a value. This is a guess and no protection.
+
+**The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.
@@ -191,7 +201,8 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 | Question | Depends on |
 | --- | --- |
-| `should_exist`, `migrations`, `breaking_changes` | `release_notes`, `mentions` |
+| `should_exist`, `migrations` | `release_notes`, `mentions` |
+| `breaking_changes` | `release_notes`, `mentions`, `mounted` |
 | `companion_pins` | `diff`, `mentions` |
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.

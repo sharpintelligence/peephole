@@ -5,7 +5,7 @@ First find what could break something:
 - In the release notes: removed or renamed options, changed defaults, dropped platforms, new requirements.
 - In what code found inside the images: another distribution or release of it, a runtime, database or system library with a new major version, a package or program that is gone. A newer C library can change how a database sorts text. An image that keeps its version has no release notes, so this is all there is.
 
-Then look in the repository lines for how each one is used. What is not shown proves nothing.
+Then look in the repository lines{{if .Looked}} and the mounted files{{end}} for how each one is used. What is not shown proves nothing.
 A changed default, also something that is now on or off unless it is set, is harmless only if a line shown sets that option itself. Otherwise answer "yes", unless the lines shown rule out that this repository depends on the old default.
 Answer "yes" if one is used here, or if you cannot rule it out from what is shown. Answer "no" if there is none, or if each one clearly does not matter here. Name each one in its own claim, with a release note or the path:line that shows how the image is used as the source.
-{{template "update" .}}{{template "contents" .}}{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}
+{{template "update" .}}{{template "contents" .}}{{template "notes" .}}{{template "mentions" .}}{{template "mounted" .}}{{template "answer" .}}

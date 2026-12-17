@@ -134,7 +134,7 @@ type move struct {
 func pair(old, next Chart, before, after []image) []move {
 	byPlace, byKeys, names := map[string]image{}, map[string]image{}, map[string]bool{}
 	for _, one := range after {
-		byPlace[one.place()], names[one.name()] = one, true
+		byPlace[one.place()], names[one.canonical()] = one, true
 		if !slices.Contains(one.keys, listItem) {
 			byKeys[strings.Join(one.keys, separator)] = one
 		}
@@ -156,7 +156,7 @@ func pair(old, next Chart, before, after []image) []move {
 				moved.of, moved.old, moved.next = facts.DefaultVersion, old.Version, next.Version
 			}
 		}
-		if renamed && one.repository != "" && other.repository != "" && !names[one.name()] {
+		if renamed && one.repository != "" && other.repository != "" && !names[one.canonical()] {
 			moved.now = other.name()
 		}
 		if moved.old != "" && moved.next != "" && !same(moved.old, moved.next) || moved.now != "" {
@@ -166,9 +166,12 @@ func pair(old, next Chart, before, after []image) []move {
 	return found
 }
 
+// place is the same for every spelling of an image.
 func (i image) place() string {
-	return strings.Join(append(slices.Clone(i.keys), i.registry, i.repository), separator)
+	return strings.Join(append(slices.Clone(i.keys), i.canonical()), separator)
 }
+
+func (i image) canonical() string { return facts.Container.Canonical(i.name()) }
 
 func (i image) name() string {
 	if i.registry == "" || i.repository == "" {
@@ -183,7 +186,7 @@ func (i image) names(other image) bool {
 	if i.repository == "" || other.repository == "" {
 		return false
 	}
-	own, theirs := facts.Container.Canonical(i.name()), facts.Container.Canonical(other.name())
+	own, theirs := i.canonical(), other.canonical()
 	if own == theirs {
 		return true
 	}

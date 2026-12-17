@@ -658,3 +658,67 @@ func TestToolsWithoutAVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestDocumentationOfAnUpdatedPackage has what apt did in Ubuntu: a changelog
+// that was a link is a file, and the news are left out.
+func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		changelog = "usr/share/doc/libc6/changelog.gz"
+		news      = "usr/share/doc/libc6/NEWS.gz"
+		checker   = "usr/share/docs/verify"
+	)
+	written := imageFile{content: "changes\n", mode: 0o644}
+	for name, test := range map[string]struct {
+		change func(*debianImage)
+		want   string
+	}{
+		"as in Ubuntu":                   {func(*debianImage) {}, ""},
+		"the news stay":                  {func(current *debianImage) { current.files[news] = imageFile{link: "../shared/NEWS.gz"} }, ""},
+		"changelog that can be executed": {func(current *debianImage) { current.files[changelog] = imageFile{content: "changes\n", mode: 0o755} }, "/" + changelog + " (properties)"},
+		"changelog with setuid":          {func(current *debianImage) { current.files[changelog] = imageFile{content: "changes\n", mode: 0o4644} }, "/" + changelog + " (properties)"},
+		"changelog of another user": {func(current *debianImage) {
+			current.files[changelog] = imageFile{content: "changes\n", mode: 0o644, owner: 1000}
+		}, "/" + changelog + " (properties)"},
+		"changelog the package does not list": {func(current *debianImage) { current.forged[changelog] = imageFile{content: "other\n", mode: 0o644} }, "/" + changelog + " (properties)"},
+		"changelog leads elsewhere":           {func(current *debianImage) { current.files[changelog] = imageFile{link: "/etc/passwd"} }, "/" + changelog + " (redirected)"},
+		"changelog becomes a pipe":            {func(current *debianImage) { current.forged[changelog] = imageFile{special: tar.TypeFifo, mode: 0o644} }, "/" + changelog + " (properties)"},
+		"news become a directory":             {func(current *debianImage) { current.forged[news+"/"] = imageFile{mode: 0o755} }, "/" + news + " (properties)"},
+		"another package lists the changelog": {func(current *debianImage) {
+			current.owned["libc6"] = slices.DeleteFunc(current.owned["libc6"], func(path string) bool { return path == changelog })
+			current.owned["hostname"], current.packages["hostname"] = append(current.owned["hostname"], changelog), "3.25-1"
+		}, "/" + changelog + " (properties)"},
+		"package was not updated":           {func(current *debianImage) { current.packages["libc6"] = "2.41-12+deb13u4" }, "/" + news + " (gone) /" + changelog + " (properties)"},
+		"something used the news":           {func(*debianImage) {}, "/usr/bin/reader (redirected)"},
+		"link outside of it becomes a file": {func(current *debianImage) { current.files[checker] = written }, "/" + checker + " (properties)"},
+		"file outside of it is left out":    {func(current *debianImage) { delete(current.files, checker) }, "/" + checker + " (gone)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			images := []*debianImage{smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")}
+			for _, image := range images {
+				image.owned["libc6"] = append(image.owned["libc6"], changelog, news, news+".real", checker)
+				image.files[checker] = imageFile{link: "../doc/verify"}
+				image.files["usr/bin/reader"] = imageFile{link: "/" + news + ".real"}
+				image.files["usr/share/doc/shared/x"] = written
+			}
+			images[0].files[changelog], images[0].files[news] = imageFile{link: "../shared/changelog.gz"}, imageFile{link: "../shared/NEWS.gz"}
+			images[1].files[changelog] = written
+			if name == "something used the news" {
+				images[0].files[news+".real"] = written
+			}
+			test.change(images[1])
+			var names []string
+			for _, objection := range judged(t, images[0], images[1]).Against {
+				if objection.Kind == facts.FilesDiffer {
+					names = append(names, objection.Names...)
+				}
+			}
+			if got := strings.Join(names, " "); !strings.Contains(got, test.want) || (got == "") != (test.want == "") {
+				t.Errorf("against = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

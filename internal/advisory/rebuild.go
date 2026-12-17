@@ -369,6 +369,9 @@ func (p packageRecords) allow(change rootfs.FileChange) bool {
 	if expected, listed := harmlessFiles[change.Path]; listed {
 		return slices.Contains(expected, change.How)
 	}
+	if change.How == rootfs.Documentation {
+		return strings.HasPrefix(change.Path, rootfs.DocumentationDirectory)
+	}
 	name := packageversion.Debian + kindSeparator + recordedPackage(change.Path)
 	_, existed := p.old[name]
 	return p.moved[name] && (change.How == rootfs.OtherText || change.How == rootfs.AddedText && !existed)

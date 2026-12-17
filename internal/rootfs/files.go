@@ -71,6 +71,14 @@ const (
 	OtherComments    ChangeKind = "comments"
 )
 
+// Documentation is a file below DocumentationDirectory that an updated
+// package lists, and that nobody can execute. It took the place of a link and
+// has its listed checksum, or the image leaves it out now.
+const Documentation ChangeKind = "documentation"
+
+// DocumentationDirectory is where packages put what only people read.
+const DocumentationDirectory = "/usr/share/doc/"
+
 // Kinds of change of the one directory that may come and go. There is nothing
 // in it, and its mode and owner are those of Debian.
 const (
@@ -81,7 +89,7 @@ const (
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
 	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Missing, Claimed,
-	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty,
+	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty, Documentation,
 }
 
 // FileChange is one path that differs.
@@ -343,7 +351,20 @@ func (p comparedPath) removed() ChangeKind {
 	if p.allMoved(p.before.owners) && len(p.after.owners) == 0 && p.before.entry.canBeCompared() {
 		return byUpdate
 	}
+	if old := p.before.entry; p.isDocumentation() && (old.Type == Link || old.isPlain()) {
+		return Documentation
+	}
 	return Removed
+}
+
+// isDocumentation is true below DocumentationDirectory for what the same
+// updated packages listed before and still list.
+func (p comparedPath) isDocumentation() bool {
+	return strings.HasPrefix(p.name, DocumentationDirectory) && p.allMoved(p.after.owners) && p.sameOwners()
+}
+
+func (p comparedPath) sameOwners() bool {
+	return maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true })
 }
 
 func (p comparedPath) changed() ChangeKind {
@@ -353,9 +374,11 @@ func (p comparedPath) changed() ChangeKind {
 		return Redirected
 	case old.same(current):
 		return ""
+	case old.Type == Link && p.isDocumentation() && current.isPlain() && current.User == 0 && current.Group == 0 && current.isListed(p.after.owners):
+		return Documentation
 	case !old.sameProperties(current):
 		return OtherProperties
-	case p.allMoved(p.after.owners) && !maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true }):
+	case p.allMoved(p.after.owners) && !p.sameOwners():
 		return Claimed
 	case p.allMoved(p.after.owners):
 		if current.Type == Link && !p.before.leadsToItsPackage(p.name) {

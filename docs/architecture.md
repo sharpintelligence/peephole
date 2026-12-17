@@ -365,7 +365,7 @@ peephole stores the identifier of the comment it created and edits only that one
 
 | Metric | Meaning |
 | --- | --- |
-| `peephole_last_successful_poll_timestamp_seconds` | Alert when this stops moving |
+| `peephole_last_successful_poll_timestamp_seconds` | When a `repository` was last polled without an error. [Alert](#alert-when-polling-stops) when the newest value stops moving. |
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
@@ -376,3 +376,19 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |
 
 With several replicas, only the one that works on a repository exports `peephole_pull_requests` and `peephole_reviews_without_verdict` for it. When a repository moves to another replica, the series of the first one end, so an alert on them does not stay behind.
+
+### Alert when polling stops
+
+With several replicas, one at a time works on a repository. A replica that did so before keeps its last value of `peephole_last_successful_poll_timestamp_seconds`, so take the newest one for each repository:
+
+```promql
+time() - max by (repository) (peephole_last_successful_poll_timestamp_seconds) > 1800
+```
+
+Choose a time well above `poll_interval` plus the ten minutes after which another replica takes over from one that crashed. The old values are kept on purpose: if nobody polls successfully any more, they are what the alert still sees. A repository that no running replica has polled successfully since it started has no value at all. For that, add an alert for each repository you watch:
+
+```promql
+absent(peephole_last_successful_poll_timestamp_seconds{repository="acme/shop"})
+```
+
+Give both alerts a `for:` that is longer than a takeover, for example 15 minutes plus `poll_interval`. When the working replica crashes, its series ends at once, and until another one has taken over, the alerts only see that one's old value or none.

@@ -250,6 +250,32 @@ func TestAnIdleReplicaReportsNoSuccessfulPoll(t *testing.T) {
 	}
 }
 
+// TestAReplicaKeepsTheTimeOfItsLastPoll is what an alert sees when no replica
+// polls successfully any more.
+func TestAReplicaKeepsTheTimeOfItsLastPoll(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	watcher := controller.New(f.options)
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.database.Release(t.Context(), store.Lease{Name: "repository:" + repository, Owner: f.options.Owner}); err != nil {
+		t.Fatal(err)
+	}
+	if _, held, err := f.database.Acquire(t.Context(), "repository:"+repository, "other", time.Hour); err != nil || !held {
+		t.Fatal(err)
+	}
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	f.registry.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	if text := recorder.Body.String(); !strings.Contains(text, "peephole_last_successful_poll_timestamp_seconds{") || !strings.Contains(text, `result="held-elsewhere"} 1`) {
+		t.Errorf("metrics:\n%s", text)
+	}
+}
+
 func TestLeasesThatCannotBeReleasedAreLogged(t *testing.T) {
 	t.Parallel()
 

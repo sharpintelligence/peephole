@@ -1,0 +1,10 @@
+diff --git a/deploy/meadow.yaml b/deploy/meadow.yaml
+index 5d00981..42fc435 100644
+--- a/deploy/meadow.yaml
++++ b/deploy/meadow.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: meadow
+-          image: ghcr.io/acme-example/meadow:22.04@sha256:5b3b20c8b89c2a44f064f1f962d528dab4cfba7a6d61c086c6570ce3ba48dfd9
++          image: ghcr.io/acme-example/meadow:22.04@sha256:c52a1d5c21a1b7d115540fab56262b0f6e24dad74f514630d091456a725859d3

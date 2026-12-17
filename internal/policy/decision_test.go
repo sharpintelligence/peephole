@@ -156,6 +156,8 @@ func compiledRefusals() []refusal {
 		{"registry never asked", policy.RegistryUnreachable, policy.Hold, release(func(r *facts.Release) { r.Availability = "" })},
 		{"version deleted", policy.ReleaseMissing, policy.Hold, release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		{"version yanked", policy.ReleaseWithdrawn, policy.Hold, release(func(r *facts.Release) { r.Withdrawn = "yanked" })},
+		{"newer release of the line", policy.NewerRelease, policy.Hold, release(func(r *facts.Release) { r.Newer = []facts.NewerTag{{Version: "1.2.5"}} })},
+		{"no list of tags", policy.TagsUnlisted, policy.Hold, release(func(r *facts.Release) { r.TagsListed = false })},
 		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "1.2.5", now.Add(-day) })},
 		{"quick follow-up release after the soak", policy.QuicklyReplaced, policy.NeedsPerson, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
 		{"digest of something else", policy.ContentMismatch, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},

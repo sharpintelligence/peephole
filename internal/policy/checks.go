@@ -49,6 +49,8 @@ const (
 	TagWentBack         Code = "tag-went-back"
 	TagWasMissing       Code = "tag-was-missing"
 	QuicklyReplaced     Code = "quickly-replaced"
+	NewerRelease        Code = "newer-release"
+	TagsUnlisted        Code = "tags-unlisted"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	ScanImpossible      Code = "scan-impossible"
@@ -130,6 +132,8 @@ var compiledChecks = []compiledCheck{
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
 	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
 	{QuicklyReplaced, NeedsPerson, examination.replaced},
+	{NewerRelease, Hold, examination.newerRelease},
+	{TagsUnlisted, Hold, tagsUnlisted},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{ScanImpossible, NeedsPerson, examination.scanImpossible},

@@ -326,6 +326,7 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
+	r.policy.SettleTags(&snapshot)
 	prepared, err := (&material.Desk{GitHub: r, Policy: r.policy}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
@@ -479,9 +480,14 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		r.gap("%s followed soon after %s; add superseded_by if it was there", release.SupersededBy, name)
 		release.SupersededBy = ""
 	}
+	if len(release.Newer) > 0 {
+		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)
+		release.Newer = nil
+	}
 	release.ClaimedAt = nil
 	recorded := Release{
-		Datasource: update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
+		TagsUnlisted: release.TagsUnlisted,
+		Datasource:   update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
 		Availability: release.Availability, Serves: release.ServedDigest, URL: release.Source, PublishedAt: release.PublishedAt,
 	}
 	if release.Content == facts.ContentMatches {
@@ -494,6 +500,11 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		r.document.Releases = append(r.document.Releases, recorded)
 	}
 	return release, nil
+}
+
+// SeenWithout implements controller.Ledger. Newer tags are taken back before.
+func (r *recorder) SeenWithout(context.Context, facts.Update, []string, time.Duration) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
 }
 
 // Observe implements controller.Ledger.

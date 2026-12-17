@@ -17,6 +17,7 @@ var (
 		"configMapGenerator", "secretGenerator", "generatorOptions", "sortOptions", "buildMetadata",
 	}
 	configMapGeneratorKeys = []string{"name", "files", "envs", "env", "literals", "options"}
+	labelKeys              = []string{"pairs", "includeSelectors", "includeTemplates"}
 	composeKeys            = []string{"name", "version", "services", "volumes", "networks", "configs", "secrets", "include"}
 	serviceKeys            = []string{
 		"image", "command", "entrypoint", "environment", "working_dir", "user", "group_add", "privileged", "read_only", "init", "tty", "stdin_open",
@@ -61,6 +62,14 @@ func (m *mounts) kustomizationKeysOf(file string, content fields) {
 			m.leaveOut(file+", key "+key, KeyNotFollowed)
 		}
 	}
+	for _, entry := range listOf(content["labels"]) {
+		label, _ := entry.(fields)
+		for _, key := range sortedKeys(label) {
+			if !slices.Contains(labelKeys, key) {
+				m.leaveOut(file+", labels, key "+key, KeyNotFollowed)
+			}
+		}
+	}
 	for _, entry := range listOf(content["configMapGenerator"]) {
 		generator, _ := entry.(fields)
 		for _, key := range sortedKeys(generator) {
@@ -72,7 +81,9 @@ func (m *mounts) kustomizationKeysOf(file string, content fields) {
 }
 
 // DeclaredSecrets lists the paths that any Compose file or kustomization of
-// the repository declares as a secret. A path that depends on a variable is not known.
+// the repository declares as a secret. With several Compose files, Compose
+// reads the path from the directory of the first, so it counts from that of
+// every Compose file above as well. A path that depends on a variable is not known.
 func (m *Manifests) DeclaredSecrets() []string {
 	var found []string
 	declare := func(directory string, written string) {
@@ -81,6 +92,7 @@ func (m *Manifests) DeclaredSecrets() []string {
 			found = append(found, inside)
 		}
 	}
+	composeDirectories := m.composeDirectories()
 	for _, name := range m.files() {
 		for _, document := range m.documents[name] {
 			content, _ := document.(fields)
@@ -88,6 +100,11 @@ func (m *Manifests) DeclaredSecrets() []string {
 			for _, key := range sortedKeys(secrets) {
 				secret, _ := secrets[key].(fields)
 				declare(path.Dir(name), word(secret, "file"))
+				for _, directory := range composeDirectories {
+					if within(path.Dir(name), directory) {
+						declare(directory, word(secret, "file"))
+					}
+				}
 			}
 			for _, entry := range listOf(content["secretGenerator"]) {
 				generator, _ := entry.(fields)

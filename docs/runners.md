@@ -147,6 +147,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "bundle": {
     "bundle_version": 1,
     "questions_version": 2,
+    "part": 1,
+    "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
     "material": {
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
@@ -162,10 +164,10 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 ```
 
 ```json
-{"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
+{"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z", "parts_left": 0}
 ```
 
-`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
@@ -173,12 +175,22 @@ The prompt says what is never collected for this: Services and other objects, se
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
+### Long release notes
+
+Release notes that do not fit one prompt (48 KiB) are divided into parts of whole releases. Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and the questions about release notes. `companion_pins` is asked only with the first part. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
+
+peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. Different runners can review different parts.
+
+**A runner does not have to know about this.** One that claims what is listed and answers what the bundle asks, like `run-reviewer` with any command, reviews one part after the other. Only a runner that never claims a review twice leaves such an update unfinished.
+
+An update that needs more than 4 parts, or has a release that does not fit by itself, goes to a person.
+
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.

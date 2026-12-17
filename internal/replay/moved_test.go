@@ -61,6 +61,23 @@ func TestABaseThatMovedIsReplayed(t *testing.T) {
 	}
 }
 
+func TestNobodyIsAskedWhenTheMergeIsNotKnown(t *testing.T) {
+	t.Parallel()
+
+	recorded, err := withMovedBase(t, "", map[string]string{"deploy/lantern.yaml": "kind: Other\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := play(t, fake(t, "approve"), 1, rehearsal).Cases[0].Reviews[0]
+	if entry.Answer != replay.AnswerMissing || entry.Merges || !strings.Contains(entry.Problem, "nothing to ask") {
+		t.Errorf("review = %+v", entry)
+	}
+}
+
 func TestAMovedBaseNeedsACommitAndFiles(t *testing.T) {
 	t.Parallel()
 

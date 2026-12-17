@@ -139,7 +139,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 		return err
 	}
 	before, beforeErr := json.Marshal(seen)
-	after, afterErr := json.Marshal(view{Snapshot: snapshot, Material: prepared.Bundle.Material})
+	after, afterErr := json.Marshal(view{Snapshot: snapshot, Material: prepared.Material})
 	if err := errors.Join(beforeErr, afterErr); err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.recordBareTags()
-	return view{Snapshot: snapshot, Material: prepared.Bundle.Material}, nil
+	return view{Snapshot: snapshot, Material: prepared.Material}, nil
 }
 
 // sofar is the case as far as it is recorded.

@@ -78,11 +78,11 @@ func TestSettingsAreOnlyInQuestionsAboutUse(t *testing.T) {
 	t.Parallel()
 
 	material := review.Material{Mentions: []review.Mention{{Path: "a.yaml", Line: 1, Text: "image: web"}, {Path: "a.yaml", Line: 2, Text: "args: [--spool]", Setting: true}}}
-	bundle, err := review.NewBundle(facts.Snapshot{}, material)
+	bundles, err := review.NewBundles(facts.Snapshot{}, material)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, prompt := range bundle.Questions {
+	for _, prompt := range bundles[0].Questions {
 		shown := strings.Contains(prompt.Text, "a.yaml:2: args: [--spool]")
 		explained := strings.Contains(prompt.Text, "every line of the mapping around that key")
 		wanted := !slices.Contains([]review.Question{review.ShouldExist, review.CompanionPins}, prompt.Question) && strings.Contains(prompt.Text, "a.yaml:1: image: web")
@@ -156,11 +156,11 @@ func TestLinesAreShownAsTheyAreWhateverTheirNames(t *testing.T) {
 func TestThePromptSaysWhatIsNotShown(t *testing.T) {
 	t.Parallel()
 
-	bundle, err := review.NewBundle(facts.Snapshot{}, review.Material{})
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, prompt := range bundle.Questions {
+	for _, prompt := range bundles[0].Questions {
 		if prompt.Question != review.BreakingChanges {
 			continue
 		}

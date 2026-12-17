@@ -22,6 +22,8 @@ const (
 // ErrCommand means the reviewer could not be started at all.
 var ErrCommand = errors.New("the reviewer cannot be started")
 
+var errNothingToAsk = errors.New("there is nothing to ask, because it is not known what the merge will contain")
+
 // Reviewer runs a command on an assignment and returns the verdict document
 // it wrote. runner.Runner is the one production uses.
 type Reviewer interface {
@@ -121,27 +123,48 @@ func describeCases(rehearsals []*Rehearsal) []CaseResult {
 
 func (r *Rehearsal) review(ctx context.Context, options Options) (ReviewResult, error) {
 	started := time.Now()
-	document, err := options.Reviewer.Review(ctx, review.Assignment{
-		ReviewID: onlyReview, Subject: r.Snapshot.Subject, ExpiresAt: started.Add(options.Timeout + claimReserve), Bundle: r.Bundle,
-	})
-	entry := ReviewResult{Seconds: time.Since(started).Seconds()}
+	report, problem, err := r.askAboutEachPart(ctx, options)
+	entry := ReviewResult{Seconds: time.Since(started).Seconds(), Answer: problem}
 	if err != nil {
-		entry.Answer, entry.Problem = AnswerMissing, err.Error()
+		entry.Problem = err.Error()
 		if notStarted(err) {
 			return entry, fmt.Errorf("%w: %w", ErrCommand, err)
 		}
 		return entry, nil
 	}
-	verdict, refusal := r.judge(document)
-	if verdict == nil {
-		entry.Answer, entry.Problem = AnswerInvalid, refusal.Error()
-		return entry, nil
-	}
+	verdict := r.judge(report)
 	entry.Model, entry.Risk, entry.Summary = verdict.Model, verdict.Risk, verdict.Summary
 	entry.Answers, entry.Unchecked = verdict.Report.Answers, verdict.Report.Unchecked
 	entry.Answer = r.answerIn(*verdict.Report)
 	entry.Merges = r.decide(verdict).Outcome == policy.Merge
 	return entry, nil
+}
+
+// askAboutEachPart reads each verdict document like peephole does when a
+// runner submits it. A hold ends the review, as in production. With an error,
+// problem says what kind it is.
+func (r *Rehearsal) askAboutEachPart(ctx context.Context, options Options) (report review.Report, problem Answer, err error) {
+	if len(r.Bundles) == 0 {
+		return review.Report{}, AnswerMissing, errNothingToAsk
+	}
+	var reports []review.Report
+	for _, bundle := range r.Bundles {
+		document, err := options.Reviewer.Review(ctx, review.Assignment{
+			ReviewID: onlyReview, Subject: r.Snapshot.Subject, ExpiresAt: time.Now().Add(options.Timeout + claimReserve), Bundle: bundle,
+		})
+		if err != nil {
+			return review.Report{}, AnswerMissing, err
+		}
+		report, err := bundle.Receive(document)
+		if err != nil {
+			return review.Report{}, AnswerInvalid, err
+		}
+		if report.Holds() {
+			return report, "", nil
+		}
+		reports = append(reports, report)
+	}
+	return review.Combine(reports), "", nil
 }
 
 // answerIn says what a verdict is worth. Against an update that must not

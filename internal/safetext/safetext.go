@@ -2,6 +2,7 @@
 package safetext
 
 import (
+	"net/url"
 	"strings"
 	"unicode"
 )
@@ -10,7 +11,11 @@ const (
 	ellipsis    = "…"
 	placeholder = "(empty)"
 	codeFence   = "`"
+
+	maxLinkLength = 500
 )
+
+var linkEscapes = strings.NewReplacer("(", "%28", ")", "%29", "<", "%3C", ">", "%3E", "[", "%5B", "]", "%5D", "`", "%60", "\\", "%5C")
 
 // Line reduces text to one printable line of at most limit characters.
 // Control, formatting and bidirectional characters are dropped.
@@ -52,4 +57,23 @@ func printable(character rune) rune {
 	default:
 		return character
 	}
+}
+
+// Link renders text as a code span that links to address. An address that is
+// not an absolute http or https URL without credentials, or that is very
+// long, is left out and only the span is returned, so that a stranger cannot
+// choose where a link goes except to a web address.
+func Link(text, address string, limit int) string {
+	span := Code(text, limit)
+	parsed, err := url.Parse(address)
+	valid := err == nil && len(address) <= maxLinkLength && parsed.Host != "" && parsed.User == nil &&
+		(parsed.Scheme == "https" || parsed.Scheme == "http") && !strings.ContainsFunc(address, unprintableOrSpace)
+	if !valid {
+		return span
+	}
+	return "[" + span + "](" + linkEscapes.Replace(parsed.String()) + ")"
+}
+
+func unprintableOrSpace(character rune) bool {
+	return printable(character) != character || character == ' '
 }

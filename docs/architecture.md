@@ -35,6 +35,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `runnerapi` | HTTP interface for runners |
 | `runner` | Reference runner behind `peephole run-reviewer` |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts |
+| `report` | The weekly report built from the decision log, and its one-time publishing |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it

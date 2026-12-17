@@ -123,7 +123,7 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		"gone":                   {replay.CaseName, "serves: " + pinned, "gone: it is gone\n    serves: " + other, []policy.Code{policy.ContentGone}},
 		"not there":              {replay.CaseName, "availability: available\n    serves: " + pinned + "\n" + sightings, "availability: missing\n", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
 		"withdrawn":              {replay.CaseName, "availability: available", "availability: available\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
-		"superseded":             {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.ReleaseSuperseded}},
+		"superseded":             {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.QuicklyReplaced}},
 		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
 		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
 		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
@@ -197,6 +197,10 @@ func TestCodeMustDoExactlyWhatTheCaseSays(t *testing.T) {
 func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 	t.Parallel()
 
+	modules, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "[docker]", "[docker, go]", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	without, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "acme/shop:", "acme/other:", 1)))
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +214,7 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		"no required checks":         {without, plainCase, "why:", "why:", "names no required check for acme/shop"},
 		"line nobody is shown":       {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "README.md:3", "does not show README.md:3"},
 		"note of another question":   {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "https://github.com/acme-example/steward/releases/tag/v2.6.1", "does not show https://"},
+		"Go modules":                 {modules, "clean-image-patch", "why:", "why:", "a replay cannot judge yet"},
 		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,6 +222,10 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 
 			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			if test.rules == modules {
+				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/go.mod b/go.mod\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
+				write(t, filepath.Join(directory, "files/go.mod"), "b\n")
+			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
 				t.Fatal(err)

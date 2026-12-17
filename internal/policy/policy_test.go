@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
@@ -46,6 +47,7 @@ func TestParseRefuses(t *testing.T) {
 		{"bad rule repository", "repositories: [acme/shop]", "repositories: [shop]", "not owner/name"},
 		{"chart datasource", "datasources: [docker]", "datasources: [helm]", "cannot be approved"},
 		{"package datasource", "datasources: [docker]", "datasources: [docker, npm]", "cannot be approved"},
+		{"bad repository for unbuilt modules", "version: 1\n", "version: 1\nunbuilt_modules_need_no_rule: [shop]\n", "not owner/name"},
 		{"unknown kind", "kinds: [patch]", "kinds: [unknown]", "unknown kind"},
 	}
 	for _, test := range tests {
@@ -80,5 +82,23 @@ func TestDigestFollowsTheText(t *testing.T) {
 	first, second := parse(t, policyText), parse(t, policyText+"\n")
 	if first.Digest() == second.Digest() || !strings.HasPrefix(first.Digest(), "sha256:") {
 		t.Errorf("digests = %s and %s", first.Digest(), second.Digest())
+	}
+}
+
+func TestNames(t *testing.T) {
+	t.Parallel()
+
+	parsed := parse(t, strings.Replace(policyText, "datasources: [docker]", "datasources: [docker, go]", 1))
+	for _, test := range []struct {
+		repository string
+		datasource facts.Datasource
+		want       bool
+	}{{"Acme/Shop", facts.Go, true}, {"acme/other", facts.Go, false}, {"acme/other", facts.Container, true}, {"acme/shop", facts.NPM, false}} {
+		if got := parsed.Names(test.repository, test.datasource); got != test.want {
+			t.Errorf("%s in %s: %v", test.datasource, test.repository, got)
+		}
+	}
+	if parse(t, policyText).Names("acme/shop", facts.Go) {
+		t.Error("Go modules are on without a rule that names them")
 	}
 }

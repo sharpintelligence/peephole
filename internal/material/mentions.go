@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -234,6 +235,10 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
+	if change.IsWorkflow(name) {
+		chosen = underTheirKeys(content, chosen)
+		settings = withoutBlank(lines, settings, chosen)
+	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
 		isSetting := slices.Contains(settings, index)
 		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
@@ -259,6 +264,21 @@ func settingsIn(name string, content []byte, updates []facts.Update) []int {
 	}
 	slices.Sort(found)
 	return slices.Compact(found)
+}
+
+// underTheirKeys adds the lines with the keys that lines of a workflow stand
+// under. A line of one job would otherwise look like one of the job before it.
+func underTheirKeys(content []byte, indexes []int) []int {
+	lines := make([]int, len(indexes))
+	for position, index := range indexes {
+		lines[position] = index + 1
+	}
+	all := slices.Clone(indexes)
+	for _, line := range usage.Keys(content, lines) {
+		all = append(all, line-1)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // withoutBlank keeps the settings that say something and are not shown anyway.

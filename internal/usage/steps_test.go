@@ -88,3 +88,14 @@ func TestWorkflowsThatAreNotOne(t *testing.T) {
 		}
 	}
 }
+
+func TestKeysAboveALine(t *testing.T) {
+	t.Parallel()
+
+	const workflow = "a: 1\njobs:\n  one:\n    steps:\n      - name: x\n        with:\n          b: 1\n  two:\n    c: |\n      d\n"
+	for line, want := range map[int][]int{1: {1}, 5: {2, 3, 4, 5}, 7: {2, 3, 4, 6, 7}, 10: {2, 8, 9}, 99: nil} {
+		if got := usage.Keys([]byte(workflow), []int{line}); !slices.Equal(got, want) {
+			t.Errorf("line %d: %v, want %v", line, got, want)
+		}
+	}
+}

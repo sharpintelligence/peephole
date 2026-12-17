@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"maps"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
@@ -79,4 +80,29 @@ func valueOf(mapping *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// Keys returns the numbers of the lines with the keys that some lines of a YAML
+// file stand under, from the top of the file down to each of them.
+func Keys(content []byte, lines []int) []int {
+	known := layoutOf(content)
+	found := map[int]bool{}
+	for _, document := range known.documents {
+		for _, line := range lines {
+			known.keysAbove(document.Content[0], line, found)
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+func (l layout) keysAbove(node *yaml.Node, line int, found map[int]bool) {
+	for _, entry := range elements(node) {
+		if entry.line > line || l.last[entry.value] < line {
+			continue
+		}
+		if entry.key != "" {
+			found[entry.line] = true
+		}
+		l.keysAbove(entry.value, line, found)
+	}
 }

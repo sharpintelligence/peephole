@@ -120,3 +120,43 @@ func TestALongJobIsAGap(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryLineOfAWorkflowStandsUnderItsJob has lines of a later job, which
+// would look like lines of the job that uses the action.
+func TestEveryLineOfAWorkflowStandsUnderItsJob(t *testing.T) {
+	t.Parallel()
+
+	const path = ".github/workflows/ci.yml"
+	const start = "jobs:\n  test:\n    permissions:\n      contents: read\n    steps:\n      - uses: acme/tools/setup@new # v1.2.5\n  publish:\n"
+	for name, test := range map[string]struct {
+		job  string
+		want []int
+	}{
+		"commented permission":        {"    needs: test\n    permissions:\n      packages: none\n      id-token: write # for publishing\n    steps: []\n", []int{1, 2, 3, 4, 5, 6, 7, 9, 11}},
+		"runs-on with a number":       {"    needs: test\n    runs-on: ubuntu-22.04\n", []int{1, 2, 3, 4, 5, 6, 7, 9}},
+		"another version, in a block": {"    permissions:\n      id-token: write\n      packages: none\n      actions: none\n      pages: none\n    steps:\n      - uses: acme/tools/setup@v1\n", []int{1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14}},
+		"nothing to show":             {"    needs: test\n    steps: []\n", []int{1, 2, 3, 4, 5, 6}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub := publisher(t, map[string]string{path: start + test.job})
+			gitHub.files = []change.File{{Path: path, Patch: "+x"}}
+			update := tools()
+			update.Files = []string{path}
+			found := collect(t, gitHub, update)
+			if got := slices.DeleteFunc(shownLines(found), func(line int) bool { return line > strings.Count(start+test.job, "\n") }); !slices.Equal(got, test.want) {
+				t.Errorf("lines = %v, want %v, obstacles %q", got, test.want, found.obstacles)
+			}
+		})
+	}
+}
+
+func TestALineOfAnotherWorkflowStandsUnderItsJobToo(t *testing.T) {
+	t.Parallel()
+
+	gitHub := publisher(t, map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n      X: 1\n      Y: 1\n      Z: 1\n      W: 1\n    steps:\n      - run: one\n      - run: two\n      - uses: acme/tools/setup@v1\n"})
+	if got := shownLines(collect(t, gitHub, tools())); !slices.Equal(got, []int{2, 3, 9, 10, 11, 12, 13}) {
+		t.Errorf("lines = %v", got)
+	}
+}

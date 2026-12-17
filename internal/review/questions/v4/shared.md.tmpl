@@ -85,7 +85,7 @@ These have new content under the same tag and no release notes: {{.Rebuilt}}. Th
 - No program is gone.
 - The configuration (user, entrypoint, command, variables, ports, volumes and every other entry) is the same, apart from entries that only describe the build.
 - Every file of an updated or new package has the checksum that the package database of the image lists, and every link of one that changed or is new leads straight to such a file of the same package, in its own directory and with a name that begins with that of the link. No file that the database lists for one is missing, apart from documentation, manuals and translations, and from what was missing before.
-- No other file differs, apart from those that every build of an image writes anew. Code has read them and found what is expected there.
+- No other file differs, apart from the ones named below. Each of them is on a fixed list of harmless differences, and code has checked that it differs in no other way than that list allows.
 
 It has not established what changed inside the packages that have another version, what a new package does, or that any of their files are the ones the distribution published: the package database is part of the image, and whoever publishes it can change both. Extended attributes of files, such as the capabilities of a program, were not compared.
 {{end}}{{end}}

@@ -56,7 +56,7 @@ var familiarStart = []string{
 // absentValues mean the same as no entry.
 var absentValues = []string{"null", `""`, "[]", "{}", "false"}
 
-// harmlessFiles are written anew by every build of an image, with what has to
+// harmlessFiles differ between honest builds of an image, with what has to
 // be known about their content. What the databases among them say about
 // packages is compared as packages.
 var harmlessFiles = map[string][]rootfs.ChangeKind{

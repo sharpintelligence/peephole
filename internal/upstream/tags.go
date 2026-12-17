@@ -88,7 +88,6 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 		return err
 	}
 	release.TagsListedAt = list.at
-	tags := list.tags
 	var failure *unlistedError
 	switch {
 	case errors.Is(list.err, errUnsupported), errors.Is(list.err, errMissing):
@@ -97,20 +96,27 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 	case errors.As(list.err, &failure):
 		release.TagsUnlisted = failure.why
 		return failure
-	case !slices.Contains(tags, current):
-		release.TagsUnlisted = isPartial
-		return nil
 	}
-	names := version.NewerInLine(current, tags)
-	if len(names) > maxNewer {
+	keepNewer(current, list.tags, release)
+	return nil
+}
+
+// keepNewer keeps what is newer than a version that the registry has just
+// served, if the list is complete.
+func keepNewer(current string, listed []string, release *facts.Release) {
+	names := version.NewerInLine(current, listed)
+	switch {
+	case !slices.Contains(listed, current):
+		release.TagsUnlisted = isPartial
+		return
+	case len(names) > maxNewer:
 		release.TagsUnlisted = isTooMany
-		return nil
+		return
 	}
 	release.TagsListed = true
 	for _, name := range names {
 		release.Newer = append(release.Newer, facts.NewerTag{Version: name})
 	}
-	return nil
 }
 
 // list returns the list of the image, from an answer no older than maxAge. It

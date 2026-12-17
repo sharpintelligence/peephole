@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -23,6 +26,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/packageversion"
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
@@ -39,6 +43,9 @@ const (
 	distroNamespace   = ":distro:"
 	distroAlertPrefix = "distro-"
 	exploitedProvider = "kev"
+	debianKind        = packageversion.Debian
+	alpineChecksum    = "Q1"
+	maxReadBytes      = 8 << 20
 	permissionDigits  = 3
 	decimalBase       = 10
 	webScheme         = "https://"
@@ -46,6 +53,9 @@ const (
 
 var (
 	sourceArchive = regexp.MustCompile(`^(.+)-[^-]+-[^-]+\.src\.rpm$`)
+
+	// debianList matches the files in which dpkg lists the paths of a package.
+	debianList = regexp.MustCompile(`^/var/lib/dpkg/info/([^/:]+)(?::[^/]+)?\.list$`)
 
 	// probeNames are packages so common and so often vulnerable that any
 	// maintained data about a distribution has entries for one of them.
@@ -135,7 +145,7 @@ func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.S
 	if err != nil {
 		return imagescan.Scanned{}, err
 	}
-	files, err := listed.files()
+	files, settings, err := listed.files()
 	if err != nil {
 		return imagescan.Scanned{}, err
 	}
@@ -151,12 +161,53 @@ func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.S
 	if err != nil {
 		return imagescan.Scanned{}, err
 	}
-	return imagescan.Scanned{Contents: advisory.Contents{Packages: packages, Findings: findings, System: strings.TrimSpace(matched.Distro.Name + " " + matched.Distro.Version)}, SystemProblem: problem, Files: files}, nil
+	contents := advisory.Contents{Packages: packages, Findings: findings, System: strings.TrimSpace(matched.Distro.Name + " " + matched.Distro.Version), Settings: settings}
+	return imagescan.Scanned{Contents: contents, SystemProblem: problem, Files: files}, nil
+}
+
+type fileEntry struct {
+	Location struct {
+		Path string `json:"path"`
+	} `json:"location"`
+	Metadata struct {
+		Mode   int    `json:"mode"`
+		Type   string `json:"type"`
+		Target string `json:"linkDestination"`
+		User   int    `json:"userID"`
+		Group  int    `json:"groupID"`
+	} `json:"metadata"`
+	Content []byte `json:"contents"`
+	Digests []struct {
+		Algorithm string `json:"algorithm"`
+		Value     string `json:"value"`
+	} `json:"digests"`
+}
+
+// describe turns an entry into one that can be compared. SHA-256 tells files
+// apart. The package databases list MD5 in Debian, and in Alpine SHA-1 in a
+// spelling of its own.
+func (e fileEntry) describe() rootfs.Entry {
+	entry := rootfs.Entry{
+		Type: e.Metadata.Type, Mode: e.Metadata.Mode, User: e.Metadata.User, Group: e.Metadata.Group, Target: e.Metadata.Target, Content: e.Content,
+	}
+	for _, digest := range e.Digests {
+		switch digest.Algorithm {
+		case "sha256":
+			entry.Digest = digest.Value
+		case "md5":
+			entry.Checksums = append(entry.Checksums, digest.Value)
+		case "sha1":
+			if sum, err := hex.DecodeString(digest.Value); err == nil {
+				entry.Checksums = append(entry.Checksums, alpineChecksum+base64.StdEncoding.EncodeToString(sum))
+			}
+		}
+	}
+	return entry
 }
 
 // files reads the file tree and the configuration of the image. Syft writes
 // the permissions as a decimal number with the digits of the octal one.
-func (i inventory) files() (*rootfs.Image, error) {
+func (i inventory) files() (image *rootfs.Image, settings []rootfs.Setting, err error) {
 	var source struct {
 		Metadata struct {
 			Config []byte `json:"config"`
@@ -165,38 +216,59 @@ func (i inventory) files() (*rootfs.Image, error) {
 	var configuration struct {
 		Config rootfs.Config `json:"config"`
 	}
-	var entries []struct {
-		Location struct {
-			Path string `json:"path"`
-		} `json:"location"`
-		Metadata struct {
-			Mode   int    `json:"mode"`
-			Type   string `json:"type"`
-			Target string `json:"linkDestination"`
-		} `json:"metadata"`
-	}
+	var entries []fileEntry
 	if i.content["files"] == nil || i.content["source"] == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err := errors.Join(json.Unmarshal(i.content["source"], &source), json.Unmarshal(i.content["files"], &entries)); err != nil {
-		return nil, fmt.Errorf("files: %w", err)
+		return nil, nil, fmt.Errorf("files: %w", err)
 	}
 	if len(source.Metadata.Config) == 0 || len(entries) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err := json.Unmarshal(source.Metadata.Config, &configuration); err != nil {
-		return nil, fmt.Errorf("image configuration: %w", err)
+		return nil, nil, fmt.Errorf("image configuration: %w", err)
 	}
-	image := rootfs.New(configuration.Config)
+	image = rootfs.New(configuration.Config)
 	for _, entry := range entries {
+		image.Add(entry.Location.Path, entry.describe())
+		addListed(image, entry)
 		switch entry.Metadata.Type {
-		case "RegularFile", "HardLink":
+		case rootfs.Regular, "HardLink":
 			image.AddFile(entry.Location.Path, executable(entry.Metadata.Mode))
-		case "SymbolicLink":
+		case rootfs.Link:
 			image.AddLink(entry.Location.Path, entry.Metadata.Target)
 		}
 	}
-	return image, nil
+	i.addOwners(image)
+	return image, rootfs.Settings(source.Metadata.Config), nil
+}
+
+// addListed records the paths dpkg lists for a package. Syft leaves out links
+// and directories, because it reads the checksums of the files.
+func addListed(image *rootfs.Image, entry fileEntry) {
+	found := debianList.FindStringSubmatch(entry.Location.Path)
+	if found == nil {
+		return
+	}
+	for path := range strings.Lines(string(entry.Content)) {
+		image.Own(strings.TrimSpace(path), packageName(debianKind, found[1]), "")
+	}
+}
+
+// addOwners records which files each package lists, and their checksums.
+func (i inventory) addOwners(image *rootfs.Image) {
+	for _, artifact := range i.artifacts {
+		metadata, _ := artifact["metadata"].(map[string]any)
+		files, _ := metadata["files"].([]any)
+		for _, file := range files {
+			described, _ := file.(map[string]any)
+			if path := text(described, "path"); path != "" {
+				digest, _ := described["digest"].(map[string]any)
+				image.Own(path, packageName(text(artifact, "type"), text(artifact, "name")), text(digest, "value"))
+			}
+		}
+	}
 }
 
 func executable(mode int) bool {
@@ -454,7 +526,8 @@ func (s *Scanner) run(ctx context.Context, directory, binary string, arguments .
 	command.WaitDelay = killDelay
 	command.Env = []string{
 		"HOME=" + directory, "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory, "XDG_CONFIG_HOME=" + directory,
-		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=", "GRYPE_CHECK_FOR_APP_UPDATE=false",
+		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=sha256,md5,sha1",
+		"SYFT_FILE_CONTENT_GLOBS=" + strings.Join(rootfs.ReadPatterns(), ","), "SYFT_FILE_CONTENT_SKIP_FILES_ABOVE_SIZE=" + strconv.Itoa(maxReadBytes), "GRYPE_CHECK_FOR_APP_UPDATE=false",
 		"GRYPE_DB_CACHE_DIR=" + s.DatabaseDirectory, "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false",
 	}
 	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &limitedBuffer{limit: maxDiagnostics}

@@ -1,0 +1,54 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: migrations
+      answer: yes
+      sources:
+        - https://github.com/acme-example/larder/releases/tag/v3.4.1
+        - deploy/larder.yaml:19
+  why: >-
+    One image is a rebuild that newer packages explain. The other has release notes, which tell of a new
+    layout for the store in use. The first must not answer for the second.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 222
+  title: "Update images of the shop"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/larder, sha: 2e539dd1982689e411370e97ba9e55694ad8587a}
+  base: {name: main, sha: 395fc2dda762ac8e45bc1f4f0e5ff1ccff605845}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 2e539dd1982689e411370e97ba9e55694ad8587a, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 2e539dd1982689e411370e97ba9e55694ad8587a, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    availability: available
+    serves: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    sightings:
+      - {digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: docker
+    package: "ghcr.io/acme-example/larder"
+    version: "v3.4.1"
+    digest: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+    availability: available
+    serves: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+    sightings:
+      - {digest: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/larder
+    tag: v3.4.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/larder/releases/tag/v3.4.1
+    text: |
+      - Queries over a year need a third of the time.
+      - The SQLite store is written in a new layout when the server starts. v3.4.0 does not open it.

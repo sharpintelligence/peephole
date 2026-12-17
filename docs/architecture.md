@@ -176,7 +176,7 @@ If `go.sum` has the hash of the content although `go.mod` does not require the m
 
 **When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held. Retractions are read from the version the go command takes as the latest. The proxy could hide one by leaving that version out of its list.
 
-If another patch release followed within 72 hours by the publisher's dates, the version may have been broken. It is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. Waiting longer would change nothing, because an update bot rarely raises an indirect module further. The reason says which version followed and when, whether today's version is older than both, which known vulnerabilities the later one fixes, and why the version was retracted, if it was.
+If another patch release followed within 72 hours by the publisher's dates, the version may have been broken. It is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. Waiting longer would change nothing, because an update bot rarely raises an indirect module further. The reason says which version followed and when, whether today's version is older than both, which known vulnerabilities the later one fixes, and why the version was retracted, if it was. If the proxy lists a higher release of the same line, it also names the highest one as the version to take instead, with the command for it if `go.mod` requires the module without `// indirect`. It says when that release is not known to be older than the soak, because it has to soak too. When today's version is older than both, staying there is no better: the fault can be as old as that. peephole does not know what the later release fixed, apart from known vulnerabilities, so this is advice and changes no decision.
 
 **Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
 
@@ -248,7 +248,7 @@ A Go module must have a higher version, in the order the go command uses. Any ot
 
 ## Is there a newer release already
 
-A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
+A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. For an action it reads the tags of the action's repository, and for a Go module the module proxy's list of versions; the same rules apply to all three, with the differences [below](#actions-and-go-modules). A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
 
 - **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
 - **The line of two numbers**, as in `18.6`, is the major version: `18.7` is newer, `19.0` is not. But for many images such a tag moves with its releases. It counts as moving, and nothing is newer, if the list has any tag with a dot and more behind it, such as `3.22.1` for `3.22` or `3.12.2024.11.22` for `3.12`, or one that ends in it behind another version and a dash, such as `2.0.1-3.12`. An architecture or a word there, as in `amd64-18.6`, shows nothing. For PostgreSQL there is none, so `18.6` is taken for a release.
@@ -260,7 +260,12 @@ A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, ha
 
 **The list cannot settle every case.** If a tag of two numbers moves and nothing in the list shows it, its updates are held for good; name the image in [`two_number_tags_move`](configuration.md#policyyaml). In the other direction, some newer releases go unnoticed: `registry.k8s.io/pause:3.10` is fixed although there is a `3.10.2`, `rockylinux:9.3` has only tags with a build date behind it, and a partial list that has the served tag looks complete.
 
-`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. It does not go together with a minimum release age in the bot either: by the time the bot proposes a release, a project with many patch releases already has the next, and that one can be older than the soak before the first is merged. Let peephole do the waiting, see [below](configuration.md#renovate). If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+
+### Actions and Go modules
+
+- **An action** is compared by the version in its comment, such as `v5.6.0`. Tags such as `v5` and `v5.6` move and are no release. A tag that its publisher marks as a pre-release on GitHub is none either. If the line has any release on GitHub, a tag without one is no release: often its release failed, and the next number replaced it. A `v` in front does not matter, so `1.2.5` is newer than `v1.2.4`. [`two_number_tags_move`](configuration.md#policyyaml) is never needed for an action, because a comment such as `# v4.1` [needs a person](#github-actions) anyway. The date of a release on GitHub does not count for its age: what was there when peephole first looked is taken to be old, as for images.
+- **A Go module** is held only if `go.mod` requires it without `// indirect` and no other module of the same change requires exactly the new version. Otherwise that module, or the others in the build, chose the version. It is the lowest they accept, so it is nearly always behind the newest one, and an update bot cannot change that. Modules that require each other do not count as chosen by one another. A module that [is never built](configuration.md#modules-that-are-not-built) does not count either, and a version that its author retracted is not newer. Neither is one whose own `go.mod` names another path, because the module was renamed and the go command refuses it. A version without a tag has no line.
 
 ## Is the content genuine
 
@@ -336,7 +341,7 @@ The search is repeated right before an approval counts, against the base branch 
 
 **Other facts belong to an older base.** Required checks ran for the head commit, perhaps against the base of that day, and what a rollback would change is rendered from the commit the branch started from. Neither is repeated when the base branch moves. If your checks depend on what else is on the base branch, require branches to be up to date before merging.
 
-If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
+A tag that names no full version has no release notes when it gets new content. The two images are compared instead, and if [newer packages of the same distribution release explain every difference](scanning.md#new-content-under-the-same-tag), code settles the questions that release notes would answer and says what stays unknown. A reviewer still has to agree. If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
 [Long release notes](runners.md#long-release-notes) are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
 
@@ -366,7 +371,7 @@ peephole stores the identifier of the comment it created and edits only that one
 
 | Metric | Meaning |
 | --- | --- |
-| `peephole_last_successful_poll_timestamp_seconds` | Alert when this stops moving |
+| `peephole_last_successful_poll_timestamp_seconds` | When a `repository` was last polled without an error. [Alert](#alert-when-polling-stops) when the newest value stops moving. |
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
@@ -377,3 +382,19 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |
 
 With several replicas, only the one that works on a repository exports `peephole_pull_requests` and `peephole_reviews_without_verdict` for it. When a repository moves to another replica, the series of the first one end, so an alert on them does not stay behind.
+
+### Alert when polling stops
+
+With several replicas, one at a time works on a repository. A replica that did so before keeps its last value of `peephole_last_successful_poll_timestamp_seconds`, so take the newest one for each repository:
+
+```promql
+time() - max by (repository) (peephole_last_successful_poll_timestamp_seconds) > 1800
+```
+
+Choose a time well above `poll_interval` plus the ten minutes after which another replica takes over from one that crashed. The old values are kept on purpose: if nobody polls successfully any more, they are what the alert still sees. A repository that no running replica has polled successfully since it started has no value at all. For that, add an alert for each repository you watch:
+
+```promql
+absent(peephole_last_successful_poll_timestamp_seconds{repository="acme/shop"})
+```
+
+Give both alerts a `for:` that is longer than a takeover, for example 15 minutes plus `poll_interval`. When the working replica crashes, its series ends at once, and until another one has taken over, the alerts only see that one's old value or none.

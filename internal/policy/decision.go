@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -54,6 +55,7 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
 	decision.Notes = append(decision.Notes, p.ignoredNotes(snapshot)...)
+	decision.Notes = append(decision.Notes, verdict.NotAsked()...)
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))
 		for _, detail := range slices.Compact(details) {
@@ -63,6 +65,8 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision.CodeOutcome = worst(decision.Reasons)
 	if refusal, refused := refuseVerdict(verdict, snapshot.Subject, now); refused {
 		decision.Reasons = append(decision.Reasons, refusal)
+	} else if ended := verdict.EndedComparisons(snapshot.Advisories); len(ended) > 0 {
+		decision.Reasons = append(decision.Reasons, Reason{Code: VerdictStale, Outcome: Hold, Detail: "the verdict rests on a comparison of images that has another result or other rules now: " + strings.Join(ended, ", ")})
 	}
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {

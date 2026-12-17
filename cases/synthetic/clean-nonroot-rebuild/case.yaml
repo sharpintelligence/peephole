@@ -1,0 +1,31 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The tag names no version at all. Two packages are newer, and the user and everything else are the
+    same.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 202
+  title: "Update docker.io/acmeexample/bare:nonroot Docker digest to 253ebee"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/bare, sha: 6e62f033feeca5aa507f9c7bd65637edac2850f6}
+  base: {name: main, sha: 8763fc30835993dcac0ff9d0a6ad1dbaa4f460bc}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 6e62f033feeca5aa507f9c7bd65637edac2850f6, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 6e62f033feeca5aa507f9c7bd65637edac2850f6, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/bare"
+    version: "nonroot"
+    digest: sha256:253ebee3d04d49f4f50532b0e7f819db0613c78615e8cc753f6c5972843ccffd
+    availability: available
+    serves: sha256:253ebee3d04d49f4f50532b0e7f819db0613c78615e8cc753f6c5972843ccffd
+    sightings:
+      - {digest: sha256:253ebee3d04d49f4f50532b0e7f819db0613c78615e8cc753f6c5972843ccffd, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

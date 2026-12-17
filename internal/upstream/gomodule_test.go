@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,7 @@ func TestGoModules(t *testing.T) {
 		"list":        "v1.2.4\nv1.2.5\nv1.3.0\n",
 		"v1.2.4.info": about("v1.2.4", "2026-05-01T00:00:00Z"),
 		"v1.2.5.info": about("v1.2.5", "2026-05-12T00:00:00Z"),
+		"v1.2.5.mod":  "module example.com/web\n",
 		"v1.3.0.mod":  "module example.com/web\n",
 	}
 	with := func(changes map[string]string) map[string]string {
@@ -86,6 +88,8 @@ func TestGoModules(t *testing.T) {
 		{"hash of the go.mod file", sumOf("B"), standard, good},
 		{"other content", sumOf("C"), standard, differs},
 		{"replaced quickly", sumOf("A"), with(map[string]string{"v1.2.5.info": about("v1.2.5", "2026-05-02T00:00:00Z")}), superseded},
+		{"replaced quickly by another module", sumOf("A"), with(map[string]string{"v1.2.5.info": about("v1.2.5", "2026-05-02T00:00:00Z"), "v1.2.5.mod": "module example.com/elsewhere\n"}), good},
+		{"no go.mod file of the next version", sumOf("A"), with(map[string]string{"v1.2.5.mod": "down"}), down},
 		{"retracted", sumOf("A"), with(map[string]string{"v1.3.0.mod": "module example.com/web\n\nretract v1.2.4 // broken\n"}), retracted},
 		{"no date", sumOf("A"), with(map[string]string{"v1.2.4.info": `{"Version": "v1.2.4"}`, "list": "v1.3.0\n"}), undated},
 		{"version unknown to the proxy", sumOf("A"), map[string]string{}, missing},
@@ -108,6 +112,45 @@ func TestGoModules(t *testing.T) {
 			}
 			if confirmed := release.ServedDigest == test.digest; confirmed != (release.Content == facts.ContentMatches) && release.Availability == facts.Available {
 				t.Errorf("the database served %q for the pinned %q: %s", release.ServedDigest, test.digest, release.Content)
+			}
+		})
+	}
+}
+
+func TestNewerVersionsOfModules(t *testing.T) {
+	t.Parallel()
+
+	const pseudo = "v0.0.0-20260501000000-0123456789ab"
+	for name, test := range map[string]struct {
+		version, list, newest, want string
+		listed                      bool
+		renamed                     string
+	}{
+		"none":               {"v1.2.4", "v1.2.3\nv1.2.4\nv1.3.0\n", "", "", true, ""},
+		"two":                {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7-rc.1\n", "", " v1.2.6 v1.2.5", true, ""},
+		"one is retracted":   {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\n", "\nretract v1.2.6\n", " v1.2.5", true, ""},
+		"without go.mod":     {"v2.0.0+incompatible", "v2.0.0+incompatible\nv2.0.1+incompatible\n", "", " v2.0.1+incompatible", true, ""},
+		"version not listed": {"v1.2.4", "v1.2.5\n", "", "the list lacks the tag that the registry has just served", false, ""},
+		"renamed later":      {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7\n", "", " v1.2.5", true, "v1.2.6 v1.2.7"},
+		"renamed at once":    {"v1.2.4", "v1.2.4\nv1.2.5\n", "", "", true, "v1.2.5"},
+		"without a tag":      {pseudo, "", "", "", false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answers := map[string]string{"list": test.list}
+			for _, version := range append(strings.Fields(test.list), test.version) {
+				answers[version+".info"] = fmt.Sprintf(`{"Version": %q, "Time": "2026-05-01T00:00:00Z"}`, version)
+				name := modulePath
+				if slices.Contains(strings.Fields(test.renamed), version) {
+					name = "example.com/elsewhere"
+				}
+				answers[version+".mod"] = "module " + name + "\n" + test.newest
+			}
+			resolver := moduleResolver(t, answers)
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Go, Package: modulePath, NewVersion: test.version, NewDigest: sumOf("A")}, upstream.MergeAnswerAge)
+			if following(release) != test.want || release.TagsListed != test.listed || name != "without a tag" && (err != nil || !release.TagsListedAt.Equal(now)) {
+				t.Errorf("newer = %q, %+v, %v", following(release), release, err)
 			}
 		})
 	}

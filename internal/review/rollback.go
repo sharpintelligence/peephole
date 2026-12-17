@@ -23,6 +23,8 @@ func (v *Verdict) RollbackReasons() []facts.RollbackReason {
 	case No:
 	case NotHere:
 		raise(facts.MigrationUnclear, "the update has a migration that the reviewer says does not concern this repository")
+	case Explained:
+		reasons = append(reasons, facts.RollbackReason{Code: facts.MigrationUnclear, Source: "code", Detail: "newer packages explain the update, no reviewer was asked, and what changed inside the packages is not known"})
 	case Unknown:
 		fallthrough
 	default:
@@ -49,8 +51,10 @@ func (v *Verdict) migrations() Reply {
 			return answer.Reply
 		}
 	}
-	if slices.ContainsFunc(v.Findings, func(finding Finding) bool { return finding.Question == Migrations && finding.Answer == No }) {
-		return No
+	for _, established := range []Reply{Explained, No} {
+		if slices.ContainsFunc(v.Findings, func(finding Finding) bool { return finding.Question == Migrations && finding.Answer == established }) {
+			return established
+		}
 	}
 	return Unknown
 }

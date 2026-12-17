@@ -70,7 +70,7 @@ These codes mean `unknown`:
 | `files-changed` | More than versions and images changed. The report lists the files. |
 | `change-unrecognised` | A difference in the rendering that is not on the list |
 | `migration-possible` | A workload with a new image shows a sign of a database |
-| `migration-unclear` | There is a verdict, and it does not establish with a source whether the update needs a migration, or it says that there is one which does not concern this repository |
+| `migration-unclear` | There is a verdict, and it does not establish with a source whether the update needs a migration, or it says that there is one which does not concern this repository. Also if [newer packages explain a rebuild](runners.md#verdict), because what changed inside them is not known |
 | `reviewer-sees-risk` | The reviewer does not call the risk low |
 | `node-access` | A changed workload can reach its node |
 | `access-unseen` | What the ServiceAccount of a workload with a new image may do cannot be seen |

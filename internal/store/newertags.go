@@ -10,11 +10,14 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
-// SeenWithout records which newer tags the registry listed for the image of an
-// update, age ago. It returns for each when peephole last saw a list without
+// SeenWithout records which newer tags the registry listed for the package of
+// an update, age ago. It returns for each when peephole last saw a list without
 // it. A tag that was in the first list is left out: nobody knows how old it is.
 func (s *Store) SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error) {
 	name, number := clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion)
+	if update.Datasource != facts.Container {
+		name = string(update.Datasource) + ":" + name
+	}
 	absent := map[string]time.Time{}
 	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `

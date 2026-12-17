@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The same newer packages, and one library changed that belongs to none of them. Nobody can say what
+    it does.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 206
+  title: "Update docker.io/acmeexample/plainos:24.04 Docker digest to a85ea3d"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: 38239028c9644967608c0dbd6c76006a85ca9ec3}
+  base: {name: main, sha: 0699e3d06ebf52d419e46c3072290354830321ce}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 38239028c9644967608c0dbd6c76006a85ca9ec3, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 38239028c9644967608c0dbd6c76006a85ca9ec3, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:a85ea3d3e94a6f52d54f344957a0619d8c57b734d9e3c5c938f945b8bdd89ae3
+    availability: available
+    serves: sha256:a85ea3d3e94a6f52d54f344957a0619d8c57b734d9e3c5c938f945b8bdd89ae3
+    sightings:
+      - {digest: sha256:a85ea3d3e94a6f52d54f344957a0619d8c57b734d9e3c5c938f945b8bdd89ae3, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

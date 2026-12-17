@@ -1,4 +1,5 @@
-// Package rootfs answers which programs an image has, from the list of its files.
+// Package rootfs answers which programs an image has and how its files differ
+// from those of another one, from the list of its files.
 package rootfs
 
 import (
@@ -33,11 +34,13 @@ type Image struct {
 	Config      Config
 	executables map[string]bool
 	links       map[string]string
+	entries     map[string]Entry
+	listed      map[string]claims
 }
 
 // New returns an image without files.
 func New(config Config) *Image {
-	return &Image{Config: config, executables: map[string]bool{}, links: map[string]string{}}
+	return &Image{Config: config, executables: map[string]bool{}, links: map[string]string{}, entries: map[string]Entry{}, listed: map[string]claims{}}
 }
 
 // AddFile records a regular file.

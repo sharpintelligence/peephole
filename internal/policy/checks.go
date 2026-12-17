@@ -232,7 +232,7 @@ func (e examination) secretChange() []string {
 
 func (e examination) packageFile() []string {
 	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
-	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files like this")
+	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files")
 }
 
 func (e examination) neverApprovePath() []string {

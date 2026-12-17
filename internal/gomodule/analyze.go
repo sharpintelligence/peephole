@@ -119,7 +119,7 @@ func (c *Client) Analyze(ctx context.Context, change Change) (Result, error) {
 	switch {
 	case errors.As(err, &problem):
 		return Result{Problems: []string{string(problem)}}, nil
-	case errors.Is(err, ErrMissing), errors.Is(err, ErrPrivate):
+	case errors.Is(err, ErrMissing):
 		return Result{Problems: []string{err.Error()}}, nil
 	default:
 		return result, err
@@ -158,32 +158,47 @@ func (a analysis) run(ctx context.Context, change Change) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := stillUsed(before, after, newList); err != nil {
+		return Result{}, err
+	}
 	if err := a.verifyChecksums(ctx, oldSums, newSums, after, newList); err != nil {
 		return Result{}, err
 	}
 	return a.compare(ctx, oldList, newList, oldSums, newSums)
 }
 
+// stillUsed refuses to lose the requirement of a module that stays in the
+// graph. The requirement fixed its version, or its code is still needed.
+func stillUsed(before, after moduleFile, list buildList) error {
+	for _, modulePath := range slices.Sorted(maps.Keys(before.requires)) {
+		_, required := after.requires[modulePath]
+		if selected, stays := list.selected[modulePath]; stays && !required {
+			return refuse("go.mod no longer requires %s %s, but other modules still need %s", modulePath, before.requires[modulePath].version, selected)
+		}
+	}
+	return nil
+}
+
 // verifyChecksums accepts a new hash only if the new build needs it and the
 // checksum database confirms it.
 func (a analysis) verifyChecksums(ctx context.Context, before, after checksums, file moduleFile, list buildList) error {
 	for _, subject := range slices.SortedFunc(maps.Keys(after), compareVersions) {
-		old, next := before[subject], after[subject]
-		if old == next {
+		gained, changed := before[subject].compare(after[subject])
+		if changed {
+			return refuse("go.sum changes the hash of %s", subject)
+		}
+		if gained == (Hashes{}) {
 			continue
 		}
 		selected := list.selected[subject.Path] == subject.Version
-		switch {
-		case old.Content != "" && next.Content != "" && old.Content != next.Content, old.ModuleFile != "" && next.ModuleFile != "" && old.ModuleFile != next.ModuleFile:
-			return refuse("go.sum changes the hash of %s", subject)
-		case next.Content != "" && !selected, next.Content == "" && !list.loaded[subject]:
+		if !selected && (gained.Content != "" || !list.loaded[subject]) {
 			return refuse("go.sum gains %s, which the build does not use", subject)
 		}
 		published, err := a.client.Hashes(ctx, subject)
 		if err != nil {
 			return err
 		}
-		if next.Content != "" && next.Content != published.Content || next.ModuleFile != "" && next.ModuleFile != published.ModuleFile {
+		if _, differs := published.compare(gained); differs {
 			return refuse("go.sum names another hash for %s than the checksum database", subject)
 		}
 	}

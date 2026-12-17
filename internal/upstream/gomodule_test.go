@@ -1,0 +1,122 @@
+package upstream_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/mod/sumdb"
+	"golang.org/x/mod/sumdb/note"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/upstream"
+)
+
+const modulePath = "example.com/web"
+
+func sumOf(letter string) string {
+	return "h1:" + strings.Repeat(letter, 43) + "="
+}
+
+func moduleResolver(t *testing.T, answers map[string]string) *upstream.Resolver {
+	t.Helper()
+	signer, verifier, err := note.GenerateKey(nil, "sums.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := sumdb.NewServer(sumdb.NewTestServer(signer, func(path, version string) ([]byte, error) {
+		return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, sumOf("A"), path, version, sumOf("B")), nil
+	}))
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		answer, found := answers[strings.TrimPrefix(request.URL.Path, "/"+modulePath+"/@v/")]
+		switch {
+		case answer == "down":
+			writer.WriteHeader(http.StatusBadGateway)
+		case found:
+			_, _ = fmt.Fprint(writer, answer)
+		case strings.HasPrefix(request.URL.Path, "/lookup/"), strings.HasPrefix(request.URL.Path, "/tile/"):
+			database.ServeHTTP(writer, request)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	modules := gomodule.NewClient(gomodule.Options{
+		HTTP: server.Client(), Proxy: server.URL, ChecksumDatabase: server.URL, Keys: []string{verifier}, Private: []string{"example.com/private"},
+	})
+	return upstream.New(server.Client(), server.URL, func() time.Time { return now }).WithModules(modules)
+}
+
+func TestGoModules(t *testing.T) {
+	t.Parallel()
+
+	about := func(version, date string) string { return fmt.Sprintf(`{"Version": %q, "Time": %q}`, version, date) }
+	standard := map[string]string{
+		"list":        "v1.2.4\nv1.2.5\nv1.3.0\n",
+		"v1.2.4.info": about("v1.2.4", "2026-05-01T00:00:00Z"),
+		"v1.2.5.info": about("v1.2.5", "2026-05-12T00:00:00Z"),
+		"v1.3.0.mod":  "module example.com/web\n",
+	}
+	with := func(changes map[string]string) map[string]string {
+		answers := map[string]string{}
+		for _, source := range []map[string]string{standard, changes} {
+			for name, answer := range source {
+				answers[name] = answer
+			}
+		}
+		return answers
+	}
+	good := outcome{availability: facts.Available, content: facts.ContentMatches, claimed: true}
+	superseded, retracted, undated, differs := good, good, good, good
+	superseded.superseded, retracted.withdrawn, undated.claimed, differs.content = "v1.2.5", "retracted by its author: broken", false, facts.ContentDiffers
+	down := outcome{availability: facts.Unreachable, content: facts.ContentUnverified, failed: true}
+	missing := outcome{availability: facts.Missing, content: facts.ContentUnverified}
+
+	for _, test := range []struct {
+		name    string
+		digest  string
+		answers map[string]string
+		want    outcome
+	}{
+		{"content hash", sumOf("A"), standard, good},
+		{"hash of the go.mod file", sumOf("B"), standard, good},
+		{"other content", sumOf("C"), standard, differs},
+		{"replaced quickly", sumOf("A"), with(map[string]string{"v1.2.5.info": about("v1.2.5", "2026-05-02T00:00:00Z")}), superseded},
+		{"retracted", sumOf("A"), with(map[string]string{"v1.3.0.mod": "module example.com/web\n\nretract v1.2.4 // broken\n"}), retracted},
+		{"no date", sumOf("A"), with(map[string]string{"v1.2.4.info": `{"Version": "v1.2.4"}`, "list": "v1.3.0\n"}), undated},
+		{"version unknown to the proxy", sumOf("A"), map[string]string{}, missing},
+		{"no date to be had", sumOf("A"), with(map[string]string{"v1.2.4.info": "down"}), down},
+		{"no list", sumOf("A"), with(map[string]string{"list": "down"}), down},
+		{"no newest go.mod file", sumOf("A"), with(map[string]string{"v1.3.0.mod": "down"}), down},
+		{"no date of the next version", sumOf("A"), with(map[string]string{"v1.2.5.info": "down"}), down},
+		{"database is down", sumOf("A"), with(map[string]string{"/lookup/example.com/web@v1.2.4": "down"}), down},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			update := facts.Update{Datasource: facts.Go, Package: modulePath, NewVersion: "v1.2.4", NewDigest: test.digest}
+			release, err := moduleResolver(t, test.answers).Resolve(t.Context(), update, upstream.MergeAnswerAge)
+			if got := describe(release, err); got != test.want {
+				t.Errorf("outcome = %+v, error %v, want %+v", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestModulesThatCannotBeLookedUp(t *testing.T) {
+	t.Parallel()
+
+	unsupported := outcome{availability: facts.Unsupported, content: facts.ContentUnverified}
+	private := facts.Update{Datasource: facts.Go, Package: "example.com/private/lib", NewVersion: "v1.0.0"}
+	if got := describe(moduleResolver(t, nil).Resolve(t.Context(), private, upstream.MergeAnswerAge)); got != unsupported {
+		t.Errorf("private module: %+v", got)
+	}
+	without := upstream.New(http.DefaultClient, "", func() time.Time { return now })
+	if got := describe(without.Resolve(t.Context(), private, upstream.MergeAnswerAge)); got != unsupported {
+		t.Errorf("no module client: %+v", got)
+	}
+}

@@ -185,26 +185,30 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	files := slices.Clone(comparison.Files)
 	var moduleFiles []change.File
+	var result reading
 	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
 		isModuleFile := func(file change.File) bool { return gomodule.Reads(file.Path) }
 		moduleFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isModuleFile(file) })
 		files = slices.DeleteFunc(files, isModuleFile)
+		for _, file := range moduleFiles {
+			result.packageFiles = append(result.packageFiles, file.Path)
+		}
 	}
 	var known trees
 	if len(moduleFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
 		var err error
 		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
-			return reading{}, err
+			return result, err
 		}
 	}
 	for index := range files {
 		if change.NeedsContent(files[index]) {
 			if err := g.readFile(ctx, subject.Repository, known, &files[index]); err != nil {
-				return reading{}, err
+				return result, err
 			}
 		}
 	}
-	result := reading{Result: change.Analyze(files)}
+	result.Result = change.Analyze(files)
 	if len(moduleFiles) > 0 {
 		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
 			return result, err

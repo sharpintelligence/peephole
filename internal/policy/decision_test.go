@@ -407,3 +407,65 @@ func TestReasonsAreSortedAndUnique(t *testing.T) {
 		t.Errorf("details = %s, want a,b", got)
 	}
 }
+
+const moduleRules = policyText + `
+  - name: modules
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
+    soak: 7d
+`
+
+func moduleSnapshot() facts.Snapshot {
+	snapshot := goodSnapshot()
+	snapshot.Files, snapshot.PackageFiles = []string{"go.mod", "go.sum"}, []string{"go.mod", "go.sum"}
+	update := &snapshot.Updates[0]
+	update.Datasource, update.Package, update.Files = facts.Go, "example.com/web", snapshot.Files
+	return snapshot
+}
+
+func TestModuleUpdates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		rules string
+		edit  func(*facts.Snapshot)
+		want  []policy.Code
+	}{
+		{"allowed", moduleRules, func(*facts.Snapshot) {}, nil},
+		{"no rule names them", policyText, func(*facts.Snapshot) {}, []policy.Code{policy.NotAllowed}},
+		{"files that were not read", moduleRules, func(s *facts.Snapshot) { s.PackageFiles = nil }, []policy.Code{policy.PackageFile}},
+		{"another lock file next to them", moduleRules, func(s *facts.Snapshot) { s.Files = append(s.Files, "package-lock.json") }, []policy.Code{policy.PackageFile}},
+		{"one of several is new", moduleRules, func(s *facts.Snapshot) {
+			added := s.Updates[0]
+			added.Package, added.OldVersion, added.Kind = "example.com/extra", "", version.Unknown
+			s.Updates = append(s.Updates, added)
+		}, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
+		{"one of several is soaking", moduleRules, func(s *facts.Snapshot) {
+			moved := s.Updates[0]
+			moved.Package, moved.Release.FirstSeenAt = "example.com/helper", now.Add(-6*day)
+			s.Updates = append(s.Updates, moved)
+		}, []policy.Code{policy.Soaking}},
+		{"publisher claims a later date", moduleRules, func(s *facts.Snapshot) {
+			claimed := now.Add(-day)
+			s.Updates[0].Release.ClaimedAt = &claimed
+		}, []policy.Code{policy.Soaking}},
+		{"vulnerability of unknown severity", moduleRules, func(s *facts.Snapshot) {
+			s.Advisories.Introduced = []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.SeverityUnknown, Package: "example.com/web"}}
+		}, []policy.Code{policy.AdvisoryIntroduced}},
+		{"a service did not answer", moduleRules, func(s *facts.Snapshot) { s.Updates, s.Incomplete = nil, []string{"modules"} }, []policy.Code{policy.IncompleteData}},
+	}
+	for _, test := range tests {
+		snapshot := moduleSnapshot()
+		test.edit(&snapshot)
+		decision := parse(t, test.rules).Evaluate(snapshot, goodVerdict(), now)
+		if got := codes(decision); !slices.Equal(got, test.want) {
+			t.Errorf("%s: refused because of %v, want %v", test.name, got, test.want)
+		}
+		if test.name == "a service did not answer" && decision.Outcome != policy.Hold {
+			t.Errorf("%s: outcome = %s", test.name, decision.Outcome)
+		}
+	}
+}

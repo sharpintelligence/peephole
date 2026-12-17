@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/mod/modfile"
@@ -30,6 +29,7 @@ const (
 	userAgent          = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxResponseBytes   = 16 << 20
 	maxRememberedFiles = 20000
+	maxModulesInGraph  = 10000
 	moduleFileName     = "go.mod"
 )
 
@@ -49,9 +49,8 @@ type Client struct {
 	proxy     string
 	checksums *checksumDatabase
 	private   []string
-
-	mutex       sync.Mutex
-	moduleFiles map[module.Version][]byte
+	files     *memory[module.Version, []byte]
+	maxGraph  int
 }
 
 // Options configure a Client. Private holds patterns of module paths, and
@@ -66,7 +65,7 @@ type Options struct {
 
 // NewClient returns a Client.
 func NewClient(options Options) *Client {
-	client := &Client{http: options.HTTP, proxy: options.Proxy, moduleFiles: map[module.Version][]byte{}}
+	client := &Client{http: options.HTTP, proxy: options.Proxy, files: newMemory[module.Version, []byte](maxRememberedFiles), maxGraph: maxModulesInGraph}
 	for _, pattern := range options.Private {
 		client.private = append(client.private, strings.ToLower(pattern))
 	}
@@ -87,22 +86,14 @@ func (c *Client) MayBePrivate(path string) bool {
 // ModuleFile returns the go.mod file the proxy has for a version. The caller
 // must compare it with a trusted hash.
 func (c *Client) ModuleFile(ctx context.Context, version module.Version) ([]byte, error) {
-	c.mutex.Lock()
-	known, found := c.moduleFiles[version]
-	c.mutex.Unlock()
-	if found {
+	if known, found := c.files.get(version); found {
 		return known, nil
 	}
 	content, err := c.ask(ctx, version.Path, "/@v/", version.Version, ".mod")
 	if err != nil {
 		return nil, err
 	}
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	if len(c.moduleFiles) >= maxRememberedFiles {
-		clear(c.moduleFiles)
-	}
-	c.moduleFiles[version] = content
+	c.files.put(version, content)
 	return content, nil
 }
 

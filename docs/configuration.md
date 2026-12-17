@@ -31,6 +31,7 @@ comments:
 | `database.url_file` | required | File with a `postgres://` URL |
 | `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
+| `go.private_modules` | none | Patterns of Go module paths that no public service may be asked about, such as `git.example.com/**`. Upper and lower case are the same. Set it before a rule names `go`; see [private modules](architecture.md#go-modules). |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
@@ -98,21 +99,34 @@ rules:
     paths: ["deploy/**"]
     kinds: [digest, patch, minor]
     soak: 7d
+  - name: go modules
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: go modules of the Go project
+    datasources: [go]
+    packages: ["golang.org/x/**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [major]
+    soak: 14d
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
-| `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
+| `never_approve_paths`, `never_approve_packages` | Optional. Paths, images and modules that should always go to a person in your installation. |
 | `rules` | What may merge. The default is nothing. |
 
-A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image or module changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-Rules can only allow updates of container images pinned by tag and digest. Package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+Rules can only allow updates of container images pinned by tag and digest, and of Go modules. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
-- `datasources`: only `docker`. Anything else is refused.
-- `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
+- `datasources`: `docker` for images and `go` for Go modules. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
+- For `go`, a pull request needs a rule for every module that moves, also for those `go.mod` does not name.
+- `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
 

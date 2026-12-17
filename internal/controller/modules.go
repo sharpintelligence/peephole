@@ -16,9 +16,6 @@ const statusModified = "modified"
 // addModules adds the Go modules the change moves. The layout of the whole
 // repository decides whether go.mod and go.sum are all that matters.
 func (g gatherer) addModules(ctx context.Context, subject facts.Subject, known trees, changed []change.File, result *reading) error {
-	for _, file := range changed {
-		result.packageFiles = append(result.packageFiles, file.Path)
-	}
 	needsPerson := func(text string) {
 		result.Unexpected = append(result.Unexpected, facts.Line{Path: changed[0].Path, Text: text})
 	}

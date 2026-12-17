@@ -13,7 +13,6 @@ import (
 
 const (
 	firstStrictVersion = "go1.21"
-	maxModuleFiles     = 10000
 )
 
 // buildList is the result of minimal version selection: the version of every
@@ -66,7 +65,7 @@ func (a analysis) selectVersions(ctx context.Context, file moduleFile, sums chec
 			read[current.version] = found
 			list.loaded[current.version] = true
 		}
-		if len(read) > maxModuleFiles {
+		if len(read) > a.client.maxGraph {
 			return buildList{}, refuse("the module graph is too large")
 		}
 		for _, required := range found.requires {

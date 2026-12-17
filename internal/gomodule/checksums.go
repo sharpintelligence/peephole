@@ -35,13 +35,13 @@ type verifiedLog struct {
 	key    string
 	mutex  sync.Mutex
 	latest []byte
-	proofs map[string][]byte
+	proofs *memory[string, []byte]
 }
 
 func newChecksumDatabase(fetch fetcher, address string, keys []string) *checksumDatabase {
 	database := &checksumDatabase{fetch: fetch, address: address}
 	for _, key := range keys {
-		database.logs = append(database.logs, &verifiedLog{key: key, proofs: map[string][]byte{}})
+		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string, []byte](maxRememberedProofs)})
 	}
 	return database
 }
@@ -124,9 +124,7 @@ func (s *checksumSession) WriteConfig(_ string, old, next []byte) error {
 }
 
 func (s *checksumSession) ReadCache(file string) ([]byte, error) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	content, found := s.proofs[file]
+	content, found := s.proofs.get(file)
 	if !found {
 		return nil, errNotRemembered
 	}
@@ -134,12 +132,7 @@ func (s *checksumSession) ReadCache(file string) ([]byte, error) {
 }
 
 func (s *checksumSession) WriteCache(file string, content []byte) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if len(s.proofs) >= maxRememberedProofs {
-		clear(s.proofs)
-	}
-	s.proofs[file] = content
+	s.proofs.put(file, content)
 }
 
 func (s *checksumSession) Log(string) {}

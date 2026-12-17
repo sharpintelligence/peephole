@@ -23,6 +23,19 @@ type Hashes struct {
 	ModuleFile string
 }
 
+// compare returns the hashes only the next entry has, and whether one that
+// both have is different.
+func (h Hashes) compare(next Hashes) (gained Hashes, changed bool) {
+	if h.Content == "" {
+		gained.Content = next.Content
+	}
+	if h.ModuleFile == "" {
+		gained.ModuleFile = next.ModuleFile
+	}
+	differs := func(old, next string) bool { return old != "" && next != "" && old != next }
+	return gained, differs(h.Content, next.Content) || differs(h.ModuleFile, next.ModuleFile)
+}
+
 type checksums map[module.Version]Hashes
 
 // parseChecksums accepts only what the go command writes, so that nothing in

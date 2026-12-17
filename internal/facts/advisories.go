@@ -1,11 +1,15 @@
 package facts
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Severity of an advisory.
 type Severity string
 
-// Severities, as advisory databases name them. Unrated means that no database says.
+// Severities, as advisory databases name them. Unrated means that no database gives one.
 const (
 	Critical Severity = "critical"
 	High     Severity = "high"
@@ -16,29 +20,86 @@ const (
 
 var severityRanks = map[Severity]int{Low: 1, Moderate: 2, High: 3, Critical: 4}
 
-// Rank orders severities. Anything unrated ranks above critical, because nothing says that it is harmless.
+// Rank orders severities. One that nobody rated is the lowest.
 func (s Severity) Rank() int {
-	if rank, rated := severityRanks[s]; rated {
-		return rank
-	}
-	return len(severityRanks) + 1
+	return severityRanks[s]
 }
 
-// Rated reports whether a database gave a severity.
-func (s Severity) Rated() bool {
-	_, rated := severityRanks[s]
-	return rated
-}
+// FixState says whether a fixed version of a vulnerable package exists.
+type FixState string
 
-// Advisory is one published vulnerability in one package. Package is the
-// vulnerable package itself, which for an image is one inside it. Aliases are
-// other names of the same vulnerability.
+// Fix states.
+const (
+	FixAvailable FixState = "available"
+	NoFix        FixState = "none"
+	WillNotFix   FixState = "refused"
+	FixUnknown   FixState = "unknown"
+)
+
+// Advisory is one published vulnerability in one package inside an image.
+// Aliases are other names of the same vulnerability. Exploited means that it
+// is known to be used in attacks.
 type Advisory struct {
-	ID       string   `json:"id"`
-	Aliases  []string `json:"aliases,omitempty"`
-	Severity Severity `json:"severity"`
-	Package  string   `json:"package"`
-	URL      string   `json:"url,omitempty"`
+	ID        string   `json:"id"`
+	Aliases   []string `json:"aliases,omitempty"`
+	Severity  Severity `json:"severity"`
+	Exploited bool     `json:"known_exploited,omitempty"`
+	Fix       FixState `json:"fix,omitempty"`
+	Package   string   `json:"package"`
+	URL       string   `json:"url,omitempty"`
+}
+
+// Counts are numbers of distinct vulnerabilities, however many packages have them.
+type Counts struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+}
+
+func (c Counts) total() int {
+	return c.Critical + c.High
+}
+
+// Balance compares the critical and high vulnerabilities of the old and the
+// new image for one platform. New counts those the old image does not have,
+// and NewExploited those of any severity that are known to be exploited.
+type Balance struct {
+	Platform     string `json:"platform"`
+	Before       Counts `json:"before"`
+	After        Counts `json:"after"`
+	New          Counts `json:"new"`
+	NewExploited int    `json:"new_exploited,omitempty"`
+}
+
+// Worse reports whether the new image has more critical vulnerabilities, or
+// as many of them and more high ones.
+func (b Balance) Worse() bool {
+	if b.After.Critical != b.Before.Critical {
+		return b.After.Critical > b.Before.Critical
+	}
+	return b.After.High > b.Before.High
+}
+
+// Sentence explains the numbers without the platform.
+func (b Balance) Sentence() string {
+	var details []string
+	switch b.New.Critical {
+	case 0:
+		if b.New.total() == 0 {
+			break
+		}
+		details = append(details, "none critical")
+	case b.New.total():
+		details = append(details, "all critical")
+	default:
+		details = append(details, fmt.Sprintf("%d critical", b.New.Critical))
+	}
+	if b.NewExploited > 0 {
+		details = append(details, fmt.Sprintf("%d known to be exploited", b.NewExploited))
+	}
+	if b.Before.Critical != b.After.Critical {
+		details = append(details, fmt.Sprintf("critical alone: %d before, %d after", b.Before.Critical, b.After.Critical))
+	}
+	return strings.Join(append([]string{fmt.Sprintf("%d critical and high before, %d after; %d new", b.Before.total(), b.After.total(), b.New.total())}, details...), ", ")
 }
 
 // UpdateKey names one update within a change.
@@ -79,6 +140,7 @@ type UpdateAdvisories struct {
 	Scanner    string     `json:"scanner,omitempty"`
 	ScannedAt  time.Time  `json:"scanned_at,omitzero"`
 	DataFrom   time.Time  `json:"data_from,omitzero"`
+	Balances   []Balance  `json:"balances,omitempty"`
 	Fixed      []Advisory `json:"fixed,omitempty"`
 	Introduced []Advisory `json:"introduced,omitempty"`
 	Unchanged  []Advisory `json:"unchanged,omitempty"`

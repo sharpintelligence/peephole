@@ -38,6 +38,7 @@ const (
 	probeVersion      = "0"
 	distroNamespace   = ":distro:"
 	distroAlertPrefix = "distro-"
+	exploitedProvider = "kev"
 	permissionDigits  = 3
 	decimalBase       = 10
 	webScheme         = "https://"
@@ -52,6 +53,8 @@ var (
 
 	// spellings lists the kinds of package whose name can be written in several ways.
 	spellings = map[string]facts.Datasource{"python": facts.PyPI, "rust-crate": facts.Crates}
+
+	fixStates = map[string]facts.FixState{"fixed": facts.FixAvailable, "not-fixed": facts.NoFix, "wont-fix": facts.WillNotFix}
 
 	severities = map[string]facts.Severity{
 		"critical": facts.Critical, "high": facts.High, "medium": facts.Moderate, "low": facts.Low, "negligible": facts.Low,
@@ -247,6 +250,11 @@ type matches struct {
 	Distro  struct {
 		Name string `json:"name"`
 	} `json:"distro"`
+	Descriptor struct {
+		Database struct {
+			Providers map[string]json.RawMessage `json:"providers"`
+		} `json:"db"`
+	} `json:"descriptor"`
 	AlertsByPackage []struct {
 		Alerts []struct {
 			Type string `json:"type"`
@@ -268,6 +276,10 @@ type vulnerability struct {
 	Source    string `json:"dataSource"`
 	Namespace string `json:"namespace"`
 	Severity  string `json:"severity"`
+	Fix       struct {
+		State string `json:"state"`
+	} `json:"fix"`
+	Exploited []json.RawMessage `json:"knownExploited"`
 }
 
 func (s *Scanner) match(ctx context.Context, scratch, inventoryPath, outputName string) (matches, error) {
@@ -281,6 +293,9 @@ func (s *Scanner) match(ctx context.Context, scratch, inventoryPath, outputName 
 	}
 	if found.Matches == nil {
 		return matches{}, errors.New("the scanner gave no list of matches")
+	}
+	if _, listed := found.Descriptor.Database.Providers[exploitedProvider]; !listed {
+		return matches{}, errors.New("the vulnerability database does not say what is known to be exploited")
 	}
 	return found, nil
 }
@@ -365,6 +380,7 @@ func (m matches) findings() ([]advisory.Finding, error) {
 		}
 		finding := advisory.Finding{
 			ID: found.Vulnerability.ID, Package: packageName(found.Artifact.Type, found.Artifact.Name), Severity: severityOf(found),
+			Exploited: isExploited(found), Fix: fixOf(found),
 		}
 		if strings.HasPrefix(found.Vulnerability.Source, webScheme) {
 			finding.URL = found.Vulnerability.Source
@@ -384,6 +400,17 @@ func packageName(kind, name string) string {
 		name = datasource.Canonical(name)
 	}
 	return kind + ":" + name
+}
+
+func isExploited(found match) bool {
+	return slices.ContainsFunc(append([]vulnerability{found.Vulnerability}, found.Related...), func(source vulnerability) bool { return len(source.Exploited) > 0 })
+}
+
+func fixOf(found match) facts.FixState {
+	if state, known := fixStates[found.Vulnerability.Fix.State]; known {
+		return state
+	}
+	return facts.FixUnknown
 }
 
 // severityOf prefers what the distribution says, because it knows how the package was built.

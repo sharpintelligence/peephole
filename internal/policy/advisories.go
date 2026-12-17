@@ -15,10 +15,9 @@ const (
 	clockTolerance     = 10 * time.Minute
 )
 
-// Advisories says which introduced advisories hold an update and how old
-// advisory data may be.
+// Advisories says how old vulnerability data may be. Which vulnerabilities
+// hold an update is compiled in.
 type Advisories struct {
-	HoldIntroduced facts.Severity       `yaml:"hold_introduced"`
 	MaxDatabaseAge *strictyaml.Duration `yaml:"max_database_age"`
 }
 
@@ -28,9 +27,6 @@ func (p *Policy) MaxDatabaseAge() time.Duration {
 }
 
 func (a *Advisories) applyDefaults() {
-	if a.HoldIntroduced == "" {
-		a.HoldIntroduced = facts.Low
-	}
 	if a.MaxDatabaseAge == nil {
 		age := strictyaml.Duration(defaultDatabaseAge)
 		a.MaxDatabaseAge = &age
@@ -38,9 +34,6 @@ func (a *Advisories) applyDefaults() {
 }
 
 func (a *Advisories) problems(found *problemList) {
-	if !a.HoldIntroduced.Rated() {
-		found.add("advisories.hold_introduced: unknown severity %q", a.HoldIntroduced)
-	}
 	if age := time.Duration(*a.MaxDatabaseAge); age < minimumDatabaseAge || age > maximumDatabaseAge {
 		found.add("advisories.max_database_age must be between %s and %s", minimumDatabaseAge, maximumDatabaseAge)
 	}
@@ -91,13 +84,31 @@ func (e examination) statements(from func(facts.UpdateAdvisories) []string) []st
 	return found
 }
 
+// advisoryIntroduced refuses what no number of fixes makes up for.
 func (e examination) advisoryIntroduced() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
 		scan, _ := e.scanOf(update)
 		for _, advisory := range scan.Introduced {
-			if advisory.Severity.Rank() >= e.policy.Advisories.HoldIntroduced.Rank() {
-				found = append(found, fmt.Sprintf("%s (%s) in %s, with %s", advisory.ID, advisory.Severity, advisory.Package, describe(update)))
+			switch {
+			case advisory.Exploited:
+				found = append(found, fmt.Sprintf("%s: new is %s (%s, known to be exploited) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
+			case advisory.Severity == facts.Critical:
+				found = append(found, fmt.Sprintf("%s: new is %s (%s) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
+			}
+		}
+	}
+	return found
+}
+
+// moreVulnerable refuses an image that is worse than the one it replaces, on any platform.
+func (e examination) moreVulnerable() []string {
+	var found []string
+	for _, update := range e.snapshot.Updates {
+		scan, _ := e.scanOf(update)
+		for _, balance := range scan.Balances {
+			if balance.Worse() {
+				found = append(found, fmt.Sprintf("%s: %s (%s)", describe(update), balance.Sentence(), balance.Platform))
 			}
 		}
 	}

@@ -15,11 +15,13 @@ const cvePrefix = "CVE-"
 
 // Finding is one vulnerability that a database reports for one package.
 type Finding struct {
-	ID       string         `json:"id"`
-	Aliases  []string       `json:"aliases,omitempty"`
-	Severity facts.Severity `json:"severity"`
-	Package  string         `json:"package"`
-	URL      string         `json:"url,omitempty"`
+	ID        string         `json:"id"`
+	Aliases   []string       `json:"aliases,omitempty"`
+	Severity  facts.Severity `json:"severity"`
+	Exploited bool           `json:"known_exploited,omitempty"`
+	Fix       facts.FixState `json:"fix"`
+	Package   string         `json:"package"`
+	URL       string         `json:"url,omitempty"`
 }
 
 // Package is one entry of the package list of an image. Origin is the source
@@ -57,6 +59,7 @@ type Image struct {
 // disappeared, as a fact. Unreadable says what could be judged in the old
 // images only. NotJudged says what nobody knows.
 type Comparison struct {
+	Balances   []facts.Balance
 	Fixed      []facts.Advisory
 	Introduced []facts.Advisory
 	Unchanged  []facts.Advisory
@@ -85,10 +88,10 @@ type outcome struct {
 	findings []Finding
 }
 
-// Compare matches findings by vulnerability and package on each platform,
-// whatever name each database uses for the vulnerability. A vulnerability
-// counts as fixed only if no package has it afterwards on any platform, and as
-// introduced if it is new on one.
+// Compare matches findings by vulnerability, whatever name each database uses
+// for it. A vulnerability is introduced if the old image for the same platform
+// has it in no package, and fixed if no new image has it any more. One that
+// moved to another package is unchanged.
 func Compare(images []Image) Comparison {
 	var all []Finding
 	for _, image := range images {
@@ -97,35 +100,40 @@ func Compare(images []Image) Comparison {
 	names := newNames(all)
 	remaining := map[string]bool{}
 	for _, image := range images {
-		for found := range names.group(image.New.Findings) {
-			remaining[found.vulnerability] = true
+		for name := range names.group(image.New.Findings).byVulnerability() {
+			remaining[name] = true
 		}
 	}
+	var result Comparison
 	outcomes := map[problem]outcome{}
 	for _, image := range images {
 		old, current := names.group(image.Old.Findings), names.group(image.New.Findings)
+		known := old.byVulnerability()
+		result.Balances = append(result.Balances, newBalance(image.Platform, known, current.byVulnerability()))
 		for found, findings := range old {
 			reached := fixed
 			if remaining[found.vulnerability] {
 				reached = unchanged
 			}
-			outcomes[found] = outcomes[found].add(reached, slices.Concat(findings, current[found]))
+			outcomes[found] = outcomes[found].add(reached, findings)
 		}
 		for found, findings := range current {
-			if len(old[found]) == 0 {
-				outcomes[found] = outcomes[found].add(introduced, findings)
+			reached := unchanged
+			if _, before := known[found.vulnerability]; !before {
+				reached = introduced
 			}
+			outcomes[found] = outcomes[found].add(reached, findings)
 		}
 	}
-	var result Comparison
 	for found, reached := range outcomes {
+		advisory := describe(found, reached.findings)
 		switch reached.state {
 		case introduced:
-			result.Introduced = append(result.Introduced, describe(found, reached.findings, highest))
+			result.Introduced = append(result.Introduced, advisory)
 		case unchanged:
-			result.Unchanged = append(result.Unchanged, describe(found, reached.findings, highest))
+			result.Unchanged = append(result.Unchanged, advisory)
 		case fixed:
-			result.Fixed = append(result.Fixed, describe(found, reached.findings, lowestRated))
+			result.Fixed = append(result.Fixed, advisory)
 		}
 	}
 	for _, list := range [][]facts.Advisory{result.Fixed, result.Introduced, result.Unchanged} {
@@ -133,6 +141,46 @@ func Compare(images []Image) Comparison {
 	}
 	result.Lost, result.Unreadable, result.NotJudged = comparePackages(images)
 	return result
+}
+
+func (o occurrences) byVulnerability() map[string][]Finding {
+	grouped := map[string][]Finding{}
+	for found, findings := range o {
+		grouped[found.vulnerability] = append(grouped[found.vulnerability], findings...)
+	}
+	return grouped
+}
+
+func newBalance(platform string, before, after map[string][]Finding) facts.Balance {
+	balance := facts.Balance{Platform: platform}
+	for _, findings := range before {
+		count(&balance.Before, findings)
+	}
+	for name, findings := range after {
+		count(&balance.After, findings)
+		if _, known := before[name]; known {
+			continue
+		}
+		count(&balance.New, findings)
+		if slices.ContainsFunc(findings, isExploited) {
+			balance.NewExploited++
+		}
+	}
+	return balance
+}
+
+func count(counts *facts.Counts, findings []Finding) {
+	switch highest(findings) {
+	case facts.Critical:
+		counts.Critical++
+	case facts.High:
+		counts.High++
+	case facts.Moderate, facts.Low, facts.Unrated:
+	}
+}
+
+func isExploited(finding Finding) bool {
+	return finding.Exploited
 }
 
 func (o outcome) add(reached state, findings []Finding) outcome {
@@ -147,38 +195,26 @@ func bySeverity(first, second facts.Advisory) int {
 	)
 }
 
-func highest(severities []facts.Severity) facts.Severity {
-	rated := onlyRated(severities)
-	if len(rated) == 0 {
-		return facts.Unrated
+// highest settles what databases disagree about, for the old and the new image alike.
+func highest(findings []Finding) facts.Severity {
+	severity := facts.Unrated
+	for _, finding := range findings {
+		if finding.Severity.Rank() > severity.Rank() {
+			severity = finding.Severity
+		}
 	}
-	return slices.MaxFunc(rated, byRank)
+	return severity
 }
 
-func lowestRated(severities []facts.Severity) facts.Severity {
-	rated := onlyRated(severities)
-	if len(rated) == 0 {
-		return facts.Unrated
-	}
-	return slices.MinFunc(rated, byRank)
-}
-
-func onlyRated(severities []facts.Severity) []facts.Severity {
-	return slices.DeleteFunc(slices.Clone(severities), func(severity facts.Severity) bool { return !severity.Rated() })
-}
-
-func byRank(first, second facts.Severity) int {
-	return cmp.Compare(first.Rank(), second.Rank())
-}
-
-func describe(found problem, findings []Finding, choose func([]facts.Severity) facts.Severity) facts.Advisory {
+func describe(found problem, findings []Finding) facts.Advisory {
 	findings = slices.Clone(findings)
 	slices.SortStableFunc(findings, func(first, second Finding) int { return cmp.Compare(first.ID, second.ID) })
-	advisory := facts.Advisory{ID: found.vulnerability, Package: found.packageName}
-	var severities []facts.Severity
+	advisory := facts.Advisory{ID: found.vulnerability, Package: found.packageName, Severity: highest(findings), Exploited: slices.ContainsFunc(findings, isExploited), Fix: facts.FixUnknown}
 	for _, finding := range findings {
-		severities = append(severities, finding.Severity)
 		advisory.URL = cmp.Or(advisory.URL, finding.URL)
+		if advisory.Fix == facts.FixUnknown || finding.Fix == facts.FixAvailable {
+			advisory.Fix = cmp.Or(finding.Fix, facts.FixUnknown)
+		}
 		for _, name := range finding.names() {
 			if name != advisory.ID && !isCVE(name) {
 				advisory.Aliases = append(advisory.Aliases, name)
@@ -187,7 +223,6 @@ func describe(found problem, findings []Finding, choose func([]facts.Severity) f
 	}
 	slices.Sort(advisory.Aliases)
 	advisory.Aliases = slices.Compact(advisory.Aliases)
-	advisory.Severity = choose(severities)
 	return advisory
 }
 

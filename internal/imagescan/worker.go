@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -283,7 +284,7 @@ func uniquePackages(packages []advisory.Package) []advisory.Package {
 func unique(findings []advisory.Finding) []advisory.Finding {
 	seen := map[string]bool{}
 	return slices.DeleteFunc(findings, func(finding advisory.Finding) bool {
-		key := strings.Join(append([]string{finding.ID, finding.Package, string(finding.Severity)}, finding.Aliases...), "\x00")
+		key := strings.Join(append([]string{finding.ID, finding.Package, string(finding.Severity), string(finding.Fix), strconv.FormatBool(finding.Exploited)}, finding.Aliases...), "\x00")
 		repeated := seen[key]
 		seen[key] = true
 		return repeated

@@ -98,7 +98,7 @@ func (a *api) post(t *testing.T, token, path, body string) *httptest.ResponseRec
 type object = map[string]any
 
 func goodFinding() object {
-	return object{"id": "CVE-2026-1", "aliases": []string{"GHSA-aaaa-bbbb-cccc"}, "severity": "high", "package": "deb:openssl", "url": "https://advisories.example/1"}
+	return object{"id": "CVE-2026-1", "aliases": []string{"GHSA-aaaa-bbbb-cccc"}, "severity": "high", "fix": "available", "known_exploited": true, "package": "deb:openssl", "url": "https://advisories.example/1"}
 }
 
 func goodImage(platform string) object {
@@ -252,6 +252,7 @@ func TestResultIsRefused(t *testing.T) {
 		"finding with markup":          {found("id", "CVE-1](https://evil.example)"), http.StatusUnprocessableEntity},
 		"alias with markup":            {found("aliases", []string{"<img>"}), http.StatusUnprocessableEntity},
 		"too many aliases":             {found("aliases", slices.Repeat([]string{"CVE-1"}, 501)), http.StatusUnprocessableEntity},
+		"unknown fix state":            {found("fix", "soon"), http.StatusUnprocessableEntity},
 		"unknown severity name":        {found("severity", "harmless"), http.StatusUnprocessableEntity},
 		"package with control":         {listed(object{"name": "deb:a\u202eb"}), http.StatusUnprocessableEntity},
 		"package name too long":        {listed(object{"name": "deb:" + strings.Repeat("x", 500)}), http.StatusUnprocessableEntity},

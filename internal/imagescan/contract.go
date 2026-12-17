@@ -41,6 +41,7 @@ var (
 	platformPattern   = regexp.MustCompile(`^(linux/(?:amd64|arm64))(?:/v\d(?:\.\d)?)?$`)
 	identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$`)
 	packagePattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:.`)
+	fixStates         = []facts.FixState{facts.FixAvailable, facts.NoFix, facts.WillNotFix, facts.FixUnknown}
 	severities        = []facts.Severity{facts.Critical, facts.High, facts.Moderate, facts.Low, facts.Unrated}
 )
 
@@ -191,7 +192,7 @@ func optional(text string) bool {
 func validFinding(finding advisory.Finding) bool {
 	return identifierPattern.MatchString(finding.ID) && len(finding.Aliases) <= maxAliases &&
 		!slices.ContainsFunc(finding.Aliases, func(alias string) bool { return !identifierPattern.MatchString(alias) }) &&
-		slices.Contains(severities, finding.Severity) &&
+		slices.Contains(severities, finding.Severity) && slices.Contains(fixStates, finding.Fix) &&
 		(finding.URL == "" || validAddress(finding.URL))
 }
 

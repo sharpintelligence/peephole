@@ -19,11 +19,11 @@ import (
 
 const (
 	debianInventory = `{"artifacts": [{"id": "1", "name": "openssl", "version": "3.0", "type": "deb", "foundBy": "dpkg"}], "distro": {"id": "debian"}, "source": {}, "descriptor": {}, "schema": {}}`
-	cleanDebian     = `{"matches": [], "distro": {"name": "debian"}}`
-	debianMatch     = `{"matches": [
-		{"vulnerability": {"id": "CVE-1", "severity": "Unknown", "namespace": "debian:distro:debian:12", "dataSource": "https://security.example/CVE-1"},
+	cleanDebian     = `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [], "distro": {"name": "debian"}}`
+	debianMatch     = `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [
+		{"vulnerability": {"id": "CVE-1", "severity": "Unknown", "fix": {"state": "wont-fix"}, "namespace": "debian:distro:debian:12", "dataSource": "https://security.example/CVE-1"},
 		 "relatedVulnerabilities": [{"id": "CVE-1", "severity": "High"}, {"id": "GHSA-1", "severity": "Low"}], "artifact": {"name": "openssl", "type": "deb"}},
-		{"vulnerability": {"id": "CVE-2", "severity": "Negligible", "dataSource": "http://plain.example"}, "artifact": {"name": "openssl", "type": "deb"}},
+		{"vulnerability": {"id": "CVE-2", "severity": "Negligible", "fix": {"state": "fixed"}, "dataSource": "http://plain.example"}, "artifact": {"name": "openssl", "type": "deb"}},
 		{"vulnerability": {"id": "CVE-3", "severity": ""}, "artifact": {"name": "Py_YAML", "type": "python"}}
 	], "distro": {"name": "debian"}}`
 )
@@ -128,6 +128,9 @@ func TestScan(t *testing.T) {
 	if findings[1].Severity != facts.Low || findings[1].URL != "" || findings[2].Severity != facts.Unrated || findings[2].Package != "python:py-yaml" {
 		t.Errorf("others = %+v", findings[1:])
 	}
+	if first.Fix != facts.WillNotFix || findings[1].Fix != facts.FixAvailable || findings[2].Fix != facts.FixUnknown || first.Exploited {
+		t.Errorf("fix states = %+v", findings)
+	}
 	environment, err := os.ReadFile(filepath.Join(made.directory, "environment"))
 	if err != nil || strings.Contains(string(environment), "hunter2") {
 		t.Errorf("the tools see the environment of the worker: %s, error %v", environment, err)
@@ -148,7 +151,7 @@ func TestScanOfACleanImageProvesThatThereIsData(t *testing.T) {
 		t.Errorf("probe = %s, error %v", probed, err)
 	}
 
-	static := newTools(t, map[string]string{"inventory": `{"artifacts": [{"name": "example.org/app", "type": "go-module"}]}`, "matches": `{"matches": []}`})
+	static := newTools(t, map[string]string{"inventory": `{"artifacts": [{"name": "example.org/app", "type": "go-module"}]}`, "matches": `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": []}`})
 	if contents, err := static.scanner().Scan(t.Context(), "layout", t.TempDir()); err != nil || len(contents.Findings) != 0 || contents.Packages[0].Origin != "" {
 		t.Errorf("an image without a distribution: %+v, error %v", contents, err)
 	}
@@ -161,16 +164,17 @@ func TestScanRefusesWhatItCannotJudge(t *testing.T) {
 		files map[string]string
 		want  error
 	}{
-		"no packages":               {map[string]string{"inventory": `{"artifacts": []}`}, imagescan.ErrNoPackages},
-		"probe fails":               {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
-		"package without a name":    {map[string]string{"inventory": `{"artifacts": [{"type": "deb"}]}`}, nil},
-		"syft fails":                {nil, nil},
-		"inventory is not JSON":     {map[string]string{"inventory": "hello"}, nil},
-		"inventory has no packages": {map[string]string{"inventory": "{}"}, nil},
-		"grype fails":               {map[string]string{"inventory": debianInventory}, nil},
-		"matches are not JSON":      {map[string]string{"inventory": debianInventory, "matches": "hello"}, nil},
-		"no list of matches":        {map[string]string{"inventory": debianInventory, "matches": "{}"}, nil},
-		"match without a name":      {map[string]string{"inventory": debianInventory, "matches": `{"matches": [{"vulnerability": {"namespace": "a:distro:b"}}], "distro": {"name": "debian"}}`}, nil},
+		"no packages":                {map[string]string{"inventory": `{"artifacts": []}`}, imagescan.ErrNoPackages},
+		"probe fails":                {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
+		"package without a name":     {map[string]string{"inventory": `{"artifacts": [{"type": "deb"}]}`}, nil},
+		"syft fails":                 {nil, nil},
+		"inventory is not JSON":      {map[string]string{"inventory": "hello"}, nil},
+		"inventory has no packages":  {map[string]string{"inventory": "{}"}, nil},
+		"grype fails":                {map[string]string{"inventory": debianInventory}, nil},
+		"matches are not JSON":       {map[string]string{"inventory": debianInventory, "matches": "hello"}, nil},
+		"no data about exploitation": {map[string]string{"inventory": debianInventory, "matches": `{"matches": [], "distro": {"name": "debian"}}`}, nil},
+		"no list of matches":         {map[string]string{"inventory": debianInventory, "matches": "{}"}, nil},
+		"match without a name":       {map[string]string{"inventory": debianInventory, "matches": `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [{"vulnerability": {"namespace": "a:distro:b"}}], "distro": {"name": "debian"}}`}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -213,8 +217,8 @@ func TestScanSaysWhenTheDataIsIncomplete(t *testing.T) {
 		matches, probe string
 		want           error
 	}{
-		"distribution not recognised":  {`{"matches": []}`, "", imagescan.ErrUnsupportedSystem},
-		"distribution out of support":  {`{"matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`, "", imagescan.ErrExpiredSystem},
+		"distribution not recognised":  {`{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": []}`, "", imagescan.ErrUnsupportedSystem},
+		"distribution out of support":  {`{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`, "", imagescan.ErrExpiredSystem},
 		"no data for the distribution": {cleanDebian, cleanDebian, imagescan.ErrUnsupportedSystem},
 		"data":                         {debianMatch, "", nil},
 	} {
@@ -234,7 +238,7 @@ func TestScanReadsTheFiles(t *testing.T) {
 	t.Parallel()
 
 	scan := func(source, files string) (*rootfs.Image, error) {
-		made := newTools(t, map[string]string{"matches": `{"matches": []}`, "inventory": `{"artifacts": [{"name": "a", "type": "npm", "version": "1"}], "source": ` + source + `, "files": ` + files + `}`})
+		made := newTools(t, map[string]string{"matches": `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": []}`, "inventory": `{"artifacts": [{"name": "a", "type": "npm", "version": "1"}], "source": ` + source + `, "files": ` + files + `}`})
 		scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
 		return scanned.Files, err
 	}
@@ -262,5 +266,24 @@ func TestScanReadsTheFiles(t *testing.T) {
 		if _, err := scan(broken[0], broken[1]); err == nil {
 			t.Errorf("%v was accepted", broken)
 		}
+	}
+}
+
+// TestScanRecognisesExploitedVulnerabilities uses what Grype 0.122.1 wrote
+// without a network for a program with Log4Shell, which is on CISA's list.
+func TestScanRecognisesExploitedVulnerabilities(t *testing.T) {
+	t.Parallel()
+
+	recorded, err := os.ReadFile("testdata/log4shell.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := newTools(t, map[string]string{"inventory": `{"artifacts": [{"name": "log4j-core", "version": "2.14.1", "type": "java-archive"}]}`, "matches": string(recorded)})
+	scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+	if err != nil || len(scanned.Findings) != 1 {
+		t.Fatalf("findings = %+v, error = %v", scanned.Findings, err)
+	}
+	if found := scanned.Findings[0]; !found.Exploited || found.Severity != facts.Critical || found.Fix != facts.FixAvailable || !slices.Equal(found.Aliases, []string{"CVE-2021-44228"}) {
+		t.Errorf("finding = %+v", found)
 	}
 }

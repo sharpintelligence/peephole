@@ -82,6 +82,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 		case err == nil:
 			found := Compare(scan.Images)
 			entry.Scanner, entry.ScannedAt, entry.DataFrom = scan.Scanner, scan.ScannedAt, scan.DataFrom
+			entry.Balances = found.Balances
 			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
 			entry.Lost, entry.Unreadable, entry.NotJudged = found.Lost, found.Unreadable, found.NotJudged
 			if err := e.findUses(ctx, snapshot.Subject, update, scan.Images, &entry); err != nil {

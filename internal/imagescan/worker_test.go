@@ -56,7 +56,7 @@ func (f *fakeImages) Download(_ context.Context, image registry.Image, directory
 }
 
 func found(id string) advisory.Finding {
-	return advisory.Finding{ID: id, Severity: facts.High, Package: "deb:openssl"}
+	return advisory.Finding{ID: id, Severity: facts.High, Fix: facts.NoFix, Package: "deb:openssl"}
 }
 
 func contents(findings ...advisory.Finding) imagescan.Scanned {

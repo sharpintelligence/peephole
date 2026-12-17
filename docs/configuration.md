@@ -102,7 +102,6 @@ required_checks:
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["registry.example/models/**"]
 advisories:
-  hold_introduced: low
   max_database_age: 5d
 rules:
   - name: everyday images
@@ -118,7 +117,6 @@ rules:
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
-| `advisories.hold_introduced` | The lowest severity at which a vulnerability the new image introduces holds the update: `low` (default), `moderate`, `high` or `critical`. An unknown severity always holds. |
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `rules` | What may merge. The default is nothing. |
 

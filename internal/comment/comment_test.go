@@ -75,20 +75,23 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 func TestRenderAdvisories(t *testing.T) {
 	t.Parallel()
 
-	fixed := make([]facts.Advisory, 12)
-	for index := range fixed {
-		fixed[index] = facts.Advisory{ID: "CVE-1", Severity: facts.High}
-	}
+	balance := facts.Balance{Platform: "linux/amd64", Before: facts.Counts{High: 15}, After: facts.Counts{High: 7}, New: facts.Counts{High: 3}}
+	same, other := balance, balance
+	same.Platform, other.Platform, other.After.High = "linux/arm64", "linux/arm64", 8
+	introduced := slices.Repeat([]facts.Advisory{{ID: "CVE-1", Severity: facts.High, Fix: facts.FixAvailable, Package: "a"}}, 12)
 	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
-		{Update: facts.UpdateKey{Package: "web"}, Fixed: fixed, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Unrated}}, Unchanged: fixed[:3], Lost: []string{"2 packages are gone: a, b"}, NotJudged: slices.Repeat([]string{"c`"}, 11)},
+		{Update: facts.UpdateKey{Package: "web"}, Balances: []facts.Balance{balance, same}, Introduced: introduced, Fixed: introduced[:2], Unchanged: introduced[:3], Lost: []string{"2 packages are gone: a, b"}, NotJudged: slices.Repeat([]string{"c`"}, 11)},
 		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
-		{Update: facts.UpdateKey{Package: "api"}},
+		{Update: facts.UpdateKey{Package: "api"}, Balances: []facts.Balance{balance, other}, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Low, Fix: facts.NoFix, Exploited: true, Package: "b"}}},
 	}}
 	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
 	for _, want := range []string{
-		"A list of reported fixes is not proof, and does not shorten the soak.",
-		"- `web`: 12 fixed (`CVE-1 (high)`, ", ", 2 more), 1 introduced (`x' @maintainer (unknown)`), 3 unchanged\n  - `2 packages are gone: a, b`\n  - not judged: `c'`\n", "  - not judged: and 1 more\n",
-		"- `ui` was not scanned: `the image scan took too long`\n", "- `api`: 0 fixed, 0 introduced, 0 unchanged\n",
+		"not proof, and it does not shorten the soak.",
+		"- `web`: 15 critical and high before, 7 after; 3 new, none critical\n  - of any severity: 2 no longer reported, 3 unchanged, 12 new: `CVE-1 in a (high, a fix is available)`, ", ", 2 more\n",
+		"  - `2 packages are gone: a, b`\n  - not judged: `c'`\n", "  - not judged: and 1 more\n",
+		"- `ui` was not scanned: `the image scan took too long`\n",
+		"- `api`: `linux/amd64` 15 critical and high before, 7 after; 3 new, none critical; `linux/arm64` 15 critical and high before, 8 after; 3 new, none critical\n",
+		"0 unchanged, 1 new: `x' @maintainer in b (low, no fix yet, known to be exploited)`\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q is missing in\n%s", want, text)

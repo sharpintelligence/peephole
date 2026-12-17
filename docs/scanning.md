@@ -4,12 +4,26 @@ For every image update a scanner lists the packages and known vulnerabilities of
 
 These hold the update:
 
-- A vulnerability the new image **introduces**, from the severity in `advisories.hold_introduced`. An unknown severity always holds.
+- A vulnerability the new image **introduces** that is critical or known to be exploited.
+- **More vulnerabilities** than in the old image.
 - An image that was **not scanned**.
 - A package the scanner could judge in the old image and **cannot judge** in the new one.
 - A program that is **gone although something starts it**: the repository or the image itself.
 
-Vulnerabilities that are reported as **fixed** are information only. They are what the scanner reports, not proof: the list of packages comes from the new image, so whoever publishes it can make any vulnerability disappear. A fix never shortens the soak. A person can merge an urgent one early.
+All of this is what the scanner reports, not proof: the list of packages comes from the new image, so whoever publishes it can make any vulnerability disappear. Nothing in it shortens the soak. A person can merge an urgent fix early.
+
+## When vulnerabilities hold
+
+The question is whether the new image is worse than the one that runs today. Each platform is judged on its own, and one that holds is enough.
+
+1. **Never acceptable:** a new vulnerability that is critical, or that is known to be exploited, whatever its severity. No number of fixes makes up for it. Reason `advisory-introduced`.
+2. **The balance:** if the numbers of critical vulnerabilities differ, the image with more of them is worse. If they are equal, the numbers of high ones decide in the same way. An image that is worse holds. A tie passes, also when the individual vulnerabilities are different ones. Reason `more-vulnerable`.
+
+Vulnerabilities that are moderate, low, negligible or of unknown severity never hold, unless they are known to be exploited. They are listed, with whether a fix is available. The rule is compiled in.
+
+The comment sums it up, for example "15 critical and high before, 7 after; 3 new, none critical". A scan is renewed every day and judged again at the next poll, so a hold can end and a pass can turn into a hold.
+
+Which vulnerabilities are known to be exploited comes from the list of the US agency CISA, which is part of Grype's database. The worker fails the scan if a database does not have it.
 
 ## What is not scanned
 
@@ -25,7 +39,7 @@ Only container images are scanned. An image update holds with the reason `adviso
 
 Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run.
 
-The second and third of these do not end by themselves, and the reason says so. Such an image needs a person for every update. If only the old image has the problem, the update is judged: the gap can make a known vulnerability look introduced, never hide one.
+The second and third of these do not end by themselves, and the reason says so. Such an image needs a person for every update. If only the old image has the problem, the update is judged: the gap can make the old image look better than it is, never the new one.
 
 A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. A good result is renewed every day while the pull request is open. If renewing fails, the last result counts until its data is too old.
 
@@ -55,8 +69,9 @@ Other packages without a usable version are listed as not judged.
 ## How vulnerabilities are compared
 
 - **One vulnerability, many names.** GHSA, CVE, Go, Rust and other identifiers that refer to each other count as one. An advisory that covers several CVEs is split into them, so that it cannot hide a new one.
-- **Introduced** means new in a package on at least one platform. **Fixed** means that no package has it any more on any platform.
-- **Severity.** If databases disagree, the highest severity counts for something new and the lowest for a fix. The distribution's own rating comes before others. Grype's `negligible` counts as `low`.
+- **Counted once**, however many packages have it.
+- **Introduced** means that the old image for the same platform has it in no package. One that moved to another package is unchanged. **Fixed** means that no package has it any more on any platform.
+- **Severity.** If databases disagree about a package, the distribution's own rating comes first. If packages or entries differ, the highest counts, for the old and the new image alike. Grype's `negligible` counts as `low`.
 
 ## The scan worker
 
@@ -124,7 +139,7 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
     "platform": "linux/amd64",
     "old": {
       "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
-      "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "package": "deb:libssl3", "url": "https://..."}]
+      "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "known_exploited": false, "fix": "available", "package": "deb:libssl3", "url": "https://..."}]
     },
     "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []},
     "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""}
@@ -134,7 +149,7 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
 
 There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package. `old` has `"system_unsupported": true` if the data for its distribution is incomplete. `programs.gone` lists what the old image can start and the new one cannot, by name and path; `programs` is `null` if the scanner does not list files.
 
-`severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `no-packages`, `unsupported-system`, `expired-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
+`severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `fix` is `available`, `none`, `refused` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `no-packages`, `unsupported-system`, `expired-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
 
 ### Updating Syft and Grype
 

@@ -74,19 +74,18 @@ func TestCompare(t *testing.T) {
 			unchanged:  "CVE-2/a/high",
 		},
 		{
-			name:       "a vulnerability that moved to another package is not fixed",
-			before:     findings{finding("libssl3", facts.Critical, "CVE-1")},
-			after:      findings{finding("libssl3t64", facts.Critical, "CVE-1")},
-			introduced: "CVE-1/libssl3t64/critical",
-			unchanged:  "CVE-1/libssl3/critical",
+			name:      "a vulnerability that moved to another package is not fixed",
+			before:    findings{finding("libssl3", facts.Critical, "CVE-1")},
+			after:     findings{finding("libssl3t64", facts.Critical, "CVE-1")},
+			unchanged: "CVE-1/libssl3/critical CVE-1/libssl3t64/critical",
 		},
 		{
-			name:   "databases disagree about a fix: the lowest counts",
+			name:   "databases disagree about a fix",
 			before: findings{finding("a", facts.Critical, "GHSA-aaaa-bbbb-cccc", "CVE-1"), finding("a", facts.Low, "CVE-1")},
-			fixed:  "CVE-1/a/low",
+			fixed:  "CVE-1/a/critical",
 		},
 		{
-			name:       "databases disagree about something new: the highest counts",
+			name:       "databases disagree about something new",
 			after:      findings{finding("a", facts.Low, "CVE-1"), finding("a", facts.Critical, "GHSA-aaaa-bbbb-cccc", "CVE-1")},
 			introduced: "CVE-1/a/critical",
 		},
@@ -95,7 +94,7 @@ func TestCompare(t *testing.T) {
 			before:     findings{finding("a", facts.Unrated, "CVE-1")},
 			after:      findings{finding("a", "nonsense", "CVE-2"), finding("a", facts.Critical, "CVE-3")},
 			fixed:      "CVE-1/a/unknown",
-			introduced: "CVE-2/a/unknown CVE-3/a/critical",
+			introduced: "CVE-3/a/critical CVE-2/a/unknown",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -147,5 +146,43 @@ func TestCompareAcrossPlatforms(t *testing.T) {
 	}
 	if got := summary(result.Unchanged); got != "CVE-2/a/high" {
 		t.Errorf("unchanged = %q", got)
+	}
+}
+
+func TestCompareCountsEachVulnerabilityOnce(t *testing.T) {
+	t.Parallel()
+
+	result := advisory.Compare([]advisory.Image{
+		{Platform: "linux/amd64", Old: advisory.Contents{Findings: []advisory.Finding{
+			finding("a", facts.High, "CVE-1"), finding("b", facts.Critical, "GHSA-aaaa-bbbb-cccc", "CVE-1"), finding("a", facts.High, "CVE-2"), finding("a", facts.Low, "CVE-3"),
+		}}, New: advisory.Contents{Findings: []advisory.Finding{
+			finding("b", facts.High, "CVE-2"), finding("c", facts.High, "CVE-4"), finding("d", facts.High, "CVE-4"), finding("d", facts.Critical, "CVE-5"), {ID: "CVE-6", Severity: facts.Unrated, Exploited: true, Package: "d"},
+		}}},
+		{Platform: "linux/arm64"},
+	})
+	want := []facts.Balance{
+		{Platform: "linux/amd64", Before: facts.Counts{Critical: 1, High: 1}, After: facts.Counts{Critical: 1, High: 2}, New: facts.Counts{Critical: 1, High: 1}, NewExploited: 1},
+		{Platform: "linux/arm64"},
+	}
+	if !slices.Equal(result.Balances, want) {
+		t.Errorf("balances = %+v, want %+v", result.Balances, want)
+	}
+}
+
+func TestCompareKeepsFixAndExploitation(t *testing.T) {
+	t.Parallel()
+
+	found := func(name string, fix facts.FixState, exploited bool) advisory.Finding {
+		return advisory.Finding{ID: name, Severity: facts.High, Fix: fix, Exploited: exploited, Package: "a"}
+	}
+	result := compare(nil, []advisory.Finding{
+		found("CVE-1", facts.NoFix, false), found("CVE-1", facts.FixAvailable, true), found("CVE-2", facts.FixUnknown, false), found("CVE-2", facts.WillNotFix, false), found("CVE-3", "", false),
+	})
+	var got []string
+	for _, entry := range result.Introduced {
+		got = append(got, fmt.Sprintf("%s %s %t", entry.ID, entry.Fix, entry.Exploited))
+	}
+	if want := []string{"CVE-1 available true", "CVE-2 refused false", "CVE-3 unknown false"}; !slices.Equal(got, want) {
+		t.Errorf("advisories = %q, want %q", got, want)
 	}
 }

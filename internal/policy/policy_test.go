@@ -36,7 +36,7 @@ func TestParseRefuses(t *testing.T) {
 		{"bad never-approve path", `["deploy/payments/**"]`, `["../x"]`, "never_approve_paths"},
 		{"bad never-approve package", `["registry.example/models/**",`, `["/models",`, "never_approve_packages"},
 		{"shorter soak for security", "version: 1\n", "version: 1\nsecurity_soak: {severities: [critical], soak: 0s}\n", "security_soak"},
-		{"threshold that never holds", "version: 1\n", "version: 1\nadvisories: {hold_introduced: never}\n", "advisories.hold_introduced"},
+		{"compiled rule for advisories switched off", "version: 1\n", "version: 1\nadvisories: {hold_introduced: critical}\n", "hold_introduced"},
 		{"database age without a limit", "version: 1\n", "version: 1\nadvisories: {max_database_age: 365d}\n", "advisories.max_database_age"},
 		{"database age too short", "version: 1\n", "version: 1\nadvisories: {max_database_age: 1h}\n", "advisories.max_database_age"},
 		{"duplicate rule", "name: slow", "name: images", "unique name"},

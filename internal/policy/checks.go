@@ -48,6 +48,7 @@ const (
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
+	MoreVulnerable      Code = "more-vulnerable"
 	PackagesUnjudged    Code = "packages-unjudged"
 	ProgramMissing      Code = "program-missing"
 )
@@ -106,6 +107,7 @@ var compiledChecks = []compiledCheck{
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
+	{MoreVulnerable, Hold, examination.moreVulnerable},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},
 	{ProgramMissing, Hold, examination.programMissing},
 }

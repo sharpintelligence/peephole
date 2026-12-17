@@ -1,11 +1,13 @@
 package policy_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -175,17 +177,20 @@ func compiledRefusals() []refusal {
 		{"advisory data too old", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5*day - time.Second) }},
 		{"advisory data without a date", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = time.Time{} }},
 		{"advisory data from the future", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(day) }},
-		{"brings a vulnerability of unknown severity", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
-			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Unrated, Package: "web"}}
+		{"brings a critical vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Critical, Package: "web"}}
+		}},
+		{"brings a lesser vulnerability that is exploited", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Exploited: true, Package: "web"}}
+		}},
+		{"more vulnerabilities than before", policy.MoreVulnerable, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Balances = []facts.Balance{{Platform: "linux/amd64", After: facts.Counts{High: 3}, New: facts.Counts{High: 3}}}
 		}},
 		{"a package can no longer be judged", policy.PackagesUnjudged, policy.Hold, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Unreadable = []string{"packages without a usable version in the new image: deb:openssl"}
 		}},
 		{"a program in use is gone", policy.ProgramMissing, policy.Hold, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Broken = []string{"the new image does not have curl any more"}
-		}},
-		{"brings a vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
-			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
 		}},
 	}
 }
@@ -288,18 +293,60 @@ func TestEvaluateSoak(t *testing.T) {
 	}
 }
 
-func TestIntroducedAdvisoriesHoldFromTheThreshold(t *testing.T) {
+// TestVulnerabilityRule compares real findings, so that counting and judging are tested together.
+func TestVulnerabilityRule(t *testing.T) {
 	t.Parallel()
 
-	for severity, holds := range map[facts.Severity]bool{facts.Moderate: false, facts.High: true, facts.Critical: true, facts.Unrated: true, "new": true} {
-		t.Run(string(severity), func(t *testing.T) {
+	type findings = []advisory.Finding
+	list := func(severity facts.Severity, names ...string) findings {
+		var found findings
+		for _, name := range names {
+			found = append(found, advisory.Finding{ID: name, Severity: severity, Package: "deb:a"})
+		}
+		return found
+	}
+	many := func(severity facts.Severity, count int) findings {
+		var names []string
+		for index := range count {
+			names = append(names, fmt.Sprintf("CVE-%s-%d", severity, index))
+		}
+		return list(severity, names...)
+	}
+	exploited := findings{{ID: "CVE-9", Severity: facts.Moderate, Exploited: true, Package: "deb:a"}}
+	image := func(platform string, before, after findings) advisory.Image {
+		return advisory.Image{Platform: platform, Old: advisory.Contents{Findings: before}, New: advisory.Contents{Findings: after}, Programs: &advisory.Programs{}}
+	}
+	amd64 := func(before, after findings) []advisory.Image {
+		return []advisory.Image{image("linux/amd64", before, after)}
+	}
+	for name, test := range map[string]struct {
+		images []advisory.Image
+		want   []policy.Code
+	}{
+		"nothing":                                    {amd64(nil, nil), nil},
+		"fewer high":                                 {amd64(many(facts.High, 15), list(facts.High, "CVE-1", "CVE-2", "CVE-3")), nil},
+		"as many high, but others":                   {amd64(list(facts.High, "CVE-1"), list(facts.High, "CVE-2")), nil},
+		"more high":                                  {amd64(nil, list(facts.High, "CVE-1")), []policy.Code{policy.MoreVulnerable}},
+		"fewer critical and more high":               {amd64(many(facts.Critical, 2), many(facts.High, 9)), nil},
+		"as many critical and more high":             {amd64(many(facts.Critical, 1), slices.Concat(many(facts.Critical, 1), many(facts.High, 1))), []policy.Code{policy.MoreVulnerable}},
+		"a new critical behind many fixes":           {amd64(slices.Concat(many(facts.Critical, 20), many(facts.High, 50)), list(facts.Critical, "CVE-1")), []policy.Code{policy.AdvisoryIntroduced}},
+		"more critical":                              {amd64(many(facts.High, 50), list(facts.Critical, "CVE-1")), []policy.Code{policy.AdvisoryIntroduced, policy.MoreVulnerable}},
+		"a new exploited one behind many fixes":      {amd64(many(facts.Critical, 20), exploited), []policy.Code{policy.AdvisoryIntroduced}},
+		"an exploited one that was there":            {amd64(exploited, exploited), nil},
+		"lesser and unknown ones":                    {amd64(nil, slices.Concat(many(facts.Moderate, 9), many(facts.Low, 9), many(facts.Unrated, 9))), nil},
+		"one vulnerability in several packages":      {amd64(list(facts.High, "CVE-1"), findings{{ID: "CVE-2", Severity: facts.High, Package: "deb:a"}, {ID: "GHSA-1", Aliases: []string{"CVE-2"}, Severity: facts.High, Package: "npm:b"}}), nil},
+		"one platform gets worse, the other better":  {[]advisory.Image{image("linux/amd64", many(facts.High, 9), nil), image("linux/arm64", nil, list(facts.High, "CVE-1"))}, []policy.Code{policy.MoreVulnerable}},
+		"critical on one platform, known on another": {[]advisory.Image{image("linux/amd64", list(facts.Critical, "CVE-1"), list(facts.Critical, "CVE-1")), image("linux/arm64", list(facts.Critical, "CVE-2"), list(facts.Critical, "CVE-1"))}, []policy.Code{policy.AdvisoryIntroduced}},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
+			compared := advisory.Compare(test.images)
 			snapshot := goodSnapshot()
-			snapshot.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0003", Severity: severity, Package: "npm:ui"}}
-			decision := parse(t, policyText+"advisories: {hold_introduced: high}\n").Evaluate(snapshot, goodVerdict(), now)
-			if got := slices.Contains(codes(decision), policy.AdvisoryIntroduced); got != holds {
-				t.Errorf("holds = %t, want %t", got, holds)
+			snapshot.Advisories.Updates[0].Balances, snapshot.Advisories.Updates[0].Introduced = compared.Balances, compared.Introduced
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			if got := codes(decision); !slices.Equal(got, test.want) {
+				t.Errorf("reasons = %+v, want %v", decision.Reasons, test.want)
 			}
 		})
 	}

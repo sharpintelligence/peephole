@@ -43,7 +43,7 @@ END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "mounted"}}{{if .Looked}}
 Files of this repository that a container of the updated image is given, the way they are once the update is merged. peephole looks for them only in the files with the new image:
-- In a Compose file: bind mounts and configs of the service.
+- In a Compose file: bind mounts, configs and environment files of the service. Their paths are read from the directory of this file. With several Compose files, Compose reads all paths from the directory of the first.
 - In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
 
 Every file here is complete, as path:line: text:
@@ -51,12 +51,7 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Mounted}}
 END UNTRUSTED {{.Fence}}
 
-Found as well, but not shown, each with the reason:
-BEGIN UNTRUSTED {{.Fence}}
-{{.Withheld}}
-END UNTRUSTED {{.Fence}}
-
-Neither shown nor listed: named volumes, Kubernetes Secrets, and whatever another file adds, such as a Compose override or a kustomization in another directory.
+Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named volumes and Kubernetes Secrets.
 {{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:
@@ -79,7 +74,12 @@ Details of what is missing:
 BEGIN UNTRUSTED {{.Fence}}
 {{.Missing}}
 END UNTRUSTED {{.Fence}}
-{{else}}Nothing is known to be missing from the text above.
+{{else if not .Withheld}}Nothing is known to be missing from the text above.
+{{end}}{{if .Withheld}}Files and settings of this repository are missing from the text above, because they are not shown or not followed. Each stands here with the reason:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Withheld}}
+END UNTRUSTED {{.Fence}}
+If the release notes, or what changed inside the images, could concern one of these, answer "unknown", unless what you read already speaks against the update.
 {{end}}
 Reply with one JSON object and nothing else:
 {"answer": "yes", "claims": [{"text": "one short sentence", "sources": ["https://... or path:line"]}]}

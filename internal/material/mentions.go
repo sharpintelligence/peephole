@@ -138,11 +138,11 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 	wanted := needlesFor(snapshot.Updates)
 	nearby := withPublishers(wanted, snapshot.Updates)
 	results := make([]inFile, len(files))
-	manifests := manifests{updates: snapshot.Updates, texts: map[string][]byte{}}
+	var manifests usage.Manifests
 	err = repository.contents(objects, func(object string, content []byte) {
 		for _, index := range paths[object] {
 			name := files[index].Path
-			manifests.keep(name, content)
+			manifests.Add(name, content, slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return slices.Contains(update.Files, name) }))
 			looked := wanted
 			if slices.ContainsFunc(snapshot.Files, func(changed string) bool { return path.Dir(changed) == path.Dir(name) }) {
 				looked = nearby
@@ -163,7 +163,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 	if err != nil {
 		return nil, err
 	}
-	if err := addMounted(material, repository, files, manifests); err != nil {
+	if err := addMounted(material, repository, files, mountsOf(&manifests, snapshot.Updates)); err != nil {
 		return nil, err
 	}
 	var found []fileMentions

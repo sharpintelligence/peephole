@@ -152,7 +152,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
-      "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/web.env", "withheld": "it may hold secrets"}],
+      "mounted": [{"path": "deploy/web.conf", "text": "…"}, {"path": "deploy/keys.yaml", "withheld": "it is encrypted"}],
       "gaps": [],
       "findings": [],
       "contents": []
@@ -174,12 +174,19 @@ For an action these are the steps that use it, the job of each without its other
 
 `mounted` has the configuration files that the containers of the updated images are given. Only the `breaking_changes` prompt shows them. peephole looks for them in the files with the new image:
 
-- In a Compose file: bind mounts and `configs` of the service. Paths are read from the directory of the file.
+- In a Compose file: bind mounts, `configs` and environment files (`env_file`) of the service. Paths are read from the directory of the file.
 - In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
 
-Each file is shown whole or not at all. What was found and is not shown is listed with the reason in `withheld`, in the prompt too: the path is outside the repository, depends on a variable or is not there, or the file is a link, is not text or may hold secrets. Of a directory, all files are shown or none. Environment files (`env_file`) and `secrets` of a service are never shown. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
+Each file is shown whole or not at all. An encrypted file is never shown. peephole recognises SOPS, age, git-crypt and Ansible Vault by their own marks. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
 
-A file may hold secrets if its name says so (`.env`, `*.sops.*`, `secrets/…`, `*password*` and similar), if it is encrypted, or if it has a private key, an address with a password or a setting such as `password:` with a value. This is a guess and no protection.
+What was found and is not shown, or not followed, is listed with the reason in `withheld`:
+
+- a path that is outside the repository, depends on a variable, leads through a link or is not there,
+- a link, a file that is not text, a directory whose files do not fit together, and what a Compose file declares under `secrets`,
+- a service that takes settings or volumes from another one (`extends`, `volumes_from`) and has the image on either side, and `include`,
+- a kustomization elsewhere that builds on the directory or file with the image, and a Compose file that can be used together with this one: one that names it, or one above, beside or below it with the same service.
+
+These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 

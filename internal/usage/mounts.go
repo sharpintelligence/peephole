@@ -10,7 +10,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/render"
 )
@@ -20,15 +19,19 @@ const (
 	NoContainerFound  = "no container of the image was found in this file, so what it mounts is not known"
 	PathHasVariable   = "its path depends on a variable"
 	OutsideRepository = "it is outside the repository"
-	Confidential      = "it may hold secrets"
+	DeclaredSecret    = "the Compose file declares it as a secret"
+	RemoteAddress     = "it is an address outside the repository"
 	NoFileNamed       = "no file is named for it"
 	NotGenerated      = "the kustomization next to the workload does not generate it, or does not list the workload"
 	HasLiterals       = "the kustomization sets some of its values itself"
+	TakesFromService  = "not followed: it takes settings or volumes from another service"
+	IncludesOthers    = "not followed: the Compose file includes other files"
+	IsOverlay         = "not followed: this kustomization builds on the file with the image and can add, replace or remove what is shown"
+	OtherCompose      = "not followed: this Compose file can be used together with the one that has the image, and can add, replace or remove what is shown"
 )
 
 const (
 	bindMount       = "bind"
-	composeSecrets  = "/run/secrets"
 	mountSeparator  = ":"
 	variableSign    = "$"
 	homeDirectory   = "~"
@@ -36,6 +39,8 @@ const (
 	configMapPrefix = "ConfigMap "
 	configPrefix    = "config "
 	secretPrefix    = "secret "
+	servicePrefix   = "service "
+	addressSign     = "://"
 )
 
 // Mount is something of the repository that a container is given. Path is a
@@ -48,26 +53,6 @@ type Mount struct {
 
 // fields is a mapping whose aliases and merge keys are resolved.
 type fields = map[string]any
-
-// Mounts lists what the containers of an updated image are given by the files
-// of the repository: bind mounts, configs, environment files and secrets of a
-// Compose service, and the ConfigMaps of a workload that the kustomization in
-// its directory generates from files. Other ways are not known here. The
-// kustomization may be nil.
-func Mounts(file string, content, kustomization []byte, update facts.Update) []Mount {
-	found := &mounts{file: file, directory: path.Dir(file), image: facts.Container.Canonical(update.Package)}
-	if documents, err := decodeAll(content); change.IsYAML(file) && err == nil {
-		for _, document := range documents {
-			found.composeProject(document)
-			found.workload(document)
-		}
-		found.configMaps(kustomization)
-	}
-	if !found.known {
-		found.leaveOut(file, NoContainerFound)
-	}
-	return found.list
-}
 
 func decodeAll(content []byte) ([]any, error) {
 	var documents []any
@@ -89,6 +74,7 @@ type mounts struct {
 	directory  string
 	image      string
 	known      bool
+	services   []string
 	configured []string
 	list       []Mount
 }
@@ -112,6 +98,10 @@ func (m *mounts) local(written string) {
 		m.leaveOut(written, PathHasVariable)
 		return
 	}
+	if strings.Contains(written, addressSign) {
+		m.leaveOut(written, RemoteAddress)
+		return
+	}
 	inside, err := render.Within(m.directory, written)
 	if err != nil || path.IsAbs(written) || strings.HasPrefix(written, homeDirectory) {
 		m.leaveOut(written, OutsideRepository)
@@ -133,6 +123,7 @@ func (m *mounts) composeProject(document any) {
 			continue
 		}
 		m.known = true
+		m.services = append(m.services, name)
 		for _, volume := range listOf(service["volumes"]) {
 			m.composeVolume(volume)
 		}
@@ -147,36 +138,38 @@ func (m *mounts) composeProject(document any) {
 			}
 		}
 		for _, used := range listOf(service["env_file"]) {
-			m.leaveOut(nameIn(used, "path"), Confidential)
+			m.local(nameIn(used, "path"))
 		}
 		for _, used := range listOf(service["secrets"]) {
-			m.leaveOut(secretPrefix+nameIn(used, "source"), Confidential)
+			m.leaveOut(secretPrefix+nameIn(used, "source"), DeclaredSecret)
 		}
+	}
+	for _, name := range connected(services, m.services) {
+		m.leaveOut(servicePrefix+name, TakesFromService)
+	}
+	if len(m.services) > 0 && project["include"] != nil {
+		m.leaveOut("include", IncludesOthers)
 	}
 }
 
 // composeVolume tells a path from the name of a volume as Compose does: a path
 // begins with a dot, a slash or a tilde.
 func (m *mounts) composeVolume(volume any) {
-	source, target := nameIn(volume, "source"), ""
+	source := nameIn(volume, "source")
 	if long, isLong := volume.(fields); isLong {
 		if kind := word(long, "type"); kind != bindMount {
 			return
 		}
-		target = word(long, "target")
 	} else {
-		if strings.Contains(source, variableSign) {
+		before, _, hasTarget := strings.Cut(source, mountSeparator)
+		if strings.Contains(before, variableSign) {
 			m.leaveOut(source, PathHasVariable)
 			return
 		}
-		source, target, _ = strings.Cut(source, mountSeparator)
-		if target == "" || !strings.ContainsAny(source[:min(1, len(source))], "./~") {
+		source = before
+		if !hasTarget || !strings.ContainsAny(source[:min(1, len(source))], "./~") {
 			return
 		}
-	}
-	if strings.HasPrefix(target, composeSecrets) {
-		m.leaveOut(source, Confidential)
-		return
 	}
 	m.local(source)
 }
@@ -234,12 +227,7 @@ func (m *mounts) configMapsIn(node any) {
 	}
 }
 
-func (m *mounts) configMaps(kustomization []byte) {
-	documents, err := decodeAll(kustomization)
-	var content fields
-	if err == nil && len(documents) == 1 {
-		content, _ = documents[0].(fields)
-	}
+func (m *mounts) configMaps(content fields) {
 	listed := slices.ContainsFunc(listOf(content["resources"]), func(entry any) bool {
 		written, _ := entry.(string)
 		inside, err := render.Within(m.directory, written)
@@ -301,7 +289,7 @@ func word(mapping fields, key string) string {
 	return written
 }
 
-func sortedKeys(mapping fields) []string {
+func sortedKeys[Value any](mapping map[string]Value) []string {
 	keys := make([]string, 0, len(mapping))
 	for key := range mapping {
 		keys = append(keys, key)

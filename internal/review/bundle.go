@@ -342,7 +342,10 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
 		withheld, whole := fit(describeWithheld(material))
-		if data.Withheld = withheld; !whole {
+		if data.Withheld = withheld; withheld == nothing || !data.Looked {
+			data.Withheld = ""
+		}
+		if !whole {
 			miss(MountedSection, sectionCut)
 		}
 		var details string

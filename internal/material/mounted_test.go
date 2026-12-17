@@ -46,35 +46,62 @@ func TestTheWholeConfigurationOfAServiceIsShown(t *testing.T) {
 	}
 }
 
-func TestAFileThatMayHoldSecretsIsNamedAndNeverShown(t *testing.T) {
+func TestAnEncryptedFileIsNamedAndNeverShown(t *testing.T) {
 	t.Parallel()
 
 	const canary = "canary"
 	for name, content := range map[string]string{
-		"app.sops.yaml": canary, ".env": canary, "web.env": canary, "secrets/app.yaml": canary, "credentials.json": canary, "users.htpasswd": canary, "id_ed25519": canary, "store.p12": canary,
-		"sops.yaml": canary + ": ENC[AES256_GCM,data:x]", "age.txt": "-----BEGIN AGE ENCRYPTED FILE-----\n" + canary, "server.txt": "-----BEGIN RSA PRIVATE " + "KEY-----\n" + canary, "vault.txt": "$ANSIBLE_VAULT;1.1;AES256\n" + canary,
-		"app.yaml": "admin_password: " + canary, "app.json": `{"apiKey": "` + canary + `"}`, "app.ini": "SECRET = " + canary, "below.yaml": "password:\n  " + canary, "cache.conf": "requirepass " + canary, "db.yaml": "url: postgres://shop:" + canary + "@db/shop", "proxy.conf": "Authorization: Bearer " + canary + "0123456789abc",
+		"sops.yaml": "key: ENC[AES256_GCM,data:" + canary + "]", "age.txt": "-----BEGIN AGE ENCRYPTED FILE-----\n" + canary, "age.bin": "age-encryption.org/v1\n" + canary,
+		"crypt.conf": "\x00GITCRYPT\x00" + canary, "vault.yaml": "plain: 1\nkey: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  " + canary,
 	} {
-		for mount, reason := range map[string]string{
-			"./" + name + ":/etc/x": "web/" + name + ": it may hold secrets",
-			"./:/etc/all":           "web: it is a directory with files that may hold secrets, are links or are not text",
-		} {
-			found, prompts := mountedBy(t, "'"+mount+"'", map[string]string{"web/" + name: content})
+		for _, mount := range []string{"./" + name + ":/etc/x", "./conf:/etc/all"} {
+			found, prompts := mountedBy(t, "'"+mount+"'", map[string]string{"web/" + name: content, "web/conf/" + name: content, "web/conf/plain.conf": "plain = 1"})
 			breaking := prompts[2].Text
-			if strings.Contains(breaking, canary) || !strings.Contains(breaking, reason+"\nEND UNTRUSTED") || found.obstacles != "" {
+			if strings.Contains(breaking, canary) || !strings.Contains(breaking, name+": it is encrypted\nEND UNTRUSTED") || strings.Contains(breaking, "plain.conf:1: plain = 1") != strings.Contains(mount, "conf:/etc/all") || found.obstacles != "" {
 				t.Errorf("%s: obstacles %q\n%s", mount, found.obstacles, breaking)
 			}
 		}
 	}
 }
 
-func TestSettingsWithTheirSecretElsewhereAreShown(t *testing.T) {
+func TestEveryOtherFileIsShownAsItIs(t *testing.T) {
 	t.Parallel()
 
-	const text = "password: ${PASSWORD}\npassword_file: /run/x\ntoken: \nurl: https://db:5432/x\n# the password is kept elsewhere\n"
-	found, _ := mountedBy(t, "./a.yaml:/a", map[string]string{"web/a.yaml": text})
-	if len(found.Mounted) != 1 || found.Mounted[0].Text != text {
-		t.Errorf("mounted = %+v", found.Mounted)
+	for name, text := range map[string]string{"auth.yaml": "password: example\n", ".env": "TOKEN=example\n", "secrets/app.sops.yaml": "not: encrypted\n"} {
+		found, prompts := mountedBy(t, "./"+name+":/a", map[string]string{"web/" + name: text})
+		if found.obstacles != "" || len(found.Mounted) != 1 || found.Mounted[0].Text != text || !strings.Contains(prompts[2].Text, "Nothing is known to be missing") {
+			t.Errorf("%s: mounted = %+v, obstacles %q", name, found.Mounted, found.obstacles)
+		}
+	}
+}
+
+// The old sentence has to be gone for every reason there is, because it stands
+// where a model relies on it.
+func TestWhatIsMissingIsTheLastThingSaid(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		volumes string
+		files   map[string]string
+		want    string
+	}{
+		"encrypted":          {"./a:/a", map[string]string{"web/a": "ENC[AES256_GCM,x]"}, "web/a: it is encrypted"},
+		"directory too long": {"./a:/a", map[string]string{"web/a/x": strings.Repeat("word\n", 9<<10)}, "web/a: it is a directory whose files"},
+		"link":               {"./a:/a", map[string]string{"web/a": "120000|/etc/passwd"}, "web/a: it is a link"},
+		"variable":           {"'${A}:/a'", nil, "${A}:/a: its path depends on a variable"},
+		"absent":             {"./a:/a", nil, "web/a: it is not in the repository"},
+		"outside":            {"/a:/a", nil, "/a: it is outside the repository"},
+		"another Compose":    {"", map[string]string{"web/prod.yaml": "services: {web: {ports: [80]}}"}, "web/prod.yaml: not followed: this Compose file"},
+		"another service":    {"", map[string]string{composeFile: "services: {web: {image: 'ghcr.io/acme/operator:1.2.5', extends: base}}"}, "service web: not followed"},
+	} {
+		_, prompts := mountedBy(t, test.volumes, test.files)
+		for _, prompt := range prompts {
+			_, last, _ := strings.Cut(prompt.Text, "are missing from the text above, because they are not shown or not followed.")
+			isBreaking := prompt.Question == review.BreakingChanges
+			if strings.Contains(prompt.Text, "Nothing is known to be missing") == isBreaking || strings.Contains(last, test.want) != isBreaking || strings.Contains(last, `could concern one of these, answer "unknown"`) != isBreaking {
+				t.Errorf("%s, %s:\n%s", name, prompt.Question, prompt.Text)
+			}
+		}
 	}
 }
 
@@ -97,7 +124,8 @@ func TestWhatCannotBeShownIsSaid(t *testing.T) {
 		"binary":                {"./a:/a", map[string]string{"web/a": "x\x00y"}, review.MountedFile{Path: "web/a", Withheld: "it is not text"}, ""},
 		"not UTF-8":             {"./a:/a", map[string]string{"web/a": "x\xffy"}, review.MountedFile{Path: "web/a", Withheld: "it is not text"}, ""},
 		"link":                  {"./a:/a", map[string]string{"web/a": "120000|/etc/passwd"}, review.MountedFile{Path: "web/a", Withheld: "it is a link or a submodule"}, ""},
-		"link in a directory":   {"./a:/a", map[string]string{"web/a/x": "120000|/etc/passwd"}, review.MountedFile{Path: "web/a", Withheld: "it is a directory with files that may hold secrets, are links or are not text"}, ""},
+		"link in a directory":   {"./a:/a", map[string]string{"web/a/x": "120000|/etc/passwd"}, review.MountedFile{Path: "web/a/x", Withheld: "it is a link or a submodule"}, ""},
+		"behind a link":         {"./a/x:/a", map[string]string{"web/a": "120000|../shared", "shared/x": "x"}, review.MountedFile{Path: "web/a/x", Withheld: "a directory on the way to it is a link or a submodule, which is not followed"}, ""},
 		"path outside":          {"/etc/x:/a", nil, review.MountedFile{Path: "/etc/x", Withheld: "it is outside the repository"}, ""},
 		"image of another name": {"./a:/a", map[string]string{composeFile: "services: {web: {image: $IMAGE}}\n# ghcr.io/acme/operator:1.2.5"}, review.MountedFile{Path: composeFile, Withheld: "no container of the image was found in this file, so what it mounts is not known"}, ""},
 	} {

@@ -2,16 +2,12 @@ package material
 
 import (
 	"bytes"
-	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/policy"
-	"github.com/sharpintelligence/peephole/internal/render"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
@@ -21,56 +17,34 @@ const (
 
 	mountedTooLong = "a file that a container of an updated image mounts is too long to show"
 
-	notInRepository   = "it is not in the repository"
-	notText           = "it is not text"
-	notRegular        = "it is a link or a submodule"
-	directoryTooLong  = "it is a directory whose files are too long to show together"
-	directoryWithhold = "it is a directory with files that may hold secrets, are links or are not text"
+	notInRepository  = "it is not in the repository"
+	notText          = "it is not text"
+	notRegular       = "it is a link or a submodule"
+	directoryTooLong = "it is a directory whose files are too long to show together"
+	encrypted        = "it is encrypted"
+	behindLink       = "a directory on the way to it is a link or a submodule, which is not followed"
 )
 
+// Marks of encrypted files: anywhere in a text, or at the start of a file.
 var (
-	secretName = regexp.MustCompile(`(?i)secret|credential|passw|token|private|\.env$|\.(?:p12|pfx|jks|keystore|kdbx)$|(?:^|/)(?:\.netrc|\.pgpass|id_[a-z0-9]+|kubeconfig)$`)
-
-	// secretContent finds encrypted text, private keys, and settings with
-	// such a name that have a value of their own and not one from elsewhere.
-	secretContent = regexp.MustCompile(`(?im)ENC\[AES256_GCM|-----BEGIN [A-Z ]*(?:PRIVATE KEY|MESSAGE|ENCRYPTED FILE)|\$ANSIBLE_VAULT` +
-		`|(?:passw(?:or)?d|secret|token|api[-_]?key|private[-_]?key)["']?\s*[:=][ \t]*(?:\n[ \t]+)?["']?[^\s"'$#{<]` +
-		`|^\s*\S*(?:passw(?:or)?d|secret|token|requirepass|masterauth)[ \t]+[^\s#$]` +
-		`|://[^\s/:@]*:[^\s/:@${]+@|(?:bearer|basic)\s+[a-z0-9+/_.=-]{16}`)
+	marksOfEncryption  = []string{"ENC[AES256_GCM,", "-----BEGIN AGE ENCRYPTED FILE-----", "$ANSIBLE_VAULT;"}
+	startsOfEncryption = []string{"age-encryption.org/v1\n", "\x00GITCRYPT\x00"}
 )
 
-// manifests collects the files that say what the containers of the updated
-// images are given: those with a new image, and the kustomizations beside them.
-type manifests struct {
-	updates []facts.Update
-	texts   map[string][]byte
+func isEncrypted(content []byte) bool {
+	return slices.ContainsFunc(marksOfEncryption, func(mark string) bool { return bytes.Contains(content, []byte(mark)) }) ||
+		slices.ContainsFunc(startsOfEncryption, func(start string) bool { return bytes.HasPrefix(content, []byte(start)) })
 }
 
-func (m *manifests) keep(name string, content []byte) {
-	for _, update := range m.updates {
-		for _, file := range update.Files {
-			if name == file || path.Dir(name) == path.Dir(file) && slices.Contains(render.KustomizationNames, path.Base(name)) {
-				m.texts[name] = content
-			}
-		}
-	}
-}
-
-func (m *manifests) mounts() []usage.Mount {
+// mountsOf lists what the containers of the updated images are given.
+func mountsOf(manifests *usage.Manifests, updates []facts.Update) []usage.Mount {
 	var found []usage.Mount
-	for _, update := range m.updates {
+	for _, update := range updates {
 		if update.Datasource != facts.Container {
 			continue
 		}
 		for _, file := range update.Files {
-			var kustomization []byte
-			for _, name := range render.KustomizationNames {
-				if text, present := m.texts[path.Join(path.Dir(file), name)]; present {
-					kustomization = text
-					break
-				}
-			}
-			for _, mount := range usage.Mounts(file, m.texts[file], kustomization, update) {
+			for _, mount := range manifests.Mounts(file, update) {
 				if !slices.Contains(found, mount) {
 					found = append(found, mount)
 				}
@@ -83,10 +57,9 @@ func (m *manifests) mounts() []usage.Mount {
 // addMounted shows the files that the containers of the updated images mount,
 // each as a whole or not at all. What is not shown is listed with the reason.
 // Only a file that is named itself and too long is a gap: a directory can hold
-// anything, and a file that may hold secrets can never be shown.
-func addMounted(material *review.Material, repository *kept, files []github.TreeEntry, found manifests) error {
+// anything, and an encrypted file can never be shown.
+func addMounted(material *review.Material, repository *kept, files []github.TreeEntry, mounts []usage.Mount) error {
 	material.Mounted = []review.MountedFile{}
-	mounts := found.mounts()
 	objects := map[string]bool{}
 	for _, mount := range mounts {
 		entries := below(files, mount)
@@ -110,7 +83,7 @@ func addMounted(material *review.Material, repository *kept, files []github.Tree
 		case mount.Reason != "":
 			shelf.withhold(mount.Path, mount.Reason)
 		case len(entries) == 0:
-			shelf.withhold(mount.Path, notInRepository)
+			shelf.withhold(mount.Path, whyAbsent(files, mount.Path))
 		case entries[0].Path == mount.Path:
 			shelf.file(entries[0])
 		default:
@@ -132,6 +105,13 @@ func below(files []github.TreeEntry, mount usage.Mount) []github.TreeEntry {
 		}
 	}
 	return found
+}
+
+func whyAbsent(files []github.TreeEntry, name string) string {
+	if slices.ContainsFunc(files, func(entry github.TreeEntry) bool { return !entry.Regular() && strings.HasPrefix(name, entry.Path+"/") }) {
+		return behindLink
+	}
+	return notInRepository
 }
 
 func bytesIn(entries []github.TreeEntry) int64 {
@@ -163,8 +143,8 @@ func (s *shelf) read(entry github.TreeEntry) (shown review.MountedFile, reason s
 	switch {
 	case !entry.Regular():
 		return shown, notRegular
-	case policy.HoldsSecrets(entry.Path), secretName.MatchString(entry.Path), secretContent.Match(content):
-		return shown, usage.Confidential
+	case isEncrypted(content):
+		return shown, encrypted
 	case bytes.IndexByte(content, 0) >= 0, !utf8.Valid(content):
 		return shown, notText
 	}
@@ -199,8 +179,7 @@ func (s *shelf) directory(name string, entries []github.TreeEntry) {
 		}
 		shown, reason := s.read(entry)
 		if reason != "" {
-			s.withhold(name, directoryWithhold)
-			return
+			shown = review.MountedFile{Path: review.Visible(entry.Path), Withheld: reason}
 		}
 		if size += len(shown.Lines()); size > s.left {
 			s.withhold(name, directoryTooLong)

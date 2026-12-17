@@ -29,6 +29,9 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `registry` | Downloads images by digest, in the worker |
 | `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
+| `rendering` | Finds the charts and kustomizations an update changes and what they need |
+| `render`, `renderworker`, `sandbox` | The contract with the render worker, the worker, and how it confines helm and kustomize |
+| `manifest` | Compares rendered resources |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | Verdict schema, review questions, the bundle a reviewer gets |
 | `material` | Collects the diff, release notes and mentions for that bundle |
@@ -203,6 +206,10 @@ All check runs, commit statuses and workflow runs of the head commit must be fin
 One exception can be configured: a pending commit status that the policy names in `ignored_statuses`, with its exact context and the account that must have set it. Renovate sets `renovate/stability-days` and leaves it pending on pull requests with the `stop-updating` label, which this documentation asks for so that a digest is kept through the soak; peephole measures the soak itself, so the status adds nothing. Only pending is ignored: a failed status still holds, and so does the same context set by anyone else, or by an account GitHub does not name, or a status that changed to something else while peephole looked. GitHub names the account that created each status in the list of a commit's statuses (the combined status does not); an App appears as its bot account, so the entry is that account's numeric id. A required check can never be listed, and the policy file is refused if one is. The decision lists what it ignored under "Also good to know"; the log keeps the statuses and who set them.
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
+
+## Can it be rolled back
+
+peephole renders what an update changes before and after, in a separate worker without credentials, and looks for changes that stay after a rollback. The result is the `rollback` field of the facts. It does not decide whether an update may merge. Whoever requests or performs the merge must treat everything except `reversible`, including a missing result, as not reversible. See [Which updates cannot be rolled back](rollback.md).
 
 ## When a reviewer is asked
 

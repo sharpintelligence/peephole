@@ -54,6 +54,15 @@ build:
 image:
     docker build --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}:{{version}} .
 
+# the render worker's image, with helm and kustomize
+render-worker-image:
+    docker build --target render-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-render-worker:{{version}} .
+
+# put the pinned helm and kustomize for Linux into bin/render-tools and print the variables that select them
+render-tools:
+    docker build --target render-tools --output type=local,dest=bin/render-tools .
+    @echo "export PEEPHOLE_HELM='$PWD/bin/render-tools/helm' PEEPHOLE_KUSTOMIZE='$PWD/bin/render-tools/kustomize'"
+
 # the scan worker's image, with Syft and Grype
 scan-worker-image:
     docker build --target scan-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-scan-worker:{{version}} .

@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
 
@@ -59,6 +61,14 @@ type Config struct {
 	Reviews      Reviews              `yaml:"reviews"`
 	Scan         *Scan                `yaml:"scan"`
 	Go           Go                   `yaml:"go"`
+	Rendering    *Rendering           `yaml:"rendering"`
+}
+
+// Rendering connects a render worker and says what it can render.
+type Rendering struct {
+	WorkerURL          string                      `yaml:"worker_url"`
+	NotReversibleLabel string                      `yaml:"not_reversible_label"`
+	Repositories       map[string][]rendering.Rule `yaml:"repositories"`
 }
 
 // Go lists module paths that no public service may be asked about.
@@ -221,7 +231,28 @@ func (c *Config) problems() []string {
 		err := gomodule.ValidatePattern(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
-	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems())
+	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems(), c.Rendering.problems(seen))
+}
+
+func (r *Rendering) problems(watched map[string]bool) []string {
+	if r == nil {
+		return nil
+	}
+	var found []string
+	if !validURL(r.WorkerURL) {
+		found = append(found, "rendering.worker_url must be an http or https URL")
+	}
+	for _, repository := range slices.Sorted(maps.Keys(r.Repositories)) {
+		if !watched[strings.ToLower(repository)] {
+			found = append(found, fmt.Sprintf("rendering.repositories: %q is not listed in repositories", repository))
+		}
+		for index, rule := range r.Repositories[repository] {
+			if err := rule.Validate(); err != nil {
+				found = append(found, fmt.Sprintf("rendering.repositories: %s: entry %d: %v", repository, index+1, err))
+			}
+		}
+	}
+	return found
 }
 
 func (r Report) problems() []string {

@@ -51,6 +51,7 @@ type PullRequest struct {
 	ClosedAt       *time.Time
 	Commits        int
 	ChangedFiles   int
+	Labels         []string
 }
 
 type pullResponse struct {
@@ -67,6 +68,9 @@ type pullResponse struct {
 	ChangedFiles int            `json:"changed_files"`
 	Head         branchResponse `json:"head"`
 	Base         branchResponse `json:"base"`
+	Labels       []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
 type branchResponse struct {
@@ -79,11 +83,15 @@ type branchResponse struct {
 }
 
 func (p pullResponse) pullRequest() PullRequest {
+	var labels []string
+	for _, label := range p.Labels {
+		labels = append(labels, label.Name)
+	}
 	return PullRequest{
 		Number: p.Number, Title: p.Title, Description: p.Body, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
 		Author: p.User, HeadSHA: p.Head.SHA, HeadBranch: p.Head.Ref, HeadRepository: p.Head.Repo.FullName,
 		BaseSHA: p.Base.SHA, BaseBranch: p.Base.Ref, BaseRepository: p.Base.Repo.FullName, DefaultBranch: p.Base.Repo.DefaultBranch,
-		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles,
+		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles, Labels: labels,
 	}
 }
 

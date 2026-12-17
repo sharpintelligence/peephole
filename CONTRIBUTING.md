@@ -20,6 +20,12 @@ just coverage
 just database-stop
 ```
 
+Tests of the render worker need Linux with Landlock and the pinned helm and kustomize. They are skipped unless `PEEPHOLE_HELM` and `PEEPHOLE_KUSTOMIZE` are set:
+
+```sh
+just render-tools    # prints the export line to run next
+```
+
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
 ## Conventions

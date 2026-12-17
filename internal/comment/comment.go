@@ -17,6 +17,7 @@ const (
 	nameLimit   = 120
 	detailLimit = 240
 	listLimit   = 25
+	quoteLimit  = 600
 	digestShown = 19
 )
 
@@ -57,6 +58,9 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 		}
 	}
 	text.WriteString(renderAdvisories(snapshot.Advisories))
+	if len(snapshot.Updates) == 0 {
+		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
+	}
 	write("\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", logNumber, shorten(decision.PolicyVersion))
 	return text.String()
 }

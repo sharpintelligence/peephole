@@ -28,22 +28,19 @@ required_checks:
   acme/paths:
     - {name: images, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
-protected:
-  peephole: {packages: ["registry.example/tools/peephole"], paths: ["deploy/peephole/**"]}
-  merger: {packages: ["registry.example/tools/merger"], paths: ["deploy/merger/**"]}
-  reviewer: {packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard, Model_Server], paths: ["deploy/reviewer/**"]}
+never_approve_packages: ["registry.example/models/**", "docker.io/ollama/ollama", guard]
 rules:
   - name: images
     repositories: [acme/shop]
-    datasources: [docker, npm]
+    datasources: [docker]
     packages: ["**"]
-    paths: ["deploy/**", "images/**", "web/package-lock.json"]
+    paths: ["deploy/**", "images/**"]
     kinds: [digest, patch, minor]
     soak: 7d
   - name: slow
-    datasources: [go]
-    packages: ["**"]
-    paths: ["**"]
+    datasources: [docker]
+    packages: ["registry.example/slow/**"]
+    paths: ["slow/**", "requirements/**", "**/pubspec.yaml"]
     kinds: [patch]
     soak: 14d
 `

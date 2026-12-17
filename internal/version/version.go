@@ -1,4 +1,5 @@
-// Package version compares the version numbers found in dependency pins.
+// Package version orders the version numbers found in dependency pins. What
+// it cannot prove to be newer is never called an update.
 package version
 
 import (
@@ -12,11 +13,10 @@ import (
 // Kind says how far apart two versions are.
 type Kind string
 
-// Kinds of update. Added is a package that was not there before. Unknown
-// covers downgrades, changed flavours and anything that cannot be compared.
+// Kinds of update. Digest is new content under the same version. Unknown is
+// everything that is not provably newer.
 const (
 	Digest  Kind = "digest"
-	Added   Kind = "added"
 	Patch   Kind = "patch"
 	Minor   Kind = "minor"
 	Major   Kind = "major"
@@ -24,130 +24,175 @@ const (
 )
 
 const (
-	rangeOperators  = "^~>=<! "
-	componentLimit  = 4
-	majorComponent  = 0
-	minorComponent  = 1
-	firstStableMajo = 1
+	majorComponent   = 0
+	minorComponent   = 1
+	firstStableMajor = 1
+	shortHashLength  = 7
 )
 
 var (
-	pattern    = regexp.MustCompile(`^[vV]?(\d{1,18}(?:\.\d{1,18}){0,3})([-+._]?[0-9A-Za-z][0-9A-Za-z.+_-]*)?$`)
-	pseudo     = regexp.MustCompile(`^(v\d+\.\d+\.\d+-(?:.*\.)?)(\d{14})-[0-9a-f]{12}$`)
-	digits     = regexp.MustCompile(`\d+`)
-	prerelease = regexp.MustCompile(`(?i)^[-._]?(?:(?:a|b|c|rc|alpha|beta|dev|pre|preview|canary|next|nightly|snapshot)[-.]?\d*(?:[-.+]|$)|0\.\d|\d{14}-)`)
+	pattern    = regexp.MustCompile(`^[vV]?(\d{1,18}(?:\.\d{1,18}){0,3})((?:[-+._].*)?)$`)
+	separators = regexp.MustCompile(`[-+._]`)
+	segment    = regexp.MustCompile(`^([A-Za-z]*)(\d{0,18})$`)
+	revision   = regexp.MustCompile(`^(k3s|rke2r|r)(\d{1,18})$`)
+	hash       = regexp.MustCompile(`^[0-9a-f]+$`)
+	prerelease = regexp.MustCompile(`(?i)^(?:a|b|c|rc|alpha|beta|dev|pre|preview|canary|next|nightly|snapshot|ea|test)$`)
 )
 
-// Version is a parsed version number.
+// Version is a parsed version number. The zero value has no order.
 type Version struct {
-	numbers [componentLimit]int64
+	numbers []int64
 	suffix  string
+	parts   []part
+	ordered bool
 }
 
-// Worse returns the kind that deserves more caution.
-func Worse(first, second Kind) Kind {
-	order := []Kind{Digest, Added, Patch, Minor, Major, Unknown}
-	if slices.Index(order, second) > slices.Index(order, first) {
-		return second
-	}
-	return first
+// part is one piece of a suffix, such as rc.1 or alpine3 or r5.
+type part struct {
+	word     string
+	number   int64
+	numbered bool
+	revision bool
 }
 
-// Parse reads a version, ignoring range operators in front of it.
+// Parse reads a version.
 func Parse(text string) (Version, bool) {
-	match := pattern.FindStringSubmatch(Trim(text))
+	match := pattern.FindStringSubmatch(text)
 	if match == nil {
 		return Version{}, false
 	}
 	parsed := Version{suffix: match[2]}
-	for index, component := range strings.Split(match[1], ".") {
-		number, err := strconv.ParseInt(component, 10, 64)
-		if err != nil {
-			return Version{}, false
-		}
-		parsed.numbers[index] = number
+	for component := range strings.SplitSeq(match[1], ".") {
+		parsed.numbers = append(parsed.numbers, toNumber(component))
 	}
+	parsed.parts, parsed.ordered = parseSuffix(match[2])
 	return parsed, true
 }
 
-// Trim removes the range operators and spaces in front of a version.
-func Trim(text string) string {
-	return strings.TrimSpace(strings.TrimLeft(text, rangeOperators))
+// parseSuffix splits a suffix into words and numbers. It reports false when
+// a piece is a commit hash or has no order.
+func parseSuffix(suffix string) (parts []part, ordered bool) {
+	if suffix == "" {
+		return nil, true
+	}
+	for piece := range strings.SplitSeq(separators.ReplaceAllString(suffix[1:], "."), ".") {
+		if match := revision.FindStringSubmatch(piece); match != nil {
+			parts = append(parts, part{word: match[1], number: toNumber(match[2]), numbered: true, revision: true})
+			continue
+		}
+		match := segment.FindStringSubmatch(piece)
+		if match == nil || looksLikeHash(piece) {
+			return nil, false
+		}
+		parts = append(parts, part{word: match[1], number: toNumber(match[2]), numbered: match[2] != ""})
+	}
+	return parts, true
+}
+
+// toNumber reads digits. The patterns admit at most 18 of them, which always fit; none count as zero.
+func toNumber(digits string) int64 {
+	number, _ := strconv.ParseInt(digits, 10, 64)
+	return number
+}
+
+func looksLikeHash(piece string) bool {
+	hasLetter, hasDigit := strings.ContainsAny(piece, "abcdef"), strings.ContainsAny(piece, "0123456789")
+	return hash.MatchString(piece) && hasDigit && (len(piece) == shortHashLength || len(piece) > shortHashLength && hasLetter)
 }
 
 // Prerelease reports whether the version is marked as not final.
 func (v Version) Prerelease() bool {
-	return prerelease.MatchString(v.suffix)
+	return slices.ContainsFunc(v.parts, func(piece part) bool { return prerelease.MatchString(piece.word) })
 }
 
 // Compare orders versions by their numbers and ignores the suffix.
 func (v Version) Compare(other Version) int {
-	for index, number := range v.numbers {
-		if order := cmp.Compare(number, other.numbers[index]); order != 0 {
-			return order
-		}
-	}
-	return 0
+	return slices.Compare(v.numbers, other.numbers)
 }
 
 // SameMinor reports whether both versions share their first two numbers.
 func (v Version) SameMinor(other Version) bool {
-	return v.numbers[majorComponent] == other.numbers[majorComponent] && v.numbers[minorComponent] == other.numbers[minorComponent]
+	const shared = minorComponent + 1
+	return len(v.numbers) >= shared && len(other.numbers) >= shared && slices.Equal(v.numbers[:shared], other.numbers[:shared])
 }
 
-// SameFlavour reports whether both suffixes are equal apart from their digits.
+// SameFlavour reports whether both suffixes consist of the same words.
 func (v Version) SameFlavour(other Version) bool {
-	return digits.ReplaceAllString(v.suffix, "") == digits.ReplaceAllString(other.suffix, "")
-}
-
-// pseudoTimes returns the commit times of two Go pseudo-versions that differ
-// in nothing but their commit.
-func pseudoTimes(from, to string) (before, after string, ok bool) {
-	first, second := pseudo.FindStringSubmatch(from), pseudo.FindStringSubmatch(to)
-	if first == nil || second == nil || first[1] != second[1] {
-		return "", "", false
-	}
-	return first[2], second[2], true
+	return slices.EqualFunc(v.parts, other.parts, func(first, second part) bool {
+		return first.word == second.word && first.numbered == second.numbered
+	})
 }
 
 // Classify says what kind of update leads from one version to the next. While
 // the major version is 0 a new minor version may break anything, so it counts
-// as major, and so does a later commit of a module without releases.
+// as major.
 func Classify(from, to string) Kind {
 	if from == to {
 		return Digest
 	}
-	if older, newer, ok := pseudoTimes(from, to); ok {
-		if older < newer {
-			return Major
+	before, _ := Parse(from)
+	after, _ := Parse(to)
+	if strings.Contains(before.suffix+after.suffix, "+") || !before.ordered || !after.ordered {
+		return Unknown
+	}
+	common := min(len(before.numbers), len(after.numbers))
+	for index := range common {
+		switch order := cmp.Compare(after.numbers[index], before.numbers[index]); {
+		case order < 0:
+			return Unknown
+		case order > 0:
+			return newNumber(before, after, index)
 		}
+	}
+	if len(before.numbers) != len(after.numbers) {
 		return Unknown
 	}
-	before, beforeValid := Parse(from)
-	after, afterValid := Parse(to)
-	if !beforeValid || !afterValid {
-		return Unknown
+	return newSuffix(before, after)
+}
+
+// newNumber handles a higher version number. Its flavour must not get older.
+// Only a build revision may start again.
+func newNumber(before, after Version, component int) Kind {
+	becameFinal := before.Prerelease() && after.suffix == ""
+	if !becameFinal {
+		if !before.SameFlavour(after) {
+			return Unknown
+		}
+		for index, piece := range after.parts {
+			restarts := piece.revision || prerelease.MatchString(piece.word) || index > 0 && prerelease.MatchString(after.parts[index-1].word)
+			if piece.number < before.parts[index].number && !restarts {
+				return Unknown
+			}
+		}
 	}
-	becameFinal := after.suffix == "" && before.Prerelease()
-	if !becameFinal && !after.SameFlavour(before) {
-		return Unknown
-	}
-	order := after.Compare(before)
 	switch {
-	case order < 0:
-		return Unknown
-	case order == 0 && after.suffix == before.suffix:
-		return Digest
-	case order == 0:
-		return Minor
-	case after.numbers[majorComponent] != before.numbers[majorComponent]:
+	case component == majorComponent:
 		return Major
-	case after.numbers[minorComponent] != before.numbers[minorComponent]:
-		if after.numbers[majorComponent] < firstStableMajo {
-			return Major
-		}
+	case component == minorComponent && after.numbers[majorComponent] < firstStableMajor:
+		return Major
+	case component == minorComponent:
 		return Minor
 	default:
 		return Patch
 	}
+}
+
+// newSuffix handles versions with equal numbers: a pre-release that became
+// final, or a suffix whose first different number is higher.
+func newSuffix(before, after Version) Kind {
+	if before.Prerelease() && after.suffix == "" {
+		return Minor
+	}
+	if !before.SameFlavour(after) {
+		return Unknown
+	}
+	for index, piece := range after.parts {
+		switch order := cmp.Compare(piece.number, before.parts[index].number); {
+		case order > 0:
+			return Minor
+		case order < 0:
+			return Unknown
+		}
+	}
+	return Unknown
 }

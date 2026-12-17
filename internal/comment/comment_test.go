@@ -100,6 +100,31 @@ func TestRenderAdvisories(t *testing.T) {
 	}
 }
 
+func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
+	t.Parallel()
+
+	decision := policy.Decision{Subject: subject(), Outcome: policy.NeedsPerson, CodeOutcome: policy.NeedsPerson}
+	text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Description: "Fixes `everything` @maintainer"}, 1)
+	if !strings.Contains(text, "**The bot's own words, not verified**\n\n`Update ui`\n\n`Fixes 'everything' @maintainer`\n") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}, 1); strings.Contains(text, "Update ui") {
+		t.Errorf("the title is shown beside verified updates: %s", text)
+	}
+}
+
+func TestAnApprovalHasNoReasons(t *testing.T) {
+	t.Parallel()
+
+	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}, 1)
+	if strings.Contains(text, "**Why**") || !strings.Contains(text, "**Updates**") || strings.Contains(text, "not verified**") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}, 1); strings.Contains(text, "**Updates**") {
+		t.Errorf("text = %s", text)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	t.Parallel()
 

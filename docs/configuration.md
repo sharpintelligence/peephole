@@ -100,16 +100,7 @@ required_checks:
     - {name: test, app_id: 15368}
     - {name: build image, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
-protected:
-  peephole:
-    packages: ["registry.example/tools/peephole"]
-    paths: ["deploy/peephole/**"]
-  merger:
-    packages: ["registry.example/tools/merger"]
-    paths: ["deploy/merger/**"]
-  reviewer:
-    packages: ["registry.example/models/**"]
-    paths: ["deploy/reviewer/**"]
+never_approve_packages: ["registry.example/models/**"]
 advisories:
   hold_introduced: low
   max_database_age: 5d
@@ -126,17 +117,18 @@ rules:
 | --- | --- |
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
-| `never_approve_paths` | More paths that always need a person |
-| `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
+| `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
 | `advisories.hold_introduced` | The lowest severity at which a vulnerability the new image introduces holds the update: `low` (default), `moderate`, `high` or `critical`. An unknown severity always holds. |
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `rules` | What may merge. The default is nothing. |
 
-A rule matches a package update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this package changes. The first match counts. Every direct update in a pull request needs a rule, and changed files that belong to no update must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Indirect packages wait for the longest soak of all rules.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-- `datasources`: `docker`, `github`, `go`, `helm`, `npm`, `pypi`, `crate`.
+Rules can only allow updates of container images pinned by tag and digest. Package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+
+- `datasources`: only `docker`. Anything else is refused.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
-- Package names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image, and `Foo_Bar` and `foo-bar` the same Python package. This applies to `rules`, `protected` and advisories.
+- Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
 
 The policy version in the log and in comments is the SHA-256 of the file.

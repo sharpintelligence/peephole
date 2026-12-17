@@ -3,11 +3,8 @@ package github
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"time"
 )
-
-const maxTagDepth = 3
 
 // Release is a published GitHub release. PublishedAt comes from GitHub's clock.
 type Release struct {
@@ -34,26 +31,4 @@ func (c *Client) Release(ctx context.Context, credentialRepository, upstream, ta
 		return Release{}, fmt.Errorf("read release: %w", err)
 	}
 	return release, nil
-}
-
-// TagCommit returns the commit a tag points at.
-func (c *Client) TagCommit(ctx context.Context, credentialRepository, upstream, tag string) (string, error) {
-	type target struct {
-		Object struct {
-			SHA  string `json:"sha"`
-			Type string `json:"type"`
-		} `json:"object"`
-	}
-	var found target
-	address := c.endpoint(url.Values{}, repositoryEndpoint(upstream, "git", "ref", "tags", tag)...)
-	for range maxTagDepth {
-		if _, err := c.get(ctx, credentialRepository, address, &found); err != nil {
-			return "", fmt.Errorf("read tag: %w", err)
-		}
-		if found.Object.Type == "commit" {
-			return found.Object.SHA, nil
-		}
-		address = c.endpoint(nil, repositoryEndpoint(upstream, "git", "tags", found.Object.SHA)...)
-	}
-	return "", fmt.Errorf("read tag: %w", ErrIncomplete)
 }

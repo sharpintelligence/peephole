@@ -58,9 +58,6 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	logger.InfoContext(ctx, "database is ready", "applied_migrations", applied)
-	if err := rules.ReadyToApprove(); err != nil {
-		logger.WarnContext(ctx, "the policy does not name everything that needs a person", "error", err)
-	}
 
 	gitHub, err := github.New(github.Options{APIURL: settings.GitHub.APIURL, Credentials: credentials(settings)})
 	if err != nil {
@@ -69,8 +66,8 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	registry := &metrics.Registry{}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
-		Releases:     upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now),
-		Enrichers:    []controller.Enricher{imageScan(settings, database, logger)},
+		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
+		Enrichers:    enrichers(settings, database, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})

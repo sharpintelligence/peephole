@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	reasonNotConfigured = "no scan worker is configured"
-	reasonNoDigest      = "the old and the new image must both be pinned by digest"
-	reasonUnfinished    = "the image scan has not finished"
+	reasonNoDigest   = "the old and the new image must both be pinned by digest"
+	reasonUnfinished = "the image scan has not finished"
 )
 
 // State is what is known about a target. Report is the latest success, Failure
@@ -37,9 +36,6 @@ type Source struct {
 
 // Scan implements advisory.Source.
 func (s *Source) Scan(ctx context.Context, update facts.Update) (advisory.Scan, error) {
-	if s.Scans == nil {
-		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNotConfigured}
-	}
 	if !digestPattern.MatchString(update.OldDigest) || !digestPattern.MatchString(update.NewDigest) {
 		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNoDigest}
 	}

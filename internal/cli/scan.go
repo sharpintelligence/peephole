@@ -16,6 +16,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/config"
+	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
@@ -132,12 +133,15 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 	}, nil
 }
 
-func imageScan(settings *config.Config, database *store.Store, logger *slog.Logger) *advisory.Enricher {
-	images := &imagescan.Source{}
-	if settings.Scan != nil {
-		images.Scans, images.Platforms = database, settings.Scan.Platforms
+// enrichers lists what adds facts about a pull request. It is empty without a
+// scan worker, and then every update is unscanned and holds.
+func enrichers(settings *config.Config, database *store.Store, logger *slog.Logger) []controller.Enricher {
+	if settings.Scan == nil {
+		return nil
 	}
-	return &advisory.Enricher{Images: images, Logger: logger}
+	return []controller.Enricher{&advisory.Enricher{
+		Images: &imagescan.Source{Scans: database, Platforms: settings.Scan.Platforms}, Logger: logger,
+	}}
 }
 
 func withScanAPI(base http.Handler, settings *config.Config, rules *policy.Policy, database *store.Store, registry *metrics.Registry, logger *slog.Logger) http.Handler {

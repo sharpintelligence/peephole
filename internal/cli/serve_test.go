@@ -47,9 +47,12 @@ func TestConfigValidate(t *testing.T) {
 		output string
 	}{
 		{"valid", []string{"config", "validate", "--config", filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid, policy sha256:"},
-		{"valid with a gap", []string{"config", "validate", "--config=" + filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "note: shadow mode cannot end"},
+		{"valid with an equals sign", []string{"config", "validate", "--config=" + filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid"},
 		{"invalid", []string{"config", "validate", "--config", filepath.Join(directory, "bad.yaml")}, cli.ExitFailure, "version must be 1"},
 		{"no file", []string{"config", "validate"}, cli.ExitUsage, "needs --config"},
+		{"empty file name", []string{"config", "validate", "--config="}, cli.ExitUsage, "needs --config"},
+		{"another flag", []string{"config", "validate", "--file", "x"}, cli.ExitUsage, "needs --config"},
+		{"another action", []string{"config", "show"}, cli.ExitUsage, "needs the action"},
 		{"no action", []string{"config"}, cli.ExitUsage, "needs the action"},
 		{"serve without a file", []string{"serve"}, cli.ExitUsage, "needs --config"},
 		{"serve with an invalid file", []string{"serve", "--config", filepath.Join(directory, "bad.yaml")}, cli.ExitFailure, "version must be 1"},
@@ -151,10 +154,10 @@ func TestServe(t *testing.T) {
 		_, _ = io.WriteString(writer, "[]")
 	}))
 	t.Cleanup(gitHub.Close)
-	for name, test := range map[string]struct{ credentials, result string }{
-		"token file":     {"token_file: TOKEN", "ok"},
-		"token endpoint": {"token_endpoint: {url: \"" + gitHub.URL + "/broker\", bearer_file: TOKEN}", "ok"},
-		"app":            {"app: {app_id: \"1\", private_key_file: TOKEN}", "failed"},
+	for name, test := range map[string]struct{ credentials, result, logged string }{
+		"token file":     {"token_file: TOKEN", "ok", ""},
+		"token endpoint": {"token_endpoint: {url: \"" + gitHub.URL + "/broker\", bearer_file: TOKEN}", "ok", ""},
+		"app":            {"app: {app_id: \"1\", private_key_file: TOKEN}", "failed", "holds no PEM block"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -188,6 +191,9 @@ func TestServe(t *testing.T) {
 			if got := <-code; got != cli.ExitSuccess {
 				t.Errorf("exit code = %d\n%s", got, logs.String())
 			}
+			if !strings.Contains(logs.String(), test.logged) {
+				t.Errorf("the log does not say %q:\n%s", test.logged, logs.String())
+			}
 			if strings.Contains(logs.String(), "secret") {
 				t.Errorf("the log holds a token:\n%s", logs.String())
 			}
@@ -200,16 +206,17 @@ func TestServeFailsWhenItCannotStart(t *testing.T) {
 
 	broken := storetest.DatabaseURL(t)
 	for name, test := range map[string]struct{ listen, database, want string }{
-		"address in use":      {"256.0.0.1:1", storetest.DatabaseURL(t), "listen"},
-		"database down":       {":0", "postgres://nobody@127.0.0.1:1/none", "connect to database"},
-		"schema does not fit": {":0", strings.Replace(broken, "search_path=", "search_path=missing_", 1), "migrate"},
+		"API URL with a query": {":0", storetest.DatabaseURL(t), "invalid GitHub API URL"},
+		"address in use":       {"256.0.0.1:1", storetest.DatabaseURL(t), "listen"},
+		"database down":        {":0", "postgres://nobody@127.0.0.1:1/none", "connect to database"},
+		"schema does not fit":  {":0", strings.Replace(broken, "search_path=", "search_path=missing_", 1), "migrate"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := writeFiles(t, map[string]string{"policy.yaml": policyText, "db": test.database})
 			path := filepath.Join(directory, "config.yaml")
-			if err := os.WriteFile(path, []byte(configText(test.listen, "https://api.example", filepath.Join(directory, "db"), "token_file: /token")), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte(configText(test.listen, map[bool]string{true: "https://api.example/?a=b", false: "https://api.example"}[strings.HasPrefix(name, "API")], filepath.Join(directory, "db"), "token_file: /token")), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			var stderr lockedBuffer

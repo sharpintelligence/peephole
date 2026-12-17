@@ -345,9 +345,8 @@ func TestSourceGivesAReasonForEveryUnscannedImage(t *testing.T) {
 	} {
 		reason(&imagescan.Source{Scans: &wanted{state: imagescan.State{Failure: failure}}}, pinned)
 	}
-	reason(&imagescan.Source{}, pinned)
 	reason(&imagescan.Source{Scans: &wanted{}}, facts.Update{Package: asked.Image, NewDigest: asked.NewDigest})
-	if len(reasons) != 12 {
+	if len(reasons) != 11 {
 		t.Errorf("%d different reasons: %v", len(reasons), slices.Collect(maps.Keys(reasons)))
 	}
 	if _, err := (&imagescan.Source{Scans: &wanted{err: errors.New("down")}}).Scan(t.Context(), pinned); err == nil {

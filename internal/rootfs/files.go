@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Types of entry, as Syft names them. Others are devices and the like.
@@ -100,12 +101,24 @@ const (
 // package anywhere else, such as in /etc, changes how the system is set up.
 var programDirectories = regexp.MustCompile(`^/(?:usr|bin|sbin|lib|lib32|lib64|libx32)/`)
 
-// Add records a path of the image.
+// Add records a path of the image. Names that are not valid UTF-8 arrive with
+// a replacement character, which can hide that two names differ.
 func (i *Image) Add(name string, entry Entry) {
-	i.entries[path.Clean(name)] = entry
+	name = path.Clean(name)
+	_, twice := i.entries[name]
+	if twice || strings.ContainsRune(name+entry.Target, utf8.RuneError) {
+		i.unclear = true
+	}
+	i.entries[name] = entry
 	if entry.Type == Link {
 		i.AddLink(name, entry.Target)
 	}
+}
+
+// IsClear is false if two files may stand under one name, or if a name or the
+// target of a link cannot be told from another. Then nobody knows what differs.
+func (i *Image) IsClear() bool {
+	return !i.unclear
 }
 
 // reaches reports whether a path leads to something that is there.

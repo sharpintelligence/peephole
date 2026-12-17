@@ -593,3 +593,30 @@ func TestTheSameImageAgain(t *testing.T) {
 		t.Error("a device in both images was taken as the same")
 	}
 }
+
+func TestNamesThatAreNotValidText(t *testing.T) {
+	t.Parallel()
+
+	file := func(content string) imageFile { return imageFile{content: content, mode: 0o644} }
+	for name, test := range map[string]struct{ before, after map[string]imageFile }{
+		"one more":              {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xff": file("a"), "srv/a\xfe": file("a")}},
+		"another one":           {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xfe": file("a")}},
+		"the same":              {map[string]imageFile{"srv/a\xff": file("a")}, map[string]imageFile{"srv/a\xff": file("a")}},
+		"target of a link":      {map[string]imageFile{"srv/a": {link: "b\xff"}}, map[string]imageFile{"srv/a": {link: "b\xfe"}}},
+		"only in the old image": {map[string]imageFile{"srv/a\xff": file("a")}, nil},
+		"only in the new image": {nil, map[string]imageFile{"srv/a\xff": file("a")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u4")
+			maps.Copy(old.forged, test.before)
+			maps.Copy(current.forged, test.after)
+			rebuild := judged(t, old, current)
+			unknown := slices.ContainsFunc(rebuild.Against, func(objection facts.ImageChange) bool { return objection.Kind == facts.FilesUnknown })
+			if rebuild.Explained() || rebuild.Identical || !unknown {
+				t.Errorf("rebuild = %+v", rebuild)
+			}
+		})
+	}
+}

@@ -55,6 +55,30 @@ func TestLoadMigrationsRefusesPlaceholders(t *testing.T) {
 	}
 }
 
+func TestEmbeddedMigrationsLoad(t *testing.T) {
+	t.Parallel()
+
+	migrations, err := loadMigrations(migrationFiles)
+	if err != nil || len(migrations) == 0 {
+		t.Fatalf("%d migrations, %v", len(migrations), err)
+	}
+}
+
+func TestChecksumIgnoresLineEndings(t *testing.T) {
+	t.Parallel()
+
+	load := func(script string) []byte {
+		migrations, err := loadMigrations(fstest.MapFS{"migrations/0001_a.sql": {Data: []byte(script)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return migrations[0].sum
+	}
+	if unix, windows := load("CREATE TABLE a (\n id integer\n)\n"), load("CREATE TABLE a (\r\n id integer\r\n)\r\n"); string(unix) != string(windows) {
+		t.Errorf("checksums differ: %x %x", unix, windows)
+	}
+}
+
 func TestLoadMigrationsChecksumsTheFile(t *testing.T) {
 	t.Parallel()
 

@@ -128,6 +128,7 @@ func TestMigrateRefusesToStartOnAMismatch(t *testing.T) {
 		"changed file":           {`UPDATE schema_migrations SET checksum = '\x00'::bytea WHERE number = 1`, store.ErrChangedMigration, "migration 1 (0001_initial.sql)"},
 		"missing checksum":       {`UPDATE schema_migrations SET checksum = NULL WHERE number = 2`, store.ErrMissingChecksum, "migration 2 (0002_image_scans.sql)"},
 		"number from the future": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (999, 'future', '\x00')`, store.ErrNewerSchema, "migration 999 (future)"},
+		"gap in the numbers":     {`DELETE FROM schema_migrations WHERE number = 1`, store.ErrMissingMigration, "migration 1 (0001_initial.sql) is missing"},
 		"number below the first": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (0, 'zero', '\x00')`, store.ErrUnknownMigration, "migration 0 (zero)"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -145,7 +146,7 @@ func TestMigrateRefusesToStartOnAMismatch(t *testing.T) {
 	}
 }
 
-func TestMigrateAddsTheChecksumColumnToAnOlderTable(t *testing.T) {
+func TestMigrateRefusesATableWithoutTheChecksumColumn(t *testing.T) {
 	t.Parallel()
 
 	databaseURL := storetest.DatabaseURL(t)

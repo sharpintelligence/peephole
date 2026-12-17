@@ -40,7 +40,7 @@ func fill(text string) string {
 }
 
 func edited(path, before, after string) change.File {
-	return change.File{Path: path, Status: "modified", Before: []byte(fill(before)), After: []byte(fill(after))}
+	return change.File{Path: path, Status: "modified", Regular: true, Before: []byte(fill(before)), After: []byte(fill(after))}
 }
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {

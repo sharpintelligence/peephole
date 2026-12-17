@@ -22,7 +22,6 @@ import (
 const (
 	apiVersion         = "2022-11-28"
 	mediaType          = "application/vnd.github+json"
-	rawMediaType       = "application/vnd.github.raw+json"
 	userAgent          = "peephole"
 	requestTimeout     = 30 * time.Second
 	maxResponseBytes   = 32 << 20

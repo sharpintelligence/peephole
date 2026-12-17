@@ -64,6 +64,8 @@ FROM registry.example/acme/runtime:3.0.0@{registry.example/acme/runtime:3.0.0}
 COPY --from=build /out /app
 `
 	application = `
+apiVersion: argoproj.io/v1alpha1
+kind: Application
 spec:
   source:
     repoURL: https://charts.example/stable/
@@ -79,6 +81,8 @@ dependencies:
     version: 1.2.3
 `
 	helmRelease = `
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
 spec:
   chart:
     spec:
@@ -103,7 +107,7 @@ func genuineChanges() map[string]source {
 		"workload":  bumped("deploy/web.yaml", workload),
 		"kustomize": bumped("deploy/kustomization.yaml", kustomization),
 		"values":    bumped("deploy/values.yml", values),
-		"variables": bumped("vars/main.yml", variables),
+		"variables": bumped("deploy/values-extra.yml", variables),
 		"docker":    bumped("images/web/Dockerfile", dockerfile),
 	}
 }

@@ -23,14 +23,18 @@ const (
 	lineBreak      = "\n"
 )
 
-// File is one changed file. Before and After hold the whole content of the
-// files NeedsContent asks for.
+// File is one changed file. SHA is its new git object. For the files
+// NeedsContent asks for, Before and After hold the whole content. Regular
+// says that the path is a plain file on both sides, with the same mode, and
+// not a link or a submodule.
 type File struct {
-	Path   string
-	Status string
-	Patch  string
-	Before []byte
-	After  []byte
+	Path    string
+	SHA     string
+	Status  string
+	Patch   string
+	Regular bool
+	Before  []byte
+	After   []byte
 }
 
 // Result is what the change says.
@@ -78,7 +82,7 @@ func readerFor(file File) (reader, bool) {
 	case file.Status != statusModified:
 		return nil, false
 	case path.Ext(base) == ".yaml", path.Ext(base) == ".yml":
-		return readYAML, true
+		return yamlReaderFor(base), true
 	case dockerfileName.MatchString(base):
 		return readDockerfile, true
 	default:
@@ -104,12 +108,15 @@ func Analyze(files []File) Result {
 		case !readable:
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: fmt.Sprintf("(file %s) peephole does not read changes like this", file.Status)})
 			continue
+		case !file.Regular:
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file mode) it is a link or submodule, or its mode changed"})
+			continue
 		case len(file.Before) == 0 || len(file.After) == 0:
 			result.Incomplete = append(result.Incomplete, "content of "+file.Path)
 			continue
 		}
 		if bytes.Equal(file.Before, file.After) {
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file mode) the file changed but its content did not"})
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(no difference) the file is listed as changed but its content is the same"})
 			continue
 		}
 		pins, problems := read(file.Before, file.After)

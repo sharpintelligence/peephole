@@ -32,6 +32,10 @@ tidy-check:
 test *args:
     go test -race -shuffle=on -count=1 {{args}} ./...
 
+# check the code against the synthetic updates, or score a reviewer: just replay -- ./review.sh
+replay *args:
+    go run ./cmd/peephole replay run --cases cases/synthetic {{args}}
+
 coverage:
     go test -race -coverprofile=coverage.out ./...
     go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'

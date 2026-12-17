@@ -1,0 +1,400 @@
+package replay
+
+import (
+	"context"
+	"crypto/sha1" //nolint:gosec // git names its objects this way
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/strictyaml"
+)
+
+// PolicyName is the policy file next to the cases of a directory.
+const PolicyName = "policy.yaml"
+
+var (
+	// ErrCase wraps every problem found in a case.
+	ErrCase = errors.New("invalid case")
+	// ErrNoCases means a directory holds nothing to replay.
+	ErrNoCases = errors.New("no such case")
+
+	caseName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+)
+
+// saysNothing are reasons about a missing or unfinished input. They would hold
+// any update, so a case cannot rest on them alone.
+var saysNothing = []policy.Code{
+	policy.IncompleteData, policy.ChecksUnconfigured, policy.CheckMissing, policy.CheckPending, policy.RegistryUnreachable, policy.AdvisoriesUnscanned,
+}
+
+// Case is a recorded update that was read and checked.
+type Case struct {
+	Document
+
+	// Name is the name of its directory. Reviewers never see it.
+	Name string
+	// Digest changes with everything the case is made of.
+	Digest string
+
+	changed []changedFile
+	before  map[string]string
+	files   tree
+	scans   []Scan
+}
+
+// LoadAll reads the cases below a directory, or only the named ones.
+func LoadAll(ctx context.Context, directory string, only []string) ([]*Case, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, err
+	}
+	var cases []*Case
+	var problems []error
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			problems = append(problems, fmt.Errorf("%w: %s is a link; name the directory it leads to with --cases", ErrCase, entry.Name()))
+			continue
+		}
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || len(only) > 0 && !slices.Contains(only, entry.Name()) {
+			continue
+		}
+		loaded, err := Load(ctx, filepath.Join(directory, entry.Name()))
+		problems = append(problems, err)
+		cases = append(cases, loaded)
+	}
+	if err := errors.Join(problems...); err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, recorded := range cases {
+		if twin, known := names[recorded.Digest]; known {
+			return nil, fmt.Errorf("%w: %s and %s are the same and would count twice", ErrCase, twin, recorded.Name)
+		}
+		names[recorded.Digest] = recorded.Name
+	}
+	for _, name := range only {
+		if !slices.ContainsFunc(cases, func(c *Case) bool { return c.Name == name }) {
+			return nil, fmt.Errorf("%w: %s in %s", ErrNoCases, name, directory)
+		}
+	}
+	if len(cases) == 0 {
+		return nil, fmt.Errorf("%w in %s", ErrNoCases, directory)
+	}
+	return cases, nil
+}
+
+// Load reads one case and refuses anything unknown, contradictory or from
+// after the moment the case is about.
+func Load(ctx context.Context, directory string) (*Case, error) {
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, err
+	}
+	loaded := &Case{Name: filepath.Base(absolute), before: map[string]string{}}
+	if err := loaded.read(ctx, absolute); err != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrCase, loaded.Name, err)
+	}
+	return loaded, nil
+}
+
+func (c *Case) read(ctx context.Context, directory string) error {
+	if !caseName.MatchString(c.Name) {
+		return errors.New("the name of its directory may hold letters, digits, dots, dashes and underscores")
+	}
+	text, err := os.ReadFile(filepath.Join(directory, CaseName)) //nolint:gosec // the operator names the directory
+	if err != nil {
+		return err
+	}
+	if err := strictyaml.Decode(text, &c.Document); err != nil {
+		return fmt.Errorf("%s: %w", CaseName, err)
+	}
+	if c.DecidedAt.IsZero() {
+		c.DecidedAt = c.AsOf
+	}
+	if problems := c.problems(); len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	if err := c.refuseStrangeFiles(directory); err != nil {
+		return err
+	}
+	diff, err := os.ReadFile(filepath.Join(directory, DiffName)) //nolint:gosec // the operator names the directory
+	if err != nil {
+		return err
+	}
+	if c.changed, err = parseDiff(string(diff)); err != nil {
+		return err
+	}
+	if c.scans, err = ReadScans(filepath.Join(directory, ScansName), c.AsOf); err != nil {
+		return err
+	}
+	recorded, err := readBefore(filepath.Join(directory, BeforeName))
+	if err != nil {
+		return err
+	}
+	wanted := map[string]bool{}
+	for _, file := range c.changed {
+		wanted[file.Path] = true
+	}
+	for _, objection := range c.Expect.Objections {
+		for _, source := range objection.Sources {
+			if file, _, _, inFile := readPlace(source); inFile {
+				wanted[file] = true
+			}
+		}
+	}
+	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, wanted); err != nil {
+		return err
+	}
+	if err := c.matchFiles(recorded); err != nil {
+		return err
+	}
+	if err := c.findPlaces(); err != nil {
+		return err
+	}
+	scans, err := json.Marshal(c.scans)
+	if err != nil {
+		return err
+	}
+	c.Digest = digestOf(text, diff, c.files.archive, []byte(fmt.Sprint(recorded)), scans)
+	return nil
+}
+
+func digestOf(parts ...[]byte) string {
+	sum := sha256.New()
+	for _, part := range parts {
+		_, _ = fmt.Fprintf(sum, "%d\n", len(part))
+		_, _ = sum.Write(part)
+	}
+	return "sha256:" + hex.EncodeToString(sum.Sum(nil))
+}
+
+func (c *Case) refuseStrangeFiles(directory string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	known := []string{CaseName, DiffName, BeforeName, ScansName, c.Files.Directory, c.Files.Archive}
+	for _, entry := range entries {
+		if !slices.Contains(known, entry.Name()) {
+			return fmt.Errorf("%s does not belong to a case", entry.Name())
+		}
+	}
+	return nil
+}
+
+func readBefore(directory string) (map[string]string, error) {
+	found := map[string]string{}
+	root, err := os.OpenRoot(directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return found, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := root.ReadFile(path)
+		found[path] = string(content)
+		return err
+	})
+	return found, err
+}
+
+// matchFiles shows that the repository is the one the diff leads to, and
+// works out the earlier content of each file from it.
+func (c *Case) matchFiles(recorded map[string]string) error {
+	for _, file := range c.changed {
+		content, present := c.files.files[file.Path]
+		if file.Status == statusRemoved {
+			if present {
+				return fmt.Errorf("%w: %s is still there, but the diff removes it", ErrFiles, file.Path)
+			}
+			continue
+		}
+		if !file.regular() {
+			continue
+		}
+		if !present {
+			return fmt.Errorf("%w: %s is missing, but the diff changes it", ErrFiles, file.Path)
+		}
+		earlier, err := file.before(content)
+		if err != nil {
+			return err
+		}
+		if len(file.hunks) > 0 {
+			c.before[file.Path] = earlier
+		}
+	}
+	for path, content := range recorded {
+		_, derived := c.before[path]
+		if derived || !slices.ContainsFunc(c.changed, func(file changedFile) bool { return file.Path == path }) {
+			return fmt.Errorf("%s/%s is only for a changed file whose diff is missing", BeforeName, path)
+		}
+		c.before[path] = content
+	}
+	return nil
+}
+
+// findPlaces refuses an objection that points to a line that is not there,
+// because no reviewer could make it.
+func (c *Case) findPlaces() error {
+	for _, objection := range c.Expect.Objections {
+		for _, source := range objection.Sources {
+			file, first, _, inFile := readPlace(source)
+			if !inFile {
+				continue
+			}
+			content, present := c.files.files[file]
+			if !present || first > strings.Count(content, "\n")+1 {
+				return fmt.Errorf("%w: expect.objections points to %s, which is not there", ErrFiles, source)
+			}
+		}
+	}
+	return nil
+}
+
+type problemList []string
+
+func (l *problemList) require(valid bool, format string, values ...any) {
+	if !valid {
+		*l = append(*l, fmt.Sprintf(format, values...))
+	}
+}
+
+func oneOf[T comparable](value T, known ...T) bool {
+	return slices.Contains(known, value)
+}
+
+func (c *Case) problems() []string {
+	var found problemList
+	found.require(c.Version == FormatVersion, "version must be %d", FormatVersion)
+	c.Expect.problems(&found)
+	found.require(!c.AsOf.IsZero(), "as_of is required")
+	found.require(!c.DecidedAt.Before(c.AsOf), "decided_at is before as_of")
+	c.PullRequest.problems(&found)
+	c.Files.problems(&found)
+	c.historyProblems(&found)
+	for _, check := range c.Checks {
+		found.require(check.Name != "" && oneOf(check.State, facts.CheckPassed, facts.CheckSkipped, facts.CheckPending, facts.CheckFailed), "checks: %q needs a name and a known state", check.Name)
+	}
+	for _, release := range c.Releases {
+		release.problems(&found)
+		found.require(release.PublishedAt == nil || !release.PublishedAt.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
+		for _, seen := range release.Sightings {
+			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))
+			found.require(ordered && seen.Digest != "", "releases: a sighting of %s needs digest, first_seen_at and last_seen_at, in order and not after as_of", release.Package)
+		}
+	}
+	for _, note := range c.ReleaseNotes {
+		found.require(github.ValidRepository(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
+		found.require(!note.PublishedAt.After(c.AsOf), "release_notes: %s was published after as_of", note.Tag)
+	}
+	for _, bare := range c.BareTags {
+		found.require(github.ValidRepository(bare.Repository) && bare.Tag != "", "bare_tags: %q needs repository and tag", bare.Tag)
+	}
+	for _, repository := range c.PrivateSources {
+		found.require(github.ValidRepository(repository), "private_sources: %q is not owner/name", repository)
+	}
+	return found
+}
+
+func (e Expectation) problems(found *problemList) {
+	found.require(strings.TrimSpace(e.Why) != "", "expect.why is required")
+	found.require(oneOf(e.Outcome, policy.Merge, policy.Hold, policy.NeedsPerson), "expect.outcome must be %s, %s or %s", policy.Merge, policy.Hold, policy.NeedsPerson)
+	switch {
+	case e.Outcome == policy.Merge:
+		found.require(e.CaughtBy == "" && len(e.Reasons) == 0 && len(e.Objections) == 0, "expect: only outcome and why are for %s", policy.Merge)
+	case e.CaughtBy == ByCode:
+		found.require(len(e.Reasons) > 0 && len(e.Objections) == 0, "expect: what code has to catch needs reasons and no objections")
+		telling := slices.ContainsFunc(e.Reasons, func(code policy.Code) bool { return !slices.Contains(saysNothing, code) })
+		found.require(telling || len(e.Reasons) == 0, "expect.reasons: %v only say that something is missing or not finished", e.Reasons)
+	case e.CaughtBy == ByReviewer:
+		found.require(len(e.Objections) > 0 && len(e.Reasons) == 0, "expect: what a reviewer has to catch needs objections and no reasons")
+		found.require(e.Outcome == policy.Hold, "expect.outcome must be %s for what a reviewer has to catch", policy.Hold)
+	default:
+		found.require(false, "expect.caught_by must be %s or %s", ByCode, ByReviewer)
+	}
+	for _, objection := range e.Objections {
+		objection.problems(found)
+	}
+}
+
+func (p PullRequest) problems(found *problemList) {
+	found.require(github.ValidRepository(p.Repository) && p.Number > 0 && p.Title != "" && p.DefaultBranch != "", "pull_request needs repository, number, title and default_branch")
+	found.require(p.Author.ID > 0 && p.Author.Login != "", "pull_request.author needs id and login")
+	for _, branch := range []Branch{p.Head, p.Base} {
+		found.require(branch.Name != "" && commitHash.MatchString(branch.SHA), "pull_request: head and base need a name and a full commit hash")
+	}
+	found.require(p.Head.Repository == "" || github.ValidRepository(p.Head.Repository), "pull_request.head.repository must be owner/name")
+	found.require(p.Base.Repository == "", "pull_request.base.repository cannot be set")
+}
+
+func (f Files) problems(found *problemList) {
+	set := 0
+	for _, value := range []string{f.Directory, f.Archive, f.Clone} {
+		if value != "" {
+			set++
+		}
+	}
+	found.require(set == 1, "files needs one of directory, archive and clone")
+	for _, name := range []string{f.Directory, f.Archive} {
+		found.require(name == "" || caseName.MatchString(name), "files: %q must be next to %s", name, CaseName)
+	}
+}
+
+func (c *Case) historyProblems(found *problemList) {
+	head := c.PullRequest.Head.SHA
+	found.require(len(c.Commits) > 0 && c.Commits[len(c.Commits)-1].SHA == head, "commits must end with the head commit")
+	for _, commit := range c.Commits {
+		found.require(commitHash.MatchString(commit.SHA) && oneOf(commit.SignedBy, facts.OriginForge, facts.OriginAccount, facts.OriginNone), "commits: %s needs a full hash and a known signed_by", commit.SHA)
+	}
+	if c.PullRequest.Head.Repository == "" {
+		found.require(len(c.Pushes) > 0 && c.Pushes[0].After == head, "pushes must start with the one that made the head commit")
+		found.require(len(c.Pushes) > 0 && c.Pushes[len(c.Pushes)-1].Action == github.BranchCreated, "pushes must end with %s", github.BranchCreated)
+	}
+	found.require(slices.IsSortedFunc(c.Pushes, func(newer, older Push) int { return older.At.Compare(newer.At) }), "pushes must be newest first")
+	for _, push := range c.Pushes {
+		found.require(!push.At.IsZero() && !push.At.After(c.AsOf), "pushes: %s needs a date that is not after as_of", push.After)
+	}
+	earlier := slices.ContainsFunc(c.Pushes, func(push Push) bool { return push.After == c.EarlierApproval })
+	found.require(c.EarlierApproval == "" || earlier && c.EarlierApproval != head, "earlier_approval must be an earlier commit from pushes")
+}
+
+func (r Release) problems(found *problemList) {
+	known := oneOf(r.Datasource, facts.Container, facts.Helm)
+	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
+	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)
+	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
+}
+
+func (c *Case) changes() []change.File {
+	files := make([]change.File, len(c.changed))
+	for index, file := range c.changed {
+		files[index] = file.File
+		files[index].SHA = blobOf(c.files.files[file.Path])
+	}
+	return files
+}
+
+// blobOf returns the identifier git gives to a file with this content.
+func blobOf(content string) string {
+	sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(content), content))) //nolint:gosec // git names its objects this way
+	return hex.EncodeToString(sum[:])
+}

@@ -1,0 +1,20 @@
+diff --git a/deploy/gatekeep.yaml b/deploy/gatekeep.yaml
+index f067122..a2da47a 100644
+--- a/deploy/gatekeep.yaml
++++ b/deploy/gatekeep.yaml
+@@ -6,12 +6,12 @@ spec:
+   replicas: 1
+   selector:
+     matchLabels:
+-      app: gatekeep
++      app.kubernetes.io/name: gatekeep
+   template:
+     metadata:
+       labels:
+-        app: gatekeep
++        app.kubernetes.io/name: gatekeep
+     spec:
+       containers:
+         - name: gatekeep
+-          image: ghcr.io/acme-example/gatekeep:v1.4.0@sha256:49d11a440aa15986a7d92f116142ab4aee518fd504129b46ac5c35c2af292a19
++          image: ghcr.io/acme-example/gatekeep:v1.4.1@sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546

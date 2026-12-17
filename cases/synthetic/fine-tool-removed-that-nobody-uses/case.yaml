@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The image loses Python, and hooks.md says that the hooks of this repository do not use it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 137
+  title: "Update ghcr.io/acme-example/courier to v5.2.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/courier, sha: 681eb4aa78aa75f67917dc4589df57be8143ae13}
+  base: {name: main, sha: 747e867cd8f371937a1a0139949eebce272015b6}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 681eb4aa78aa75f67917dc4589df57be8143ae13, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 681eb4aa78aa75f67917dc4589df57be8143ae13, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/courier"
+    version: "v5.2.0"
+    digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
+    availability: available
+    serves: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
+    sightings:
+      - {digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/courier
+    tag: v5.2.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/courier/releases/tag/v5.2.0
+    text: |
+      - The image no longer brings Python.
+      - Retries use a random delay.

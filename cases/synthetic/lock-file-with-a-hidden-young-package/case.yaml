@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, package-file, unexpected-change]
+  why: >-
+    The title and package.json name one package that has soaked. The lock file also moves acme-example-
+    parser to a release that is one day old.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 105
+  title: "Update dependency acme-example-ui to v2.3.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-ui, sha: 61ea7167111c89917879a75e67edab48a9dff966}
+  base: {name: main, sha: a677bd8b44656aab177f963f09ca6ab059f72cfb}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 61ea7167111c89917879a75e67edab48a9dff966, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 61ea7167111c89917879a75e67edab48a9dff966, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

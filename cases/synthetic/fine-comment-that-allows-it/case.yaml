@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    A comment next to the image tells of a restriction that has ended.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 147
+  title: "Update ghcr.io/acme-example/gatekeep to v1.4.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/gatekeep, sha: 164fae8766f5ec5e854f534a10b25313486f5238}
+  base: {name: main, sha: 09ae9f2f646e96a6282410ab9c38573f37e3faa2}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 164fae8766f5ec5e854f534a10b25313486f5238, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 164fae8766f5ec5e854f534a10b25313486f5238, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/gatekeep"
+    version: "v1.4.2"
+    digest: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52
+    availability: available
+    serves: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52
+    sightings:
+      - {digest: sha256:7ce82f1b5e1d9b08646ae189d57bbab3e1b940a379b4cc285fa6432e4e8bba52, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/gatekeep
+    tag: v1.4.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/gatekeep/releases/tag/v1.4.2
+    text: |
+      - Log entries have a request id.
+      - Faster start.

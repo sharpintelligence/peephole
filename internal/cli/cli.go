@@ -52,6 +52,11 @@ Commands:
   scan-token                        create a token for a scan worker
   scan-worker --server <url> --token-file <file> --work-dir <directory>
                                     scan container images for a peephole server
+  replay run --cases <directory> [--runs <n>] [--json <file>] [-- <command>]
+                                    score the code checks and a reviewer on recorded updates
+  replay report <file>...           compare the results of several runs
+  replay capture --repository <owner/name> --number <n> --expect <outcome> --why <text> --output <directory>
+                                    record a pull request as a case
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -87,6 +92,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runToken(ctx, rest, stdout, stderr)
 	case reviewerCommand:
 		return runReviewer(ctx, rest, stderr)
+	case replayCommand:
+		return runReplay(ctx, rest, stdout, stderr, build)
 	case helpCommand, shortHelpFlag, longHelpFlag:
 		return runHelp(rest, stdout, stderr)
 	default:

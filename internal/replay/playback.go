@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -176,6 +177,19 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
 		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy,
 	}, nil
+}
+
+// Chart implements chartimage.Charts.
+func (p *playback) Chart(_ context.Context, update facts.Update, version string) (chartimage.Chart, error) {
+	release, err := p.find(update)
+	if err != nil || release.Chart == nil {
+		return chartimage.Chart{}, errors.Join(errNotRecorded, err)
+	}
+	defaults := release.Chart.New
+	if version == update.OldVersion {
+		defaults = release.Chart.Old
+	}
+	return chartimage.Chart{Version: version, AppVersion: defaults.AppVersion, Values: []byte(defaults.Values)}, nil
 }
 
 // Observe adds what the registry serves at the moment of the case to what

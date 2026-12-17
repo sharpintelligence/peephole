@@ -94,3 +94,14 @@ func TestATagThatWentBackSaysWhenItLeft(t *testing.T) {
 		t.Errorf("notes = %q, reasons = %+v", decision.Notes, decision.Reasons)
 	}
 }
+
+func TestANoteSaysThatNobodyLookedBesideAChart(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.Helm, Package: "web", NewVersion: "2.0.0", DefaultsUnknown: "the chart could not be read"})
+	want := "web 2.0.0: peephole did not look for images that stayed at the old chart's default, because the chart could not be read"
+	if decision := parse(t, policyText).Evaluate(snapshot, nil, now); !slices.Contains(decision.Notes, want) {
+		t.Errorf("notes = %q", decision.Notes)
+	}
+}

@@ -139,7 +139,8 @@ const (
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
-// the two commits.
+// the two commits. StaleImages and DefaultsUnknown are set for charts only;
+// DefaultsUnknown says why nobody looked for such images.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -154,6 +155,18 @@ type Update struct {
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+
+	StaleImages     []StaleImage `json:"stale_images,omitempty"`
+	DefaultsUnknown string       `json:"defaults_unknown,omitempty"`
+}
+
+// StaleImage is an image that the repository pins beside an updated chart to
+// the default tag of the old chart, while the new one has another default.
+type StaleImage struct {
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Tag     string `json:"tag"`
+	Default string `json:"default"`
 }
 
 // Availability says what the registry answered about a version.

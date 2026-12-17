@@ -142,7 +142,20 @@ type Release struct {
 	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
 	Withdrawn    string             `yaml:"withdrawn,omitempty"`
 	SupersededBy string             `yaml:"superseded_by,omitempty"`
+	Chart        *Chart             `yaml:"chart,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+}
+
+// Chart is what the two versions of a chart use unless told otherwise.
+type Chart struct {
+	Old Defaults `yaml:"old"`
+	New Defaults `yaml:"new"`
+}
+
+// Defaults are the appVersion and the values.yaml of one version of a chart.
+type Defaults struct {
+	AppVersion string `yaml:"app_version,omitempty"`
+	Values     string `yaml:"values,omitempty"`
 }
 
 // Sighting is something peephole saw the registry serve for the version before

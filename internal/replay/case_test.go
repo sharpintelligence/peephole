@@ -103,6 +103,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"sighting from later":            {"last_seen_at: 2026-05-20T06", "last_seen_at: 2026-05-21T06", "a sighting of"},
 		"sighting backwards":             {"last_seen_at: 2026-05-20T06", "last_seen_at: 2026-05-01T06", "a sighting of"},
 		"push from after the sighting":   {"first_seen_at: 2026-05-02", "pushed_at: 2026-05-20T07:00:00Z, first_seen_at: 2026-05-02", "a sighting of"},
+		"chart of an image":              {"availability: available", "availability: available\n    chart: {old: {}, new: {}}", "is no chart and cannot have one"},
 		"release from later":             {"availability: available", "availability: available\n    published_at: 2026-06-01T00:00:00Z", "has a date after as_of"},
 		"notes from later":               {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":            {"tag: v1.8.3", "tag: ''", "release_notes"},

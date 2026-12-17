@@ -1,0 +1,4 @@
+granary:
+  image:
+    repository: registry.example.test/mirror/granary
+    tag: 17.4-3@sha256:d14285a0bcbbdd36ed142ed4aa285210610301dae43394186adbff05c0e6bd41

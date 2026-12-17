@@ -115,9 +115,12 @@ func everyCheck() map[policy.Code]spoiled {
 			facts.GitHubActions: scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Low}} }),
 			facts.Go:            scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
 		},
-		policy.MoreVulnerable:     {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms, facts.Go: "every new entry of the Go vulnerability database counts on its own"},
-		policy.PackagesUnjudged:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable", facts.Go: "a module whose files cannot be read is an unexpected change"},
-		policy.ProgramMissing:     {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the definition stands in its place: any difference is action-differs", facts.Go: "the required checks compile the code that uses a module"},
+		policy.MoreVulnerable:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms, facts.Go: "every new entry of the Go vulnerability database counts on its own"},
+		policy.PackagesUnjudged: {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable", facts.Go: "a module whose files cannot be read is an unexpected change"},
+		policy.ProgramMissing:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the definition stands in its place: any difference is action-differs", facts.Go: "the required checks compile the code that uses a module"},
+		policy.PinLeftBehind: {every: func(s *facts.Snapshot) {
+			s.Updates = append(s.Updates, facts.Update{Datasource: facts.Helm, StaleImages: []facts.StaleImage{{Path: "deploy/values.yaml", Line: 2, Tag: "1.2.3", Default: "1.2.4"}}})
+		}},
 		policy.NotCovered:         {every: func(s *facts.Snapshot) { s.Updates[0].Datasource = facts.Helm }},
 		policy.EvidenceMissing:    {every: func(s *facts.Snapshot) { s.Advisories = nil }},
 		policy.TagMoved:           {facts.GitHubActions: release(func(r *facts.Release) { r.OtherContent = true }), facts.Container: tagMoves, facts.Go: "the signed checksum log keeps the first hash of a version for good"},

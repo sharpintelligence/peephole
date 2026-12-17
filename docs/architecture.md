@@ -30,6 +30,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `registry` | Downloads images by digest, in the worker |
 | `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
+| `chartimage` | Finds images next to a chart that stayed at its old default |
 | `rendering` | Finds the charts and kustomizations an update changes and what they need |
 | `render`, `renderworker`, `sandbox` | The contract with the render worker, the worker, and how it confines helm and kustomize |
 | `manifest` | Compares rendered resources |
@@ -69,7 +70,7 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 
 
 - **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
-- **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
+- **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
@@ -115,6 +116,16 @@ Each file is judged on its own. Several old versions of one new version are seve
 The text comes from the git objects the comparison names, not from the path, because a path can be a link to another file. A link, a submodule and a changed file mode need a person.
 
 One limit remains: peephole cannot know whether a chart uses the `digest` in its values.
+
+## Images next to a chart
+
+A bot can move a chart while the values next to it still pin the chart's image at the old release. The new templates then run the old program. So for each updated chart peephole reads the `appVersion` and the default values of the old and the new version, and compares them with every YAML file in the same directory. An image that still has the old default is reported with `pin-left-behind`, its file and its line.
+
+- **Which image belongs to which default:** it stands under the same keys, such as `image.tag`, at any depth, or it has the same name. Values inside an object or in a text block, as in an Argo CD `Application`, are read too.
+- **What counts as the old default:** the tag among the old chart's values or, where they have none, its `appVersion` or its own version. A `v` in front makes no difference, and neither does a build suffix, such as `17.4-3` for `17.4`.
+- **What does not count:** a default that did not move, a tag that is also the new default, and any other version.
+
+Nothing is rendered, so some stay unseen: images of charts inside the chart, tags under other keys such as `imageTag`, `parameters` of an Application, and values in another directory. If the change does not say where the chart comes from, as with the `sourceRef` of a Flux `HelmRelease`, or the chart cannot be downloaded without a login, the comment says that nobody looked.
 
 ## Go modules
 

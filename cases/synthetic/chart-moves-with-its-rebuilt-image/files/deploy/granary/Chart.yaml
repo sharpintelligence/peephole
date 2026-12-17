@@ -1,0 +1,7 @@
+apiVersion: v2
+name: granary
+version: 0.1.0
+dependencies:
+  - name: granary
+    version: 40.2.0
+    repository: https://charts.example.test/granary

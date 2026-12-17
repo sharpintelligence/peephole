@@ -10,6 +10,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
@@ -143,8 +144,9 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	}
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
+	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{scanner},
+		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{scanner, charts},
 		Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {

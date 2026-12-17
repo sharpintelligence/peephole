@@ -337,6 +337,8 @@ func TestDefinitionsThatCannotBeCompared(t *testing.T) {
 		"not YAML":                      {files: only("a: [\n"), want: invalid},
 		"two documents":                 {files: only(nodeAction + "---\n" + nodeAction), want: invalid},
 		"anchor":                        {files: only("a: &x 1\n" + nodeAction), want: invalid},
+		"alias":                         {files: only("a: &x 1\nb: *x\n" + nodeAction), want: invalid},
+		"merge key":                     {files: only("a: {<<: {b: 1}}\n" + nodeAction), want: invalid},
 		"repeated key":                  {files: only(nodeAction + nodeAction), want: invalid},
 		"says nothing to run":           {files: only("name: x\n"), want: invalid},
 		"no Dockerfile":                 {files: only("runs: {using: docker, image: Dockerfile}\n"), want: "Dockerfile is not a file"},

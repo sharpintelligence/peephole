@@ -175,7 +175,7 @@ A workflow runs with the token and the secrets of the repository, and an action 
 - uses: acme/tools@138657d3802327733c2c415677eb495ff96a46ca # v1.2.4
 ```
 
-The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`. These need a person: reusable workflows, local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
+The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`. A workflow may have no anchor, alias or merge key at all, also not where other files may. These need a person: reusable workflows, local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
 
 **The version must be a full one**, such as `v1.2.4`. Tags such as `v4` or `v4.1` are moved to each new release by design, so they say nothing about order.
 

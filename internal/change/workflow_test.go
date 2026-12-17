@@ -186,3 +186,26 @@ func TestLastLineThatOnlyYAMLCounts(t *testing.T) {
 		t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 	}
 }
+
+// TestNothingInAWorkflowMayBeShared has an ordinary update next to something
+// that other files may have.
+func TestNothingInAWorkflowMayBeShared(t *testing.T) {
+	t.Parallel()
+
+	before, after := steps(uses("v1.2.3")), steps(uses("v1.2.4"))
+	for name, start := range map[string]string{
+		"anchor":                       "x: &a 1\n",
+		"anchor on a key":              "&a x: 1\n",
+		"alias":                        "x: &a 1\ny: *a\n",
+		"merge key without an alias":   "x: {<<: {a: 1}}\n",
+		"merge key by its tag":         "x: {!!merge m: {a: 1}}\n",
+		"merge key deep in a sequence": "x: [1, [{<<: {a: 1}}]]\n",
+	} {
+		for side, texts := range map[string][2]string{"both": {start + before, start + after}, "before": {start + before, after}, "after": {before, start + after}} {
+			decision, result := judge(t, []change.File{edited(workflowPath, texts[0], texts[1])})
+			if decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 || len(result.Unexpected) == 0 {
+				t.Errorf("%s, %s: outcome = %s\n%s", name, side, decision.CodeOutcome, explain(result))
+			}
+		}
+	}
+}

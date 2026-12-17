@@ -71,7 +71,7 @@ func readWorkflow(before, after []byte) (pins []pin, problems []string) {
 
 func workflowPlaces(content []byte) ([]place, bool) {
 	documents, ok := parseYAML(content)
-	if !ok || len(documents) != 1 || documents[0].Content[0].Kind != yaml.MappingNode {
+	if !ok || len(documents) != 1 || !writtenOut(documents[0]) || documents[0].Content[0].Kind != yaml.MappingNode {
 		return nil, false
 	}
 	root := documents[0].Content[0]
@@ -104,6 +104,16 @@ func workflowPlaces(content []byte) ([]place, bool) {
 		}
 	}
 	return places, true
+}
+
+// writtenOut reports whether everything stands where it has its effect: there
+// is no anchor, so no alias either, and no merge key. Other files may have them
+// beside a pin. A workflow may not, because one value could change several steps.
+func writtenOut(node *yaml.Node) bool {
+	if node.Anchor != "" || node.ShortTag() == mergeTag {
+		return false
+	}
+	return !slices.ContainsFunc(node.Content, func(child *yaml.Node) bool { return !writtenOut(child) })
 }
 
 func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {

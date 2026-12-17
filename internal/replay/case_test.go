@@ -90,9 +90,6 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"unknown availability":    {"availability: available", "availability: perhaps", "unknown availability"},
 		"unknown content":         {"content: matches", "content: perhaps", "unknown content"},
 		"release from later":      {"first_seen_at: 2026-05-02", "first_seen_at: 2026-06-02", "has a date after as_of"},
-		"scan from later":         {"scanned_at: 2026-05-20T06", "scanned_at: 2026-05-20T18", "scanned_at is after"},
-		"scan by nobody":          {"scanner: invented", "scanner: ''", "needs scanner"},
-		"odd advisory":            {"{scanner: invented", "{fixed: [{id: X, package: y, severity: dire}], scanner: invented", "known severity"},
 		"notes from later":        {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":     {"tag: v1.8.3", "tag: ''", "release_notes"},
 		"odd bare tag":            {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
@@ -132,9 +129,30 @@ func TestLoadRefusesFilesFromAnotherCommit(t *testing.T) {
 			t.Helper()
 			_ = os.Symlink("/etc/hosts", filepath.Join(d, "files/hosts"))
 		}, "not a regular file"},
-		"a broken diff":    {func(t *testing.T, d string) { t.Helper(); write(t, filepath.Join(d, replay.DiffName), "x") }, "malformed"},
-		"no diff":          {func(t *testing.T, d string) { t.Helper(); _ = os.Remove(filepath.Join(d, replay.DiffName)) }, replay.DiffName},
-		"no case":          {func(t *testing.T, d string) { t.Helper(); _ = os.Remove(filepath.Join(d, replay.CaseName)) }, replay.CaseName},
+		"a broken diff": {func(t *testing.T, d string) { t.Helper(); write(t, filepath.Join(d, replay.DiffName), "x") }, "malformed"},
+		"no diff":       {func(t *testing.T, d string) { t.Helper(); _ = os.Remove(filepath.Join(d, replay.DiffName)) }, replay.DiffName},
+		"no case":       {func(t *testing.T, d string) { t.Helper(); _ = os.Remove(filepath.Join(d, replay.CaseName)) }, replay.CaseName},
+		"a scan from later": {func(t *testing.T, d string) {
+			t.Helper()
+			edit(t, filepath.Join(d, replay.ScansName), "2026-05-20T01", "2026-05-20T12:01:00Z\", \"x\": \"")
+		}, "invalid scans.json"},
+		"a scan with a later database": {func(t *testing.T, d string) {
+			t.Helper()
+			edit(t, filepath.Join(d, replay.ScansName), "2026-05-20T01:00:00Z", "2026-05-20T12:05:00Z")
+		}, "from after as_of"},
+		"a scan of nothing": {func(t *testing.T, d string) {
+			t.Helper()
+			write(t, filepath.Join(d, replay.ScansName), `[{"image": "x", "old_digest": "", "new_digest": "", "platforms": []}]`)
+		}, "needs image"},
+		"a scan against the contract": {func(t *testing.T, d string) {
+			t.Helper()
+			edit(t, filepath.Join(d, replay.ScansName), `"scanner": "invented 1.0"`, `"scanner": ""`)
+		}, "invalid scan result"},
+		"a folder of scans": {func(t *testing.T, d string) {
+			t.Helper()
+			_ = os.Remove(filepath.Join(d, replay.ScansName))
+			write(t, filepath.Join(d, replay.ScansName, "x"), "")
+		}, replay.ScansName},
 		"a note beside it": {func(t *testing.T, d string) { t.Helper(); write(t, filepath.Join(d, "answer.txt"), "hold") }, "answer.txt does not belong"},
 		"earlier content twice": {func(t *testing.T, d string) {
 			t.Helper()
@@ -311,8 +329,13 @@ func TestTheDocumentedCaseIsValid(t *testing.T) {
 	}
 	directory := filepath.Join(t.TempDir(), "documented")
 	write(t, filepath.Join(directory, replay.CaseName), document)
-	write(t, filepath.Join(directory, "files/deploy/operator.yaml"), "image: ghcr.io/acme/operator:v1.2.4\n")
-	write(t, filepath.Join(directory, replay.DiffName), "diff --git a/deploy/operator.yaml b/deploy/operator.yaml\n@@ -1 +1 @@\n-image: ghcr.io/acme/operator:v1.2.3\n+image: ghcr.io/acme/operator:v1.2.4\n")
+	pin := "image: ghcr.io/acme/operator:v1.2.4@sha256:" + strings.Repeat("b", 64)
+	old := strings.NewReplacer("v1.2.4", "v1.2.3", "b", "a").Replace(pin)
+	write(t, filepath.Join(directory, "files/deploy/values.yaml"), pin+"\n")
+	write(t, filepath.Join(directory, replay.DiffName), "diff --git a/deploy/values.yaml b/deploy/values.yaml\n@@ -1 +1 @@\n-"+old+"\n+"+pin+"\n")
+	contents := `{"packages": [{"name": "deb:libc6", "version": "2.41"}], "findings": []}`
+	write(t, filepath.Join(directory, replay.ScansName), `[{"image": "ghcr.io/acme/operator", "old_digest": "sha256:`+strings.Repeat("a", 64)+`", "new_digest": "sha256:`+strings.Repeat("b", 64)+`",
+		"platforms": ["linux/amd64"], "scanner": "invented", "database_built_at": "2026-05-20T01:00:00Z", "images": [{"platform": "linux/amd64", "old": `+contents+`, "new": `+contents+`, "programs": null}]}]`)
 	if rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]; !rehearsal.CodeAsExpected() {
 		t.Errorf("reasons = %v", rehearsal.Codes())
 	}

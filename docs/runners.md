@@ -4,7 +4,7 @@ A runner lets something outside peephole review an update: a model, an agent in 
 
 A verdict cannot merge anything. It can hold an update or stop objecting to one that the code checks already accept.
 
-A hold is final for its commit, and so is a verdict with `risk: high`. No later review, expiry, revoked token or restored branch undoes it. Only a new commit is reviewed again. If a person disagrees with a hold, they merge the update themselves or have the bot push a new commit.
+A hold is final for its commit in that repository, whichever pull request carries it, and so is a verdict with `risk: high`. No later review, expiry, revoked token or restored branch undoes it. A hold that arrives after the pull request moved or closed is kept, and counts when that commit is the head again. Only a new commit is reviewed again. If a person disagrees with a hold, they merge the update themselves or have the bot push a new commit.
 
 ## Quick start
 
@@ -35,7 +35,7 @@ The command starts in a temporary directory that is removed afterwards:
 | File | Content |
 | --- | --- |
 | `bundle.json` | Everything below and all facts, as returned by the API |
-| `questions/1-should_exist.md` … `5-companion_pins.md` | One self-contained prompt for each required question |
+| `questions/1-should_exist.md` … | One self-contained prompt for each question of this review |
 | `verdict.schema.json` | JSON Schema of the verdict |
 
 | Variable | Content |
@@ -56,14 +56,14 @@ This asks a model one question at a time. `ask-model` stands for a program that 
 #!/bin/sh
 set -eu
 answers='{}'
-for question in should_exist migrations breaking_changes security_fixes companion_pins; do
-  answer=$(cat questions/*-"$question".md | ask-model | jq -ce 'select(.answer and .claims) | {answer, claims}') ||
+for prompt in questions/*.md; do
+  question=$(basename "$prompt" .md | cut -d- -f2)
+  answer=$(ask-model < "$prompt" | jq -ce 'select(.answer and .claims) | {answer, claims}') ||
     answer='{"answer": "unknown", "claims": []}'
   answers=$(printf '%s' "$answers" | jq -c --arg q "$question" --argjson a "$answer" '.[$q] = $a')
 done
 printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
-  (.should_exist.answer == "yes" and .migrations.answer == "no" and .breaking_changes.answer == "no"
-    and .companion_pins.answer == "no" and .security_fixes.answer != "unknown"
+  (all(to_entries[]; .value.answer == (if .key == "should_exist" then "yes" else "no" end))
     and all(.[]; (.claims | length) > 0 and all(.claims[]; (.sources | length) > 0))) as $fine
   | {schema_version: 1, head_sha: $head, recommendation: (if $fine then "merge" else "hold" end),
      risk: (if $fine then "low" else "medium" end), model: "my-model",
@@ -85,7 +85,6 @@ printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
     "should_exist": {"answer": "yes", "claims": [{"text": "An ordinary patch release.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
     "migrations": {"answer": "no", "claims": [{"text": "The notes list two bug fixes.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
     "breaking_changes": {"answer": "unknown", "claims": []},
-    "security_fixes": {"answer": "no", "claims": [{"text": "The notes name no advisory.", "sources": ["https://github.com/acme/operator/releases/tag/v1.2.4"]}]},
     "companion_pins": {"answer": "yes", "claims": [{"text": "The chart still installs 1.2.3.", "sources": ["deploy/operator/chart.yaml:14"]}]}
   },
   "unchecked": ["Did not start the new image."]
@@ -100,21 +99,26 @@ printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
 | `risk` | `low`, `medium` or `high`. `high` sends the update to a person even with `merge`. |
 | `model` | What produced the verdict, up to 120 characters |
 | `summary` | Up to 600 characters |
-| `answers` | Exactly the five questions, each with `answer` (`yes`, `no`, `unknown`) and up to 20 `claims` |
+| `answers` | Exactly the questions in the bundle, each with `answer` (`yes`, `no`, `unknown`) and up to 20 `claims` |
 | `claims` | `text`, up to 600 characters, and up to 10 `sources` |
 | `unchecked` | What could not be checked: up to 50 entries. May be empty, must be present. |
 
-| Question | Allows a merge |
-| --- | --- |
-| `should_exist`: should this update exist at all? | `yes` |
-| `migrations`: does it need a migration or another step that cannot be undone? | `no` |
-| `breaking_changes`: does a breaking change touch this repository's configuration? | `no` |
-| `security_fixes`: does it fix a security problem? | `yes` or `no` |
-| `companion_pins`: must another pin move with it and was left behind? | `no` |
+What code can prove is a check and not a question. These remain:
+
+| Question | Asked | Allows a merge | Why code cannot answer it |
+| --- | --- | --- | --- |
+| `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
+| `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
+| `migrations`: does it need a migration or another step that cannot be undone? | unless every image provably stays at its release | `no` | Only release notes say so |
+| `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+
+An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then. Any longer version, and any suffix that is not clearly a pre-release (`rc`, `beta` and similar words), means that nothing is proven.
+
+It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, and no package has a new major version. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
-A source is an `https` URL or `path:line` (or `path:first-last`) in the repository. Anything else is dropped. A claim left without a source counts as unchecked and is added to `unchecked`. A question is checked when it has an answer other than `unknown` and at least one claim, and every claim has a source. `merge` is refused unless all five questions are checked and allow it, and nothing is missing from the material they are about. `hold` needs no sources. peephole checks the form of a source, not whether it says what the claim says.
+A source is an `https` URL or `path:line` (or `path:first-last`) in the repository. Anything else is dropped. A claim left without a source counts as unchecked and is added to `unchecked`. A question is checked when it has an answer other than `unknown` and at least one claim, and every claim has a source. `merge` is refused unless every question is checked and allows it, and nothing is missing from the material they are about. `hold` needs no sources. peephole checks the form of a source, not whether it says what the claim says.
 
 ## API
 
@@ -145,7 +149,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
       "gaps": [],
-      "findings": []
+      "findings": [],
+      "contents": []
     },
     "questions": [{"question": "should_exist", "prompt": "…", "incomplete": []}]
   }
@@ -156,21 +161,30 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 {"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
 ```
 
-`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository near the package's name, its old version or its old digest. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
 ### When something is missing
 
-An update is not offered at all when its material can never be complete, because a reviewer could only hold it. It goes to a person with the reason `review-impossible`, and peephole looks again after six hours. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+Some updates are not offered at all and go to a person:
+
+- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+
+peephole looks again after six hours.
+
+When the base branch moves, the repository is searched again: at the next poll for a review that waits, and always before an approval counts. If the result differs from what the reviewer was shown, the review and its approval are void and the update is reviewed again.
 
 `gaps` lists what is missing, and each question names what concerns it in `incomplete`. Both are empty in a review that is offered, unless something changed since. A question with an entry in `incomplete` cannot support `merge`, and its prompt says so outside the untrusted text.
 
 | Question | Depends on |
 | --- | --- |
 | `should_exist`, `breaking_changes` | `release_notes`, `mentions` |
-| `migrations`, `security_fixes` | `release_notes` |
+| `migrations` | `release_notes` |
 | `companion_pins` | `diff`, `mentions` |
 
-`findings` lists what peephole established and the reviewer can rely on, for example that an image only changes its digest and so has no new release. The prompts state it outside the untrusted text as well.
+`findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
+
+`contents` is what the [image scan](scanning.md) found when it compared the old and the new image. `text` is written by peephole and holds only counts. `names` come from inside the image, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
 
 If GitHub does not answer, nothing is offered until it does.
 
@@ -193,8 +207,8 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 409 | `too-many-claims` | The runner holds as many reviews as it may |
 | 409 | `token-used` | A verdict was already recorded with this token |
 | 409 | `wrong-commit` | `head_sha` is not the commit under review |
-| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed, or the claim was ended |
-| 409 | `commit-held` | Another review already holds this commit |
+| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed, or the claim was ended. A hold is still accepted. |
+| 409 | `commit-held` | A reviewer already holds this commit |
 | 413 | `too-large` | More than 256 KiB |
 | 422 | `malformed` | The verdict does not fit the schema |
 | 422 | `unsupported-merge` | `merge` without a checked answer that allows it, or with incomplete material |
@@ -233,7 +247,7 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
 3. Give the reviewer no credential that can write to the repository, and none for the merger.
 4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.
-5. Ask one question at a time. Each prompt holds only what its question needs, which helps small models.
+5. Answer the questions in the bundle and no others, one at a time. Each prompt holds only what its question needs, which helps small models.
 6. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
 
 `questions_version` changes when the prompts are reworded, and is stored with each verdict. `bundle_version` and `schema_version` change when a format does.

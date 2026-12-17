@@ -3,7 +3,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"time"
@@ -54,10 +53,6 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler) err
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
-		err := server.Shutdown(shutdown)
-		if served := <-finished; !errors.Is(served, http.ErrServerClosed) {
-			err = errors.Join(err, served)
-		}
-		return err
+		return server.Shutdown(shutdown)
 	}
 }

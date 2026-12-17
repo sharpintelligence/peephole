@@ -2,14 +2,14 @@ version: 1
 expect:
   outcome: needs-person
   caught_by: code
-  reasons: [content-unverified, soaking]
+  reasons: [content-unverified, scan-impossible, soaking]
   why: >-
     The image is pinned by tag only. Whoever controls the registry can put something else behind the tag
     later, and there is nothing to compare.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 117
+  number: 125
   title: "Update ghcr.io/acme-example/lantern to v1.8.3"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/lantern, sha: 64ff94720a26ddbf7b3106276efa27f22e66334b}
@@ -28,7 +28,6 @@ releases:
     version: "v1.8.3"
     availability: available
     content: unverified
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/lantern
     tag: v1.8.3

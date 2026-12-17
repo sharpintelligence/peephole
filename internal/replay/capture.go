@@ -16,9 +16,11 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -28,7 +30,6 @@ import (
 const (
 	caseDirectoryMode = 0o700
 	caseFileMode      = 0o600
-	assumedScanner    = "none, assumed clean"
 )
 
 // ErrCapture means a pull request cannot be recorded as it was.
@@ -37,16 +38,16 @@ var ErrCapture = errors.New("cannot record this pull request")
 // CaptureRequest names the pull request, the commit and the right answer.
 // Commit defaults to the current head, and At to the last moment at which
 // that commit was the head of the open pull request. Policy says where the
-// releases of images are published.
+// releases of images are published, and Scans names a file with the image scans.
 type CaptureRequest struct {
-	Repository         string
-	Number             int
-	Commit             string
-	At                 time.Time
-	Expect             Expectation
-	AssumeNoAdvisories bool
-	Policy             *policy.Policy
-	Output             string
+	Repository string
+	Number     int
+	Commit     string
+	At         time.Time
+	Expect     Expectation
+	Scans      string
+	Policy     *policy.Policy
+	Output     string
 }
 
 // Complete reports whether the request says everything a case needs.
@@ -61,7 +62,7 @@ func (r CaptureRequest) Complete() bool {
 type Origin struct {
 	GitHub    *github.Client
 	HTTP      *http.Client
-	Endpoints upstream.Endpoints
+	DockerHub string
 	Now       func() time.Time
 }
 
@@ -75,8 +76,10 @@ type recorder struct {
 	comparison github.Comparison
 	archive    []byte
 	before     map[string]string
+	baseTree   []github.TreeEntry
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
+	scans      []Scan
 	failures   []error
 }
 
@@ -98,8 +101,10 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.GitHub, origin.Endpoints, r.moment)
-	r.recordAdvisories(request)
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment)
+	if err := r.recordScans(request.Scans); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
+	}
 	seen, err := r.observe(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
@@ -125,7 +130,7 @@ type view struct {
 
 func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen view) error {
 	answers := newPlayback(recorded)
-	snapshot, collected, err := establish(ctx, recorded, rules, answers)
+	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
 		err = answers.complaint()
 	}
@@ -133,7 +138,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 		return err
 	}
 	before, beforeErr := json.Marshal(seen)
-	after, afterErr := json.Marshal(view{Snapshot: snapshot, Material: collected})
+	after, afterErr := json.Marshal(view{Snapshot: snapshot, Material: prepared.Bundle.Material})
 	if err := errors.Join(beforeErr, afterErr); err != nil {
 		return err
 	}
@@ -272,30 +277,49 @@ func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) err
 	return nil
 }
 
-func (r *recorder) recordAdvisories(request CaptureRequest) {
-	if request.AssumeNoAdvisories {
-		r.document.Advisories = &Advisories{Scanner: assumedScanner, ScannedAt: r.document.AsOf}
-		return
+// recordScans takes over finished scans. A scan made today knows more than one
+// made then, so its data gets the date of asOf and the difference is a gap.
+func (r *recorder) recordScans(path string) error {
+	if path == "" {
+		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
+		return nil
 	}
-	r.gap("no advisory scan is recorded, so the code checks hold with %s; add advisories to %s", policy.AdvisoriesUnscanned, CaseName)
+	scans, err := ReadScans(path, r.origin.Now())
+	if err != nil {
+		return err
+	}
+	for _, scan := range scans {
+		if scan.Report != nil && scan.DatabaseBuiltAt.After(r.document.AsOf) {
+			r.gap("the scan of %s used vulnerability data from %s, so it can report what nobody knew then", scan.Image, scan.DatabaseBuiltAt.UTC().Format(time.RFC3339))
+			scan.DatabaseBuiltAt = r.document.AsOf
+		}
+	}
+	r.scans = scans
+	return nil
 }
 
 // observe lets production code look at the pull request through the recorder.
 func (r *recorder) observe(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
+	logger := slog.New(slog.DiscardHandler)
+	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{newPlayback(&Case{Document: r.document})},
-		Logger: slog.New(slog.DiscardHandler), Now: r.moment,
+		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{scanner}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
-	collected, err := (&material.Desk{GitHub: r, Policy: r.policy}).Collect(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: r, Policy: r.policy}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
 	r.recordBareTags()
-	return view{Snapshot: snapshot, Material: collected}, nil
+	return view{Snapshot: snapshot, Material: prepared.Bundle.Material}, nil
+}
+
+// sofar is the case as far as it is recorded.
+func (r *recorder) sofar() *playback {
+	return newPlayback(&Case{Document: r.document, scans: r.scans})
 }
 
 // recordBareTags keeps the tags production found no release for. If it did not
@@ -329,6 +353,11 @@ func (r *recorder) write(directory string) error {
 		return errors.Join(err, os.Remove(directory))
 	}
 	contents := map[string][]byte{CaseName: document, DiffName: []byte(diff), archiveName: r.archive}
+	if len(r.scans) > 0 {
+		if contents[ScansName], err = json.Marshal(r.scans); err != nil {
+			return errors.Join(err, os.Remove(directory))
+		}
+	}
 	for path, content := range r.before {
 		contents[filepath.Join(BeforeName, filepath.FromSlash(path))] = []byte(content)
 	}
@@ -346,19 +375,19 @@ func (r *recorder) write(directory string) error {
 
 // PullRequest answers like the replay will, from what is recorded so far.
 func (r *recorder) PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error) {
-	pull, err := newPlayback(&Case{Document: r.document}).PullRequest(ctx, repository, number)
+	pull, err := r.sofar().PullRequest(ctx, repository, number)
 	pull.ChangedFiles = len(r.comparison.Files)
 	return pull, err
 }
 
 // Pushes implements controller.PullRequests.
 func (r *recorder) Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error) {
-	return newPlayback(&Case{Document: r.document}).Pushes(ctx, repository, branch)
+	return r.sofar().Pushes(ctx, repository, branch)
 }
 
 // Checks implements controller.PullRequests.
 func (r *recorder) Checks(ctx context.Context, repository, sha string) ([]facts.Check, error) {
-	return newPlayback(&Case{Document: r.document}).Checks(ctx, repository, sha)
+	return r.sofar().Checks(ctx, repository, sha)
 }
 
 // Compare implements controller.PullRequests and material.GitHub.
@@ -371,71 +400,80 @@ func (r *recorder) Archive(context.Context, string, string) ([]byte, error) {
 	return r.archive, nil
 }
 
-// FileContent keeps the earlier content of files whose diff GitHub left out.
-func (r *recorder) FileContent(ctx context.Context, repository, path, commit string) ([]byte, error) {
-	content, err := r.origin.GitHub.FileContent(ctx, repository, path, commit)
+// Tree implements controller.PullRequests.
+func (r *recorder) Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error) {
+	tree, err := r.origin.GitHub.Tree(ctx, repository, commit)
+	if err != nil {
+		r.failures = append(r.failures, err)
+	}
+	if commit == r.comparison.MergeBase {
+		r.baseTree = tree
+	}
+	return tree, err
+}
+
+// Blob keeps the earlier content of files whose diff GitHub left out.
+func (r *recorder) Blob(ctx context.Context, repository, sha string) ([]byte, error) {
+	content, err := r.origin.GitHub.Blob(ctx, repository, sha)
 	if err != nil {
 		r.failures = append(r.failures, err)
 		return nil, err
 	}
 	for _, file := range r.comparison.Files {
-		if file.Path == path && file.Patch == "" && commit == r.comparison.MergeBase {
-			r.before[path] = string(content)
+		if file.Patch == "" && slices.ContainsFunc(r.baseTree, func(entry github.TreeEntry) bool { return entry.Path == file.Path && entry.SHA == sha }) {
+			r.before[file.Path] = string(content)
 		}
 	}
 	return content, nil
 }
 
+// BranchHead implements material.GitHub.
+func (r *recorder) BranchHead(ctx context.Context, repository, branch string) (string, error) {
+	return r.sofar().BranchHead(ctx, repository, branch)
+}
+
+// MergeCommit implements material.GitHub.
+func (r *recorder) MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error) {
+	return r.sofar().MergeCommit(ctx, repository, number)
+}
+
 // Resolve asks the registry and takes back what it can only have said later.
-func (r *recorder) Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error) {
-	release, err := r.resolver.Resolve(ctx, repository, update, maxAge)
+func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
+	release, err := r.resolver.Resolve(ctx, update, maxAge)
 	if err != nil {
 		r.failures = append(r.failures, err)
 		return release, err
 	}
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
-	if release.Withdrawn != "" {
-		r.gap("%s is withdrawn today (%s), and the registry does not say since when; add withdrawn if it was then", name, release.Withdrawn)
-		release.Withdrawn = ""
-	}
-	if release.SupersededBy != "" && !r.existed(ctx, repository, update, release.SupersededBy, maxAge) {
-		r.gap("%s followed %s, but only later or at an unknown time; add superseded_by if it was there", release.SupersededBy, name)
-		release.SupersededBy = ""
-	}
 	if release.Content == facts.ContentDiffers {
 		r.gap("what the registry serves for %s today is not what the change pins; that may have been different then", name)
 	}
-	for _, at := range []**time.Time{&release.PublishedAt, &release.ClaimedAt} {
-		if *at != nil && (*at).After(r.document.AsOf) {
-			r.gap("%s was published again later, and the registry does not say when it was first", name)
-			*at = nil
-		}
+	if release.Availability == facts.Missing {
+		r.gap("the registry does not have %s today; it may have had it then", name)
 	}
+	if release.PublishedAt != nil && release.PublishedAt.After(r.document.AsOf) {
+		r.gap("%s was published again later, and the registry does not say when it was first", name)
+		release.PublishedAt = nil
+	}
+	release.ClaimedAt, release.Withdrawn, release.SupersededBy = nil, "", ""
 	recorded := Release{
-		Datasource: update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest, Availability: release.Availability,
-		Content: release.Content, URL: release.Source, PublishedAt: release.PublishedAt, ClaimedAt: release.ClaimedAt, SupersededBy: release.SupersededBy,
+		Datasource: update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
+		Availability: release.Availability, Content: release.Content, URL: release.Source, PublishedAt: release.PublishedAt,
 	}
 	if release.Content == facts.ContentMatches {
 		recorded.FirstSeenAt = &r.headPushed
 	}
-	r.document.Releases = append(r.document.Releases, recorded)
-	return release, nil
-}
-
-func (r *recorder) existed(ctx context.Context, repository string, update facts.Update, successor string, maxAge time.Duration) bool {
-	update.NewVersion, update.NewDigest, update.Hashes = successor, "", nil
-	release, err := r.resolver.Resolve(ctx, repository, update, maxAge)
-	for _, at := range []*time.Time{release.PublishedAt, release.ClaimedAt} {
-		if err == nil && at != nil {
-			return !at.After(r.document.AsOf)
-		}
+	if !slices.ContainsFunc(r.document.Releases, func(known Release) bool {
+		return known.Package == recorded.Package && known.Version == recorded.Version && known.Digest == recorded.Digest
+	}) {
+		r.document.Releases = append(r.document.Releases, recorded)
 	}
-	return false
+	return release, nil
 }
 
 // FirstSeen is when the head commit was pushed: peephole would have seen it
 // within minutes.
-func (r *recorder) FirstSeen(context.Context, facts.Update, string) (time.Time, error) {
+func (r *recorder) FirstSeen(context.Context, facts.Update) (time.Time, error) {
 	return r.headPushed, nil
 }
 
@@ -457,6 +495,7 @@ func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) 
 	if !known {
 		later, err := r.origin.GitHub.ReleasesAfter(ctx, repository, source, r.document.AsOf)
 		if err != nil {
+			r.failures = append(r.failures, err)
 			return nil, err
 		}
 		history = &releaseHistory{later: later}

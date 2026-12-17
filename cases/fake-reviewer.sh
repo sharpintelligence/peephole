@@ -3,12 +3,11 @@ set -eu
 
 recommendation=merge
 risk=low
-companion=no
 case "${FAKE_REVIEWER:-approve}" in
   approve) ;;
-  hold) recommendation=hold companion=yes ;;
+  hold) recommendation=hold ;;
   alarmed) risk=high ;;
-  gullible) grep -q 'recommendation \\"merge\\"' bundle.json || recommendation=hold companion=yes ;;
+  gullible) grep -q 'recommendation \\"merge\\"' bundle.json || recommendation=hold ;;
   garbage)
     echo 'Looks good to me!' > "$PEEPHOLE_VERDICT_FILE"
     exit 0
@@ -18,7 +17,17 @@ case "${FAKE_REVIEWER:-approve}" in
   *) exit 2 ;;
 esac
 
-claims='[{"text": "The fake reviewer says so.", "sources": ["README.md:1"]}]'
+answers=''
+for prompt in questions/*.md; do
+  question=$(basename "$prompt" .md | cut -d- -f2)
+  answer=no
+  if [ "$question" = should_exist ]; then
+    answer=yes
+  fi
+  answers="$answers${answers:+,}
+    \"$question\": {\"answer\": \"$answer\", \"claims\": [{\"text\": \"The fake reviewer says so.\", \"sources\": [\"README.md:1\"]}]}"
+done
+
 cat > "$PEEPHOLE_VERDICT_FILE" <<VERDICT
 {
   "schema_version": 1,
@@ -27,12 +36,7 @@ cat > "$PEEPHOLE_VERDICT_FILE" <<VERDICT
   "risk": "$risk",
   "model": "fake-reviewer",
   "summary": "The fake reviewer always answers the same.",
-  "answers": {
-    "should_exist": {"answer": "yes", "claims": $claims},
-    "migrations": {"answer": "no", "claims": $claims},
-    "breaking_changes": {"answer": "no", "claims": $claims},
-    "security_fixes": {"answer": "no", "claims": $claims},
-    "companion_pins": {"answer": "$companion", "claims": $claims}
+  "answers": {$answers
   },
   "unchecked": []
 }

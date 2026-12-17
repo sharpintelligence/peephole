@@ -71,11 +71,25 @@ func lastPush(snapshot facts.Snapshot) *time.Time {
 	return &snapshot.Pushes[0].At
 }
 
-// ReviewState says what a change still needs before a runner can review it.
-// Missing means that it has no review yet. Obstacles say why it cannot have one.
+// ReviewState says where the review of a change stands. Missing means that it
+// needs one and has none. Obstacles say why it cannot have one. ReviewID names
+// the pending or finished review, Search what its reviewer was shown of the
+// repository, and BaseSHA the base commit for which that was last confirmed.
 type ReviewState struct {
 	Missing   bool
-	Obstacles []string
+	Obstacles []review.Obstacle
+	ReviewID  int64
+	Search    string
+	BaseSHA   string
+}
+
+// Prepared is what a new review starts with. Sources identifies the list of
+// release sources its material was collected with.
+type Prepared struct {
+	Material review.Material
+	Sources  string
+	Search   string
+	BaseSHA  string
 }
 
 // SetOffered says whether runners may claim the pending review of a change.
@@ -85,26 +99,36 @@ type ReviewState struct {
 func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subject, offered bool) (ReviewState, error) {
 	var state ReviewState
 	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
-		tag, err := transaction.Exec(ctx, `
+		_, err := transaction.Exec(ctx, `
 			UPDATE reviews r SET offered = $5 FROM pull_requests p
 			WHERE p.id = r.pull_request_id AND p.repository = $1 AND p.number = $2 AND `+currentSubject+` AND r.state = 'pending'`,
 			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, offered)
-		if err != nil || !offered || tag.RowsAffected() > 0 {
+		if err != nil {
 			return err
 		}
 		verdict, err := findVerdict(ctx, transaction, subject)
-		if verdict != nil || err != nil {
+		if err != nil {
 			return err
 		}
+		var kind string
+		var fresh bool
 		err = transaction.QueryRow(ctx, `
-			SELECT r.obstacles FROM reviews r JOIN pull_requests p ON p.id = r.pull_request_id
-			WHERE p.repository = $1 AND p.number = $2 AND `+currentSubject+` AND r.state = 'impossible' AND r.created_at > clock_timestamp() - $5::interval
-			ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, obstaclesLifetime).Scan(&state.Obstacles)
-		if errors.Is(err, pgx.ErrNoRows) {
-			state.Missing = true
-			return nil
+			SELECT r.id, r.state, r.search, r.base_sha, r.obstacles, r.created_at > clock_timestamp() - $5::interval
+			FROM reviews r JOIN pull_requests p ON p.id = r.pull_request_id
+			WHERE p.repository = $1 AND p.number = $2 AND `+currentSubject+` AND r.state <> 'void'
+			ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, obstaclesLifetime).
+			Scan(&state.ReviewID, &kind, &state.Search, &state.BaseSHA, &state.Obstacles, &fresh)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
-		return err
+		usable := err == nil && (kind == "pending" || kind == "reviewed" && verdict != nil || kind == "impossible" && fresh)
+		if !usable || !offered {
+			state.Obstacles = nil
+		}
+		if !usable {
+			state = ReviewState{Missing: offered && verdict == nil}
+		}
+		return nil
 	})
 	if err != nil {
 		return ReviewState{}, fmt.Errorf("offer review: %w", err)
@@ -112,29 +136,50 @@ func (s *Store) SetOffered(ctx context.Context, lease Lease, subject facts.Subje
 	return state, nil
 }
 
+// ConfirmSearch records that the reviewer's view of the repository still
+// holds for another base commit.
+func (s *Store) ConfirmSearch(ctx context.Context, lease Lease, reviewID int64, baseSHA string) error {
+	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
+		_, err := transaction.Exec(ctx, `UPDATE reviews SET base_sha = $2 WHERE id = $1 AND state <> 'void'`, reviewID, baseSHA)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("confirm review: %w", err)
+	}
+	return nil
+}
+
+// VoidReview ends a review with its claims and its approval. A hold stays.
+func (s *Store) VoidReview(ctx context.Context, lease Lease, reviewID int64) error {
+	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error { return voidReview(ctx, transaction, reviewID) })
+	if err != nil {
+		return fmt.Errorf("void review: %w", err)
+	}
+	return nil
+}
+
 // AddReview offers a change to runners, unless a verdict arrived in the
-// meantime. The snapshot must have been saved and hold its pushes. sources
-// identifies the list of release sources the material was collected with.
-func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, material review.Material, sources string) error {
-	encoded, err := encode(material)
+// meantime. The snapshot must have been saved and hold its pushes.
+func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, prepared Prepared) error {
+	encoded, err := encode(prepared.Material)
 	if err != nil {
 		return err
 	}
-	return s.insertReview(ctx, lease, snapshot, "pending", encoded, []string{}, sources)
+	return s.insertReview(ctx, lease, snapshot, "pending", encoded, []review.Obstacle{}, prepared)
 }
 
-// AddObstacles records that a change cannot be reviewed, and why.
-func (s *Store) AddObstacles(ctx context.Context, lease Lease, snapshot facts.Snapshot, obstacles []string, sources string) error {
-	cleaned := make([]string, len(obstacles))
-	for index, obstacle := range obstacles {
-		cleaned[index] = clean(obstacle)
+// AddObstacles records that a change is not given to a reviewer, and why.
+func (s *Store) AddObstacles(ctx context.Context, lease Lease, snapshot facts.Snapshot, obstacles []review.Obstacle, sources string) error {
+	return s.insertReview(ctx, lease, snapshot, "impossible", nil, obstacles, Prepared{Sources: sources})
+}
+
+func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, state string, material []byte, obstacles []review.Obstacle, prepared Prepared) error {
+	encoded, err := encode(obstacles)
+	if err != nil {
+		return err
 	}
-	return s.insertReview(ctx, lease, snapshot, "impossible", nil, cleaned, sources)
-}
-
-func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, state string, material []byte, obstacles []string, sources string) error {
 	subject := snapshot.Subject
-	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
+	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `SELECT 1 FROM pull_requests WHERE repository = $1 AND number = $2 FOR UPDATE`, subject.Repository, subject.Number); err != nil {
 			return err
 		}
@@ -142,9 +187,9 @@ func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Sn
 			return err
 		}
 		_, err := transaction.Exec(ctx, `
-			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources)
-			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9 FROM pull_requests WHERE repository = $1 AND number = $2`,
-			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, obstacles, sources)
+			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources, search, base_sha)
+			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9, $10, $11 FROM pull_requests WHERE repository = $1 AND number = $2`,
+			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, encoded, prepared.Sources, prepared.Search, prepared.BaseSHA)
 		return err
 	})
 	if err != nil {
@@ -167,8 +212,8 @@ func (s *Store) VoidOtherSources(ctx context.Context, sources string) error {
 }
 
 // Verdict implements review.Source. A hold is final for its commit: it is
-// returned whatever happened to its review, its runner or the base branch, and
-// whatever other verdicts say. Otherwise it is the latest verdict for exactly
+// returned whatever happened to its review, its runner or the base branch,
+// whichever pull request carries the commit and whatever other verdicts say. Otherwise it is the latest verdict for exactly
 // this change, unless its review is void or its runner's token was revoked.
 func (s *Store) Verdict(ctx context.Context, subject facts.Subject) (*review.Verdict, error) {
 	verdict, _, err := readVerdict(ctx, s.pool, subject)
@@ -188,12 +233,12 @@ func readVerdict(ctx context.Context, from querier, subject facts.Subject) (foun
 	verdict := review.Verdict{Subject: subject}
 	var document []byte
 	err = from.QueryRow(ctx, `
-		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, v.holds OR v.expires_at > clock_timestamp()
-		FROM verdicts v JOIN reviews r ON r.id = v.review_id JOIN pull_requests p ON p.id = v.pull_request_id
+		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, c.findings, v.holds OR v.expires_at > clock_timestamp()
+		FROM verdicts v JOIN reviews r ON r.id = v.review_id JOIN pull_requests p ON p.id = r.pull_request_id
 			JOIN review_claims c ON c.id = v.claim_id JOIN api_tokens t ON t.id = c.token_id
-		WHERE p.repository = $1 AND p.number = $2 AND v.head_sha = $3 AND (v.holds OR `+currentSubject+` AND r.state = 'reviewed' AND t.revoked_at IS NULL)
+		WHERE v.repository = $1 AND v.head_sha = $3 AND (v.holds OR p.number = $2 AND `+currentSubject+` AND r.state = 'reviewed' AND t.revoked_at IS NULL)
 		ORDER BY v.holds DESC, v.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch).
-		Scan(&verdict.ReviewID, &document, &verdict.ExpiresAt, &verdict.Runner, &verdict.Questions, &usable)
+		Scan(&verdict.ReviewID, &document, &verdict.ExpiresAt, &verdict.Runner, &verdict.Questions, &verdict.Findings, &usable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -251,12 +296,16 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		if err != nil {
 			return err
 		}
+		findings, err := encode(append([]review.Finding{}, material.Findings...))
+		if err != nil {
+			return err
+		}
 		secret, digest := newSecret(verdictTokenPrefix)
 		assignment = review.Assignment{ReviewID: reviewID, Subject: subject, VerdictToken: secret, Bundle: bundle}
 		return transaction.QueryRow(ctx, `
-			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, incomplete_questions, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + $8::interval) RETURNING expires_at`,
-			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.IncompleteQuestions(), limits.Lifetime).Scan(&assignment.ExpiresAt)
+			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp() + $10::interval) RETURNING expires_at`,
+			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), limits.Lifetime).Scan(&assignment.ExpiresAt)
 	})
 	if err != nil {
 		return review.Assignment{}, fmt.Errorf("claim review: %w", err)
@@ -318,25 +367,39 @@ func readMaterial(ctx context.Context, transaction pgx.Tx, reviewID int64) (fact
 }
 
 type heldClaim struct {
-	id          int64
-	reviewID    int64
-	pullRequest int64
-	subject     facts.Subject
-	incomplete  []string
+	id         int64
+	reviewID   int64
+	subject    facts.Subject
+	asked      []review.Question
+	incomplete []string
+	void       bool
+}
+
+// OpenClaim is what a verdict token stands for. When it is void, the pull
+// request moved or closed and only a hold can still be delivered.
+type OpenClaim struct {
+	Subject facts.Subject
+	Asked   []review.Question
+	Void    bool
+}
+
+// errVoid refuses anything but a hold for a review that has ended.
+func errVoid() error {
+	return review.Refuse(review.ReviewVoid, "the pull request moved or closed, so only a hold would still count")
 }
 
 type querier interface {
 	QueryRow(ctx context.Context, sql string, arguments ...any) pgx.Row
 }
 
-// CheckVerdictToken returns the change a token may deliver a verdict for, or
+// CheckVerdictToken returns what a token may deliver a verdict for, or
 // a Refusal. SubmitVerdict checks again.
-func (s *Store) CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (facts.Subject, error) {
+func (s *Store) CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (OpenClaim, error) {
 	claim, err := findClaim(ctx, s.pool, secret, reviewID)
 	if err != nil {
-		return facts.Subject{}, fmt.Errorf("check verdict token: %w", err)
+		return OpenClaim{}, fmt.Errorf("check verdict token: %w", err)
 	}
-	return claim.subject, nil
+	return OpenClaim{Subject: claim.subject, Asked: claim.asked, Void: claim.void}, nil
 }
 
 // CountSubmission counts one try to deliver the verdict of a claim. The claim
@@ -360,15 +423,15 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 		return heldClaim{}, errUnauthorized()
 	}
 	var claim heldClaim
-	var revoked, used, void, expired bool
+	var revoked, used, expired bool
 	err := from.QueryRow(ctx, `
-		SELECT c.id, c.review_id, p.id, c.incomplete_questions, p.repository, p.number, c.head_sha, c.base_branch,
+		SELECT c.id, c.review_id, c.asked, c.incomplete_questions, p.repository, p.number, c.head_sha, c.base_branch,
 			t.revoked_at IS NOT NULL, c.used_at IS NOT NULL,
 			c.voided_at IS NOT NULL OR r.state = 'void' OR NOT p.open OR r.head_sha <> c.head_sha OR r.base_branch <> c.base_branch,
 			c.expires_at <= clock_timestamp()
 		FROM review_claims c JOIN reviews r ON r.id = c.review_id JOIN pull_requests p ON p.id = r.pull_request_id JOIN api_tokens t ON t.id = c.token_id
 		WHERE c.digest = $1`, digestOf(secret)).
-		Scan(&claim.id, &claim.reviewID, &claim.pullRequest, &claim.incomplete, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &void, &expired)
+		Scan(&claim.id, &claim.reviewID, &claim.asked, &claim.incomplete, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &claim.void, &expired)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return heldClaim{}, err
 	}
@@ -379,8 +442,6 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 		return heldClaim{}, review.Refuse(review.WrongReview, "the token belongs to another review")
 	case used:
 		return heldClaim{}, review.Refuse(review.TokenUsed, "the token has already delivered its verdict")
-	case void:
-		return heldClaim{}, review.Refuse(review.ReviewVoid, "the pull request moved or closed, or the claim ran out of tries")
 	case expired:
 		return heldClaim{}, review.Refuse(review.TokenExpired, "the claim has expired")
 	default:
@@ -391,7 +452,9 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 // SubmitVerdict records a verdict and uses up its token, or returns a Refusal
 // and records none. Every condition is checked in one transaction that locks
 // the runner, the review and the claim. live must have been read from GitHub
-// just before; when it names another head or base, the review becomes void.
+// just before; when it names another head or base, the review becomes void. A
+// hold needs none of this: it is kept for its commit even when the review has
+// ended, and counts as soon as that commit is the head again.
 func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (time.Time, error) {
 	encoded, err := encode(report)
 	if err != nil {
@@ -410,16 +473,20 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 		if report.HeadSHA != claim.subject.HeadSHA {
 			return review.Refuse(review.WrongCommit, "the verdict is for "+report.HeadSHA+", the review for "+claim.subject.HeadSHA)
 		}
+		if report.Holds() {
+			return recordVerdict(ctx, transaction, claim, true, encoded, lifetime, &expiresAt)
+		}
+		if claim.void {
+			return errVoid()
+		}
 		if !live.Open || live.HeadSHA != claim.subject.HeadSHA || live.BaseBranch != claim.subject.BaseBranch {
 			moved = review.Refuse(review.HeadMoved, "the pull request moved or closed, so the review is void")
-			return voidReview(ctx, transaction, claim)
+			return voidReview(ctx, transaction, claim.reviewID)
 		}
-		if !report.Holds() {
-			if err := checkCanApprove(ctx, transaction, claim); err != nil {
-				return err
-			}
+		if err := checkCanApprove(ctx, transaction, claim); err != nil {
+			return err
 		}
-		return recordVerdict(ctx, transaction, claim, report.Holds(), encoded, lifetime, &expiresAt)
+		return recordVerdict(ctx, transaction, claim, false, encoded, lifetime, &expiresAt)
 	})
 	if err = errors.Join(err, moved); err != nil {
 		return time.Time{}, fmt.Errorf("submit verdict: %w", err)
@@ -429,7 +496,7 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 
 func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim) error {
 	var held bool
-	err := transaction.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM verdicts WHERE pull_request_id = $1 AND head_sha = $2 AND holds)`, claim.pullRequest, claim.subject.HeadSHA).Scan(&held)
+	err := transaction.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM verdicts WHERE repository = $1 AND head_sha = $2 AND holds)`, claim.subject.Repository, claim.subject.HeadSHA).Scan(&held)
 	switch {
 	case err != nil:
 		return err
@@ -458,11 +525,11 @@ func lockClaim(ctx context.Context, transaction pgx.Tx, secret string) error {
 	return nil
 }
 
-func voidReview(ctx context.Context, transaction pgx.Tx, claim heldClaim) error {
-	if _, err := transaction.Exec(ctx, `UPDATE reviews SET state = 'void', offered = false, material = NULL WHERE id = $1`, claim.reviewID); err != nil {
+func voidReview(ctx context.Context, transaction pgx.Tx, reviewID int64) error {
+	if _, err := transaction.Exec(ctx, `UPDATE reviews SET state = 'void', offered = false, material = NULL WHERE id = $1`, reviewID); err != nil {
 		return err
 	}
-	_, err := transaction.Exec(ctx, `UPDATE review_claims SET voided_at = clock_timestamp() WHERE review_id = $1 AND voided_at IS NULL`, claim.reviewID)
+	_, err := transaction.Exec(ctx, `UPDATE review_claims SET voided_at = clock_timestamp() WHERE review_id = $1 AND voided_at IS NULL`, reviewID)
 	return err
 }
 
@@ -470,11 +537,11 @@ func recordVerdict(ctx context.Context, transaction pgx.Tx, claim heldClaim, hol
 	if _, err := transaction.Exec(ctx, `UPDATE review_claims SET used_at = clock_timestamp() WHERE id = $1`, claim.id); err != nil {
 		return err
 	}
-	if _, err := transaction.Exec(ctx, `UPDATE reviews SET state = 'reviewed', offered = false, material = NULL WHERE id = $1`, claim.reviewID); err != nil {
+	if _, err := transaction.Exec(ctx, `UPDATE reviews SET state = 'reviewed', offered = false, material = NULL WHERE id = $1 AND state = 'pending'`, claim.reviewID); err != nil {
 		return err
 	}
 	return transaction.QueryRow(ctx, `
-		INSERT INTO verdicts (review_id, claim_id, pull_request_id, head_sha, holds, report, expires_at)
+		INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval) RETURNING expires_at`,
-		claim.reviewID, claim.id, claim.pullRequest, claim.subject.HeadSHA, holds, report, lifetime).Scan(expiresAt)
+		claim.reviewID, claim.id, claim.subject.Repository, claim.subject.HeadSHA, holds, report, lifetime).Scan(expiresAt)
 }

@@ -22,7 +22,6 @@ import (
 const (
 	apiVersion         = "2022-11-28"
 	mediaType          = "application/vnd.github+json"
-	rawMediaType       = "application/vnd.github.raw+json"
 	userAgent          = "peephole"
 	requestTimeout     = 30 * time.Second
 	maxResponseBytes   = 32 << 20
@@ -150,9 +149,6 @@ func (c *Client) get(ctx context.Context, credentialRepository, address string, 
 	}
 	entry := cachedResponse{etag: received.header.Get("ETag"), link: received.header.Get("Link"), body: received.body}
 	if received.status == http.StatusNotModified {
-		if !known {
-			return "", fmt.Errorf("%w: unexpected 304", ErrIncomplete)
-		}
 		entry = cached
 	} else if entry.etag != "" {
 		c.cache.store(address, entry)
@@ -292,13 +288,12 @@ func (c *Client) observe(received answer) error {
 
 func (c *Client) limitReset(received answer) time.Time {
 	now := c.now()
-	if seconds, err := strconv.Atoi(received.header.Get("Retry-After")); err == nil && seconds > 0 {
+	if seconds, _ := strconv.Atoi(received.header.Get("Retry-After")); seconds > 0 {
 		return now.Add(time.Duration(seconds) * time.Second)
 	}
-	if seconds, err := strconv.ParseInt(received.header.Get("X-RateLimit-Reset"), 10, 64); err == nil && received.header.Get("X-RateLimit-Remaining") == "0" {
-		if reset := time.Unix(seconds, 0); reset.After(now) {
-			return reset
-		}
+	seconds, _ := strconv.ParseInt(received.header.Get("X-RateLimit-Reset"), 10, 64)
+	if reset := time.Unix(seconds, 0); received.header.Get("X-RateLimit-Remaining") == "0" && reset.After(now) {
+		return reset
 	}
 	return now.Add(secondaryLimitWait)
 }

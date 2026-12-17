@@ -14,12 +14,12 @@
     "answers": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["should_exist", "migrations", "breaking_changes", "security_fixes", "companion_pins"],
+      "description": "Exactly the questions in the bundle. Questions that code has answered are not asked.",
+      "required": ["should_exist"],
       "properties": {
-        "should_exist": {"$ref": "#/$defs/answer", "description": "Should this update exist at all?"},
+        "should_exist": {"$ref": "#/$defs/answer", "description": "Should this update be made at all?"},
         "migrations": {"$ref": "#/$defs/answer", "description": "Does it need a migration or another step that cannot be undone?"},
         "breaking_changes": {"$ref": "#/$defs/answer", "description": "Does a breaking change touch this repository's configuration?"},
-        "security_fixes": {"$ref": "#/$defs/answer", "description": "Does it fix a security problem?"},
         "companion_pins": {"$ref": "#/$defs/answer", "description": "Does another pin have to move with it and was left behind?"}
       }
     },

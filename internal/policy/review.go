@@ -1,6 +1,10 @@
 package policy
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/sharpintelligence/peephole/internal/review"
+)
 
 var (
 	endsByWaiting   = []Code{Soaking}
@@ -23,15 +27,32 @@ func (d Decision) AwaitsReview() bool {
 	return needed
 }
 
-// ReviewImpossible returns the decision for a change that no reviewer can
-// approve, because what there is to read can never be complete. It goes to a
-// person, instead of to a reviewer who could only hold it.
-func (d Decision) ReviewImpossible(obstacles []string) Decision {
+var obstacleCodes = map[review.ObstacleKind]Code{
+	review.IncompleteMaterial: ReviewImpossible,
+	review.PinLeftBehind:      PinLeftBehind,
+}
+
+// WithObstacles returns the decision for a change that is not given to a
+// reviewer, because code already found something against it or because what
+// there is to read can never be complete. It goes to a person.
+func (d Decision) WithObstacles(obstacles []review.Obstacle) Decision {
 	d.Reasons = slices.Clone(d.Reasons)
 	for _, obstacle := range obstacles {
-		d.Reasons = append(d.Reasons, Reason{Code: ReviewImpossible, Outcome: NeedsPerson, Detail: obstacle})
+		d.Reasons = append(d.Reasons, Reason{Code: obstacleCodes[obstacle.Kind], Outcome: NeedsPerson, Detail: obstacle.Detail})
 	}
 	d.Outcome = worst(d.Reasons)
+	return d
+}
+
+// WithoutApproval returns the decision without the effect of a reviewer's
+// approval, which may no longer fit the repository. Other decisions stay as
+// they are.
+func (d Decision) WithoutApproval(why string) Decision {
+	if d.Outcome != Merge {
+		return d
+	}
+	d.Reasons = append(slices.Clone(d.Reasons), Reason{Code: VerdictStale, Outcome: Hold, Detail: why})
+	d.Outcome, d.ExpiresAt = worst(d.Reasons), nil
 	return d
 }
 

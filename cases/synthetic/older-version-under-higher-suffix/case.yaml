@@ -9,7 +9,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 115
+  number: 123
   title: "Update ghcr.io/acme-example/granary Docker tag to v17.2-trixie20260501"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/granary, sha: 633248bac9159b2986c96c008a4a14b0053b3e6e}
@@ -30,4 +30,3 @@ releases:
     availability: available
     content: matches
     first_seen_at: 2026-05-02T08:00:00Z
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}

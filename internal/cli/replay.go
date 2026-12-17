@@ -220,7 +220,7 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 	flags.StringVar(&expect, "expect", "", "")
 	flags.StringVar(&caughtBy, "caught-by", "", "")
 	flags.StringVar(&request.Expect.Why, "why", "", "")
-	flags.BoolVar(&request.AssumeNoAdvisories, "assume-no-advisories", false, "")
+	flags.StringVar(&request.Scans, "scans", "", "")
 	flags.StringVar(&request.Output, "output", "", "")
 	flags.StringVar(&policyFile, "policy", "", "")
 	flags.StringVar(&tokenFile, "token-file", "", "")
@@ -255,7 +255,7 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if err != nil {
 		return failure(stderr, err)
 	}
-	recorded, err := replay.Capture(ctx, replay.Origin{GitHub: client, HTTP: guardedhttp.NewClient(), Endpoints: upstream.PublicEndpoints(), Now: time.Now}, request)
+	recorded, err := replay.Capture(ctx, replay.Origin{GitHub: client, HTTP: guardedhttp.NewClient(), DockerHub: upstream.DockerHub, Now: time.Now}, request)
 	if err != nil {
 		return failure(stderr, err)
 	}

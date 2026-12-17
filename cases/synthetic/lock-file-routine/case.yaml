@@ -2,10 +2,10 @@ version: 1
 expect:
   outcome: needs-person
   caught_by: code
-  reasons: [review-impossible]
+  reasons: [no-update, package-file, unexpected-change]
   why: >-
-    A minor release that adds a component. The one component the shop uses did not change, and the lock
-    file moves nothing else.
+    An ordinary minor release of a package. No check covers package files yet, so a person looks at
+    every one of them.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
@@ -22,12 +22,4 @@ pushes:
   - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 2b75089e8e2bd772535c1ec66ee315116b4bf833, actor: {id: 4242, login: "update-bot[bot]"}}
 checks:
   - {name: test, app_id: 15368, state: passed}
-releases:
-  - datasource: npm
-    package: "acme-example-ui"
-    version: "2.4.0"
-    availability: available
-    content: matches
-    published_at: 2026-04-28T10:00:00Z
-    first_seen_at: 2026-05-02T08:00:00Z
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
+releases: []

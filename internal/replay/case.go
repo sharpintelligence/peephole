@@ -2,8 +2,10 @@ package replay
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // git names its objects this way
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +48,7 @@ type Case struct {
 	changed []changedFile
 	before  map[string]string
 	files   tree
+	scans   []Scan
 }
 
 // LoadAll reads the cases below a directory, or only the named ones.
@@ -119,6 +122,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if c.changed, err = parseDiff(string(diff)); err != nil {
 		return err
 	}
+	if c.scans, err = ReadScans(filepath.Join(directory, ScansName), c.AsOf); err != nil {
+		return err
+	}
 	recorded, err := readBefore(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
@@ -133,7 +139,11 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if err := c.matchFiles(recorded); err != nil {
 		return err
 	}
-	c.Digest = digestOf(text, diff, c.files.archive, []byte(fmt.Sprint(recorded)))
+	scans, err := json.Marshal(c.scans)
+	if err != nil {
+		return err
+	}
+	c.Digest = digestOf(text, diff, c.files.archive, []byte(fmt.Sprint(recorded)), scans)
 	return nil
 }
 
@@ -151,7 +161,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, ScansName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -190,6 +200,9 @@ func (c *Case) matchFiles(recorded map[string]string) error {
 			if present {
 				return fmt.Errorf("%w: %s is still there, but the diff removes it", ErrFiles, file.Path)
 			}
+			continue
+		}
+		if !file.regular() {
 			continue
 		}
 		if !present {
@@ -239,13 +252,9 @@ func (c *Case) problems() []string {
 	}
 	for _, release := range c.Releases {
 		release.problems(&found)
-		for _, at := range []*time.Time{release.PublishedAt, release.ClaimedAt, release.FirstSeenAt} {
+		for _, at := range []*time.Time{release.PublishedAt, release.FirstSeenAt} {
 			found.require(at == nil || !at.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
 		}
-	}
-	if c.Advisories != nil {
-		c.Advisories.problems(&found)
-		found.require(!c.Advisories.ScannedAt.After(c.AsOf), "advisories: scanned_at is after as_of")
 	}
 	for _, note := range c.ReleaseNotes {
 		found.require(github.ValidRepository(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
@@ -314,23 +323,23 @@ func (c *Case) historyProblems(found *problemList) {
 }
 
 func (r Release) problems(found *problemList) {
-	known := oneOf(r.Datasource, facts.Container, facts.GitHub, facts.Go, facts.Helm, facts.NPM, facts.PyPI, facts.Crates, facts.Unrecognised)
+	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)
 	found.require(oneOf(r.Content, facts.ContentMatches, facts.ContentDiffers, facts.ContentUnverified), "releases: %s has an unknown content", r.Package)
-}
-
-func (a Advisories) problems(found *problemList) {
-	found.require(a.Scanner != "" && !a.ScannedAt.IsZero(), "advisories needs scanner and scanned_at")
-	for _, advisory := range slices.Concat(a.Fixed, a.Introduced) {
-		found.require(advisory.ID != "" && advisory.Package != "" && oneOf(advisory.Severity, facts.Critical, facts.High, facts.Moderate, facts.Low), "advisories: %q needs id, package and a known severity", advisory.ID)
-	}
 }
 
 func (c *Case) changes() []change.File {
 	files := make([]change.File, len(c.changed))
 	for index, file := range c.changed {
 		files[index] = file.File
+		files[index].SHA = blobOf(c.files.files[file.Path])
 	}
 	return files
+}
+
+// blobOf returns the identifier git gives to a file with this content.
+func blobOf(content string) string {
+	sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(content), content))) //nolint:gosec // git names its objects this way
+	return hex.EncodeToString(sum[:])
 }

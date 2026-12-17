@@ -66,3 +66,31 @@ func TestTags(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func TestMergeCommit(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, routes{
+		"/repos/acme/shop/pulls/1": `{"merge_commit_sha": "m"}`, "/repos/acme/shop/git/commits/m": `{"parents": [{"sha": "b"}, {"sha": "h"}]}`,
+		"/repos/acme/shop/pulls/2": `{"merge_commit_sha": null}`,
+		"/repos/acme/shop/pulls/3": `{"merge_commit_sha": "s"}`, "/repos/acme/shop/git/commits/s": `{"parents": [{"sha": "b"}]}`,
+		"/repos/acme/shop/pulls/4":       `{"merge_commit_sha": "gone"}`,
+		"/repos/acme/shop/branches/main": `{"commit": {"sha": "b"}}`, "/repos/acme/shop/branches/odd": `{}`,
+	})
+	if merged, err := client.MergeCommit(t.Context(), "acme/shop", 1); err != nil || merged != (github.MergeCommit{SHA: "m", Base: "b", Head: "h"}) {
+		t.Errorf("merged = %+v, %v", merged, err)
+	}
+	for _, number := range []int{2, 3, 4, 5} {
+		if _, err := client.MergeCommit(t.Context(), "acme/shop", number); err == nil {
+			t.Errorf("%d: no error", number)
+		}
+	}
+	if head, err := client.BranchHead(t.Context(), "acme/shop", "main"); err != nil || head != "b" {
+		t.Errorf("head = %q, %v", head, err)
+	}
+	for _, branch := range []string{"odd", "absent"} {
+		if _, err := client.BranchHead(t.Context(), "acme/shop", branch); err == nil {
+			t.Errorf("%s: no error", branch)
+		}
+	}
+}

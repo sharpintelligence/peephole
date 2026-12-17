@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -31,27 +33,23 @@ type Rehearsal struct {
 	Offered bool
 
 	rules     *policy.Policy
-	obstacles []string
+	obstacles []review.Obstacle
 }
 
 // Rehearse gathers the facts, applies the code checks and builds the bundle
 // of a case with the code production uses. The case supplies every answer.
 func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	answers := newPlayback(recorded)
-	snapshot, material, err := establish(ctx, recorded, rules, answers)
+	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
 		err = answers.complaint()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
 	}
-	bundle, err := review.NewBundle(snapshot, material)
-	if err != nil {
-		return nil, err
-	}
-	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: bundle, rules: rules}
-	if rules.Evaluate(snapshot, nil, recorded.DecidedAt).AwaitsReview() {
-		r.obstacles = bundle.Obstacles()
+	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: prepared.Bundle, rules: rules}
+	if rules.Evaluate(r.renewed(), nil, recorded.DecidedAt).AwaitsReview() {
+		r.obstacles = prepared.Obstacles
 		r.Offered = len(r.obstacles) == 0
 	}
 	var earlier *review.Verdict
@@ -69,11 +67,26 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 // decide is what production concludes. An update that can never have
 // complete material goes to a person, as when it would be offered to a reviewer.
 func (r *Rehearsal) decide(verdict *review.Verdict) policy.Decision {
-	decision := r.rules.Evaluate(r.Snapshot, verdict, r.Case.DecidedAt)
+	decision := r.rules.Evaluate(r.renewed(), verdict, r.Case.DecidedAt)
 	if len(r.obstacles) > 0 {
-		return decision.ReviewImpossible(r.obstacles)
+		return decision.WithObstacles(r.obstacles)
 	}
 	return decision
+}
+
+// renewed returns the facts at the time of the decision. Production scans
+// again every day, so the data of a scan does not age in between.
+func (r *Rehearsal) renewed() facts.Snapshot {
+	snapshot := r.Snapshot
+	if snapshot.Advisories == nil {
+		return snapshot
+	}
+	updates := slices.Clone(snapshot.Advisories.Updates)
+	for index := range updates {
+		updates[index].DataFrom = updates[index].DataFrom.Add(r.Case.DecidedAt.Sub(r.Case.AsOf))
+	}
+	snapshot.Advisories = &facts.AdvisoryReport{Updates: updates}
+	return snapshot
 }
 
 // withoutReviewer is the outcome of a decision apart from a missing verdict.
@@ -90,17 +103,19 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 	return outcome
 }
 
-func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, review.Material, error) {
+func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
+	logger := slog.New(slog.DiscardHandler)
+	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{answers},
-		Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return recorded.AsOf },
+		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{scanner},
+		Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {
-		return facts.Snapshot{}, review.Material{}, err
+		return facts.Snapshot{}, material.Preparation{}, err
 	}
-	collected, err := (&material.Desk{GitHub: answers, Policy: rules}).Collect(ctx, snapshot)
-	return snapshot, collected, err
+	prepared, err := (&material.Desk{GitHub: answers, Policy: rules}).Prepare(ctx, snapshot)
+	return snapshot, prepared, err
 }
 
 // CodeOutcome is what happens without a reviewer. For a push after an
@@ -138,7 +153,7 @@ func (r *Rehearsal) CodeAsExpected() bool {
 // judge reads a verdict document the way peephole does when a runner submits
 // it, and returns a review.Refusal for one it would turn down.
 func (r *Rehearsal) judge(document []byte) (*review.Verdict, error) {
-	report, err := review.ParseReport(document)
+	report, err := review.ParseReport(document, r.Bundle.Asked())
 	if err != nil {
 		return nil, err
 	}

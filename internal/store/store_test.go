@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,8 +82,12 @@ func TestMigrateTwiceAndAtOnce(t *testing.T) {
 	for count := range applied {
 		total += count
 	}
-	if files, err := os.ReadDir("migrations"); err != nil || total != len(files) {
-		t.Errorf("%d migrations were applied by all processes together, want each once", total)
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != len(known) {
+		t.Errorf("%d migrations were applied by all processes together, want each of %d once", total, len(known))
 	}
 	if err := database.Ping(t.Context()); err != nil {
 		t.Error(err)
@@ -92,6 +97,109 @@ func TestMigrateTwiceAndAtOnce(t *testing.T) {
 	}
 	if _, err := database.Migrate(t.Context()); !errors.Is(err, store.ErrNewerSchema) {
 		t.Errorf("error = %v, want ErrNewerSchema", err)
+	}
+}
+
+func TestMigrateRecordsAChecksumForEachMigration(t *testing.T) {
+	t.Parallel()
+
+	_, databaseURL := storetest.OpenWithURL(t)
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded, distinct int
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT count(checksum), count(DISTINCT checksum) FROM schema_migrations WHERE length(checksum) = 32`).Scan(&recorded, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != len(known) || distinct != len(known) {
+		t.Errorf("%d checksums, %d distinct, want %d", recorded, distinct, len(known))
+	}
+}
+
+func TestMigrateRefusesToStartOnAMismatch(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change string
+		want   error
+		names  string
+	}{
+		"changed file":           {`UPDATE schema_migrations SET checksum = '\x00'::bytea WHERE number = 1`, store.ErrChangedMigration, "migration 1 (0001_initial.sql)"},
+		"missing checksum":       {`UPDATE schema_migrations SET checksum = NULL WHERE number = 2`, store.ErrMissingChecksum, "migration 2 (0002_image_scans.sql)"},
+		"number from the future": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (999, 'future', '\x00')`, store.ErrNewerSchema, "migration 999 (future)"},
+		"gap in the numbers":     {`DELETE FROM schema_migrations WHERE number = 1`, store.ErrMissingMigration, "migration 1 (0001_initial.sql) is missing"},
+		"number below the first": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (0, 'zero', '\x00')`, store.ErrUnknownMigration, "migration 0 (zero)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database, databaseURL := storetest.OpenWithURL(t)
+			if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), test.change); err != nil {
+				t.Fatal(err)
+			}
+			applied, err := database.Migrate(t.Context())
+			if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.names) || applied != nil {
+				t.Errorf("applied %v, error = %v, want %v naming %q", applied, err, test.want, test.names)
+			}
+		})
+	}
+}
+
+func TestMigrateRefusesATableWithoutTheChecksumColumn(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.DatabaseURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	if _, err := pool.Exec(t.Context(), `CREATE TABLE schema_migrations (number integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO schema_migrations (number, name) VALUES (1, '0001_initial.sql')`); err != nil {
+		t.Fatal(err)
+	}
+	database, err := store.Open(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if _, err := database.Migrate(t.Context()); !errors.Is(err, store.ErrMissingChecksum) {
+		t.Errorf("error = %v, want ErrMissingChecksum", err)
+	}
+}
+
+func TestTwoReplicasStartTogether(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.DatabaseURL(t)
+	var group sync.WaitGroup
+	var appliedTotal atomic.Int64
+	for range 2 {
+		group.Go(func() {
+			replica, err := store.Open(t.Context(), databaseURL)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer replica.Close()
+			names, err := replica.Migrate(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+			appliedTotal.Add(int64(len(names)))
+		})
+	}
+	group.Wait()
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(appliedTotal.Load()) != len(known) {
+		t.Errorf("replicas applied %d migrations together, want %d", appliedTotal.Load(), len(known))
+	}
+	replica, err := store.Open(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(replica.Close)
+	if names, err := replica.Migrate(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("a later start applied %v, %v", names, err)
 	}
 }
 
@@ -192,7 +300,7 @@ func TestZeroCharactersDoNotKeepADecisionOutOfTheLog(t *testing.T) {
 	if _, recorded, err := database.Record(t.Context(), lease, refusal, facts, build); err != nil || !recorded {
 		t.Errorf("recorded = %t, %v", recorded, err)
 	}
-	if _, err := database.FirstSeen(t.Context(), updateOf(hostile), hostile); err != nil {
+	if _, err := database.FirstSeen(t.Context(), updateOf(hostile)); err != nil {
 		t.Error(err)
 	}
 	var detail, title string
@@ -206,7 +314,7 @@ func line(text string) facts.Line {
 }
 
 func updateOf(name string) facts.Update {
-	return facts.Update{Datasource: facts.NPM, Registry: name, Package: name, NewVersion: name}
+	return facts.Update{Datasource: facts.Container, Registry: name, Package: name, NewVersion: name, NewDigest: name}
 }
 
 func TestLeases(t *testing.T) {
@@ -313,30 +421,68 @@ func TestSoakLedgerRestartsForNewContent(t *testing.T) {
 	t.Parallel()
 
 	database, databaseURL := storetest.OpenWithURL(t)
-	update := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4"}
-	if _, err := database.FirstSeen(t.Context(), update, "sha256:a"); err != nil {
+	known := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "sha256:a"}
+	if _, err := database.FirstSeen(t.Context(), known); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), `UPDATE soak_ledger SET first_seen_at = now() - interval '9 days'`); err != nil {
 		t.Fatal(err)
 	}
-	age := func(update facts.Update, content string) time.Duration {
-		t.Helper()
-		seen, err := database.FirstSeen(t.Context(), update, content)
+	for name, test := range map[string]struct {
+		change func(*facts.Update)
+		old    bool
+	}{
+		"same":                  {func(*facts.Update) {}, true},
+		"another spelling":      {func(u *facts.Update) { u.Package = "docker.io/library/Web" }, true},
+		"new digest":            {func(u *facts.Update) { u.NewDigest = "sha256:b" }, false},
+		"new version":           {func(u *facts.Update) { u.NewVersion = "1.2.5" }, false},
+		"another image":         {func(u *facts.Update) { u.Package = "acme/web" }, false},
+		"another registry":      {func(u *facts.Update) { u.Registry = "https://charts.example" }, false},
+		"another kind of thing": {func(u *facts.Update) { u.Datasource = facts.Helm }, false},
+	} {
+		update := known
+		test.change(&update)
+		seen, err := database.FirstSeen(t.Context(), update)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return time.Since(seen)
+		if old := time.Since(seen) > 8*24*time.Hour; old != test.old {
+			t.Errorf("%s: first seen at %v", name, seen)
+		}
 	}
-	if got := age(update, "sha256:a"); got < 8*24*time.Hour {
-		t.Errorf("the known content is %v old, want nine days", got)
-	}
-	if got := age(update, "sha256:b"); got > time.Hour {
-		t.Errorf("a new digest is %v old, want a fresh soak", got)
-	}
-	update.NewVersion = "1.2.5"
-	if got := age(update, "sha256:a"); got > time.Hour {
-		t.Errorf("a new version is %v old, want a fresh soak", got)
+}
+
+// TestMissingTablesAreReported makes every statement fail in turn and checks
+// that the first failure is the one reported.
+func TestMissingTablesAreReported(t *testing.T) {
+	t.Parallel()
+
+	for table, act := range map[string]func(*store.Store, store.Lease) error{
+		"leases": func(database *store.Store, lease store.Lease) error {
+			return database.CloseMissing(t.Context(), lease, repository, nil)
+		},
+		"pull_requests": func(database *store.Store, lease store.Lease) error {
+			_, err := database.SaveSnapshot(t.Context(), lease, snapshot(7, "a"))
+			return err
+		},
+		"decisions": func(database *store.Store, lease store.Lease) error {
+			_, _, err := database.Record(t.Context(), lease, decision("a"), snapshot(7, "a"), build)
+			return err
+		},
+		"soak_ledger": func(database *store.Store, _ store.Lease) error {
+			_, err := database.FirstSeen(t.Context(), facts.Update{})
+			return err
+		},
+	} {
+		database, databaseURL := storetest.OpenWithURL(t)
+		lease := acquire(t, database)
+		if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), "DROP TABLE "+table+" CASCADE"); err != nil {
+			t.Fatal(err)
+		}
+		var missing *pgconn.PgError
+		if err := act(database, lease); !errors.As(err, &missing) || missing.Code != "42P01" || !strings.Contains(missing.Message, table) {
+			t.Errorf("without %s: %v", table, err)
+		}
 	}
 }
 
@@ -349,7 +495,7 @@ func TestFailuresAreReported(t *testing.T) {
 	cancel()
 	_, _, acquireErr := database.Acquire(ctx, "x", "me", time.Minute)
 	_, migrateErr := database.Migrate(ctx)
-	_, seenErr := database.FirstSeen(ctx, facts.Update{}, "")
+	_, seenErr := database.FirstSeen(ctx, facts.Update{})
 	_, saveErr := database.SaveSnapshot(ctx, lease, snapshot(7, "a"))
 	_, _, recordErr := database.Record(ctx, lease, decision("a"), snapshot(7, "a"), build)
 	for name, err := range map[string]error{"acquire": acquireErr, "migrate": migrateErr, "ledger": seenErr, "snapshot": saveErr, "record": recordErr, "release": database.Release(ctx, lease)} {

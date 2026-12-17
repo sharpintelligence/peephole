@@ -29,7 +29,6 @@ releases:
     availability: available
     content: matches
     first_seen_at: 2026-05-02T08:00:00Z
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/lantern
     tag: v1.8.3

@@ -53,6 +53,7 @@ type Config struct {
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
 	Reviews      Reviews              `yaml:"reviews"`
+	Scan         *Scan                `yaml:"scan"`
 }
 
 // Comments controls the comment on each pull request.
@@ -109,7 +110,7 @@ func Load(path string) (*Config, *policy.Policy, error) {
 		return nil, nil, fmt.Errorf("%s: %w", policyPath, err)
 	}
 	if parsed.Mode != Shadow {
-		return nil, nil, errors.Join(parsedPolicy.ReadyToApprove(), ErrModeUnsupported)
+		return nil, nil, ErrModeUnsupported
 	}
 	return parsed, parsedPolicy, nil
 }
@@ -147,6 +148,7 @@ func (c *Config) applyDefaults() {
 		c.GitHub.APIURL = defaultAPIURL
 	}
 	c.Reviews.applyDefaults()
+	c.Scan.applyDefaults()
 }
 
 func (c *Config) problems() []string {
@@ -168,7 +170,7 @@ func (c *Config) problems() []string {
 		require(!seen[strings.ToLower(repository)], "repositories: %q is listed twice", repository)
 		seen[strings.ToLower(repository)] = true
 	}
-	return append(append(found, c.GitHub.problems()...), c.Reviews.problems()...)
+	return slices.Concat(found, c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems())
 }
 
 func (g GitHub) problems() []string {

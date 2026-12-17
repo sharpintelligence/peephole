@@ -41,6 +41,7 @@ type Verdict struct {
 	Runner         string         `json:"runner,omitempty"`
 	Questions      int            `json:"questions_version,omitempty"`
 	Report         *Report        `json:"report,omitempty"`
+	Findings       []Finding      `json:"findings,omitempty"`
 }
 
 // Source supplies verdicts. It returns nil when there is none for the subject.

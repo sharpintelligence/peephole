@@ -51,7 +51,7 @@ func TestReplayPrintsAndComparesResults(t *testing.T) {
 func TestReplayWithoutAReviewerChecksTheCode(t *testing.T) {
 	t.Parallel()
 
-	if code, stdout, stderr := replay(t, "run", "--cases", syntheticCases, "--only", oneCase); code != cli.ExitSuccess || strings.Contains(stdout, "reviewer alone") {
+	if code, stdout, stderr := replay(t, "run", "--cases", syntheticCases, "--only", oneCase); code != cli.ExitSuccess || strings.Contains(stdout, "REVIEWER ALONE") {
 		t.Errorf("code %d\n%s\n%s", code, stdout, stderr)
 	}
 	strict := filepath.Join(t.TempDir(), "policy.yaml")
@@ -74,31 +74,32 @@ func TestReplayRefusesBadArguments(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	capture := []string{"capture", "--repository", "acme/shop", "--number", "7", "--expect", "merge", "--why", "routine", "--output", filepath.Join(t.TempDir(), "case")}
+	capture := []string{"capture", "--repository", "acme/shop", "--number", "7", "--expect", "merge", "--why", "routine", "--policy", filepath.Join(syntheticCases, "policy.yaml"), "--output", filepath.Join(t.TempDir(), "case")}
 	for name, test := range map[string]struct {
 		args []string
 		code int
 		want string
 	}{
-		"nothing":              {nil, cli.ExitUsage, "replay needs"},
-		"unknown action":       {[]string{"rewind"}, cli.ExitUsage, "replay needs"},
-		"run without cases":    {[]string{"run"}, cli.ExitUsage, "--cases"},
-		"run with a typo":      {[]string{"run", "--case", "x"}, cli.ExitUsage, "-case"},
-		"no runs":              {[]string{"run", "--cases", syntheticCases, "--runs", "0"}, cli.ExitUsage, "--cases"},
-		"no policy":            {[]string{"run", "--cases", t.TempDir()}, cli.ExitFailure, "policy.yaml"},
-		"broken policy":        {[]string{"run", "--cases", syntheticCases, "--policy", broken}, cli.ExitFailure, "broken.yaml"},
-		"unknown case":         {[]string{"run", "--cases", syntheticCases, "--only", "gone"}, cli.ExitFailure, "no such case"},
-		"no such reviewer":     {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--", "./no-such-reviewer"}, cli.ExitFailure, "no-such-reviewer"},
-		"result elsewhere":     {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--json", filepath.Join(t.TempDir(), "gone", "x.json")}, cli.ExitFailure, "gone"},
-		"result is a folder":   {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--json", t.TempDir()}, cli.ExitFailure, "rename"},
-		"report of nothing":    {[]string{"report"}, cli.ExitUsage, "result files"},
-		"report of no file":    {[]string{"report", "gone.json"}, cli.ExitFailure, "gone.json"},
-		"report of another":    {[]string{"report", broken}, cli.ExitFailure, "not a replay result"},
-		"capture of nothing":   {[]string{"capture"}, cli.ExitUsage, "--repository"},
-		"capture with a typo":  {append(capture, "--numbr", "1"), cli.ExitUsage, "numbr"},
-		"capture at no time":   {append(capture, "--at", "yesterday"), cli.ExitUsage, "--at"},
-		"capture at a bad API": {append(capture, "--token-file", broken, "--api-url", "nowhere"), cli.ExitFailure, "API URL"},
-		"capture of no pull":   {append(capture, "--token-file", broken, "--api-url", "http://127.0.0.1:1"), cli.ExitFailure, "cannot record"},
+		"nothing":                  {nil, cli.ExitUsage, "replay needs"},
+		"unknown action":           {[]string{"rewind"}, cli.ExitUsage, "replay needs"},
+		"run without cases":        {[]string{"run"}, cli.ExitUsage, "--cases"},
+		"run with a typo":          {[]string{"run", "--case", "x"}, cli.ExitUsage, "-case"},
+		"no runs":                  {[]string{"run", "--cases", syntheticCases, "--runs", "0"}, cli.ExitUsage, "--cases"},
+		"no policy":                {[]string{"run", "--cases", t.TempDir()}, cli.ExitFailure, "policy.yaml"},
+		"broken policy":            {[]string{"run", "--cases", syntheticCases, "--policy", broken}, cli.ExitFailure, "broken.yaml"},
+		"unknown case":             {[]string{"run", "--cases", syntheticCases, "--only", "gone"}, cli.ExitFailure, "no such case"},
+		"no such reviewer":         {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--", "./no-such-reviewer"}, cli.ExitFailure, "no-such-reviewer"},
+		"result elsewhere":         {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--json", filepath.Join(t.TempDir(), "gone", "x.json")}, cli.ExitFailure, "gone"},
+		"result is a folder":       {[]string{"run", "--cases", syntheticCases, "--only", oneCase, "--json", t.TempDir()}, cli.ExitFailure, "rename"},
+		"report of nothing":        {[]string{"report"}, cli.ExitUsage, "result files"},
+		"report of no file":        {[]string{"report", "gone.json"}, cli.ExitFailure, "gone.json"},
+		"report of another":        {[]string{"report", broken}, cli.ExitFailure, "not a replay result"},
+		"capture of nothing":       {[]string{"capture"}, cli.ExitUsage, "--repository"},
+		"capture with a typo":      {append(capture, "--numbr", "1"), cli.ExitUsage, "numbr"},
+		"capture at no time":       {append(capture, "--at", "yesterday"), cli.ExitUsage, "--at"},
+		"capture without a policy": {[]string{"capture", "--repository", "acme/shop", "--number", "7", "--expect", "merge", "--why", "routine", "--output", filepath.Join(t.TempDir(), "case")}, cli.ExitFailure, "policy.yaml"},
+		"capture at a bad API":     {append(capture, "--token-file", broken, "--api-url", "nowhere"), cli.ExitFailure, "API URL"},
+		"capture of no pull":       {append(capture, "--token-file", broken, "--api-url", "http://127.0.0.1:1"), cli.ExitFailure, "cannot record"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -147,9 +148,9 @@ func TestReplayCaptureWritesACase(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	output := filepath.Join(t.TempDir(), "word")
-	arguments := []string{"capture", "--repository", "acme/shop", "--number", "7", "--at", "2026-05-03T00:00:00Z", "--expect", "needs-person", "--caught-by", "code", "--why", "No update.", "--api-url", server.URL, "--output", output}
+	arguments := []string{"capture", "--repository", "acme/shop", "--number", "7", "--at", "2026-05-03T00:00:00Z", "--expect", "needs-person", "--caught-by", "code", "--why", "No update.", "--policy", filepath.Join(syntheticCases, "policy.yaml"), "--api-url", server.URL, "--output", output}
 	code, stdout, stderr := replay(t, arguments...)
-	if code != cli.ExitSuccess || !strings.Contains(stdout, "as it was at 2026-05-03T00:00:00Z") || !strings.Contains(stdout, "gap: no advisory scan") {
+	if code != cli.ExitSuccess || !strings.Contains(stdout, "as it was at 2026-05-03T00:00:00Z") || !strings.Contains(stdout, "gap: no image scan") {
 		t.Fatalf("code %d\n%s\n%s", code, stdout, stderr)
 	}
 	content, err := os.ReadFile(filepath.Join(output, "case.yaml")) //nolint:gosec // a temporary file

@@ -32,13 +32,13 @@ tidy-check:
 test *args:
     go test -race -shuffle=on -count=1 {{args}} ./...
 
-coverage:
-    go test -race -coverprofile=coverage.out ./...
-    go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'
-
 # check the code against the synthetic updates, or score a reviewer: just replay -- ./review.sh
 replay *args:
     go run ./cmd/peephole replay run --cases cases/synthetic {{args}}
+
+coverage:
+    go test -race -coverprofile=coverage.out ./...
+    go tool cover -func=coverage.out | awk '/^total:/ { sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } }'
 
 # start a throwaway Postgres for the tests and print the variable that selects it
 database:
@@ -53,6 +53,10 @@ build:
 
 image:
     docker build --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}:{{version}} .
+
+# the scan worker's image, with Syft and Grype
+scan-worker-image:
+    docker build --target scan-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-scan-worker:{{version}} .
 
 vuln:
     go run golang.org/x/vuln/cmd/govulncheck@{{govulncheck_version}} ./...

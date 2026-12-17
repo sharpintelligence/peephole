@@ -3,7 +3,6 @@ package github_test
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,21 +28,20 @@ func TestPullEventsAndBranchHistoryReadEveryPage(t *testing.T) {
 	}
 }
 
-func TestReleasesBeforeLooksPastNewerOnes(t *testing.T) {
+func TestReleasesAfterStopsAtTheFirstPageWithoutOne(t *testing.T) {
 	t.Parallel()
 
 	entry := func(tag, published string) string {
 		return fmt.Sprintf(`{"tag_name":%q,"published_at":%q}`, tag, published)
 	}
-	many := strings.Repeat(entry("v1", "2026-01-01T00:00:00Z")+",", github.ReleasesListed)
 	client := newClient(t, routes{
-		"/repos/acme/tool/releases":   "2|[" + entry("v3", "2026-06-01T00:00:00Z") + `,{"tag_name":"draft","draft":true,"published_at":"2026-01-01T00:00:00Z"}]`,
-		"/repos/acme/tool/releases#2": "3|[" + entry("v2", "2026-02-01T00:00:00Z") + "]",
-		"/repos/acme/tool/releases#3": "4|[" + many + entry("v0", "2025-01-01T00:00:00Z") + "]",
+		"/repos/acme/tool/releases":   "2|[" + entry("v4", "2026-07-01T00:00:00Z") + `,{"tag_name":"draft","draft":true}]`,
+		"/repos/acme/tool/releases#2": "3|[" + entry("v3", "2026-06-01T00:00:00Z") + "," + entry("v2", "2026-02-01T00:00:00Z") + "]",
+		"/repos/acme/tool/releases#3": "4|[" + entry("v1", "2026-01-01T00:00:00Z") + "]",
 	})
-	releases, err := client.ReleasesBefore(t.Context(), repository, "acme/tool", now)
-	if err != nil || len(releases) != github.ReleasesListed || releases[0].Tag != "v2" {
-		t.Errorf("%d releases, %v", len(releases), err)
+	releases, err := client.ReleasesAfter(t.Context(), repository, "acme/tool", now)
+	if err != nil || len(releases) != 2 || releases[0].Tag != "v4" || releases[1].Tag != "v3" {
+		t.Errorf("releases = %+v, %v", releases, err)
 	}
 }
 
@@ -74,7 +72,7 @@ func TestHistoryErrorsAreReported(t *testing.T) {
 	client := newClient(t, routes{})
 	_, eventsErr := client.PullEvents(t.Context(), repository, 7)
 	_, historyErr := client.BranchHistory(t.Context(), repository, "x")
-	_, releasesErr := client.ReleasesBefore(t.Context(), repository, "acme/tool", now)
+	_, releasesErr := client.ReleasesAfter(t.Context(), repository, "acme/tool", now)
 	for _, err := range []error{eventsErr, historyErr, releasesErr} {
 		if !errors.Is(err, github.ErrNotFound) {
 			t.Errorf("error = %v", err)

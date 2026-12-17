@@ -8,7 +8,7 @@ expect:
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 119
+  number: 127
   title: "Update ghcr.io/acme-example/beacon:v0.9.1 Docker digest to 9ae8328"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/beacon, sha: 559a64b0c15a0973e4eac7add70505d2bb219e84}
@@ -29,4 +29,5 @@ releases:
     availability: available
     content: matches
     first_seen_at: 2026-05-02T08:00:00Z
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/beacon, tag: v0.9.1}

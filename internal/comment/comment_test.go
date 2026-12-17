@@ -2,6 +2,7 @@ package comment_test
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,62 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	const gitHubLimit = 65536
 	if len(text) > gitHubLimit/2 {
 		t.Errorf("the comment has %d bytes", len(text))
+	}
+}
+
+func TestRenderAdvisories(t *testing.T) {
+	t.Parallel()
+
+	balance := facts.Balance{Platform: "linux/amd64", Before: facts.Counts{High: 15}, After: facts.Counts{High: 7}, New: facts.Counts{High: 3}}
+	same, other := balance, balance
+	same.Platform, other.Platform, other.After.High = "linux/arm64", "linux/arm64", 8
+	introduced := slices.Repeat([]facts.Advisory{{ID: "CVE-1", Severity: facts.High, Fix: facts.FixAvailable, Package: "a"}}, 12)
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{Update: facts.UpdateKey{Package: "web"}, Balances: []facts.Balance{balance, same}, Introduced: introduced, Fixed: introduced[:2], Unchanged: introduced[:3], Lost: []string{"2 packages are gone: a, b"}, NotJudged: slices.Repeat([]string{"c`"}, 11)},
+		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
+		{Update: facts.UpdateKey{Package: "api"}, Balances: []facts.Balance{balance, other}, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Low, Fix: facts.NoFix, Exploited: true, Package: "b"}}},
+	}}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
+	for _, want := range []string{
+		"not proof, and it does not shorten the soak.",
+		"- `web`: 15 critical and high before, 7 after; 3 new, none critical\n  - of any severity: 2 no longer reported, 3 unchanged, 12 new: `CVE-1 in a (high, a fix is available)`, ", ", 2 more\n",
+		"  - `2 packages are gone: a, b`\n  - not judged: `c'`\n", "  - not judged: and 1 more\n",
+		"- `ui` was not scanned: `the image scan took too long`\n",
+		"- `api`: `linux/amd64` 15 critical and high before, 7 after; 3 new, none critical; `linux/arm64` 15 critical and high before, 8 after; 3 new, none critical\n",
+		"0 unchanged, 1 new: `x' @maintainer in b (low, no fix yet, known to be exploited)`\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in\n%s", want, text)
+		}
+	}
+	report.Updates = slices.Repeat(report.Updates, 10)
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1); !strings.Contains(text, "- and 5 more\n") {
+		t.Errorf("the list is not limited:\n%s", text)
+	}
+}
+
+func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
+	t.Parallel()
+
+	decision := policy.Decision{Subject: subject(), Outcome: policy.NeedsPerson, CodeOutcome: policy.NeedsPerson}
+	text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Description: "Fixes `everything` @maintainer"}, 1)
+	if !strings.Contains(text, "**The bot's own words, not verified**\n\n`Update ui`\n\n`Fixes 'everything' @maintainer`\n") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}, 1); strings.Contains(text, "Update ui") {
+		t.Errorf("the title is shown beside verified updates: %s", text)
+	}
+}
+
+func TestAnApprovalHasNoReasons(t *testing.T) {
+	t.Parallel()
+
+	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}, 1)
+	if strings.Contains(text, "**Why**") || !strings.Contains(text, "**Updates**") || strings.Contains(text, "not verified**") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}, 1); strings.Contains(text, "**Updates**") {
+		t.Errorf("text = %s", text)
 	}
 }
 

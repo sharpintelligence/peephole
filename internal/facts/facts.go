@@ -24,10 +24,13 @@ type Account struct {
 }
 
 // Snapshot is everything known about a Subject when it was examined.
+// CollectedAt is the time before the first of these facts was read.
+// Description is the bot's own text: evidence for people, never a fact.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
 	Title          string          `json:"title"`
+	Description    string          `json:"unverified_description,omitempty"`
 	URL            string          `json:"url"`
 	BaseSHA        string          `json:"base_sha"`
 	DefaultBranch  string          `json:"default_branch"`
@@ -44,7 +47,6 @@ type Snapshot struct {
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
 	Updates        []Update        `json:"updates"`
-	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
@@ -76,7 +78,7 @@ type Push struct {
 	At     time.Time `json:"at"`
 }
 
-// Line is a changed line that no pin or lock format explains.
+// Line is a change that is not an image or chart pin.
 type Line struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -105,7 +107,8 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources peephole recognises.
+// Datasources. Only images and charts are read from a change. The others
+// name the ecosystems of packages inside an image, for advisories.
 const (
 	Container    Datasource = "docker"
 	GitHub       Datasource = "github"
@@ -117,13 +120,7 @@ const (
 	Unrecognised Datasource = "unknown"
 )
 
-// Hash is a content hash written in the change. Label tells apart the hashes one package can have.
-type Hash struct {
-	Label string `json:"label,omitempty"`
-	Value string `json:"value"`
-}
-
-// Update is one package version the change moves to.
+// Update is one image or chart version the change moves to.
 type Update struct {
 	Datasource Datasource   `json:"datasource"`
 	Package    string       `json:"package"`
@@ -132,9 +129,7 @@ type Update struct {
 	NewVersion string       `json:"new_version,omitempty"`
 	OldDigest  string       `json:"old_digest,omitempty"`
 	NewDigest  string       `json:"new_digest,omitempty"`
-	Hashes     []Hash       `json:"hashes,omitempty"`
 	Kind       version.Kind `json:"kind"`
-	Indirect   bool         `json:"indirect,omitempty"`
 	Files      []string     `json:"files"`
 	Release    Release      `json:"release"`
 }
@@ -180,40 +175,13 @@ type Release struct {
 
 // SoakStart is when the soak began: the later of the registry's publish date
 // and the first time it was seen to serve this content. It reports false
-// until both the registry and the content are confirmed.
+// until the content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Availability != Available || r.Content != ContentMatches {
+	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches {
 		return time.Time{}, false
 	}
 	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {
 		return *r.PublishedAt, true
 	}
 	return r.FirstSeenAt, true
-}
-
-// Severity of an advisory.
-type Severity string
-
-// Severities, as advisory databases name them.
-const (
-	Critical Severity = "critical"
-	High     Severity = "high"
-	Moderate Severity = "moderate"
-	Low      Severity = "low"
-)
-
-// Advisory is one published vulnerability.
-type Advisory struct {
-	ID       string   `json:"id"`
-	Severity Severity `json:"severity"`
-	Package  string   `json:"package"`
-	URL      string   `json:"url"`
-}
-
-// AdvisoryReport is the result of a finished scan. A nil report means nothing was scanned.
-type AdvisoryReport struct {
-	Scanner    string     `json:"scanner"`
-	ScannedAt  time.Time  `json:"scanned_at"`
-	Fixed      []Advisory `json:"fixed"`
-	Introduced []Advisory `json:"introduced"`
 }

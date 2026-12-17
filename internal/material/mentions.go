@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -21,11 +22,12 @@ const (
 	maxUnpackedBytes   = 1 << 30
 	maxSearchedFile    = 16 << 20
 	maxMentionBytes    = 128 << 10
-	maxMentionsPerFile = 100
-	maxMentionLine     = 300
+	maxMentionsPerFile = 300
+	maxMentionLine     = 1000
 	contextLines       = 3
 	shortestName       = 4
 	versionComponents  = 3
+	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
 	leftOutOfArchive   = "export-ignore"
@@ -36,9 +38,11 @@ const (
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
 	mentionsLeftOut   = "there are more files that mention an update than are shown"
-	mentionsLineCut   = "a line that mentions an update is cut"
+	mentionsLineCut   = "a line that has to be read is cut"
 	mentionsExcluded  = "the repository leaves files out of its archive"
 	mentionsSubmodule = "the files of a submodule were not searched"
+
+	stillPinned = "%s:%d still has the old version of %s"
 )
 
 // relevance orders lines: what still names the old version or digest is most
@@ -50,6 +54,7 @@ const (
 	namedByPart
 	namedInFull
 	namesOldContent
+	besideAPin
 )
 
 type needles map[relevance][]string
@@ -58,24 +63,35 @@ func needlesFor(updates []facts.Update) needles {
 	wanted := needles{}
 	add := func(level relevance, text string) { wanted[level] = append(wanted[level], strings.ToLower(text)) }
 	for _, update := range updates {
-		if update.Indirect {
-			continue
-		}
 		add(namedInFull, update.Package)
 		if registry, rest, found := strings.Cut(update.Package, "/"); found && strings.Contains(registry, ".") && strings.Contains(rest, "/") {
 			add(namedInFull, rest)
 		}
-		if update.OldDigest != "" {
+		if update.OldDigest != "" && update.OldDigest != update.NewDigest {
 			add(namesOldContent, update.OldDigest)
 		}
 		if name := path.Base(update.Package); len(name) >= shortestName {
 			add(namedByPart, name)
 		}
-		if old := strings.TrimPrefix(update.OldVersion, "v"); len(strings.Split(old, ".")) >= versionComponents {
+		if old := numbersOf(update.OldVersion); !onlyDigest(update) && len(strings.Split(old, ".")) >= versionComponents {
 			add(namesOldContent, old)
 		}
 	}
 	return wanted
+}
+
+// withPublishers also looks for other images of the same publisher, which is
+// worth it only next to a changed file.
+func withPublishers(wanted needles, updates []facts.Update) needles {
+	extended := maps.Clone(wanted)
+	extended[namedByPart] = slices.Clone(wanted[namedByPart])
+	for _, update := range updates {
+		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
+		if publisher != officialImages {
+			extended[namedByPart] = append(extended[namedByPart], publisher+"/")
+		}
+	}
+	return extended
 }
 
 func (n needles) relevanceOf(text string) relevance {
@@ -94,15 +110,19 @@ type fileMentions struct {
 	lines     []review.Mention
 }
 
-func addMentions(material *review.Material, archive []byte, updates []facts.Update) error {
+// addMentions also returns the pins that still have the old content of an
+// updated image.
+func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	limited := &io.LimitedReader{R: unpacked, N: maxUnpackedBytes}
 	files := tar.NewReader(limited)
-	wanted := needlesFor(updates)
+	wanted := needlesFor(snapshot.Updates)
+	nearby := withPublishers(wanted, snapshot.Updates)
 	var found []fileMentions
+	var leftBehind []review.Obstacle
 	for {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
@@ -113,7 +133,7 @@ func addMentions(material *review.Material, archive []byte, updates []facts.Upda
 			break
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if header.Typeflag != tar.TypeReg {
 			continue
@@ -125,14 +145,19 @@ func addMentions(material *review.Material, archive []byte, updates []facts.Upda
 		}
 		content, err := io.ReadAll(files)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if mentions := search(material, name, content, wanted); mentions.relevance > unrelated {
+		leftBehind = append(leftBehind, oldPins(name, content, snapshot.Updates)...)
+		looked := wanted
+		if slices.ContainsFunc(snapshot.Files, func(changed string) bool { return path.Dir(changed) == path.Dir(name) }) {
+			looked = nearby
+		}
+		if mentions := search(material, name, content, looked, slices.Contains(snapshot.Files, name)); mentions.relevance > unrelated {
 			found = append(found, mentions)
 		}
 	}
 	keepMostRelevant(material, found)
-	return nil
+	return leftBehind, nil
 }
 
 func keepMostRelevant(material *review.Material, found []fileMentions) {
@@ -154,7 +179,7 @@ func keepMostRelevant(material *review.Material, found []fileMentions) {
 	}
 }
 
-func search(material *review.Material, name string, content []byte, wanted needles) fileMentions {
+func search(material *review.Material, name string, content []byte, wanted needles, changed bool) fileMentions {
 	found := fileMentions{path: name}
 	switch path.Base(name) {
 	case attributesFile:
@@ -165,6 +190,9 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSubmodule, name)
 	}
 	level := wanted.relevanceOf(string(content))
+	if changed {
+		level = besideAPin
+	}
 	if level == unrelated {
 		return found
 	}
@@ -178,9 +206,9 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	}
 	found.relevance = level
 	lines := strings.Split(string(content), "\n")
-	for _, index := range chooseLines(material, name, lines, wanted) {
+	for _, index := range chooseLines(material, name, lines, wanted, changed) {
 		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
-		if !whole && wanted.relevanceOf(lines[index]) > unrelated {
+		if !whole && (wanted.relevanceOf(lines[index]) > unrelated || changed && belongsTogether.MatchString(lines[index])) {
 			material.Miss(review.MentionsSection, mentionsLineCut, name)
 		}
 		found.lines = append(found.lines, review.Mention{Path: review.Visible(name), Line: index + 1, Text: text})
@@ -190,10 +218,17 @@ func search(material *review.Material, name string, content []byte, wanted needl
 
 // chooseLines returns the numbers of the lines to show, in order. Lines that
 // name the update in full or its old content come with the lines around them.
-func chooseLines(material *review.Material, name string, lines []string, wanted needles) []int {
+// Of a changed file, every line with a comment, a version or an image is shown.
+func chooseLines(material *review.Material, name string, lines []string, wanted needles, changed bool) []int {
 	byRelevance := map[relevance][]int{}
+	shown := map[int]bool{}
 	total := 0
 	for index, line := range lines {
+		if changed && belongsTogether.MatchString(line) {
+			shown[index] = true
+			total++
+			continue
+		}
 		if level := wanted.relevanceOf(line); level > unrelated {
 			byRelevance[level] = append(byRelevance[level], index)
 			total++
@@ -203,7 +238,6 @@ func chooseLines(material *review.Material, name string, lines []string, wanted 
 		material.Miss(review.MentionsSection, mentionsCut, name)
 	}
 	left := maxMentionsPerFile
-	shown := map[int]bool{}
 	for level := namesOldContent; level > unrelated; level-- {
 		around := contextLines
 		if level == namedByPart {

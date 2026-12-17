@@ -29,7 +29,7 @@ comments:
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
-| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and the scan API |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
 | `reviews.enabled` | `false` | Offer updates to [runners](runners.md) and use their verdicts |
@@ -78,9 +78,21 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 
 Never give peephole write access to contents. It has no use for it.
 
+### Scan worker
+
+```yaml
+scan:
+  token_hashes: ["sha256:..."]
+  platforms: [linux/amd64, linux/arm64]
+```
+
+Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. List in `platforms` every one that images run on in your installation; both are the default. See [image scans](scanning.md).
+
 ### Database
 
 Postgres with a database or schema of its own. `serve` applies its migrations at start. Several replicas can run: one of them works on a repository at a time. If it crashes, another takes over within `poll_interval` plus ten minutes.
+
+Each migration's SHA-256 is recorded when it is applied, and every start compares the applied ones with the files in the binary. A changed file, or a migration the binary does not have (a newer build ran against this database), stops the start with an error that names it: run the build that applied it, or put the file back and add a new migration for the change. A database from before checksums existed is refused the same way and has to be recreated; no release was made without them.
 
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
@@ -96,19 +108,9 @@ required_checks:
     - {name: test, app_id: 15368}
     - {name: build image, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
-protected:
-  peephole:
-    packages: ["registry.example/tools/peephole"]
-    paths: ["deploy/peephole/**"]
-  merger:
-    packages: ["registry.example/tools/merger"]
-    paths: ["deploy/merger/**"]
-  reviewer:
-    packages: ["registry.example/models/**"]
-    paths: ["deploy/reviewer/**"]
-security_soak:
-  severities: [critical, high]
-  soak: 0s
+never_approve_packages: ["registry.example/models/**"]
+advisories:
+  max_database_age: 5d
 release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
 rules:
@@ -124,17 +126,18 @@ rules:
 | --- | --- |
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
-| `never_approve_paths` | More paths that always need a person |
-| `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
-| `security_soak` | Replaces the soak for a package in which the update fixes an advisory of a named severity. Without it, nothing shortens a soak. |
+| `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
 
-A rule matches a package update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this package changes. The first match counts. Every direct update in a pull request needs a rule, and changed files that belong to no update must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Indirect packages wait for the longest soak of all rules.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-- `datasources`: `docker`, `github`, `go`, `helm`, `npm`, `pypi`, `crate`.
+Rules can only allow updates of container images pinned by tag and digest. Package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+
+- `datasources`: only `docker`. Anything else is refused.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
-- Package names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image, and `Foo_Bar` and `foo-bar` the same Python package. This applies to `rules`, `protected` and advisories.
+- Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
 
 ### Release sources
@@ -153,25 +156,33 @@ release_sources:
     repository: redis/redis
     image_tag: "{version}-alpine"
     release_tag: "{version}"
+  - image: docker.io/library/golang
+    repository: golang/go
+    image_tag: "{version}-alpine*"
+    release_tag: "go{version}"
+  - image: docker.io/library/postgres
+    repository: postgres/postgres
+    image_tag: "{version}-alpine"
+    release_tag: "REL_{version_}"
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. OCI charts work too. |
+| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
 | `repository` | `owner/name` of a public GitHub repository |
-| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. |
+| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
 
 The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
-peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. The update goes to a person, without a review, when
+peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
 - no source is known, or it has no release for the new version,
-- a version in between has a tag and no release,
-- an image tag does not fit the pattern, or could follow later releases, such as `1.3` when there is a `1.3.1`,
+- a version in between has a tag and no release, or exists only with a suffix that is not a pre-release,
+- an image tag does not fit the pattern, such as `latest` or a nightly build,
 - there are more than 12 releases in between, or notes are empty or too long.
 
-A new digest for the same full version, such as `3.14.2-slim`, has no new release. peephole tells the reviewer so and no source is needed. With a tag such as `latest` or `13` the version is not known, and a person is needed.
+A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, nobody can tell what the new content is, and a person is needed. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.

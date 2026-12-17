@@ -23,7 +23,7 @@ func writeBundle(workspace string, bundle review.Bundle) error {
 	}
 	files := map[string][]byte{bundleName: encoded, schemaName: review.ReportSchema}
 	names := map[review.Question]bool{}
-	for _, question := range review.RequiredQuestions() {
+	for _, question := range review.Questions() {
 		names[question] = true
 	}
 	for index, prompt := range bundle.Questions {

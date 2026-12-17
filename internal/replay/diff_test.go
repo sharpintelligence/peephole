@@ -62,7 +62,7 @@ Binary files a/logo.png and b/logo.png differ
 	if got := strings.Join(seen, " "); got != want {
 		t.Errorf("files = %s", got)
 	}
-	if first := files[0]; first.Additions != 2 || first.Deletions != 1 || !strings.HasPrefix(first.Patch, "@@ -1,3") || !strings.HasSuffix(first.Patch, " nine") {
+	if first := files[0]; !strings.HasPrefix(first.Patch, "@@ -1,3") || !strings.HasSuffix(first.Patch, " nine") {
 		t.Errorf("file = %+v", first)
 	}
 	if files[5].Patch != "" || !strings.HasSuffix(files[1].Patch, "end of file") {
@@ -124,7 +124,7 @@ func TestBeforeUndoesTheDiff(t *testing.T) {
 				t.Errorf("before = %q, %v, want %q", before, err, test.before)
 			}
 			for _, other := range []string{"", "something\nelse\n"} {
-				if test.before != other && files[0].Additions > 0 {
+				if test.before != other && strings.Contains(test.hunks, "\n+") {
 					if _, err := files[0].before(other); !errors.Is(err, ErrDiff) {
 						t.Errorf("the diff fits %q", other)
 					}
@@ -150,10 +150,10 @@ func TestFormatDiffIsReadBackUnchanged(t *testing.T) {
 	t.Parallel()
 
 	files := []change.File{
-		{Path: "a.txt", Status: statusModified, Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
-		{Path: "b.txt", Status: statusAdded, Additions: 1, Patch: "@@ -0,0 +1 @@\n+b"},
-		{Path: "c.txt", Status: statusRemoved, Deletions: 1, Patch: "@@ -1 +0,0 @@\n-b"},
-		{Path: "e.txt", Previous: "d.txt", Status: statusRenamed, Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
+		{Path: "a.txt", Status: statusModified, Patch: "@@ -1 +1 @@\n-a\n+b"},
+		{Path: "b.txt", Status: statusAdded, Patch: "@@ -0,0 +1 @@\n+b"},
+		{Path: "c.txt", Status: statusRemoved, Patch: "@@ -1 +0,0 @@\n-b"},
+		{Path: "e.txt", Previous: "d.txt", Status: statusRenamed, Patch: "@@ -1 +1 @@\n-a\n+b"},
 		{Path: "g.txt", Previous: "f.txt", Status: statusCopied},
 		{Path: "large.lock", Status: statusModified},
 	}
@@ -167,13 +167,44 @@ func TestFormatDiffIsReadBackUnchanged(t *testing.T) {
 	}
 	for index, file := range parsed {
 		if file.Path != files[index].Path || file.Patch != files[index].Patch || file.Status != files[index].Status ||
-			file.Previous != files[index].Previous || file.Additions != files[index].Additions || file.Deletions != files[index].Deletions {
+			file.Previous != files[index].Previous {
 			t.Errorf("%+v was read back as %+v", files[index], file.File)
 		}
 	}
 	for _, odd := range []change.File{{Path: "x", Status: "unchanged"}, {Path: "a\"b", Status: statusModified}, {Path: "b", Previous: "a\nb", Status: statusRenamed}} {
 		if text, err := formatDiff([]change.File{odd}); err == nil {
 			t.Errorf("%+v was recorded as %q", odd, text)
+		}
+	}
+}
+
+func TestParseDiffReadsModes(t *testing.T) {
+	t.Parallel()
+
+	files, err := parseDiff(`diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/link b/link
+index 1111111..2222222 120000
+--- a/link
++++ b/link
+@@ -1 +1 @@
+-a
+\ No newline at end of file
++b
+\ No newline at end of file
+diff --git a/module b/module
+new file mode 160000
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, want := range []struct {
+		before, after string
+		regular       bool
+	}{{"100644", "100755", true}, {"120000", "120000", false}, {"100644", "160000", false}} {
+		if file := files[index]; file.oldMode != want.before || file.newMode != want.after || file.regular() != want.regular {
+			t.Errorf("%s: %s to %s, regular %t", file.Path, file.oldMode, file.newMode, file.regular())
 		}
 	}
 }

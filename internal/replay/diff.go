@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/github"
 )
 
 const (
@@ -26,7 +27,8 @@ const (
 	copyTo          = "copy to "
 	newFileMode     = "new file mode "
 	deletedFileMode = "deleted file mode "
-	ordinaryMode    = "100644"
+	oldMode         = "old mode "
+	newMode         = "new mode "
 	noFile          = "/dev/null"
 	noNewline       = `\`
 	unsafeInPath    = "\"\\\n\r\t"
@@ -37,7 +39,8 @@ var (
 	ErrDiff = errors.New("malformed " + DiffName)
 
 	hunkHeader     = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
-	ignoredHeaders = []string{"index ", "similarity index ", "dissimilarity index ", "old mode ", "new mode ", "Binary files ", "--- ", "+++ "}
+	indexLine      = regexp.MustCompile(`^index [0-9a-f]+\.\.[0-9a-f]+ ([0-7]{6})$`)
+	ignoredHeaders = []string{"index ", "similarity index ", "dissimilarity index ", "Binary files ", "--- ", "+++ "}
 )
 
 type hunk struct {
@@ -47,7 +50,13 @@ type hunk struct {
 
 type changedFile struct {
 	change.File
-	hunks []hunk
+	oldMode, newMode string
+	hunks            []hunk
+}
+
+// regular reports whether the file is neither a link nor a submodule.
+func (f *changedFile) regular() bool {
+	return github.TreeEntry{Mode: f.newMode}.Regular()
 }
 
 func malformed(path, format string, values ...any) error {
@@ -62,7 +71,7 @@ func parseDiff(text string) ([]changedFile, error) {
 		if !found {
 			return nil, fmt.Errorf("%w: line %d is not the start of a file", ErrDiff, index+1)
 		}
-		file := changedFile{File: change.File{Path: samePath(rest), Status: statusModified}}
+		file := changedFile{File: change.File{Path: samePath(rest), Status: statusModified}, oldMode: github.ModeFile, newMode: github.ModeFile}
 		index++
 		for index < len(lines) && !hunkHeader.MatchString(lines[index]) && !strings.HasPrefix(lines[index], fileHeader) {
 			if err := file.readHeader(lines[index]); err != nil {
@@ -103,8 +112,10 @@ func samePath(pair string) string {
 
 func (f *changedFile) readHeader(line string) error {
 	for prefix, apply := range map[string]func(string){
-		newFileMode:     func(string) { f.Status = statusAdded },
+		newFileMode:     func(mode string) { f.Status, f.newMode = statusAdded, mode },
 		deletedFileMode: func(string) { f.Status = statusRemoved },
+		oldMode:         func(mode string) { f.oldMode = mode },
+		newMode:         func(mode string) { f.newMode = mode },
 		renameFrom:      func(path string) { f.Status, f.Previous = statusRenamed, path },
 		copyFrom:        func(path string) { f.Status, f.Previous = statusCopied, path },
 		renameTo:        func(path string) { f.Path = path },
@@ -114,6 +125,10 @@ func (f *changedFile) readHeader(line string) error {
 			apply(value)
 			return nil
 		}
+	}
+	if match := indexLine.FindStringSubmatch(line); match != nil {
+		f.oldMode, f.newMode = match[1], match[1]
+		return nil
 	}
 	for _, prefix := range ignoredHeaders {
 		if strings.HasPrefix(line, prefix) {
@@ -140,9 +155,9 @@ func (f *changedFile) readHunk(lines []string, index int) (int, error) {
 		case ' ':
 			oldLeft, newLeft = oldLeft-1, newLeft-1
 		case '-':
-			oldLeft, f.Deletions = oldLeft-1, f.Deletions+1
+			oldLeft--
 		case '+':
-			newLeft, f.Additions = newLeft-1, f.Additions+1
+			newLeft--
 		case noNewline[0]:
 		default:
 			return 0, malformed(f.Path, "unexpected line %q", lines[index])
@@ -242,9 +257,9 @@ func formatDiff(files []change.File) (string, error) {
 		switch file.Status {
 		case statusModified:
 		case statusAdded:
-			header, before = newFileMode+ordinaryMode+"\n", noFile
+			header, before = newFileMode+github.ModeFile+"\n", noFile
 		case statusRemoved:
-			header, after = deletedFileMode+ordinaryMode+"\n", noFile
+			header, after = deletedFileMode+github.ModeFile+"\n", noFile
 		case statusRenamed:
 			header, before = renameFrom+file.Previous+"\n"+renameTo+file.Path+"\n", oldPrefix+file.Previous
 		case statusCopied:

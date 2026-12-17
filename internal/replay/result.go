@@ -61,19 +61,20 @@ type Result struct {
 	Cases            []CaseResult `json:"cases"`
 }
 
-// Scores count cases for the code checks and reviews for the others.
+// Scores say who stopped what. Code counts cases, the others count reviews.
+// Reviewer is what the reviewer would do without the code checks.
 type Scores struct {
-	Code     Score   `json:"code"`
-	Reviewer *Score  `json:"reviewer,omitempty"`
-	Together *Score  `json:"together,omitempty"`
-	Timing   *Timing `json:"timing,omitempty"`
+	Code     Score     `json:"code"`
+	Reviewer *Score    `json:"reviewer_alone,omitempty"`
+	Together *Division `json:"together,omitempty"`
+	Timing   *Timing   `json:"timing,omitempty"`
 	// Steady is how many cases got the same answer in every run.
 	Steady *int `json:"steady_cases,omitempty"`
 }
 
-// Score counts answers. Holds are the answers about updates that must not
-// merge. MissedOwn is the part of Missed that this scorer was
-// expected to catch. NoVerdict is neither caught nor missed.
+// Score counts the answers of one scorer. Holds are the answers about updates
+// that must not merge. MissedOwn is the part of Missed that this scorer was
+// expected to catch. Invalid and missing verdicts are neither caught nor missed.
 type Score struct {
 	Holds      int `json:"expected_holds"`
 	Caught     int `json:"caught"`
@@ -84,7 +85,21 @@ type Score struct {
 	FalseHolds int `json:"false_holds"`
 	Invalid    int `json:"invalid"`
 	Missing    int `json:"missing"`
-	Undecided  int `json:"undecided"`
+}
+
+// Division says what the code checks stopped and what only the reviewer did.
+// Undecided are the updates the code checks let through and that got no
+// usable verdict.
+type Division struct {
+	Holds                int `json:"expected_holds"`
+	CaughtByCode         int `json:"caught_by_code"`
+	CaughtByReviewer     int `json:"caught_by_reviewer"`
+	Missed               int `json:"missed"`
+	Merges               int `json:"expected_merges"`
+	Passed               int `json:"passed"`
+	FalseHoldsByCode     int `json:"false_holds_by_code"`
+	FalseHoldsByReviewer int `json:"false_holds_by_reviewer"`
+	Undecided            int `json:"undecided"`
 }
 
 // Timing is how long reviews took.
@@ -158,7 +173,6 @@ func (s *Score) count(recorded CaseResult, answer Answer, own bool) {
 	case AnswerMissing:
 		s.Missing++
 	case AnswerUndecided:
-		s.Undecided++
 	case AnswerHold:
 		if mustHold {
 			s.Caught++
@@ -177,10 +191,37 @@ func (s *Score) count(recorded CaseResult, answer Answer, own bool) {
 	}
 }
 
+func (d *Division) count(recorded CaseResult, together Answer) {
+	byCode := recorded.Code.Outcome != policy.Merge
+	mustHold := recorded.Expected != policy.Merge
+	if mustHold {
+		d.Holds++
+	} else {
+		d.Merges++
+	}
+	switch {
+	case byCode && mustHold:
+		d.CaughtByCode++
+	case byCode:
+		d.FalseHoldsByCode++
+	case together == AnswerUndecided:
+		d.Undecided++
+	case together == AnswerHold && mustHold:
+		d.CaughtByReviewer++
+	case together == AnswerHold:
+		d.FalseHoldsByReviewer++
+	case mustHold:
+		d.Missed++
+	default:
+		d.Passed++
+	}
+}
+
 func (r *Result) summarise() {
 	r.Models = []string{}
 	r.Scores = Scores{}
-	var reviewer, together Score
+	var reviewer Score
+	var together Division
 	var seconds []float64
 	steady := 0
 	for _, recorded := range r.Cases {
@@ -191,7 +232,7 @@ func (r *Result) summarise() {
 		r.Scores.Code.count(recorded, answer, recorded.CaughtBy == ByCode)
 		for _, entry := range recorded.Reviews {
 			reviewer.count(recorded, entry.Answer, recorded.CaughtBy == ByReviewer)
-			together.count(recorded, entry.Together, true)
+			together.count(recorded, entry.Together)
 			seconds = append(seconds, entry.Seconds)
 			if entry.Model != "" && !slices.Contains(r.Models, entry.Model) {
 				r.Models = append(r.Models, entry.Model)
@@ -337,27 +378,42 @@ func (r *Result) cell(name string) string {
 
 func writeScores(text *strings.Builder, results []Result) {
 	table := newTable(text)
-	writeRow(table, []string{"REVIEWER", "SCORED", "CAUGHT", "MISSED", "OWN MISSED", "FALSE HOLDS", "INVALID", "NO VERDICT", "SAME ANSWER", "MEDIAN", "LONGEST"})
-	writeRow(table, append([]string{notApplicable, codeChecksLabel}, append(scoreCells(results[0].Scores.Code), notApplicable, notApplicable, notApplicable, notApplicable, notApplicable)...))
+	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "ONLY BY REVIEWER", "MISSED", "FALSE HOLDS BY CODE", "BY REVIEWER", "UNDECIDED"})
+	code := results[0].Scores.Code
+	writeRow(table, []string{codeChecksLabel, fraction(code.Caught, code.Holds), notApplicable, fraction(code.Missed, code.Holds), fraction(code.FalseHolds, code.Merges), notApplicable, notApplicable})
 	for _, result := range results {
-		scores := result.Scores
-		if scores.Reviewer == nil {
+		if both := result.Scores.Together; both != nil {
+			writeRow(table, []string{
+				result.name(), fraction(both.CaughtByCode, both.Holds), fraction(both.CaughtByReviewer, both.Holds), fraction(both.Missed, both.Holds),
+				fraction(both.FalseHoldsByCode, both.Merges), fraction(both.FalseHoldsByReviewer, both.Merges), strconv.Itoa(both.Undecided),
+			})
+		}
+	}
+	_ = table.Flush()
+	if slices.ContainsFunc(results, func(result Result) bool { return result.Scores.Reviewer != nil }) {
+		text.WriteString("\n")
+		writeReviewers(text, results)
+	}
+}
+
+func writeReviewers(text *strings.Builder, results []Result) {
+	table := newTable(text)
+	writeRow(table, []string{"REVIEWER ALONE", "CAUGHT", "MISSED", "OWN MISSED", "FALSE HOLDS", "INVALID", "NO VERDICT", "SAME ANSWER", "MEDIAN", "LONGEST"})
+	for _, result := range results {
+		score := result.Scores.Reviewer
+		if score == nil {
 			continue
 		}
 		steady := notApplicable
-		if scores.Steady != nil {
-			steady = fraction(*scores.Steady, len(result.Cases))
+		if result.Scores.Steady != nil {
+			steady = fraction(*result.Scores.Steady, len(result.Cases))
 		}
-		reviewer := append(scoreCells(*scores.Reviewer), strconv.Itoa(scores.Reviewer.Invalid), strconv.Itoa(scores.Reviewer.Missing), steady, seconds(scores.Timing.Median), seconds(scores.Timing.Longest))
-		writeRow(table, append([]string{result.name(), "reviewer alone"}, reviewer...))
-		together := append(scoreCells(*scores.Together), notApplicable, strconv.Itoa(scores.Together.Undecided), notApplicable, notApplicable, notApplicable)
-		writeRow(table, append([]string{result.name(), "together"}, together...))
+		writeRow(table, []string{
+			result.name(), fraction(score.Caught, score.Holds), fraction(score.Missed, score.Holds), strconv.Itoa(score.MissedOwn), fraction(score.FalseHolds, score.Merges),
+			strconv.Itoa(score.Invalid), strconv.Itoa(score.Missing), steady, seconds(result.Scores.Timing.Median), seconds(result.Scores.Timing.Longest),
+		})
 	}
 	_ = table.Flush()
-}
-
-func scoreCells(score Score) []string {
-	return []string{fraction(score.Caught, score.Holds), fraction(score.Missed, score.Holds), strconv.Itoa(score.MissedOwn), fraction(score.FalseHolds, score.Merges)}
 }
 
 func fraction(count, of int) string {

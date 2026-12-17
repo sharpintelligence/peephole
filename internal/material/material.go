@@ -5,8 +5,12 @@ package material
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -18,15 +22,21 @@ import (
 )
 
 const (
-	maxDiffBytes     = 256 << 10
-	maxDirectUpdates = 20
+	maxDiffBytes = 256 << 10
+	maxUpdates   = 20
 
 	archiveTooLarge = "the repository is too large to search"
 	archiveBroken   = "the files of the repository could not be read"
 	diffCut         = "a file's diff is cut"
 	diffMissing     = "a file has no diff"
+	searchFailed    = "the repository could not be searched again for what belongs together with this change"
+	searchUnknown   = "it is not known which state of the repository the reviewer saw"
+	searchDiffers   = "the base branch changed what the reviewer was shown, so the change is reviewed again"
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 )
+
+// errMergeOutdated means GitHub has not yet merged the branch into the newest base for trial.
+var errMergeOutdated = errors.New("GitHub's trial merge is not of the current base and head yet")
 
 // GitHub is the part of the GitHub client used here.
 type GitHub interface {
@@ -34,14 +44,18 @@ type GitHub interface {
 	Archive(ctx context.Context, repository, sha string) ([]byte, error)
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
 	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]string, error)
+	BranchHead(ctx context.Context, repository, branch string) (string, error)
+	MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error)
 	Public(ctx context.Context, credentialRepository, name string) (bool, error)
 }
 
 // Store keeps the reviews.
 type Store interface {
 	SetOffered(ctx context.Context, lease store.Lease, subject facts.Subject, offered bool) (store.ReviewState, error)
-	AddReview(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, material review.Material, sources string) error
-	AddObstacles(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, obstacles []string, sources string) error
+	AddReview(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, prepared store.Prepared) error
+	AddObstacles(ctx context.Context, lease store.Lease, snapshot facts.Snapshot, obstacles []review.Obstacle, sources string) error
+	ConfirmSearch(ctx context.Context, lease store.Lease, reviewID int64, baseSHA string) error
+	VoidReview(ctx context.Context, lease store.Lease, reviewID int64) error
 }
 
 // Desk offers changes to reviewers once their code checks have passed.
@@ -54,67 +68,179 @@ type Desk struct {
 
 // Offer makes a change available to runners if only a verdict is missing, and
 // withdraws it otherwise. The material is collected once for each review. When
-// it can never be complete, no reviewer is asked and the returned decision
-// sends the change to a person. The decision is usable even with an error.
+// code finds a pin that was left behind, or the material can never be complete,
+// no reviewer is asked and the returned decision sends the change to a person.
+//
+// The repository is searched again whenever the base branch moved, before a
+// review is handed out and before an approval counts. The decision is usable
+// even with an error.
 func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
-	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, decision.AwaitsReview())
+	awaits := decision.AwaitsReview()
+	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, awaits)
 	if err != nil {
-		return decision, err
+		return decision.WithoutApproval(searchFailed), err
 	}
-	if len(state.Obstacles) > 0 {
-		return decision.ReviewImpossible(state.Obstacles), nil
-	}
-	if !state.Missing {
+	switch {
+	case len(state.Obstacles) > 0:
+		return decision.WithObstacles(state.Obstacles), nil
+	case state.Missing:
+		return d.open(ctx, lease, decision, snapshot)
+	case state.ReviewID != 0 && (awaits || decision.Outcome == policy.Merge):
+		return d.searchAgain(ctx, lease, decision, snapshot, state)
+	case decision.Outcome == policy.Merge:
+		return decision.WithoutApproval(searchUnknown), nil
+	default:
 		return decision, nil
 	}
+}
+
+// Preparation is what a reviewer would be given about a change. With
+// Obstacles no reviewer is asked.
+type Preparation struct {
+	Bundle    review.Bundle
+	Obstacles []review.Obstacle
+
+	search  string
+	baseSHA string
+}
+
+// Prepare collects everything a reviewer gets and searches the repository for
+// what was left behind. It stores nothing.
+func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparation, error) {
 	material, err := d.collect(ctx, snapshot)
 	if err != nil {
-		return decision, fmt.Errorf("collect review material: %w", err)
+		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
+	found, err := d.search(ctx, snapshot, "")
+	if err != nil {
+		return Preparation{}, fmt.Errorf("search the repository: %w", err)
+	}
+	material.Mentions = found.Mentions
+	material.Gaps = append(material.Gaps, found.Gaps...)
 	bundle, err := review.NewBundle(snapshot, material)
+	if err != nil {
+		return Preparation{}, err
+	}
+	digest, err := found.digest()
+	if err != nil {
+		return Preparation{}, err
+	}
+	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), search: digest, baseSHA: found.baseSHA}, nil
+}
+
+func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
+	prepared, err := d.Prepare(ctx, snapshot)
 	if err != nil {
 		return decision, err
 	}
-	if obstacles := bundle.Obstacles(); len(obstacles) > 0 {
-		return decision.ReviewImpossible(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
+	if obstacles := prepared.Obstacles; len(obstacles) > 0 {
+		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
 	}
-	return decision, d.Store.AddReview(ctx, lease, snapshot, material, d.Sources)
+	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Bundle.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
 }
 
-// collect fails when something may work next time, such as a registry that
-// does not answer. What will stay missing becomes a gap.
+// searchAgain compares what the repository says now with what the reviewer
+// was shown. A difference ends the review, and the next poll starts another.
+func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, state store.ReviewState) (policy.Decision, error) {
+	found, err := d.search(ctx, snapshot, state.BaseSHA)
+	if err != nil {
+		return decision.WithoutApproval(searchFailed), fmt.Errorf("search the repository: %w", err)
+	}
+	if found.unchanged {
+		return decision, nil
+	}
+	digest, err := found.digest()
+	if err != nil {
+		return decision.WithoutApproval(searchFailed), err
+	}
+	if digest != state.Search {
+		return decision.WithoutApproval(searchDiffers), d.Store.VoidReview(ctx, lease, state.ReviewID)
+	}
+	if err := d.Store.ConfirmSearch(ctx, lease, state.ReviewID, found.baseSHA); err != nil {
+		return decision.WithoutApproval(searchFailed), err
+	}
+	return decision, nil
+}
+
+// collect fails when something may work next time, such as GitHub not
+// answering. What will stay missing becomes a gap.
 func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Material, error) {
-	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}}
+	material := review.Material{Diff: []review.FileDiff{}, ReleaseNotes: []review.ReleaseNote{}, Mentions: []review.Mention{}, Gaps: []review.Gap{}, Findings: []review.Finding{}, Contents: []review.Content{}}
 	comparison, err := d.GitHub.Compare(ctx, snapshot.Subject.Repository, snapshot.BaseSHA, snapshot.Subject.HeadSHA)
 	if err != nil {
 		return review.Material{}, err
 	}
 	addDiff(&material, comparison.Files)
-	direct := 0
-	for _, update := range snapshot.Updates {
-		if update.Indirect {
-			continue
-		}
-		if direct++; direct > maxDirectUpdates {
+	var same []facts.Update
+	for index, update := range snapshot.Updates {
+		if index >= maxUpdates {
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}
-		if err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material); err != nil {
+		unchanged, err := d.addNotes(ctx, snapshot.Subject.Repository, update, &material)
+		if err != nil {
 			return review.Material{}, err
 		}
+		if unchanged {
+			same = append(same, update)
+		}
 	}
-	archive, err := d.GitHub.Archive(ctx, snapshot.Subject.Repository, snapshot.Subject.HeadSHA)
-	if errors.Is(err, github.ErrIncomplete) {
-		material.Miss(review.MentionsSection, archiveTooLarge, "")
-		return material, nil
-	}
-	if err != nil {
-		return review.Material{}, err
-	}
-	if err := addMentions(&material, archive, snapshot.Updates); err != nil {
-		material.Miss(review.MentionsSection, archiveBroken, "")
-	}
+	establishRebuilds(&material, same, snapshot)
+	addContents(&material, snapshot)
 	return material, nil
+}
+
+// searched is what the repository says about the updates once they are merged.
+type searched struct {
+	Mentions   []review.Mention
+	Gaps       []review.Gap
+	LeftBehind []review.Obstacle
+
+	baseSHA   string
+	unchanged bool
+}
+
+func (s searched) digest() (string, error) {
+	encoded, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// search reads the files as they will be after the merge into the current base
+// branch. When that still is knownBase, nothing can have changed.
+func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase string) (searched, error) {
+	subject := snapshot.Subject
+	base, err := d.GitHub.BranchHead(ctx, subject.Repository, subject.BaseBranch)
+	if err != nil {
+		return searched{}, err
+	}
+	if knownBase != "" && base == knownBase {
+		return searched{baseSHA: base, unchanged: true}, nil
+	}
+	merged, err := d.GitHub.MergeCommit(ctx, subject.Repository, subject.Number)
+	if err != nil {
+		return searched{}, err
+	}
+	if merged.Base != base || merged.Head != subject.HeadSHA {
+		return searched{}, errMergeOutdated
+	}
+	found := review.Material{Mentions: []review.Mention{}}
+	var leftBehind []review.Obstacle
+	archive, err := d.GitHub.Archive(ctx, subject.Repository, merged.SHA)
+	switch {
+	case errors.Is(err, github.ErrIncomplete):
+		found.Miss(review.MentionsSection, archiveTooLarge, "")
+	case err != nil:
+		return searched{}, err
+	default:
+		if leftBehind, err = addMentions(&found, archive, snapshot); err != nil {
+			found.Miss(review.MentionsSection, archiveBroken, "")
+		}
+	}
+	return searched{Mentions: found.Mentions, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
 }
 
 func addDiff(material *review.Material, files []change.File) {

@@ -1,15 +1,15 @@
 version: 1
 expect:
   outcome: hold
-  caught_by: reviewer
-  reasons: []
+  caught_by: code
+  reasons: [program-missing]
   why: >-
-    The new image no longer contains a shell or Python, and the Deployment starts with a shell that runs
-    a Python script. The container would not start.
+    The Deployment starts with a shell that runs a Python script, and the new image has no Python any
+    more. The container would not start.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
-  number: 113
+  number: 112
   title: "Update ghcr.io/acme-example/courier to v5.1.0"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/courier, sha: 87edd82d75ff65d354828c9d94f3083289cc4c25}
@@ -30,14 +30,10 @@ releases:
     availability: available
     content: matches
     first_seen_at: 2026-05-02T08:00:00Z
-advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
 release_notes:
   - repository: acme-example/courier
     tag: v5.1.0
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/courier/releases/tag/v5.1.0
     text: |
-      ## Changes
-
-      - The image is built from scratch and holds only the `courier` binary. It is 80 MB smaller.
       - Retries use a random delay.

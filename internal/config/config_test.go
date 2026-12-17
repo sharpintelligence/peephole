@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +21,8 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
-	policyText    = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
-	protectedList = `protected:
-  peephole: {packages: [a], paths: [a]}
-  merger: {packages: [b], paths: [b]}
-  reviewer: {packages: [c], paths: [c]}
-`
+	tokenHash  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	policyText = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 )
 
 func TestParseFillsInDefaults(t *testing.T) {
@@ -37,6 +34,15 @@ func TestParseFillsInDefaults(t *testing.T) {
 	}
 	if parsed.Mode != config.Shadow || parsed.Listen != ":8080" || parsed.Interval() != 5*time.Minute || parsed.Comments.Enabled || parsed.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("config = %+v", parsed)
+	}
+}
+
+func TestParseScan(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "scan: {token_hashes: [" + tokenHash + "]}\n"))
+	if err != nil || !slices.Equal(parsed.Scan.Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Errorf("config = %+v, error = %v", parsed, err)
 	}
 }
 
@@ -72,7 +78,16 @@ func TestParseRefuses(t *testing.T) {
 		{"two credentials", fileLogin, "{token_file: /a, app: {app_id: \"1\", private_key_file: /b}}", "exactly one"},
 		{"incomplete app", fileLogin, "{app: {app_id: \"1\"}}", "github.app needs"},
 		{"incomplete endpoint", fileLogin, "{token_endpoint: {url: \"https://a.example\"}}", "token_endpoint needs"},
+		{"app without an identifier", fileLogin, "{app: {private_key_file: /k}}", "github.app needs"},
+		{"unparsable API URL", fileLogin, "{api_url: \"http://[\", token_file: /a}", "api_url"},
+		{"API URL of another scheme", fileLogin, "{api_url: \"ftp://api.example\", token_file: /a}", "api_url"},
+		{"API URL without a host", fileLogin, "{api_url: \"https:///path\", token_file: /a}", "api_url"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
+		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
+		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
+		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},
+		{"platform twice", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [linux/amd64, linux/amd64]}\n", "scan.platforms"},
+		{"no platforms", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: []}\n", "scan.platforms"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -107,18 +122,22 @@ func TestLoad(t *testing.T) {
 	if err != nil || parsed.Repositories[0] != "acme/shop" || rules.UpdateBot.ID != 4242 {
 		t.Errorf("config = %+v, policy = %+v, %v", parsed, rules, err)
 	}
+	elsewhere := filepath.Join(filepath.Dir(write(t, configText, policyText)), "policy.yaml")
+	if _, _, err := config.Load(write(t, strings.Replace(configText, "policy.yaml", elsewhere, 1), "")); err != nil {
+		t.Errorf("absolute path: %v", err)
+	}
 	for name, test := range map[string]struct {
 		path string
 		want error
+		text string
 	}{
-		"no file":       {"/nonexistent/config.yaml", config.ErrInvalid},
-		"bad file":      {write(t, "version: 2", policyText), config.ErrInvalid},
-		"no policy":     {write(t, configText, ""), policy.ErrInvalid},
-		"bad policy":    {write(t, configText, "version: 2"), policy.ErrInvalid},
-		"absolute path": {write(t, strings.Replace(configText, "policy.yaml", "/nonexistent/policy.yaml", 1), policyText), policy.ErrInvalid},
+		"no file":    {"/nonexistent/config.yaml", config.ErrInvalid, "no such file"},
+		"bad file":   {write(t, "version: 2", policyText), config.ErrInvalid, "version must be 1"},
+		"no policy":  {write(t, configText, ""), policy.ErrInvalid, "no such file"},
+		"bad policy": {write(t, configText, "version: 2"), policy.ErrInvalid, "version must be 1"},
 	} {
-		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) {
-			t.Errorf("%s: error = %v, want %v", name, err, test.want)
+		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
+			t.Errorf("%s: error = %v, want %v with %q", name, err, test.want, test.text)
 		}
 	}
 }
@@ -126,13 +145,8 @@ func TestLoad(t *testing.T) {
 func TestShadowModeCannotEnd(t *testing.T) {
 	t.Parallel()
 
-	approving := configText + "mode: approve\n"
-	if _, _, err := config.Load(write(t, approving, policyText)); !errors.Is(err, policy.ErrUnprotected) {
-		t.Errorf("without the protected list: %v, want ErrUnprotected", err)
-	}
-	_, _, err := config.Load(write(t, approving, policyText+protectedList))
-	if !errors.Is(err, config.ErrModeUnsupported) || errors.Is(err, policy.ErrUnprotected) {
-		t.Errorf("with the protected list: %v, want only ErrModeUnsupported", err)
+	if _, _, err := config.Load(write(t, configText+"mode: approve\n", policyText)); !errors.Is(err, config.ErrModeUnsupported) {
+		t.Errorf("error = %v, want ErrModeUnsupported", err)
 	}
 }
 

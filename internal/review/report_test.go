@@ -28,7 +28,7 @@ func document() map[string]any {
 		"schema_version": 1, "head_sha": head, "recommendation": "merge", "risk": "low", "model": "test-model", "summary": "Looks fine.", "unchecked": []string{},
 		"answers": map[string]any{
 			"should_exist": answer("yes", claims(notes)), "migrations": answer("no", claims(notes)), "breaking_changes": answer("no", claims(notes)),
-			"security_fixes": answer("yes", claims(notes)), "companion_pins": answer("no", claims("deploy/web.yaml:3-9")),
+			"companion_pins": answer("no", claims("deploy/web.yaml:3-9")),
 		},
 	}
 }
@@ -57,8 +57,8 @@ func refusalCode(err error) review.RefusalCode {
 func TestParseReportAcceptsASupportedMerge(t *testing.T) {
 	t.Parallel()
 
-	report, err := review.ParseReport(encode(t, document()))
-	if err != nil || report.Recommendation != review.Approve || len(report.Unchecked) != 0 || len(report.Answers) != len(review.RequiredQuestions()) {
+	report, err := review.ParseReport(encode(t, document()), review.Questions())
+	if err != nil || report.Recommendation != review.Approve || len(report.Unchecked) != 0 || len(report.Answers) != len(review.Questions()) {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 }
@@ -72,7 +72,7 @@ func TestDocumentedVerdictIsValid(t *testing.T) {
 	}
 	_, example, _ := strings.Cut(string(documentation), "## Verdict\n\n```json\n")
 	example, _, _ = strings.Cut(example, "```")
-	if report, err := review.ParseReport([]byte(example)); err != nil || report.Recommendation != review.Hold {
+	if report, err := review.ParseReport([]byte(example), review.Questions()); err != nil || report.Recommendation != review.Hold {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 }
@@ -119,7 +119,7 @@ func TestMalformedReportIsRefused(t *testing.T) {
 
 			changed := document()
 			change(changed)
-			if _, err := review.ParseReport(encode(t, changed)); refusalCode(err) != review.Malformed {
+			if _, err := review.ParseReport(encode(t, changed), review.Questions()); refusalCode(err) != review.Malformed {
 				t.Errorf("error = %v, want malformed", err)
 			}
 		})
@@ -131,11 +131,11 @@ func TestMalformedReportIsRefused(t *testing.T) {
 		"trailing text":  string(encode(t, document())) + "{}",
 		"repeated field": strings.Replace(string(encode(t, document())), `"risk":"low"`, `"risk":"high","risk":"low"`, 1),
 	} {
-		if _, err := review.ParseReport([]byte(text)); refusalCode(err) != review.Malformed {
+		if _, err := review.ParseReport([]byte(text), review.Questions()); refusalCode(err) != review.Malformed {
 			t.Errorf("%s: error = %v, want malformed", name, err)
 		}
 	}
-	if _, err := review.ParseReport(make([]byte, review.MaxReportBytes+1)); refusalCode(err) != review.TooLarge {
+	if _, err := review.ParseReport(make([]byte, review.MaxReportBytes+1), review.Questions()); refusalCode(err) != review.TooLarge {
 		t.Errorf("error = %v, want too large", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestMergeNeedsEveryQuestionAnsweredWithSources(t *testing.T) {
 	t.Parallel()
 
 	good := claims("https://example.com/notes")
-	for _, question := range review.RequiredQuestions() {
+	for _, question := range review.Questions() {
 		against := map[review.Question]string{review.ShouldExist: "no"}[question]
 		if against == "" {
 			against = "yes"
@@ -156,18 +156,16 @@ func TestMergeNeedsEveryQuestionAnsweredWithSources(t *testing.T) {
 			"one of two sourced": answer("no", append(claims(), good...)),
 			"source is prose":    answer("no", claims("the changelog")),
 		}
-		if question != review.SecurityFixes {
-			refusals["speaks against"] = answer(against, good)
-		}
+		refusals["speaks against"] = answer(against, good)
 		for name, reply := range refusals {
 			changed := document()
 			answersOf(changed)[string(question)] = reply
-			_, err := review.ParseReport(encode(t, changed))
+			_, err := review.ParseReport(encode(t, changed), review.Questions())
 			if refusalCode(err) != review.UnsupportedMerge || !strings.Contains(err.Error(), string(question)) {
 				t.Errorf("%s, %s: error = %v, want an unsupported merge", question, name, err)
 			}
 			changed["recommendation"] = "hold"
-			if _, err := review.ParseReport(encode(t, changed)); err != nil {
+			if _, err := review.ParseReport(encode(t, changed), review.Questions()); err != nil {
 				t.Errorf("%s, %s: a hold was refused: %v", question, name, err)
 			}
 		}
@@ -180,13 +178,28 @@ func TestClaimsWithoutASourceBecomeUnchecked(t *testing.T) {
 	held := document()
 	held["recommendation"], held["summary"], held["unchecked"] = "hold", "Two\nlines\u202e\u0000", []string{"did not start it"}
 	answersOf(held)["migrations"] = answer("no", claims("the changelog", "http://example.com"))
-	report, err := review.ParseReport(encode(t, held))
+	report, err := review.ParseReport(encode(t, held), review.Questions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"did not start it", "migrations: no usable source: The notes say so."}
 	if !slices.Equal(report.Unchecked, want) || len(report.Answers[review.Migrations].Claims[0].Sources) != 0 || report.Summary != "Two lines" {
 		t.Errorf("report = %+v", report)
+	}
+}
+
+func TestOnlyWhatWasAskedIsAnswered(t *testing.T) {
+	t.Parallel()
+
+	asked := []review.Question{review.ShouldExist, review.CompanionPins}
+	if _, err := review.ParseReport(encode(t, document()), asked); refusalCode(err) != review.Malformed {
+		t.Errorf("error = %v, want answers nobody asked for refused", err)
+	}
+	fewer := document()
+	delete(answersOf(fewer), "migrations")
+	delete(answersOf(fewer), "breaking_changes")
+	if _, err := review.ParseReport(encode(t, fewer), asked); err != nil {
+		t.Errorf("error = %v", err)
 	}
 }
 
@@ -225,7 +238,8 @@ func TestSchemaNamesTheSameFields(t *testing.T) {
 		document map[string]any
 	}{"verdict": {schema, document()}, "answers": {answers, answersOf(document())}} {
 		fields := slices.Sorted(maps.Keys(pair.document))
-		if !slices.Equal(slices.Sorted(slices.Values(pair.schema.Required)), fields) || !slices.Equal(slices.Sorted(maps.Keys(pair.schema.Properties)), fields) {
+		required := name == "answers" || slices.Equal(slices.Sorted(slices.Values(pair.schema.Required)), fields)
+		if !required || !slices.Equal(slices.Sorted(maps.Keys(pair.schema.Properties)), fields) {
 			t.Errorf("%s: the schema lists %v, the parser needs %v", name, pair.schema.Required, fields)
 		}
 	}

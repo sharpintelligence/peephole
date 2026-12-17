@@ -43,8 +43,11 @@ Commands:
   token revoke --config <file> <id> end a runner token at once
   run-reviewer --url <address> --token-file <file> -- <command>
                                     claim reviews and run a command for each
+  scan-token                        create a token for a scan worker
+  scan-worker --server <url> --token-file <file> --work-dir <directory>
+                                    scan container images for a peephole server
   replay run --cases <directory> [--runs <n>] [--json <file>] [-- <command>]
-                                    score a reviewer and the code checks on recorded updates
+                                    score the code checks and a reviewer on recorded updates
   replay report <file>...           compare the results of several runs
   replay capture --repository <owner/name> --number <n> --expect <outcome> --why <text> --output <directory>
                                     record a pull request as a case
@@ -67,6 +70,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runVersion(rest, stdout, stderr, build)
 	case serveCommand:
 		return runServe(ctx, rest, stderr, build)
+	case scanTokenCommand:
+		return runScanToken(rest, stdout, stderr)
+	case scanWorkerCommand:
+		return runScanWorker(ctx, rest, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
 	case tokenCommand:
@@ -108,11 +115,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return failure(stderr, err)
 	}
-	text := fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest())
-	if err := rules.ReadyToApprove(); err != nil {
-		text += fmt.Sprintf("note: %v\n", err)
-	}
-	return write(stdout, stderr, text)
+	return write(stdout, stderr, fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest()))
 }
 
 func configPath(args []string) (string, bool) {

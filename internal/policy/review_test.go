@@ -6,6 +6,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 func TestOnlyWaitingAndTheVerdictMayBeMissingForAReview(t *testing.T) {
@@ -29,7 +30,7 @@ func TestOnlyWaitingAndTheVerdictMayBeMissingForAReview(t *testing.T) {
 		{"reviewer holds", func(*facts.Snapshot) {}, holding, false},
 		{"check still running", func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckPending }, nil, false},
 		{"draft", func(s *facts.Snapshot) { s.Draft = true }, nil, false},
-		{"not allowed", func(s *facts.Snapshot) { s.Files = append(s.Files, "README.md") }, nil, false},
+		{"not allowed", func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, nil, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

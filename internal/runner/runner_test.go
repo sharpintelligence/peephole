@@ -104,7 +104,7 @@ func TestReferenceRunnerCompletesAReview(t *testing.T) {
 		Logger: slog.New(slog.DiscardHandler), Metrics: &metrics.Registry{}, Now: time.Now,
 	}))
 	t.Cleanup(server.Close)
-	script := `test -s bundle.json && test -s verdict.schema.json && test -s questions/1-should_exist.md && test -s questions/5-companion_pins.md && cp ` + reportFile(t) + ` "$PEEPHOLE_VERDICT_FILE"`
+	script := `test -s bundle.json && test -s verdict.schema.json && test -s questions/1-should_exist.md && test -s questions/4-companion_pins.md && cp ` + reportFile(t) + ` "$PEEPHOLE_VERDICT_FILE"`
 	reviewer, output := newRunner(t, server.URL, secret, script, nil)
 	if err := reviewer.Once(t.Context()); err != nil {
 		t.Fatalf("%v\n%s", err, output.String())

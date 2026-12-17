@@ -34,6 +34,7 @@ const (
 type PullRequest struct {
 	Number         int
 	Title          string
+	Description    string
 	URL            string
 	Open           bool
 	Draft          bool
@@ -54,6 +55,7 @@ type PullRequest struct {
 type pullResponse struct {
 	Number       int            `json:"number"`
 	Title        string         `json:"title"`
+	Body         string         `json:"body"`
 	URL          string         `json:"html_url"`
 	State        string         `json:"state"`
 	Draft        bool           `json:"draft"`
@@ -77,7 +79,7 @@ type branchResponse struct {
 
 func (p pullResponse) pullRequest() PullRequest {
 	return PullRequest{
-		Number: p.Number, Title: p.Title, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
+		Number: p.Number, Title: p.Title, Description: p.Body, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
 		Author: p.User, HeadSHA: p.Head.SHA, HeadBranch: p.Head.Ref, HeadRepository: p.Head.Repo.FullName,
 		BaseSHA: p.Base.SHA, BaseBranch: p.Base.Ref, BaseRepository: p.Base.Repo.FullName, DefaultBranch: p.Base.Repo.DefaultBranch,
 		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles,
@@ -144,12 +146,11 @@ type comparisonResponse struct {
 		} `json:"commit"`
 	} `json:"commits"`
 	Files []struct {
-		Filename  string `json:"filename"`
-		Previous  string `json:"previous_filename"`
-		Status    string `json:"status"`
-		Additions int    `json:"additions"`
-		Deletions int    `json:"deletions"`
-		Patch     string `json:"patch"`
+		Filename string `json:"filename"`
+		Previous string `json:"previous_filename"`
+		SHA      string `json:"sha"`
+		Status   string `json:"status"`
+		Patch    string `json:"patch"`
 	} `json:"files"`
 }
 
@@ -177,7 +178,7 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 		if firstPage {
 			for _, file := range page.Files {
 				comparison.Files = append(comparison.Files, change.File{
-					Path: file.Filename, Previous: file.Previous, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions, Patch: file.Patch,
+					Path: file.Filename, Previous: file.Previous, SHA: file.SHA, Status: file.Status, Patch: file.Patch,
 				})
 			}
 		}
@@ -197,27 +198,14 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 }
 
 func signatureOrigin(committer, author int64) facts.Origin {
-	switch {
-	case committer == webFlowID:
+	switch committer {
+	case webFlowID:
 		return facts.OriginForge
-	case committer == author && committer != 0:
+	case author:
 		return facts.OriginAccount
 	default:
 		return facts.OriginNone
 	}
-}
-
-// FileContent returns a whole file as it is in a commit.
-func (c *Client) FileContent(ctx context.Context, repository, path, commit string) ([]byte, error) {
-	address := c.endpoint(url.Values{"ref": {commit}}, append(repositoryEndpoint(repository, "contents"), strings.Split(path, "/")...)...)
-	received, err := c.send(ctx, repository, http.MethodGet, address, http.Header{"Accept": {rawMediaType}}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("read file: %w", err)
-	}
-	if !strings.HasPrefix(received.header.Get("Content-Type"), rawMediaType) {
-		return nil, fmt.Errorf("read file: %w: %s is not a file", ErrIncomplete, path)
-	}
-	return received.body, nil
 }
 
 type activityResponse struct {

@@ -17,6 +17,7 @@ const (
 	CaseName    = "case.yaml"
 	DiffName    = "change.diff"
 	BeforeName  = "before"
+	ScansName   = "scans.json"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
 )
@@ -44,7 +45,6 @@ type Document struct {
 	Pushes          []Push        `yaml:"pushes"`
 	Checks          []Check       `yaml:"checks"`
 	Releases        []Release     `yaml:"releases"`
-	Advisories      *Advisories   `yaml:"advisories,omitempty"`
 	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
 	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
 	PrivateSources  []string      `yaml:"private_sources,omitempty"`
@@ -75,6 +75,7 @@ type PullRequest struct {
 	Repository    string  `yaml:"repository"`
 	Number        int     `yaml:"number"`
 	Title         string  `yaml:"title"`
+	Description   string  `yaml:"description,omitempty"`
 	Author        Account `yaml:"author"`
 	Head          Branch  `yaml:"head"`
 	Base          Branch  `yaml:"base"`
@@ -131,26 +132,7 @@ type Release struct {
 	Content      facts.ContentState `yaml:"content"`
 	URL          string             `yaml:"url,omitempty"`
 	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
-	ClaimedAt    *time.Time         `yaml:"claimed_at,omitempty"`
 	FirstSeenAt  *time.Time         `yaml:"first_seen_at,omitempty"`
-	Withdrawn    string             `yaml:"withdrawn,omitempty"`
-	SupersededBy string             `yaml:"superseded_by,omitempty"`
-}
-
-// Advisories is the result of an advisory scan. Without it nothing was scanned.
-type Advisories struct {
-	Scanner    string     `yaml:"scanner"`
-	ScannedAt  time.Time  `yaml:"scanned_at"`
-	Fixed      []Advisory `yaml:"fixed,omitempty"`
-	Introduced []Advisory `yaml:"introduced,omitempty"`
-}
-
-// Advisory is one published vulnerability.
-type Advisory struct {
-	ID       string         `yaml:"id"`
-	Severity facts.Severity `yaml:"severity"`
-	Package  string         `yaml:"package"`
-	URL      string         `yaml:"url,omitempty"`
 }
 
 // ReleaseNote is one GitHub release of an upstream repository.

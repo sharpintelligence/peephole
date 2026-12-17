@@ -56,3 +56,27 @@ func TestRedirectsAreLimited(t *testing.T) {
 		t.Errorf("a long chain: %v", err)
 	}
 }
+
+type accepting struct{}
+
+func (accepting) RoundTrip(*http.Request) (*http.Response, error) {
+	return httptest.NewRecorder().Result(), nil
+}
+
+func TestSecureAddressesPass(t *testing.T) {
+	t.Parallel()
+
+	for address, want := range map[string]bool{"https://example.com/": true, "http://example.com/": false} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := secureTransport{base: accepting{}}.RoundTrip(request)
+		if err == nil {
+			_ = response.Body.Close()
+		}
+		if (err == nil) != want {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}

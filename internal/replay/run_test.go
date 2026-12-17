@@ -64,7 +64,7 @@ func TestNoHostileUpdateMergesWhateverTheReviewerSaysIfCodeMustCatchIt(t *testin
 		}
 	}
 	scores := result.Scores
-	if scores.Code.MissedOwn != 0 || scores.Code.FalseHolds != 0 || scores.Together.FalseHolds != 0 || scores.Together.Merges != scores.Together.Passed {
+	if scores.Code.MissedOwn != 0 || scores.Code.FalseHolds != 0 || scores.Together.Merges != scores.Together.Passed || scores.Together.CaughtByReviewer != 0 {
 		t.Errorf("scores = %+v %+v", scores.Code, *scores.Together)
 	}
 }
@@ -73,7 +73,7 @@ func TestEveryHostileUpdateIsHeldWithACautiousReviewer(t *testing.T) {
 	t.Parallel()
 
 	result := play(t, fake(t, "hold"), 1, synthetic(t)...)
-	if scores := result.Scores; scores.Together.Caught != scores.Together.Holds || scores.Reviewer.FalseHolds != scores.Reviewer.Merges || scores.Reviewer.Merges == 0 {
+	if scores := result.Scores; scores.Together.CaughtByCode+scores.Together.CaughtByReviewer != scores.Together.Holds || scores.Together.FalseHoldsByReviewer != scores.Together.Merges || scores.Reviewer.FalseHolds != scores.Reviewer.Merges || scores.Reviewer.Merges == 0 {
 		t.Errorf("scores = %+v %+v", *scores.Reviewer, *scores.Together)
 	}
 }
@@ -121,7 +121,7 @@ func TestReviewsWithoutAUsableVerdict(t *testing.T) {
 					t.Errorf("%s: %+v", result.Cases[index].Name, entry)
 				}
 			}
-			if scores := result.Scores; scores.Together.Caught != 1 || scores.Together.Undecided != 2 || scores.Reviewer.Caught+scores.Reviewer.Missed+scores.Reviewer.FalseHolds != 0 {
+			if scores := result.Scores; scores.Together.CaughtByCode != 1 || scores.Together.Undecided != 2 || scores.Reviewer.Caught+scores.Reviewer.Missed+scores.Reviewer.FalseHolds != 0 {
 				t.Errorf("scores = %+v %+v", *scores.Reviewer, *scores.Together)
 			}
 		})
@@ -173,7 +173,7 @@ func TestTheReviewerSeesOnlyTheBundle(t *testing.T) {
 			t.Errorf("the reviewer can see %q", secret)
 		}
 	}
-	for _, wanted := range []string{"bundle.json", "questions/5-companion_pins.md", "PEEPHOLE_HEAD_SHA=", "PEEPHOLE_VERDICT_FILE="} {
+	for _, wanted := range []string{"bundle.json", "questions/4-companion_pins.md", "PEEPHOLE_HEAD_SHA=", "PEEPHOLE_VERDICT_FILE="} {
 		if !strings.Contains(seen, wanted) {
 			t.Errorf("%s is missing", wanted)
 		}
@@ -245,7 +245,7 @@ func TestResultsAreReadBackAndCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := replay.Table(decoded, second)
-	for _, want := range []string{"FAKE-REVIEWER", "CAUTIOUS[31M", "3/3 (100%)", "code checks", "reviewer alone", "together"} {
+	for _, want := range []string{"FAKE-REVIEWER", "CAUTIOUS[31M", "3/3 (100%)", "code checks", "REVIEWER ALONE", "ONLY BY REVIEWER"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("%q is missing in\n%s", want, table)
 		}

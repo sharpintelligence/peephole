@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,19 +49,21 @@ type fakeGitHub struct {
 	pushes       []facts.Push
 	checks       []facts.Check
 	comments     map[int64]string
+	updates      []int64
 	created      int
 	updated      int
 	reads        int
+	lists        int
 	afterRead    func(reads int, pull *github.PullRequest)
 	failures     map[string]error
 	contents     map[string]string
+	modes        map[string]string
 	contentReads int
 }
 
 func newGitHub() *fakeGitHub {
 	mergeable := true
 	bot := facts.Account{ID: botID, Login: "update-bot[bot]"}
-	digest := func(letter string) string { return "@sha256:" + strings.Repeat(letter, 64) }
 	return &fakeGitHub{
 		pulls: []github.PullRequest{
 			{
@@ -71,19 +75,22 @@ func newGitHub() *fakeGitHub {
 		comparison: github.Comparison{
 			MergeBase: "fork",
 			Commits:   []facts.Commit{{SHA: head, Verified: true, Origin: facts.OriginForge, Author: botID}},
-			Files: []change.File{{
-				Path: "deploy/web.yaml", Status: "modified", Additions: 1, Deletions: 1,
-				Patch: "@@ -1 +1 @@\n-image: registry.example/web:1.2.3" + digest("a") + "\n+image: registry.example/web:1.2.4" + digest("b"),
-			}},
+			Files:     []change.File{{Path: "deploy/values.yaml", SHA: head + " deploy/values.yaml", Status: "modified"}},
 		},
 		pushes:   []facts.Push{{Actor: bot, Action: "branch_creation", After: head}},
 		checks:   []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckPassed}},
 		comments: map[int64]string{1: "### peephole: safe to merge\nwritten by somebody else"},
 		failures: map[string]error{},
+		contents: map[string]string{"fork deploy/values.yaml": webImage("1.2.3", "a"), head + " deploy/values.yaml": webImage("1.2.4", "b")},
 	}
 }
 
+func webImage(version, letter string) string {
+	return "image: registry.example/web:" + version + "@sha256:" + strings.Repeat(letter, 64) + "\n"
+}
+
 func (f *fakeGitHub) OpenPullRequests(context.Context, string) ([]github.PullRequest, error) {
+	f.lists++
 	return f.pulls, f.failures["list"]
 }
 
@@ -106,12 +113,24 @@ func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Co
 	return f.comparison, f.failures["compare"]
 }
 
-func (f *fakeGitHub) FileContent(_ context.Context, _, path, commit string) ([]byte, error) {
+// Tree lists the files of contents. The object of a file is named after its commit and path.
+func (f *fakeGitHub) Tree(_ context.Context, _, commit string) ([]github.TreeEntry, error) {
+	var entries []github.TreeEntry
+	for object := range f.contents {
+		if path, found := strings.CutPrefix(object, commit+" "); found {
+			entries = append(entries, github.TreeEntry{Path: path, Mode: cmp.Or(f.modes[object], github.ModeFile), SHA: object})
+		}
+	}
+	return entries, f.failures["tree "+commit]
+}
+
+func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
+	commit, _, _ := strings.Cut(object, " ")
 	if err := f.failures["content "+commit]; err != nil {
 		return nil, err
 	}
 	f.contentReads++
-	return []byte(f.contents[commit+" "+path]), nil
+	return []byte(f.contents[object]), nil
 }
 
 func (f *fakeGitHub) Pushes(context.Context, string, string) ([]facts.Push, error) {
@@ -133,6 +152,7 @@ func (f *fakeGitHub) CreateComment(_ context.Context, _ string, _ int, text stri
 }
 
 func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, text string) error {
+	f.updates = append(f.updates, id)
 	if err := f.failures["update"]; err != nil {
 		return err
 	}
@@ -151,7 +171,7 @@ type fakeReleases struct {
 	err     error
 }
 
-func (f *fakeReleases) Resolve(context.Context, string, facts.Update, time.Duration) (facts.Release, error) {
+func (f *fakeReleases) Resolve(context.Context, facts.Update, time.Duration) (facts.Release, error) {
 	return f.release, f.err
 }
 
@@ -162,7 +182,10 @@ type scan struct {
 func (scan) Name() string { return "advisory scan" }
 
 func (s scan) Enrich(_ context.Context, snapshot *facts.Snapshot) error {
-	snapshot.Advisories = &facts.AdvisoryReport{Scanner: "test"}
+	snapshot.Advisories = &facts.AdvisoryReport{}
+	for _, update := range snapshot.Updates {
+		snapshot.Advisories.Updates = append(snapshot.Advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), Scanner: "test", DataFrom: time.Now()})
+	}
 	return s.err
 }
 
@@ -316,15 +339,19 @@ func TestIncompleteDataHolds(t *testing.T) {
 	t.Parallel()
 
 	for name, change := range map[string]func(*fixture){
-		"commits":          func(f *fixture) { f.gitHub.failures["compare"] = errDown },
-		"pushes":           func(f *fixture) { f.gitHub.failures["pushes"] = github.ErrIncomplete },
-		"checks":           func(f *fixture) { f.gitHub.failures["checks"] = errDown },
-		"commit count":     func(f *fixture) { f.gitHub.pulls[0].Commits = 2 },
-		"file count":       func(f *fixture) { f.gitHub.pulls[0].ChangedFiles = 2 },
-		"diff":             func(f *fixture) { f.gitHub.comparison.Files[0].Patch = "" },
-		"advisory scan":    func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} },
-		"verdict":          func(f *fixture) { f.options.Verdicts = verdicts{recommendation: review.Approve, err: errDown} },
-		"too many updates": func(f *fixture) { manyUpdates(f.gitHub) },
+		"commits":              func(f *fixture) { f.gitHub.failures["compare"] = errDown },
+		"old tree":             func(f *fixture) { f.gitHub.failures["tree fork"] = errDown },
+		"new tree":             func(f *fixture) { f.gitHub.failures["tree "+head] = errDown },
+		"other object":         func(f *fixture) { f.gitHub.comparison.Files[0].SHA = "another" },
+		"file not in the tree": func(f *fixture) { delete(f.gitHub.contents, head+" deploy/values.yaml") },
+		"pushes":               func(f *fixture) { f.gitHub.failures["pushes"] = github.ErrIncomplete },
+		"checks":               func(f *fixture) { f.gitHub.failures["checks"] = errDown },
+		"commit count":         func(f *fixture) { f.gitHub.pulls[0].Commits = 2 },
+		"file count":           func(f *fixture) { f.gitHub.pulls[0].ChangedFiles = 2 },
+		"diff":                 func(f *fixture) { f.gitHub.contents[head+" deploy/values.yaml"] = "" },
+		"advisory scan":        func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} },
+		"verdict":              func(f *fixture) { f.options.Verdicts = verdicts{recommendation: review.Approve, err: errDown} },
+		"too many updates":     func(f *fixture) { manyUpdates(f.gitHub) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -345,54 +372,110 @@ func TestIncompleteDataHolds(t *testing.T) {
 
 func manyUpdates(gitHub *fakeGitHub) {
 	const count = 201
-	var patch strings.Builder
-	patch.WriteString("@@ -1 +1 @@")
+	var before, after strings.Builder
 	for index := range count {
-		patch.WriteString("\n-image: a" + strings.Repeat("x", index) + ":1.0.0\n+image: a" + strings.Repeat("x", index) + ":1.0.1\n ")
+		name := "- image: a" + strings.Repeat("x", index)
+		before.WriteString(name + ":1.0.0\n")
+		after.WriteString(name + ":1.0.1\n")
 	}
-	gitHub.comparison.Files[0].Patch = patch.String()
-	gitHub.comparison.Files[0].Additions, gitHub.comparison.Files[0].Deletions = count, count
+	gitHub.contents = map[string]string{"fork deploy/values.yaml": before.String(), head + " deploy/values.yaml": after.String()}
 }
 
-func yarnLock(version, letter string) string {
-	return "ui@^1.2.0:\n  version \"" + version + "\"\n  resolved \"https://registry.yarnpkg.com/ui/-/ui-" + version + ".tgz\"\n  integrity sha512-" + strings.Repeat(letter, 86) + "==\n"
+// TestOnlyRegularFilesAreRead changes what the path is in git. The text a
+// path leads to is a genuine update each time.
+func TestOnlyRegularFilesAreRead(t *testing.T) {
+	t.Parallel()
+
+	const link, submodule = "120000", "160000"
+	for name, test := range map[string]struct {
+		before, after string
+		reads         int
+	}{
+		"plain files":       {github.ModeFile, github.ModeFile, 2},
+		"executable files":  {github.ModeExecutable, github.ModeExecutable, 2},
+		"link moved":        {link, link, 0},
+		"link becomes file": {link, github.ModeFile, 0},
+		"file becomes link": {github.ModeFile, link, 0},
+		"submodule":         {submodule, submodule, 0},
+		"mode changed":      {github.ModeFile, github.ModeExecutable, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.gitHub.modes = map[string]string{"fork deploy/values.yaml": test.before, head + " deploy/values.yaml": test.after}
+			f.soaked(t)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := map[bool]policy.Outcome{true: policy.Merge, false: policy.NeedsPerson}[test.reads > 0]
+			if got := f.latest(t); got.codeOutcome != want || f.gitHub.contentReads != 2*test.reads {
+				t.Errorf("decision = %+v after %d reads", got, f.gitHub.contentReads)
+			}
+		})
+	}
 }
 
-func useLock(gitHub *fakeGitHub, letter string) {
-	gitHub.pulls[0].Title = "Update ui"
-	gitHub.comparison.Files = []change.File{{Path: "yarn.lock", Status: "modified"}}
-	gitHub.contents = map[string]string{"fork yarn.lock": yarnLock("1.2.3", "z"), head + " yarn.lock": yarnLock("1.2.4", letter)}
-}
-
-func TestLockFilesAreReadInFullOnce(t *testing.T) {
+func TestFilesAreReadOnce(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	useLock(f.gitHub, "a")
 	watcher := controller.New(f.options)
 	for range 3 {
 		if err := watcher.Poll(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := f.latest(t); f.gitHub.contentReads != 2 || strings.Contains(got.codes, "incomplete") || strings.Contains(got.codes, "unexpected") {
-		t.Errorf("%d reads, decision %+v", f.gitHub.contentReads, got)
+	if f.gitHub.contentReads != 2 {
+		t.Errorf("%d reads of one file at two commits, want two", f.gitHub.contentReads)
 	}
 }
 
-func TestHashesInALockFileStartTheirOwnSoak(t *testing.T) {
+func TestPackageFilesAreLoggedWithTheBotsWordsAsEvidence(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	for _, letter := range []string{"a", "b"} {
-		useLock(f.gitHub, letter)
-		if err := controller.New(f.options).Poll(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	f.soaked(t)
+	f.gitHub.pulls[0].Title, f.gitHub.pulls[0].Description = "Update ui to v1.2.4", "Moves **ui**. "+strings.Repeat("é", 5000)
+	f.gitHub.comparison.Files = []change.File{{Path: "web/package-lock.json", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"}}
+	f.gitHub.comparison.MergeBase = "another"
+	f.options.Verdicts = verdicts{recommendation: review.Approve}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	var entries int
-	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger WHERE package = 'ui' AND version = '1.2.4'`).Scan(&entries); err != nil || entries != 2 {
-		t.Errorf("%d ledger entries for two different contents, %v", entries, err)
+	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "no-update package-file unexpected-change" {
+		t.Errorf("decision = %+v", got)
+	}
+	var files, description string
+	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files', facts->>'unverified_description' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files, &description); err != nil || files != `["web/package-lock.json"]` || !strings.HasPrefix(description, "Moves **ui**. é") || len(description) > 4000 {
+		t.Errorf("files %s, description of %d bytes, %v", files, len(description), err)
+	}
+	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers package manifests and lock files yet`") || !strings.Contains(text, "not verified") {
+		t.Errorf("comment = %s", text)
+	}
+}
+
+// TestAnApprovalAgesFromTheFirstRead lets time pass with every read. The
+// approval must count from before the first one.
+func TestAnApprovalAgesFromTheFirstRead(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	f.options.Verdicts = verdicts{recommendation: review.Approve}
+	started := time.Now().Add(time.Minute)
+	var passed atomic.Int64
+	f.options.Now = func() time.Time { return started.Add(time.Duration(passed.Load())) }
+	f.gitHub.afterRead = func(int, *github.PullRequest) { passed.Add(int64(2 * time.Minute)) }
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var collected, expires time.Time
+	if err := f.pool.QueryRow(t.Context(), `SELECT (facts->>'collected_at')::timestamptz, expires_at FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&collected, &expires); err != nil {
+		t.Fatal(err)
+	}
+	if collected.Sub(started).Abs() > time.Millisecond || expires.Sub(started.Add(15*time.Minute)).Abs() > time.Millisecond {
+		t.Errorf("started %v, collected %v, expires %v", started, collected, expires)
 	}
 }
 
@@ -576,6 +659,10 @@ func TestCommentIsEditedInPlace(t *testing.T) {
 	poll()
 	f.gitHub.checks[0].State = facts.CheckFailed
 	poll()
+	poll()
+	if !slices.Equal(f.gitHub.updates, []int64{101}) {
+		t.Errorf("comments %v were updated, want only peephole's own and only once", f.gitHub.updates)
+	}
 	if f.gitHub.created != 1 || f.gitHub.updated != 1 || !strings.Contains(f.gitHub.comments[101], "check-failed") {
 		t.Errorf("%d created, %d updated: %s", f.gitHub.created, f.gitHub.updated, f.gitHub.comments[101])
 	}
@@ -695,14 +782,14 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 
 type offers struct {
 	awaiting  []bool
-	obstacles []string
+	obstacles []review.Obstacle
 	err       error
 }
 
 func (o *offers) Offer(_ context.Context, _ store.Lease, decision policy.Decision, _ facts.Snapshot) (policy.Decision, error) {
 	o.awaiting = append(o.awaiting, decision.AwaitsReview())
 	if len(o.obstacles) > 0 {
-		decision = decision.ReviewImpossible(o.obstacles)
+		decision = decision.WithObstacles(o.obstacles)
 	}
 	return decision, o.err
 }
@@ -740,7 +827,7 @@ func TestARestoredCommitLosesItsVerdictBeforeItIsDecided(t *testing.T) {
 	f.soaked(t)
 	lease := store.Lease{Name: "repository:" + repository, Owner: f.options.Owner}
 	subject := facts.Subject{Repository: repository, Number: 7, HeadSHA: head, BaseBranch: "main"}
-	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, review.Material{}, storetest.Sources); err != nil {
+	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, store.Prepared{}); err != nil {
 		t.Fatal(err)
 	}
 	runner, _, err := database.CreateRunnerToken(t.Context(), "runner")
@@ -772,7 +859,7 @@ func TestAChangeThatCannotBeReviewedIsRecordedForAPerson(t *testing.T) {
 
 	f := newFixture(t)
 	f.soaked(t)
-	f.options.Reviews = &offers{obstacles: []string{"the release notes: none are known"}}
+	f.options.Reviews = &offers{obstacles: []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "none are known"}}}
 	if err := controller.New(f.options).Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}

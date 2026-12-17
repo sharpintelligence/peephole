@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
@@ -76,13 +77,18 @@ func TestRehearseRefusesACaseThatDoesNotDescribeItsChange(t *testing.T) {
 	for name, test := range map[string]struct{ from, old, replacement, want string }{
 		"release not recorded": {plainCase, `version: "v1.8.3"`, `version: "v1.8.4"`, "releases has no entry for docker ghcr.io/acme-example/lantern v1.8.3"},
 		"other digest":         {plainCase, "digest: sha256:", "digest: sha256:0", "releases has no entry"},
+		"scan of others":       {plainCase, "", "", "the change does not have the images of the scan of"},
 		"notes nobody reads":   {plainCase, "repository: acme-example/lantern", "repository: acme-example/other", "nothing asks for the release notes of acme-example/other"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, test.from)
-			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			if test.old == "" {
+				edit(t, filepath.Join(directory, replay.ScansName), `"old_digest": "sha256:`, `"old_digest": "sha256:0`)
+			} else {
+				edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
 				t.Fatal(err)
@@ -97,29 +103,40 @@ func TestRehearseRefusesACaseThatDoesNotDescribeItsChange(t *testing.T) {
 func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 	t.Parallel()
 
+	const forty = "    first_seen_at: 2026-05-02T08:00:00Z\n"
 	for name, test := range map[string]struct {
-		old, replacement string
-		want             []policy.Code
+		file, old, replacement string
+		want                   []policy.Code
 	}{
-		"draft":                  {"default_branch: main", "default_branch: main\n  draft: true", []policy.Code{policy.NotOpen}},
-		"conflict":               {"default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
-		"from a fork":            {"head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
-		"failed check":           {"state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
-		"nothing scanned":        {"advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}", "", []policy.Code{policy.AdvisoriesUnscanned}},
-		"new advisory":           {"{scanner: invented", "{introduced: [{id: X-1, package: ghcr.io/acme-example/lantern, severity: high}], scanner: invented", []policy.Code{policy.AdvisoryIntroduced}},
-		"withdrawn":              {"content: matches", "content: matches\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
-		"superseded":             {"content: matches", "content: matches\n    superseded_by: v1.8.4", []policy.Code{policy.ReleaseSuperseded}},
-		"first seen just now":    {"    first_seen_at: 2026-05-02T08:00:00Z\n", "", []policy.Code{policy.Soaking}},
-		"decided after the soak": {"    first_seen_at: 2026-05-02T08:00:00Z\nadvisories", "decided_at: 2026-05-28T12:00:00Z\nadvisories", []policy.Code{}},
+		"draft":                  {replay.CaseName, "default_branch: main", "default_branch: main\n  draft: true", []policy.Code{policy.NotOpen}},
+		"conflict":               {replay.CaseName, "default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
+		"from a fork":            {replay.CaseName, "head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
+		"failed check":           {replay.CaseName, "state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
+		"other content":          {replay.CaseName, "content: matches", "content: differs", []policy.Code{policy.ContentMismatch, policy.Soaking}},
+		"not there":              {replay.CaseName, "availability: available\n    content: matches", "availability: missing\n    content: unverified", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
+		"first seen just now":    {replay.CaseName, forty, "", []policy.Code{policy.Soaking}},
+		"after the soak":         {replay.CaseName, forty + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
+		"failed scan":            {replay.ScansName, "", `[{"image": "IMAGE", "old_digest": "OLD", "new_digest": "NEW", "platforms": ["linux/amd64"], "failure": "timed-out"}]`, []policy.Code{policy.AdvisoriesUnscanned}},
+		"nothing scanned":        {replay.ScansName, "", `[]`, []policy.Code{policy.AdvisoriesUnscanned}},
+		"old vulnerability data": {replay.ScansName, "2026-05-20T01", "2026-05-01T01", []policy.Code{policy.AdvisoriesUnscanned}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, plainCase)
-			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			path := filepath.Join(directory, test.file)
+			if test.old == "" {
+				scans, err := replay.ReadScans(path, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(t, path, strings.NewReplacer("IMAGE", scans[0].Image, "OLD", scans[0].OldDigest, "NEW", scans[0].NewDigest).Replace(test.replacement))
+			} else {
+				edit(t, path, test.old, test.replacement)
+			}
 			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
 			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) {
-				t.Errorf("codes = %v, want %v", codes, test.want)
+				t.Errorf("codes = %v, want %v\n%+v", codes, test.want, rehearsal.Code.Reasons)
 			}
 			if rehearsal.CodeAsExpected() != (len(test.want) == 0) {
 				t.Errorf("as expected = %t", rehearsal.CodeAsExpected())

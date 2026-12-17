@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
 )
@@ -23,11 +24,12 @@ const (
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
 
-// PullRequests reads one pull request and everything about its commits.
+// PullRequests reads one pull request, its commits and their files.
 type PullRequests interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
-	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
 }
@@ -43,12 +45,12 @@ type GitHub interface {
 
 // Releases looks up what a registry says about an update.
 type Releases interface {
-	Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error)
+	Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
 // Ledger remembers when a version with some content was first seen.
 type Ledger interface {
-	FirstSeen(ctx context.Context, update facts.Update, content string) (time.Time, error)
+	FirstSeen(ctx context.Context, update facts.Update) (time.Time, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -88,11 +90,13 @@ type gatherer struct {
 }
 
 func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
+	started := g.now()
 	pull, err := g.gitHub.PullRequest(ctx, repository, number)
 	if err != nil {
 		return facts.Snapshot{}, err
 	}
 	snapshot := describePull(repository, pull)
+	snapshot.CollectedAt = started
 	for _, step := range []struct {
 		name string
 		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
@@ -127,7 +131,6 @@ func (g gatherer) gather(ctx context.Context, repository string, number int) (fa
 		return facts.Snapshot{}, errMoved
 	}
 	snapshot.Open, snapshot.Draft, snapshot.Mergeable = latest.Open, latest.Draft, latest.Mergeable
-	snapshot.CollectedAt = g.now()
 	return snapshot, nil
 }
 
@@ -144,7 +147,7 @@ func (g gatherer) markIncomplete(ctx context.Context, snapshot *facts.Snapshot, 
 func describePull(repository string, pull github.PullRequest) facts.Snapshot {
 	return facts.Snapshot{
 		Subject: facts.Subject{Repository: repository, Number: pull.Number, HeadSHA: pull.HeadSHA, BaseBranch: pull.BaseBranch},
-		Title:   pull.Title, URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
+		Title:   pull.Title, Description: shorten(pull.Description), URL: pull.URL, BaseSHA: pull.BaseSHA, DefaultBranch: pull.DefaultBranch,
 		HeadBranch: pull.HeadBranch, HeadRepository: pull.HeadRepository, Author: pull.Author,
 	}
 }
@@ -162,10 +165,9 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	if err != nil {
 		return err
 	}
-	snapshot.Updates, snapshot.Removed = slices.Clone(found.Updates), found.Removed
-	snapshot.Unexpected, snapshot.SecretFiles = found.Unexpected, found.SecretFiles
+	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
-	if !change.VersionsAgree(pull.Title, found.Updates) {
+	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
 	}
 	if len(comparison.Commits) != pull.Commits || len(comparison.Files) != pull.ChangedFiles {
@@ -183,16 +185,8 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	for index := range files {
-		file := &files[index]
-		if !change.NeedsContent(*file) {
-			continue
-		}
-		var err error
-		if file.Before, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, comparison.MergeBase); err != nil {
-			return change.Result{}, err
-		}
-		if file.After, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, subject.HeadSHA); err != nil {
+	if slices.ContainsFunc(files, change.NeedsContent) {
+		if err := g.readFiles(ctx, subject, comparison.MergeBase, files); err != nil {
 			return change.Result{}, err
 		}
 	}
@@ -202,6 +196,49 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	g.diffs[key] = result
 	return result, nil
+}
+
+// readFiles reads git objects by their identifier. Asking for a path instead
+// would follow links and return the text of another file.
+func (g gatherer) readFiles(ctx context.Context, subject facts.Subject, mergeBase string, files []change.File) error {
+	before, err := g.gitHub.Tree(ctx, subject.Repository, mergeBase)
+	if err != nil {
+		return err
+	}
+	after, err := g.gitHub.Tree(ctx, subject.Repository, subject.HeadSHA)
+	if err != nil {
+		return err
+	}
+	for index := range files {
+		file := &files[index]
+		if !change.NeedsContent(*file) {
+			continue
+		}
+		old, next := entryAt(before, file.Path), entryAt(after, file.Path)
+		if next.SHA != file.SHA {
+			return fmt.Errorf("%w: %s is not the file the comparison names", github.ErrIncomplete, file.Path)
+		}
+		file.Regular = old.Regular() && old.Mode == next.Mode
+		if !file.Regular {
+			continue
+		}
+		if file.Before, err = g.gitHub.Blob(ctx, subject.Repository, old.SHA); err != nil {
+			return err
+		}
+		if file.After, err = g.gitHub.Blob(ctx, subject.Repository, next.SHA); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// entryAt returns the entry of a path, or one without a mode when there is none.
+func entryAt(tree []github.TreeEntry, path string) github.TreeEntry {
+	index := slices.IndexFunc(tree, func(entry github.TreeEntry) bool { return entry.Path == path })
+	if index < 0 {
+		return github.TreeEntry{}
+	}
+	return tree[index]
 }
 
 func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -226,15 +263,15 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, snapshot.Subject.Repository, *update, upstream.PollAnswerAge)
+		release, err := g.releases.Resolve(ctx, *update, upstream.PollAnswerAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
-		if release.Availability == facts.Available && release.Content == facts.ContentMatches {
-			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update, contentKey(*update))
+		if release.Content == facts.ContentMatches {
+			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update)
 			if err != nil {
 				return err
 			}
@@ -244,11 +281,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	return nil
 }
 
-func contentKey(update facts.Update) string {
-	parts := []string{update.NewDigest}
-	for _, hash := range update.Hashes {
-		parts = append(parts, hash.Label+":"+hash.Value)
-	}
-	slices.Sort(parts)
-	return strings.Join(parts, " ")
+// shorten keeps the beginning of a text.
+func shorten(text string) string {
+	return strings.ToValidUTF8(text[:min(len(text), maxDescription)], "")
 }

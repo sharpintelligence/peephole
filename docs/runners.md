@@ -161,7 +161,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 2,
+    "questions_version": 3,
     "part": 1,
     "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},

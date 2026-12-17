@@ -21,7 +21,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 2
+	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
 	maxParts           = 4
@@ -31,10 +31,10 @@ const (
 	tooManyParts       = "they are too long to be asked about in parts"
 )
 
-//go:embed questions/v2/*.md.tmpl
+//go:embed questions/v3/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v2/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v3/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {

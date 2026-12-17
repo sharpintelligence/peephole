@@ -17,15 +17,15 @@ Not for routine library picks, internal refactors or anything cheap to undo; tho
 ## Process
 
 1. Copy the template below to `NNNN-kebab-title.md` with the next four-digit number. Numbers are never reused.
-2. Set it to Proposed and add a row to the index. It stays Proposed until the repo owner has read it, which may happen before or after a pull request is opened.
-3. A pull request that contains a Proposed ADR is opened as a draft. Once the owner approves the ADR, set it to Accepted (in the ADR and the index) and update its date; only then can a pull request that also contains the implementation be marked ready for review. A pull request that contains only the ADR may be merged while the ADR is still Proposed.
+2. Set it to Accepted and add a row to the index. It comes in the pull request that carries the decision out; merging that pull request approves it.
+3. A design worth keeping, with its options, that is not being carried out can be recorded as Proposed. That puts it aside: nobody is working on it, and nothing waits for it. When it is taken up, the pull request that carries it out sets it to Accepted with a new date.
 4. ADRs describe the design as it is now and must not contradict each other. To change a decision, amend its ADR in place (context, decision, options, consequences and date) and, in the same pull request, every other ADR and document it contradicts. Do not keep the old decision as a superseded record; readers and agents would act on it. Git history keeps earlier versions.
-5. An ADR records a decision, the options weighed (each with its full list of pros and cons) and its consequences. Follow-up work, deferred ideas and "revisit later" notes go in the issue tracker, not the ADR.
+5. An ADR records a decision, the options weighed (each with its full list of pros and cons) and its consequences. Follow-up work and "revisit later" notes go in the issue tracker, not the ADR.
 
 ## Statuses
 
-- Proposed: written, not yet approved by the repo owner.
-- Accepted: approved by the repo owner; in force once merged.
+- Proposed: a design put aside for later.
+- Accepted: decided; in force once merged.
 
 No other statuses, and ADRs are never deleted. A decision changes by amending its ADR (rule 4); one that could simply stop applying was not architectural.
 
@@ -34,7 +34,7 @@ No other statuses, and ADRs are never deleted. A decision changes by amending it
 ```markdown
 # NNNN: Title
 
-- Status: Proposed
+- Status: Accepted
 - Date: YYYY-MM-DD
 
 ## Context

@@ -247,10 +247,7 @@ func (r rebuildFindings) judgePrograms(image Image) {
 		r.object(facts.ProgramsUnknown, notKnown)
 		return
 	}
-	for _, program := range image.Programs.Gone {
-		if program == rootfs.ReleaseInformation && image.Files != nil && slices.Contains(image.Files.Changed, rootfs.FileChange{Path: program, How: rootfs.NoProgram}) {
-			continue
-		}
+	for _, program := range programsGone(image) {
 		r.object(facts.ProgramsGone, program)
 	}
 }

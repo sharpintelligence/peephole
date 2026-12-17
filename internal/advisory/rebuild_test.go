@@ -284,8 +284,10 @@ func TestReleaseInformationThatIsNoProgramAnyMore(t *testing.T) {
 		image.Files.Changed = []rootfs.FileChange{test.change}
 		got := advisory.JudgeRebuild([]advisory.Image{image})
 		named := slices.ContainsFunc(got.Against, func(objection facts.ImageChange) bool { return objection.Kind == facts.ProgramsGone })
-		if got.Explained() != test.want || named == test.want {
-			t.Errorf("%s: against = %+v", name, got.Against)
+		changes := advisory.Changes([]advisory.Image{image})
+		changed := slices.ContainsFunc(changes, func(change facts.ImageChange) bool { return change.Kind == facts.ProgramsGone })
+		if got.Explained() != test.want || named == test.want || changed != named {
+			t.Errorf("%s: against = %+v, changes = %+v", name, got.Against, changes)
 		}
 	}
 }

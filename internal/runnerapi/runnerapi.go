@@ -30,6 +30,7 @@ const (
 	maxTokenChecks       = 3
 	requestTimeout       = time.Minute
 	bodyTimeout          = 5 * time.Second
+	returnTimeout        = 5 * time.Second
 	writeTimeout         = time.Minute
 	busyRetryAfter       = 5 * time.Second
 	resultRecorded       = "recorded"
@@ -43,6 +44,7 @@ type Store interface {
 	Claim(ctx context.Context, runner, reviewID int64, limits store.ClaimLimits) (review.Assignment, error)
 	CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (store.OpenClaim, error)
 	CountSubmission(ctx context.Context, secret string) error
+	ReturnSubmission(ctx context.Context, secret string) error
 	SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (store.Recorded, error)
 }
 
@@ -223,6 +225,7 @@ func (s *service) claim(request exchange) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	assignment.ExpiresAt = assignment.ExpiresAt.UTC()
 	s.Logger.InfoContext(request.Context(), "review claimed", "review", id, "runner", runner, "repository", assignment.Subject.Repository,
 		"number", assignment.Subject.Number, "head", assignment.Subject.HeadSHA, "expires_at", assignment.ExpiresAt)
 	return reply{http.StatusOK, assignment}, nil
@@ -238,6 +241,14 @@ func (s *service) submit(request exchange) (reply, error) {
 		s.verdicts.Increment(string(refusal.Code))
 	}
 	return reply{http.StatusCreated, receipt}, err
+}
+
+func (e exchange) readReport(claim store.OpenClaim) (review.Report, error) {
+	body, err := e.readBody()
+	if err != nil {
+		return review.Report{}, unreadable(err)
+	}
+	return review.ParseReportOn(claim.Subject.HeadSHA, body, claim.Asked)
 }
 
 func (s *service) record(request exchange) (review.Receipt, error) {
@@ -256,38 +267,64 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	}
 	defer release()
 	subject := claim.Subject
-	if err := s.Store.CountSubmission(ctx, request.secret); err != nil {
-		return review.Receipt{}, err
-	}
-	body, err := request.readBody()
-	if err != nil {
-		return review.Receipt{}, unreadable(err)
-	}
-	report, err := review.ParseReportOn(subject.HeadSHA, body, claim.Asked)
-	if err != nil {
-		return review.Receipt{}, err
-	}
+	report, unusable := request.readReport(claim)
 	done, err := take(ctx, s.slots)
 	if err != nil {
 		return review.Receipt{}, err
 	}
 	defer done()
-	var head store.LiveHead
-	if !report.Holds() && !claim.Void {
-		live, err := s.GitHub.PullRequest(ctx, subject.Repository, subject.Number)
-		if err != nil {
-			s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)
-			return review.Receipt{}, review.Refuse(review.HeadUnknown, "GitHub did not say what the head is, try again")
+	var recorded store.Recorded
+	err = s.counted(ctx, request.secret, func() error {
+		if unusable != nil {
+			return unusable
 		}
-		head = store.LiveHead{HeadSHA: live.HeadSHA, BaseBranch: live.BaseBranch, Open: live.Open}
-	}
-	recorded, err := s.Store.SubmitVerdict(ctx, request.secret, id, report, head, s.VerdictLifetime)
+		recorded, err = s.recordReport(ctx, request.secret, id, claim, report)
+		return err
+	})
 	if err != nil {
 		return review.Receipt{}, err
 	}
 	s.Logger.InfoContext(ctx, "verdict recorded", "review", id, "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
 		"recommendation", report.Recommendation, "risk", report.Risk, "unchecked", len(report.Unchecked), "parts_left", recorded.PartsLeft)
-	return review.Receipt{ReviewID: id, Recommendation: report.Recommendation, Risk: report.Risk, Unchecked: report.Unchecked, ExpiresAt: recorded.ExpiresAt, PartsLeft: recorded.PartsLeft}, nil
+	return review.Receipt{ReviewID: id, Recommendation: report.Recommendation, Risk: report.Risk, Unchecked: report.Unchecked, ExpiresAt: recorded.ExpiresAt.UTC(), PartsLeft: recorded.PartsLeft}, nil
+}
+
+// counted runs work as one try of a claim. The try is given back if peephole
+// could not answer, so that a verdict can be delivered again for as long as its
+// claim lasts, but not if the caller has gone, who could otherwise ask for
+// work without end.
+func (s *service) counted(ctx context.Context, secret string, work func() error) (err error) {
+	if err := s.Store.CountSubmission(ctx, secret); err != nil {
+		return err
+	}
+	answered := false
+	defer func() {
+		if answered || errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
+		returning, cancel := context.WithTimeout(context.WithoutCancel(ctx), returnTimeout)
+		defer cancel()
+		if failure := s.Store.ReturnSubmission(returning, secret); failure != nil {
+			s.Logger.WarnContext(ctx, "try not given back", "error", failure)
+		}
+	}()
+	err = work()
+	var refusal *review.Refusal
+	answered = err == nil || errors.As(err, &refusal) && Final(refusal.Code)
+	return err
+}
+
+func (s *service) recordReport(ctx context.Context, secret string, id int64, claim store.OpenClaim, report review.Report) (store.Recorded, error) {
+	var head store.LiveHead
+	if !report.Holds() && !claim.Void {
+		live, err := s.GitHub.PullRequest(ctx, claim.Subject.Repository, claim.Subject.Number)
+		if err != nil {
+			s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)
+			return store.Recorded{}, review.Refuse(review.HeadUnknown, "GitHub did not say what the head is, try again")
+		}
+		head = store.LiveHead{HeadSHA: live.HeadSHA, BaseBranch: live.BaseBranch, Open: live.Open}
+	}
+	return s.Store.SubmitVerdict(ctx, secret, id, report, head, s.VerdictLifetime)
 }
 
 func unreadable(err error) error {
@@ -326,6 +363,13 @@ var statuses = map[review.RefusalCode]int{
 	review.Malformed:          http.StatusUnprocessableEntity,
 	review.UnsupportedMerge:   http.StatusUnprocessableEntity,
 	review.Outdated:           http.StatusServiceUnavailable,
+}
+
+// Final reports whether an answer with this code stays the same however often
+// the request is repeated.
+func Final(code review.RefusalCode) bool {
+	status, known := statuses[code]
+	return known && status < http.StatusInternalServerError
 }
 
 // Problem is the body of every answer that is not a success.

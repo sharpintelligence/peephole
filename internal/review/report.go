@@ -225,7 +225,10 @@ func (r *Report) normalise(asked []Question) {
 	for _, question := range asked {
 		for index, claim := range r.Answers[question].Claims {
 			claim.Text = safetext.Line(claim.Text, maxClaimLength)
-			claim.Sources = slices.DeleteFunc(slices.Clone(claim.Sources), func(source string) bool { return !ValidSource(source) })
+			claim.Sources = slices.DeleteFunc(slices.Clone(claim.Sources), func(source string) bool { return !ValidSource(RestoreSource(source)) })
+			for position, source := range claim.Sources {
+				claim.Sources[position] = RestoreSource(source)
+			}
 			r.Answers[question].Claims[index] = claim
 			if len(claim.Sources) == 0 {
 				r.Unchecked = append(r.Unchecked, fmt.Sprintf("%s: %s%s", question, noUsableSourceNote, claim.Text))

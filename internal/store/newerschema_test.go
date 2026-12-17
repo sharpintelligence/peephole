@@ -92,7 +92,7 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 		"soak ledger": func(ctx context.Context) error { return old.Observe(ctx, facts.Update{}, facts.Observation{}) },
 		"git tag":     func(ctx context.Context) error { return old.RememberTag(ctx, store.TagProof{Repository: "a/b"}) },
 		"newer tags": func(ctx context.Context) error {
-			_, err := old.SeenWithout(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
+			_, err := old.DateTags(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
 			return err
 		},
 		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },

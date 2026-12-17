@@ -26,6 +26,7 @@ var (
 type actionHost struct {
 	tags       map[string]string
 	ownCommits []string
+	releases   []github.Release
 	advisories string
 	id         int64
 	calls      int
@@ -72,7 +73,9 @@ func (h *actionHost) Blob(context.Context, string, string) ([]byte, error) {
 	return []byte("runs: {using: node24, main: index.js}\n"), nil
 }
 
-func (h *actionHost) Releases(context.Context, string) ([]github.Release, error) { return nil, nil }
+func (h *actionHost) Releases(context.Context, string) ([]github.Release, error) {
+	return h.releases, nil
+}
 
 func (h *actionHost) Release(context.Context, string, string) (github.Release, error) {
 	return github.Release{}, github.ErrNotFound

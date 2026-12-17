@@ -177,6 +177,23 @@ func TestNewerReleasesOfActions(t *testing.T) {
 	}
 }
 
+func TestNewerReleasesOfActionsHaveTheirDates(t *testing.T) {
+	t.Parallel()
+
+	at := now.AddDate(0, 0, -3)
+	actions := fakeActions{
+		repository: github.Repository{FullName: "acme/tools", Public: true}, failures: map[string]error{},
+		tags:     map[string]string{"v1.2.3": "a", "v1.2.4": "new", "1.2.5": "b", "v1.2.6": "c", "v1.3.0": "d", "v1": "d"},
+		releases: []github.Release{{Tag: "1.2.5", PublishedAt: &at}, {Tag: "v1.2.6"}},
+	}
+	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+	release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4", NewDigest: "new"}, upstream.PollAnswerAge)
+	slices.Sort(release.LineTags)
+	if err != nil || len(release.Newer) != 2 || release.Newer[0].PublishedAt != nil || release.Newer[1].PublishedAt == nil || !release.Newer[1].PublishedAt.Equal(at) || !slices.Equal(release.LineTags, []string{"1.2.5", "v1.2.3", "v1.2.4", "v1.2.6"}) {
+		t.Errorf("release = %+v, %v", release, err)
+	}
+}
+
 func wantNewer(t *testing.T, actions fakeActions, current, want string, listed bool) {
 	t.Helper()
 	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)

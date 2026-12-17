@@ -11,19 +11,19 @@ import (
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
-func TestANewerReleaseOfTheLineHoldsOnceItIsOlderThanTheSoak(t *testing.T) {
+func TestANewerReleaseOfTheLineHoldsOnceItIsOlderThanTwoSoaks(t *testing.T) {
 	t.Parallel()
 
-	soaked, young := now.Add(-7*day), now.Add(-7*day+1)
+	soaked, young := now.Add(-14*day), now.Add(-14*day+1)
 	for name, test := range map[string]struct {
 		newer  []facts.NewerTag
 		detail string
 	}{
 		"none":                          {nil, ""},
 		"always there":                  {[]facts.NewerTag{{Version: "1.2.5"}}, "registry.example/acme/web 1.2.4: the registry also lists 1.2.5, which was there when peephole first looked"},
-		"appeared before the soak":      {[]facts.NewerTag{{Version: "1.2.5", AbsentAt: soaked}}, "the registry also lists 1.2.5, which appeared after 2026-"},
-		"appeared since":                {[]facts.NewerTag{{Version: "1.2.5", AbsentAt: young}}, ""},
-		"a young one above an old one":  {[]facts.NewerTag{{Version: "1.2.6", AbsentAt: young}, {Version: "1.2.5"}}, "the registry also lists 1.2.5,"},
+		"appeared two soaks ago":        {[]facts.NewerTag{{Version: "1.2.5", TagDates: facts.TagDates{AbsentAt: soaked}}}, "the registry also lists 1.2.5, which appeared after 2026-"},
+		"appeared since":                {[]facts.NewerTag{{Version: "1.2.5", TagDates: facts.TagDates{AbsentAt: young}}}, ""},
+		"a young one above an old one":  {[]facts.NewerTag{{Version: "1.2.6", TagDates: facts.TagDates{AbsentAt: young}}, {Version: "1.2.5"}}, "the registry also lists 1.2.5,"},
 		"two old ones, the highest one": {[]facts.NewerTag{{Version: "1.2.6"}, {Version: "1.2.5"}}, "the registry also lists 1.2.6,"},
 	} {
 		for _, kind := range []version.Kind{version.Patch, version.Digest} {

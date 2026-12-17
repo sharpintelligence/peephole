@@ -206,19 +206,19 @@ func newerTags(release Release) []facts.NewerTag {
 	}
 	var found []facts.NewerTag
 	for _, name := range version.NewerInLine(release.Version, names) {
-		found = append(found, facts.NewerTag{Version: name, AbsentAt: absent[name]})
+		found = append(found, facts.NewerTag{Version: name, TagDates: facts.TagDates{AbsentAt: absent[name]}})
 	}
 	return found
 }
 
-// SeenWithout implements controller.Ledger. The case says when each tag was missing.
-func (p *playback) SeenWithout(_ context.Context, update facts.Update, _ []string, _ time.Duration) (map[string]time.Time, error) {
+// DateTags implements controller.Ledger. The case says when each tag was missing.
+func (p *playback) DateTags(_ context.Context, update facts.Update, _ []string, _ time.Duration) (map[string]facts.TagDates, error) {
 	release, err := p.find(update)
-	absent := map[string]time.Time{}
+	seen := map[string]facts.TagDates{}
 	for _, other := range release.Tags {
-		absent[other.Tag] = other.AbsentAt
+		seen[other.Tag] = facts.TagDates{AbsentAt: other.AbsentAt}
 	}
-	return absent, err
+	return seen, err
 }
 
 // Observe adds what the registry serves at the moment of the case to what

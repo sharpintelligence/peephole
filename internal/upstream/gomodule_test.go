@@ -149,6 +149,11 @@ func TestNewerVersionsOfModules(t *testing.T) {
 			}
 			resolver := moduleResolver(t, answers)
 			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Go, Package: modulePath, NewVersion: test.version, NewDigest: sumOf("A")}, upstream.MergeAnswerAge)
+			for _, newer := range release.Newer {
+				if newer.PublishedAt == nil || !newer.PublishedAt.Equal(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) {
+					t.Errorf("%s has the date %v", newer.Version, newer.PublishedAt)
+				}
+			}
 			if following(release) != test.want || release.TagsListed != test.listed || name != "without a tag" && (err != nil || !release.TagsListedAt.Equal(now)) {
 				t.Errorf("newer = %q, %+v, %v", following(release), release, err)
 			}

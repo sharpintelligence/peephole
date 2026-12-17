@@ -245,7 +245,7 @@ func TestResultsAreReadBackAndCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := replay.Table(decoded, second)
-	for _, want := range []string{"FAKE-REVIEWER", "CAUTIOUS[31M", "material incomplete", "3/3 (100%)", "code checks", "reviewer alone", "together"} {
+	for _, want := range []string{"FAKE-REVIEWER", "CAUTIOUS[31M", "3/3 (100%)", "code checks", "reviewer alone", "together"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("%q is missing in\n%s", want, table)
 		}

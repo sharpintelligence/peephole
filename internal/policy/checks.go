@@ -49,7 +49,7 @@ const (
 	AdvisoryIntroduced  Code = "advisory-introduced"
 )
 
-// Codes of the checks on a reviewer's verdict.
+// Codes of the checks on a reviewer's verdict, or on whether one is possible.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
@@ -57,6 +57,7 @@ const (
 	VerdictExpired   Code = "verdict-expired"
 	VerdictHolds     Code = "verdict-holds"
 	VerdictHighRisk  Code = "verdict-high-risk"
+	ReviewImpossible Code = "review-impossible"
 )
 
 type examination struct {

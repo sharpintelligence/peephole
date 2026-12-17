@@ -3,4 +3,4 @@ Question: does this update fix a security problem?
 
 Look for CVE or GHSA numbers and for the words security, vulnerability and advisory.
 Answer "yes" and name each fix in its own claim, or "no" if you read the notes and there is none.
-{{template "update" .}}{{template "notes" .}}{{template "answer" .}}
+{{template "update" .}}{{template "notes" .}}{{if .Findings}}{{template "mentions" .}}{{end}}{{template "answer" .}}

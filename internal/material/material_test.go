@@ -8,8 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +24,8 @@ import (
 
 type fakeGitHub struct {
 	files    []change.File
-	releases map[string][]github.Release
+	releases map[string]string
+	extra    []string
 	archive  []byte
 	private  map[string]bool
 	failures map[string]error
@@ -45,40 +45,76 @@ func (f *fakeGitHub) Archive(context.Context, string, string) ([]byte, error) {
 	return f.archive, f.failures["archive"]
 }
 
-func (f *fakeGitHub) Releases(_ context.Context, _, upstream string) ([]github.Release, error) {
-	return f.releases[upstream], f.failures["releases"]
+func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]string, error) {
+	var tags []string
+	for _, name := range append(slices.Sorted(maps.Keys(f.releases)), f.extra...) {
+		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags, f.failures["tags"]
 }
 
-func (f *fakeGitHub) Release(_ context.Context, _, _, tag string) (github.Release, error) {
+func (f *fakeGitHub) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
 	if err := f.failures["release"]; err != nil {
 		return github.Release{}, err
 	}
-	return github.Release{Tag: tag, Body: "found by its tag"}, nil
-}
-
-func reasons(collected review.Material) string {
-	var text strings.Builder
-	for _, gap := range collected.Gaps {
-		text.WriteString(string(gap.Section) + ": " + gap.Reason + " (" + gap.Detail + ")\n")
+	body, found := f.releases[upstream+"@"+tag]
+	if !found {
+		return github.Release{}, github.ErrNotFound
 	}
-	return text.String()
+	return github.Release{Tag: tag, Body: body}, nil
 }
 
 type fakeStore struct {
-	exists  bool
-	offered []bool
-	added   []review.Material
-	err     error
+	state     store.ReviewState
+	offered   []bool
+	added     []review.Material
+	obstacles []string
+	err       error
 }
 
-func (f *fakeStore) SetOffered(_ context.Context, _ store.Lease, _ facts.Subject, offered bool) (bool, error) {
+func (f *fakeStore) SetOffered(_ context.Context, _ store.Lease, _ facts.Subject, offered bool) (store.ReviewState, error) {
 	f.offered = append(f.offered, offered)
-	return offered && !f.exists, f.err
+	if !offered {
+		return store.ReviewState{}, f.err
+	}
+	return f.state, f.err
 }
 
-func (f *fakeStore) AddReview(_ context.Context, _ store.Lease, _ facts.Snapshot, collected review.Material) error {
+func (f *fakeStore) AddReview(_ context.Context, _ store.Lease, _ facts.Snapshot, collected review.Material, sources string) error {
+	if sources != "digest" {
+		return errors.New("the sources are not recorded")
+	}
 	f.added = append(f.added, collected)
 	return nil
+}
+
+func (f *fakeStore) AddObstacles(_ context.Context, _ store.Lease, _ facts.Snapshot, obstacles []string, _ string) error {
+	f.obstacles = obstacles
+	return nil
+}
+
+var missing = store.ReviewState{Missing: true}
+
+const policyText = `
+version: 1
+update_bot: {id: 1, login: bot}
+release_sources:
+  - {image: docker.io/library/nginx, repository: nginx/nginx, image_tag: "{version}-alpine*", release_tag: "release-{version}"}
+  - {image: quay.io/acme/web, repository: acme/web}
+`
+
+func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
+	t.Helper()
+	rules, err := policy.Parse([]byte(policyText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gitHub.archive == nil {
+		gitHub.archive = pack(t, nil)
+	}
+	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest"}
 }
 
 func pack(t *testing.T, files map[string]string) []byte {
@@ -100,8 +136,8 @@ func pack(t *testing.T, files map[string]string) []byte {
 	return packed.Bytes()
 }
 
-func update(datasource facts.Datasource, name string) facts.Update {
-	return facts.Update{Datasource: datasource, Package: name, OldVersion: "1.2.3", NewVersion: "1.2.5", OldDigest: "sha256:old"}
+func image(name, from, to string) facts.Update {
+	return facts.Update{Datasource: facts.Container, Package: name, OldVersion: from, NewVersion: to, OldDigest: "sha256:old"}
 }
 
 var (
@@ -109,34 +145,28 @@ var (
 	refused = policy.Decision{Reasons: []policy.Reason{{Code: policy.CheckFailed}, {Code: policy.VerdictMissing}}}
 )
 
-func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) review.Material {
+// result is what the desk made of a change: the material, or the obstacles.
+type result struct {
+	review.Material
+	obstacles string
+	decision  policy.Decision
+}
+
+func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	t.Helper()
-	if gitHub.archive == nil {
-		gitHub.archive = pack(t, nil)
-	}
-	registry := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		text, found := map[string]string{
-			"/@acme%2Fui/latest":     `{"repository": {"url": "git+https://github.com/acme/ui.git"}}`,
-			"/short/latest":          `{"repository": "github:acme/ui"}`,
-			"/pypi/tool/json":        `{"info": {"home_page": "https://tool.example", "project_urls": {"Source": "https://github.com/acme/tool"}}}`,
-			"/api/v1/crates/cache":   `{"crate": {"repository": "https://github.com/acme/cache/tree/main/core"}}`,
-			"/api/v1/crates/garbage": `garbage`,
-		}[request.URL.EscapedPath()]
-		if !found {
-			writer.WriteHeader(http.StatusNotFound)
-		}
-		_, _ = io.WriteString(writer, text)
-	}))
-	defer registry.Close()
-	reviews := &fakeStore{}
-	desk := material.Desk{GitHub: gitHub, Store: reviews, HTTP: registry.Client(), Endpoints: material.Endpoints{NPM: registry.URL, PyPI: registry.URL, Crates: registry.URL}}
-	if err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates}); err != nil {
+	reviews := &fakeStore{state: missing}
+	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reviews.added) != 1 {
-		t.Fatalf("%d reviews were added", len(reviews.added))
+	found := result{obstacles: strings.Join(reviews.obstacles, "\n"), decision: decision}
+	if len(reviews.added) == 1 {
+		found.Material = reviews.added[0]
 	}
-	return reviews.added[0]
+	if complete := len(reviews.obstacles) == 0; complete != (len(reviews.added) == 1) || complete == (decision.Outcome == policy.NeedsPerson) {
+		t.Errorf("%d reviews and %d obstacles, outcome %q", len(reviews.added), len(reviews.obstacles), decision.Outcome)
+	}
+	return found
 }
 
 func TestOnlyChangesWorthAReviewAreOffered(t *testing.T) {
@@ -145,179 +175,176 @@ func TestOnlyChangesWorthAReviewAreOffered(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		decision policy.Decision
-		exists   bool
+		state    store.ReviewState
 		offered  bool
 		added    int
+		person   bool
 	}{
-		{"needs only a verdict", waiting, false, true, 1},
-		{"already offered", waiting, true, true, 0},
-		{"refused by a check", refused, false, false, 0},
+		{"needs only a verdict", waiting, missing, true, 1, false},
+		{"already offered", waiting, store.ReviewState{}, true, 0, false},
+		{"known to be impossible", waiting, store.ReviewState{Obstacles: []string{"no notes"}}, true, 0, true},
+		{"refused by a check", refused, missing, false, 0, false},
 	} {
-		gitHub, reviews := &fakeGitHub{archive: pack(t, nil)}, &fakeStore{exists: test.exists}
-		desk := material.Desk{GitHub: gitHub, Store: reviews}
-		if err := desk.Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{}); err != nil {
+		gitHub, reviews := &fakeGitHub{}, &fakeStore{state: test.state}
+		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(reviews.offered, []bool{test.offered}) || len(reviews.added) != test.added || gitHub.calls != test.added {
-			t.Errorf("%s: offered %v, %d added, %d calls", test.name, reviews.offered, len(reviews.added), gitHub.calls)
+		if !slices.Equal(reviews.offered, []bool{test.offered}) || len(reviews.added) != test.added || gitHub.calls != test.added || (decision.Outcome == policy.NeedsPerson) != test.person {
+			t.Errorf("%s: offered %v, %d added, %d calls, %+v", test.name, reviews.offered, len(reviews.added), gitHub.calls, decision)
 		}
 	}
 }
 
-func TestReleaseNotesBetweenTheVersions(t *testing.T) {
+func TestMappedImageHasEveryReleaseInBetween(t *testing.T) {
 	t.Parallel()
 
-	published := []github.Release{
-		{Tag: "v1.3.0"}, {Tag: "v1.2.5", Body: "five\x00"}, {Tag: "v1.2.4", Body: strings.Repeat("x", 40<<10)}, {Tag: "v1.2.4-draft", Draft: true}, {Tag: "v1.2.3"}, {Tag: "nightly"},
-	}
-	gitHub := &fakeGitHub{releases: map[string][]github.Release{"acme/web": published}}
-	found := collect(t, gitHub, update(facts.Container, "ghcr.io/acme/web"), facts.Update{Package: "indirect", Indirect: true})
-	if len(found.ReleaseNotes) != 2 || found.ReleaseNotes[0].Text != "five<U+0000>" || found.ReleaseNotes[1].Version != "v1.2.4" || len(found.ReleaseNotes[1].Text) > 33<<10 {
-		t.Errorf("notes = %.300v", found.ReleaseNotes)
-	}
-	if got := reasons(found); got != "release_notes: the notes of a release are cut (ghcr.io/acme/web v1.2.4)\n" {
-		t.Errorf("gaps = %s", got)
+	gitHub := &fakeGitHub{releases: map[string]string{
+		"nginx/nginx@release-1.29.1": "old", "nginx/nginx@release-1.29.2": "two\x00", "nginx/nginx@release-1.29.10": "ten", "nginx/nginx@release-1.29.11": "later", "nginx/nginx@1.29.3": "another scheme",
+	}, extra: []string{"nginx/nginx@release-1.29.9-rc1"}}
+	found := collect(t, gitHub, image("nginx", "1.29.1-alpine", "1.29.10-alpine3.22"), facts.Update{Package: "indirect", Indirect: true})
+	if found.obstacles != "" || len(found.ReleaseNotes) != 2 || found.ReleaseNotes[0].Text != "ten" || found.ReleaseNotes[1].Text != "two<U+0000>" {
+		t.Errorf("notes = %+v, obstacles %q", found.ReleaseNotes, found.obstacles)
 	}
 }
 
-func TestWhereReleaseNotesComeFrom(t *testing.T) {
+func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
+	t.Parallel()
+
+	web := func(from, to string) facts.Update { return image("quay.io/acme/web", from, to) }
+	good := map[string]string{"acme/web@v1.2.5": "five"}
+	many := map[string]string{}
+	for patch := range 20 {
+		many[fmt.Sprintf("acme/web@v1.2.%d", patch)] = "x"
+	}
+	for name, test := range map[string]struct {
+		update facts.Update
+		gitHub *fakeGitHub
+		want   string
+	}{
+		"no mapping":            {image("docker.io/acme/other", "1.2.4", "1.2.5"), &fakeGitHub{releases: good}, "no repository is known"},
+		"a chart repository":    {facts.Update{Datasource: facts.Helm, Package: "web", OldVersion: "1.2.4", NewVersion: "1.2.5"}, &fakeGitHub{}, "no repository is known"},
+		"bad name on ghcr":      {image("ghcr.io/acme", "1.2.4", "1.2.5"), &fakeGitHub{}, "no repository is known"},
+		"no release":            {web("1.2.4", "1.2.5"), &fakeGitHub{extra: []string{"acme/web@v1.2.5"}}, "no release for the new version"},
+		"no tag":                {web("1.2.4", "1.2.5"), &fakeGitHub{}, "no release for the new version"},
+		"release missing":       {web("1.2.3", "1.2.5"), &fakeGitHub{releases: good, extra: []string{"acme/web@v1.2.4"}}, "has a tag and no release (quay.io/acme/web 1.2.4)"},
+		"list is cut":           {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"tags": github.ErrIncomplete}}, "too many tags"},
+		"too many releases":     {web("1.2.1", "1.2.19"), &fakeGitHub{releases: many}, "too many releases"},
+		"notes are cut":         {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut"},
+		"notes are empty":       {web("1.2.4", "1.2.5"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": " "}}, "a release has no notes"},
+		"tag of another form":   {image("nginx", "1.29.1-alpine", "1.29.2"), &fakeGitHub{}, "cannot be read from an image tag"},
+		"old version unknown":   {web("", "1.2.5"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
+		"repository private":    {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, private: map[string]bool{"acme/web": true}}, "not public"},
+		"repository hidden":     {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"public": github.ErrNotFound}}, "not public"},
+		"moving tag":            {web("1.1", "1.2"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2": "x", "acme/web@v1.2.5": "five"}}, "may follow later releases"},
+		"digest of latest":      {web("latest", "latest"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
+		"digest of moving tag":  {web("1.2", "1.2"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2": "x", "acme/web@v1.2.5": "five"}}, "may follow later releases"},
+		"digest, no such tag":   {web("1.2", "1.2"), &fakeGitHub{}, "no release for the new version"},
+		"digest without source": {image("docker.io/library/debian", "13", "13"), &fakeGitHub{}, "no repository is known"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			found := collect(t, test.gitHub, test.update)
+			if !strings.Contains(found.obstacles, "the release notes: ") || !strings.Contains(found.obstacles, test.want) {
+				t.Errorf("obstacles = %q, want %q", found.obstacles, test.want)
+			}
+			if last := found.decision.Reasons[len(found.decision.Reasons)-1]; last.Code != policy.ReviewImpossible || last.Outcome != policy.NeedsPerson {
+				t.Errorf("reason = %+v", last)
+			}
+		})
+	}
+}
+
+func TestADigestOfTheSameVersionHasNoNewRelease(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
 		update facts.Update
-		source string
+		notes  int
 	}{
-		{update(facts.GitHub, "acme/action"), "acme/action"},
-		{update(facts.Go, "github.com/acme/lib/v2"), "acme/lib"},
-		{update(facts.Container, "ghcr.io/acme/web/api"), "acme/web"},
-		{update(facts.NPM, "@acme/ui"), "acme/ui"},
-		{update(facts.PyPI, "tool"), "acme/tool"},
-		{update(facts.Crates, "cache"), "acme/cache"},
-		{update(facts.NPM, "short"), ""},
-		{update(facts.NPM, "absent"), ""},
-		{update(facts.Crates, "garbage"), ""},
-		{update(facts.Container, "registry.example/web"), ""},
-		{update(facts.Go, "example.com/lib"), ""},
-		{update(facts.GitHub, "acme/.."), ""},
-		{update(facts.Helm, "chart"), ""},
-		{update(facts.Unrecognised, "x"), ""},
-		{update("future", "x"), ""},
+		{image("docker.io/library/python", "3.14.2-slim", "3.14.2-slim"), 0},
+		{image("quay.io/acme/web", "v1.2.5", "v1.2.5"), 0},
+		{image("quay.io/acme/web", "1.7", "1.7"), 1},
 	} {
-		gitHub := &fakeGitHub{releases: map[string][]github.Release{test.source: {{Tag: "1.2.5", Body: "notes"}}}}
-		found := collect(t, gitHub, test.update)
-		if got := len(found.ReleaseNotes) == 1; got != (test.source != "") || got == strings.Contains(reasons(found), "no public source") {
-			t.Errorf("%s %s: notes %v, gaps %s", test.update.Datasource, test.update.Package, found.ReleaseNotes, reasons(found))
+		found := collect(t, &fakeGitHub{releases: map[string]string{"acme/web@v1.7": "seven"}}, test.update)
+		if found.obstacles != "" || len(found.Gaps) != 0 || len(found.ReleaseNotes) != test.notes || len(found.Findings) != 1 || !strings.Contains(found.Findings[0].Text, "no new release") {
+			t.Errorf("%s: findings %+v, obstacles %q", test.update.Package, found.Findings, found.obstacles)
 		}
 	}
 }
 
-func TestOldReleaseIsFoundByItsTag(t *testing.T) {
+func TestImagesOnGitHubNeedNoMapping(t *testing.T) {
 	t.Parallel()
 
-	if found := collect(t, &fakeGitHub{}, update(facts.GitHub, "acme/web")); len(found.ReleaseNotes) != 1 || found.ReleaseNotes[0].Text != "found by its tag" {
-		t.Errorf("notes = %v", found.ReleaseNotes)
-	}
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"release": github.ErrNotFound}}, update(facts.GitHub, "acme/web")); len(found.ReleaseNotes) != 0 || !strings.Contains(reasons(found), "no release was found") {
-		t.Errorf("notes = %v, %s", found.ReleaseNotes, reasons(found))
-	}
-}
-
-func TestPrivateRepositoriesAreNotRead(t *testing.T) {
-	t.Parallel()
-
-	releases := map[string][]github.Release{"acme/web": {{Tag: "1.2.5", Body: "internal roadmap"}}}
-	for name, gitHub := range map[string]*fakeGitHub{
-		"private": {releases: releases, private: map[string]bool{"acme/web": true}},
-		"hidden":  {releases: releases, failures: map[string]error{"public": github.ErrNotFound}},
-	} {
-		if found := collect(t, gitHub, update(facts.GitHub, "acme/web")); len(found.ReleaseNotes) != 0 || !strings.Contains(reasons(found), "no release was found") {
-			t.Errorf("%s: notes = %v, %s", name, found.ReleaseNotes, reasons(found))
-		}
-	}
-}
-
-func TestReleasesGitHubDidNotListAreMissed(t *testing.T) {
-	t.Parallel()
-
-	var releases []github.Release
-	for index := range 100 {
-		releases = append(releases, github.Release{Tag: fmt.Sprintf("1.2.%d", 200-index), Body: "x"})
-	}
-	newest := update(facts.GitHub, "acme/web")
-	newest.NewVersion = "1.2.200"
-	if found := collect(t, &fakeGitHub{releases: map[string][]github.Release{"acme/web": releases}}, newest); !strings.Contains(reasons(found), "there may be more releases") {
-		t.Errorf("gaps = %s", reasons(found))
+	gitHub := &fakeGitHub{releases: map[string]string{"acme/web@2.0.0": "two"}}
+	if found := collect(t, gitHub, image("ghcr.io/acme/web/api", "1.2.4", "2.0.0")); found.obstacles != "" || len(found.ReleaseNotes) != 1 {
+		t.Errorf("notes %v, obstacles %q", found.ReleaseNotes, found.obstacles)
 	}
 }
 
 func TestLimitsAreReported(t *testing.T) {
 	t.Parallel()
 
-	var releases []github.Release
-	for index := range 30 {
-		releases = append(releases, github.Release{Tag: fmt.Sprintf("1.2.%d", 34-index), Body: "x"})
+	var updates []facts.Update
+	for index := range 21 {
+		updates = append(updates, image(fmt.Sprintf("quay.io/acme/web-%d", index), "1.2.4", "1.2.5"))
 	}
-	many := update(facts.GitHub, "acme/web")
-	many.NewVersion = "1.2.34"
-	updates := []facts.Update{many}
-	for index := range 20 {
-		updates = append(updates, update(facts.Helm, fmt.Sprintf("chart-%d", index)))
-	}
+	updates = append(updates, image("ghcr.io/acme/web", "1.2.4", "1.2.5"))
 	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 150), "long": "acme/web" + strings.Repeat("x", 400)}
 	for index := range 70 {
 		files[fmt.Sprintf("deploy/%02d.yaml", index)] = strings.Repeat("image: acme/web "+strings.Repeat("y", 200)+"\n", 20)
 	}
 	gitHub := &fakeGitHub{
-		releases: map[string][]github.Release{"acme/web": releases}, archive: pack(t, files),
-		files: []change.File{{Path: "big", Patch: strings.Repeat("+x\n", 100<<10)}, {Path: "late", Patch: "+y"}, {Path: "image.png"}},
+		archive: pack(t, files),
+		files:   []change.File{{Path: "big", Patch: strings.Repeat("+x\n", 100<<10)}, {Path: "late", Patch: "+y"}, {Path: "image.png"}},
 	}
 	found := collect(t, gitHub, updates...)
-	all := reasons(found)
 	for _, want := range []string{
-		"diff: a file's diff is cut (big)", "diff: a file's diff is cut (late)", "a file has no diff (image.png)", "older releases between", "too many updates to fetch release notes for all of them (chart-19",
+		"the diff: a file's diff is cut (big)", "the diff: a file's diff is cut (late)", "a file has no diff (image.png)", "too many updates to fetch release notes for all of them (quay.io/acme/web-20",
 		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that mentions an update is cut (long)", "leaves files out of its archive", "submodule",
 	} {
-		if !strings.Contains(all, want) {
-			t.Errorf("%q is not reported in\n%s", want, all)
+		if !strings.Contains(found.obstacles, want) {
+			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
 		}
 	}
-	if len(found.ReleaseNotes) != 12 || len(found.Diff[0].Patch) > 257<<10 {
-		t.Errorf("%d notes, %d bytes of diff", len(found.ReleaseNotes), len(found.Diff[0].Patch))
-	}
+}
+
+func operator(gitHub *fakeGitHub) (*fakeGitHub, facts.Update) {
+	gitHub.releases = map[string]string{"acme/operator@v1.2.5": "five"}
+	return gitHub, image("ghcr.io/acme/operator", "1.2.4", "1.2.5")
 }
 
 func TestAnOldPinIsNeverPushedOut(t *testing.T) {
 	t.Parallel()
 
-	text := strings.Repeat("image: acme/operator:1.2.5\n", 300) + "legacy: 1.2.3\n"
-	large := strings.Repeat("filler\n", 200<<10) + "sha256:old"
-	found := collect(t, &fakeGitHub{archive: pack(t, map[string]string{"deploy.yaml": text, "large.yaml": large})}, update(facts.Container, "ghcr.io/acme/operator"))
-	for _, want := range []review.Mention{{Path: "deploy.yaml", Line: 301, Text: "legacy: 1.2.3"}, {Path: "large.yaml", Line: 200<<10 + 1, Text: "sha256:old"}} {
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
+		"deploy.yaml": strings.Repeat("image: acme/operator:1.2.5\n", 99) + "legacy: 1.2.4\n",
+		"large.yaml":  strings.Repeat("filler\n", 200<<10) + "sha256:old",
+	})})
+	found := collect(t, gitHub, update)
+	if found.obstacles != "" || found.Mentions[0].Path != "deploy.yaml" {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
+	for _, want := range []review.Mention{{Path: "deploy.yaml", Line: 100, Text: "legacy: 1.2.4"}, {Path: "large.yaml", Line: 200<<10 + 1, Text: "sha256:old"}} {
 		if !slices.Contains(found.Mentions, want) {
 			t.Errorf("%+v is not shown", want)
 		}
-	}
-	if !strings.Contains(reasons(found), "more lines than are shown (deploy.yaml)") {
-		t.Errorf("gaps = %s", reasons(found))
 	}
 }
 
 func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	t.Parallel()
 
-	lines := "one\ntwo\n# moves together with the chart\nthree\n  image: registry.example/acme/operator:1.2.5\nfour\nfive\nsix\nseven"
-	gitHub := &fakeGitHub{archive: pack(t, map[string]string{
-		"deploy/operator.yaml": lines,
-		"charts/values.yaml":   "tag: 1.2.3\r\n" + strings.Repeat("é", 400),
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
+		"deploy/operator.yaml": "one\ntwo\n# moves together with the chart\nthree\n  image: ghcr.io/acme/operator:1.2.5\nfour\nfive\nsix\nseven",
+		"charts/values.yaml":   "tag: 1.2.4\r\n" + strings.Repeat("é", 400),
 		"tests/digest_test.go": "sha256:OLD",
-		"deploy/db.sops.yaml":  "operator: hunter2",
-		"binary":               "operator\x00",
-		"latin":                "operator \xff",
-		"huge":                 strings.Repeat("x", 17<<20),
 		"unrelated.md":         "nothing",
+		"unrelated":            "\x00",
 		"repeated.txt":         strings.Repeat("operator\n", 50),
-	})}
-	found := collect(t, gitHub, update(facts.Container, "registry.example/acme/operator"))
+	})})
+	found := collect(t, gitHub, update)
 	perFile := map[string]int{}
 	var order []string
 	for _, mention := range found.Mentions {
@@ -326,7 +353,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 		}
 	}
 	if want := []string{"charts/values.yaml", "tests/digest_test.go", "deploy/operator.yaml", "repeated.txt"}; !slices.Equal(order, want) {
-		t.Errorf("files = %v, want %v", order, want)
+		t.Fatalf("files = %v, want %v, obstacles %q", order, want, found.obstacles)
 	}
 	if perFile["deploy/operator.yaml"] != 7 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
 		t.Errorf("mentions = %v", perFile)
@@ -334,10 +361,18 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	if clipped := found.Mentions[1].Text; !strings.HasSuffix(clipped, "é…") || len(clipped) > 310 {
 		t.Errorf("long line = %q", clipped)
 	}
-	all := reasons(found)
+}
+
+func TestFilesThatCannotBeShownAreObstacles(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
+		"deploy/db.sops.yaml": "operator: hunter2", "binary": "operator\x00", "latin": "operator \xff", "huge": strings.Repeat("x", 17<<20),
+	})})
+	found := collect(t, gitHub, update)
 	for _, want := range []string{"may hold secrets and is not shown (deploy/db.sops.yaml)", "is not text and is not shown (binary)", "is not text and is not shown (latin)", "too large to search (huge)"} {
-		if !strings.Contains(all, want) {
-			t.Errorf("%q is not reported in\n%s", want, all)
+		if !strings.Contains(found.obstacles, want) {
+			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
 		}
 	}
 	if strings.Contains(fmt.Sprint(found), "hunter2") {
@@ -345,7 +380,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	}
 }
 
-func TestBrokenArchiveIsReported(t *testing.T) {
+func TestAnUnusableArchiveIsAnObstacle(t *testing.T) {
 	t.Parallel()
 
 	whole := pack(t, map[string]string{"a": strings.Repeat("operator ", 100)})
@@ -354,49 +389,29 @@ func TestBrokenArchiveIsReported(t *testing.T) {
 	_, _ = compressed.Write(bytes.Repeat([]byte("x"), 1024))
 	_ = compressed.Close()
 	for name, archive := range map[string][]byte{"not compressed": []byte("x"), "cut": whole[:len(whole)/2], "not a tar": junk.Bytes()} {
-		if found := collect(t, &fakeGitHub{archive: archive}, update(facts.Helm, "operator")); !strings.Contains(reasons(found), "could not be read") {
-			t.Errorf("%s: gaps = %s", name, reasons(found))
+		if found := collect(t, &fakeGitHub{archive: archive}); !strings.Contains(found.obstacles, "could not be read") {
+			t.Errorf("%s: obstacles = %q", name, found.obstacles)
 		}
+	}
+	if found := collect(t, &fakeGitHub{failures: map[string]error{"archive": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
+		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }
 
-func TestAnArchiveThatIsTooLargeIsReported(t *testing.T) {
+func TestAFailureIsTriedAgainLater(t *testing.T) {
 	t.Parallel()
 
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"archive": github.ErrIncomplete}}); reasons(found) != "mentions: the repository is too large to search ()\n" {
-		t.Errorf("gaps = %s", reasons(found))
-	}
-}
-
-func TestARegistryThatFailsIsAskedAgainLater(t *testing.T) {
-	t.Parallel()
-
-	registry := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusBadGateway) }))
-	t.Cleanup(registry.Close)
-	reviews := &fakeStore{}
-	for _, address := range []string{registry.URL, "http://127.0.0.1:1", "http://[::1"} {
-		desk := material.Desk{GitHub: &fakeGitHub{}, Store: reviews, HTTP: registry.Client(), Endpoints: material.Endpoints{NPM: address}}
-		if err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{update(facts.NPM, "ui")}}); err == nil || len(reviews.added) != 0 {
-			t.Errorf("%s: error = %v, %d added", address, err, len(reviews.added))
-		}
-	}
-}
-
-func TestFailuresThatStopTheCollection(t *testing.T) {
-	t.Parallel()
-
-	limited := errors.New("limited")
-	for _, step := range []string{"compare", "public", "releases", "release", "archive"} {
-		reviews := &fakeStore{}
-		desk := material.Desk{GitHub: &fakeGitHub{archive: pack(t, nil), failures: map[string]error{step: limited}}, Store: reviews}
-		err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{update(facts.GitHub, "acme/web")}})
-		if !errors.Is(err, limited) || len(reviews.added) != 0 {
-			t.Errorf("%s: error = %v, %d added", step, err, len(reviews.added))
-		}
-	}
 	down := errors.New("down")
-	desk := material.Desk{GitHub: &fakeGitHub{}, Store: &fakeStore{err: down}}
-	if err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{}); !errors.Is(err, down) {
+	for _, step := range []string{"compare", "public", "tags", "release", "archive"} {
+		reviews := &fakeStore{state: missing}
+		gitHub, update := operator(&fakeGitHub{failures: map[string]error{step: down}})
+		gitHub.extra = []string{"acme/operator@v1.2.5"}
+		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{update}})
+		if !errors.Is(err, down) || len(reviews.added) != 0 || len(reviews.obstacles) != 0 || len(decision.Reasons) != len(waiting.Reasons) {
+			t.Errorf("%s: error = %v, %d added, obstacles %v", step, err, len(reviews.added), reviews.obstacles)
+		}
+	}
+	if _, err := newDesk(t, &fakeGitHub{}, &fakeStore{err: down}).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{}); !errors.Is(err, down) {
 		t.Errorf("error = %v", err)
 	}
 }

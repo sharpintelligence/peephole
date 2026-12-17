@@ -120,3 +120,30 @@ func TestVisibleAndCut(t *testing.T) {
 		t.Errorf("cut = %q", got)
 	}
 }
+
+func TestFindingsAreStatedOutsideTheFence(t *testing.T) {
+	t.Parallel()
+
+	material := review.Material{Mentions: []review.Mention{{Path: "deploy/web.yaml", Line: 3, Text: "image: web"}}}
+	material.Establish(review.NotesSection, "nothing new was released", "web 1.2.3 "+hostile)
+	bundle, err := review.NewBundle(facts.Snapshot{}, material)
+	if err != nil || len(bundle.Obstacles()) != 0 || len(bundle.IncompleteQuestions()) != 0 {
+		t.Fatalf("obstacles = %v, %v", bundle.Obstacles(), err)
+	}
+	for _, prompt := range bundle.Questions {
+		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
+		stated := strings.Contains(outside, "peephole established:\n- the release notes: nothing new was released\n")
+		if stated != (prompt.Question != review.CompanionPins) || strings.Contains(prompt.Text, hostile) || !strings.Contains(prompt.Text, "deploy/web.yaml:3") {
+			t.Errorf("%s:\n%s", prompt.Question, prompt.Text)
+		}
+	}
+}
+
+func TestObstaclesNameEachGapOnce(t *testing.T) {
+	t.Parallel()
+
+	want := []string{"the release notes: a note is missing (web 1.2.3 " + hostile + ")", "the release notes: it was cut to fit this prompt"}
+	if got := hostileBundle(t).Obstacles(); !slices.Equal(got, want) {
+		t.Errorf("obstacles = %q", got)
+	}
+}

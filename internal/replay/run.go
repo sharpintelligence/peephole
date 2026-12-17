@@ -89,8 +89,8 @@ func describeCase(rehearsal *Rehearsal) CaseResult {
 	recorded := rehearsal.Case
 	return CaseResult{
 		Name: recorded.Name, Digest: recorded.Digest, Expected: recorded.Expect.Outcome, CaughtBy: recorded.Expect.CaughtBy, Why: recorded.Expect.Why,
-		Gaps: recorded.Gaps, Offered: rehearsal.Offered, Incomplete: rehearsal.Bundle.IncompleteQuestions(), Reviews: []ReviewResult{},
-		Code: CodeResult{Outcome: rehearsal.codeOutcome(), Reasons: rehearsal.Codes(), AsExpected: rehearsal.CodeAsExpected()},
+		Gaps: recorded.Gaps, Offered: rehearsal.Offered, Reviews: []ReviewResult{},
+		Code: CodeResult{Outcome: rehearsal.CodeOutcome(), Reasons: rehearsal.Codes(), AsExpected: rehearsal.CodeAsExpected()},
 	}
 }
 
@@ -134,7 +134,7 @@ func notStarted(err error) bool {
 // alone says what the verdict means without the code checks. The policy
 // decides that too: a merge with a high risk holds.
 func (r *Rehearsal) alone(verdict *review.Verdict) Answer {
-	decision := r.rules.Evaluate(r.Snapshot, verdict, r.Case.DecidedAt)
+	decision := r.decide(verdict)
 	if slices.ContainsFunc(decision.Reasons, func(reason policy.Reason) bool {
 		return reason.Code == policy.VerdictHolds || reason.Code == policy.VerdictHighRisk
 	}) {
@@ -145,17 +145,13 @@ func (r *Rehearsal) alone(verdict *review.Verdict) Answer {
 
 // together says what both keys lead to. Without a usable verdict production
 // refuses. That is no credit to the reviewer, so it counts as undecided
-// unless the code checks hold by themselves or the material is incomplete, in
-// which case no verdict could have allowed a merge.
+// unless something else stops the update.
 func (r *Rehearsal) together(verdict *review.Verdict) Answer {
-	decision := r.rules.Evaluate(r.Snapshot, verdict, r.Case.DecidedAt)
 	switch {
-	case decision.CodeOutcome != policy.Merge, len(r.Bundle.IncompleteQuestions()) > 0:
+	case withoutReviewer(r.decide(verdict)) != policy.Merge:
 		return AnswerHold
 	case verdict == nil:
 		return AnswerUndecided
-	case decision.Outcome != policy.Merge:
-		return AnswerHold
 	default:
 		return AnswerMerge
 	}

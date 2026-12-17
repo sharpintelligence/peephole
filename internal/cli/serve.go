@@ -65,7 +65,10 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
 	if settings.Reviews.Enabled {
 		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
-		desk, verdicts = newDesk(database, gitHub), database
+		verdicts = database
+		if desk, err = newDesk(ctx, database, gitHub, rules, settings.Repositories[0], logger); err != nil {
+			return err
+		}
 	}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: verdicts, Reviews: desk,

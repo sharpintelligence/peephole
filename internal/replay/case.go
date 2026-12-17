@@ -247,16 +247,15 @@ func (c *Case) problems() []string {
 		c.Advisories.problems(&found)
 		found.require(!c.Advisories.ScannedAt.After(c.AsOf), "advisories: scanned_at is after as_of")
 	}
-	for _, source := range c.Sources {
-		found.require(oneOf(source.Datasource, facts.NPM, facts.PyPI, facts.Crates) && source.Package != "" && github.ValidRepository(source.Repository),
-			"sources: %q needs datasource npm, pypi or crate, a package and a repository", source.Package)
-	}
 	for _, note := range c.ReleaseNotes {
 		found.require(github.ValidRepository(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
 		found.require(!note.PublishedAt.After(c.AsOf), "release_notes: %s was published after as_of", note.Tag)
 	}
-	for _, repository := range c.CutReleaseLists {
-		found.require(github.ValidRepository(repository), "cut_release_lists: %q is not owner/name", repository)
+	for _, bare := range c.BareTags {
+		found.require(github.ValidRepository(bare.Repository) && bare.Tag != "", "bare_tags: %q needs repository and tag", bare.Tag)
+	}
+	for _, repository := range c.PrivateSources {
+		found.require(github.ValidRepository(repository), "private_sources: %q is not owner/name", repository)
 	}
 	return found
 }

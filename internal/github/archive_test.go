@@ -49,3 +49,20 @@ func TestPublic(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func TestTags(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, routes{
+		"/repos/acme/web/git/matching-refs/tags/v1.2":       `[{"ref": "refs/tags/v1.2.0"}, {"ref": "refs/tags/v1.20"}]`,
+		"/repos/acme/web/git/matching-refs/tags/chart%2Fv1": `[{"ref": "refs/tags/chart/v1.0"}]`,
+	})
+	for prefix, want := range map[string]string{"v1.2": "v1.2.0 v1.20", "chart/v1": "chart/v1.0"} {
+		if tags, err := client.Tags(t.Context(), "acme/shop", "acme/web", prefix); err != nil || strings.Join(tags, " ") != want {
+			t.Errorf("%s: tags = %v, %v", prefix, tags, err)
+		}
+	}
+	if _, err := client.Tags(t.Context(), "acme/shop", "acme/absent", "v"); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("error = %v", err)
+	}
+}

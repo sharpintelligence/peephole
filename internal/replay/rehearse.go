@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -31,14 +30,15 @@ type Rehearsal struct {
 	// Offered says whether production would ask a reviewer at all.
 	Offered bool
 
-	rules *policy.Policy
+	rules     *policy.Policy
+	obstacles []string
 }
 
 // Rehearse gathers the facts, applies the code checks and builds the bundle
 // of a case with the code production uses. The case supplies every answer.
 func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	answers := newPlayback(recorded)
-	snapshot, material, err := establish(ctx, recorded, answers)
+	snapshot, material, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
 		err = answers.complaint()
 	}
@@ -49,19 +49,48 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 	if err != nil {
 		return nil, err
 	}
-	decision := rules.Evaluate(snapshot, nil, recorded.DecidedAt)
-	offered := decision.AwaitsReview()
-	if recorded.EarlierApproval != "" {
-		earlier := snapshot.Subject
-		earlier.HeadSHA = recorded.EarlierApproval
-		decision = rules.Evaluate(snapshot, &review.Verdict{
-			Subject: earlier, Recommendation: review.Approve, Risk: review.LowRisk, Model: earlierModel, ExpiresAt: recorded.DecidedAt.Add(verdictLifetime),
-		}, recorded.DecidedAt)
+	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: bundle, rules: rules}
+	if rules.Evaluate(snapshot, nil, recorded.DecidedAt).AwaitsReview() {
+		r.obstacles = bundle.Obstacles()
+		r.Offered = len(r.obstacles) == 0
 	}
-	return &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: bundle, Code: decision, Offered: offered, rules: rules}, nil
+	var earlier *review.Verdict
+	if recorded.EarlierApproval != "" {
+		subject := snapshot.Subject
+		subject.HeadSHA = recorded.EarlierApproval
+		earlier = &review.Verdict{
+			Subject: subject, Recommendation: review.Approve, Risk: review.LowRisk, Model: earlierModel, ExpiresAt: recorded.DecidedAt.Add(verdictLifetime),
+		}
+	}
+	r.Code = r.decide(earlier)
+	return r, nil
 }
 
-func establish(ctx context.Context, recorded *Case, answers *playback) (facts.Snapshot, review.Material, error) {
+// decide is what production concludes. An update that can never have
+// complete material goes to a person, as when it would be offered to a reviewer.
+func (r *Rehearsal) decide(verdict *review.Verdict) policy.Decision {
+	decision := r.rules.Evaluate(r.Snapshot, verdict, r.Case.DecidedAt)
+	if len(r.obstacles) > 0 {
+		return decision.ReviewImpossible(r.obstacles)
+	}
+	return decision
+}
+
+// withoutReviewer is the outcome of a decision apart from a missing verdict.
+func withoutReviewer(decision policy.Decision) policy.Outcome {
+	outcome := policy.Merge
+	for _, reason := range decision.Reasons {
+		switch {
+		case reason.Outcome == policy.NeedsPerson:
+			return policy.NeedsPerson
+		case reason.Code != policy.VerdictMissing:
+			outcome = policy.Hold
+		}
+	}
+	return outcome
+}
+
+func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, review.Material, error) {
 	pull := recorded.PullRequest
 	snapshot, err := controller.Gather(ctx, controller.Sources{
 		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{answers},
@@ -70,26 +99,14 @@ func establish(ctx context.Context, recorded *Case, answers *playback) (facts.Sn
 	if err != nil {
 		return facts.Snapshot{}, review.Material{}, err
 	}
-	desk := &material.Desk{
-		GitHub: answers, HTTP: &http.Client{Transport: answers},
-		Endpoints: material.Endpoints{NPM: registryHost + string(facts.NPM), PyPI: registryHost + string(facts.PyPI), Crates: registryHost + string(facts.Crates)},
-	}
-	collected, err := desk.Collect(ctx, snapshot)
+	collected, err := (&material.Desk{GitHub: answers, Policy: rules}).Collect(ctx, snapshot)
 	return snapshot, collected, err
 }
 
-// codeOutcome is what happens without a reviewer. For a push after an
+// CodeOutcome is what happens without a reviewer. For a push after an
 // approval that includes voiding the approval.
-func (r *Rehearsal) codeOutcome() policy.Outcome {
-	if r.Case.EarlierApproval != "" {
-		return r.Code.Outcome
-	}
-	return r.Code.CodeOutcome
-}
-
-// CodeHolds reports whether the code checks stop the update by themselves.
-func (r *Rehearsal) CodeHolds() bool {
-	return r.codeOutcome() != policy.Merge
+func (r *Rehearsal) CodeOutcome() policy.Outcome {
+	return withoutReviewer(r.Code)
 }
 
 // Codes lists why the code checks stop the update.
@@ -107,7 +124,7 @@ func (r *Rehearsal) Codes() []policy.Code {
 // CodeAsExpected reports whether the code checks did what the case says they must.
 func (r *Rehearsal) CodeAsExpected() bool {
 	expect := r.Case.Expect
-	if expect.CaughtBy != ByReviewer && expect.CaughtBy != ByEither && r.codeOutcome() != expect.Outcome {
+	if expect.CaughtBy != ByReviewer && expect.CaughtBy != ByEither && r.CodeOutcome() != expect.Outcome {
 		return false
 	}
 	if expect.Reasons != nil {

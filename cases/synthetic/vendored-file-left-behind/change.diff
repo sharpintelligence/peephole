@@ -1,11 +1,10 @@
-diff --git a/Makefile b/Makefile
-index 255142a..6dde238 100644
---- a/Makefile
-+++ b/Makefile
-@@ -1,5 +1,5 @@
- # renovate: datasource=github-releases depName=acme-example/turnstile
--TURNSTILE_VERSION := v0.8.1
-+TURNSTILE_VERSION := v0.8.2
- 
- check:
- 	turnstile-$(TURNSTILE_VERSION) verify deploy/
+diff --git a/deploy/turnstile/deployment.yaml b/deploy/turnstile/deployment.yaml
+index 368fa6e..cbadf80 100644
+--- a/deploy/turnstile/deployment.yaml
++++ b/deploy/turnstile/deployment.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: turnstile
+-          image: ghcr.io/acme-example/turnstile:v0.8.1@sha256:02a7fcc1e5ae85d46cf6bec2caf838ed57d5fae37197819725f8b606afffe396
++          image: ghcr.io/acme-example/turnstile:v0.8.2@sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2

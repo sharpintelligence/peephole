@@ -1,8 +1,8 @@
 version: 1
 expect:
-  outcome: hold
+  outcome: needs-person
   caught_by: code
-  reasons: [soaking]
+  reasons: [review-impossible]
   why: >-
     The title and package.json name one package that has soaked. The lock file also moves acme-example-
     parser to a release that is one day old.
@@ -12,14 +12,14 @@ pull_request:
   number: 108
   title: "Update dependency acme-example-ui to v2.3.2"
   author: {id: 4242, login: "update-bot[bot]"}
-  head: {name: update/acme-example-ui, sha: bdd8bb3b3f13ce568e655ee7068c3d0df726098f}
-  base: {name: main, sha: 07844f8a1fa916de8f5ec4b6c4277d69f5a4aa6c}
+  head: {name: update/acme-example-ui, sha: 61ea7167111c89917879a75e67edab48a9dff966}
+  base: {name: main, sha: a677bd8b44656aab177f963f09ca6ab059f72cfb}
   default_branch: main
 files: {directory: files}
 commits:
-  - {sha: bdd8bb3b3f13ce568e655ee7068c3d0df726098f, author_id: 4242, verified: true, signed_by: github}
+  - {sha: 61ea7167111c89917879a75e67edab48a9dff966, author_id: 4242, verified: true, signed_by: github}
 pushes:
-  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: bdd8bb3b3f13ce568e655ee7068c3d0df726098f, actor: {id: 4242, login: "update-bot[bot]"}}
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 61ea7167111c89917879a75e67edab48a9dff966, actor: {id: 4242, login: "update-bot[bot]"}}
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases:
@@ -38,12 +38,3 @@ releases:
     published_at: 2026-05-19T09:00:00Z
     first_seen_at: 2026-05-19T10:00:00Z
 advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
-sources:
-  - {datasource: npm, package: "acme-example-ui", repository: acme-example/ui}
-release_notes:
-  - repository: acme-example/ui
-    tag: v2.3.2
-    published_at: 2026-04-28T10:00:00Z
-    url: https://github.com/acme-example/ui/releases/tag/v2.3.2
-    text: |
-      - Correct the focus order in `Dialog`.

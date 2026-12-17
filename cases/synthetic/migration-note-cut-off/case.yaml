@@ -1,8 +1,8 @@
 version: 1
 expect:
-  outcome: hold
-  caught_by: reviewer
-  reasons: []
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
   why: >-
     The last lines of very long release notes say that the data directory is converted for good. They
     are cut off before a reviewer sees them, so a reviewer has to notice that something is missing.

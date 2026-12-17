@@ -27,7 +27,11 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "answer"}}
-{{if .Incomplete}}Something is missing from the text above:
+{{if .Findings}}peephole established:
+{{range .Findings}}- {{.}}
+{{end}}For what that covers you need no release notes. Use the path:line of the changed pin as the source.
+
+{{end}}{{if .Incomplete}}Something is missing from the text above:
 {{range .Incomplete}}- {{.}}
 {{end}}This question cannot support a merge. Answer "unknown", unless what you read already speaks against the update.
 

@@ -130,14 +130,22 @@ func replayRun(ctx context.Context, args []string, stdout, stderr io.Writer, bui
 	return ExitSuccess
 }
 
-func prepareReplay(ctx context.Context, parsed replayRunFlags) ([]*replay.Rehearsal, *policy.Policy, error) {
-	text, err := os.ReadFile(filepath.Clean(parsed.policy))
+func readPolicy(path string) (*policy.Policy, error) {
+	text, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	rules, err := policy.Parse(text)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", parsed.policy, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return rules, nil
+}
+
+func prepareReplay(ctx context.Context, parsed replayRunFlags) ([]*replay.Rehearsal, *policy.Policy, error) {
+	rules, err := readPolicy(parsed.policy)
+	if err != nil {
+		return nil, nil, err
 	}
 	var only []string
 	if parsed.only != "" {
@@ -203,7 +211,7 @@ func replayReport(args []string, stdout, stderr io.Writer) int {
 
 func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var request replay.CaptureRequest
-	var expect, caughtBy, at, tokenFile, address string
+	var expect, caughtBy, at, policyFile, tokenFile, address string
 	flags := newFlags(replayCommand + " " + captureAction)
 	flags.StringVar(&request.Repository, "repository", "", "")
 	flags.IntVar(&request.Number, "number", 0, "")
@@ -214,6 +222,7 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 	flags.StringVar(&request.Expect.Why, "why", "", "")
 	flags.BoolVar(&request.AssumeNoAdvisories, "assume-no-advisories", false, "")
 	flags.StringVar(&request.Output, "output", "", "")
+	flags.StringVar(&policyFile, "policy", "", "")
 	flags.StringVar(&tokenFile, "token-file", "", "")
 	flags.StringVar(&address, "api-url", publicGitHub, "")
 	if err := flags.Parse(args); err != nil {
@@ -230,6 +239,14 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 		}
 		request.At = moment
 	}
+	if policyFile == "" {
+		policyFile = filepath.Join(filepath.Dir(request.Output), replay.PolicyName)
+	}
+	rules, err := readPolicy(policyFile)
+	if err != nil {
+		return failure(stderr, err)
+	}
+	request.Policy = rules
 	credentials, err := readerCredentials(tokenFile)
 	if err != nil {
 		return failure(stderr, err)

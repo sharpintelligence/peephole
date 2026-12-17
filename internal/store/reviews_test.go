@@ -147,14 +147,14 @@ func TestWithdrawnReviewReturns(t *testing.T) {
 	d := newDesk(t)
 	lease, subject := storetest.Lease(t, d.database), storetest.Snapshot(7).Subject
 	id := d.offers(t)[0].ID
-	if missing, err := d.database.SetOffered(t.Context(), lease, subject, false); err != nil || missing || len(d.offers(t)) != 0 {
-		t.Errorf("withdrawn: missing = %t, %v, offers %+v", missing, err, d.offers(t))
+	if state, err := d.database.SetOffered(t.Context(), lease, subject, false); err != nil || state.Missing || len(d.offers(t)) != 0 {
+		t.Errorf("withdrawn: state = %+v, %v, offers %+v", state, err, d.offers(t))
 	}
 	if _, err := d.database.Claim(t.Context(), d.runner, id, limits); !refusedWith(err, review.ReviewTaken) {
 		t.Errorf("a withdrawn review was claimed: %v", err)
 	}
-	if missing, err := d.database.SetOffered(t.Context(), lease, subject, true); err != nil || missing || len(d.offers(t)) != 1 {
-		t.Errorf("returned: missing = %t, %v", missing, err)
+	if state, err := d.database.SetOffered(t.Context(), lease, subject, true); err != nil || state.Missing || len(d.offers(t)) != 1 {
+		t.Errorf("returned: state = %+v, %v", state, err)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestReviewsNeedTheLease(t *testing.T) {
 	if _, err := d.database.SetOffered(t.Context(), lost, storetest.Snapshot(7).Subject, true); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("error = %v", err)
 	}
-	if err := d.database.AddReview(t.Context(), lost, storetest.Snapshot(7), review.Material{}); !errors.Is(err, store.ErrLeaseLost) {
+	if err := d.database.AddReview(t.Context(), lost, storetest.Snapshot(7), review.Material{}, storetest.Sources); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("error = %v", err)
 	}
 }

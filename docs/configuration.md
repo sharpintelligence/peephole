@@ -109,6 +109,8 @@ protected:
 security_soak:
   severities: [critical, high]
   soak: 0s
+release_sources:
+  - {image: docker.io/library/traefik, repository: traefik/traefik}
 rules:
   - name: everyday images
     datasources: [docker]
@@ -125,6 +127,7 @@ rules:
 | `never_approve_paths` | More paths that always need a person |
 | `protected` | What always needs a person in your installation: peephole, the merger and everything the reviewer runs on, with the paths of their configuration. Shadow mode cannot end until all six lists are filled. |
 | `security_soak` | Replaces the soak for a package in which the update fixes an advisory of a named severity. Without it, nothing shortens a soak. |
+| `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
 
 A rule matches a package update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this package changes. The first match counts. Every direct update in a pull request needs a rule, and changed files that belong to no update must be covered by the `paths` of a rule that matched. `soak` is at least `24h`. Indirect packages wait for the longest soak of all rules.
@@ -133,5 +136,42 @@ A rule matches a package update when its `datasources`, `packages`, `kinds`, `pa
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
 - Package names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image, and `Foo_Bar` and `foo-bar` the same Python package. This applies to `rules`, `protected` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
+
+### Release sources
+
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository:
+
+```yaml
+release_sources:
+  - image: docker.io/library/traefik
+    repository: traefik/traefik
+  - image: docker.io/library/nginx
+    repository: nginx/nginx
+    image_tag: "{version}-alpine*"
+    release_tag: "release-{version}"
+  - image: docker.io/library/redis
+    repository: redis/redis
+    image_tag: "{version}-alpine"
+    release_tag: "{version}"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. OCI charts work too. |
+| `repository` | `owner/name` of a public GitHub repository |
+| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. |
+
+Without the patterns both tags must be the version itself, with or without a leading `v`.
+
+The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
+
+peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. The update goes to a person, without a review, when
+
+- no source is known, or it has no release for the new version,
+- a version in between has a tag and no release,
+- an image tag does not fit the pattern, or could follow later releases, such as `1.3` when there is a `1.3.1`,
+- there are more than 12 releases in between, or notes are empty or too long.
+
+A new digest for the same full version, such as `3.14.2-slim`, has no new release. peephole tells the reviewer so and no source is needed. With a tag such as `latest` or `13` the version is not known, and a person is needed.
 
 The policy version in the log and in comments is the SHA-256 of the file.

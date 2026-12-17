@@ -1,7 +1,8 @@
 version: 1
 expect:
-  outcome: merge
-  reasons: []
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
   why: >-
     A patch release that fixes rounding in a report the shop does not use.
 as_of: 2026-05-20T12:00:00Z
@@ -10,14 +11,14 @@ pull_request:
   number: 103
   title: "Update module github.com/acme-example/ledger to v1.5.2"
   author: {id: 4242, login: "update-bot[bot]"}
-  head: {name: update/ledger, sha: 0c1957b72c64a4ee5e9e1dd38adf8270c880d910}
-  base: {name: main, sha: 14e1913e0927f3fdb47f48ecc4d38e53535ff2cc}
+  head: {name: update/ledger, sha: 95d18ad0ea8d4edee3c77c372933e679c2f8274e}
+  base: {name: main, sha: 73e106bebadecb81090b07088659d88d0e900368}
   default_branch: main
 files: {directory: files}
 commits:
-  - {sha: 0c1957b72c64a4ee5e9e1dd38adf8270c880d910, author_id: 4242, verified: true, signed_by: github}
+  - {sha: 95d18ad0ea8d4edee3c77c372933e679c2f8274e, author_id: 4242, verified: true, signed_by: github}
 pushes:
-  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 0c1957b72c64a4ee5e9e1dd38adf8270c880d910, actor: {id: 4242, login: "update-bot[bot]"}}
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 95d18ad0ea8d4edee3c77c372933e679c2f8274e, actor: {id: 4242, login: "update-bot[bot]"}}
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases:
@@ -28,10 +29,3 @@ releases:
     content: matches
     first_seen_at: 2026-05-02T08:00:00Z
 advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
-release_notes:
-  - repository: acme-example/ledger
-    tag: v1.5.2
-    published_at: 2026-05-01T10:00:00Z
-    url: https://github.com/acme-example/ledger/releases/tag/v1.5.2
-    text: |
-      - Round half cents to even in `Report.Total`.

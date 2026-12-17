@@ -10,7 +10,6 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
-	"github.com/sharpintelligence/peephole/internal/review"
 )
 
 func bundleText(t *testing.T, rehearsal *replay.Rehearsal) string {
@@ -64,7 +63,7 @@ func TestWhatIsCutOffIsShownOrSaid(t *testing.T) {
 
 			rehearsal := synthetic(t, name)[0]
 			shown := strings.Contains(bundleText(t, rehearsal), hidden)
-			if incomplete := rehearsal.Bundle.IncompleteQuestions(); !shown && len(incomplete) == 0 {
+			if !shown && len(rehearsal.Bundle.IncompleteQuestions()) == 0 {
 				t.Error("a line that matters is missing and nothing says so")
 			}
 		})
@@ -78,7 +77,6 @@ func TestRehearseRefusesACaseThatDoesNotDescribeItsChange(t *testing.T) {
 		"release not recorded": {plainCase, `version: "v1.8.3"`, `version: "v1.8.4"`, "releases has no entry for docker ghcr.io/acme-example/lantern v1.8.3"},
 		"other digest":         {plainCase, "digest: sha256:", "digest: sha256:0", "releases has no entry"},
 		"notes nobody reads":   {plainCase, "repository: acme-example/lantern", "repository: acme-example/other", "nothing asks for the release notes of acme-example/other"},
-		"source nobody asks":   {plainCase, "release_notes:", "sources: [{datasource: npm, package: left, repository: a/b}]\nrelease_notes:", "nothing asks for the source of left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -155,13 +153,32 @@ func TestReasonsAreOptional(t *testing.T) {
 	}
 }
 
-func TestACutReleaseListIsSaid(t *testing.T) {
+func TestWhatUpstreamLacksSendsTheUpdateToAPerson(t *testing.T) {
 	t.Parallel()
 
-	directory := copyCase(t, plainCase)
-	edit(t, filepath.Join(directory, replay.CaseName), "release_notes:", "cut_release_lists: [acme-example/lantern]\nrelease_notes:")
-	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
-	if !slices.ContainsFunc(rehearsal.Bundle.Material.Gaps, func(gap review.Gap) bool { return gap.Section == review.NotesSection }) {
-		t.Errorf("gaps = %+v", rehearsal.Bundle.Material.Gaps)
+	for name, test := range map[string]struct{ old, replacement, want string }{
+		"version without a release": {"release_notes:", "bare_tags: [{repository: acme-example/lantern, tag: v1.8.2.1}]\nrelease_notes:", "has a tag and no release"},
+		"private source":            {"release_notes:", "private_sources: [acme-example/lantern]\nrelease_notes:", "nothing asks for the release notes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, plainCase)
+			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t))
+			if err != nil {
+				if !strings.Contains(err.Error(), test.want) {
+					t.Errorf("error = %v", err)
+				}
+				return
+			}
+			if rehearsal.Offered || rehearsal.CodeOutcome() != policy.NeedsPerson || !strings.Contains(rehearsal.Code.Reasons[len(rehearsal.Code.Reasons)-1].Detail, test.want) {
+				t.Errorf("offered = %t, reasons = %+v", rehearsal.Offered, rehearsal.Code.Reasons)
+			}
+		})
 	}
 }

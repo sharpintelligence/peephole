@@ -2,12 +2,8 @@ package replay
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -17,10 +13,8 @@ import (
 )
 
 const (
-	registryHost   = "https://registry.invalid/"
 	webAddress     = "https://github.com/"
 	advisoriesName = "advisories"
-	notListed      = "(not recorded)"
 )
 
 var errNotRecorded = errors.New("not recorded in the case")
@@ -52,14 +46,9 @@ func (p *playback) complaint() error {
 			problems = append(problems, fmt.Sprintf("the change does not move to %s %s, which releases lists", release.Package, release.Version))
 		}
 	}
-	for _, source := range p.recorded.Sources {
-		if !p.used[sourceKey(source)] {
-			problems = append(problems, "nothing asks for the source of "+source.Package)
-		}
-	}
 	for _, note := range p.recorded.ReleaseNotes {
-		if !p.used[note.Repository] {
-			problems = append(problems, "nothing asks for the release notes of "+note.Repository)
+		if key := noteKey(note.Repository, note.Tag); !p.used[key] {
+			problems = append(problems, "nothing asks for the release notes of "+key)
 		}
 	}
 	if len(problems) == 0 {
@@ -72,8 +61,8 @@ func releaseKey(index int) string {
 	return fmt.Sprintf("release %d", index)
 }
 
-func sourceKey(source Source) string {
-	return string(source.Datasource) + " " + source.Package
+func noteKey(repository, tag string) string {
+	return repository + " " + tag
 }
 
 func (p *playback) PullRequest(context.Context, string, int) (github.PullRequest, error) {
@@ -188,51 +177,32 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Releases(_ context.Context, _, upstream string) ([]github.Release, error) {
-	p.used[upstream] = true
-	var releases []github.Release
+func (p *playback) Public(_ context.Context, _, upstream string) (bool, error) {
+	return !slices.Contains(p.recorded.PrivateSources, upstream), nil
+}
+
+func (p *playback) Tags(_ context.Context, _, upstream, prefix string) ([]string, error) {
+	var tags []string
+	add := func(repository, tag string) {
+		if repository == upstream && strings.HasPrefix(tag, prefix) {
+			tags = append(tags, tag)
+		}
+	}
 	for _, note := range p.recorded.ReleaseNotes {
-		if note.Repository == upstream {
-			releases = append(releases, github.Release{Tag: note.Tag, PublishedAt: &note.PublishedAt, URL: note.URL, Body: note.Text})
+		add(note.Repository, note.Tag)
+	}
+	for _, bare := range p.recorded.BareTags {
+		add(bare.Repository, bare.Tag)
+	}
+	return tags, nil
+}
+
+func (p *playback) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
+	for _, note := range p.recorded.ReleaseNotes {
+		if note.Repository == upstream && note.Tag == tag {
+			p.used[noteKey(upstream, tag)] = true
+			return github.Release{Tag: note.Tag, PublishedAt: &note.PublishedAt, URL: note.URL, Body: note.Text}, nil
 		}
 	}
-	for slices.Contains(p.recorded.CutReleaseLists, upstream) && len(releases) < github.ReleasesListed {
-		releases = append(releases, github.Release{Tag: notListed})
-	}
-	return releases, nil
-}
-
-// Public implements material.GitHub. Only what peephole could read is recorded.
-func (p *playback) Public(context.Context, string, string) (bool, error) {
-	return true, nil
-}
-
-func (p *playback) Release(context.Context, string, string, string) (github.Release, error) {
 	return github.Release{}, github.ErrNotFound
-}
-
-// RoundTrip answers the registries of npm, PyPI and crates.io, which are only
-// asked where a package is developed. One document has the form of all three.
-func (p *playback) RoundTrip(request *http.Request) (*http.Response, error) {
-	response := &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: request}
-	for _, source := range p.recorded.Sources {
-		if !strings.HasPrefix(request.URL.EscapedPath()+"/", registryPath(source)+"/") {
-			continue
-		}
-		p.used[sourceKey(source)] = true
-		address := webAddress + source.Repository
-		document, err := json.Marshal(map[string]any{
-			"repository": address, "info": map[string]string{"home_page": address}, "crate": map[string]string{"repository": address},
-		})
-		if err != nil {
-			return nil, err
-		}
-		response.StatusCode, response.Body = http.StatusOK, io.NopCloser(strings.NewReader(string(document)))
-	}
-	return response, nil
-}
-
-func registryPath(source Source) string {
-	prefix := map[facts.Datasource]string{facts.NPM: "", facts.PyPI: "pypi/", facts.Crates: "api/v1/crates/"}[source.Datasource]
-	return "/" + string(source.Datasource) + "/" + prefix + url.PathEscape(source.Package)
 }

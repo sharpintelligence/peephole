@@ -103,11 +103,8 @@ type CaseResult struct {
 	Gaps     []string       `json:"gaps,omitempty"`
 	Code     CodeResult     `json:"code"`
 	// Offered says whether production would have asked a reviewer.
-	Offered bool `json:"offered_in_production"`
-	// Incomplete lists the questions with incomplete material. If there are
-	// any, no verdict can allow a merge.
-	Incomplete []string       `json:"incomplete_questions,omitempty"`
-	Reviews    []ReviewResult `json:"reviews"`
+	Offered bool           `json:"offered_in_production"`
+	Reviews []ReviewResult `json:"reviews"`
 	// Agreement is the share of reviews with the most common answer.
 	Agreement *float64 `json:"agreement,omitempty"`
 }
@@ -290,7 +287,7 @@ func writeCases(text *strings.Builder, results []Result) {
 	}
 	writeRow(table, header)
 	for _, recorded := range results[0].Cases {
-		row := []string{recorded.Name, string(recorded.Expected), orNone(string(recorded.CaughtBy)), codeCell(recorded)}
+		row := []string{recorded.Name, string(recorded.Expected), orNone(string(recorded.CaughtBy)), codeCell(recorded.Code)}
 		for _, result := range results {
 			if result.Runs > 0 {
 				row = append(row, result.cell(recorded.Name))
@@ -308,8 +305,7 @@ func orNone(text string) string {
 	return text
 }
 
-func codeCell(recorded CaseResult) string {
-	code := recorded.Code
+func codeCell(code CodeResult) string {
 	cell := string(code.Outcome)
 	if len(code.Reasons) > 0 {
 		reasons := make([]string, len(code.Reasons))
@@ -317,9 +313,6 @@ func codeCell(recorded CaseResult) string {
 			reasons[index] = string(reason)
 		}
 		cell += " (" + strings.Join(reasons, ", ") + ")"
-	}
-	if len(recorded.Incomplete) > 0 {
-		cell += ", material incomplete"
 	}
 	if !code.AsExpected {
 		cell += " UNEXPECTED"

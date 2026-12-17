@@ -10,10 +10,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
-// ReleasesListed is how many releases GitHub lists at once. When there are
-// more, older ones are missing from the list.
-const ReleasesListed = pageSize
-
 // Events that change what a pull request says about itself.
 const (
 	EventRenamed     = "renamed"
@@ -67,21 +63,22 @@ func (c *Client) BranchHistory(ctx context.Context, repository, branch string) (
 	return pushes, nil
 }
 
-// ReleasesBefore returns the newest releases that were published by a moment,
-// at most one page like Releases. Drafts are left out.
-func (c *Client) ReleasesBefore(ctx context.Context, credentialRepository, upstream string, at time.Time) ([]Release, error) {
+// ReleasesAfter returns the releases that were published after a moment. It
+// reads GitHub's list, which starts with the newest, until a page has none.
+func (c *Client) ReleasesAfter(ctx context.Context, credentialRepository, upstream string, at time.Time) ([]Release, error) {
 	var releases []Release
 	address := c.endpoint(paged(nil), repositoryEndpoint(upstream, "releases")...)
 	err := eachPage(ctx, c, credentialRepository, address, func(page []Release) bool {
+		before := len(releases)
 		for _, release := range page {
-			if !release.Draft && release.PublishedAt != nil && !release.PublishedAt.After(at) {
+			if release.PublishedAt != nil && release.PublishedAt.After(at) {
 				releases = append(releases, release)
 			}
 		}
-		return len(releases) >= pageSize
+		return len(releases) == before
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
-	return releases[:min(len(releases), pageSize)], nil
+	return releases, nil
 }

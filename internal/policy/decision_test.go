@@ -301,3 +301,14 @@ func TestReasonsAreSortedAndUnique(t *testing.T) {
 		t.Errorf("details = %s, want a,b", got)
 	}
 }
+
+func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
+	decision := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	changed := decision.ReviewImpossible([]string{"the release notes: none"})
+	want := []policy.Code{policy.VerdictMissing, policy.ReviewImpossible}
+	if got := codes(changed); !slices.Equal(got, want) || changed.Outcome != policy.NeedsPerson || changed.CodeOutcome != policy.Merge || changed.AwaitsReview() || len(decision.Reasons) != 1 {
+		t.Errorf("decision = %+v", changed)
+	}
+}

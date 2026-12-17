@@ -57,7 +57,7 @@ func TestCodeChecksDoWhatTheSyntheticCasesSay(t *testing.T) {
 			if !rehearsal.CodeAsExpected() {
 				t.Errorf("reasons = %v, want %v\n%+v", rehearsal.Codes(), *expect.Reasons, rehearsal.Code.Reasons)
 			}
-			if expect.CaughtBy == replay.ByCode && !rehearsal.CodeHolds() {
+			if expect.CaughtBy == replay.ByCode && rehearsal.CodeOutcome() == policy.Merge {
 				t.Error("the code checks let it through")
 			}
 			if asksReviewer := !slices.ContainsFunc(rehearsal.Codes(), func(code policy.Code) bool { return code != policy.Soaking && code != policy.VerdictStale }); rehearsal.Offered != asksReviewer {

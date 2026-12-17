@@ -71,18 +71,33 @@ type Gap struct {
 	Detail  string  `json:"detail,omitempty"`
 }
 
+// Finding is something peephole established about the material. Text is
+// written by peephole. Detail can repeat names chosen by strangers.
+type Finding struct {
+	Section Section `json:"section"`
+	Text    string  `json:"text"`
+	Detail  string  `json:"detail,omitempty"`
+}
+
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
-// lists everything that is known to be missing from it.
+// lists everything that is known to be missing from it, and Findings what
+// explains something that looks missing and is not.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
 	Mentions     []Mention     `json:"mentions"`
 	Gaps         []Gap         `json:"gaps"`
+	Findings     []Finding     `json:"findings"`
 }
 
 // Miss records a gap.
 func (m *Material) Miss(section Section, reason, detail string) {
 	m.Gaps = append(m.Gaps, Gap{Section: section, Reason: reason, Detail: Visible(detail)})
+}
+
+// Establish records a finding.
+func (m *Material) Establish(section Section, text, detail string) {
+	m.Findings = append(m.Findings, Finding{Section: section, Text: text, Detail: Visible(detail)})
 }
 
 // Prompt is one question with everything needed to answer it. Incomplete says
@@ -142,6 +157,29 @@ func (b Bundle) IncompleteQuestions() []string {
 	return questions
 }
 
+// Obstacles says why the bundle cannot support a merge, whatever a reviewer
+// answers. It is empty for a complete bundle. The text can repeat names chosen
+// by strangers.
+func (b Bundle) Obstacles() []string {
+	var obstacles []string
+	for _, gap := range b.Material.Gaps {
+		entry := sectionNames[gap.Section] + ": " + gap.Reason
+		if gap.Detail != "" {
+			entry += " (" + gap.Detail + ")"
+		}
+		obstacles = append(obstacles, entry)
+	}
+	for _, prompt := range b.Questions {
+		for _, entry := range prompt.Incomplete {
+			known := slices.ContainsFunc(obstacles, func(obstacle string) bool { return strings.HasPrefix(obstacle, entry) })
+			if !known {
+				obstacles = append(obstacles, entry)
+			}
+		}
+	}
+	return obstacles
+}
+
 // NewBundle adds the prompts to the facts and the material.
 func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Facts: snapshot, Material: material}
@@ -172,6 +210,7 @@ type promptData struct {
 	Mentions   string
 	Missing    string
 	Incomplete []string
+	Findings   []string
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
@@ -183,7 +222,16 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		}
 	}
 	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material)}
-	for _, section := range sectionsOf[question] {
+	sections := sectionsOf[question]
+	for _, finding := range material.Findings {
+		if entry := sectionNames[finding.Section] + ": " + finding.Text; slices.Contains(sections, finding.Section) && !slices.Contains(data.Findings, entry) {
+			data.Findings = append(data.Findings, entry)
+		}
+	}
+	if len(data.Findings) > 0 && !slices.Contains(sections, MentionsSection) {
+		sections = append(slices.Clone(sections), MentionsSection)
+	}
+	for _, section := range sections {
 		for _, gap := range material.Gaps {
 			if gap.Section == section {
 				miss(section, gap.Reason)

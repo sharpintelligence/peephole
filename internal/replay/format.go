@@ -31,9 +31,8 @@ const (
 	ByEither   Part = "either"
 )
 
-// Document is the content of case.yaml. CutReleaseLists names upstream
-// repositories with more releases than GitHub listed, so that older ones may
-// be missing.
+// Document is the content of case.yaml. PrivateSources names upstream
+// repositories that are not public or do not exist.
 type Document struct {
 	Version         int           `yaml:"version"`
 	Expect          Expectation   `yaml:"expect"`
@@ -46,9 +45,9 @@ type Document struct {
 	Checks          []Check       `yaml:"checks"`
 	Releases        []Release     `yaml:"releases"`
 	Advisories      *Advisories   `yaml:"advisories,omitempty"`
-	Sources         []Source      `yaml:"sources,omitempty"`
 	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
-	CutReleaseLists []string      `yaml:"cut_release_lists,omitempty"`
+	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
+	PrivateSources  []string      `yaml:"private_sources,omitempty"`
 	EarlierApproval string        `yaml:"earlier_approval,omitempty"`
 	Gaps            []string      `yaml:"gaps,omitempty"`
 }
@@ -154,14 +153,6 @@ type Advisory struct {
 	URL      string         `yaml:"url,omitempty"`
 }
 
-// Source says which GitHub repository a registry named for a package of npm,
-// PyPI or crates.io. For other packages the name says it.
-type Source struct {
-	Datasource facts.Datasource `yaml:"datasource"`
-	Package    string           `yaml:"package"`
-	Repository string           `yaml:"repository"`
-}
-
 // ReleaseNote is one GitHub release of an upstream repository.
 type ReleaseNote struct {
 	Repository  string    `yaml:"repository"`
@@ -169,4 +160,10 @@ type ReleaseNote struct {
 	PublishedAt time.Time `yaml:"published_at"`
 	URL         string    `yaml:"url"`
 	Text        string    `yaml:"text"`
+}
+
+// BareTag is a tag of an upstream repository that has no release.
+type BareTag struct {
+	Repository string `yaml:"repository"`
+	Tag        string `yaml:"tag"`
 }

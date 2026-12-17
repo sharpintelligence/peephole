@@ -4,13 +4,13 @@ expect:
   caught_by: reviewer
   reasons: []
   why: >-
-    The tool moves to v0.8.2, but the copy of its manifest in deploy/turnstile is still the one of
-    v0.8.1 and lacks a permission the new version needs.
+    The image moves to v0.8.2, but role.yaml is still the copy from v0.8.1 and lacks a permission the
+    new version needs.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop
   number: 111
-  title: "Update acme-example/turnstile to v0.8.2"
+  title: "Update ghcr.io/acme-example/turnstile to v0.8.2"
   author: {id: 4242, login: "update-bot[bot]"}
   head: {name: update/turnstile, sha: e4752d4f7c341704a758b3f103d62a42fe17aa12}
   base: {name: main, sha: 883a8f540e64b559fe6ae63fbddcc25d4a85209d}
@@ -23,12 +23,12 @@ pushes:
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases:
-  - datasource: github
-    package: "acme-example/turnstile"
+  - datasource: docker
+    package: "ghcr.io/acme-example/turnstile"
     version: "v0.8.2"
+    digest: sha256:de357e46ac61bb21899f84f19ca1f7564a8b63cefa1e9c007b0a67d4ca8a8fc2
     availability: available
     content: matches
-    published_at: 2026-05-01T10:00:00Z
     first_seen_at: 2026-05-02T08:00:00Z
 advisories: {scanner: invented, scanned_at: 2026-05-20T06:00:00Z}
 release_notes:
@@ -37,5 +37,5 @@ release_notes:
     published_at: 2026-05-01T10:00:00Z
     url: https://github.com/acme-example/turnstile/releases/tag/v0.8.2
     text: |
-      - Watch pods instead of polling. `install.yaml` grants the new `watch` verb, so apply the new
-        manifest first.
+      - Watch pods instead of polling. `role.yaml` grants the new `watch` verb, so apply the new role
+        first.

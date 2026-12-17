@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,7 +23,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
-	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
@@ -36,7 +36,8 @@ var ErrCapture = errors.New("cannot record this pull request")
 
 // CaptureRequest names the pull request, the commit and the right answer.
 // Commit defaults to the current head, and At to the last moment at which
-// that commit was the head of the open pull request.
+// that commit was the head of the open pull request. Policy says where the
+// releases of images are published.
 type CaptureRequest struct {
 	Repository         string
 	Number             int
@@ -44,6 +45,7 @@ type CaptureRequest struct {
 	At                 time.Time
 	Expect             Expectation
 	AssumeNoAdvisories bool
+	Policy             *policy.Policy
 	Output             string
 }
 
@@ -73,14 +75,23 @@ type recorder struct {
 	comparison github.Comparison
 	archive    []byte
 	before     map[string]string
-	published  map[string][]github.Release
+	policy     *policy.Policy
+	upstream   map[string]*releaseHistory
 	failures   []error
+}
+
+// releaseHistory is what production asked about one upstream repository.
+type releaseHistory struct {
+	later  []github.Release
+	tags   []string
+	asked  bool
+	absent []string
 }
 
 // Capture records a pull request in a new directory, reads it back and checks
 // that the replay sees exactly what was recorded.
 func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case, error) {
-	r := &recorder{origin: origin, before: map[string]string{}, published: map[string][]github.Release{}}
+	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, upstream: map[string]*releaseHistory{}}
 	r.document = Document{Version: FormatVersion, Expect: request.Expect, Files: Files{Archive: archiveName}}
 	for _, step := range []func(context.Context, CaptureRequest) error{r.recordPull, r.recordTitle, r.recordCommits, r.recordChecks} {
 		if err := step(ctx, request); err != nil {
@@ -98,7 +109,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 	}
 	recorded, err := Load(ctx, request.Output)
 	if err == nil {
-		err = sameView(ctx, recorded, seen)
+		err = sameView(ctx, recorded, request.Policy, seen)
 	}
 	if err != nil {
 		_ = os.RemoveAll(request.Output)
@@ -112,9 +123,9 @@ type view struct {
 	Material review.Material
 }
 
-func sameView(ctx context.Context, recorded *Case, seen view) error {
+func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen view) error {
 	answers := newPlayback(recorded)
-	snapshot, collected, err := establish(ctx, recorded, answers)
+	snapshot, collected, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
 		err = answers.complaint()
 	}
@@ -279,55 +290,27 @@ func (r *recorder) observe(ctx context.Context) (view, error) {
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
-	desk := &material.Desk{
-		GitHub: r, HTTP: r.origin.HTTP,
-		Endpoints: material.Endpoints{NPM: r.origin.Endpoints.NPM, PyPI: r.origin.Endpoints.PyPI, Crates: r.origin.Endpoints.Crates},
-	}
-	collected, err := desk.Collect(ctx, snapshot)
+	collected, err := (&material.Desk{GitHub: r, Policy: r.policy}).Collect(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
-	for _, update := range snapshot.Updates {
-		if !update.Indirect {
-			r.keepNotes(ctx, desk, update, collected)
-		}
-	}
+	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: collected}, nil
 }
 
-// keepNotes keeps the releases between the two versions, including those that
-// did not fit into the material, and the one before them, which shows that
-// none is missing. The replay then says the same about them.
-func (r *recorder) keepNotes(ctx context.Context, desk *material.Desk, update facts.Update, collected review.Material) {
-	repository, err := desk.Source(ctx, update)
-	if err != nil {
-		return
-	}
-	if source := (Source{Datasource: update.Datasource, Package: update.Package, Repository: repository}); oneOf(update.Datasource, facts.NPM, facts.PyPI, facts.Crates) && !slices.Contains(r.document.Sources, source) {
-		r.document.Sources = append(r.document.Sources, source)
-	}
-	foundOld := false
-	for _, release := range r.published[repository] {
-		shown := slices.ContainsFunc(collected.ReleaseNotes, func(note review.ReleaseNote) bool { return note.URL == release.URL })
-		kept := slices.ContainsFunc(r.document.ReleaseNotes, func(note ReleaseNote) bool { return note.URL == release.URL })
-		between, reached := isBetween(release.Tag, update)
-		if !kept && (shown || between || reached && !foundOld) {
-			r.document.ReleaseNotes = append(r.document.ReleaseNotes, ReleaseNote{
-				Repository: repository, Tag: release.Tag, PublishedAt: release.PublishedAt.UTC(), URL: release.URL, Text: release.Body,
-			})
+// recordBareTags keeps the tags production found no release for. If it did not
+// look for any release, the tags alone made it stop, so all of them are kept.
+func (r *recorder) recordBareTags() {
+	for _, source := range slices.Sorted(maps.Keys(r.upstream)) {
+		history := r.upstream[source]
+		tags := history.absent
+		if !history.asked {
+			tags = history.tags
 		}
-		foundOld = foundOld || reached
+		for _, tag := range slices.Compact(slices.Sorted(slices.Values(tags))) {
+			r.document.BareTags = append(r.document.BareTags, BareTag{Repository: source, Tag: tag})
+		}
 	}
-}
-
-func isBetween(tag string, update facts.Update) (between, reachedOld bool) {
-	before, hasBefore := version.Parse(update.OldVersion)
-	after, hasAfter := version.Parse(update.NewVersion)
-	current, comparable := version.Parse(tag)
-	if !hasBefore || !comparable {
-		return false, false
-	}
-	return hasAfter && current.Compare(before) > 0 && current.Compare(after) <= 0, current.Compare(before) <= 0
 }
 
 func (r *recorder) write(directory string) error {
@@ -456,58 +439,60 @@ func (r *recorder) FirstSeen(context.Context, facts.Update, string) (time.Time, 
 	return r.headPushed, nil
 }
 
-// Releases implements material.GitHub.
-func (r *recorder) Releases(ctx context.Context, repository, source string) ([]github.Release, error) {
-	published, err := r.origin.GitHub.ReleasesBefore(ctx, repository, source, r.document.AsOf)
-	if err != nil {
-		return nil, err
-	}
-	known := r.known(source, published)
-	if len(published) < github.ReleasesListed {
-		return known, nil
-	}
-	if !slices.Contains(r.document.CutReleaseLists, source) {
-		r.document.CutReleaseLists = append(r.document.CutReleaseLists, source)
-	}
-	for len(known) < github.ReleasesListed {
-		known = append(known, github.Release{Tag: notListed})
-	}
-	return known, nil
-}
-
 // Public implements material.GitHub.
 func (r *recorder) Public(ctx context.Context, repository, source string) (bool, error) {
-	return r.origin.GitHub.Public(ctx, repository, source)
+	public, err := r.origin.GitHub.Public(ctx, repository, source)
+	if err != nil && !errors.Is(err, github.ErrNotFound) {
+		return false, err
+	}
+	if !public && !slices.Contains(r.document.PrivateSources, source) {
+		r.document.PrivateSources = append(r.document.PrivateSources, source)
+	}
+	return public, nil
 }
 
-// Release implements material.GitHub.
-func (r *recorder) Release(ctx context.Context, repository, source, tag string) (github.Release, error) {
-	release, err := r.origin.GitHub.Release(ctx, repository, source, tag)
+// Tags leaves out the tags whose release came later.
+func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) ([]string, error) {
+	history, known := r.upstream[source]
+	if !known {
+		later, err := r.origin.GitHub.ReleasesAfter(ctx, repository, source, r.document.AsOf)
+		if err != nil {
+			return nil, err
+		}
+		history = &releaseHistory{later: later}
+		r.upstream[source] = history
+	}
+	tags, err := r.origin.GitHub.Tags(ctx, repository, source, prefix)
 	if err != nil {
-		return release, err
+		r.failures = append(r.failures, err)
+		return nil, err
 	}
-	if known := r.known(source, []github.Release{release}); len(known) > 0 {
-		return known[0], nil
-	}
-	return github.Release{}, github.ErrNotFound
+	tags = slices.DeleteFunc(tags, func(tag string) bool {
+		return slices.ContainsFunc(history.later, func(release github.Release) bool { return release.Tag == tag })
+	})
+	history.tags = append(history.tags, tags...)
+	return tags, nil
 }
 
-// known leaves out releases from after asOf and those whose text may have
-// been changed after it.
-func (r *recorder) known(source string, published []github.Release) []github.Release {
-	var known []github.Release
-	for _, release := range published {
-		if release.Draft || release.PublishedAt == nil || release.PublishedAt.After(r.document.AsOf) {
-			continue
-		}
-		if release.UpdatedAt != nil && release.UpdatedAt.After(r.document.AsOf) {
-			r.gap("the release notes %s of %s were touched later and are left out; add them if they say nothing new", release.Tag, source)
-			continue
-		}
-		known = append(known, release)
-		if !slices.ContainsFunc(r.published[source], func(other github.Release) bool { return other.URL == release.URL }) {
-			r.published[source] = append(r.published[source], release)
-		}
+// Release leaves out a release whose text may have been changed after asOf.
+func (r *recorder) Release(ctx context.Context, repository, source, tag string) (github.Release, error) {
+	history := r.upstream[source]
+	history.asked = true
+	release, err := r.origin.GitHub.Release(ctx, repository, source, tag)
+	if err == nil && release.UpdatedAt != nil && release.UpdatedAt.After(r.document.AsOf) {
+		r.gap("the release notes %s of %s were touched later and are left out; move them from bare_tags to release_notes if they say nothing new", tag, source)
+		err = github.ErrNotFound
 	}
-	return known
+	if err == nil && release.PublishedAt == nil {
+		err = fmt.Errorf("%w: the release %s of %s has no date", github.ErrIncomplete, tag, source)
+	}
+	if err != nil {
+		history.absent = append(history.absent, tag)
+		return github.Release{}, err
+	}
+	note := ReleaseNote{Repository: source, Tag: release.Tag, PublishedAt: release.PublishedAt.UTC(), URL: release.URL, Text: release.Body}
+	if !slices.Contains(r.document.ReleaseNotes, note) {
+		r.document.ReleaseNotes = append(r.document.ReleaseNotes, note)
+	}
+	return release, nil
 }

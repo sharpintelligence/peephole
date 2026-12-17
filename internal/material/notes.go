@@ -1,242 +1,215 @@
 package material
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
-	userAgent         = "peephole (+https://github.com/sharpintelligence/peephole)"
-	maxMetadataBytes  = 32 << 20
 	maxNoteBytes      = 32 << 10
 	maxNotesPerUpdate = 12
 	maxAllNotesBytes  = 128 << 10
-	gitHubHost        = "github.com/"
 	gitHubRegistry    = "ghcr.io/"
-	releasesPerPage   = 100
 
-	notesUnknown = "no public source of release notes is known for an update"
-	notesAbsent  = "no release was found for an update"
-	notesTooMany = "older releases between the two versions are left out"
-	notesTooOld  = "there may be more releases between the two versions than GitHub listed"
-	notesCut     = "the notes of a release are cut"
-	notesEmpty   = "a release has no notes"
+	sourceUnknown  = "no repository is known that publishes the releases of an image"
+	sourcePrivate  = "the repository that publishes the releases of an image is not public"
+	tagUnreadable  = "the version cannot be read from an image tag"
+	tagMoves       = "an image tag may follow later releases, so its version is not known"
+	releaseAbsent  = "the source repository has no release for the new version"
+	releaseSkipped = "a version between the old and the new one has a tag and no release"
+	notesTooMany   = "there are too many releases between the two versions"
+	tagsTooMany    = "the source repository has too many tags to find every release"
+	notesCut       = "the notes of a release are cut"
+	notesEmpty     = "a release has no notes"
+
+	sameVersion = "an image changes only its digest and stays at the same version, so there is no new release"
 )
 
-var (
-	errNoSource = errors.New("the source repository is not known")
+var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+`)
 
-	sourceRepository = regexp.MustCompile(`github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)`)
-)
-
-// Endpoints are the registries that know where a package is developed.
-type Endpoints struct {
-	NPM    string
-	PyPI   string
-	Crates string
+// sourceOf returns the operator's mapping, or for an image on GitHub's own
+// registry the repository with the same owner and name. An image's labels are
+// never used: whoever publishes the image writes them.
+func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
+	if update.Datasource != facts.Container {
+		return policy.ReleaseSource{}, false
+	}
+	if source, mapped := d.Policy.ReleaseSource(update.Package); mapped {
+		return source, true
+	}
+	path, onGitHub := strings.CutPrefix(facts.Container.Canonical(update.Package), gitHubRegistry)
+	const ownerAndName = 2
+	parts := strings.Split(path, "/")
+	if !onGitHub || len(parts) < ownerAndName {
+		return policy.ReleaseSource{}, false
+	}
+	repository := strings.Join(parts[:ownerAndName], "/")
+	return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
 }
 
 func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
-	source, err := d.Source(ctx, update)
-	if errors.Is(err, errNoSource) {
-		material.Miss(review.NotesSection, notesUnknown, describe(update))
+	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
+	onlyDigest := update.OldVersion != "" && update.OldVersion == update.NewVersion
+	if onlyDigest && fullVersion.MatchString(update.NewVersion) {
+		material.Establish(review.NotesSection, sameVersion, describe(update))
+		return nil
+	}
+	source, known := d.sourceOf(update)
+	if !known {
+		miss(sourceUnknown)
+		return nil
+	}
+	public, err := d.GitHub.Public(ctx, repository, source.Repository)
+	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
+		miss(sourcePrivate)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	releases, complete, err := d.releases(ctx, repository, source, update)
+	before, beforeKnown := source.VersionOfImage(update.OldVersion)
+	after, afterKnown := source.VersionOfImage(update.NewVersion)
+	if !beforeKnown || !afterKnown {
+		miss(tagUnreadable)
+		return nil
+	}
+	tags, moves, err := d.tagsBetween(ctx, repository, source, before, after)
+	if errors.Is(err, github.ErrIncomplete) {
+		miss(tagsTooMany)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if !complete {
-		material.Miss(review.NotesSection, notesTooOld, describe(update))
+	if moves {
+		miss(tagMoves)
+		return nil
 	}
-	if len(releases) == 0 {
-		material.Miss(review.NotesSection, notesAbsent, describe(update))
+	if len(tags) > maxNotesPerUpdate {
+		miss(notesTooMany)
+		return nil
 	}
-	if len(releases) > maxNotesPerUpdate {
-		material.Miss(review.NotesSection, notesTooMany, describe(update))
-		releases = releases[:maxNotesPerUpdate]
+	found, err := d.addReleases(ctx, repository, source, update, tags, after, material)
+	switch {
+	case err != nil:
+		return err
+	case !found:
+		miss(releaseAbsent)
+	case onlyDigest:
+		material.Establish(review.NotesSection, sameVersion, describe(update))
+	}
+	return nil
+}
+
+// release is one version of an upstream repository and the tags it has.
+type release struct {
+	version string
+	parsed  version.Version
+	tags    []string
+}
+
+// tagsBetween lists the versions after before, up to and including after,
+// newest first. Tags show which releases there should be. An image tag such as
+// 1.3 moves when there is also a 1.3.1.
+func (d *Desk) tagsBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string) (found []release, moves bool, err error) {
+	first, _ := version.Parse(before)
+	last, _ := version.Parse(after)
+	for _, prefix := range source.ReleasePrefixes(commonStart(before, after)) {
+		tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, tag := range tags {
+			name, plain := source.VersionOfRelease(tag)
+			moves = moves || plain && strings.HasPrefix(name, after+".")
+			parsed, valid := version.Parse(name)
+			if !plain || !valid || name != after && (parsed.Compare(first) <= 0 || parsed.Compare(last) > 0) {
+				continue
+			}
+			index := slices.IndexFunc(found, func(known release) bool { return known.version == name })
+			if index < 0 {
+				found = append(found, release{version: name, parsed: parsed, tags: []string{tag}})
+			} else if !slices.Contains(found[index].tags, tag) {
+				found[index].tags = append(found[index].tags, tag)
+			}
+		}
+	}
+	slices.SortFunc(found, func(a, b release) int {
+		return cmp.Or(b.parsed.Compare(a.parsed), strings.Compare(b.version, a.version))
+	})
+	return found, moves, nil
+}
+
+// commonStart returns the leading numbers two versions share.
+func commonStart(first, second string) string {
+	var shared []string
+	others := strings.Split(second, ".")
+	for index, number := range strings.Split(first, ".") {
+		if index >= len(others) || others[index] != number {
+			break
+		}
+		shared = append(shared, number)
+	}
+	return strings.Join(shared, ".")
+}
+
+func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, versions []release, wanted string, material *review.Material) (foundWanted bool, err error) {
+	for _, candidate := range versions {
+		published, err := d.releaseOf(ctx, repository, source.Repository, candidate.tags)
+		if err != nil {
+			return false, err
+		}
+		if published == nil {
+			if candidate.version != wanted {
+				material.Miss(review.NotesSection, releaseSkipped, update.Package+" "+candidate.version)
+			}
+			continue
+		}
+		foundWanted = foundWanted || candidate.version == wanted
+		addNote(material, update, *published)
+	}
+	return foundWanted, nil
+}
+
+func (d *Desk) releaseOf(ctx context.Context, repository, source string, tags []string) (*github.Release, error) {
+	for _, tag := range tags {
+		published, err := d.GitHub.Release(ctx, repository, source, tag)
+		if errors.Is(err, github.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &published, nil
+	}
+	return nil, nil
+}
+
+func addNote(material *review.Material, update facts.Update, published github.Release) {
+	name := update.Package + " " + published.Tag
+	text := review.Visible(published.Body)
+	if strings.TrimSpace(text) == "" {
+		material.Miss(review.NotesSection, notesEmpty, name)
 	}
 	used := 0
 	for _, note := range material.ReleaseNotes {
 		used += len(note.Text)
 	}
-	for _, release := range releases {
-		name := update.Package + " " + release.Tag
-		text := review.Visible(release.Body)
-		if strings.TrimSpace(text) == "" {
-			material.Miss(review.NotesSection, notesEmpty, name)
-		}
-		limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used))
-		if len(text) > limit {
-			material.Miss(review.NotesSection, notesCut, name)
-			text = review.Cut(text, limit)
-		}
-		used += len(text)
-		material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
-			Package: review.Visible(update.Package), Version: review.Visible(release.Tag), URL: review.Visible(release.URL), Text: text,
-		})
+	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(text) > limit {
+		material.Miss(review.NotesSection, notesCut, name)
+		text = review.Cut(text, limit)
 	}
-	return nil
-}
-
-// releases returns the releases after the old version up to the new one. It
-// reports false when GitHub's list may have ended before the old version.
-func (d *Desk) releases(ctx context.Context, repository, source string, update facts.Update) (found []github.Release, complete bool, err error) {
-	public, err := d.GitHub.Public(ctx, repository, source)
-	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
-		return nil, true, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	published, err := d.GitHub.Releases(ctx, repository, source)
-	if err != nil {
-		return nil, false, err
-	}
-	before, beforeKnown := version.Parse(update.OldVersion)
-	after, afterKnown := version.Parse(update.NewVersion)
-	reachedOld, hasNew := false, false
-	for _, release := range published {
-		if release.Draft {
-			continue
-		}
-		current, comparable := version.Parse(release.Tag)
-		reachedOld = reachedOld || beforeKnown && comparable && current.Compare(before) <= 0
-		between := beforeKnown && afterKnown && comparable && current.Compare(before) > 0 && current.Compare(after) <= 0
-		isNew := isRelease(release.Tag, update.NewVersion)
-		hasNew = hasNew || isNew
-		if between || isNew {
-			found = append(found, release)
-		}
-	}
-	complete = reachedOld || len(published) < releasesPerPage
-	if update.NewVersion == "" || hasNew {
-		return found, complete, nil
-	}
-	single, err := d.GitHub.Release(ctx, repository, source, update.NewVersion)
-	if errors.Is(err, github.ErrNotFound) {
-		return nil, complete, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return append(found, single), complete, nil
-}
-
-func isRelease(tag, wanted string) bool {
-	return strings.TrimPrefix(tag, "v") == strings.TrimPrefix(wanted, "v")
-}
-
-// Source returns the GitHub repository whose releases describe an update.
-func (d *Desk) Source(ctx context.Context, update facts.Update) (string, error) {
-	switch update.Datasource {
-	case facts.GitHub:
-		return repositoryIn(gitHubHost + update.Package)
-	case facts.Go:
-		return repositoryIn(update.Package)
-	case facts.Container:
-		path, found := strings.CutPrefix(update.Package, gitHubRegistry)
-		if !found {
-			return "", errNoSource
-		}
-		return repositoryIn(gitHubHost + path)
-	case facts.NPM:
-		var document struct {
-			Repository json.RawMessage `json:"repository"`
-		}
-		err := d.fetch(ctx, join(d.Endpoints.NPM, update.Package, "latest"), &document)
-		return firstRepository(err, string(document.Repository))
-	case facts.PyPI:
-		var document struct {
-			Info struct {
-				HomePage string            `json:"home_page"`
-				Links    map[string]string `json:"project_urls"`
-			} `json:"info"`
-		}
-		err := d.fetch(ctx, join(d.Endpoints.PyPI, "pypi", update.Package, "json"), &document)
-		links := []string{document.Info.Links["Source"], document.Info.Links["Repository"], document.Info.Links["Source Code"], document.Info.Links["Homepage"], document.Info.HomePage}
-		return firstRepository(err, links...)
-	case facts.Crates:
-		var document struct {
-			Crate struct {
-				Repository string `json:"repository"`
-			} `json:"crate"`
-		}
-		err := d.fetch(ctx, join(d.Endpoints.Crates, "api", "v1", "crates", update.Package), &document)
-		return firstRepository(err, document.Crate.Repository)
-	case facts.Helm, facts.Unrecognised:
-		return "", errNoSource
-	default:
-		return "", errNoSource
-	}
-}
-
-func firstRepository(err error, links ...string) (string, error) {
-	if err != nil {
-		return "", err
-	}
-	for _, link := range links {
-		if name, err := repositoryIn(link); err == nil {
-			return name, nil
-		}
-	}
-	return "", errNoSource
-}
-
-func repositoryIn(link string) (string, error) {
-	match := sourceRepository.FindStringSubmatch(link)
-	if match == nil {
-		return "", errNoSource
-	}
-	name := strings.TrimSuffix(match[1], ".git")
-	if !github.ValidRepository(name) {
-		return "", errNoSource
-	}
-	return name, nil
-}
-
-func join(base string, segments ...string) string {
-	escaped := []string{base}
-	for _, segment := range segments {
-		escaped = append(escaped, url.PathEscape(segment))
-	}
-	return strings.Join(escaped, "/")
-}
-
-func (d *Desk) fetch(ctx context.Context, address string, out any) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("User-Agent", userAgent)
-	response, err := d.HTTP.Do(request)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-		return errNoSource
-	}
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("the registry answered %d", response.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxMetadataBytes)).Decode(out); err != nil {
-		return fmt.Errorf("%w: %w", errNoSource, err)
-	}
-	return nil
+	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
+		Package: review.Visible(update.Package), Version: review.Visible(published.Tag), URL: review.Visible(published.URL), Text: text,
+	})
 }

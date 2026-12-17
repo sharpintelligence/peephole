@@ -95,8 +95,8 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"odd advisory":            {"{scanner: invented", "{fixed: [{id: X, package: y, severity: dire}], scanner: invented", "known severity"},
 		"notes from later":        {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":     {"tag: v1.8.3", "tag: ''", "release_notes"},
-		"odd source":              {"release_notes:", "sources: [{datasource: docker, package: x, repository: a/b}]\nrelease_notes:", "sources"},
-		"odd cut list":            {"release_notes:", "cut_release_lists: [x]\nrelease_notes:", "cut_release_lists"},
+		"odd bare tag":            {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
+		"odd private source":      {"release_notes:", "private_sources: [x]\nrelease_notes:", "private_sources"},
 		"approval of nothing":     {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -227,7 +227,7 @@ func TestFilesComeFromOneCommitOfAClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	rehearsal := rehearse(t, rules, filepath.Dir(directory), plainCase)[0]
-	if rehearsal.CodeHolds() || len(rehearsal.Bundle.Material.Mentions) == 0 {
+	if rehearsal.CodeOutcome() != policy.Merge || len(rehearsal.Bundle.Material.Mentions) == 0 {
 		t.Errorf("reasons = %v, %d mentions", rehearsal.Codes(), len(rehearsal.Bundle.Material.Mentions))
 	}
 	if strings.Contains(bundleText(t, rehearsal), "later-fix") {

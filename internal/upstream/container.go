@@ -59,12 +59,13 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	if release.Content == facts.ContentDiffers {
 		release.Gone, err = manifests.gone(ctx, update.NewDigest)
-		return release, err
-	}
-	if image.registry == hubHost {
+	} else if image.registry == hubHost {
 		release.PublishedAt, err = r.hubPushDate(ctx, image, update)
 	}
-	return release, err
+	if err != nil {
+		return release, err
+	}
+	return release, manifests.addNewer(ctx, update.NewVersion, &release)
 }
 
 func isStatus(err error, status int) bool {

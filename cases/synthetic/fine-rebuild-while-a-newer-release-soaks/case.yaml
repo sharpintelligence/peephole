@@ -1,0 +1,34 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    v0.9.2 appeared two days ago and has not soaked, so the new build of v0.9.1 is the best there is
+    today.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 169
+  title: "Update ghcr.io/acme-example/beacon:v0.9.1 Docker digest to 9ae8328"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: 726353b3b8e0e20fffaf4b11b2c76b0506f16c63}
+  base: {name: main, sha: 9448b3507ff43679d840b5e78db8a99d1b9e4bfc}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 726353b3b8e0e20fffaf4b11b2c76b0506f16c63, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 726353b3b8e0e20fffaf4b11b2c76b0506f16c63, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/beacon"
+    version: "v0.9.1"
+    digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
+    availability: available
+    serves: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c
+    newer: [{version: v0.9.2, absent_at: 2026-05-18T08:00:00Z}]
+    sightings:
+      - {digest: sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/beacon, tag: v0.9.1}

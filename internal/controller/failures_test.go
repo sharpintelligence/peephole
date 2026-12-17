@@ -54,6 +54,13 @@ func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts
 	return f.Store.Sightings(ctx, update)
 }
 
+func (f *faultyStore) SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error) {
+	if err := f.outcome("newer tags"); err != nil {
+		return nil, err
+	}
+	return f.Store.SeenWithout(ctx, update, newer, age)
+}
+
 func (f *faultyStore) SaveSnapshot(ctx context.Context, lease store.Lease, snapshot facts.Snapshot) (store.Comment, error) {
 	if err := f.outcome("snapshot"); err != nil {
 		return store.Comment{}, err
@@ -91,12 +98,13 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		reads, comments int
 		recorded        int
 	}{
-		"close":     {after: []string{"snapshot", "record", "comment"}},
-		"sightings": {after: []string{"snapshot", "record", "comment"}, reads: 1},
-		"snapshot":  {after: []string{"record", "comment"}, reads: 2},
-		"record":    {after: []string{"comment"}, reads: 2},
-		"comment":   {reads: 2, comments: 1, recorded: 1},
-		"lease":     {acquire: 2, after: []string{"snapshot", "record", "comment"}},
+		"close":      {after: []string{"snapshot", "record", "comment"}},
+		"sightings":  {after: []string{"snapshot", "record", "comment"}, reads: 1},
+		"newer tags": {after: []string{"snapshot", "record", "comment"}, reads: 1},
+		"snapshot":   {after: []string{"record", "comment"}, reads: 2},
+		"record":     {after: []string{"comment"}, reads: 2},
+		"comment":    {reads: 2, comments: 1, recorded: 1},
+		"lease":      {acquire: 2, after: []string{"snapshot", "record", "comment"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

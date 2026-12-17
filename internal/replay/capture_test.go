@@ -157,6 +157,9 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	answer, found := r[request.URL.Path]
+	if !found && strings.HasSuffix(request.URL.Path, "/tags/list") {
+		answer, found = object{"tags": list{}}, true
+	}
 	if !found {
 		writer.WriteHeader(http.StatusNotFound)
 		return
@@ -342,6 +345,14 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 		},
 		"description": {
 			func(r recordedGitHub) { r["/repos/acme/shop/pulls/7"].(object)["body"] = "Fixed in the next commit." }, nil, "the description is left out", func(c *replay.Case) bool { return c.PullRequest.Description == "" },
+		},
+		"newer release today": {
+			func(r recordedGitHub) {
+				r["/v2/acme-example/tool/tags/list"] = object{"tags": list{"v1.2.5", "v1.2.4"}}
+			}, nil,
+			"the registry has v1.2.5 today, which is newer than ghcr.io/acme-example/tool v1.2.4", func(c *replay.Case) bool {
+				return len(c.Releases[1].Newer) == 0 && !c.Releases[1].TagsUnlisted
+			},
 		},
 		"tag gone": {
 			func(r recordedGitHub) { delete(r, toolManifest) }, nil,

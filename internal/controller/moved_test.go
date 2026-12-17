@@ -62,6 +62,11 @@ func (s *tagStory) wait(duration time.Duration) {
 	if _, err := s.pool.Exec(s.t.Context(), `UPDATE soak_ledger SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval, pushed_at = pushed_at - $1::interval`, duration); err != nil {
 		s.t.Fatal(err)
 	}
+	for _, statement := range []string{`UPDATE tag_listings SET listed_at = listed_at - $1::interval`, `UPDATE newer_tags SET absent_at = absent_at - $1::interval`} {
+		if _, err := s.pool.Exec(s.t.Context(), statement, duration); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 }
 
 // watch looks at the pull request now and again after a while, and lets that answer expire.
@@ -94,6 +99,27 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 				story.Push(build, webTag)
 			}
 		}, policy.Merge, "verdict-missing"},
+		"newer release from the start": {func(story *tagStory) {
+			story.Push(nextBuild, "1.2.5", "1.3.0")
+			story.poll()
+			story.wait(8 * day)
+		}, policy.Hold, "newer-release verdict-missing"},
+		"newer release that has not soaked": {func(story *tagStory) {
+			story.watch(3 * day)
+			story.Push(nextBuild, "1.2.5")
+			story.poll()
+			story.wait(5 * day)
+		}, policy.Merge, "verdict-missing"},
+		"newer release that has soaked": {func(story *tagStory) {
+			story.watch(3 * day)
+			story.Push(nextBuild, "1.2.5")
+			story.poll()
+			story.wait(7 * day)
+		}, policy.Hold, "newer-release verdict-missing"},
+		"tags not listed": {func(story *tagStory) {
+			story.watch(8 * day)
+			story.Fail(registrytest.TagsPath, http.StatusForbidden)
+		}, policy.Hold, "tags-unlisted verdict-missing"},
 		"soak not over when the tag moved": {func(story *tagStory) {
 			story.watch(3 * day)
 			story.Push(nextBuild, webTag)

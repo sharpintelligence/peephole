@@ -170,6 +170,17 @@ peephole does not check that the result compiles. Your required checks do that.
 
 A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
+## Is there a newer release already
+
+A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3` or `v1.2.3-alpine`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
+
+- **Same line** means the same major and minor version, as many numbers, the same suffix character by character, and a `v` in front of both or of neither. `1.2.4-alpine3.23` is therefore not newer than `1.2.3-alpine3.22`, and nothing is newer than a tag of two numbers, such as `17.2` or `1.2`. What cannot be read as a version is never newer.
+- **Its age** counts from the last time peephole saw a list without it. A release that was there when peephole first looked is taken to be old.
+- **A release that has not soaked** does not hold. The comment and the `should_exist` prompt name it.
+- **If the registry does not list its tags,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`.
+
+If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+
 ## Is the content genuine
 
 A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed.

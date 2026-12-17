@@ -84,9 +84,12 @@ What a chart does with such keys is not known, so a mapping counts only if it ca
 - `registry` stands beside a name that already starts with a registry, or beside a whole image,
 - `repository` and `image` name different things,
 - a tag or digest stands beside a whole image, or keys of kustomize beside those of a chart,
+- kustomize would get a digest without `sha256:`, or a tag ends in `@`,
 - one of these values is not plain text.
 
 `name` counts only if nothing else in the mapping names the image, because it is mostly a label.
+
+An update may change versions and digests, never how they are written: the same keys, the digest in the same place, with or without `sha256:` as before. That holds for whole images too, so pinning a digest for the first time needs a person.
 
 Then peephole puts the recorded pins into the old text. **The result must equal the new text exactly**, character by character. If anything else differs, even a comment or a space, a person is needed. A tag and a digest count together only when they stand in the same value or the same mapping.
 

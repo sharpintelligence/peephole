@@ -150,10 +150,10 @@ func (r *yamlReader) compare(old, next *yaml.Node) {
 
 func (r *yamlReader) compareMapping(old, next *yaml.Node) {
 	var changed []string
-	alone := !partsOf(entries(next)).surrounded()
+	around := partsOf(entries(next))
 	for index := 0; index < len(old.Content); index += 2 {
 		key, oldValue, newValue := old.Content[index].Value, old.Content[index+1], next.Content[index+1]
-		whole := alone || !slices.Contains(partKeys, key)
+		whole := !slices.Contains(partKeys, key) || !around.surrounded(key)
 		recorded := whole && oldValue.Value != newValue.Value && r.wholeImage(oldValue, newValue, key)
 		if oldValue.Value != newValue.Value && !recorded {
 			changed = append(changed, key)
@@ -187,9 +187,10 @@ func (r *yamlReader) splitPin(old, next map[string]*yaml.Node, changed []string)
 		edits = append(edits, replacing(old[key], next[key]))
 	}
 	if !slices.ContainsFunc(changed, func(key string) bool { return !slices.Contains(pinKeys, key) }) {
-		from, oldClear := partsOf(old).image()
-		to, newClear := partsOf(next).image()
-		if oldClear && newClear && to.Name != "" {
+		before, after := partsOf(old), partsOf(next)
+		from, oldClear := before.image()
+		to, newClear := after.image()
+		if oldClear && newClear && to.Name != "" && before.form() == after.form() {
 			r.pins = append(r.pins, pin{
 				datasource: facts.Container, name: to.Name, before: reference{version: from.Tag, digest: from.Digest}, after: reference{version: to.Tag, digest: to.Digest}, edits: edits,
 			})

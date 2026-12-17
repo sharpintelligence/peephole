@@ -475,6 +475,10 @@ func TestOldPinsAreFoundInEveryFormThatUpdatesAreReadFrom(t *testing.T) {
 		"digest in the tag":            "repository: ghcr.io/acme/operator\ntag: 1.2.4@sha256:" + after,
 		"registry on its own":          "registry: ghcr.io\nrepository: acme/operator\ntag: 1.2.4@sha256:" + after,
 		"name":                         "name: ghcr.io/acme/operator\ntag: 1.2.4",
+		"repository and name":          "repository: ghcr.io/acme\nname: operator\ntag: 1.2.4",
+		"registry and whole image":     "registry: ghcr.io\nimage: acme/operator:1.2.4",
+		"registry with a slash":        "registry: ghcr.io/\nrepository: acme/operator\ntag: 1.2.4",
+		"alias":                        "v: &v 1.2.4\na: {repository: ghcr.io/acme/operator, tag: *v}",
 		"kustomize":                    "newName: ghcr.io/acme/operator\nnewTag: 1.2.4@sha256:" + after,
 		"one of two readings":          "registry: other.example\nrepository: ghcr.io/acme/operator\ntag: 1.2.4",
 		"digest without its algorithm": "repository: ghcr.io/acme/operator\ntag: 1.2.5\ndigest: " + before,
@@ -488,6 +492,17 @@ func TestOldPinsAreFoundInEveryFormThatUpdatesAreReadFrom(t *testing.T) {
 				t.Errorf("obstacles = %q", found.obstacles)
 			}
 		})
+	}
+}
+
+func TestAnOldDigestWithoutItsAlgorithmIsFoundInFilesThatCannotBeShown(t *testing.T) {
+	t.Parallel()
+
+	before := strings.Repeat("a", 64)
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"db.sops.yaml": "x: " + before})})
+	update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+strings.Repeat("b", 64)
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "(db.sops.yaml)") {
+		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }
 

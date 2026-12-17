@@ -2,6 +2,7 @@ package change
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,12 +28,14 @@ var (
 	pinKeys  = []string{tagKey, newTagKey, digestKey}
 	partKeys = append([]string{registryKey, repositoryKey, imageKey, nameKey, newNameKey}, pinKeys...)
 
-	bareDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	bareDigest   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	extraSlashes = regexp.MustCompile(`/+`)
 )
 
 // parts are the values of one mapping that can name an image and its version.
-// Open says that nobody can tell what they mean: one is not plain text, or the
-// keys of Kustomize stand beside those of a chart. Values of other mappings are never looked at.
+// Open says that nobody can tell what they mean: one is not plain text, a tag
+// ends where its digest should start, or the keys of Kustomize stand beside
+// those of a chart or a digest Kustomize does not understand. Values of other mappings are never looked at.
 type parts struct {
 	values map[string]string
 	open   bool
@@ -51,8 +54,25 @@ func partsOf(values map[string]*yaml.Node) parts {
 			found.open = found.open || value.Tag != textTag
 		}
 	}
-	found.open = found.open || found.kustomize() && found.has(tagKey, repositoryKey, imageKey)
+	unfinished := slices.ContainsFunc([]string{tagKey, newTagKey}, func(key string) bool { return strings.HasSuffix(found.values[key], digestMark) })
+	mixed := found.kustomize() && (found.has(tagKey, repositoryKey, imageKey) || bareDigest.MatchString(found.values[digestKey]))
+	found.open = found.open || unfinished || mixed
 	return found
+}
+
+// form says which keys hold the tag and the digest and how they are written.
+// An update that changes it can end in a reference nobody can pull, depending
+// on how a chart puts the values together.
+func (p parts) form() string {
+	var form []string
+	for _, key := range pinKeys {
+		version, digest, _ := strings.Cut(p.values[key], digestMark)
+		if key == digestKey {
+			version, digest = "", p.values[key]
+		}
+		form = append(form, fmt.Sprintf("%t/%t/%t", version != "", digest != "", bareDigest.MatchString(digest)))
+	}
+	return strings.Join(form, " ")
 }
 
 func (p parts) has(keys ...string) bool {
@@ -85,6 +105,40 @@ func (p parts) names() []string {
 	return p.withRegistry(found)
 }
 
+// everyName adds what is too unlikely to be what an update means, but worth
+// looking for: the name as the last part or as the whole, without doubled slashes.
+func (p parts) everyName() []string {
+	found := p.names()
+	if name := p.values[nameKey]; name != "" && p.has(repositoryKey) {
+		found = append(found, p.withRegistry([]string{p.values[repositoryKey] + "/" + name})...)
+		if strings.Contains(name, "/") {
+			found = append(found, p.withRegistry([]string{name})...)
+		}
+	}
+	for index, name := range found {
+		found[index] = extraSlashes.ReplaceAllString(name, "/")
+	}
+	return found
+}
+
+// wholeImages lists images written in one piece that the mapping may put
+// behind a registry or a repository.
+func (p parts) wholeImages() []Pin {
+	var found []Pin
+	for _, key := range []string{repositoryKey, imageKey, nameKey} {
+		match := imageReference.FindStringSubmatch(p.values[key])
+		if match == nil || match[2] == "" && match[3] == "" {
+			continue
+		}
+		for _, front := range []string{registryKey, repositoryKey} {
+			if front != key && p.has(front) {
+				found = append(found, Pin{Name: extraSlashes.ReplaceAllString(p.values[front]+"/"+match[1], "/"), Tag: match[2], Digest: match[3]})
+			}
+		}
+	}
+	return found
+}
+
 func (p parts) withRegistry(names []string) []string {
 	registry := p.values[registryKey]
 	if registry == "" {
@@ -114,9 +168,19 @@ func (p parts) pins(tag string) []reference {
 	return []reference{{version: version, digest: inTag}, {version: version, digest: own}}
 }
 
-// readings lists every image the mapping can mean. Kustomize has its own keys
-// for the name and the tag, and shares the one for the digest.
+// readings lists every image the mapping can mean to an update.
 func (p parts) readings() []Pin {
+	return p.pinned(p.names())
+}
+
+// everyReading lists more, for the search for pins that were left behind.
+func (p parts) everyReading() []Pin {
+	return append(p.pinned(p.everyName()), p.wholeImages()...)
+}
+
+// pinned puts names and pins together. Kustomize has its own keys for the name
+// and the tag, and shares the one for the digest.
+func (p parts) pinned(names []string) []Pin {
 	var found []Pin
 	add := func(names []string, pins []reference) {
 		for _, name := range names {
@@ -126,7 +190,7 @@ func (p parts) readings() []Pin {
 		}
 	}
 	if p.has(tagKey) || p.has(digestKey) && !p.kustomize() {
-		add(p.names(), p.pins(tagKey))
+		add(names, p.pins(tagKey))
 	}
 	if p.kustomize() && p.has(newTagKey, digestKey) {
 		add(p.withRegistry([]string{cmp.Or(p.values[newNameKey], p.values[nameKey])}), p.pins(newTagKey))
@@ -152,9 +216,12 @@ func validPin(found Pin) bool {
 }
 
 // surrounded reports whether a mapping has other keys that can say something
-// else about an image written in one piece.
-func (p parts) surrounded() bool {
-	return p.open || p.has(registryKey, tagKey, newTagKey, digestKey)
+// else about an image that one key holds in one piece.
+func (p parts) surrounded(key string) bool {
+	if p.open || p.has(registryKey, tagKey, digestKey) {
+		return true
+	}
+	return slices.ContainsFunc([]string{repositoryKey, imageKey}, func(other string) bool { return p.has(other) && p.values[other] != p.values[key] })
 }
 
 // Images lists every name an image has that a mapping runs: in its value image,
@@ -164,10 +231,10 @@ func Images(mapping *yaml.Node) []string {
 	values := entries(mapping)
 	own := partsOf(values)
 	if value := values[imageKey]; value != nil && value.Kind == yaml.MappingNode {
-		return partsOf(entries(value)).names()
+		return partsOf(entries(value)).everyName()
 	}
 	if own.kustomize() || !own.has(repositoryKey, imageKey, tagKey, digestKey) {
 		return nil
 	}
-	return own.names()
+	return own.everyName()
 }

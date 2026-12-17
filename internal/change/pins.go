@@ -53,7 +53,7 @@ func Pins(filePath string, content []byte) []Pin {
 func splitPins(node *yaml.Node) []Pin {
 	var found []Pin
 	if node.Kind == yaml.MappingNode {
-		for _, reading := range partsOf(entries(node)).readings() {
+		for _, reading := range partsOf(everyEntry(node)).everyReading() {
 			if imageName.MatchString(reading.Name) {
 				reading.Line = node.Line
 				found = append(found, reading)
@@ -64,4 +64,48 @@ func splitPins(node *yaml.Node) []Pin {
 		found = append(found, splitPins(child)...)
 	}
 	return slices.Clip(found)
+}
+
+// everyEntry follows aliases and merge keys. Updates are not read from files
+// that have them, but old pins are found there. Mappings merged into a merged
+// one are not followed, so one that contains itself ends.
+func everyEntry(mapping *yaml.Node) map[string]*yaml.Node {
+	own := entries(mapping)
+	values := map[string]*yaml.Node{}
+	for _, merged := range mergedInto(own) {
+		for key, value := range entries(merged) {
+			if _, known := values[key]; !known {
+				values[key] = target(value)
+			}
+		}
+	}
+	for key, value := range own {
+		values[key] = target(value)
+	}
+	return values
+}
+
+func mergedInto(values map[string]*yaml.Node) []*yaml.Node {
+	value := values[mergeKey]
+	if value == nil {
+		return nil
+	}
+	sources := []*yaml.Node{value}
+	if value.Kind == yaml.SequenceNode {
+		sources = value.Content
+	}
+	var found []*yaml.Node
+	for _, source := range sources {
+		if merged := target(source); merged.Kind == yaml.MappingNode {
+			found = append(found, merged)
+		}
+	}
+	return found
+}
+
+func target(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode {
+		return node.Alias
+	}
+	return node
 }

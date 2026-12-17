@@ -151,6 +151,7 @@ type comparisonResponse struct {
 	} `json:"commits"`
 	Files []struct {
 		Filename string `json:"filename"`
+		SHA      string `json:"sha"`
 		Status   string `json:"status"`
 		Patch    string `json:"patch"`
 	} `json:"files"`
@@ -180,7 +181,7 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 		if firstPage {
 			for _, file := range page.Files {
 				comparison.Files = append(comparison.Files, change.File{
-					Path: file.Filename, Status: file.Status, Patch: file.Patch,
+					Path: file.Filename, SHA: file.SHA, Status: file.Status, Patch: file.Patch,
 				})
 			}
 		}
@@ -208,19 +209,6 @@ func signatureOrigin(committer, author int64) facts.Origin {
 	default:
 		return facts.OriginNone
 	}
-}
-
-// FileContent returns a whole file as it is in a commit.
-func (c *Client) FileContent(ctx context.Context, repository, path, commit string) ([]byte, error) {
-	address := c.endpoint(url.Values{"ref": {commit}}, append(repositoryEndpoint(repository, "contents"), strings.Split(path, "/")...)...)
-	received, err := c.send(ctx, repository, http.MethodGet, address, http.Header{"Accept": {rawMediaType}}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("read file: %w", err)
-	}
-	if !strings.HasPrefix(received.header.Get("Content-Type"), rawMediaType) {
-		return nil, fmt.Errorf("read file: %w: %s is not a file", ErrIncomplete, path)
-	}
-	return received.body, nil
 }
 
 type activityResponse struct {

@@ -28,6 +28,7 @@ const (
 	minorComponent   = 1
 	firstStableMajor = 1
 	shortHashLength  = 7
+	describePrefix   = "g"
 )
 
 var (
@@ -96,6 +97,7 @@ func toNumber(digits string) int64 {
 }
 
 func looksLikeHash(piece string) bool {
+	piece = strings.TrimPrefix(piece, describePrefix)
 	hasLetter, hasDigit := strings.ContainsAny(piece, "abcdef"), strings.ContainsAny(piece, "0123456789")
 	return hash.MatchString(piece) && hasDigit && (len(piece) == shortHashLength || len(piece) > shortHashLength && hasLetter)
 }
@@ -159,7 +161,7 @@ func newNumber(before, after Version, component int) Kind {
 			return Unknown
 		}
 		for index, piece := range after.parts {
-			restarts := piece.revision || prerelease.MatchString(piece.word) || index > 0 && prerelease.MatchString(after.parts[index-1].word)
+			restarts := piece.revision || prerelease.MatchString(piece.word) || piece.word == "" && index > 0 && prerelease.MatchString(after.parts[index-1].word)
 			if piece.number < before.parts[index].number && !restarts {
 				return Unknown
 			}
@@ -178,7 +180,8 @@ func newNumber(before, after Version, component int) Kind {
 }
 
 // newSuffix handles versions with equal numbers: a pre-release that became
-// final, or a suffix whose first different number is higher.
+// final, or a suffix whose first different number is higher and in which
+// nothing after it but a build revision is lower.
 func newSuffix(before, after Version) Kind {
 	if before.Prerelease() && after.suffix == "" {
 		return Minor
@@ -186,13 +189,14 @@ func newSuffix(before, after Version) Kind {
 	if !before.SameFlavour(after) {
 		return Unknown
 	}
+	kind := Unknown
 	for index, piece := range after.parts {
 		switch order := cmp.Compare(piece.number, before.parts[index].number); {
 		case order > 0:
-			return Minor
-		case order < 0:
+			kind = Minor
+		case order < 0 && (kind == Unknown || !piece.revision):
 			return Unknown
 		}
 	}
-	return Unknown
+	return kind
 }

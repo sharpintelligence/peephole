@@ -18,6 +18,9 @@ func TestRegistryWritesPrometheusText(t *testing.T) {
 	polls.Increment("acme/shop", "ok")
 	polls.Increment(`a"b`, "failed")
 	remaining.Set(12.5)
+	polls.Increment("acme/gone", "ok")
+	polls.Remove("acme/gone", "ok")
+	polls.Remove("acme/shop", "never there")
 
 	recorder := httptest.NewRecorder()
 	registry.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))

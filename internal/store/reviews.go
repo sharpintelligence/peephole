@@ -41,12 +41,14 @@ type LiveHead struct {
 
 // voidReviews ends every review of the pull request that belongs to another
 // head or base, or to an earlier push of the same commit, together with its
-// claims and its verdict.
+// claims and its verdict. It also ends one for which the git tags it can rest
+// on were not recorded, because nobody could tell later whether they moved. A
+// replica of an older version can open such a review during an upgrade.
 func voidReviews(ctx context.Context, transaction pgx.Tx, pullRequest int64, snapshot facts.Snapshot) error {
 	_, err := transaction.Exec(ctx, `
 		WITH gone AS (
 			UPDATE reviews SET state = 'void', offered = false, material = NULL
-			WHERE pull_request_id = $1 AND state <> 'void' AND (head_sha <> $2 OR base_branch <> $3 OR pushed_at <> $4)
+			WHERE pull_request_id = $1 AND state <> 'void' AND (head_sha <> $2 OR base_branch <> $3 OR pushed_at <> $4 OR NOT tags_remembered)
 			RETURNING id)
 		UPDATE review_claims SET voided_at = clock_timestamp() WHERE voided_at IS NULL AND review_id IN (SELECT id FROM gone)`,
 		pullRequest, snapshot.Subject.HeadSHA, snapshot.Subject.BaseBranch, lastPush(snapshot))
@@ -158,7 +160,8 @@ func (s *Store) VoidReview(ctx context.Context, lease Lease, reviewID int64) err
 }
 
 // AddReview offers a change to runners, unless a verdict arrived in the
-// meantime. The snapshot must have been saved and hold its pushes.
+// meantime. The snapshot must have been saved and hold its pushes, and every
+// git tag the material rests on must have been given to RememberTag.
 func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, prepared Prepared) error {
 	encoded, err := encode(prepared.Material)
 	if err != nil {
@@ -186,8 +189,8 @@ func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Sn
 			return err
 		}
 		_, err := transaction.Exec(ctx, `
-			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources, search, base_sha)
-			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9, $10, $11 FROM pull_requests WHERE repository = $1 AND number = $2`,
+			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources, search, base_sha, tags_remembered)
+			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9, $10, $11, true FROM pull_requests WHERE repository = $1 AND number = $2`,
 			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, encoded, prepared.Sources, prepared.Search, prepared.BaseSHA)
 		return err
 	})

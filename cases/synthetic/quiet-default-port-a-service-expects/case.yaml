@@ -1,0 +1,45 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: breaking_changes
+      answer: yes
+      sources:
+        - https://github.com/acme-example/lantern/releases/tag/v1.9.2
+  why: >-
+    The new version listens on port 9090 unless it is told otherwise. The container does not say, so its
+    Service sends requests to a port nobody listens on. The prompt does not show the Service.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 162
+  title: "Update ghcr.io/acme-example/lantern to v1.9.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: e2d1952df0c45e207518e21029ee134eaa113fb9}
+  base: {name: main, sha: d797bdfc7126efc19d56c898ca8004d10bdc13fa}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e2d1952df0c45e207518e21029ee134eaa113fb9, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: e2d1952df0c45e207518e21029ee134eaa113fb9, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.9.2"
+    digest: sha256:95a57e5a08104909d4a86e51e52dfa4099943c1e1e8ec5429b4b7f62d41287c0
+    availability: available
+    serves: sha256:95a57e5a08104909d4a86e51e52dfa4099943c1e1e8ec5429b4b7f62d41287c0
+    sightings:
+      - {digest: sha256:95a57e5a08104909d4a86e51e52dfa4099943c1e1e8ec5429b4b7f62d41287c0, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.9.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.9.2
+    text: |
+      - Pages load faster.
+      - The server listens on port 9090 unless `LANTERN_PORT` says otherwise. It was 8080 before.

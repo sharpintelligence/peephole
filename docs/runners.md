@@ -144,7 +144,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 1,
+    "questions_version": 2,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
     "material": {
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
@@ -165,12 +165,18 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 `facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
+Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `breaking_changes` prompt shows them.
+
+For an action these are the lines of the steps that use it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+
+**The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
+
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases.
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, and a changed file with more than 300 such lines of settings.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.

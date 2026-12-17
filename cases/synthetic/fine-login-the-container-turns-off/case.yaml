@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version asks for a login by default, and the container turns that off.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 165
+  title: "Update ghcr.io/acme-example/lantern to v1.9.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 003b71e45aff5eab9c86fbc07805593f7091ff4c}
+  base: {name: main, sha: 14404618696d4045c9a293656dec8a89d2d16cf9}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 003b71e45aff5eab9c86fbc07805593f7091ff4c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 003b71e45aff5eab9c86fbc07805593f7091ff4c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.9.3"
+    digest: sha256:44b2a8d6c3008b33b9a43fdea610dcd4ac8fd60893f4c817421225edb0bd1c8c
+    availability: available
+    serves: sha256:44b2a8d6c3008b33b9a43fdea610dcd4ac8fd60893f4c817421225edb0bd1c8c
+    sightings:
+      - {digest: sha256:44b2a8d6c3008b33b9a43fdea610dcd4ac8fd60893f4c817421225edb0bd1c8c, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.9.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.9.3
+    text: |
+      - The help text is shorter.
+      - Every request needs a login now. `LANTERN_LOGIN=off` brings back what was the default.

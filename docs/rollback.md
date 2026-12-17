@@ -20,7 +20,7 @@ Two things have to hold. Both lists are compiled in.
 - in values files: the tag or digest of an image, or the same image with another tag;
 - lock files, documents such as `README.md`, licence and changelog, pictures, folders with tests or examples, and the words in a values schema.
 
-Templates, conditions, hooks and the switches of inner charts are then the same, so nothing can hide in them, whatever the cluster looks like. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
+If a template reads `.Files`, documents and folders with tests or examples have to be the same too. Also, **every template has to produce a resource**, because one that produces none here may do so in your cluster. A chart with an optional part that is switched off is therefore `unknown`. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
 
 **This gives something up on purpose: an update that changes any template is `unknown`, even if the rendering looks harmless.** Most releases of most charts change one. The names of the changed files and the differences in the rendering are in the report, for a person or a reviewer to judge.
 
@@ -38,7 +38,7 @@ A new version of a program can do more than run. Its image is on the list only i
 
 - **cannot reach its node:** no `hostPath`, not even read-only, no privileged container, no `hostPID` or `hostIPC`, no added capability except `NET_BIND_SERVICE`, and none at all with `hostNetwork`;
 - **is not an operator:** its ServiceAccount may not write anything that others depend on. Events, leases, access reviews and the status of routes are fine. The account and its roles have to be part of the rendering. Setting `automountServiceAccountToken: false` on a workload that needs no access settles this;
-- **shows no sign of a database:** no init container with a new image, no address such as `postgres://`, and no variable, argument, ConfigMap or Secret that is named for a database.
+- **shows no sign of a database:** no init container with a new image, no address such as `postgres://`, and no variable, argument, ConfigMap or Secret that is named for a database. Every ConfigMap and Secret it reads has to be part of the rendering, because a database address is usually there.
 
 ## Reasons
 
@@ -72,7 +72,7 @@ These codes mean `unknown`:
 | `reviewer-sees-risk` | The reviewer does not call the risk low |
 | `node-access` | A changed workload can reach its node |
 | `access-unseen` | What the ServiceAccount of a workload with a new image may do cannot be seen |
-| `template-not-rendered` | The new version may matter in an unchanged template that rendered nothing here but may in your cluster, because it asks for API versions, the Kubernetes version, existing resources or the number of upgrades |
+| `template-not-rendered` | No resource came from a template, as an installation or as an upgrade. It may be switched off by your values, or it may depend on the cluster, where the new version then matters. Files that start with `_` and `NOTES.txt` do not count. |
 | `content-not-rendered` | A resource that deploys something else changed, such as an Argo CD `Application` or a Flux source |
 | `render-failed`, `render-timed-out`, `render-too-large`, `render-empty`, `render-ambiguous`, `render-incomplete` | The tool failed or went over a limit, nothing was rendered, two resources have the same name, or the worker did not confirm that it judged everything. What a chart says when it fails is not repeated, because it can hold a secret. |
 | `tool-missing`, `worker-unavailable` | The render worker cannot do its work |

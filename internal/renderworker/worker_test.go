@@ -81,7 +81,7 @@ func TestCharts(t *testing.T) {
 		"a file the chart does not use":         {files{"deploy/web/README.md": "other"}, nil, nil, "deploy/web/README.md", ""},
 		"encrypted values":                      {files{"deploy/shared.yaml": "replicas: 2\nsops: {mac: a}\n"}, nil, []facts.RollbackCode{facts.FilesChanged, facts.SecretLeftOut}, "", ""},
 		"a template that fails":                 {more("{{ fail \"no\" }}"), nil, []facts.RollbackCode{facts.RenderFailed}, "", ""},
-		"a template that asks the cluster":      {more("{{ if lookup \"v1\" \"Secret\" \"shop\" \"a\" }}{{ end }}"), nil, []facts.RollbackCode{facts.FilesChanged}, "", ""},
+		"a template that asks the cluster":      {more("{{ if lookup \"v1\" \"Secret\" \"shop\" \"a\" }}{{ end }}"), nil, []facts.RollbackCode{facts.FilesChanged, facts.TemplateUnseen}, "", ""},
 		"a resource rendered twice":             {more("kind: Service\nmetadata: {name: a}\n---\nkind: Service\nmetadata: {name: a}\n"), nil, []facts.RollbackCode{facts.RenderAmbiguous}, "", ""},
 		"a migration that only an upgrade runs": {more("{{ if .Release.IsUpgrade }}\napiVersion: batch/v1\nkind: Job\nmetadata: {name: db-migrate}\nspec: {template: {spec: {containers: [{name: a, command: [migrate]}]}}}\n{{ end }}"), nil, []facts.RollbackCode{facts.FilesChanged, facts.MigrationJob}, "", ""},
 		"a hook that is also a test":            {more("apiVersion: batch/v1\nkind: Job\nmetadata: {name: db-migrate, annotations: {helm.sh/hook: 'pre-upgrade,test'}}\nspec: {template: {spec: {containers: [{name: a, command: [migrate]}]}}}"), nil, []facts.RollbackCode{facts.FilesChanged, facts.MigrationJob}, "", ""},

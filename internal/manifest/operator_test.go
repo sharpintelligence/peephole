@@ -99,7 +99,7 @@ func TestAccessThatCannotBeSeen(t *testing.T) {
 		"an account from elsewhere, not used": {"serviceAccountName: agent, automountServiceAccountToken: false", "", ""},
 		"an account that is not mounted":      {"serviceAccountName: agent", strings.Replace(account, "metadata", "automountServiceAccountToken: false\nmetadata", 1) + role(writes) + accessBound, ""},
 		"a token that is projected":           {"serviceAccountName: agent, automountServiceAccountToken: false, volumes: [{name: t, projected: {sources: [{serviceAccountToken: {path: a}}]}}]", account + role(writes) + accessBound, facts.OperatorChanged},
-		"a token that may be in a secret":     {"serviceAccountName: agent, automountServiceAccountToken: false, volumes: [{name: t, secret: {secretName: a}}]", account + role(writes) + accessBound, facts.OperatorChanged},
+		"a token that may be in a secret":     {"serviceAccountName: agent, automountServiceAccountToken: false, volumes: [{name: t, secret: {secretName: a}}]", account + role(writes) + accessBound + "---\n" + strings.Replace(resource("v1", "Secret", ""), "web", "a", 1), facts.OperatorChanged},
 		"the old name of the field":           {"serviceAccount: agent", account + role(writes) + accessBound, facts.OperatorChanged},
 		"a role from elsewhere":               {"serviceAccountName: agent", account + accessBound, facts.AccessUnseen},
 		"a role every cluster has":            {"serviceAccountName: agent", account + boundTo("cluster-admin"), facts.AccessUnseen},

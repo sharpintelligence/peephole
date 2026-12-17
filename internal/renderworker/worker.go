@@ -46,7 +46,8 @@ var (
 	installName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$`)
 	chartActions  = [][]string{nil, {"--is-upgrade"}}
 	chartPosition = regexp.MustCompile(`\(([A-Za-z0-9_./-]+:[0-9]+:[0-9]+)\)`)
-	renderedFrom  = regexp.MustCompile(`(?m)^# Source: [^/\n]+/(.+)$`)
+	renderedFrom  = regexp.MustCompile(`^\s*# Source: [^/\n]+/([^\n]+)\n`)
+	documentStart = regexp.MustCompile(`(?m)^---\s*$`)
 )
 
 // Worker answers render requests one at a time.
@@ -275,8 +276,8 @@ func (s *side) render(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, match := range renderedFrom.FindAllStringSubmatch(string(output), -1) {
-			s.rendered[match[1]] = true
+		for _, name := range templatesWithResources(string(output)) {
+			s.rendered[name] = true
 		}
 		s.output, s.renderings = output, append(s.renderings, resources)
 	}

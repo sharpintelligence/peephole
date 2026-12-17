@@ -25,6 +25,7 @@ const (
 	maxReportBytes   = 48 << 10
 	maxCachedReports = 500
 	maxNamedFiles    = 5
+	maxNameLength    = 200
 	firstRetryDelay  = time.Minute
 	longestRetry     = 6 * time.Hour
 	retryGrowth      = 2
@@ -322,7 +323,7 @@ func (a *analysis) examine(ctx context.Context, unit render.Unit, taking []strin
 		return nil, nil
 	}
 	summary.Added, summary.Changed, summary.Removed = response.Added, response.Changed, response.Removed
-	summary.LeftOut, summary.Files = response.LeftOut, response.Files
+	summary.LeftOut, summary.Files = cleaned(response.LeftOut), cleaned(response.Files)
 	a.report.Rendered = append(a.report.Rendered, summary)
 	for _, reason := range response.Reasons {
 		a.raise(nameOf(unit), problem{reason.Code, reason.Detail})
@@ -337,6 +338,14 @@ func (a *analysis) examine(ctx context.Context, unit render.Unit, taking []strin
 	}
 	a.addDiff(unit, response)
 	return response.Unused, nil
+}
+
+func cleaned(names []string) []string {
+	shown := make([]string, len(names))
+	for index, name := range names {
+		shown[index] = safetext.Line(name, maxNameLength)
+	}
+	return shown
 }
 
 func (a *analysis) addDiff(unit render.Unit, response render.Response) {

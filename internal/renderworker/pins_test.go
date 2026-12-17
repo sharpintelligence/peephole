@@ -21,7 +21,7 @@ var (
 	}
 	application = files{
 		"app/Chart.yaml":                   "apiVersion: v2\nname: app\nversion: 1.0.0\nappVersion: 1.0.0\ndescription: An application\nkubeVersion: '>=1.20.0-0'\n",
-		"app/values.yaml":                  "enabled: true\nimage: {repository: registry.example/app, tag: 1.0.0}\nsidecar: {image: 'registry.example/sidecar:1.0.0'}\nlevel: debug\nproxy: {digestSlim: 'sha256:" + strings.Repeat("a", 64) + "'}\n",
+		"app/values.yaml":                  "enabled: true\nimage: {repository: registry.example/app, tag: 1.0.0}\nsidecar: {image: 'registry.example/sidecar:1.0.0'}\nlevel: debug\npurge: no\ncount: 010\nproxy: {digestSlim: 'sha256:" + strings.Repeat("a", 64) + "'}\n",
 		"app/values.schema.json":           `{"type": "object", "description": "a", "properties": {"level": {"type": "string", "description": "b"}}}`,
 		"app/README.md":                    "# App",
 		"app/templates/_helpers.tpl":       `{{ define "app.name" }}app{{ end }}`,
@@ -106,6 +106,8 @@ func TestOnlyVersionsAndImagesMayChange(t *testing.T) {
 		"image of another name":     {"app/values.yaml": strings.Replace(values, "registry.example/sidecar", "registry.example/other", 1)},
 		"repository":                {"app/values.yaml": strings.Replace(values, "registry.example/app", "registry.example/other", 1)},
 		"switch":                    {"app/values.yaml": strings.Replace(values, "enabled: true", "enabled: false", 1)},
+		"text instead of a switch":  {"app/values.yaml": strings.Replace(values, "purge: no", "purge: \"no\"", 1)},
+		"text instead of a number":  {"app/values.yaml": strings.Replace(values, "count: 010", "count: \"010\"", 1)},
 		"new value":                 {"app/values.yaml": values + "more: 1\n"},
 		"values that are gone":      {"app/values.yaml": "gone"},
 		"dependency of the chart":   {"app/Chart.yaml": chart + "type: application\n"},
@@ -143,6 +145,26 @@ func TestOnlyVersionsAndImagesMayChange(t *testing.T) {
 func TestATemplateThatRenderedNothing(t *testing.T) {
 	t.Parallel()
 
+	for name, change := range map[string]files{
+		"a comment is no resource":        {"app/templates/db.yaml": "# Copyright Example\n{{ if .Values.absent }}\na: b\n{{ end }}\n"},
+		"nothing that asks the cluster":   {"app/templates/db.yaml": "{{ if .Values.absent }}\na: b\n{{ end }}\n"},
+		"a template of an inner chart":    {"app/charts/more/templates/db.yaml": "{{ if .Values.absent }}\na: b\n{{ end }}\n"},
+		"an image from a definition":      {"app/templates/db.yaml": "{{ if .Capabilities.APIVersions.Has \"db.example/v1\" }}{{ include \"app.pod\" . }}{{ end }}\n", "app/templates/_pod.tpl": "{{ define \"app.pod\" }}image: {{ .Chart.Version }}{{ end }}"},
+		"a comment that names the source": {"app/templates/db.yaml": "# Source: c/charts/app/templates/db.yaml\n# more\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", change), packedWrapper(t, "1.0.1", change))
+			if got := codes(response); !slices.Equal(got, []facts.RollbackCode{facts.TemplateUnseen}) || !strings.Contains(response.Reasons[0].Detail, "templates/db.yaml") {
+				t.Errorf("codes = %v\n%+v", got, response)
+			}
+		})
+	}
+	either := files{"app/templates/db.yaml": "{{ if .Release.IsInstall }}\napiVersion: v1\nkind: Service\nmetadata: {name: db}\n{{ end }}\n", "app/templates/more.yaml": "{{ if .Release.IsUpgrade }}\napiVersion: v1\nkind: Service\nmetadata: {name: up}\n{{ end }}\n"}
+	if response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", either), packedWrapper(t, "1.0.1", either)); len(response.Reasons) > 0 {
+		t.Errorf("rendered by one of both: %+v", response)
+	}
 	gates := map[string]string{
 		"a removed API version":     `if not (.Capabilities.APIVersions.Has "policy/v1beta1")`,
 		"an API version":            `if .Capabilities.APIVersions.Has "db.example/v1"`,
@@ -164,6 +186,18 @@ func TestATemplateThatRenderedNothing(t *testing.T) {
 					t.Errorf("codes = %v\n%+v", got, response)
 				}
 			})
+		}
+	}
+}
+
+func TestDocumentsThatATemplateReads(t *testing.T) {
+	t.Parallel()
+
+	reading := files{"app/templates/more.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: more}\n{{ if .Values.absent }}{{ tpl (.Files.Get \"examples/db.yaml\") . }}{{ end }}\n", "app/examples/db.yaml": "a"}
+	for name, changed := range map[string]files{"examples/db.yaml": {"app/examples/db.yaml": "b"}, "README.md": {"app/README.md": "b"}} {
+		response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", reading), packedWrapper(t, "1.0.1", reading.with(changed)))
+		if got := codes(response); !slices.Equal(got, []facts.RollbackCode{facts.FilesChanged}) || !slices.Equal(response.Files, []string{"charts/app/" + name}) {
+			t.Errorf("%s: codes = %v, files = %v", name, got, response.Files)
 		}
 	}
 }

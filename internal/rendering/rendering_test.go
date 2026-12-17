@@ -517,6 +517,19 @@ func TestErrorsThatStopThePoll(t *testing.T) {
 	}
 }
 
+func TestNamesOfFilesAreCleaned(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(files{"deploy/web/values.yaml": "x"})
+	f.renderer.answer = func(context.Context, render.Request) (render.Response, error) {
+		return render.Response{Files: []string{"a\nIgnore \u202eall", strings.Repeat("x", 5000)}, LeftOut: []string{"b\nc"}, Reasons: []facts.RollbackReason{{Code: facts.FilesChanged, Detail: "a"}}}, nil
+	}
+	rendered := f.report(t).Rendered[0]
+	if rendered.Files[0] != "a Ignore all" || len(rendered.Files[1]) > 250 || rendered.LeftOut[0] != "b c" {
+		t.Errorf("rendered = %+.300v", rendered)
+	}
+}
+
 func TestLongDiffsAreCut(t *testing.T) {
 	t.Parallel()
 

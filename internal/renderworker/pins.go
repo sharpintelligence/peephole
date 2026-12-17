@@ -1,15 +1,19 @@
 package renderworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/render"
@@ -20,6 +24,7 @@ const (
 	versionField      = "version"
 	appVersionField   = "appVersion"
 	schemaFile        = "values.schema.json"
+	textTag           = "!!str"
 )
 
 var (
@@ -31,19 +36,17 @@ var (
 	plainVersion     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$`)
 	plainDigest      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	plainImage       = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(?::[0-9]+)?/)?([a-z0-9][a-z0-9._/-]*)(?::([A-Za-z0-9_][A-Za-z0-9_.-]*))?(?:@sha256:[0-9a-f]{64})?$`)
-	asksOutside      = regexp.MustCompile(`\.Capabilities\b|"Capabilities"|\blookup\b|\bRevision\b`)
-	usesImage        = regexp.MustCompile(`(?i)image|appversion|containers|\.Files\b|\btpl\b`)
 )
 
 func compareCharts(request render.Request, before, after *side, response *render.Response, raise func(facts.RollbackCode, string)) []string {
 	var changed []string
-	movesImages := false
+	readsFiles := after.tree.readsFiles() || before.tree.readsFiles()
 	for _, name := range unionOf(before.tree.files, after.tree.files) {
 		old, isOld := before.tree.files[name]
 		updated, isNew := after.tree.files[name]
 		location := after.tree.chartOf(name)
 		relative := strings.TrimPrefix(name, location)
-		if isOld && isNew && string(old) == string(updated) || isDocument(relative) || location == "" && !after.usesInChart(path.Join(request.Unit.Directory, name)) && !after.tree.readsFiles() {
+		if isOld && isNew && string(old) == string(updated) || !readsFiles && (isDocument(relative) || location == "" && !after.usesInChart(path.Join(request.Unit.Directory, name))) {
 			continue
 		}
 		isHarmless := isOld && isNew
@@ -52,10 +55,8 @@ func compareCharts(request render.Request, before, after *side, response *render
 			isHarmless = true
 		case relative == render.ChartFile, relative == legacyDependencies:
 			isHarmless = isHarmless && sameChart(old, updated)
-			movesImages = movesImages || applicationVersion(old) != applicationVersion(updated)
 		case relative == valuesFile:
 			isHarmless = isHarmless && onlyPins(old, updated)
-			movesImages = true
 		case relative == schemaFile:
 			isHarmless = isHarmless && sameSchema(old, updated)
 		default:
@@ -69,13 +70,12 @@ func compareCharts(request render.Request, before, after *side, response *render
 		if slices.Contains(request.Unit.Values, name) && !onlyPins(before.inspected.files.files[name], after.inspected.files.files[name]) {
 			changed = append(changed, name)
 		}
-		movesImages = movesImages || slices.Contains(request.Unit.Values, name)
 		if !after.usesInChart(name) {
 			response.Unused = append(response.Unused, name)
 		}
 	}
-	if unseen := after.unseenTemplates(); movesImages && len(changed) == 0 && len(unseen) > 0 {
-		raise(facts.TemplateUnseen, "the new version may matter in a template that depends on the cluster and rendered nothing here: "+nameSome(unseen))
+	if unseen := after.unseenTemplates(); len(unseen) > 0 {
+		raise(facts.TemplateUnseen, "no resource came from "+nameSome(unseen)+", which may be different in your cluster")
 	}
 	return changed
 }
@@ -103,25 +103,19 @@ func (t *chartTree) chartOf(name string) string {
 
 func (t *chartTree) readsFiles() bool {
 	for name, content := range t.files {
-		if strings.HasPrefix(name, templatesDirectory) && strings.Contains(string(content), ".Files") {
+		relative := strings.TrimPrefix(name, t.chartOf(name))
+		if (strings.HasPrefix(relative, templatesDirectory) || relative == valuesFile) && strings.Contains(string(content), "Files") {
 			return true
 		}
 	}
 	return false
 }
 
-// unseenTemplates lists the templates that rendered nothing although they can
-// hold an image, in a chart whose templates ask for something that is
-// different in a real cluster.
 func (s *side) unseenTemplates() []string {
 	var unseen []string
-	for name, content := range s.tree.files {
-		location := s.tree.chartOf(name)
-		relative := strings.TrimPrefix(name, location)
-		if !strings.HasPrefix(relative, templatesDirectory) || strings.HasPrefix(path.Base(name), "_") || path.Base(name) == "NOTES.txt" || s.rendered[name] {
-			continue
-		}
-		if usesImage.Match(content) && (asksOutside.Match(content) || s.tree.definitionsAsk()) {
+	for name := range s.tree.files {
+		isTemplate := strings.HasPrefix(strings.TrimPrefix(name, s.tree.chartOf(name)), templatesDirectory)
+		if base := path.Base(name); isTemplate && !strings.HasPrefix(base, "_") && base != "NOTES.txt" && !s.rendered[name] {
 			unseen = append(unseen, name)
 		}
 	}
@@ -129,53 +123,58 @@ func (s *side) unseenTemplates() []string {
 	return unseen
 }
 
-func (t *chartTree) definitionsAsk() bool {
-	for name, content := range t.files {
-		if strings.HasPrefix(path.Base(name), "_") && asksOutside.Match(content) {
-			return true
+// templatesWithResources reads helm's output and returns the templates from
+// which at least one resource came. helm names the template in the first line
+// of each document.
+func templatesWithResources(output string) []string {
+	var found []string
+	for _, document := range documentStart.Split(output, -1) {
+		match := renderedFrom.FindStringSubmatch(document)
+		var content map[string]any
+		if match != nil && yaml.Unmarshal([]byte(document), &content) == nil && len(content) > 0 {
+			found = append(found, match[1])
 		}
 	}
-	return false
-}
-
-func readFields(content []byte) (map[string]any, bool) {
-	documents, err := readDocuments(content)
-	if err != nil || len(documents) != 1 {
-		return nil, false
-	}
-	fields, isObject := documents[0].(map[string]any)
-	return fields, isObject
+	return found
 }
 
 func sameChart(before, after []byte) bool {
-	old, isOld := readFields(before)
-	updated, isNew := readFields(after)
-	if !isOld || !isNew {
+	old, oldErr := readNodes(before)
+	updated, newErr := readNodes(after)
+	if oldErr != nil || newErr != nil || len(old) != 1 || len(updated) != 1 {
 		return false
 	}
-	for _, fields := range []map[string]any{old, updated} {
-		for _, field := range describingFields {
-			delete(fields, field)
-		}
-		for _, field := range []string{versionField, appVersionField} {
-			if written, isText := fields[field].(string); fields[field] != nil && (!isText || !plainVersion.MatchString(written)) {
+	for _, fields := range []*yaml.Node{old[0], updated[0]} {
+		for _, version := range withoutFields(fields, versionField, appVersionField) {
+			if version.Kind != yaml.ScalarNode || !plainVersion.MatchString(version.Value) {
 				return false
 			}
-			delete(fields, field)
 		}
-		dependencies, _ := fields[dependenciesField].([]any)
-		for _, dependency := range dependencies {
-			if entry, isObject := dependency.(map[string]any); isObject {
-				delete(entry, versionField)
+		withoutFields(fields, describingFields...)
+		for index := 0; index+1 < len(fields.Content); index += 2 {
+			if fields.Content[index].Value == dependenciesField {
+				for _, dependency := range fields.Content[index+1].Content {
+					withoutFields(dependency, versionField)
+				}
 			}
 		}
 	}
-	return reflect.DeepEqual(old, updated)
+	return samePinned("", old[0], updated[0])
 }
 
-func applicationVersion(chart []byte) any {
-	fields, _ := readFields(chart)
-	return fields[appVersionField]
+func withoutFields(mapping *yaml.Node, names ...string) []*yaml.Node {
+	var kept, removed []*yaml.Node
+	for index := 0; mapping.Kind == yaml.MappingNode && index+1 < len(mapping.Content); index += 2 {
+		if slices.Contains(names, mapping.Content[index].Value) {
+			removed = append(removed, mapping.Content[index+1])
+			continue
+		}
+		kept = append(kept, mapping.Content[index], mapping.Content[index+1])
+	}
+	if mapping.Kind == yaml.MappingNode {
+		mapping.Content = kept
+	}
+	return removed
 }
 
 func sameSchema(before, after []byte) bool {
@@ -207,42 +206,55 @@ func withoutProse(schema any) any {
 // onlyPins reports whether two YAML files differ in nothing but the tags and
 // digests of images and the commits of remote bases.
 func onlyPins(before, after []byte) bool {
-	var documents [2][]any
-	for index, content := range [][]byte{before, after} {
-		decoded, err := readDocuments(content)
-		if err != nil {
-			return false
-		}
-		documents[index] = decoded
-	}
-	return samePinned("", documents[0], documents[1])
+	old, oldErr := readNodes(before)
+	updated, newErr := readNodes(after)
+	return oldErr == nil && newErr == nil && slices.EqualFunc(old, updated, func(first, second *yaml.Node) bool { return samePinned("", first, second) })
 }
 
-func samePinned(field string, before, after any) bool {
-	if reflect.DeepEqual(before, after) {
-		return true
+func readNodes(content []byte) ([]*yaml.Node, error) {
+	var found []*yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	for {
+		var document yaml.Node
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			return found, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, document.Content...)
 	}
-	switch old := before.(type) {
-	case map[string]any:
-		updated, isObject := after.(map[string]any)
-		if !isObject || len(old) != len(updated) {
-			return false
-		}
-		for key, child := range old {
-			if current, isThere := updated[key]; !isThere || !samePinned(key, child, current) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		updated, isList := after.([]any)
-		return isList && slices.EqualFunc(old, updated, func(first, second any) bool { return samePinned(field, first, second) })
-	case string:
-		updated, isText := after.(string)
-		return isText && isPin(field, old, updated)
-	default:
+}
+
+// samePinned compares the type and the text of every value. Whether a text is
+// quoted belongs to its type, because helm reads a plain no as false.
+func samePinned(field string, before, after *yaml.Node) bool {
+	isQuoted := func(node *yaml.Node) bool { return node.Style&^(yaml.FlowStyle|yaml.TaggedStyle) != 0 }
+	sameText := before.Value == after.Value && before.ShortTag() == after.ShortTag() && isQuoted(before) == isQuoted(after)
+	if before.Kind != after.Kind || before.Anchor != after.Anchor || len(before.Content) != len(after.Content) {
 		return false
 	}
+	if before.Kind == yaml.ScalarNode {
+		bothText := before.ShortTag() == textTag && after.ShortTag() == textTag
+		return sameText || bothText && before.Value != after.Value && isPin(field, before.Value, after.Value)
+	}
+	if !sameText {
+		return false
+	}
+	for index, child := range before.Content {
+		name := field
+		if before.Kind == yaml.MappingNode {
+			name = ""
+			if index%2 == 1 {
+				name = before.Content[index-1].Value
+			}
+		}
+		if !samePinned(name, child, after.Content[index]) {
+			return false
+		}
+	}
+	return true
 }
 
 func isPin(field, before, after string) bool {

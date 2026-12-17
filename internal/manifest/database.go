@@ -1,10 +1,14 @@
 package manifest
 
 import (
+	"encoding/base64"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 )
+
+const clusterCertificate = "ConfigMap/kube-root-ca.crt"
 
 var (
 	databaseAddress = regexp.MustCompile(`(?i)\b(postgres(ql)?|mysql|mariadb|mongodb|sqlserver|mssql|oracle|cockroachdb|clickhouse|cassandra|redis|rediss|jdbc:[a-z0-9]+|sqlite3?|ldaps?)(\+[a-z0-9]+)?:`)
@@ -34,15 +38,25 @@ func (a accessIndex) mayMigrate(candidate pair, spec any) string {
 			}
 		}
 	}
-	for reference := range configurationOf(spec) {
+	for _, reference := range slices.Sorted(maps.Keys(configurationOf(spec))) {
+		if strings.HasSuffix(reference, "/") || reference == clusterCertificate {
+			continue
+		}
 		if namesDatabase(reference[strings.Index(reference, "/")+1:]) {
 			return "it reads " + shownWord(reference)
+		}
+		if len(a.configuration[reference]) == 0 {
+			return "it reads " + shownWord(reference) + ", which is not part of the rendering"
 		}
 		for _, configuration := range a.configuration[reference] {
 			for _, field := range immutableDataFields {
 				entries, _ := configuration.content[field].(object)
 				for key, value := range entries {
-					if namesDatabase(key) || namesDatabase(keyMaterial.ReplaceAllString(text(value), "")) || databaseAddress.MatchString(text(value)) {
+					written := text(value)
+					if decoded, err := base64.StdEncoding.DecodeString(written); err == nil && configuration.kind == secretKind && field == "data" {
+						written = string(decoded)
+					}
+					if namesDatabase(key) || namesDatabase(keyMaterial.ReplaceAllString(written, "")) || databaseAddress.MatchString(written) {
 						return "it reads " + shownWord(reference) + ", which names one"
 					}
 				}

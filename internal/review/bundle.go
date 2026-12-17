@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -369,12 +370,30 @@ func describeNotes(material Material) string {
 // fit makes text readable and short enough for a prompt. It reports false
 // when anything was left out, here or before.
 func fit(text string) (fitted string, whole bool) {
-	text = strings.TrimSpace(Visible(text))
+	text = breakControlTokens(strings.TrimSpace(Visible(text)))
 	if text == "" {
 		return nothing, true
 	}
 	fitted = Cut(text, promptSectionLimit)
 	return fitted, !strings.Contains(fitted, cutNote)
+}
+
+// controlTokenShapes matches what chat templates use to mark the turns of a
+// conversation: <|name|> in either bar, <name>, </name> and <<name>>, and
+// [NAME] in capitals. It matches the shape and not a list, so that tokens of
+// templates that do not exist yet are covered too.
+var controlTokenShapes = regexp.MustCompile(
+	`<[|｜][^<>\n]{0,80}?[|｜]>|<<?/?[A-Za-z_]{1,40}(?:_[0-9]+)?>>?|\[/?[A-Z][A-Z_]{1,20}\]|\[[gs]MASK\]`)
+
+var controlTokenBreaks = strings.NewReplacer("<", "< ", "[", "[ ")
+
+// breakControlTokens puts a space after every opening bracket of a text that
+// has the shape of a chat control token. Some model servers read such tokens
+// even inside a message, where a stranger could end it and begin another that
+// looks like the system's. The text stays readable, and this is only applied
+// to what enters a prompt, never to the material that people read.
+func breakControlTokens(text string) string {
+	return controlTokenShapes.ReplaceAllStringFunc(text, controlTokenBreaks.Replace)
 }
 
 // Cut shortens text to at most limit bytes of whole characters and says so.

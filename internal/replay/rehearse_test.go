@@ -15,7 +15,7 @@ import (
 
 func bundleText(t *testing.T, rehearsal *replay.Rehearsal) string {
 	t.Helper()
-	encoded, err := json.Marshal(rehearsal.Bundle)
+	encoded, err := json.Marshal(rehearsal.Bundles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestTheBundleGivesNothingAway(t *testing.T) {
 					t.Errorf("the bundle holds %q", secret)
 				}
 			}
-			facts := rehearsal.Bundle.Facts
+			facts := rehearsal.Bundles[0].Facts
 			if !facts.CollectedAt.Equal(rehearsal.Case.AsOf) || len(facts.Pushes) != len(rehearsal.Case.Pushes) {
 				t.Errorf("facts = %+v", facts)
 			}
@@ -64,7 +64,7 @@ func TestWhatIsCutOffIsShownOrSaid(t *testing.T) {
 
 			rehearsal := synthetic(t, name)[0]
 			shown := strings.Contains(bundleText(t, rehearsal), hidden)
-			if !shown && len(rehearsal.Bundle.IncompleteQuestions()) == 0 {
+			if !shown && len(rehearsal.Bundles[0].IncompleteQuestions()) == 0 {
 				t.Error("a line that matters is missing and nothing says so")
 			}
 		})

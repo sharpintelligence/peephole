@@ -139,7 +139,9 @@ const (
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
-// the two commits.
+// the two commits. StaleImages and NotCompared are set for charts only;
+// NotCompared says why nobody looked for such images, and ChartRemarks what else
+// a person may want to know about them.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -154,6 +156,31 @@ type Update struct {
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+
+	StaleImages  []StaleImage `json:"stale_images,omitempty"`
+	NotCompared  []string     `json:"not_compared,omitempty"`
+	ChartRemarks []string     `json:"chart_remarks,omitempty"`
+}
+
+// DefaultOf says what a chart takes for the tag of an image it names.
+type DefaultOf string
+
+// What a default can be. The last two stand for an image without a tag.
+const (
+	DefaultTag        DefaultOf = "tag"
+	DefaultAppVersion DefaultOf = "appVersion"
+	DefaultVersion    DefaultOf = "version"
+)
+
+// StaleImage is an image that the repository pins beside an updated chart to
+// the default of the old chart, while the default moved from Old to New.
+type StaleImage struct {
+	Path string    `json:"path"`
+	Line int       `json:"line"`
+	Tag  string    `json:"tag"`
+	Of   DefaultOf `json:"of"`
+	Old  string    `json:"old"`
+	New  string    `json:"new"`
 }
 
 // Availability says what the registry answered about a version.

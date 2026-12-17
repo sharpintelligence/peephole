@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -153,8 +154,11 @@ func (c *Case) read(ctx context.Context, directory string) error {
 		return err
 	}
 	wanted := map[string]bool{}
+	hasChart := slices.ContainsFunc(c.Releases, func(release Release) bool { return release.Chart != nil })
+	var changed []string
 	for _, file := range c.changed {
 		wanted[file.Path] = true
+		changed = append(changed, file.Path)
 	}
 	for _, objection := range c.Expect.Objections {
 		for _, source := range objection.Sources {
@@ -163,7 +167,7 @@ func (c *Case) read(ctx context.Context, directory string) error {
 			}
 		}
 	}
-	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, wanted); err != nil {
+	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool { return wanted[path] || hasChart && chartimage.Beside(path, changed) }); err != nil {
 		return err
 	}
 	if err := c.matchFiles(recorded); err != nil {
@@ -400,6 +404,7 @@ func (r Release) problems(found *problemList) {
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)
+	found.require(r.Chart == nil || r.Datasource == facts.Helm, "releases: %s is no chart and cannot have one", r.Package)
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)

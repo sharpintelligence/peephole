@@ -94,3 +94,30 @@ func TestATagThatWentBackSaysWhenItLeft(t *testing.T) {
 		t.Errorf("notes = %q, reasons = %+v", decision.Notes, decision.Reasons)
 	}
 }
+
+func TestANoteSaysThatNobodyLookedBesideAChart(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.Helm, Package: "web", NewVersion: "2.0.0", NotCompared: []string{"a.yaml cannot be used", "b.yaml cannot be used"}, ChartRemarks: []string{"a remark"}})
+	want := "web 2.0.0: nobody looked for images that stayed at the old chart's default: a.yaml cannot be used; b.yaml cannot be used"
+	if decision := parse(t, policyText).Evaluate(snapshot, nil, now); !slices.Contains(decision.Notes, want) || !slices.Contains(decision.Notes, "web 2.0.0: a remark") {
+		t.Errorf("notes = %q", decision.Notes)
+	}
+}
+
+func TestAStaleImageIsExplainedByWhatWasRead(t *testing.T) {
+	t.Parallel()
+
+	for of, want := range map[facts.DefaultOf]string{
+		facts.DefaultTag:        "a.yaml:3 still has the image tag 1.0 beside the chart web; the chart's default image moved from 1.0 to 2.0",
+		facts.DefaultAppVersion: "a.yaml:3 still has the image tag 1.0 beside the chart web; the chart names this image without a tag, and its appVersion moved from 1.0 to 2.0",
+		facts.DefaultVersion:    "a.yaml:3 still has the image tag 1.0 beside the chart web; the chart names this image without a tag and has no appVersion, and its version moved from 1.0 to 2.0",
+	} {
+		snapshot := goodSnapshot()
+		snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.Helm, Package: "web", StaleImages: []facts.StaleImage{{Path: "a.yaml", Line: 3, Tag: "1.0", Of: of, Old: "1.0", New: "2.0"}}})
+		if !slices.ContainsFunc(parse(t, policyText).Evaluate(snapshot, nil, now).Reasons, func(reason policy.Reason) bool { return reason.Code == policy.PinLeftBehind && reason.Detail == want }) {
+			t.Errorf("%s is not explained", of)
+		}
+	}
+}

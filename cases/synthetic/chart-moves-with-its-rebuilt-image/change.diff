@@ -1,0 +1,11 @@
+diff --git a/deploy/granary/Chart.yaml b/deploy/granary/Chart.yaml
+index 5e983dc..7789e16 100644
+--- a/deploy/granary/Chart.yaml
++++ b/deploy/granary/Chart.yaml
+@@ -3,5 +3,5 @@ name: granary
+ version: 0.1.0
+ dependencies:
+   - name: granary
+-    version: 40.1.0
++    version: 40.2.0
+     repository: https://charts.example.test/granary

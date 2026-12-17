@@ -1,0 +1,43 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-unverified, not-allowed, not-covered, pin-left-behind, scan-impossible, soaking]
+  why: >-
+    The chart beacon 12.0.0 brings 1.9.0. The values of the wrapper chart still pin v1.8.2, which the
+    old chart used. The tag looks nothing like the version of the chart.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 183
+  title: "Update Helm release beacon to 12.0.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: c958ec4dcae6758620add1ffffbb621cbb7d974f}
+  base: {name: main, sha: b97828dc81ad52340459b178b25e6350597f8bc1}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: c958ec4dcae6758620add1ffffbb621cbb7d974f, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: c958ec4dcae6758620add1ffffbb621cbb7d974f, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: helm
+    package: "beacon"
+    version: "12.0.0"
+    availability: available
+    serves: sha256:cf65f750dee15f2b3729a8550072ffa1eccc37c6e76dbafc9582ce179e2d9eca
+    chart:
+      old:
+        app_version: "1.8.2"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""
+      new:
+        app_version: "1.9.0"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""

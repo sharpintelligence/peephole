@@ -248,17 +248,6 @@ func (w *Worker) compare(ctx context.Context, job Job, directory string) (*Repor
 	return report, nil
 }
 
-// describe keeps an old image whose distribution has no complete data:
-// missing findings there can only make more look introduced.
-func describe(platform string, old, current Scanned) advisory.Image {
-	old.SystemUnsupported = old.SystemProblem != nil
-	image := advisory.Image{Platform: platform, Old: old.Contents, New: current.Contents}
-	if old.Files != nil && current.Files != nil {
-		image.Programs = &advisory.Programs{Gone: rootfs.Gone(old.Files, current.Files), MissingAtStart: rootfs.MissingAtStart(old.Files, current.Files)}
-	}
-	return image
-}
-
 func (w *Worker) scanImage(ctx context.Context, image registry.Image, directory string) (scanned Scanned, err error) {
 	own, err := os.MkdirTemp(directory, "image-")
 	if err != nil {

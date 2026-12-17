@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"golang.org/x/mod/module"
 
@@ -33,6 +34,7 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 	if !claimed.IsZero() {
 		release.ClaimedAt = &claimed
 	}
+	release.TagsListedAt = r.now()
 	versions, err := r.modules.Versions(ctx, subject.Path)
 	if err != nil {
 		return release, moduleError(err)
@@ -41,7 +43,16 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 		return release, moduleError(err)
 	}
 	var later []candidate
+	var renamed []string
 	for _, other := range laterPatches(update.NewVersion, versions) {
+		name, err := r.modules.Name(ctx, module.Version{Path: subject.Path, Version: other})
+		if err != nil {
+			return release, moduleError(err)
+		}
+		if name != subject.Path {
+			renamed = append(renamed, other)
+			continue
+		}
 		at, err := r.modules.ClaimedTime(ctx, module.Version{Path: subject.Path, Version: other})
 		if err != nil {
 			return release, moduleError(err)
@@ -49,6 +60,21 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 		later = append(later, candidate{version: other, at: at})
 	}
 	release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, claimed, later)
+	if update.NamesRelease() {
+		usable := slices.DeleteFunc(slices.Clone(versions), func(listed string) bool { return slices.Contains(renamed, listed) })
+		keepNewer(update.NewVersion, usable, &release)
+	}
+	var kept []facts.NewerTag
+	for _, newer := range release.Newer {
+		withdrawn, err := r.modules.Retraction(ctx, module.Version{Path: subject.Path, Version: newer.Version}, versions)
+		if err != nil {
+			return release, moduleError(err)
+		}
+		if withdrawn == "" {
+			kept = append(kept, newer)
+		}
+	}
+	release.Newer = kept
 	return release, nil
 }
 

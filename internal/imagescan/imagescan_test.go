@@ -104,15 +104,18 @@ func goodFinding() object {
 func goodImage(platform string) object {
 	packages := []object{{"name": "deb:openssl", "version": "3.0", "origin": "openssl"}, {"name": "go-module:a", "version": ""}}
 	return object{
-		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}},
+		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}, "settings": []object{{"path": []string{"config", "User"}, "value": `"root"`}}},
 		"programs": object{"gone": []string{"curl"}},
+		"files":    object{"changed": []object{{"path": "/etc/ld.so.cache", "how": "content"}}, "total": 2, "replaced": 3},
 	}
 }
 
-func withPrograms(programs object) object {
-	image := goodImage("linux/amd64")
-	image["programs"] = programs
-	return image
+func inFirstImage(field string, value any) func(object) {
+	return func(body object) { body["images"].([]object)[0][field] = value }
+}
+
+func withPrograms(programs object) func(object) {
+	return inFirstImage("programs", programs)
 }
 
 func goodResult() object {
@@ -234,6 +237,10 @@ func TestTokenIsRequired(t *testing.T) {
 	}
 }
 
+func withFiles(total, replaced int, changed ...object) func(object) {
+	return inFirstImage("files", object{"changed": changed, "total": total, "replaced": replaced})
+}
+
 func TestResultIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -267,9 +274,20 @@ func TestResultIsRefused(t *testing.T) {
 		"unknown platform missing":     {set("not_offered", []string{"linux/s390x"}), http.StatusUnprocessableEntity},
 		"platform nobody asked for":    {set("images", []object{goodImage("linux/s390x")}), http.StatusUnprocessableEntity},
 		"new image without data":       {contents("system_unsupported", true), http.StatusUnprocessableEntity},
-		"program with control":         {set("images", []object{withPrograms(object{"gone": []string{"a\nb"}})}), http.StatusUnprocessableEntity},
-		"start with control":           {set("images", []object{withPrograms(object{"gone": []string{}, "missing_at_start": "a\nb"})}), http.StatusUnprocessableEntity},
-		"too many programs":            {set("images", []object{withPrograms(object{"gone": slices.Repeat([]string{"a"}, 50_001)})}), http.StatusUnprocessableEntity},
+		"program with control":         {withPrograms(object{"gone": []string{"a\nb"}}), http.StatusUnprocessableEntity},
+		"start with control":           {withPrograms(object{"gone": []string{}, "missing_at_start": "a\nb"}), http.StatusUnprocessableEntity},
+		"too many programs":            {withPrograms(object{"gone": slices.Repeat([]string{"a"}, 50_001)}), http.StatusUnprocessableEntity},
+		"setting with control":         {contents("settings", []object{{"path": []string{"os"}, "value": "a\nb"}}), http.StatusUnprocessableEntity},
+		"setting named with control":   {contents("settings", []object{{"path": []string{"config", "a\u202eb"}, "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting without a path":       {contents("settings", []object{{"path": []string{}, "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting that is too deep":     {contents("settings", []object{{"path": slices.Repeat([]string{"a"}, 5), "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting without a value":      {contents("settings", []object{{"path": []string{"os"}}}), http.StatusUnprocessableEntity},
+		"too many settings":            {contents("settings", slices.Repeat([]object{{"path": []string{"os"}, "value": "a"}}, 2001)), http.StatusUnprocessableEntity},
+		"file with control":            {withFiles(1, 0, object{"path": "/a\nb", "how": "added"}), http.StatusUnprocessableEntity},
+		"file that differs somehow":    {withFiles(1, 0, object{"path": "/a", "how": "harmless"}), http.StatusUnprocessableEntity},
+		"fewer files than listed":      {withFiles(0, 0, object{"path": "/a", "how": "added"}), http.StatusUnprocessableEntity},
+		"fewer than no files replaced": {withFiles(1, -1, object{"path": "/a", "how": "added"}), http.StatusUnprocessableEntity},
+		"too many files":               {withFiles(3000, 0, slices.Repeat([]object{{"path": "/a", "how": "added"}}, 2001)...), http.StatusUnprocessableEntity},
 		"old image missing":            {func(body object) { delete(body["images"].([]object)[0], "old") }, http.StatusUnprocessableEntity},
 		"no list of findings":          {contents("findings", nil), http.StatusUnprocessableEntity},
 		"no packages":                  {contents("packages", []object{}), http.StatusUnprocessableEntity},

@@ -1,0 +1,9 @@
+diff --git a/images/Dockerfile b/images/Dockerfile
+index 9314dbf..14109fc 100644
+--- a/images/Dockerfile
++++ b/images/Dockerfile
+@@ -1,3 +1,3 @@
+-FROM docker.io/acmeexample/bare:nonroot@sha256:e2911f6e2c29eb96e0fac5a0fb51804df4a2074f6a579584dfdaa549f7b39dd6
++FROM docker.io/acmeexample/bare:nonroot@sha256:253ebee3d04d49f4f50532b0e7f819db0613c78615e8cc753f6c5972843ccffd
+ COPY ledger /ledger
+ ENTRYPOINT ["/ledger"]

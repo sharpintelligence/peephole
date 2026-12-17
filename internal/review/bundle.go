@@ -21,7 +21,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 2
+	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
 	maxParts           = 4
@@ -31,10 +31,10 @@ const (
 	tooManyParts       = "they are too long to be asked about in parts"
 )
 
-//go:embed questions/v2/*.md.tmpl
+//go:embed questions/v3/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v2/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v3/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -103,13 +103,17 @@ type Gap struct {
 }
 
 // Finding is something code established that bears on a question. With an
-// Answer the question is not asked. Text is written by peephole. Detail can
-// repeat names chosen by strangers.
+// Answer the question is not asked. Text is written by peephole. Detail and
+// Added, the packages that are new in an image, can repeat names chosen by
+// strangers. With a Basis the finding counts only as long as the comparison of
+// two images has exactly this result.
 type Finding struct {
 	Question Question `json:"question"`
 	Answer   Reply    `json:"answer,omitempty"`
 	Text     string   `json:"text"`
 	Detail   string   `json:"detail,omitempty"`
+	Added    []string `json:"added,omitempty"`
+	Basis    string   `json:"basis,omitempty"`
 }
 
 // ObstacleKind says why a change is not given to a reviewer.
@@ -144,7 +148,9 @@ type Content struct {
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established. Mounted is nil if nobody looked for such files.
+// code established. Mounted is nil if nobody looked for such files. Rebuilt has
+// the numbers of the images, counted from 1 as in the facts, that have Contents
+// in place of release notes.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -153,6 +159,7 @@ type Material struct {
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
 	Contents     []Content     `json:"contents"`
+	Rebuilt      []int         `json:"rebuilt,omitempty"`
 }
 
 // Miss records a gap.
@@ -367,6 +374,7 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	Rebuilt    string
 	Looked     bool
 	Mounted    string
 	Withheld   string
@@ -390,7 +398,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material, data.Settings), MountedSection: describeMounted(material)}
 	for _, finding := range material.Findings {
-		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
+		if finding.Question == question && finding.Basis == "" && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
 		}
 	}
@@ -413,6 +421,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Rebuilt = describeRebuilt(material)
 	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
@@ -423,6 +432,8 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		if !whole {
 			miss(MountedSection, sectionCut)
 		}
+	}
+	if question == BreakingChanges || question == Migrations && data.Rebuilt != "" {
 		var details string
 		data.Contents, details = describeContents(material)
 		names, whole := fit(details)
@@ -433,6 +444,14 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	return data
 }
 
+func describeRebuilt(material Material) string {
+	var images []string
+	for _, number := range material.Rebuilt {
+		images = append(images, fmt.Sprintf("image %d", number))
+	}
+	return strings.Join(images, ", ")
+}
+
 func insideName(data promptData) string {
 	if data.Images {
 		return "what is inside the images"
@@ -440,26 +459,29 @@ func insideName(data promptData) string {
 	return "what is inside the actions"
 }
 
+func nounOf(update facts.Update) string {
+	if update.Datasource == facts.GitHubActions {
+		return "action"
+	}
+	return "image"
+}
+
 func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for index, update := range snapshot.Updates {
-		noun := "image"
-		if update.Datasource == facts.GitHubActions {
-			noun = "action"
-		}
-		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", noun, index+1, update.Datasource, update.Package,
+		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", nounOf(update), index+1, update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
 }
 
-// describeNewer names the newest release of the line of each image that is not at it.
+// describeNewer names the newest release of the line of each update that is not at it.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
 		if len(update.Release.Newer) > 0 {
-			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
 		}
 	}
 	if text.Len() == 0 {

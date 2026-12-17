@@ -16,10 +16,11 @@ const (
 )
 
 // buildList is the result of minimal version selection: the version of every
-// module in the graph, and the versions whose go.mod file took part.
+// module in the graph, and the versions whose go.mod file took part with what
+// each requires.
 type buildList struct {
 	selected map[string]string
-	loaded   map[module.Version]bool
+	loaded   map[module.Version][]module.Version
 }
 
 // step is a module whose go.mod file is read next. With all, everything
@@ -33,7 +34,7 @@ type step struct {
 // pruning. Every go.mod file it reads must have the hash go.sum names, so the
 // proxy cannot choose the outcome. It runs nothing and reads no source code.
 func (a analysis) selectVersions(ctx context.Context, file moduleFile, sums checksums) (buildList, error) {
-	list := buildList{selected: map[string]string{}, loaded: map[module.Version]bool{}}
+	list := buildList{selected: map[string]string{}, loaded: map[module.Version][]module.Version{}}
 	read := map[module.Version]dependency{}
 	planned := map[step]bool{}
 	var steps []step
@@ -63,7 +64,7 @@ func (a analysis) selectVersions(ctx context.Context, file moduleFile, sums chec
 				return buildList{}, refuse("%s needs Go %s, and go.mod is for %s", current.version, found.goText, file.goText)
 			}
 			read[current.version] = found
-			list.loaded[current.version] = true
+			list.loaded[current.version] = found.requires
 			if err := list.checkSize(a); err != nil {
 				return buildList{}, err
 			}
@@ -83,6 +84,11 @@ func (a analysis) selectVersions(ctx context.Context, file moduleFile, sums chec
 		}
 	}
 	return list, nil
+}
+
+func (l buildList) hasLoaded(version module.Version) bool {
+	_, loaded := l.loaded[version]
+	return loaded
 }
 
 func (l buildList) require(a analysis, version module.Version) error {

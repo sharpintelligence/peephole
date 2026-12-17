@@ -44,6 +44,7 @@ jobs:
       PEEPHOLE_TEST_REQUIRE_SANDBOX: "true"
       PEEPHOLE_HELM: ${{ github.workspace }}/bin/render-tools/helm
       PEEPHOLE_KUSTOMIZE: ${{ github.workspace }}/bin/render-tools/kustomize
+      PEEPHOLE_SYFT: ${{ github.workspace }}/bin/scan-tools/syft
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +69,8 @@ jobs:
           exit 1
       - name: Get the pinned helm and kustomize
         run: docker build --target render-tools --output type=local,dest=bin/render-tools .
+      - name: Get the pinned Syft
+        run: docker build --target scan-tools --output type=local,dest=bin/scan-tools .
       - name: Test with at least 95% coverage
         run: |
           go test -race -coverprofile=coverage.out ./...

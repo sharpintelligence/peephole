@@ -44,7 +44,7 @@ func newTools(t *testing.T, files map[string]string) tools {
 	made.syft = made.script(t, "syft", `
 case "$1" in
 version) cat "$ANSWERS/syft-version" ;;
-scan) test -f "$ANSWERS/inventory" || { echo "cannot read image" >&2; exit 1; }; cp "$ANSWERS/inventory" "${5#syft-json=}" ;;
+scan) env > "$ANSWERS/syft-environment"; test -f "$ANSWERS/inventory" || { echo "cannot read image" >&2; exit 1; }; cp "$ANSWERS/inventory" "${5#syft-json=}" ;;
 esac`)
 	made.grype = made.script(t, "grype", `
 case "$1 $2" in
@@ -264,6 +264,71 @@ func TestScanReadsTheFiles(t *testing.T) {
 	for _, broken := range [][2]string{{source, `"x"`}, {`{"metadata": {"config": "eA=="}}`, `[{}]`}} {
 		if _, err := scan(broken[0], broken[1]); err == nil {
 			t.Errorf("%v was accepted", broken)
+		}
+	}
+}
+
+func TestScanReadsWhatCanBeComparedLater(t *testing.T) {
+	t.Parallel()
+
+	scan := func(version, digest, date string) imagescan.Scanned {
+		config := base64.StdEncoding.EncodeToString([]byte(`{"os": "linux", "config": {"User": "app"}}`))
+		shadow := base64.StdEncoding.EncodeToString([]byte("root:*:" + date + ":0:99999:7:::\n"))
+		list := base64.StdEncoding.EncodeToString([]byte("/.\n/bin\n/bin/bash\n/bin/rbash\n"))
+		made := newTools(t, map[string]string{"matches": debianMatch, "inventory": `{"distro": {"id": "debian"}, "artifacts": [
+			{"name": "bash", "version": "` + version + `", "type": "deb", "metadata": {"files": [{"path": "/bin/bash", "digest": {"algorithm": "md5", "value": "md5 ` + digest + `"}}, {"digest": {}}, 7]}},
+			{"name": "tool", "version": "` + version + `", "type": "npm", "metadata": {"files": [{"path": "/srv/tool"}, {"path": "/srv/module"}]}}
+		], "source": {"metadata": {"config": "` + config + `"}}, "files": [
+			{"location": {"path": "/bin"}, "metadata": {"mode": 1000000777, "type": "SymbolicLink", "linkDestination": "usr/bin"}},
+			{"location": {"path": "/usr/bin/bash"}, "metadata": {"mode": 755, "type": "RegularFile"}, "digests": [{"algorithm": "sha256", "value": "` + digest + `"}, {"algorithm": "md5", "value": "md5 ` + digest + `"}]},
+			{"location": {"path": "/srv/module"}, "metadata": {"mode": 755, "type": "RegularFile"}, "digests": [{"algorithm": "sha256", "value": "` + digest + `"}]},
+			{"location": {"path": "/srv/tool"}, "metadata": {"mode": 755, "type": "RegularFile", "userID": ` + digest + `, "groupID": 2}, "digests": [{"algorithm": "sha256", "value": "0"}]},
+			{"location": {"path": "/usr/bin/rbash"}, "metadata": {"mode": 1000000777, "type": "SymbolicLink", "linkDestination": "bash` + version + `"}},
+			{"location": {"path": "/usr/bin/other"}, "metadata": {"mode": 1000000777, "type": "SymbolicLink", "linkDestination": "bash` + version + `"}},
+			{"location": {"path": "/var/lib/dpkg/info/bash:amd64.list"}, "metadata": {"mode": 644, "type": "RegularFile"}, "digests": [{"algorithm": "sha256", "value": "0"}], "contents": "` + list + `"},
+			{"location": {"path": "/srv/unread"}, "metadata": {"mode": 755, "type": "RegularFile"}},
+			{"location": {"path": "/etc/shadow"}, "metadata": {"mode": 640, "type": "RegularFile"}, "digests": [{"algorithm": "sha256", "value": "` + digest + `"}], "contents": "` + shadow + `"}
+		]}`})
+		scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		environment, err := os.ReadFile(filepath.Join(made.directory, "syft-environment"))
+		if err != nil || !strings.Contains(string(environment), "SYFT_FILE_METADATA_DIGESTS=sha256,md5,sha1\n") || !strings.Contains(string(environment), "SYFT_FILE_CONTENT_GLOBS=/etc/apt/sources.list.d/debian.sources,") {
+			t.Errorf("Syft was not asked for digests and content: %s, error %v", environment, err)
+		}
+		return scanned
+	}
+	old, current := scan("1", "10", "20000"), scan("2", "11", "20400")
+	if len(old.Settings) != 2 || old.Settings[0].Value != `"app"` || !slices.Equal(old.Settings[1].Path, []string{"os"}) {
+		t.Errorf("settings = %v", old.Settings)
+	}
+	changed, replaced := rootfs.CompareFiles(old.Files, current.Files, advisory.Moved(old.Packages, current.Packages))
+	want := []rootfs.FileChange{{Path: "/etc/shadow", How: rootfs.OtherDates}, {Path: "/srv/module", How: rootfs.OtherContent}, {Path: "/srv/tool", How: rootfs.OtherProperties}, {Path: "/srv/unread", How: rootfs.OtherContent}, {Path: "/usr/bin/other", How: rootfs.OtherContent}, {Path: "/usr/bin/rbash", How: rootfs.Redirected}}
+	if !slices.Equal(changed, want) || replaced != 1 {
+		t.Errorf("changed = %+v and %d replaced, want %+v", changed, replaced, want)
+	}
+}
+
+func TestScanKnowsTheChecksumsOfAlpine(t *testing.T) {
+	t.Parallel()
+
+	scan := func(version, sum, listed string) imagescan.Scanned {
+		made := newTools(t, map[string]string{"matches": debianMatch, "inventory": `{"distro": {"id": "alpine"}, "artifacts": [
+			{"name": "zlib", "version": "` + version + `", "type": "apk", "metadata": {"files": [{"path": "/usr/lib/libz.so.1", "digest": {"value": "` + listed + `"}}]}}
+		], "source": {"metadata": {"config": "e30="}}, "files": [
+			{"location": {"path": "/usr/lib/libz.so.1"}, "metadata": {"mode": 755, "type": "RegularFile"}, "digests": [{"algorithm": "sha256", "value": "` + sum + `"}, {"algorithm": "sha1", "value": "` + sum + `"}]}
+		]}`})
+		scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scanned
+	}
+	old := scan("1.3.2-r0", "00", "Q1AA==")
+	for listed, want := range map[string]int{"Q1/w==": 1, "Q1AA==": 0, "": 0} {
+		if _, replaced := rootfs.CompareFiles(old.Files, scan("1.3.2-r1", "ff", listed).Files, map[string]bool{"apk:zlib": true}); replaced != want {
+			t.Errorf("%q: %d explained, want %d", listed, replaced, want)
 		}
 	}
 }

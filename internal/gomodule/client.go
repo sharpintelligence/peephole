@@ -110,6 +110,17 @@ func (c *Client) ClaimedTime(ctx context.Context, version module.Version) (time.
 	return info.Time, nil
 }
 
+// Name returns the path that a version gives itself in its go.mod file. It is
+// another one than that of the module if the module was renamed, and the go
+// command then refuses the version.
+func (c *Client) Name(ctx context.Context, version module.Version) (string, error) {
+	content, err := c.ModuleFile(ctx, version)
+	if err != nil {
+		return "", err
+	}
+	return modfile.ModulePath(content), nil
+}
+
 // Versions lists the tagged versions of a module.
 func (c *Client) Versions(ctx context.Context, path string) ([]string, error) {
 	content, err := c.ask(ctx, path, "/@v/list", "", "", maxResponseBytes)

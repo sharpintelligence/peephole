@@ -1,0 +1,21 @@
+diff --git a/deploy/larder.yaml b/deploy/larder.yaml
+index b0bb678..102e296 100644
+--- a/deploy/larder.yaml
++++ b/deploy/larder.yaml
+@@ -14,6 +14,6 @@ spec:
+     spec:
+       containers:
+         - name: larder
+-          image: ghcr.io/acme-example/larder:v3.4.0@sha256:fd64f7bdaabbf8b59858c3c3f367b0210af7d6e7cff06e75e2091c43f6c4dccf
++          image: ghcr.io/acme-example/larder:v3.4.1@sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+           env:
+             - {name: LARDER_STORE, value: "postgres"} # the database of the shop, no file
+diff --git a/images/Dockerfile b/images/Dockerfile
+index bf1449e..30e9cb2 100644
+--- a/images/Dockerfile
++++ b/images/Dockerfile
+@@ -1,3 +1,3 @@
+-FROM docker.io/acmeexample/plainos:24.04@sha256:4d7828da07ec3804936e769895602fe7f15c6aac5179242a0df7cc0b3be607db
++FROM docker.io/acmeexample/plainos:24.04@sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+ COPY report.sh /usr/local/bin/report.sh
+ ENTRYPOINT ["/usr/local/bin/report.sh"]

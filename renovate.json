@@ -1,4 +1,63 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "enabledManagers": ["copier"]
+  "enabledManagers": [
+    "copier",
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "helm version in the Dockerfile",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "^ARG HELM_VERSION=(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "helm/helm",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "kustomize version in the Dockerfile",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "^ARG KUSTOMIZE_VERSION=(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "kubernetes-sigs/kustomize",
+      "extractVersionTemplate": "^kustomize/v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Syft in the Dockerfile and the release workflow",
+      "managerFilePatterns": [
+        "/^Dockerfile$/",
+        "/^\\.github/workflows/release\\.yml$/"
+      ],
+      "matchStrings": [
+        "^ARG SYFT_VERSION=(?<currentValue>[0-9.]+)$",
+        "syft-version: v(?<currentValue>[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "anchore/syft",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Grype version in the Dockerfile",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "^ARG GRYPE_VERSION=(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "anchore/grype",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ]
 }

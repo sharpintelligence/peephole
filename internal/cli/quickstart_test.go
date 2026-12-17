@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/cli"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/programtest"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/runnerapi"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -44,9 +45,7 @@ func codeBlock(t *testing.T, documentation, heading string) string {
 
 func writeProgram(t *testing.T, name, text string) {
 	t.Helper()
-	if err := os.WriteFile(name, []byte(text), 0o700); err != nil { //nolint:gosec // the test runs it
-		t.Fatal(err)
-	}
+	programtest.Write(t, name, text)
 }
 
 // Runs the two documented commands and the documented script as they are

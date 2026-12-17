@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"embed"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -366,7 +367,7 @@ func describeNotes(material Material) string {
 	entries := make([]string, len(material.ReleaseNotes))
 	total := 0
 	for index, note := range material.ReleaseNotes {
-		entries[index] = Visible(fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text))
+		entries[index] = fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text)
 		total += len(entries[index])
 	}
 	if total > promptSectionLimit {
@@ -380,12 +381,61 @@ func describeNotes(material Material) string {
 // fit makes text readable and short enough for a prompt. It reports false
 // when anything was left out, here or before.
 func fit(text string) (fitted string, whole bool) {
-	text = strings.TrimSpace(Visible(text))
+	text = Visible(breakControlTokens(strings.TrimSpace(text)))
 	if text == "" {
 		return nothing, true
 	}
 	fitted = Cut(text, promptSectionLimit)
 	return fitted, !strings.Contains(fitted, cutNote)
+}
+
+const (
+	angleBrackets = "<＜〈⟨"
+	addedSpace    = " "
+)
+
+var (
+	squareStarts = regexp.MustCompile(`([\[［])(\||e~\[|/?[A-Z][A-Z_]{1,20}[\]］]|[gs]MASK[\]］]|[A-Za-z][A-Za-z_]*[0-9]+[\]］])`)
+	squareEnds   = regexp.MustCompile(`([\]］])([~!<])`)
+	spaceRemover = strings.NewReplacer("< ", "<", "＜ ", "＜", "〈 ", "〈", "⟨ ", "⟨", "[ ", "[", "［ ", "［", "] ", "]", "］ ", "］")
+)
+
+// breakControlTokens puts a space after an opening angle bracket, unless a
+// space, another angle bracket or an equals sign follows, and after the square
+// bracket forms that chat templates use. Some model servers read control
+// tokens such as <|im_end|>, <|turn>, <seed:bos>, ]~b] or [|endofturn|] even
+// inside a message, where a stranger could end it and begin another that
+// looks like the system's. Not describing what stands inside the brackets
+// covers templates that do not exist yet. Full-width look-alikes of the
+// brackets are treated the same way. The text stays readable, the prompt says
+// what was added, and this is only applied to what enters a prompt, never to
+// the material that people read.
+func breakControlTokens(text string) string {
+	var builder strings.Builder
+	runes := []rune(text)
+	for index, character := range runes {
+		builder.WriteRune(character)
+		if !strings.ContainsRune(angleBrackets, character) || index+1 == len(runes) {
+			continue
+		}
+		if next := runes[index+1]; !unicode.IsSpace(next) && next != '=' && !strings.ContainsRune(angleBrackets, next) {
+			builder.WriteString(addedSpace)
+		}
+	}
+	broken := squareStarts.ReplaceAllString(builder.String(), "$1"+addedSpace+"$2")
+	return squareEnds.ReplaceAllString(broken, "$1"+addedSpace+"$2")
+}
+
+// RestoreSource undoes the spaces that breakControlTokens added to a source
+// that a reviewer copied from a prompt, where a path or an address can hold
+// such a token. It only does so when the source without them would have been
+// shown exactly like that.
+func RestoreSource(source string) string {
+	candidate := spaceRemover.Replace(source)
+	if candidate != source && breakControlTokens(candidate) == source {
+		return candidate
+	}
+	return source
 }
 
 // Cut shortens text to at most limit bytes of whole characters and says so.

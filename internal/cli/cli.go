@@ -41,6 +41,9 @@ Commands:
   serve --config <file>             watch pull requests and report decisions
   render-worker [listen address]    render charts and kustomizations for another peephole
   config validate --config <file>   check the configuration and its policy file
+  scan-token                        create a token for a scan worker
+  scan-worker --server <url> --token-file <file> --work-dir <directory>
+                                    scan container images for a peephole server
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -64,6 +67,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runRenderWorker(ctx, rest, stderr)
 	case sandbox.EnterCommand:
 		return sandbox.Enter(strings.Join(rest, " "), stderr)
+	case scanTokenCommand:
+		return runScanToken(rest, stdout, stderr)
+	case scanWorkerCommand:
+		return runScanWorker(ctx, rest, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
 	case helpCommand, shortHelpFlag, longHelpFlag:

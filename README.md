@@ -12,7 +12,7 @@ Early, and in shadow mode only. `peephole serve` watches repositories, checks ev
 
 Only container images pinned by tag and digest in deployment manifests, Compose files and Dockerfiles can be approved. Changes to package manifests and lock files, chart versions, CI workflows, secrets and everything else go to a person, because no check covers them yet.
 
-There is no reviewer and no advisory scan yet, and both are required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
+There is no reviewer yet, and one is required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
 
 ## Use
 
@@ -21,7 +21,7 @@ peephole config validate --config config.yaml
 peephole serve --config config.yaml
 ```
 
-It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md), [how it decides](docs/architecture.md) and [which updates cannot be rolled back](docs/rollback.md).
+It needs a Postgres database and read access to the repositories. Container images are scanned by a separate worker. See the [configuration reference](docs/configuration.md), [how it decides](docs/architecture.md), [image scans](docs/scanning.md) and [which updates cannot be rolled back](docs/rollback.md).
 
 ## Build and test
 
@@ -33,6 +33,7 @@ just check      # format, vet, lint, actionlint, tidy, tests
 just coverage   # tests with the 95% coverage gate CI enforces
 just build      # writes bin/peephole
 just image      # container image, needs docker
+just scan-worker-image
 just vuln       # govulncheck
 ```
 

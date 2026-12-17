@@ -48,6 +48,9 @@ const (
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
+	MoreVulnerable      Code = "more-vulnerable"
+	PackagesUnjudged    Code = "packages-unjudged"
+	ProgramMissing      Code = "program-missing"
 )
 
 // Codes of the checks on a reviewer's verdict.
@@ -104,6 +107,9 @@ var compiledChecks = []compiledCheck{
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
+	{MoreVulnerable, Hold, examination.moreVulnerable},
+	{PackagesUnjudged, Hold, examination.packagesUnjudged},
+	{ProgramMissing, Hold, examination.programMissing},
 }
 
 var (
@@ -387,21 +393,6 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 		longest = max(longest, time.Duration(*rule.Soak))
 	}
 	return longest
-}
-
-func (e examination) advisoriesUnscanned() []string {
-	return one(e.snapshot.Advisories == nil, "no advisory scan covers this update")
-}
-
-func (e examination) advisoryIntroduced() []string {
-	if e.snapshot.Advisories == nil {
-		return nil
-	}
-	var found []string
-	for _, advisory := range e.snapshot.Advisories.Introduced {
-		found = append(found, fmt.Sprintf("%s (%s) in %s", advisory.ID, advisory.Severity, advisory.Package))
-	}
-	return found
 }
 
 func describe(update facts.Update) string {

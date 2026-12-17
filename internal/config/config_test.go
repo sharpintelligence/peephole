@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
+	tokenHash  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	policyText = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 )
 
@@ -32,6 +34,15 @@ func TestParseFillsInDefaults(t *testing.T) {
 	}
 	if parsed.Mode != config.Shadow || parsed.Listen != ":8080" || parsed.Interval() != 5*time.Minute || parsed.Comments.Enabled || parsed.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("config = %+v", parsed)
+	}
+}
+
+func TestParseScan(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "scan: {token_hashes: [" + tokenHash + "]}\n"))
+	if err != nil || !slices.Equal(parsed.Scan.Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Errorf("config = %+v, error = %v", parsed, err)
 	}
 }
 
@@ -87,6 +98,11 @@ func TestParseRefuses(t *testing.T) {
 		{"no worker", "version: 1\n", "version: 1\nrendering: {}\n", "rendering.worker_url"},
 		{"rendering of another repository", "version: 1\n", "version: 1\nrendering: {worker_url: http://worker.example, repositories: {acme/other: []}}\n", "not listed in repositories"},
 		{"bad rendering rule", "version: 1\n", "version: 1\nrendering: {worker_url: http://worker.example, repositories: {acme/shop: [{chart: a}, {}]}}\n", "acme/shop: entry 2: needs exactly one"},
+		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
+		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
+		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},
+		{"platform twice", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [linux/amd64, linux/amd64]}\n", "scan.platforms"},
+		{"no platforms", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: []}\n", "scan.platforms"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

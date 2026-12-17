@@ -1,0 +1,465 @@
+// Package anchore scans images with Syft, which lists the packages in an
+// image, and Grype, which looks them up in a vulnerability database. Both run
+// as child processes of the scan worker.
+package anchore
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
+)
+
+const (
+	maxOutputBytes    = 512 << 20
+	maxDiagnostics    = 2 << 10
+	killDelay         = 5 * time.Second
+	fileMode          = 0o600
+	inventoryFile     = "inventory.json"
+	matchesFile       = "matches.json"
+	probeFile         = "probe.json"
+	probeMatchesFile  = "probe-matches.json"
+	probeVersion      = "0"
+	distroNamespace   = ":distro:"
+	distroAlertPrefix = "distro-"
+	exploitedProvider = "kev"
+	permissionDigits  = 3
+	decimalBase       = 10
+	webScheme         = "https://"
+)
+
+var (
+	sourceArchive = regexp.MustCompile(`^(.+)-[^-]+-[^-]+\.src\.rpm$`)
+
+	// probeNames are packages so common and so often vulnerable that any
+	// maintained data about a distribution has entries for one of them.
+	probeNames = []string{"curl", "expat", "glibc", "openssl"}
+
+	// spellings lists the kinds of package whose name can be written in several ways.
+	spellings = map[string]facts.Datasource{"python": facts.PyPI, "rust-crate": facts.Crates}
+
+	fixStates = map[string]facts.FixState{"fixed": facts.FixAvailable, "not-fixed": facts.NoFix, "wont-fix": facts.WillNotFix}
+
+	severities = map[string]facts.Severity{
+		"critical": facts.Critical, "high": facts.High, "medium": facts.Moderate, "low": facts.Low, "negligible": facts.Low,
+	}
+)
+
+// Scanner runs Syft and Grype.
+type Scanner struct {
+	Syft     string
+	Grype    string
+	Versions string
+	// DatabaseDirectory keeps Grype's database between scans.
+	DatabaseDirectory string
+}
+
+// New finds out the versions of both tools.
+func New(ctx context.Context, syft, grype, databaseDirectory string) (*Scanner, error) {
+	scanner := &Scanner{Syft: syft, Grype: grype, DatabaseDirectory: databaseDirectory}
+	var names []string
+	for _, tool := range []struct{ name, path string }{{"syft", syft}, {"grype", grype}} {
+		output, err := scanner.run(ctx, databaseDirectory, tool.path, "version", "--output", "json")
+		if err != nil {
+			return nil, err
+		}
+		var described struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(output, &described); err != nil || described.Version == "" {
+			return nil, fmt.Errorf("%s does not say its version", tool.name)
+		}
+		names = append(names, tool.name+" "+described.Version)
+	}
+	scanner.Versions = strings.Join(names, ", ")
+	return scanner, nil
+}
+
+// Name implements imagescan.Scanner.
+func (s *Scanner) Name() string {
+	return s.Versions
+}
+
+// Prepare implements imagescan.Scanner. A failed update is no problem as long as the database is recent enough.
+func (s *Scanner) Prepare(ctx context.Context, notBefore time.Time) (time.Time, error) {
+	_, updateErr := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "update", "--quiet")
+	output, err := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "status", "--output", "json")
+	if err != nil {
+		return time.Time{}, errors.Join(imagescan.ErrDatabaseOutdated, updateErr, err)
+	}
+	var status struct {
+		Built time.Time `json:"built"`
+		Valid bool      `json:"valid"`
+	}
+	if err := json.Unmarshal(output, &status); err != nil || !status.Valid || status.Built.Before(notBefore) {
+		return time.Time{}, errors.Join(imagescan.ErrDatabaseOutdated, updateErr, err)
+	}
+	return status.Built, nil
+}
+
+type inventory struct {
+	content   map[string]json.RawMessage
+	artifacts []map[string]any
+}
+
+// Scan implements imagescan.Scanner.
+func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.Scanned, error) {
+	inventoryPath := filepath.Join(scratch, inventoryFile)
+	if _, err := s.run(ctx, scratch, s.Syft, "scan", "oci-dir:"+layout, "--quiet", "--output", "syft-json="+inventoryPath); err != nil {
+		return imagescan.Scanned{}, err
+	}
+	var listed inventory
+	if err := readJSON(inventoryPath, &listed.content); err != nil {
+		return imagescan.Scanned{}, err
+	}
+	if err := json.Unmarshal(listed.content["artifacts"], &listed.artifacts); err != nil {
+		return imagescan.Scanned{}, fmt.Errorf("inventory: %w", err)
+	}
+	packages, err := listed.packages()
+	if err != nil {
+		return imagescan.Scanned{}, err
+	}
+	files, err := listed.files()
+	if err != nil {
+		return imagescan.Scanned{}, err
+	}
+	matched, err := s.match(ctx, scratch, inventoryPath, matchesFile)
+	if err != nil {
+		return imagescan.Scanned{}, err
+	}
+	problem, err := s.checkDistribution(ctx, scratch, listed, matched)
+	if err != nil {
+		return imagescan.Scanned{}, err
+	}
+	findings, err := matched.findings()
+	if err != nil {
+		return imagescan.Scanned{}, err
+	}
+	return imagescan.Scanned{Contents: advisory.Contents{Packages: packages, Findings: findings}, SystemProblem: problem, Files: files}, nil
+}
+
+// files reads the file tree and the configuration of the image. Syft writes
+// the permissions as a decimal number with the digits of the octal one.
+func (i inventory) files() (*rootfs.Image, error) {
+	var source struct {
+		Metadata struct {
+			Config []byte `json:"config"`
+		} `json:"metadata"`
+	}
+	var configuration struct {
+		Config rootfs.Config `json:"config"`
+	}
+	var entries []struct {
+		Location struct {
+			Path string `json:"path"`
+		} `json:"location"`
+		Metadata struct {
+			Mode   int    `json:"mode"`
+			Type   string `json:"type"`
+			Target string `json:"linkDestination"`
+		} `json:"metadata"`
+	}
+	if i.content["files"] == nil || i.content["source"] == nil {
+		return nil, nil
+	}
+	if err := errors.Join(json.Unmarshal(i.content["source"], &source), json.Unmarshal(i.content["files"], &entries)); err != nil {
+		return nil, fmt.Errorf("files: %w", err)
+	}
+	if len(source.Metadata.Config) == 0 || len(entries) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(source.Metadata.Config, &configuration); err != nil {
+		return nil, fmt.Errorf("image configuration: %w", err)
+	}
+	image := rootfs.New(configuration.Config)
+	for _, entry := range entries {
+		switch entry.Metadata.Type {
+		case "RegularFile", "HardLink":
+			image.AddFile(entry.Location.Path, executable(entry.Metadata.Mode))
+		case "SymbolicLink":
+			image.AddLink(entry.Location.Path, entry.Metadata.Target)
+		}
+	}
+	return image, nil
+}
+
+func executable(mode int) bool {
+	for range permissionDigits {
+		if mode%decimalBase%2 == 1 {
+			return true
+		}
+		mode /= decimalBase
+	}
+	return false
+}
+
+func (i inventory) packages() ([]advisory.Package, error) {
+	if len(i.artifacts) == 0 {
+		return nil, imagescan.ErrNoPackages
+	}
+	var packages []advisory.Package
+	for _, artifact := range i.artifacts {
+		kind, name, version := text(artifact, "type"), text(artifact, "name"), text(artifact, "version")
+		if kind == "" || name == "" {
+			return nil, errors.New("a package has no name or no kind")
+		}
+		if strings.ContainsFunc(version, func(character rune) bool { return !unicode.IsPrint(character) }) {
+			version = ""
+		}
+		entry := advisory.Package{Name: packageName(kind, name), Version: version}
+		if isSystemPackage(artifact) {
+			entry.Origin = originOf(artifact, name)
+		}
+		packages = append(packages, entry)
+	}
+	return packages, nil
+}
+
+// originOf returns the source package. Each distribution records it in its own field, and leaves it out if the name is the same.
+func originOf(artifact map[string]any, name string) string {
+	metadata, _ := artifact["metadata"].(map[string]any)
+	if match := sourceArchive.FindStringSubmatch(text(metadata, "sourceRpm")); match != nil {
+		return match[1]
+	}
+	return cmp.Or(text(metadata, "source"), text(metadata, "originPackage"), text(metadata, "basePackage"), name)
+}
+
+func text(fields map[string]any, name string) string {
+	value, _ := fields[name].(string)
+	return value
+}
+
+type matches struct {
+	Matches *[]match `json:"matches"`
+	Distro  struct {
+		Name string `json:"name"`
+	} `json:"distro"`
+	Descriptor struct {
+		Database struct {
+			Providers map[string]json.RawMessage `json:"providers"`
+		} `json:"db"`
+	} `json:"descriptor"`
+	AlertsByPackage []struct {
+		Alerts []struct {
+			Type string `json:"type"`
+		} `json:"alerts"`
+	} `json:"alertsByPackage"`
+}
+
+type match struct {
+	Vulnerability vulnerability   `json:"vulnerability"`
+	Related       []vulnerability `json:"relatedVulnerabilities"`
+	Artifact      struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	} `json:"artifact"`
+}
+
+type vulnerability struct {
+	ID        string `json:"id"`
+	Source    string `json:"dataSource"`
+	Namespace string `json:"namespace"`
+	Severity  string `json:"severity"`
+	Fix       struct {
+		State string `json:"state"`
+	} `json:"fix"`
+	Exploited []json.RawMessage `json:"knownExploited"`
+}
+
+func (s *Scanner) match(ctx context.Context, scratch, inventoryPath, outputName string) (matches, error) {
+	outputPath := filepath.Join(scratch, outputName)
+	if _, err := s.run(ctx, scratch, s.Grype, "sbom:"+inventoryPath, "--quiet", "--output", "json", "--file", outputPath); err != nil {
+		return matches{}, err
+	}
+	var found matches
+	if err := readJSON(outputPath, &found); err != nil {
+		return matches{}, err
+	}
+	if found.Matches == nil {
+		return matches{}, errors.New("the scanner gave no list of matches")
+	}
+	if _, listed := found.Descriptor.Database.Providers[exploitedProvider]; !listed {
+		return matches{}, errors.New("the vulnerability database does not say what is known to be exploited")
+	}
+	return found, nil
+}
+
+// checkDistribution says whether Grype has data for the distribution of an
+// image. If it has none, it reports no vulnerability and no error, which would
+// look like a clean image. So if nothing matched, the same distribution is
+// asked about very old versions of common packages.
+func (s *Scanner) checkDistribution(ctx context.Context, scratch string, packages inventory, found matches) (problem, err error) {
+	position := slices.IndexFunc(packages.artifacts, isSystemPackage)
+	switch {
+	case position < 0:
+		return nil, nil
+	case found.Distro.Name == "":
+		return imagescan.ErrUnsupportedSystem, nil
+	case found.hasDistributionAlert():
+		return imagescan.ErrExpiredSystem, nil
+	case found.matchedDistribution():
+		return nil, nil
+	}
+	probePath := filepath.Join(scratch, probeFile)
+	if err := packages.writeProbe(packages.artifacts[position], probePath); err != nil {
+		return nil, err
+	}
+	probed, err := s.match(ctx, scratch, probePath, probeMatchesFile)
+	if err != nil {
+		return nil, err
+	}
+	if !probed.matchedDistribution() {
+		return imagescan.ErrUnsupportedSystem, nil
+	}
+	return nil, nil
+}
+
+func isSystemPackage(artifact map[string]any) bool {
+	return slices.Contains(advisory.SystemKinds, text(artifact, "type"))
+}
+
+func (m matches) hasDistributionAlert() bool {
+	for _, entry := range m.AlertsByPackage {
+		for _, alert := range entry.Alerts {
+			if strings.HasPrefix(alert.Type, distroAlertPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m matches) matchedDistribution() bool {
+	return slices.ContainsFunc(*m.Matches, func(found match) bool { return strings.Contains(found.Vulnerability.Namespace, distroNamespace) })
+}
+
+func (i inventory) writeProbe(template map[string]any, path string) error {
+	var artifacts []map[string]any
+	for _, name := range probeNames {
+		artifacts = append(artifacts, map[string]any{
+			"id": name, "name": name, "version": probeVersion, "type": template["type"], "language": "",
+			"foundBy": template["foundBy"], "locations": []any{}, "licenses": []any{}, "cpes": []any{}, "purl": "",
+		})
+	}
+	encoded, err := json.Marshal(artifacts)
+	if err != nil {
+		return err
+	}
+	probe := map[string]json.RawMessage{"artifacts": encoded, "artifactRelationships": json.RawMessage("[]")}
+	for _, kept := range []string{"distro", "source", "descriptor", "schema"} {
+		probe[kept] = i.content[kept]
+	}
+	content, err := json.Marshal(probe)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, content, fileMode)
+}
+
+func (m matches) findings() ([]advisory.Finding, error) {
+	findings := []advisory.Finding{}
+	for _, found := range *m.Matches {
+		if found.Vulnerability.ID == "" || found.Artifact.Name == "" || found.Artifact.Type == "" {
+			return nil, errors.New("a match has no vulnerability or no package")
+		}
+		finding := advisory.Finding{
+			ID: found.Vulnerability.ID, Package: packageName(found.Artifact.Type, found.Artifact.Name), Severity: severityOf(found),
+			Exploited: isExploited(found), Fix: fixOf(found),
+		}
+		if strings.HasPrefix(found.Vulnerability.Source, webScheme) {
+			finding.URL = found.Vulnerability.Source
+		}
+		for _, related := range found.Related {
+			if related.ID != finding.ID && !slices.Contains(finding.Aliases, related.ID) {
+				finding.Aliases = append(finding.Aliases, related.ID)
+			}
+		}
+		findings = append(findings, finding)
+	}
+	return findings, nil
+}
+
+func packageName(kind, name string) string {
+	if datasource, known := spellings[kind]; known {
+		name = datasource.Canonical(name)
+	}
+	return kind + ":" + name
+}
+
+func isExploited(found match) bool {
+	return slices.ContainsFunc(append([]vulnerability{found.Vulnerability}, found.Related...), func(source vulnerability) bool { return len(source.Exploited) > 0 })
+}
+
+func fixOf(found match) facts.FixState {
+	if state, known := fixStates[found.Vulnerability.Fix.State]; known {
+		return state
+	}
+	return facts.FixUnknown
+}
+
+// severityOf prefers what the distribution says, because it knows how the package was built.
+func severityOf(found match) facts.Severity {
+	for _, source := range append([]vulnerability{found.Vulnerability}, found.Related...) {
+		if severity, rated := severities[strings.ToLower(source.Severity)]; rated {
+			return severity
+		}
+	}
+	return facts.Unrated
+}
+
+func readJSON(path string, out any) error {
+	file, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	if err := json.NewDecoder(io.LimitReader(file, maxOutputBytes)).Decode(out); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return nil
+}
+
+type limitedBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(data []byte) (int, error) {
+	if room := b.limit - b.Len(); room > 0 {
+		b.Buffer.Write(data[:min(room, len(data))])
+	}
+	return len(data), nil
+}
+
+func (s *Scanner) run(ctx context.Context, directory, binary string, arguments ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, binary, arguments...) //nolint:gosec // the binary is set by the operator and the arguments are built here
+	command.Dir = directory
+	command.WaitDelay = killDelay
+	command.Env = []string{
+		"HOME=" + directory, "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory, "XDG_CONFIG_HOME=" + directory,
+		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=", "GRYPE_CHECK_FOR_APP_UPDATE=false",
+		"GRYPE_DB_CACHE_DIR=" + s.DatabaseDirectory, "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false",
+	}
+	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &limitedBuffer{limit: maxDiagnostics}
+	command.Stdout, command.Stderr = output, diagnostics
+	if err := command.Run(); err != nil {
+		return nil, fmt.Errorf("%s: %w: %s", filepath.Base(binary), err, strings.TrimSpace(diagnostics.String()))
+	}
+	return output.Bytes(), nil
+}

@@ -54,6 +54,7 @@ type Config struct {
 	Comments     Comments             `yaml:"comments"`
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
+	Scan         *Scan                `yaml:"scan"`
 	Rendering    *Rendering           `yaml:"rendering"`
 }
 
@@ -155,6 +156,7 @@ func (c *Config) applyDefaults() {
 	if c.GitHub.APIURL == "" {
 		c.GitHub.APIURL = defaultAPIURL
 	}
+	c.Scan.applyDefaults()
 }
 
 func (c *Config) problems() []string {
@@ -176,7 +178,7 @@ func (c *Config) problems() []string {
 		require(!seen[strings.ToLower(repository)], "repositories: %q is listed twice", repository)
 		seen[strings.ToLower(repository)] = true
 	}
-	return slices.Concat(found, c.GitHub.problems(), c.Rendering.problems(seen))
+	return slices.Concat(found, c.GitHub.problems(), c.Scan.problems(), c.Rendering.problems(seen))
 }
 
 func (r *Rendering) problems(watched map[string]bool) []string {

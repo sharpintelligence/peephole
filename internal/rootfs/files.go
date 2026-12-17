@@ -72,6 +72,14 @@ const (
 	OtherComments    ChangeKind = "comments"
 )
 
+// Documentation is a file below DocumentationDirectory that an updated
+// package lists, and that nobody can execute. It took the place of a link and
+// has its listed checksum, or the image leaves it out now.
+const Documentation ChangeKind = "documentation"
+
+// DocumentationDirectory is where packages put what only people read.
+const DocumentationDirectory = "/usr/share/doc/"
+
 // Kinds of change of the one directory that may come and go. There is nothing
 // in it, and its mode and owner are those of Debian.
 const (
@@ -82,7 +90,7 @@ const (
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
 	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Missing, Claimed,
-	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty,
+	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty, Documentation,
 }
 
 // FileChange is one path that differs.
@@ -123,17 +131,23 @@ func (i *Image) IsClear() bool {
 
 // reaches reports whether a path leads to something that is there.
 func (i *Image) reaches(name string) bool {
+	_, found := i.behind(name)
+	return found
+}
+
+// behind follows links to what a path leads to.
+func (i *Image) behind(name string) (entry Entry, found bool) {
 	for range maxLinks {
 		if entry, found := i.entries[name]; found && entry.Type != Link {
-			return true
+			return entry, true
 		}
 		next, linked := i.follow(name)
 		if !linked {
-			return false
+			return Entry{}, false
 		}
 		name = next
 	}
-	return false
+	return Entry{}, false
 }
 
 // claims are the packages that list a path, each with the checksum it lists.
@@ -356,7 +370,28 @@ func (p comparedPath) removed() ChangeKind {
 	if p.allMoved(p.before.owners) && len(p.after.owners) == 0 && p.before.entry.canBeCompared() {
 		return byUpdate
 	}
+	if p.isDocumentation() && p.wasRead() {
+		return Documentation
+	}
 	return Removed
+}
+
+// isDocumentation is true below DocumentationDirectory for what the same
+// updated packages listed before and still list.
+func (p comparedPath) isDocumentation() bool {
+	return strings.HasPrefix(p.name, DocumentationDirectory) && p.allMoved(p.after.owners) && p.sameOwners()
+}
+
+// wasRead reports whether the old image had a file here that nobody can
+// execute, or a link to one or to nothing. A link to a directory would lead to
+// whatever is in there.
+func (p comparedPath) wasRead() bool {
+	target, found := p.before.image.behind(p.name)
+	return !found || target.isPlain()
+}
+
+func (p comparedPath) sameOwners() bool {
+	return maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true })
 }
 
 func (p comparedPath) changed() ChangeKind {
@@ -366,9 +401,11 @@ func (p comparedPath) changed() ChangeKind {
 		return Redirected
 	case old.same(current):
 		return ""
+	case old.Type == Link && p.isDocumentation() && p.wasRead() && current.isPlain() && current.User == 0 && current.Group == 0 && current.isListed(p.after.owners):
+		return Documentation
 	case !old.sameProperties(current):
 		return OtherProperties
-	case p.allMoved(p.after.owners) && !maps.EqualFunc(p.before.owners, p.after.owners, func(string, string) bool { return true }):
+	case p.allMoved(p.after.owners) && !p.sameOwners():
 		return Claimed
 	case p.allMoved(p.after.owners):
 		if current.Type == Link && !p.before.leadsToItsPackage(p.name) {

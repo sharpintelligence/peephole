@@ -111,7 +111,8 @@ func (i *Image) runs(program string) bool {
 // programs returns everything the image can start: names found through PATH,
 // and paths, also those through a linked directory such as /bin and those
 // relative to the working directory. In the root directory only its own files
-// are named that way.
+// are named that way. Links outside of these directories are named below
+// DocumentationDirectory, where a text can take their place.
 func (i *Image) programs() []string {
 	found := map[string]bool{}
 	names := map[string]bool{}
@@ -125,6 +126,9 @@ func (i *Image) programs() []string {
 	}
 	for name := range i.links {
 		names[path.Base(name)] = true
+		if strings.HasPrefix(name, DocumentationDirectory) && i.has(name) {
+			found[name] = true
+		}
 	}
 	directories := append(slices.Clone(usualDirectories), i.searchPath()...)
 	for name := range names {

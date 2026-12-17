@@ -56,7 +56,7 @@ var familiarStart = []string{
 // absentValues mean the same as no entry.
 var absentValues = []string{"null", `""`, "[]", "{}", "false"}
 
-// harmlessFiles are written anew by every build of an image, with what has to
+// harmlessFiles differ between honest builds of an image, with what has to
 // be known about their content. What the databases among them say about
 // packages is compared as packages.
 var harmlessFiles = map[string][]rootfs.ChangeKind{
@@ -368,6 +368,9 @@ func newPackageRecords(image Image) packageRecords {
 func (p packageRecords) allow(change rootfs.FileChange) bool {
 	if expected, listed := harmlessFiles[change.Path]; listed {
 		return slices.Contains(expected, change.How)
+	}
+	if change.How == rootfs.Documentation {
+		return strings.HasPrefix(change.Path, rootfs.DocumentationDirectory)
 	}
 	name := packageversion.Debian + kindSeparator + recordedPackage(change.Path)
 	_, existed := p.old[name]

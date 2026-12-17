@@ -55,7 +55,7 @@ func TestAnExplainedRebuildNeedsNoReleaseNotes(t *testing.T) {
 			}
 			texts := contentTexts(found)
 			for _, want := range []string{
-				"image 1: 1 files differ that belong to no updated package, and every build of an image writes them anew: /var/lib/dpkg/status (content) on linux/amd64",
+				"image 1: 1 files differ in a way that is on the fixed list of harmless differences: /var/lib/dpkg/status (content) on linux/amd64",
 				`image 1: 1 entries of its configuration differ that only describe the build: created "1".."2" on linux/amd64`,
 				"image 1: 12 files belong to packages that are new or have another version; what changed in them is not known: ",
 			} {

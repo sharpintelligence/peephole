@@ -87,7 +87,7 @@ func renderImages(scans []facts.UpdateAdvisories) string {
 		case scan.Rebuild.Explained() && scan.Rebuild.Identical:
 			text.WriteString("  - no file, program, package or setting differs from the old image on the platforms that are scanned; not known is whether extended attributes such as capabilities changed\n")
 		case scan.Rebuild.Explained():
-			text.WriteString("  - newer or added packages of the same distribution release explain every difference to the old image; not known is what changed inside them, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed\n")
+			text.WriteString("  - newer or added packages of the same distribution release explain every difference to the old image that is not on the fixed list of harmless ones; not known is what changed inside them, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed\n")
 			writeAdded(&text, scan.Changes)
 		}
 		writeStatements(&text, "", scan.Lost)

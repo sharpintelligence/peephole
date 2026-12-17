@@ -93,13 +93,14 @@ For everything else:
 | Devices, pipes and sockets | There are none. Nobody knows what is behind them. |
 | Other files | Every file is the same, or on the list below |
 
-Being on the list is not enough. Apart from the two exceptions in it, the file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
+Being on the list is not enough. Apart from the exceptions in it, the file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
 
 | File | Expected |
 | --- | --- |
 | Logs of `apk`, `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
 | What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
 | `/etc/debian_version`, if `base-files` was updated | text |
+| A file below `/usr/share/doc` that an updated package listed before and still lists | it took the place of a link, has its listed checksum, belongs to root and cannot be executed, or the image leaves it out now. What was there before could not be executed either: a link that led to a program or a directory counts. |
 | `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
 | `/var/cache/debconf/tmp.ci`, only if it comes or goes | an empty directory of root with the mode `0775` |
 | `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. **The rest is not checked.** Only `ldconfig` reads this file, to save time when it looks at libraries again. Programs are started and libraries loaded without it. It differs between builds of Ubuntu. |
@@ -207,6 +208,7 @@ These fields serve the comparison of [new content under the same tag](#new-conte
   | `missing` | An updated package lists it, and neither image has it |
   | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
   | `archive`, `added-archive`, `gone-archive` | `/var/log/apt/eipp.log.xz` is an xz archive of text before and after, or where it exists |
+  | `documentation` | A file below `/usr/share/doc` took the place of a link, or is left out now, see below |
   | `added-empty`, `gone-empty` | `/var/cache/debconf/tmp.ci` comes or goes, as an empty directory with the owner and mode Debian gives it |
   | `library-scan` | The notes of `ldconfig` about the libraries it saw, before and after |
   | `generator` | The cache of `ldconfig`, and only the version of the program that wrote it differs |

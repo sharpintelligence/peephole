@@ -53,6 +53,8 @@ type Snapshot struct {
 	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
+	Labels         []string        `json:"labels,omitempty"`
+	Rollback       *RollbackReport `json:"rollback,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
 }
 
@@ -100,12 +102,15 @@ const (
 )
 
 // Check is a check run, commit status or workflow run. AppID is 0 when GitHub
-// does not say which application reported it.
+// does not say which application reported it. CreatorID is the account that
+// set a commit status, as GitHub reports it, and 0 for anything else or when
+// GitHub does not say; an App that sets a status appears as its bot account.
 type Check struct {
-	Name  string     `json:"name"`
-	AppID int64      `json:"app_id,omitempty"`
-	State CheckState `json:"state"`
-	URL   string     `json:"url,omitempty"`
+	Name      string     `json:"name"`
+	AppID     int64      `json:"app_id,omitempty"`
+	CreatorID int64      `json:"creator_id,omitempty"`
+	State     CheckState `json:"state"`
+	URL       string     `json:"url,omitempty"`
 }
 
 // Datasource names where a package is published.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,7 @@ type PullRequest struct {
 	ClosedAt       *time.Time
 	Commits        int
 	ChangedFiles   int
+	Labels         []string
 }
 
 type pullResponse struct {
@@ -66,6 +68,9 @@ type pullResponse struct {
 	ChangedFiles int            `json:"changed_files"`
 	Head         branchResponse `json:"head"`
 	Base         branchResponse `json:"base"`
+	Labels       []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
 type branchResponse struct {
@@ -78,11 +83,15 @@ type branchResponse struct {
 }
 
 func (p pullResponse) pullRequest() PullRequest {
+	var labels []string
+	for _, label := range p.Labels {
+		labels = append(labels, label.Name)
+	}
 	return PullRequest{
 		Number: p.Number, Title: p.Title, Description: p.Body, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
 		Author: p.User, HeadSHA: p.Head.SHA, HeadBranch: p.Head.Ref, HeadRepository: p.Head.Repo.FullName,
 		BaseSHA: p.Base.SHA, BaseBranch: p.Base.Ref, BaseRepository: p.Base.Repo.FullName, DefaultBranch: p.Base.Repo.DefaultBranch,
-		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles,
+		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles, Labels: labels,
 	}
 }
 
@@ -266,6 +275,7 @@ type checkRunsResponse struct {
 type statusesResponse struct {
 	TotalCount int `json:"total_count"`
 	Statuses   []struct {
+		ID        int64     `json:"id"`
 		Context   string    `json:"context"`
 		State     string    `json:"state"`
 		URL       string    `json:"target_url"`
@@ -358,11 +368,13 @@ func (c *Client) checkRuns(ctx context.Context, repository, sha string) ([]Timed
 
 func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedCheck, error) {
 	var checks []TimedCheck
+	var ids []int64
 	total := 0
 	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "status")...)
 	err := eachPage(ctx, c, repository, address, func(page statusesResponse) bool {
 		total = page.TotalCount
 		for _, status := range page.Statuses {
+			ids = append(ids, status.ID)
 			checks = append(checks, TimedCheck{
 				Check:     facts.Check{Name: status.Context, State: statusState(status.State), URL: status.URL},
 				StartedAt: status.CreatedAt, FinishedAt: status.CreatedAt,
@@ -373,7 +385,51 @@ func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedC
 	if err != nil {
 		return nil, err
 	}
-	return checks, complete(checks, total)
+	if err := complete(checks, total); err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(checks, func(check TimedCheck) bool { return check.State == facts.CheckPending }) {
+		if err := c.creators(ctx, repository, sha, checks, ids); err != nil {
+			return nil, err
+		}
+	}
+	return checks, nil
+}
+
+type statusListEntry struct {
+	ID      int64 `json:"id"`
+	Creator *struct {
+		ID int64 `json:"id"`
+	} `json:"creator"`
+}
+
+// creators finds out who set each pending status. The combined status of a
+// commit does not say; the list of its statuses does, as the account that
+// created each one, where an App appears as its bot account. Both answers
+// carry the id of a status, so the account is the one of exactly the status
+// that was judged, even if another has been set since. A status that the list
+// does not hold, or that has no creator, stays unknown, which holds a pull
+// request.
+func (c *Client) creators(ctx context.Context, repository, sha string, checks []TimedCheck, ids []int64) error {
+	creators := map[int64]int64{}
+	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "statuses")...)
+	err := eachPage(ctx, c, repository, address, func(page []statusListEntry) bool {
+		for _, status := range page {
+			if status.Creator != nil {
+				creators[status.ID] = status.Creator.ID
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	for index := range checks {
+		if checks[index].State == facts.CheckPending {
+			checks[index].CreatorID = creators[ids[index]]
+		}
+	}
+	return nil
 }
 
 func (c *Client) workflowRuns(ctx context.Context, repository, sha string) ([]TimedCheck, error) {

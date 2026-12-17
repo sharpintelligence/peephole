@@ -73,6 +73,27 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	}
 }
 
+func TestRollbackIsReported(t *testing.T) {
+	t.Parallel()
+
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{}, 1); strings.Contains(text, "Rollback") {
+		t.Errorf("a rollback that was not analysed is reported:\n%s", text)
+	}
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: facts.NewRollbackReport()}, 1); !strings.Contains(text, "**Rollback**: reversible\n") {
+		t.Errorf("comment =\n%s", text)
+	}
+	report := facts.NewRollbackReport(facts.RollbackReason{Code: facts.CRDAdded, Source: "deploy/`web", Detail: "@maintainer"})
+	for index := range 30 {
+		report.Raise(facts.RollbackReason{Code: facts.ResourceRemoved, Detail: strings.Repeat("x", index)})
+	}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Rollback: report}, 1)
+	for _, want := range []string{"**Rollback**: not-reversible\n", "- crd-added: `deploy/'web: @maintainer`\n", "- and 6 more\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the comment lacks %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestRenderAdvisories(t *testing.T) {
 	t.Parallel()
 

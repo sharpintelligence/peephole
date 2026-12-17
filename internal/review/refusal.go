@@ -24,6 +24,7 @@ const (
 	Malformed          RefusalCode = "malformed"
 	UnsupportedMerge   RefusalCode = "unsupported-merge"
 	Internal           RefusalCode = "internal"
+	Outdated           RefusalCode = "outdated"
 )
 
 // Refusal is a request that changed nothing, and why.

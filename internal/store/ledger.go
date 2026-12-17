@@ -14,7 +14,7 @@ import (
 // The time is the database's own minus the age of the answer, which keeps a
 // wrong clock of one replica out of the ledger.
 func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.writeOnce(ctx, `
 		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, pushed_at)
 		VALUES ($1, $2, $3, $4, $5, now() - $6::interval, now() - $6::interval, $7)
 		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET

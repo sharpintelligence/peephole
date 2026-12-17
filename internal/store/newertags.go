@@ -16,7 +16,7 @@ import (
 func (s *Store) SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error) {
 	name, number := clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion)
 	absent := map[string]time.Time{}
-	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `
 			INSERT INTO newer_tags (package, version, tag, absent_at)
 			SELECT $1, $2, tag, (SELECT listed_at FROM tag_listings WHERE package = $1 AND version = $2) FROM unnest($3::text[]) AS tag

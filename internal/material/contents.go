@@ -12,6 +12,10 @@ import (
 const (
 	contentsSame     = "image %d: the scanner found no difference in packages or programs"
 	contentsBalance  = "image %d: vulnerabilities: %s"
+	actionPlaces     = "action %d: it is used in %d places here"
+	actionLoads      = "action %d: it runs %d other actions or images"
+	actionMovable    = "action %d: %d of them are not pinned to their content, so they can change at any time"
+	actionSame       = "action %d: no file of its repository differs"
 	contentsUnjudged = "image %d: the scanner could not judge %d things"
 )
 
@@ -30,6 +34,10 @@ var changeTexts = map[facts.ImageChangeKind]string{
 // notes. Whoever publishes the image chooses the names.
 func addContents(material *review.Material, snapshot facts.Snapshot) {
 	for index, update := range snapshot.Updates {
+		if update.Action != nil {
+			addActionContents(material, index+1, update)
+			continue
+		}
 		scan, scanned := snapshot.Advisories.For(update)
 		if !scanned || scan.Unscanned != "" {
 			continue
@@ -54,5 +62,35 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 		if len(scan.NotJudged) > 0 {
 			add(fmt.Sprintf(contentsUnjudged, number, len(scan.NotJudged)), scan.NotJudged, len(scan.NotJudged))
 		}
+	}
+}
+
+// addActionContents tells the reviewer how two versions of an action differ.
+// Whoever publishes the action chooses the names.
+func addActionContents(material *review.Material, number int, update facts.Update) {
+	action := *update.Action
+	add := func(text string, names []string, total int) {
+		material.Contents = append(material.Contents, review.Content{Text: text, Names: names, Total: total})
+	}
+	if len(action.Differences) == 0 {
+		add(fmt.Sprintf(actionSame, number), nil, 0)
+	}
+	for _, difference := range action.Differences {
+		add(fmt.Sprintf("action %d: %s", number, difference.Sentence()), difference.Names, difference.Total)
+	}
+	var places []string
+	for _, use := range update.Uses {
+		inputs := "no input"
+		if len(use.Inputs) > 0 {
+			inputs = strings.Join(use.Inputs, " and ")
+		}
+		places = append(places, use.Place()+" sets "+inputs)
+	}
+	add(fmt.Sprintf(actionPlaces, number, len(places)), places, len(places))
+	if len(action.Loads) > 0 {
+		add(fmt.Sprintf(actionLoads, number, len(action.Loads)), action.Loads, len(action.Loads))
+	}
+	if len(action.Movable) > 0 {
+		add(fmt.Sprintf(actionMovable, number, len(action.Movable)), action.Movable, len(action.Movable))
 	}
 }

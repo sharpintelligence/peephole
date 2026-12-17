@@ -1,0 +1,9 @@
+{
+  "status": "identical",
+  "ahead_by": 0,
+  "behind_by": 0,
+  "total_commits": 0,
+  "merge_base_commit": {
+    "sha": "409a78585f16b1cb5a75497118d8054c35839b01"
+  }
+}

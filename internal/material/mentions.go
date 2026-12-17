@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -32,6 +33,7 @@ const (
 	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
 	mentionsTooLarge  = "a file is too large to search"
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
+	mentionsLines     = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
 	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
@@ -41,7 +43,7 @@ const (
 	mentionsExcluded  = "the repository leaves files out of its archive"
 	mentionsSubmodule = "the files of a submodule were not searched"
 
-	stillPinned = "%s:%d still has the old version of %s"
+	stillPinned = "%s still has the old version of %s"
 )
 
 // relevance orders lines: what still names the old version or digest is most
@@ -226,16 +228,23 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsBinary, name)
 		return found
 	}
+	if change.IsYAML(name) && !change.LinesAgree(content) {
+		material.Miss(review.MentionsSection, mentionsLines, name)
+		return found
+	}
 	found.relevance = level
 	lines := strings.Split(string(content), "\n")
 	chosen := chooseLines(material, name, lines, wanted, changed)
+	if change.IsWorkflow(name) {
+		chosen = inPlace(content, chosen)
+	}
 	settings = withoutBlank(lines, settings, chosen)
 	if len(settings) > maxMentionsPerFile {
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
-		isSetting := slices.Contains(settings, index)
+		_, isSetting := slices.BinarySearch(settings, index)
 		text, whole := clip(review.Visible(strings.TrimSuffix(lines[index], "\r")))
 		if !whole && (isSetting || wanted.relevanceOf(lines[index]) > unrelated || changed && belongsTogether.MatchString(lines[index])) {
 			material.Miss(review.MentionsSection, mentionsLineCut, name)
@@ -261,10 +270,27 @@ func settingsIn(name string, content []byte, updates []facts.Update) []int {
 	return slices.Compact(found)
 }
 
-// withoutBlank keeps the settings that say something and are not shown anyway.
+// inPlace adds the lines that lines of a workflow need to keep their place. One
+// of another job or step would otherwise look like one of the step before it.
+func inPlace(content []byte, indexes []int) []int {
+	lines := make([]int, len(indexes))
+	for position, index := range indexes {
+		lines[position] = index + 1
+	}
+	all := slices.Clone(indexes)
+	for _, line := range usage.Keys(content, lines) {
+		all = append(all, line-1)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// withoutBlank keeps the settings that say something and are not among the
+// chosen ones, which are in order.
 func withoutBlank(lines []string, settings, chosen []int) []int {
 	return slices.DeleteFunc(settings, func(index int) bool {
-		return strings.TrimSpace(lines[index]) == "" || slices.Contains(chosen, index)
+		_, shown := slices.BinarySearch(chosen, index)
+		return shown || strings.TrimSpace(lines[index]) == ""
 	})
 }
 

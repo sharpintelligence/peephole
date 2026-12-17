@@ -33,14 +33,8 @@ func withoutAddress(err error) error {
 // Public reports whether everyone can read a repository. It keeps peephole's
 // credential from being used to read a private repository that a stranger named.
 func (c *Client) Public(ctx context.Context, credentialRepository, name string) (bool, error) {
-	var repository struct {
-		Private    *bool  `json:"private"`
-		Visibility string `json:"visibility"`
-	}
-	if _, err := c.get(ctx, credentialRepository, c.endpoint(nil, repositoryEndpoint(name)...), &repository); err != nil {
-		return false, fmt.Errorf("read repository: %w", err)
-	}
-	return repository.Private != nil && !*repository.Private && repository.Visibility == publicVisibility, nil
+	repository, err := c.Upstream(credentialRepository).Repository(ctx, name)
+	return repository.Public, err
 }
 
 // BranchHead returns the newest commit of a branch.

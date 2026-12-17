@@ -171,7 +171,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
-The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+For an action these are the steps that use it, the job of each without its other steps, and everything outside `jobs`. Other steps and jobs are left out, and so is a workflow that calls this one; the prompt says so. If a line of another job is shown because of a comment or a version, the keys and the starts of the list items it stands under are shown with it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
@@ -189,8 +189,8 @@ An update that needs more than 4 parts, or has a release that does not fit by it
 
 Some updates are not offered at all and go to a person:
 
-- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.
@@ -208,7 +208,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
-`contents` is what the [image scan](scanning.md) found when it compared the old and the new image. `text` is written by peephole and holds only counts. `names` come from inside the image, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
+`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
 
 If GitHub does not answer, nothing is offered until it does.
 

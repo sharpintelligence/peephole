@@ -1,4 +1,4 @@
-// Package upstream asks the registry of an image, chart or Go module what it says about
+// Package upstream asks the registry of an image, chart, Go module or GitHub Action what it says about
 // one version: when it was published, whether it was withdrawn or quickly
 // replaced, and whether the pinned content is what it published.
 package upstream
@@ -46,6 +46,7 @@ const DockerHub = "https://hub.docker.com"
 type Resolver struct {
 	http      *http.Client
 	dockerHub string
+	actions   Actions
 	modules   *gomodule.Client
 	now       func() time.Time
 
@@ -113,6 +114,9 @@ func (r *Resolver) lookup(ctx context.Context, update facts.Update) (facts.Relea
 	}
 	if update.Datasource == facts.Helm {
 		return r.helm(ctx, update)
+	}
+	if update.Datasource == facts.GitHubActions && r.actions != nil {
+		return r.action(ctx, update)
 	}
 	if update.Datasource == facts.Go && r.modules != nil {
 		return r.goModule(ctx, update)

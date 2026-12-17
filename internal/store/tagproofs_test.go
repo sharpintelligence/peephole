@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
@@ -45,18 +47,67 @@ func TestTheFirstUseOfAGitTagIsRemembered(t *testing.T) {
 	}
 }
 
+// An older version that still runs during an upgrade opens reviews without
+// recording the tags they rest on.
+func TestAReviewWithoutRememberedTagsStartsAgain(t *testing.T) {
+	t.Parallel()
+
+	for name, approve := range map[string]bool{"waiting": false, "approved": true} {
+		d := newDesk(t)
+		assignment := d.claim(t)
+		if approve {
+			if err := d.submit(t, assignment); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.save(t, func(*facts.Snapshot) {})
+		if verdict, err := d.database.Verdict(t.Context(), storetest.Snapshot(7).Subject); err != nil || (verdict != nil) != approve {
+			t.Fatalf("%s: the verdict of a review with remembered tags: %+v, %v", name, verdict, err)
+		}
+		if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET tags_remembered = DEFAULT`); err != nil {
+			t.Fatal(err)
+		}
+		d.save(t, func(*facts.Snapshot) {})
+		if verdict, err := d.database.Verdict(t.Context(), storetest.Snapshot(7).Subject); err != nil || verdict != nil {
+			t.Errorf("%s: verdict = %+v, %v", name, verdict, err)
+		}
+		if err := d.submit(t, assignment); err == nil {
+			t.Errorf("%s: the claim still counts", name)
+		}
+		if state, err := d.database.SetOffered(t.Context(), storetest.Lease(t, d.database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {
+			t.Errorf("%s: review state = %+v, %v", name, state, err)
+		}
+	}
+}
+
+func TestAHoldStaysWithoutRememberedTags(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	if err := d.deliver(t, d.claim(t), review.Hold, review.LowRisk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET tags_remembered = DEFAULT`); err != nil {
+		t.Fatal(err)
+	}
+	d.save(t, func(*facts.Snapshot) {})
+	if verdict, err := d.database.Verdict(t.Context(), storetest.Snapshot(7).Subject); err != nil || verdict == nil || verdict.Recommendation != review.Hold {
+		t.Errorf("verdict = %+v, %v", verdict, err)
+	}
+}
+
 func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	t.Parallel()
 
 	database, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
 	storetest.Offer(t, database, storetest.Snapshot(7))
-	for _, statement := range []string{`DROP TABLE git_tag_proofs`, `DELETE FROM schema_migrations WHERE name LIKE '%git_tag_proofs%'`} {
+	for _, statement := range []string{`DROP TABLE git_tag_proofs`, `ALTER TABLE reviews DROP COLUMN tags_remembered`, `DELETE FROM schema_migrations WHERE name LIKE '%git_tag_proofs%' OR name LIKE '%tags_remembered%'`} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 1 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 2 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {

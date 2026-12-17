@@ -78,6 +78,14 @@ func LongNotes(tb testing.TB, pool *pgxpool.Pool, versions ...string) {
 	}
 }
 
+// ExpireClaims lets every open claim expire now.
+func ExpireClaims(tb testing.TB, pool *pgxpool.Pool) {
+	tb.Helper()
+	if _, err := pool.Exec(tb.Context(), `UPDATE review_claims SET expires_at = clock_timestamp() WHERE used_at IS NULL AND expires_at > clock_timestamp()`); err != nil {
+		tb.Fatal(err)
+	}
+}
+
 // Report is a verdict document that supports a merge of Snapshot.
 func Report() map[string]any {
 	answer := func(reply string) map[string]any {

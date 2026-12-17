@@ -125,6 +125,9 @@ func TestWhatKeepsARebuildFromBeingExplained(t *testing.T) {
 		"new record of a known one":  {file("/var/lib/dpkg/info/libc6.symbols", rootfs.AddedText), facts.FilesDiffer, "/var/lib/dpkg/info/libc6.symbols (added-text)"},
 		"script of an updated one":   {file("/var/lib/dpkg/info/libc6.postinst", rootfs.OtherText), facts.FilesDiffer, "/var/lib/dpkg/info/libc6.postinst (text)"},
 		"file claimed by another":    {file("/usr/bin/bash", rootfs.Claimed), facts.FilesDiffer, "/usr/bin/bash (claimed)"},
+		"directory that comes":       {file("/var/cache/debconf/tmp.ci", rootfs.Added), facts.FilesDiffer, "/var/cache/debconf/tmp.ci (added)"},
+		"another empty directory":    {file("/etc/cron.d", rootfs.AddedEmpty), facts.FilesDiffer, "/etc/cron.d (added-empty)"},
+		"another archive":            {file("/var/log/x.xz", rootfs.AddedArchive), facts.FilesDiffer, "/var/log/x.xz (added-archive)"},
 		"new settings are not known": {func(image *advisory.Image) { image.New.Settings = nil }, facts.SettingsUnknown, "unknown"},
 		"old settings are not known": {func(image *advisory.Image) { image.Old.Settings = nil }, facts.SettingsUnknown, "unknown"},
 		"files are not known":        {func(image *advisory.Image) { image.Files = nil }, facts.FilesUnknown, "unknown"},
@@ -166,6 +169,10 @@ func TestHarmlessDifferences(t *testing.T) {
 		{Path: "/etc/ld.so.cache", How: rootfs.OtherGenerator},
 		{Path: "/var/cache/ldconfig/aux-cache", How: rootfs.OtherLibraryScan},
 		{Path: "/var/log/apt/eipp.log.xz", How: rootfs.OtherArchive},
+		{Path: "/var/log/apt/eipp.log.xz", How: rootfs.AddedArchive},
+		{Path: "/var/log/apt/eipp.log.xz", How: rootfs.GoneArchive},
+		{Path: "/var/cache/debconf/tmp.ci", How: rootfs.AddedEmpty},
+		{Path: "/var/cache/debconf/tmp.ci", How: rootfs.GoneEmpty},
 		{Path: "/var/lib/dpkg/info/libnew.list", How: rootfs.AddedText},
 	}
 	for _, path := range []string{

@@ -59,25 +59,26 @@ var absentValues = []string{"null", `""`, "[]", "{}", "false"}
 // harmlessFiles are written anew by every build of an image, with what has to
 // be known about their content. What the databases among them say about
 // packages is compared as packages.
-var harmlessFiles = map[string]rootfs.ChangeKind{
-	"/etc/apt/sources.list.d/debian.sources": rootfs.OtherComments,
-	"/etc/cloud/build.info":                  rootfs.OtherText,
-	"/etc/ld.so.cache":                       rootfs.OtherGenerator,
-	"/etc/shadow":                            rootfs.OtherDates,
-	"/etc/shadow-":                           rootfs.OtherDates,
-	"/lib/apk/db/installed":                  rootfs.OtherText,
-	"/var/cache/debconf/config.dat-old":      rootfs.OtherText,
-	"/var/cache/debconf/templates.dat-old":   rootfs.OtherText,
-	"/var/cache/ldconfig/aux-cache":          rootfs.OtherLibraryScan,
-	"/var/lib/dpkg/available":                rootfs.OtherText,
-	"/var/lib/dpkg/status":                   rootfs.OtherText,
-	"/var/lib/dpkg/status-old":               rootfs.OtherText,
-	"/var/log/alternatives.log":              rootfs.OtherText,
-	"/var/log/apt/eipp.log.xz":               rootfs.OtherArchive,
-	"/var/log/apt/history.log":               rootfs.OtherText,
-	"/var/log/apt/term.log":                  rootfs.OtherText,
-	"/var/log/bootstrap.log":                 rootfs.OtherText,
-	"/var/log/dpkg.log":                      rootfs.OtherText,
+var harmlessFiles = map[string][]rootfs.ChangeKind{
+	"/etc/apt/sources.list.d/debian.sources": {rootfs.OtherComments},
+	"/etc/cloud/build.info":                  {rootfs.OtherText},
+	"/etc/ld.so.cache":                       {rootfs.OtherGenerator},
+	"/etc/shadow":                            {rootfs.OtherDates},
+	"/etc/shadow-":                           {rootfs.OtherDates},
+	"/lib/apk/db/installed":                  {rootfs.OtherText},
+	"/var/cache/debconf/config.dat-old":      {rootfs.OtherText},
+	"/var/cache/debconf/templates.dat-old":   {rootfs.OtherText},
+	"/var/cache/debconf/tmp.ci":              {rootfs.AddedEmpty, rootfs.GoneEmpty},
+	"/var/cache/ldconfig/aux-cache":          {rootfs.OtherLibraryScan},
+	"/var/lib/dpkg/available":                {rootfs.OtherText},
+	"/var/lib/dpkg/status":                   {rootfs.OtherText},
+	"/var/lib/dpkg/status-old":               {rootfs.OtherText},
+	"/var/log/alternatives.log":              {rootfs.OtherText},
+	"/var/log/apt/eipp.log.xz":               {rootfs.OtherArchive, rootfs.AddedArchive, rootfs.GoneArchive},
+	"/var/log/apt/history.log":               {rootfs.OtherText},
+	"/var/log/apt/term.log":                  {rootfs.OtherText},
+	"/var/log/bootstrap.log":                 {rootfs.OtherText},
+	"/var/log/dpkg.log":                      {rootfs.OtherText},
 }
 
 // packageRecord matches what dpkg keeps about one package, and the files a
@@ -338,8 +339,8 @@ func newPackageRecords(image Image) packageRecords {
 }
 
 func (p packageRecords) allow(change rootfs.FileChange) bool {
-	if needed, listed := harmlessFiles[change.Path]; listed {
-		return change.How == needed
+	if expected, listed := harmlessFiles[change.Path]; listed {
+		return slices.Contains(expected, change.How)
 	}
 	name := packageversion.Debian + kindSeparator + recordedPackage(change.Path)
 	_, existed := p.old[name]

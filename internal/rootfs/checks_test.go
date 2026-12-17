@@ -1,10 +1,15 @@
 package rootfs_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
@@ -29,6 +34,85 @@ func emptyCache(generator string) []byte {
 	binary.LittleEndian.PutUint32(content[64:], 72)
 	binary.LittleEndian.PutUint32(content[68:], uint32(len(generator))) //nolint:gosec // small
 	return append(content, generator...)
+}
+
+func packed(t *testing.T, text string) string {
+	t.Helper()
+	return packedWith(t, xz.WriterConfig{}, text)
+}
+
+func packedWith(t *testing.T, config xz.WriterConfig, text string) string {
+	t.Helper()
+	var content bytes.Buffer
+	writer, err := config.NewWriter(&content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return content.String()
+}
+
+// noise is text that hardly gets smaller when it is packed.
+func noise(length int) string {
+	var text strings.Builder
+	for sum := sha256.Sum256(nil); text.Len() < 2*length; sum = sha256.Sum256(sum[:]) {
+		text.WriteString(base64.StdEncoding.EncodeToString(sum[:]))
+	}
+	return text.String()
+}
+
+func TestAnArchiveMayNotAskForMuchMemory(t *testing.T) {
+	t.Parallel()
+
+	file := func(text string) *rootfs.Image {
+		return tree(map[string]rootfs.Entry{archive: {Type: rootfs.Regular, Mode: plain, Digest: text, Content: []byte(text)}})
+	}
+	demanding := packedWith(t, xz.WriterConfig{DictCap: 16 << 20}, "a\n")
+	if changed, _ := rootfs.CompareFiles(file(packed(t, "a\n")), file(demanding), nil); len(changed) != 1 || changed[0].How != rootfs.OtherContent {
+		t.Errorf("changed = %+v", changed)
+	}
+}
+
+func TestOnlyTwoPathsMayComeAndGo(t *testing.T) {
+	t.Parallel()
+
+	const directoryMode = 20000000775
+	text := rootfs.Entry{Type: rootfs.Regular, Mode: plain, Digest: "a", Content: []byte(packed(t, "a\n"))}
+	empty := rootfs.Entry{Type: rootfs.Directory, Mode: directoryMode}
+	of := func(entry rootfs.Entry, user, group int) rootfs.Entry {
+		entry.User, entry.Group = user, group
+		return entry
+	}
+	for name, test := range map[string]struct {
+		path        string
+		entry       rootfs.Entry
+		added, gone rootfs.ChangeKind
+	}{
+		"log":                    {archive, text, rootfs.AddedArchive, rootfs.GoneArchive},
+		"log of a user":          {archive, of(text, 1, 0), rootfs.Added, rootfs.Removed},
+		"log of a group":         {archive, of(text, 0, 1), rootfs.Added, rootfs.Removed},
+		"log elsewhere":          {"/var/log/eipp.log.xz", text, rootfs.Added, rootfs.Removed},
+		"directory":              {"/var/cache/debconf/tmp.ci", empty, rootfs.AddedEmpty, rootfs.GoneEmpty},
+		"directory of a group":   {"/var/cache/debconf/tmp.ci", of(empty, 0, 1), rootfs.Added, rootfs.Removed},
+		"directory elsewhere":    {"/var/cache/tmp.ci", empty, rootfs.Added, rootfs.Removed},
+		"directory as the log":   {archive, empty, rootfs.Added, rootfs.Removed},
+		"log as the directory":   {"/var/cache/debconf/tmp.ci", text, rootfs.Added, rootfs.Removed},
+		"directory, other mode":  {"/var/cache/debconf/tmp.ci", rootfs.Entry{Type: rootfs.Directory, Mode: 20000000755}, rootfs.Added, rootfs.Removed},
+		"directory, sticky mode": {"/var/cache/debconf/tmp.ci", rootfs.Entry{Type: rootfs.Directory, Mode: 20004000775}, rootfs.Added, rootfs.Removed},
+	} {
+		present := tree(map[string]rootfs.Entry{test.path: test.entry})
+		if changed, _ := rootfs.CompareFiles(tree(nil), present, nil); len(changed) != 1 || changed[0].How != test.added {
+			t.Errorf("%s appears: %+v, want %s", name, changed, test.added)
+		}
+		if changed, _ := rootfs.CompareFiles(present, tree(nil), nil); len(changed) != 1 || changed[0].How != test.gone {
+			t.Errorf("%s disappears: %+v, want %s", name, changed, test.gone)
+		}
+	}
 }
 
 func TestFilesThatAreRead(t *testing.T) {
@@ -70,9 +154,14 @@ func TestFilesThatAreRead(t *testing.T) {
 		"record of a package":      {"/var/lib/dpkg/info/a.list", "a\n", "b\n", rootfs.OtherText},
 		"record in distroless":     {"/var/lib/dpkg/status.d/a", "a\n", "b\n", rootfs.OtherText},
 		"script of a package":      {"/var/lib/dpkg/info/a.postinst", "a\n", "b\n", rootfs.OtherContent},
-		"archive":                  {archive, "\xfd7zXZ\x00aYZ", "\xfd7zXZ\x00bYZ", rootfs.OtherArchive},
-		"archive without an end":   {archive, "\xfd7zXZ\x00aYZ", "\xfd7zXZ\x00b", rootfs.OtherContent},
-		"archive becomes text":     {archive, "\xfd7zXZ\x00aYZ", "aYZ", rootfs.OtherContent},
+		"archive":                  {archive, packed(t, "a\n"), packed(t, "b\n"), rootfs.OtherArchive},
+		"archive without an end":   {archive, packed(t, "a\n"), strings.TrimSuffix(packed(t, "b\n"), "YZ"), rootfs.OtherContent},
+		"archive becomes text":     {archive, packed(t, "a\n"), "b\n", rootfs.OtherContent},
+		"archive of no text":       {archive, packed(t, "a\n"), packed(t, "\x7fELF"), rootfs.OtherContent},
+		"two archives in one":      {archive, packed(t, "a\n"), packed(t, "b\n") + packed(t, "c\n"), rootfs.OtherContent},
+		"archive, too large":       {archive, packed(t, "a\n"), packed(t, noise(1<<20)), rootfs.OtherContent},
+		"archive, a lot in it":     {archive, packed(t, "a\n"), packed(t, strings.Repeat("a", 16<<20)), rootfs.OtherArchive},
+		"archive, too much in it":  {archive, packed(t, "a\n"), packed(t, strings.Repeat("a", 16<<20+1)), rootfs.OtherContent},
 		"scan of libraries":        {scan, scanText, scanText + "x", rootfs.OtherLibraryScan},
 		"scan becomes a library":   {scan, scanText, "\x7fELF" + scanText, rootfs.OtherContent},
 		"cache":                    {cache, string(emptyCache(first)), string(emptyCache(second)), rootfs.OtherGenerator},

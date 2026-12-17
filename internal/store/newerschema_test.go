@@ -79,7 +79,8 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			_, err := old.SubmitVerdict(ctx, held.VerdictToken, held.ReviewID, report, store.LiveHead{}, time.Hour)
 			return err
 		},
-		"submission": func(ctx context.Context) error { return old.CountSubmission(ctx, held.VerdictToken) },
+		"submission":          func(ctx context.Context) error { return old.CountSubmission(ctx, held.VerdictToken) },
+		"returned submission": func(ctx context.Context) error { return old.ReturnSubmission(ctx, held.VerdictToken) },
 		"offer": func(ctx context.Context) error {
 			_, err := old.SetOffered(ctx, lease, snapshot.Subject, true)
 			return err

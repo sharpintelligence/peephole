@@ -48,6 +48,9 @@ database:
 database-stop:
     docker stop peephole-test-database
 
+doorstep-contract source="https://github.com/sharpintelligence/doorstep" version="HEAD":
+    POSTGRES_IMAGE={{quote(test_database_image)}} scripts/doorstep-contract.sh {{quote(source)}} {{quote(version)}}
+
 build:
     CGO_ENABLED=0 go build -trimpath -ldflags {{quote(ldflags)}} -o bin/peephole ./cmd/peephole
 

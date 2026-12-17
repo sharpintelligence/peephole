@@ -87,7 +87,7 @@ type Sources struct {
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
 		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, enrichers: sources.Enrichers,
-		logger: sources.Logger, now: sources.Now, diffs: map[string]reading{},
+		logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
 
@@ -100,6 +100,7 @@ type gatherer struct {
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
+	maxAge    time.Duration
 	diffs     map[string]reading
 }
 
@@ -320,7 +321,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, *update, upstream.PollAnswerAge)
+		release, err := g.releases.Resolve(ctx, *update, g.maxAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err

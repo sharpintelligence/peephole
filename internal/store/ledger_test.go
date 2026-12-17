@@ -124,7 +124,8 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 	pool := storetest.Pool(t, databaseURL)
 	for _, statement := range []string{
 		`ALTER TABLE soak_ledger DROP COLUMN last_seen_at, DROP COLUMN pushed_at`,
-		`DROP TABLE checksum_log_heads, poll_results, git_tag_proofs, listed_lines, listed_tags`,
+		`DROP TABLE checksum_log_heads, poll_results, git_tag_proofs, listed_lines, listed_tags, merge_answers, merge_requests`,
+		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
 		`ALTER TABLE pull_requests DROP COLUMN closed_at`,
 		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
 		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
@@ -136,7 +137,7 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 9 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 10 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})

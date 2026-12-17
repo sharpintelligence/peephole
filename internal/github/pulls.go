@@ -31,7 +31,8 @@ const (
 	maxChecksInOneAnswer = 1000
 )
 
-// PullRequest is the part of a pull request peephole uses.
+// PullRequest is the part of a pull request peephole uses. MergeCommit is the
+// commit of the merge only if MergedAt is set.
 type PullRequest struct {
 	Number         int
 	Title          string
@@ -49,6 +50,8 @@ type PullRequest struct {
 	BaseRepository string
 	DefaultBranch  string
 	ClosedAt       *time.Time
+	MergedAt       *time.Time
+	MergeCommit    string
 	Commits        int
 	ChangedFiles   int
 	Labels         []string
@@ -64,6 +67,8 @@ type pullResponse struct {
 	Mergeable    *bool          `json:"mergeable"`
 	User         facts.Account  `json:"user"`
 	ClosedAt     *time.Time     `json:"closed_at"`
+	MergedAt     *time.Time     `json:"merged_at"`
+	MergeCommit  string         `json:"merge_commit_sha"`
 	Commits      int            `json:"commits"`
 	ChangedFiles int            `json:"changed_files"`
 	Head         branchResponse `json:"head"`
@@ -91,7 +96,7 @@ func (p pullResponse) pullRequest() PullRequest {
 		Number: p.Number, Title: p.Title, Description: p.Body, URL: p.URL, Open: p.State == stateOpen, Draft: p.Draft, Mergeable: p.Mergeable,
 		Author: p.User, HeadSHA: p.Head.SHA, HeadBranch: p.Head.Ref, HeadRepository: p.Head.Repo.FullName,
 		BaseSHA: p.Base.SHA, BaseBranch: p.Base.Ref, BaseRepository: p.Base.Repo.FullName, DefaultBranch: p.Base.Repo.DefaultBranch,
-		ClosedAt: p.ClosedAt, Commits: p.Commits, ChangedFiles: p.ChangedFiles, Labels: labels,
+		ClosedAt: p.ClosedAt, MergedAt: p.MergedAt, MergeCommit: p.MergeCommit, Commits: p.Commits, ChangedFiles: p.ChangedFiles, Labels: labels,
 	}
 }
 

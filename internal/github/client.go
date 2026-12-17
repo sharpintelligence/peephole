@@ -39,6 +39,8 @@ var (
 	ErrIncomplete = errors.New("incomplete data from GitHub")
 	// ErrNotFound means the resource does not exist or is not visible.
 	ErrNotFound = errors.New("not found on GitHub")
+	// ErrRewritten means that a branch does not contain a commit it had.
+	ErrRewritten = errors.New("the branch was rewritten")
 
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 	nextLink       = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)

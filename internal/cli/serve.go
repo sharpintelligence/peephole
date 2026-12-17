@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/govulndb"
 	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
+	"github.com/sharpintelligence/peephole/internal/merger"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/privatehttp"
@@ -93,7 +95,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions)
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
+		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
@@ -106,6 +108,12 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		Repositories: settings.Repositories, Interval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
+	if settings.Merges() {
+		logger.WarnContext(ctx, "merging is on: peephole asks doorstep to merge what it approves", "doorstep", settings.Merge.URL, "repositories", settings.Merge.Repositories)
+		if strings.HasPrefix(strings.ToLower(settings.Merge.URL), "http:") {
+			logger.WarnContext(ctx, "the token for doorstep is sent without encryption, because merge.url is http; whoever can read it can have doorstep merge")
+		}
+	}
 	var listeners []net.Listener
 	var addresses []string
 	for _, endpoint := range endpoints {
@@ -116,7 +124,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		defer func() { _ = listener.Close() }()
 		listeners, addresses = append(listeners, listener), append(addresses, listener.Addr().String())
 	}
-	logger.InfoContext(ctx, "watching in shadow mode", "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
+	logger.InfoContext(ctx, "watching", "mode", settings.Mode, "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
 
 	var running sync.WaitGroup
 	running.Go(func() { watcher.Run(ctx) })
@@ -135,6 +143,16 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		failures = append(failures, cause)
 	}
 	return errors.Join(failures...)
+}
+
+// merging returns nil unless the configuration switches merging on in both places.
+func merging(settings *config.Config, gitHub *github.Client, database *store.Store) *controller.Merging {
+	if !settings.Merges() {
+		return nil
+	}
+	return &controller.Merging{
+		Merger: merger.NewClient(settings.Merge.URL, settings.Merge.TokenFile), Log: database, Commits: gitHub, Repositories: settings.Merge.Repositories,
+	}
 }
 
 type endpoint struct {
@@ -162,7 +180,7 @@ func publisherFor(settings *config.Config, claims report.Claims, owner string, l
 
 func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
 	return report.Options{
-		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
+		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories, Merging: settings.MergingRepositories(),
 		PollInterval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, ScanConfigured: len(enrichers(settings, nil, nil, nil)) > 0, Now: time.Now,
 	}
 }

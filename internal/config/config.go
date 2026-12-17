@@ -34,13 +34,11 @@ const (
 // ErrInvalid wraps every problem found in a configuration file.
 var ErrInvalid = errors.New("invalid configuration")
 
-// ErrModeUnsupported means this build cannot leave shadow mode.
-var ErrModeUnsupported = errors.New("this build only supports mode: shadow")
-
 // Mode says what peephole may do with its decisions.
 type Mode string
 
-// Modes. Approve is recognised so that asking for it fails with a clear reason.
+// Modes. In Shadow nothing is ever merged. Approve asks doorstep to merge what
+// is safe, and needs merge.enabled as well.
 const (
 	Shadow  Mode = "shadow"
 	Approve Mode = "approve"
@@ -59,6 +57,7 @@ type Config struct {
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
 	Reviews      Reviews              `yaml:"reviews"`
+	Merge        Merge                `yaml:"merge"`
 	Scan         *Scan                `yaml:"scan"`
 	Go           Go                   `yaml:"go"`
 	Rendering    *Rendering           `yaml:"rendering"`
@@ -149,9 +148,6 @@ func Load(path string) (*Config, *policy.Policy, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", policyPath, err)
 	}
-	if parsed.Mode != Shadow {
-		return nil, nil, ErrModeUnsupported
-	}
 	return parsed, parsedPolicy, nil
 }
 
@@ -231,7 +227,7 @@ func (c *Config) problems() []string {
 		err := gomodule.ValidatePattern(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
-	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems(), c.Rendering.problems(seen))
+	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.mergeProblems(seen), c.Scan.problems(), c.Rendering.problems(seen))
 }
 
 func (r *Rendering) problems(watched map[string]bool) []string {

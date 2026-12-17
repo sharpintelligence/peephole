@@ -30,6 +30,78 @@ func TestFilesOfACommit(t *testing.T) {
 	}
 }
 
+func TestCommit(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, routes{
+		"/repos/acme/shop/git/commits/" + head: `{"sha":"` + head + `","message":"one\n\ntwo","parents":[{"sha":"first"},{"sha":"second"}]}`,
+		"/repos/acme/shop/git/commits/" + base: `{"sha":"another"}`,
+	})
+	if commit, err := client.Commit(t.Context(), repository, head); err != nil || commit.Message != "one\n\ntwo" || strings.Join(commit.Parents, " ") != "first second" {
+		t.Errorf("commit = %+v, %v", commit, err)
+	}
+	if _, err := client.Commit(t.Context(), repository, base); !errors.Is(err, github.ErrIncomplete) {
+		t.Errorf("another commit: %v", err)
+	}
+	if _, err := client.Commit(t.Context(), repository, "gone"); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("no commit: %v", err)
+	}
+}
+
+// TestCommitSince has the shapes that GitHub gives, with two commits on a page.
+func TestCommitSince(t *testing.T) {
+	t.Parallel()
+
+	const (
+		branch     = "/repos/acme/shop/branches/release%2F1"
+		comparison = "/repos/acme/shop/compare/base...tip"
+		first      = `{"status":"ahead","ahead_by":3,"total_commits":3,"commits":[{"sha":"a","commit":{"message":"one"},"parents":[{"sha":"base"}]},{"sha":"b","commit":{"message":"two"},"parents":[{"sha":"a"}]}]}`
+		second     = `{"status":"ahead","ahead_by":3,"total_commits":3,"commits":[{"sha":"tip","commit":{"message":"three"},"parents":[{"sha":"b"},{"sha":"x"}]}]}`
+	)
+	for name, test := range map[string]struct {
+		wanted, page1, page2 string
+		want                 string
+		err                  error
+	}{
+		"on the first page":                {"two", "2|" + first, "", "b", nil},
+		"on the second page":               {"three", "2|" + first, second, "tip", nil},
+		"not there":                        {"four", "2|" + first, second, "", nil},
+		"rewritten":                        {"four", "2|" + strings.Replace(first, "ahead", "diverged", 1), "", "", github.ErrRewritten},
+		"rewritten, and it looks to be in": {"one", strings.Replace(first, "ahead", "diverged", 1), "", "", github.ErrRewritten},
+		"set back":                         {"one", `{"status":"behind","ahead_by":0,"behind_by":1,"total_commits":0,"commits":[]}`, "", "", github.ErrRewritten},
+		"a page is missing":                {"four", first, "", "", github.ErrIncomplete},
+		"one is missing":                   {"four", "2|" + first, strings.Replace(second, `"ahead_by":3`, `"ahead_by":4`, 1), "", github.ErrIncomplete},
+		"another tip":                      {"four", "2|" + first, strings.Replace(second, `"tip"`, `"other"`, 1), "", github.ErrIncomplete},
+		"too many":                         {"three", "2|" + strings.Replace(first, `"ahead_by":3`, `"ahead_by":342727`, 1), second, "", github.ErrIncomplete},
+		"early among too many":             {"two", "2|" + strings.Replace(first, `"ahead_by":3`, `"ahead_by":342727`, 1), second, "b", nil},
+		"no status":                        {"one", `{}`, "", "", github.ErrIncomplete},
+		"base unknown":                     {"one", "", "", "", github.ErrNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answers := routes{branch: `{"commit":{"sha":"tip"}}`}
+			if test.page1 != "" {
+				answers[comparison] = test.page1
+			}
+			if test.page2 != "" {
+				answers[comparison+"#2"] = test.page2
+			}
+			found, exists, err := newClient(t, answers).CommitSince(t.Context(), repository, "base", "release/1", func(c github.Commit) bool { return c.Message == test.wanted })
+			if found.SHA != test.want || exists != (test.want != "") || !errors.Is(err, test.err) || test.want == "tip" && strings.Join(found.Parents, " ") != "b x" {
+				t.Errorf("found %+v, %t, %v", found, exists, err)
+			}
+		})
+	}
+	same := newClient(t, routes{branch: `{"commit":{"sha":"base"}}`, "/repos/acme/shop/compare/base...base": `{"status":"identical","ahead_by":0,"behind_by":0,"total_commits":0,"commits":[]}`})
+	if _, exists, err := same.CommitSince(t.Context(), repository, "base", "release/1", func(github.Commit) bool { return true }); exists || err != nil {
+		t.Errorf("nothing new: %t, %v", exists, err)
+	}
+	if _, _, err := newClient(t, routes{}).CommitSince(t.Context(), repository, "base", "gone", func(github.Commit) bool { return true }); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("no branch: %v", err)
+	}
+}
+
 func TestIncompleteFilesAreRefused(t *testing.T) {
 	t.Parallel()
 

@@ -603,3 +603,12 @@ func TestNewReasonsAppearUnderTheHeadingOfTheirOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestTheReportSaysWhetherPeepholeMerges(t *testing.T) {
+	t.Parallel()
+
+	shadow, merging := report.Report{}.Markdown(report.IssueRendering), report.Report{Merging: []string{shop}}.Markdown(report.IssueRendering)
+	if !strings.Contains(shadow, "shadow mode") || strings.Contains(merging, "shadow mode") || !strings.Contains(merging, "merge what it approves in "+shop) {
+		t.Errorf("%.400s\n%.400s", shadow, merging)
+	}
+}

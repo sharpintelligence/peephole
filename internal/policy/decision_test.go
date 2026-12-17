@@ -532,6 +532,20 @@ func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
 	}
 }
 
+func TestAMergeThatCannotBeForeseenHolds(t *testing.T) {
+	t.Parallel()
+
+	for name, verdict := range map[string]*review.Verdict{"approved": goodVerdict(), "waiting": nil} {
+		decision := parse(t, policyText).Evaluate(goodSnapshot(), verdict, now)
+		before := len(decision.Reasons)
+		changed := decision.WithChangedBase("deploy/web.yaml changed")
+		last := changed.Reasons[len(changed.Reasons)-1]
+		if changed.Outcome != policy.Hold || changed.ExpiresAt != nil || changed.AwaitsReview() || last.Code != policy.BaseChanged || last.Outcome != policy.Hold || len(decision.Reasons) != before {
+			t.Errorf("%s: decision = %+v", name, changed)
+		}
+	}
+}
+
 const moduleRules = policyText + `
   - name: modules
     datasources: [go]

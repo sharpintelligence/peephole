@@ -446,11 +446,6 @@ func (r *recorder) BranchHead(ctx context.Context, repository, branch string) (s
 	return r.sofar().BranchHead(ctx, repository, branch)
 }
 
-// MergeCommit implements material.GitHub.
-func (r *recorder) MergeCommit(ctx context.Context, repository string, number int) (github.MergeCommit, error) {
-	return r.sofar().MergeCommit(ctx, repository, number)
-}
-
 // Resolve asks the registry and takes back what it can only have said later.
 func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	release, err := r.resolver.Resolve(ctx, update, maxAge)

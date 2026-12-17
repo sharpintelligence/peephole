@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 
 const (
 	webAddress = "https://github.com/"
-	trialMerge = "0000000000000000000000000000000000000000"
 )
 
 var errNotRecorded = errors.New("not recorded in the case")
@@ -90,28 +90,46 @@ func (p *playback) PullRequest(context.Context, string, int) (github.PullRequest
 }
 
 func (p *playback) Compare(context.Context, string, string, string) (github.Comparison, error) {
-	comparison := github.Comparison{MergeBase: p.recorded.PullRequest.Base.SHA, Files: p.recorded.changes()}
+	comparison := github.Comparison{Linear: true, MergeBase: p.recorded.PullRequest.Base.SHA, Files: p.recorded.changes()}
 	for _, commit := range p.recorded.Commits {
 		comparison.Commits = append(comparison.Commits, facts.Commit{SHA: commit.SHA, Verified: commit.Verified, Origin: commit.SignedBy, Author: commit.AuthorID})
 	}
 	return comparison, nil
 }
 
-// Tree lists the files the change touches, which are the only ones looked up.
+// Tree lists the files of the head commit, of the commit before the change,
+// or of the base branch as it is now.
 func (p *playback) Tree(_ context.Context, _, commit string) ([]github.TreeEntry, error) {
-	var entries []github.TreeEntry
-	for _, file := range p.recorded.changed {
-		entry := github.TreeEntry{Path: file.Path, Mode: file.oldMode, SHA: blobOf(p.recorded.before[file.Path])}
-		if commit == p.recorded.PullRequest.Head.SHA {
-			entry.Mode, entry.SHA = file.newMode, blobOf(p.recorded.files.files[file.Path])
-		}
-		entries = append(entries, entry)
+	pull := p.recorded.PullRequest
+	atHead := commit == pull.Head.SHA
+	entries := map[string]github.TreeEntry{}
+	for _, entry := range p.recorded.files.entries {
+		entries[entry.Path] = entry
 	}
-	return entries, nil
+	for _, file := range p.recorded.changed {
+		content, mode, absent := p.recorded.before[file.Path], file.oldMode, file.Status == statusAdded
+		if atHead {
+			content, mode, absent = p.recorded.files.files[file.Path], file.newMode, file.Status == statusRemoved
+		}
+		delete(entries, file.Path)
+		if !absent {
+			entries[file.Path] = entryOf(file.Path, mode, content)
+		}
+	}
+	if !atHead && commit == pull.Base.MovedTo {
+		for path, content := range p.recorded.moved {
+			entries[path] = entryOf(path, github.ModeFile, content)
+		}
+	}
+	return slices.Collect(maps.Values(entries)), nil
+}
+
+func entryOf(path, mode, content string) github.TreeEntry {
+	return github.TreeEntry{Path: path, Mode: mode, SHA: blobOf(content), Size: int64(len(content))}
 }
 
 func (p *playback) Blob(_ context.Context, _, sha string) ([]byte, error) {
-	for _, contents := range []map[string]string{p.recorded.files.files, p.recorded.before} {
+	for _, contents := range []map[string]string{p.recorded.files.files, p.recorded.before, p.recorded.moved} {
 		for _, content := range contents {
 			if blobOf(content) == sha {
 				return []byte(content), nil
@@ -225,12 +243,6 @@ func (p *playback) Release(_ context.Context, _, source, tag string) (github.Rel
 }
 
 func (p *playback) BranchHead(context.Context, string, string) (string, error) {
-	return p.recorded.PullRequest.Base.SHA, nil
-}
-
-// MergeCommit stands for the trial merge. The base branch has not moved in a
-// case, so the merge has the files of the head commit.
-func (p *playback) MergeCommit(context.Context, string, int) (github.MergeCommit, error) {
-	pull := p.recorded.PullRequest
-	return github.MergeCommit{SHA: trialMerge, Base: pull.Base.SHA, Head: pull.Head.SHA}, nil
+	base := p.recorded.PullRequest.Base
+	return cmp.Or(base.MovedTo, base.SHA), nil
 }

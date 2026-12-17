@@ -122,9 +122,11 @@ func (c *Client) PullRequest(ctx context.Context, repository string, number int)
 	return pull.pullRequest(), nil
 }
 
-// Comparison is the difference between two exact commits.
+// Comparison is the difference between two exact commits. Linear means that
+// no commit that head adds is a merge, so both have only one nearest common commit.
 type Comparison struct {
 	MergeBase string
+	Linear    bool
 	Commits   []facts.Commit
 	Files     []change.File
 }
@@ -138,7 +140,10 @@ type comparisonResponse struct {
 		SHA       string         `json:"sha"`
 		Author    *facts.Account `json:"author"`
 		Committer *facts.Account `json:"committer"`
-		Commit    struct {
+		Parents   []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+		Commit struct {
 			Verification struct {
 				Verified bool   `json:"verified"`
 				Reason   string `json:"reason"`
@@ -157,7 +162,7 @@ type comparisonResponse struct {
 // Compare lists the commits and file changes head adds to base. Both must be
 // commit hashes, so the answer cannot change while it is read.
 func (c *Client) Compare(ctx context.Context, repository, base, head string) (Comparison, error) {
-	var comparison Comparison
+	comparison := Comparison{Linear: true}
 	total := 0
 	firstPage := true
 	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "compare", base+"..."+head)...)
@@ -165,6 +170,7 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 		total = page.TotalCommits
 		comparison.MergeBase = page.MergeBase.SHA
 		for _, commit := range page.Commits {
+			comparison.Linear = comparison.Linear && len(commit.Parents) == 1
 			entry := facts.Commit{SHA: commit.SHA, Origin: facts.OriginNone}
 			if commit.Author != nil {
 				entry.Author = commit.Author.ID

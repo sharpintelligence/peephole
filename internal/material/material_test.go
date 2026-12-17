@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha1" //nolint:gosec // git names its objects this way
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,19 +33,67 @@ type fakeGitHub struct {
 	failures map[string]error
 	calls    int
 	base     string
-	merged   *github.MergeCommit
 	archives int
+	blobs    int
+	commits  map[string]map[string]string
+	start    string
+	merges   bool
 }
 
 func (f *fakeGitHub) BranchHead(context.Context, string, string) (string, error) {
 	return f.base, f.failures["branch"]
 }
 
-func (f *fakeGitHub) MergeCommit(context.Context, string, int) (github.MergeCommit, error) {
-	if f.merged != nil {
-		return *f.merged, nil
+// filesAt has every commit hold the files of the archive, unless commits names it.
+func (f *fakeGitHub) filesAt(commit string) map[string]string {
+	if files, named := f.commits[commit]; named {
+		return files
 	}
-	return github.MergeCommit{SHA: "merged", Base: f.base}, f.failures["merge"]
+	files := map[string]string{}
+	unpacked, err := gzip.NewReader(bytes.NewReader(f.archive))
+	if err != nil {
+		return files
+	}
+	for archive := tar.NewReader(unpacked); ; {
+		header, err := archive.Next()
+		if err != nil {
+			return files
+		}
+		content, err := io.ReadAll(archive)
+		if err != nil {
+			return files
+		}
+		files[strings.TrimPrefix(header.Name, "shop-1111/")] = string(content)
+	}
+}
+
+func objectOf(content string) string {
+	sum := sha1.Sum(fmt.Appendf(nil, "blob %d\x00%s", len(content), content)) //nolint:gosec // git names its objects this way
+	return hex.EncodeToString(sum[:])
+}
+
+func (f *fakeGitHub) Tree(_ context.Context, _, commit string) ([]github.TreeEntry, error) {
+	var entries []github.TreeEntry
+	for path, content := range f.filesAt(commit) {
+		entry := github.TreeEntry{Path: path, Mode: github.ModeFile, SHA: objectOf(content), Size: int64(len(content))}
+		if mode, text, found := strings.Cut(content, "|"); found && len(mode) == len(github.ModeFile) {
+			entry.Mode, entry.SHA, entry.Size = mode, objectOf(text), int64(len(text))
+		}
+		entries = append(entries, entry)
+	}
+	return entries, f.failures["tree"]
+}
+
+func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
+	f.blobs++
+	for _, commit := range append(slices.Collect(maps.Keys(f.commits)), f.base) {
+		for _, content := range f.filesAt(commit) {
+			if objectOf(content) == object {
+				return []byte(content), f.failures["blob"]
+			}
+		}
+	}
+	return nil, errors.Join(f.failures["blob"], github.ErrNotFound)
 }
 
 func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
@@ -52,12 +102,12 @@ func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {
 	f.calls++
-	return github.Comparison{Files: f.files}, f.failures["compare"]
+	return github.Comparison{Files: f.files, MergeBase: f.start, Linear: !f.merges}, f.failures["compare"]
 }
 
 func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error) {
-	if commit != "merged" {
-		return nil, errors.New("the files are not those of the merge")
+	if commit != f.base {
+		return nil, errors.New("the files are not those of the base branch")
 	}
 	f.archives++
 	return f.archive, f.failures["archive"]
@@ -244,7 +294,7 @@ func TestOnlyChangesWorthAReviewAreOffered(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(reviews.offered, []bool{test.offered}) || len(reviews.added) != test.added || gitHub.calls != test.added || (decision.Outcome == policy.NeedsPerson) != test.person {
+		if !slices.Equal(reviews.offered, []bool{test.offered}) || len(reviews.added) != test.added || gitHub.calls != 2*test.added || (decision.Outcome == policy.NeedsPerson) != test.person {
 			t.Errorf("%s: offered %v, %d added, %d calls, %+v", test.name, reviews.offered, len(reviews.added), gitHub.calls, decision)
 		}
 	}
@@ -437,7 +487,7 @@ func TestAFailureIsTriedAgainLater(t *testing.T) {
 	t.Parallel()
 
 	down := errors.New("down")
-	for _, step := range []string{"compare", "public", "tags", "release", "branch", "merge", "archive"} {
+	for _, step := range []string{"compare", "public", "tags", "release", "branch", "tree", "archive"} {
 		reviews := &fakeStore{state: missing}
 		gitHub, update := operator(&fakeGitHub{failures: map[string]error{step: down}})
 		gitHub.extra = []string{"acme/operator@v1.2.5"}
@@ -525,61 +575,64 @@ func TestTheRepositoryIsSearchedAgainWhenTheBaseMoves(t *testing.T) {
 	t.Parallel()
 
 	approved := policy.Decision{Outcome: policy.Merge}
-	const pin = "image: ghcr.io/acme/operator:1.2.5"
+	const before, pin = "image: ghcr.io/acme/operator:1.2.4", "image: ghcr.io/acme/operator:1.2.5"
 	for name, test := range map[string]struct {
 		decision policy.Decision
 		change   func(*fakeGitHub, *fakeStore)
 		outcome  policy.Outcome
 		voided   int
-		archives int
+		blobs    int
 		failed   bool
 	}{
-		"base did not move":    {approved, func(*fakeGitHub, *fakeStore) {}, policy.Merge, 0, 1, false},
-		"base moved elsewhere": {approved, func(g *fakeGitHub, _ *fakeStore) { g.base = "b2" }, policy.Merge, 0, 2, false},
+		"base did not move":    {approved, func(*fakeGitHub, *fakeStore) {}, policy.Merge, 0, 0, false},
+		"base moved elsewhere": {approved, func(g *fakeGitHub, _ *fakeStore) { g.base = "b2" }, policy.Merge, 0, 0, false},
+		"an unrelated file": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.commits["b2"] = "b2", map[string]string{"a.yaml": before, "readme": "hello"}
+		}, policy.Merge, 0, 1, false},
 		"old pin arrived": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.archive = "b2", pack(t, map[string]string{"a.yaml": pin, "b.yaml": "image: ghcr.io/acme/operator:1.2.4"})
-		}, policy.Hold, 1, 2, false},
+			g.base, g.commits["b2"] = "b2", map[string]string{"a.yaml": before, "b.yaml": "image: ghcr.io/acme/operator:1.2.4"}
+		}, policy.Hold, 1, 0, false},
 		"comment arrived": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.archive = "b2", pack(t, map[string]string{"a.yaml": "# hold operator back\n" + pin})
-		}, policy.Hold, 1, 2, false},
-		"still waiting, changed": {waiting, func(g *fakeGitHub, _ *fakeStore) { g.base, g.archive = "b2", pack(t, nil) }, "", 1, 2, false},
-		"trial merge is behind": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.merged = "b2", &github.MergeCommit{SHA: "merged", Base: "b1"}
-		}, policy.Hold, 0, 1, true},
-		"trial merge of old head": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.merged = "b2", &github.MergeCommit{SHA: "merged", Base: "b2", Head: "old"}
-		}, policy.Hold, 0, 1, true},
-		"no trial merge": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.failures = "b2", map[string]error{"merge": errors.New("none")}
-		}, policy.Hold, 0, 1, true},
-		"branch unknown": {approved, func(g *fakeGitHub, _ *fakeStore) { g.failures = map[string]error{"branch": errors.New("down")} }, policy.Hold, 0, 1, true},
+			g.base, g.commits["b2"] = "b2", map[string]string{"a.yaml": before, "b.yaml": "# hold operator back"}
+		}, policy.Hold, 1, 1, false},
+		"still waiting, changed": {waiting, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.commits["b2"] = "b2", map[string]string{"a.yaml": before, "b.yaml": "# hold operator back"}
+		}, "", 1, 1, false},
+		"the same file changed": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.commits["b2"] = "b2", map[string]string{"a.yaml": before + "\n# note"}
+		}, policy.Hold, 1, 0, false},
+		"branch unknown": {approved, func(g *fakeGitHub, _ *fakeStore) { g.failures = map[string]error{"branch": errors.New("down")} }, policy.Hold, 0, 0, true},
+		"trees unknown": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.failures = "b2", map[string]error{"tree": errors.New("down")}
+		}, policy.Hold, 0, 0, true},
 		"files unreadable": {approved, func(g *fakeGitHub, _ *fakeStore) {
-			g.base, g.failures = "b2", map[string]error{"archive": errors.New("down")}
-		}, policy.Hold, 0, 2, true},
-		"not confirmed":  {approved, func(g *fakeGitHub, s *fakeStore) { g.base, s.confirmErr = "b2", errors.New("down") }, policy.Hold, 0, 2, true},
-		"review unknown": {approved, func(_ *fakeGitHub, s *fakeStore) { s.state = store.ReviewState{} }, policy.Hold, 0, 1, false},
-		"store down":     {approved, func(_ *fakeGitHub, s *fakeStore) { s.err = errors.New("down") }, policy.Hold, 0, 1, true},
+			g.base, g.commits["b2"], g.failures = "b2", map[string]string{"a.yaml": before, "readme": "hello"}, map[string]error{"blob": errors.New("down")}
+		}, policy.Hold, 0, 1, true},
+		"not confirmed":  {approved, func(g *fakeGitHub, s *fakeStore) { g.base, s.confirmErr = "b2", errors.New("down") }, policy.Hold, 0, 0, true},
+		"review unknown": {approved, func(_ *fakeGitHub, s *fakeStore) { s.state = store.ReviewState{} }, policy.Hold, 0, 0, false},
+		"store down":     {approved, func(_ *fakeGitHub, s *fakeStore) { s.err = errors.New("down") }, policy.Hold, 0, 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			gitHub, update := operator(&fakeGitHub{base: "b1", archive: pack(t, map[string]string{"a.yaml": pin})})
+			gitHub, update := operator(&fakeGitHub{base: "b1", start: "b1", archive: pack(t, map[string]string{"a.yaml": before}), commits: map[string]map[string]string{"head": {"a.yaml": pin}}})
 			reviews := &fakeStore{state: missing}
 			desk := newDesk(t, gitHub, reviews)
-			snapshot := facts.Snapshot{Updates: []facts.Update{update}}
+			snapshot := facts.Snapshot{Subject: facts.Subject{HeadSHA: "head"}, BaseSHA: "b1", Updates: []facts.Update{update}}
 			if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
 				t.Fatalf("%d reviews, %v", len(reviews.added), err)
 			}
+			first := gitHub.blobs
 			test.change(gitHub, reviews)
 			decision, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot)
-			if decision.Outcome != test.outcome || (err != nil) != test.failed || reviews.voided != test.voided || gitHub.archives != test.archives {
-				t.Errorf("outcome %q, error %v, %d voided, %d searches", decision.Outcome, err, reviews.voided, gitHub.archives)
+			if decision.Outcome != test.outcome || (err != nil) != test.failed || reviews.voided != test.voided || gitHub.blobs-first != test.blobs || gitHub.archives != 1 {
+				t.Errorf("outcome %q, error %v, %d voided, %d files and %d archives read", decision.Outcome, err, reviews.voided, gitHub.blobs-first, gitHub.archives)
 			}
 			if test.failed || test.voided > 0 {
 				return
 			}
-			if _, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot); err != nil || gitHub.archives != test.archives {
-				t.Errorf("searched again without a reason: %d, %v", gitHub.archives, err)
+			if _, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot); err != nil || gitHub.blobs-first != test.blobs {
+				t.Errorf("searched again without a reason: %d, %v", gitHub.blobs, err)
 			}
 		})
 	}

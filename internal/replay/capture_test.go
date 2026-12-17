@@ -60,8 +60,10 @@ func blobName(content string) string {
 	return fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(content), content)))) //nolint:gosec // git names its objects this way
 }
 
+const notesText = "We use ghcr.io/acme-example/tool for everything.\n"
+
 func tree(content string) object {
-	return object{"tree": list{object{"path": "deploy", "type": "tree", "mode": "040000"}, object{"path": values, "type": "blob", "mode": "100644", "sha": blobName(content)}}}
+	return object{"tree": list{object{"path": "deploy", "type": "tree", "mode": "040000"}, object{"path": values, "type": "blob", "mode": "100644", "sha": blobName(content)}, object{"path": notes, "type": "blob", "mode": "100644", "sha": blobName(notesText)}}}
 }
 
 func blob(content string) object {
@@ -118,7 +120,8 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 		"/repos/acme/shop/git/trees/" + headCommit:               tree(valuesAfter),
 		"/repos/acme/shop/git/blobs/" + blobName(valuesBefore):   blob(valuesBefore),
 		"/repos/acme/shop/git/blobs/" + blobName(valuesAfter):    blob(valuesAfter),
-		"/repos/acme/shop/tarball/" + headCommit:                 pack(t, headCommit, map[string]string{values: valuesAfter, notes: "We use ghcr.io/acme-example/tool for everything.\n"}),
+		"/repos/acme/shop/git/blobs/" + blobName(notesText):      blob(notesText),
+		"/repos/acme/shop/tarball/" + headCommit:                 pack(t, headCommit, map[string]string{values: valuesAfter, notes: notesText}),
 		"/repos/acme/shop/commits/" + headCommit + "/check-runs": object{"total_count": 1, "check_runs": list{checkRun("test", "2026-05-02T12:01:00Z", "2026-05-02T12:05:00Z")}},
 		"/repos/acme/shop/commits/" + headCommit + "/status":     object{"total_count": 0, "statuses": list{}},
 		"/repos/acme/shop/actions/runs":                          object{"total_count": 0, "workflow_runs": list{}},

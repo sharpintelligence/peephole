@@ -44,6 +44,14 @@ func (d Decision) WithObstacles(obstacles []review.Obstacle) Decision {
 	return d
 }
 
+// WithChangedBase returns the decision for a change whose merge into the
+// current base branch cannot be foreseen. It ends when the bot rebases it.
+func (d Decision) WithChangedBase(why string) Decision {
+	d.Reasons = append(slices.Clone(d.Reasons), Reason{Code: BaseChanged, Outcome: Hold, Detail: why})
+	d.Outcome, d.ExpiresAt = worst(d.Reasons), nil
+	return d
+}
+
 // WithoutApproval returns the decision without the effect of a reviewer's
 // approval, which may no longer fit the repository. Other decisions stay as
 // they are.

@@ -14,11 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sharpintelligence/peephole/internal/github"
 )
 
 const (
 	archivePrefix    = "repository/"
 	archiveFileMode  = 0o644
+	executable       = 0o100
 	commitRecord     = "comment"
 	maxUnpackedBytes = 1 << 30
 )
@@ -33,6 +36,7 @@ var (
 // tree is the repository at the head commit.
 type tree struct {
 	archive []byte
+	entries []github.TreeEntry
 	files   map[string]string
 }
 
@@ -54,11 +58,11 @@ func (f Files) read(ctx context.Context, directory, head string, wanted map[stri
 	if err != nil {
 		return tree{}, fmt.Errorf("%w: %w", ErrFiles, err)
 	}
-	found, err := unpack(packed, head, wanted)
+	found, entries, err := unpack(packed, head, wanted)
 	if err != nil {
 		return tree{}, fmt.Errorf("%w: %w", ErrFiles, err)
 	}
-	return tree{archive: packed, files: found}, nil
+	return tree{archive: packed, entries: entries, files: found}, nil
 }
 
 func packDirectory(directory string) ([]byte, error) {
@@ -122,32 +126,39 @@ func packCommit(ctx context.Context, clone, commit string) ([]byte, error) {
 	return packed.Bytes(), nil
 }
 
-func unpack(packed []byte, head string, wanted map[string]bool) (map[string]string, error) {
+func unpack(packed []byte, head string, wanted map[string]bool) (found map[string]string, entries []github.TreeEntry, err error) {
 	compressed, err := gzip.NewReader(bytes.NewReader(packed))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files := tar.NewReader(io.LimitReader(compressed, maxUnpackedBytes))
-	found := map[string]string{}
+	found = map[string]string{}
 	for {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
-			return found, nil
+			return found, entries, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if commit := header.PAXRecords[commitRecord]; header.Typeflag == tar.TypeXGlobalHeader && commit != "" && commit != head {
-			return nil, fmt.Errorf("the archive is of commit %s", commit)
+			return nil, nil, fmt.Errorf("the archive is of commit %s", commit)
 		}
 		_, path, _ := strings.Cut(header.Name, "/")
-		if header.Typeflag != tar.TypeReg || !wanted[path] {
+		if header.Typeflag != tar.TypeReg {
 			continue
 		}
 		content, err := io.ReadAll(files)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		found[path] = string(content)
+		mode := github.ModeFile
+		if header.Mode&executable != 0 {
+			mode = github.ModeExecutable
+		}
+		entries = append(entries, entryOf(path, mode, string(content)))
+		if wanted[path] {
+			found[path] = string(content)
+		}
 	}
 }

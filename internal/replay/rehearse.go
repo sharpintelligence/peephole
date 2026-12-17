@@ -36,6 +36,7 @@ type Rehearsal struct {
 
 	rules     *policy.Policy
 	obstacles []review.Obstacle
+	unknown   string
 }
 
 // Rehearse gathers the facts, applies the code checks and builds the bundle
@@ -43,7 +44,7 @@ type Rehearsal struct {
 func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
-	if err == nil {
+	if err == nil && prepared.Unknown == "" {
 		err = answers.complaint()
 	}
 	if err != nil {
@@ -52,7 +53,8 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: prepared.Bundle, rules: rules}
 	if rules.Evaluate(r.renewed(), nil, recorded.DecidedAt).AwaitsReview() {
 		r.obstacles = prepared.Obstacles
-		r.Offered = len(r.obstacles) == 0
+		r.unknown = prepared.Unknown
+		r.Offered = len(r.obstacles) == 0 && r.unknown == ""
 	}
 	r.Code = r.decide(nil)
 	if err := r.check(); err != nil {
@@ -92,6 +94,9 @@ func (r *Rehearsal) check() error {
 // complete material goes to a person, as when it would be offered to a reviewer.
 func (r *Rehearsal) decide(verdict *review.Verdict) policy.Decision {
 	decision := r.rules.Evaluate(r.renewed(), verdict, r.Case.DecidedAt)
+	if r.unknown != "" {
+		return decision.WithChangedBase(r.unknown)
+	}
 	if len(r.obstacles) > 0 {
 		return decision.WithObstacles(r.obstacles)
 	}

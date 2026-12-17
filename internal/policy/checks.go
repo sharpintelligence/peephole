@@ -68,6 +68,7 @@ const (
 	VerdictHighRisk  Code = "verdict-high-risk"
 	ReviewImpossible Code = "review-impossible"
 	PinLeftBehind    Code = "pin-left-behind"
+	BaseChanged      Code = "base-changed"
 )
 
 type examination struct {

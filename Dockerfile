@@ -1,3 +1,4 @@
+ARG TARGETARCH
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -17,6 +18,27 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     -X github.com/sharpintelligence/peephole/internal/buildinfo.commit=$COMMIT \
     -X github.com/sharpintelligence/peephole/internal/buildinfo.commitTime=$COMMIT_TIME" \
     -o /out/peephole ./cmd/peephole
+
+FROM scratch AS scanners-amd64
+ADD --checksum=sha256:ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538 https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz /grype.tar.gz
+
+FROM scratch AS scanners-arm64
+ADD --checksum=sha256:8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6 https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_arm64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_arm64.tar.gz /grype.tar.gz
+
+FROM scanners-${TARGETARCH} AS scanner-archives
+
+FROM build AS scanners
+COPY --from=scanner-archives / /archives/
+RUN mkdir -p /out/scanners /out/work && tar -xzf /archives/syft.tar.gz -C /out/scanners syft && tar -xzf /archives/grype.tar.gz -C /out/scanners grype
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS scan-worker
+COPY --from=scanners /out/scanners/ /usr/local/bin/
+COPY --from=scanners --chown=65532:65532 /out/work /work
+COPY --from=build /out/peephole /usr/local/bin/peephole
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/peephole", "scan-worker", "--work-dir", "/work"]
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/peephole /usr/local/bin/peephole

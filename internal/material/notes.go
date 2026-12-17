@@ -1,0 +1,390 @@
+package material
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/version"
+)
+
+const (
+	maxNoteBytes      = 32 << 10
+	maxNotesPerUpdate = 12
+	maxAllNotesBytes  = 128 << 10
+	gitHubRegistry    = "ghcr.io/"
+
+	sourceUnknown  = "no repository is known that publishes the releases of an image"
+	sourcePrivate  = "the repository that publishes the releases of an image is not public"
+	tagUnreadable  = "the version cannot be read from an image tag"
+	tagNotFull     = "an image has new content under a tag that names no full version, so what changed is not known"
+	releaseAbsent  = "the source repository has no release for the new version"
+	onlySuffixed   = "a version between the old and the new one exists only with a suffix"
+	releaseSkipped = "a version between the old and the new one has a tag and no release"
+	notesTooMany   = "there are too many releases between the two versions"
+	tagsTooMany    = "the source repository has too many tags to find every release"
+	notesCut       = "the notes of a release are cut"
+	notesEmpty     = "a release has no notes"
+
+	sameVersion   = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
+	plainContents = "; inside it the distribution release is the same, no package or program is gone and no package has a new major version"
+)
+
+// fullVersion is what a tag of most projects looks like when it names one release.
+var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-|$)`)
+
+const prereleaseWords = `(?:rc|alpha|beta|pre|preview|dev|snapshot|nightly|canary|next|ea|test)`
+
+var (
+	// prereleaseOf matches a version followed by such a word.
+	prereleaseOf = regexp.MustCompile(`(?i)[0-9][-._+]?` + prereleaseWords + `(?:[-._+]?[0-9]+)*$`)
+	// unfinished matches an image tag that does not mean a finished version,
+	// wherever the word stands. When in doubt it matches.
+	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
+)
+
+// sourceOf returns the operator's mapping, or for an image on GitHub's own
+// registry the repository with the same owner and name. An image's labels are
+// never used: whoever publishes the image writes them.
+func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
+	if update.Datasource != facts.Container {
+		return policy.ReleaseSource{}, false
+	}
+	if source, mapped := d.Policy.ReleaseSource(update.Package); mapped {
+		return source, true
+	}
+	path, onGitHub := strings.CutPrefix(facts.Container.Canonical(update.Package), gitHubRegistry)
+	const ownerAndName = 2
+	parts := strings.Split(path, "/")
+	if !onGitHub || len(parts) < ownerAndName {
+		return policy.ReleaseSource{}, false
+	}
+	repository := strings.Join(parts[:ownerAndName], "/")
+	return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
+}
+
+// addNotes adds the notes of every release the new image can contain and the
+// old one did not. It reports whether the image is a rebuild of the same
+// version, for which there are none. The git tags of the source prove that.
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (rebuilt bool, err error) {
+	if !onlyDigest(update) {
+		return false, d.addVersionNotes(ctx, repository, update, material)
+	}
+	source, known := d.sourceOf(update)
+	if rebuilt, err := d.provenRebuild(ctx, repository, source, known, update); rebuilt || err != nil {
+		return rebuilt, err
+	}
+	possible := *material
+	possible.Gaps = nil
+	if known {
+		if err := d.addVersionNotes(ctx, repository, update, &possible); err != nil {
+			return false, err
+		}
+	}
+	switch {
+	case !known && fullVersion.MatchString(update.NewVersion):
+		material.Miss(review.NotesSection, sourceUnknown, describe(update))
+	case !known || len(possible.Gaps) > 0:
+		material.Miss(review.NotesSection, tagNotFull, describe(update))
+	default:
+		material.ReleaseNotes = possible.ReleaseNotes
+	}
+	return false, nil
+}
+
+// provenRebuild reports whether the tag can only mean one version: the source
+// has a git tag for it, and nothing longer or with a suffix that is not
+// clearly a pre-release of it.
+func (d *Desk) provenRebuild(ctx context.Context, repository string, source policy.ReleaseSource, known bool, update facts.Update) (bool, error) {
+	name, plain := source.VersionOfImage(update.NewVersion)
+	if !known || !plain || unfinished.MatchString(update.NewVersion) {
+		return false, nil
+	}
+	public, err := d.GitHub.Public(ctx, repository, source.Repository)
+	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	exists := false
+	for index, spelling := range []policy.ReleaseSource{source, source.OtherSpelling()} {
+		for _, prefix := range spelling.ReleasePrefixes(name) {
+			tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+			if errors.Is(err, github.ErrIncomplete) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			for _, tag := range tags {
+				found, whole := spelling.VersionOfRelease(tag)
+				switch {
+				case found == name && whole:
+					exists = exists || index == 0
+				case found == name && !isPrerelease(tag), strings.HasPrefix(found, name+"."):
+					return false, nil
+				}
+			}
+		}
+	}
+	return exists, nil
+}
+
+func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
+	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
+	source, known := d.sourceOf(update)
+	if !known {
+		miss(sourceUnknown)
+		return nil
+	}
+	public, err := d.GitHub.Public(ctx, repository, source.Repository)
+	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
+		miss(sourcePrivate)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	before, beforeKnown := source.VersionOfImage(update.OldVersion)
+	after, afterKnown := source.VersionOfImage(update.NewVersion)
+	if !beforeKnown || !afterKnown || unfinished.MatchString(update.NewVersion) {
+		return d.addNamedRelease(ctx, repository, source, update, material)
+	}
+	upstream, err := d.releasesBetween(ctx, repository, source, before, after)
+	if errors.Is(err, github.ErrIncomplete) {
+		miss(tagsTooMany)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, version := range upstream.onlySuffixed {
+		material.Miss(review.NotesSection, onlySuffixed, update.Package+" "+version)
+	}
+	if len(upstream.releases) > maxNotesPerUpdate {
+		miss(notesTooMany)
+		return nil
+	}
+	found, err := d.addReleases(ctx, repository, source, update, upstream.releases, after, material)
+	if err != nil {
+		return err
+	}
+	if !found {
+		miss(releaseAbsent)
+	}
+	return nil
+}
+
+// addNamedRelease handles a tag that is not a plain version, such as a
+// release candidate. New content under it can only be judged when upstream
+// has a release of exactly this name.
+func (d *Desk) addNamedRelease(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, material *review.Material) error {
+	if onlyDigest(update) && source.ReleaseTag == "" {
+		name := strings.TrimPrefix(update.NewVersion, "v")
+		published, err := d.releaseOf(ctx, repository, source.Repository, []string{name, "v" + name})
+		if err != nil {
+			return err
+		}
+		if published != nil {
+			addNote(material, update, *published)
+			return nil
+		}
+	}
+	material.Miss(review.NotesSection, tagUnreadable, describe(update))
+	return nil
+}
+
+func onlyDigest(update facts.Update) bool {
+	return update.OldVersion != "" && update.OldVersion == update.NewVersion
+}
+
+// establishRebuilds answers what only release notes could say when every image
+// is a rebuild of the same version. Upstream then migrated nothing. What the
+// rebuild itself can break is a question, unless the scanner saw that the image
+// kept its distribution, its packages and their major versions.
+func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapshot facts.Snapshot) {
+	unchanged := slices.DeleteFunc(slices.Clone(rebuilt), func(update facts.Update) bool { return !plainRebuild(snapshot.Advisories, update) })
+	answer := func(settled []facts.Update) review.Reply {
+		if len(settled) == len(snapshot.Updates) {
+			return review.No
+		}
+		return ""
+	}
+	for _, update := range rebuilt {
+		material.Establish(review.Finding{Question: review.Migrations, Answer: answer(rebuilt), Text: sameVersion, Detail: describe(update)})
+		finding := review.Finding{Question: review.BreakingChanges, Answer: answer(unchanged), Text: sameVersion, Detail: describe(update)}
+		if slices.ContainsFunc(unchanged, func(known facts.Update) bool { return known.Key() == update.Key() }) {
+			finding.Text += plainContents
+		}
+		material.Establish(finding)
+	}
+}
+
+func plainRebuild(report *facts.AdvisoryReport, update facts.Update) bool {
+	scan, scanned := report.For(update)
+	return scanned && scan.Unscanned == "" && !slices.ContainsFunc(scan.Changes, func(change facts.ImageChange) bool { return change.Kind.Disruptive() })
+}
+
+// release is one version of an upstream repository and the tags it has.
+type release struct {
+	name   string
+	parsed version.Version
+	tags   []string
+}
+
+// upstreamRange is what an upstream repository has between two versions.
+type upstreamRange struct {
+	releases     []release
+	onlySuffixed []string
+}
+
+// releasesBetween lists what the new image can contain, newest first: every
+// version after before up to after, and longer versions of after, because an
+// image tag such as 1.3 moves when there is a 1.3.1. When the version stays the
+// same, tags that add a suffix to it count as well. Tags show which releases
+// there should be.
+func (d *Desk) releasesBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string) (upstreamRange, error) {
+	var found upstreamRange
+	var suffixed []release
+	plainVersions := map[string]bool{}
+	for _, prefix := range source.ReleasePrefixes(commonStart(before, after)) {
+		tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+		if err != nil {
+			return upstreamRange{}, err
+		}
+		for _, tag := range tags {
+			name, plain := source.VersionOfRelease(tag)
+			parsed, valid := version.Parse(name)
+			if !valid {
+				continue
+			}
+			if plain {
+				plainVersions[padded(name)] = true
+			}
+			switch rebuilt := before == after && name == after; {
+			case !within(name, parsed, before, after), !plain && isPrerelease(tag):
+			case plain:
+				found.releases = addTag(found.releases, name, parsed, tag)
+			case rebuilt:
+				found.releases = addTag(found.releases, tag, parsed, tag)
+			default:
+				suffixed = append(suffixed, release{name: name})
+			}
+		}
+	}
+	for _, candidate := range suffixed {
+		if !plainVersions[padded(candidate.name)] && !slices.Contains(found.onlySuffixed, candidate.name) {
+			found.onlySuffixed = append(found.onlySuffixed, candidate.name)
+		}
+	}
+	slices.SortFunc(found.releases, func(a, b release) int { return cmp.Or(b.parsed.Compare(a.parsed), strings.Compare(b.name, a.name)) })
+	return found, nil
+}
+
+func within(name string, parsed version.Version, before, after string) bool {
+	first, _ := version.Parse(before)
+	last, _ := version.Parse(after)
+	return name == after || strings.HasPrefix(name, after+".") || parsed.Compare(first) > 0 && parsed.Compare(last) <= 0
+}
+
+func addTag(releases []release, name string, parsed version.Version, tag string) []release {
+	index := slices.IndexFunc(releases, func(known release) bool { return known.name == name })
+	if index < 0 {
+		return append(releases, release{name: name, parsed: parsed, tags: []string{tag}})
+	}
+	if !slices.Contains(releases[index].tags, tag) {
+		releases[index].tags = append(releases[index].tags, tag)
+	}
+	return releases
+}
+
+// isPrerelease looks at what follows the version. Only words that are written
+// out count, because a letter such as b can also number builds.
+func isPrerelease(tag string) bool {
+	return prereleaseOf.MatchString(tag)
+}
+
+// padded makes 1.8 and 1.8.0 the same version.
+func padded(name string) string {
+	for strings.HasSuffix(name, ".0") {
+		name = strings.TrimSuffix(name, ".0")
+	}
+	return name
+}
+
+// commonStart returns the leading numbers two versions share.
+func commonStart(first, second string) string {
+	var shared []string
+	others := strings.Split(second, ".")
+	for index, number := range strings.Split(first, ".") {
+		if index >= len(others) || others[index] != number {
+			break
+		}
+		shared = append(shared, number)
+	}
+	return strings.Join(shared, ".")
+}
+
+// addReleases adds the notes of each release. It reports whether the newest
+// content the image can have is a release: the wanted version itself or, for a
+// tag that moves, one of its longer versions.
+func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, wanted string, material *review.Material) (newest bool, err error) {
+	longer := slices.ContainsFunc(releases, func(candidate release) bool { return strings.HasPrefix(candidate.name, wanted+".") })
+	for _, candidate := range releases {
+		published, err := d.releaseOf(ctx, repository, source.Repository, candidate.tags)
+		if err != nil {
+			return false, err
+		}
+		isWanted := candidate.name == wanted
+		if published == nil {
+			if !isWanted || longer {
+				material.Miss(review.NotesSection, releaseSkipped, update.Package+" "+candidate.name)
+			}
+			continue
+		}
+		newest = newest || isWanted || strings.HasPrefix(candidate.name, wanted+".")
+		addNote(material, update, *published)
+	}
+	return newest, nil
+}
+
+func (d *Desk) releaseOf(ctx context.Context, repository, source string, tags []string) (*github.Release, error) {
+	for _, tag := range tags {
+		published, err := d.GitHub.Release(ctx, repository, source, tag)
+		if errors.Is(err, github.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &published, nil
+	}
+	return nil, nil
+}
+
+func addNote(material *review.Material, update facts.Update, published github.Release) {
+	name := update.Package + " " + published.Tag
+	text := review.Visible(published.Body)
+	if strings.TrimSpace(text) == "" {
+		material.Miss(review.NotesSection, notesEmpty, name)
+	}
+	used := 0
+	for _, note := range material.ReleaseNotes {
+		used += len(note.Text)
+	}
+	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(text) > limit {
+		material.Miss(review.NotesSection, notesCut, name)
+		text = review.Cut(text, limit)
+	}
+	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
+		Package: review.Visible(update.Package), Version: review.Visible(published.Tag), URL: review.Visible(published.URL), Text: text,
+	})
+}

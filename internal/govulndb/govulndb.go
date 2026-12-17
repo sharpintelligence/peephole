@@ -27,14 +27,16 @@ const PublicDatabase = "https://vuln.go.dev"
 
 const (
 	scannerName      = "Go vulnerability database"
+	reasonNoAnswer   = "the Go vulnerability database did not answer"
+	publicPage       = "https://pkg.go.dev/vuln/"
 	userAgent        = "peephole (+https://github.com/sharpintelligence/peephole)"
 	maxResponseBytes = 32 << 20
 	semverRange      = "SEMVER"
 	firstVersion     = "0"
 )
 
-// Enricher adds advisories to a change that only moves Go modules. Other
-// changes stay without a scan, which holds them.
+// Enricher adds an entry for every Go module to the advisory report. Other
+// updates are left to the scanners that know them.
 type Enricher struct {
 	HTTP     *http.Client
 	Database string
@@ -50,6 +52,7 @@ type moduleIndex []struct {
 
 type entry struct {
 	ID        string     `json:"id"`
+	Aliases   []string   `json:"aliases"`
 	Withdrawn *time.Time `json:"withdrawn"`
 	Affected  []struct {
 		Package struct {
@@ -71,19 +74,68 @@ func (e *Enricher) Name() string {
 	return scannerName
 }
 
-// Enrich compares every module update.
+// Enrich compares every module update. When the database does not answer, all
+// of them are left unscanned.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
-	isOther := func(update facts.Update) bool { return update.Datasource != facts.Go }
-	if len(snapshot.Updates) == 0 || slices.ContainsFunc(snapshot.Updates, isOther) {
+	modules := slices.DeleteFunc(slices.Clone(snapshot.Updates), func(update facts.Update) bool { return update.Datasource != facts.Go })
+	if len(modules) == 0 {
 		return nil
 	}
-	report := facts.AdvisoryReport{Scanner: scannerName, ScannedAt: e.Now()}
+	entries, err := e.compare(ctx, modules)
+	if err != nil {
+		entries = nil
+		for _, update := range modules {
+			entries = append(entries, facts.UpdateAdvisories{Update: update.Key(), Unscanned: reasonNoAnswer})
+		}
+	}
+	if snapshot.Advisories == nil {
+		snapshot.Advisories = &facts.AdvisoryReport{}
+	}
+	snapshot.Advisories.Updates = append(snapshot.Advisories.Updates, entries...)
+	return err
+}
+
+func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts.UpdateAdvisories, error) {
+	asked := e.Now()
+	known, err := e.affectedModules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var entries []facts.UpdateAdvisories
+	for _, update := range modules {
+		result := facts.UpdateAdvisories{Update: update.Key(), Scanner: scannerName, ScannedAt: asked, DataFrom: asked}
+		for _, id := range known[update.Package] {
+			var found entry
+			if err := e.fetch(ctx, "ID/"+url.PathEscape(id)+".json", &found); err != nil {
+				return nil, err
+			}
+			if found.ID != id {
+				return nil, fmt.Errorf("the %s answered about %q instead of %s", scannerName, found.ID, id)
+			}
+			advisory := facts.Advisory{ID: id, Aliases: found.Aliases, Severity: facts.Unrated, Fix: facts.FixUnknown, Package: update.Package, URL: publicPage + id}
+			before, after := found.affects(update.Package, update.OldVersion), found.affects(update.Package, update.NewVersion)
+			switch {
+			case after && before:
+				result.Unchanged = append(result.Unchanged, advisory)
+			case after:
+				result.Introduced = append(result.Introduced, advisory)
+			case before:
+				result.Fixed = append(result.Fixed, advisory)
+			}
+		}
+		entries = append(entries, result)
+	}
+	return entries, nil
+}
+
+// affectedModules returns the identifiers of all entries by module.
+func (e *Enricher) affectedModules(ctx context.Context) (map[string][]string, error) {
 	var index moduleIndex
 	if err := e.fetch(ctx, "index/modules.json", &index); err != nil {
-		return err
+		return nil, err
 	}
 	if len(index) == 0 {
-		return fmt.Errorf("the list of modules in the %s is empty", scannerName)
+		return nil, fmt.Errorf("the list of modules in the %s is empty", scannerName)
 	}
 	known := map[string][]string{}
 	for _, module := range index {
@@ -93,27 +145,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			}
 		}
 	}
-	for _, update := range snapshot.Updates {
-		for _, id := range known[update.Package] {
-			var found entry
-			if err := e.fetch(ctx, "ID/"+url.PathEscape(id)+".json", &found); err != nil {
-				return err
-			}
-			if found.ID != id {
-				return fmt.Errorf("the %s answered about %q instead of %s", scannerName, found.ID, id)
-			}
-			advisory := facts.Advisory{ID: id, Severity: facts.SeverityUnknown, Package: update.Package, URL: "https://pkg.go.dev/vuln/" + id}
-			before, after := found.affects(update.Package, update.OldVersion), found.affects(update.Package, update.NewVersion)
-			switch {
-			case after && !before:
-				report.Introduced = append(report.Introduced, advisory)
-			case before && !after:
-				report.Fixed = append(report.Fixed, advisory)
-			}
-		}
-	}
-	snapshot.Advisories = &report
-	return nil
+	return known, nil
 }
 
 // affects reports whether a version is vulnerable. A module that was not in

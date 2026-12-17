@@ -1,0 +1,400 @@
+package review
+
+import (
+	"crypto/rand"
+	"embed"
+	"fmt"
+	"slices"
+	"strings"
+	"text/template"
+	"time"
+	"unicode"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+)
+
+const (
+	// BundleVersion is the format of the bundle a claim returns.
+	BundleVersion = 1
+	// QuestionsVersion identifies the wording of the prompts.
+	QuestionsVersion = 1
+
+	promptSectionLimit = 48 << 10
+	cutNote            = "\n[cut here: the rest is missing]"
+	nothing            = "(nothing)"
+	sectionCut         = "it was cut to fit this prompt"
+)
+
+//go:embed questions/v1/*.md.tmpl
+var questionFiles embed.FS
+
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v1/*.md.tmpl"))
+
+// FileDiff is the diff of one file.
+type FileDiff struct {
+	Path  string `json:"path"`
+	Patch string `json:"patch"`
+}
+
+// ReleaseNote is what upstream wrote about one release.
+type ReleaseNote struct {
+	Package string `json:"package"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	Text    string `json:"text"`
+}
+
+// Mention is one line of the repository near a mention of what is updated.
+type Mention struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+// Section is one part of the material.
+type Section string
+
+// Sections of the material.
+const (
+	DiffSection     Section = "diff"
+	NotesSection    Section = "release_notes"
+	MentionsSection Section = "mentions"
+)
+
+var sectionNames = map[Section]string{DiffSection: "the diff", NotesSection: "the release notes", MentionsSection: "the repository lines"}
+
+// Gap is something that was left out of the material. Reason is written by
+// peephole. Detail can repeat names chosen by strangers.
+type Gap struct {
+	Section Section `json:"section"`
+	Reason  string  `json:"reason"`
+	Detail  string  `json:"detail,omitempty"`
+}
+
+// Finding is something code established that bears on a question. With an
+// Answer the question is not asked. Text is written by peephole. Detail can
+// repeat names chosen by strangers.
+type Finding struct {
+	Question Question `json:"question"`
+	Answer   Reply    `json:"answer,omitempty"`
+	Text     string   `json:"text"`
+	Detail   string   `json:"detail,omitempty"`
+}
+
+// ObstacleKind says why a change is not given to a reviewer.
+type ObstacleKind string
+
+// Kinds of obstacles.
+const (
+	// IncompleteMaterial means that no answer could support a merge.
+	IncompleteMaterial ObstacleKind = "incomplete-material"
+	// PinLeftBehind means that code already found what a reviewer would look for.
+	PinLeftBehind ObstacleKind = "pin-left-behind"
+)
+
+// Obstacle is one reason not to ask a reviewer. Detail can repeat names
+// chosen by strangers.
+type Obstacle struct {
+	Kind   ObstacleKind `json:"kind"`
+	Detail string       `json:"detail"`
+}
+
+// Content is something code established about what is inside a new image. Text
+// is written by peephole and holds no name from the image. Names come from the
+// image and can be fewer than Total.
+type Content struct {
+	Text  string   `json:"text"`
+	Names []string `json:"names,omitempty"`
+	Total int      `json:"total,omitempty"`
+}
+
+// Material is the text a reviewer reads. Strangers wrote most of it. Gaps
+// lists everything that is known to be missing from it, and Findings what
+// code established.
+type Material struct {
+	Diff         []FileDiff    `json:"diff"`
+	ReleaseNotes []ReleaseNote `json:"release_notes"`
+	Mentions     []Mention     `json:"mentions"`
+	Gaps         []Gap         `json:"gaps"`
+	Findings     []Finding     `json:"findings"`
+	Contents     []Content     `json:"contents"`
+}
+
+// Miss records a gap.
+func (m *Material) Miss(section Section, reason, detail string) {
+	m.Gaps = append(m.Gaps, Gap{Section: section, Reason: reason, Detail: Visible(detail)})
+}
+
+// Establish records a finding.
+func (m *Material) Establish(finding Finding) {
+	finding.Detail = Visible(finding.Detail)
+	m.Findings = append(m.Findings, finding)
+}
+
+func (m *Material) answered(question Question) bool {
+	return slices.ContainsFunc(m.Findings, func(finding Finding) bool { return finding.Question == question && finding.Answer != "" })
+}
+
+// Prompt is one question with everything needed to answer it. Incomplete says
+// what is missing from its material; while it is not empty the question
+// cannot support a merge.
+type Prompt struct {
+	Question   Question `json:"question"`
+	Text       string   `json:"prompt"`
+	Incomplete []string `json:"incomplete"`
+}
+
+// Bundle is everything a reviewer is given about one change.
+type Bundle struct {
+	Version          int            `json:"bundle_version"`
+	QuestionsVersion int            `json:"questions_version"`
+	Facts            facts.Snapshot `json:"facts"`
+	Material         Material       `json:"material"`
+	Questions        []Prompt       `json:"questions"`
+}
+
+// Offer is a review that waits for a runner.
+type Offer struct {
+	ID        int64         `json:"id"`
+	Subject   facts.Subject `json:"subject"`
+	CreatedAt time.Time     `json:"created_at"`
+	Attempts  int           `json:"attempts"`
+}
+
+// Assignment is a review handed to one runner until ExpiresAt. VerdictToken allows
+// one verdict for this review and nothing else.
+type Assignment struct {
+	ReviewID     int64         `json:"review_id"`
+	Subject      facts.Subject `json:"subject"`
+	VerdictToken string        `json:"verdict_token"`
+	ExpiresAt    time.Time     `json:"expires_at"`
+	Bundle       Bundle        `json:"bundle"`
+}
+
+// Receipt confirms a recorded verdict.
+type Receipt struct {
+	ReviewID       int64          `json:"review_id"`
+	Recommendation Recommendation `json:"recommendation"`
+	Risk           Risk           `json:"risk"`
+	Unchecked      []string       `json:"unchecked"`
+	ExpiresAt      time.Time      `json:"expires_at"`
+}
+
+// Asked lists the questions of this review.
+func (b Bundle) Asked() []Question {
+	asked := make([]Question, len(b.Questions))
+	for index, prompt := range b.Questions {
+		asked[index] = prompt.Question
+	}
+	return asked
+}
+
+// IncompleteQuestions lists the questions that cannot support a merge,
+// because something is missing from what they are about.
+func (b Bundle) IncompleteQuestions() []string {
+	questions := []string{}
+	for _, prompt := range b.Questions {
+		if len(prompt.Incomplete) > 0 {
+			questions = append(questions, string(prompt.Question))
+		}
+	}
+	return questions
+}
+
+// Obstacles says why the bundle cannot support a merge, whatever a reviewer
+// answers. It is empty for a complete bundle. The text can repeat names chosen
+// by strangers.
+func (b Bundle) Obstacles() []Obstacle {
+	var obstacles []Obstacle
+	for _, gap := range b.Material.Gaps {
+		entry := sectionNames[gap.Section] + ": " + gap.Reason
+		if gap.Detail != "" {
+			entry += " (" + gap.Detail + ")"
+		}
+		obstacles = append(obstacles, Obstacle{Kind: IncompleteMaterial, Detail: entry})
+	}
+	for _, prompt := range b.Questions {
+		for _, entry := range prompt.Incomplete {
+			known := slices.ContainsFunc(obstacles, func(obstacle Obstacle) bool { return strings.HasPrefix(obstacle.Detail, entry) })
+			if !known {
+				obstacles = append(obstacles, Obstacle{Kind: IncompleteMaterial, Detail: entry})
+			}
+		}
+	}
+	return obstacles
+}
+
+// NewBundle adds a prompt for every question that code has not answered.
+func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
+	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Facts: snapshot, Material: material}
+	for _, question := range Questions() {
+		if material.answered(question) {
+			continue
+		}
+		var text strings.Builder
+		data := newPromptData(question, snapshot, material)
+		if err := questionTemplates.ExecuteTemplate(&text, string(question)+".md.tmpl", data); err != nil {
+			return Bundle{}, err
+		}
+		bundle.Questions = append(bundle.Questions, Prompt{Question: question, Text: text.String(), Incomplete: data.Incomplete})
+	}
+	return bundle, nil
+}
+
+var sectionsOf = map[Question][]Section{
+	ShouldExist:     {NotesSection, MentionsSection},
+	Migrations:      {NotesSection},
+	BreakingChanges: {NotesSection, MentionsSection},
+	CompanionPins:   {DiffSection, MentionsSection},
+}
+
+type promptData struct {
+	Fence      string
+	Update     string
+	Diff       string
+	Notes      string
+	Mentions   string
+	Missing    string
+	Incomplete []string
+	Findings   []string
+	Contents   []string
+	Names      string
+}
+
+func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}}
+	var missing strings.Builder
+	miss := func(section Section, reason string) {
+		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
+			data.Incomplete = append(data.Incomplete, entry)
+		}
+	}
+	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material)}
+	for _, finding := range material.Findings {
+		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
+			data.Findings = append(data.Findings, finding.Text)
+		}
+	}
+	for _, section := range sectionsOf[question] {
+		for _, gap := range material.Gaps {
+			if gap.Section == section {
+				miss(section, gap.Reason)
+				_, _ = fmt.Fprintf(&missing, "%s: %s\n", gap.Reason, gap.Detail)
+			}
+		}
+		text, whole := fit(texts[section])
+		if !whole {
+			miss(section, sectionCut)
+		}
+		texts[section] = text
+	}
+	update, whole := fit(describeUpdates(snapshot))
+	if !whole {
+		data.Incomplete = append(data.Incomplete, "the list of updates: "+sectionCut)
+	}
+	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
+	data.Missing, _ = fit(missing.String())
+	if question == BreakingChanges {
+		var details string
+		data.Contents, details = describeContents(material)
+		names, whole := fit(details)
+		if data.Names = names; !whole {
+			data.Incomplete = append(data.Incomplete, "what is inside the images: "+sectionCut)
+		}
+	}
+	return data
+}
+
+func describeUpdates(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
+	for index, update := range snapshot.Updates {
+		_, _ = fmt.Fprintf(&text, "image %d: %s %s: %s %s -> %s %s in %s\n", index+1, update.Datasource, update.Package,
+			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
+	}
+	return text.String()
+}
+
+// describeContents lists the facts with the names that belong to them. The
+// facts are repeated outside the fence, without any name.
+func describeContents(material Material) (statements []string, details string) {
+	var text strings.Builder
+	for _, content := range material.Contents {
+		statements = append(statements, content.Text)
+		if len(content.Names) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintf(&text, "%s: %s", content.Text, strings.Join(content.Names, ", "))
+		if left := content.Total - len(content.Names); left > 0 {
+			_, _ = fmt.Fprintf(&text, ", and %d more", left)
+		}
+		text.WriteString("\n")
+	}
+	return statements, text.String()
+}
+
+func describeDiff(material Material) string {
+	var text strings.Builder
+	for _, file := range material.Diff {
+		_, _ = fmt.Fprintf(&text, "file: %s\n%s\n", file.Path, file.Patch)
+	}
+	return text.String()
+}
+
+func describeMentions(material Material) string {
+	var text strings.Builder
+	for _, mention := range material.Mentions {
+		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
+	}
+	return text.String()
+}
+
+// describeNotes gives every release an equal share when they do not all fit,
+// so that a padded one cannot push out the others.
+func describeNotes(material Material) string {
+	entries := make([]string, len(material.ReleaseNotes))
+	total := 0
+	for index, note := range material.ReleaseNotes {
+		entries[index] = Visible(fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text))
+		total += len(entries[index])
+	}
+	if total > promptSectionLimit {
+		for index, entry := range entries {
+			entries[index] = Cut(entry, promptSectionLimit/len(entries)) + "\n\n"
+		}
+	}
+	return strings.Join(entries, "")
+}
+
+// fit makes text readable and short enough for a prompt. It reports false
+// when anything was left out, here or before.
+func fit(text string) (fitted string, whole bool) {
+	text = strings.TrimSpace(Visible(text))
+	if text == "" {
+		return nothing, true
+	}
+	fitted = Cut(text, promptSectionLimit)
+	return fitted, !strings.Contains(fitted, cutNote)
+}
+
+// Cut shortens text to at most limit bytes of whole characters and says so.
+func Cut(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:limit], "") + cutNote
+}
+
+// Visible replaces control, formatting and bidirectional characters, which
+// can hide text from a reader, with their code point.
+func Visible(text string) string {
+	var builder strings.Builder
+	for _, character := range strings.ReplaceAll(text, "\r\n", "\n") {
+		if character == '\n' || character == '\t' || unicode.IsPrint(character) {
+			builder.WriteRune(character)
+			continue
+		}
+		_, _ = fmt.Fprintf(&builder, "<%U>", character)
+	}
+	return builder.String()
+}

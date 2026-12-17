@@ -37,7 +37,9 @@ type Policy struct {
 	RequiredChecks map[string][]RequiredCheck `yaml:"required_checks"`
 	NeverPaths     []string                   `yaml:"never_approve_paths"`
 	NeverPackages  []string                   `yaml:"never_approve_packages"`
+	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
+	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
 }
@@ -73,6 +75,7 @@ func Parse(data []byte) (*Policy, error) {
 	if err := strictyaml.Decode(data, &parsed); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	parsed.Advisories.applyDefaults()
 	if problems := parsed.problems(); len(problems) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, strings.Join(problems, "; "))
 	}
@@ -126,6 +129,8 @@ func (p *Policy) problems() []string {
 	}
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
+	p.releaseSourceProblems(&found)
+	p.Advisories.problems(&found)
 	names := map[string]bool{}
 	for index, rule := range p.Rules {
 		if rule.Name == "" || names[rule.Name] {

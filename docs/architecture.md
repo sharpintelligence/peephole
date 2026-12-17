@@ -6,7 +6,8 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 2. reads the pull request again and starts over later if it moved,
 3. applies the compiled checks and the policy,
 4. appends the decision and its evidence to the log, if it differs from the last one,
-5. updates its comment, if comments are enabled.
+5. offers the change to a reviewer, if only a verdict is missing,
+6. updates its comment, if comments are enabled.
 
 There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
@@ -23,10 +24,17 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `govulndb` | Compares known vulnerabilities of Go modules |
 | `upstream` | Asks registries about an image, chart or Go module |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
+| `advisory` | Compares the packages and vulnerabilities of the old and the new image |
+| `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
+| `registry` | Downloads images by digest, in the worker |
+| `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
-| `review` | The reviewer's verdict and where it comes from |
-| `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `review` | Verdict schema, review questions, the bundle a reviewer gets |
+| `material` | Collects the diff, release notes and mentions for that bundle |
+| `runnerapi` | HTTP interface for runners |
+| `runner` | Reference runner behind `peephole run-reviewer` |
+| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -108,7 +116,9 @@ The graph has modules that only take part in the selection and contribute no cod
 
 **When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted, or replaced within 72 hours by another patch release, is held.
 
-**Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered. A pull request that also changes an image has no vulnerability check, and holds.
+**Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
+
+**A reviewer** is not asked about Go modules yet, because peephole does not collect their release notes. With `reviews.enabled`, such a pull request needs a person for that reason, whatever the code checks say.
 
 **Private modules.** Nobody is asked about a module that
 
@@ -135,15 +145,35 @@ The soak starts at the later of two moments: the time Docker Hub reports for the
 
 A version is also held when the registry no longer has it.
 
+## Known vulnerabilities
+
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead.
+
+Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
+
 ## Checks
 
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
 
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
 
+## When a reviewer is asked
+
+A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
+
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. [Runners](runners.md#verdict) lists the questions that remain and why.
+
+If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
+
+The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
+
+A hold is different: it is final for its commit, in every pull request of the repository. The database refuses to open a review or record an approval for a commit that a reviewer has held, and a hold is always read before any approval.
+
+A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-risk` when the reviewer recommends a merge and still calls the risk high, which needs a person. The approvals of a runner whose token was revoked no longer count; its holds do. [Runners](runners.md) describes the interface.
+
 ## How long facts last
 
-Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, the oldest registry answer or the advisory scan. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
+Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, or the oldest registry answer. It also ends when the data of an image scan becomes older than `advisories.max_database_age`. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
 
 ## The comment
 
@@ -157,4 +187,7 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
+| `peephole_verdicts_total` | Verdicts submitted by runners by `result`: `recorded` or the code of the refusal |
+| `peephole_image_scans_total` | Answers of scan workers by `result` |
+| `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |

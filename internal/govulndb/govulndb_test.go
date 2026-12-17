@@ -89,12 +89,15 @@ func TestEnrich(t *testing.T) {
 				}
 				return nil
 			}
-			report := snapshot.Advisories
-			if !slices.Equal(identifiers(report.Introduced), want(test.introduced)) || !slices.Equal(identifiers(report.Fixed), want(test.fixed)) || !report.ScannedAt.Equal(now) {
+			if len(snapshot.Advisories.Updates) != len(snapshot.Updates) {
+				t.Fatalf("report = %+v", snapshot.Advisories)
+			}
+			report, found := snapshot.Advisories.For(snapshot.Updates[0])
+			if !found || !slices.Equal(identifiers(report.Introduced), want(test.introduced)) || !slices.Equal(identifiers(report.Fixed), want(test.fixed)) || !report.DataFrom.Equal(now) || report.Scanner == "" {
 				t.Errorf("report = %+v", report)
 			}
 			for _, advisory := range report.Introduced {
-				if advisory.Severity != facts.SeverityUnknown || advisory.URL != "https://pkg.go.dev/vuln/GO-1" || advisory.Package != web {
+				if advisory.Severity != facts.Unrated || advisory.URL != "https://pkg.go.dev/vuln/GO-1" || advisory.Package != web {
 					t.Errorf("advisory = %+v", advisory)
 				}
 			}
@@ -105,21 +108,26 @@ func TestEnrich(t *testing.T) {
 	}
 }
 
-func TestOtherUpdatesAreNotScanned(t *testing.T) {
+func TestOtherUpdatesAreLeftAlone(t *testing.T) {
 	t.Parallel()
 
-	database, asked := newDatabase(t, nil)
-	for name, updates := range map[string][]facts.Update{
-		"nothing": nil, "image and module": {moving("example.com/web", "v1.0.0", "v1.1.0"), {Datasource: facts.Container}},
-	} {
-		snapshot := facts.Snapshot{Updates: updates}
-		if err := database.Enrich(t.Context(), &snapshot); err != nil || snapshot.Advisories != nil || len(*asked) > 0 {
-			t.Errorf("%s: report %v, error %v, asked %q", name, snapshot.Advisories, err, *asked)
-		}
+	image := facts.Update{Datasource: facts.Container, Package: "web"}
+	database, asked := newDatabase(t, map[string]string{"/index/modules.json": `[{"path": "example.com/web"}]`})
+	snapshot := facts.Snapshot{Updates: []facts.Update{image}}
+	if err := database.Enrich(t.Context(), &snapshot); err != nil || snapshot.Advisories != nil || len(*asked) > 0 {
+		t.Errorf("report %v, error %v, asked %q", snapshot.Advisories, err, *asked)
+	}
+	snapshot.Updates = append(snapshot.Updates, moving(web, "v1.0.0", "v1.1.0"))
+	snapshot.Advisories = &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.Update{Package: "other"}.Key()}}}
+	if err := database.Enrich(t.Context(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := snapshot.Advisories.For(image); found || len(snapshot.Advisories.Updates) != 2 {
+		t.Errorf("report = %+v", snapshot.Advisories)
 	}
 }
 
-func TestFailuresLeaveTheChangeUnscanned(t *testing.T) {
+func TestFailuresLeaveTheModulesUnscanned(t *testing.T) {
 	t.Parallel()
 
 	const index = `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}]}]`
@@ -131,9 +139,10 @@ func TestFailuresLeaveTheChangeUnscanned(t *testing.T) {
 		"another entry":   {"/index/modules.json": index, "/ID/GO-1.json": `{"id": "GO-2"}`},
 	} {
 		database, _ := newDatabase(t, answers)
-		snapshot := facts.Snapshot{Updates: []facts.Update{moving("example.com/web", "v1.0.0", "v1.1.0")}}
-		if err := database.Enrich(t.Context(), &snapshot); err == nil || snapshot.Advisories != nil {
-			t.Errorf("%s: report %v, error %v", name, snapshot.Advisories, err)
+		snapshot := facts.Snapshot{Updates: []facts.Update{moving(web, "v1.0.0", "v1.1.0")}}
+		err := database.Enrich(t.Context(), &snapshot)
+		if entry, found := snapshot.Advisories.For(snapshot.Updates[0]); err == nil || !found || entry.Unscanned == "" || entry.Final {
+			t.Errorf("%s: entry %+v, error %v", name, entry, err)
 		}
 	}
 	for _, address := range []string{"http://127.0.0.1:1", "http://[::1"} {

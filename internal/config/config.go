@@ -53,6 +53,8 @@ type Config struct {
 	Comments     Comments             `yaml:"comments"`
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
+	Reviews      Reviews              `yaml:"reviews"`
+	Scan         *Scan                `yaml:"scan"`
 	Go           Go                   `yaml:"go"`
 }
 
@@ -152,6 +154,8 @@ func (c *Config) applyDefaults() {
 	if c.GitHub.APIURL == "" {
 		c.GitHub.APIURL = defaultAPIURL
 	}
+	c.Reviews.applyDefaults()
+	c.Scan.applyDefaults()
 }
 
 func (c *Config) problems() []string {
@@ -177,7 +181,7 @@ func (c *Config) problems() []string {
 		err := pathglob.Validate(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
-	return append(found, c.GitHub.problems()...)
+	return slices.Concat(found, c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems())
 }
 
 func (g GitHub) problems() []string {

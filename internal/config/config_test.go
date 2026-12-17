@@ -21,6 +21,7 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
+	tokenHash  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	policyText = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 )
 
@@ -33,6 +34,15 @@ func TestParseFillsInDefaults(t *testing.T) {
 	}
 	if parsed.Mode != config.Shadow || parsed.Listen != ":8080" || parsed.Interval() != 5*time.Minute || parsed.Comments.Enabled || parsed.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("config = %+v", parsed)
+	}
+}
+
+func TestParseScan(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "scan: {token_hashes: [" + tokenHash + "]}\n"))
+	if err != nil || !slices.Equal(parsed.Scan.Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Errorf("config = %+v, error = %v", parsed, err)
 	}
 }
 
@@ -83,6 +93,11 @@ func TestParseRefuses(t *testing.T) {
 		{"API URL of another scheme", fileLogin, "{api_url: \"ftp://api.example\", token_file: /a}", "api_url"},
 		{"API URL without a host", fileLogin, "{api_url: \"https:///path\", token_file: /a}", "api_url"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
+		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
+		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
+		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},
+		{"platform twice", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [linux/amd64, linux/amd64]}\n", "scan.platforms"},
+		{"no platforms", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: []}\n", "scan.platforms"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -142,5 +157,26 @@ func TestShadowModeCannotEnd(t *testing.T) {
 
 	if _, _, err := config.Load(write(t, configText+"mode: approve\n", policyText)); !errors.Is(err, config.ErrModeUnsupported) {
 		t.Errorf("error = %v, want ErrModeUnsupported", err)
+	}
+}
+
+func TestReviewSettings(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "reviews: {enabled: true, claim_lifetime: 1h}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviews := parsed.Reviews; !reviews.Enabled || reviews.Listen != ":8081" || time.Duration(*reviews.ClaimLifetime) != time.Hour || time.Duration(*reviews.VerdictLifetime) != 14*24*time.Hour || *reviews.MaxAttempts != 3 || *reviews.ClaimsPerRunner != 4 {
+		t.Errorf("reviews = %+v", reviews)
+	}
+	if parsed, err := config.Parse([]byte(configText)); err != nil || parsed.Reviews.Enabled || time.Duration(*parsed.Reviews.ClaimLifetime) != 45*time.Minute {
+		t.Errorf("reviews = %+v, %v", parsed, err)
+	}
+	for _, field := range []string{"claim_lifetime: 1m", "claim_lifetime: 1d", "verdict_lifetime: 1m", "verdict_lifetime: 90d", "max_attempts: 0", "max_attempts: 21", "claims_per_runner: 0", "claims_per_runner: 101"} {
+		name, _, _ := strings.Cut(field, ":")
+		if _, err := config.Parse([]byte(configText + "reviews: {" + field + "}\n")); err == nil || !strings.Contains(err.Error(), "reviews."+name) {
+			t.Errorf("%s: error = %v", field, err)
+		}
 	}
 }

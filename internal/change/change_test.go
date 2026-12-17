@@ -261,7 +261,7 @@ func TestSecurityUpdateWaitsLikeEverythingElse(t *testing.T) {
 		"both have soaked":            {8 * day, 8 * day, ""},
 	} {
 		decision, _ := judgeWith(t, files, func(snapshot *facts.Snapshot) {
-			snapshot.Advisories.Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.Critical, Package: "acme-forms"}}
+			snapshot.Advisories.Updates[1].Fixed = []facts.Advisory{{ID: "TEST-0001", Severity: facts.Critical, Package: "acme-forms"}}
 			for index, age := range []time.Duration{test.core, test.forms} {
 				snapshot.Updates[index].Release.FirstSeenAt = judgedAt.Add(-age)
 			}

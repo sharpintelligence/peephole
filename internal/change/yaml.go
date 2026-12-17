@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,6 +72,27 @@ func deploys(document *yaml.Node) bool {
 	}
 	values := entries(document.Content[0])
 	return slices.Contains(deployments, text(values, "apiVersion")+" "+text(values, "kind"))
+}
+
+// Document is one document of a YAML file. Deploys reports whether peephole reads images from it.
+type Document struct {
+	Root    *yaml.Node
+	Deploys bool
+}
+
+// Documents reads a YAML file in the way updates are read from it. It
+// reports false for a file peephole does not read.
+func Documents(filePath string, content []byte) ([]Document, bool) {
+	parsed, ok := parseYAML(content)
+	if !ok {
+		return nil, false
+	}
+	named := deploymentFile.MatchString(path.Base(filePath))
+	documents := make([]Document, len(parsed))
+	for index, root := range parsed {
+		documents[index] = Document{Root: root, Deploys: named || deploys(root)}
+	}
+	return documents, true
 }
 
 func readYAML(before, after []byte, named bool) (pins []pin, problems []string) {

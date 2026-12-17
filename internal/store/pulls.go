@@ -16,8 +16,9 @@ type Comment struct {
 	Digest string
 }
 
-// SaveSnapshot stores the pull request, its head and the facts about it, and
-// returns the comment recorded for it.
+// SaveSnapshot stores the pull request, its head and the facts about it,
+// voids reviews of any other head or base, and returns the comment recorded
+// for it.
 func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Snapshot) (Comment, error) {
 	encoded, err := encode(snapshot)
 	if err != nil {
@@ -34,6 +35,9 @@ func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Sn
 			RETURNING id, coalesce(comment_id, 0), coalesce(comment_digest, '')`,
 			subject.Repository, subject.Number, clean(snapshot.Title), clean(snapshot.URL), snapshot.Author.ID, clean(snapshot.Author.Login)).Scan(&id, &comment.ID, &comment.Digest)
 		if err != nil {
+			return err
+		}
+		if err := voidReviews(ctx, transaction, id, snapshot); err != nil {
 			return err
 		}
 		_, err = transaction.Exec(ctx, `
@@ -65,7 +69,10 @@ func (s *Store) SaveComment(ctx context.Context, lease Lease, subject facts.Subj
 func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string, open []int) error {
 	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		_, err := transaction.Exec(ctx, `UPDATE pull_requests SET open = false WHERE repository = $1 AND open AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
-		return err
+		if err != nil {
+			return err
+		}
+		return voidClosed(ctx, transaction, repository)
 	})
 	if err != nil {
 		return fmt.Errorf("close pull requests: %w", err)

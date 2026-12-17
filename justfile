@@ -50,6 +50,10 @@ build:
 image:
     docker build --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}:{{version}} .
 
+# the scan worker's image, with Syft and Grype
+scan-worker-image:
+    docker build --target scan-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-scan-worker:{{version}} .
+
 vuln:
     go run golang.org/x/vuln/cmd/govulncheck@{{govulncheck_version}} ./...
 

@@ -264,7 +264,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
 		_, line.Setting = slices.BinarySearch(settings, index)
 		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
-			line.Text = clip(line.Text)
+			line.Text, line.More.Within = clip(line.Text), true
 		}
 		return line
 	}
@@ -273,7 +273,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	}
 	for _, index := range paragraphs {
 		line := mention(index)
-		line.Setting, line.More = false, goesOn[index]
+		line.Setting, line.More.Above, line.More.Below = false, goesOn[index].Above, goesOn[index].Below
 		found.paragraphs = append(found.paragraphs, line)
 	}
 	withoutInnerMarks(found.paragraphs)
@@ -305,7 +305,7 @@ func blocksOf(lines []string) []block {
 }
 
 // paragraphsWith returns the lines of every paragraph in which something is
-// named, each with the last line before it, which often introduces a list, in
+// named, each with the paragraph before it, which often introduces a list, in
 // order, and where a paragraph goes on that is too long to show.
 func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
 	blocks := blocksOf(lines)
@@ -323,13 +323,15 @@ func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[i
 		}
 		around := blocks[index]
 		first, last := max(around.first, index-paragraphSide), min(around.last, index+paragraphSide)
-		if first > around.first {
-			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
-		} else if around.before >= 0 {
-			show(around.before, around.before)
-		}
 		if last < around.last {
 			goesOn[last] = review.More{Above: goesOn[last].Above, Below: true}
+		}
+		if first == around.first && around.before >= 0 {
+			around = blocks[around.before]
+			first = max(around.first, around.last-paragraphSide+1)
+		}
+		if first > around.first {
+			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
 		}
 		show(first, last)
 	}

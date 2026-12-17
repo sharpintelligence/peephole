@@ -379,7 +379,8 @@ func TestAPromptWithCutTextDoesNotSayThatNothingIsMissing(t *testing.T) {
 		isCut bool
 	}{
 		"whole": {line("web:", review.More{}), false}, "above": {line("web:", review.More{Above: true}), true},
-		"below": {line("web:", review.More{Below: true}), true}, "a long line": {line("other…", review.More{}), true},
+		"below": {line("web:", review.More{Below: true}), true}, "a long line": {line("other…", review.More{Within: true}), true},
+		"three dots of its own": {line("and so on…", review.More{}), false},
 	} {
 		for place, material := range map[string]review.Material{"one prompt": {Mentions: test.lines}, "parts": {OtherLines: test.lines}} {
 			bundles, err := review.NewBundles(facts.Snapshot{}, material)
@@ -391,5 +392,60 @@ func TestAPromptWithCutTextDoesNotSayThatNothingIsMissing(t *testing.T) {
 				t.Errorf("%s in %s:\n%s", name, place, text[len(text)-1500:])
 			}
 		}
+	}
+}
+
+// TestAParagraphStandsWithTheOneThatIntroducesIt has paragraphs of every size
+// around the end of a part.
+func TestAParagraphStandsWithTheOneThatIntroducesIt(t *testing.T) {
+	t.Parallel()
+
+	for _, size := range []int{300, 1700, 9000, 14000} {
+		var lines []review.Mention
+		const paragraph = 4
+		for number := 1; len(lines) < 6*promptBytes/size; number++ {
+			line := review.Mention{Path: "docs/web.md", Line: number}
+			if number%paragraph != 0 {
+				line.Text = fmt.Sprintf("line %d", number) + strings.Repeat(" word", size/len(" word"))
+			}
+			lines = append(lines, line)
+		}
+		bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+		if err != nil || len(bundles) < 3 || len(review.Obstacles(bundles)) != 0 {
+			t.Fatalf("%d: %d parts, %v, %v", size, len(bundles), review.Obstacles(bundles), err)
+		}
+		together := map[int]bool{}
+		for _, bundle := range bundles[1:] {
+			shown := map[int]bool{}
+			for _, line := range bundle.Material.OtherLines {
+				shown[line.Line] = true
+				if line.More != (review.More{}) {
+					t.Errorf("%d: line %d has a mark", size, line.Line)
+				}
+			}
+			for number := range shown {
+				first := number - number%paragraph
+				isWhole := true
+				for near := max(1, first-paragraph+1); near < first+paragraph; near++ {
+					isWhole = isWhole && (shown[near] || near > len(lines))
+				}
+				together[first] = together[first] || isWhole
+			}
+		}
+		for first := 0; first < len(lines); first += paragraph {
+			if !together[first] {
+				t.Errorf("%d: the paragraph at line %d does not stand with the one before", size, first+1)
+			}
+		}
+	}
+}
+
+func TestTwoParagraphsThatFitNoPartSaySo(t *testing.T) {
+	t.Parallel()
+
+	lines := []review.Mention{{Path: "a.md", Line: 1, Text: strings.Repeat("web ", promptBytes/4-99)}, {Path: "a.md", Line: 2, Text: strings.Repeat("web ", 999)}, {Path: "a.md", Line: 3}, {Path: "a.md", Line: 4, Text: strings.Repeat("web ", promptBytes/4-99)}}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) != 3 || !bundles[2].Material.OtherLines[0].More.Above || lines[2].More.Above || !strings.Contains(bundles[2].Questions[0].Text, "go on beyond what is shown") {
+		t.Errorf("%d parts, %v", len(bundles), err)
 	}
 }

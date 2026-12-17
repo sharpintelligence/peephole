@@ -214,7 +214,7 @@ These files can add, replace or remove what is shown. The prompt says so, repeat
 - is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
 - is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
 
-If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the last line before the paragraph, which often introduces a list. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
+If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the paragraph before that one, which often introduces a list. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
 
 If there is no room, the paragraphs of all these lines are in `other_lines`, divided over [further parts](#reviews-in-parts) of the review, and `mentions` has only the lines that count, with their closest neighbours. No line is left out: if the paragraphs do not fit into the parts, the update goes to a person, with the number of lines.
 

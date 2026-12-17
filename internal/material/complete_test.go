@@ -32,7 +32,7 @@ func inventedFile(random *rand.Rand, lines int) []string {
 }
 
 // expected returns the places that have to be read: every line with the name
-// and the lines around it up to a blank one, and the last line before those.
+// and the lines around it up to a blank one, and the paragraph before those.
 func expected(files map[string][]string) map[string]string {
 	places := map[string]string{}
 	for path, lines := range files {
@@ -45,10 +45,13 @@ func expected(files map[string][]string) map[string]string {
 				first--
 			}
 			for before := first - 1; before >= 0 && index-first <= reach; before-- {
-				if lines[before] != "" {
-					places[path+":"+strconv.Itoa(before+1)] = lines[before]
-					break
+				if lines[before] == "" {
+					continue
 				}
+				for near := before; near >= 0 && lines[near] != "" && before-near < reach; near-- {
+					places[path+":"+strconv.Itoa(near+1)] = lines[near]
+				}
+				break
 			}
 			for _, step := range []int{-1, 1} {
 				for near := index; near >= 0 && near < len(lines) && lines[near] != "" && (near-index)*step <= reach; near += step {

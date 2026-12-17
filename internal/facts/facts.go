@@ -292,18 +292,18 @@ type TagDates struct {
 }
 
 // Since returns since when the tag counts as being there. It is zero if
-// nobody knows. The date of a publisher is only a claim. It can make the tag
-// older than anything peephole saw, which only holds an update, and never
-// younger than the first time peephole saw it.
+// nobody knows. The date of a publisher is only a claim, so what peephole saw
+// limits it on both sides: the tag was not there before the last list without
+// it, and it was there when peephole first saw it.
 func (n NewerTag) Since() time.Time {
-	switch {
-	case n.PublishedAt == nil:
-		return n.AbsentAt
-	case !n.FirstSeenAt.IsZero() && n.PublishedAt.After(n.FirstSeenAt):
-		return n.FirstSeenAt
-	default:
-		return *n.PublishedAt
+	since := n.AbsentAt
+	if n.PublishedAt != nil && n.PublishedAt.After(since) {
+		since = *n.PublishedAt
 	}
+	if !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
+		since = n.FirstSeenAt
+	}
+	return since
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.

@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -87,5 +89,78 @@ func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 	seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, []string{"1.2.3", "1.2.4", "1.2.5"}, 0)
 	if err != nil || (time.Since(seen["1.2.5"].AbsentAt)-9*24*time.Hour).Abs() > time.Minute || !seen["1.2.4"].AbsentAt.IsZero() {
 		t.Errorf("seen = %v, %v", seen, err)
+	}
+	var withoutLine int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM listed_tags WHERE line = ''`).Scan(&withoutLine); err != nil || withoutLine != 0 {
+		t.Errorf("%d tags have no line yet, %v", withoutLine, err)
+	}
+}
+
+func TestLinesThatNobodyAsksAboutAreForgotten(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	const month = 30 * 24 * time.Hour
+	list := func(number string, age time.Duration, line ...string) map[string]facts.TagDates {
+		t.Helper()
+		seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: number}, line, age)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	list("1.3.0", 3*month-time.Hour, "1.3.0")
+	list("1.2.3", 3*month+time.Hour, "1.2.3")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO listed_lines VALUES ('old', '', now() - interval '91 days'); INSERT INTO listed_tags VALUES ('old', '9.9.9', '', NULL, now())`); err != nil {
+		t.Fatal(err)
+	}
+	list("2.0.0", 0, "2.0.0")
+	var left []string
+	if err := pool.QueryRow(t.Context(), `SELECT array_agg(tag ORDER BY tag) FROM listed_tags`).Scan(&left); err != nil || !slices.Equal(left, []string{"1.3.0", "2.0.0"}) {
+		t.Errorf("left = %v, %v", left, err)
+	}
+	if seen := list("1.2.3", 0, "1.2.3", "1.2.4"); !seen["1.2.4"].AbsentAt.IsZero() {
+		t.Errorf("a forgotten line dates a tag: %v", seen)
+	}
+	if seen := list("1.3.0", 0, "1.3.0", "1.3.1"); seen["1.3.1"].AbsentAt.IsZero() {
+		t.Errorf("a line of 89 days is forgotten: %v", seen)
+	}
+}
+
+func TestALineKeepsABoundedNumberOfTags(t *testing.T) {
+	t.Parallel()
+
+	const most = 2000
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	list := func(age time.Duration, from, count int) map[string]facts.TagDates {
+		t.Helper()
+		line := make([]string, count)
+		for index := range line {
+			line[index] = fmt.Sprintf("1.2.%d", from+index)
+		}
+		seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, line, age)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	stored := func() int {
+		t.Helper()
+		var count int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM listed_tags`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if seen := list(2*time.Hour, 0, most); len(seen) != most {
+		t.Errorf("%d tags of a full line", len(seen))
+	}
+	if seen := list(time.Hour, 0, most+1); len(seen) != 0 || stored() != most {
+		t.Errorf("a line that is too long: %d dated, %d stored", len(seen), stored())
+	}
+	if seen := list(0, most/2, most); len(seen) != most || seen["1.2.2500"].AbsentAt.IsZero() || stored() != most {
+		t.Errorf("a line whose old tags were deleted: %d dated, %d stored", len(seen), stored())
 	}
 }

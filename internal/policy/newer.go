@@ -60,16 +60,17 @@ func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
 // alsoListed says what was seen. That a tag of two numbers is a release is only
 // what is left when nothing shows that it moves.
 func alsoListed(update facts.Update, newer facts.NewerTag) string {
-	since := "which was there when peephole first looked"
-	switch {
-	case newer.PublishedAt != nil && newer.Since().Equal(*newer.PublishedAt):
-		since = "which was published at " + timestamp(newer.Since())
-	case newer.PublishedAt != nil:
-		since = "which peephole first saw at " + timestamp(newer.FirstSeenAt)
-	case !newer.AbsentAt.IsZero():
-		since = "which appeared after " + timestamp(newer.AbsentAt)
+	since := ", which was there when peephole first looked"
+	switch at := newer.Since(); {
+	case at.IsZero():
+	case newer.PublishedAt != nil && at.Equal(*newer.PublishedAt):
+		since = ", and its publisher dates it " + timestamp(at)
+	case at.Equal(newer.AbsentAt):
+		since = ", which appeared after " + timestamp(at)
+	default:
+		since = ", which peephole first saw at " + timestamp(at)
 	}
-	text := fmt.Sprintf("%s: the registry also lists %s, %s", describe(update), newer.Version, since)
+	text := fmt.Sprintf("%s: the registry also lists %s%s", describe(update), newer.Version, since)
 	if version.TwoNumbers(update.NewVersion) {
 		text += fmt.Sprintf(", and nothing shows that %s moves; if it does, name the %s in two_number_tags_move", update.NewVersion, nounOf(update))
 	}

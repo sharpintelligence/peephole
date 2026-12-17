@@ -21,10 +21,14 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `change` | Reads the changed files: image and chart updates, and everything else that changed |
 | `upstream` | Asks registries about an image or chart |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
+| `advisory` | Compares the packages and vulnerabilities of the old and the new image |
+| `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
+| `registry` | Downloads images by digest, in the worker |
+| `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |
-| `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -90,6 +94,12 @@ The soak starts at the later of two moments: the time Docker Hub reports for the
 
 A version is also held when the registry no longer has it.
 
+## Known vulnerabilities
+
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md).
+
+Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
+
 ## Checks
 
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
@@ -98,7 +108,7 @@ CI runs the update's code before any of this. Give pull requests of the bot no s
 
 ## How long facts last
 
-Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, the oldest registry answer or the advisory scan. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
+Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, or the oldest registry answer. It also ends when the data of an image scan becomes older than `advisories.max_database_age`. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
 
 ## The comment
 
@@ -112,4 +122,6 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
+| `peephole_image_scans_total` | Answers of scan workers by `result` |
+| `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |

@@ -16,7 +16,12 @@ func usesPostgres(t *testing.T) review.Bundle {
 	t.Helper()
 	bundle, err := review.NewBundle(facts.Snapshot{Subject: facts.Subject{HeadSHA: head}}, review.Material{
 		ReleaseNotes: []review.ReleaseNote{{Package: "web", Version: "1.2.4", URL: noteAddress, Text: "The SQLite file is converted."}},
-		Mentions:     []review.Mention{{Path: "deploy/web.yaml", Line: 20, Text: "- {name: STORE, value: postgres} # no SQLite here"}},
+		Mentions: []review.Mention{
+			{Path: "deploy/web.yaml", Line: 20, Text: "- {name: STORE, value: postgres} # no SQLite here"},
+			{Path: "deploy/web.yaml", Line: 30, Text: "  - image: ghcr.io/acme/web:1.2.4"},
+			{Path: "deploy/web.yaml", Line: 31, Text: ""},
+			{Path: "deploy/web.yaml", Line: 32, Text: "    args: [--store, postgres]"},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +45,9 @@ func TestAMigrationThatDoesNotApplyNeedsALineOfTheRepository(t *testing.T) {
 		"an address that names a file":  {claims("https://example.com/deploy/web.yaml:20"), false},
 		"a line nobody was shown":       {claims(noteAddress, "deploy/web.yaml:21"), false},
 		"a line before it":              {claims("deploy/web.yaml:19"), false},
+		"the line of the image":         {claims(noteAddress, "deploy/web.yaml:30"), false},
+		"the image and an empty line":   {claims("deploy/web.yaml:30-31"), false},
+		"the image and an argument":     {claims("deploy/web.yaml:30-32"), true},
 		"another file":                  {claims("deploy/api.yaml:20"), false},
 		"the whole file":                {claims("deploy/web.yaml:1-9999"), false},
 		"one line too many":             {claims("deploy/web.yaml:11-21"), false},

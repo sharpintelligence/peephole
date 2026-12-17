@@ -63,7 +63,7 @@ for prompt in questions/*.md; do
   answers=$(printf '%s' "$answers" | jq -c --arg q "$question" --argjson a "$answer" '.[$q] = $a')
 done
 printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
-  (all(to_entries[]; .value.answer == (if .key == "should_exist" then "yes" else "no" end) or .key == "migrations" and .value.answer == "not-here")
+  (all(to_entries[]; .value.answer == (if .key == "should_exist" then "yes" else "no" end) or .key == "migrations" and .value.answer == "not-here" and any(.value.claims[].sources[]; test("^[^:]+:[0-9]")))
     and all(.[]; (.claims | length) > 0 and all(.claims[]; (.sources | length) > 0))) as $fine
   | {schema_version: 1, head_sha: $head, recommendation: (if $fine then "merge" else "hold" end),
      risk: (if $fine then "low" else "medium" end), model: "my-model",
@@ -112,7 +112,7 @@ What code can prove is a check and not a question. These remain:
 | `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release | `no`, `not-here` | Only release notes say so, and only the configuration shows whether it concerns this repository |
 | `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
 
-`not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
+`not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. A line that says nothing but which image is used, by its name, registry, tag or digest, does not count, and neither does an empty one. Apart from that, peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
 
 An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then. Any longer version, and any suffix that is not clearly a pre-release (`rc`, `beta` and similar words), means that nothing is proven.
 
@@ -165,7 +165,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 `facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
-Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `breaking_changes` prompt shows them.
+Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
 The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
 
@@ -218,7 +218,7 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 409 | `commit-held` | A reviewer already holds this commit |
 | 413 | `too-large` | More than 256 KiB |
 | 422 | `malformed` | The verdict does not fit the schema |
-| 422 | `unsupported-merge` | `merge` without a checked answer that allows it, with `not-here` and no line that was shown, or with incomplete material |
+| 422 | `unsupported-merge` | `merge` without a checked answer that allows it, with `not-here` and no shown line that says more than which image is used, or with incomplete material |
 | 429 | `too-many-failures` | A wrong token, after ten others from this address within a minute |
 | 500 | `internal` | See peephole's log |
 | 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |

@@ -13,7 +13,7 @@ func TestTheStoreItselfLooksForTheLineBehindAMigrationElsewhere(t *testing.T) {
 	t.Parallel()
 
 	live := store.LiveHead{HeadSHA: storetest.Head, BaseBranch: "main", Open: true}
-	for source, allowed := range map[string]bool{"deploy/web.yaml:1": true, "deploy/web.yaml:2": false, "https://github.com/acme/web/releases/tag/1.2.4": false} {
+	for source, allowed := range map[string]bool{"deploy/web.yaml:2": true, "deploy/web.yaml:1": false, "deploy/web.yaml:3": false, "https://github.com/acme/web/releases/tag/1.2.4": false} {
 		for _, recommendation := range []review.Recommendation{review.Approve, review.Hold} {
 			d := newDesk(t)
 			assignment := d.claim(t)

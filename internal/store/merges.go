@@ -35,7 +35,8 @@ const (
 )
 
 // MergeRequest is a request in the log. DecisionID is the approval behind its
-// latest attempt, and Answer the latest answer, given at AnsweredAt.
+// latest attempt, and Answer the one that settled it or else the latest, given
+// at AnsweredAt.
 type MergeRequest struct {
 	ID         int64
 	DecisionID int64
@@ -44,6 +45,7 @@ type MergeRequest struct {
 	State      merger.State
 	Answer     merger.Answer
 	AnsweredAt time.Time
+	MadeAt     time.Time
 }
 
 // mergedUpdate is what identifies an update that was merged.
@@ -94,7 +96,7 @@ func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int6
 		case err == nil && !settled:
 			return ErrUnsettled
 		case err == nil:
-			if err := answer(ctx, transaction, attempt.RequestID, merger.Answer{State: MergeAbandoned, Message: "its values are out of date"}); err != nil {
+			if _, err := answer(ctx, transaction, attempt.RequestID, merger.Answer{State: MergeAbandoned, Message: "its values are out of date"}); err != nil {
 				return err
 			}
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -115,39 +117,51 @@ func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int6
 	return attempt, nil
 }
 
-// SaveMergeAnswer adds an answer to the log. Any but Unanswered settles the
-// request. It needs no lease, because the answer is true whoever has it.
-func (s *Store) SaveMergeAnswer(ctx context.Context, id int64, given merger.Answer) error {
-	if err := s.write(ctx, func(transaction pgx.Tx) error { return answer(ctx, transaction, id, given) }); err != nil {
-		return fmt.Errorf("save the answer to merge request %d: %w", id, err)
+// SaveMergeAnswer adds an answer to the log and reports whether it settled the
+// request. Unanswered never does. A refusal by doorstep does only for a request
+// that was sent once and has no answer yet: another attempt can have merged, and
+// no refusal says that it did not. It needs no lease, because the answer is true
+// whoever has it.
+func (s *Store) SaveMergeAnswer(ctx context.Context, id int64, given merger.Answer) (settled bool, err error) {
+	err = s.write(ctx, func(transaction pgx.Tx) (err error) {
+		settled, err = answer(ctx, transaction, id, given)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("save the answer to merge request %d: %w", id, err)
 	}
-	return nil
+	return settled, nil
 }
 
-func answer(ctx context.Context, transaction pgx.Tx, id int64, given merger.Answer) error {
+func answer(ctx context.Context, transaction pgx.Tx, id int64, given merger.Answer) (settled bool, err error) {
 	if given.State != merger.Unanswered {
-		if _, err := transaction.Exec(ctx, `UPDATE merge_requests SET state = $2 WHERE id = $1 AND state = 'open'`, id, given.State); err != nil {
-			return err
+		isProof := given.State != merger.Refused || given.Status == 0
+		updated, err := transaction.Exec(ctx, `
+			UPDATE merge_requests SET state = $2
+			WHERE id = $1 AND state = 'open' AND ($3 OR attempts = 1 AND NOT EXISTS (SELECT 1 FROM merge_answers WHERE request_id = $1))`, id, given.State, isProof)
+		if err != nil {
+			return false, err
 		}
+		settled = updated.RowsAffected() > 0
 	}
-	_, err := transaction.Exec(ctx, `
+	_, err = transaction.Exec(ctx, `
 		INSERT INTO merge_answers (request_id, decision_id, state, status, code, message, merge_commit_sha, merged_onto_sha, already_merged, by_somebody_else, migration)
 		SELECT id, decision_id, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM merge_requests WHERE id = $1`,
 		id, given.State, given.Status, given.Code, clean(given.Message), given.MergeCommit, given.MergedOnto, given.AlreadyMerged, given.BySomebodyElse, given.Migration)
-	return err
+	return settled, err
 }
 
 const selectMergeRequests = `
 	SELECT r.id, r.decision_id, r.base_branch, r.repository, r.number, r.head_sha, r.base_sha, r.reason, r.policy_version, r.evidence_url, r.migration, r.state,
 		coalesce(a.state, ''), coalesce(a.status, 0), coalesce(a.code, ''), coalesce(a.message, ''), coalesce(a.merge_commit_sha, ''), coalesce(a.merged_onto_sha, ''),
-		coalesce(a.already_merged, false), coalesce(a.by_somebody_else, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at)
-	FROM merge_requests r LEFT JOIN LATERAL (SELECT * FROM merge_answers WHERE request_id = r.id ORDER BY id DESC LIMIT 1) a ON true `
+		coalesce(a.already_merged, false), coalesce(a.by_somebody_else, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at), r.requested_at
+	FROM merge_requests r LEFT JOIN LATERAL (SELECT * FROM merge_answers WHERE request_id = r.id ORDER BY state = r.state DESC, id DESC LIMIT 1) a ON true `
 
 func readMergeRequest(row pgx.CollectableRow) (MergeRequest, error) {
 	var found MergeRequest
 	request, given := &found.Request, &found.Answer
 	err := row.Scan(&found.ID, &found.DecisionID, &found.BaseBranch, &request.Repository, &request.Number, &request.HeadSHA, &request.BaseSHA, &request.Reason, &request.PolicyVersion, &request.EvidenceURL, &request.Migration, &found.State,
-		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.BySomebodyElse, &given.Migration, &found.AnsweredAt)
+		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.BySomebodyElse, &given.Migration, &found.AnsweredAt, &found.MadeAt)
 	return found, err
 }
 
@@ -164,11 +178,12 @@ func (s *Store) mergeRequests(ctx context.Context, condition string, arguments .
 }
 
 // StandingRefusal returns the latest request for a commit that ended for
-// good: merged, or refused with a code that is not in passing. Whatever number
+// good: merged, or refused with a code that is not in passing, even if it is not
+// known whether an earlier attempt merged it. Whatever number
 // the pull request had, and whatever was asked for since, it is for this commit
 // on this base branch. It reports false if there is none.
 func (s *Store) StandingRefusal(ctx context.Context, subject facts.Subject, passing []string) (MergeRequest, bool, error) {
-	return first(s.mergeRequests(ctx, `WHERE r.repository = $1 AND r.head_sha = $2 AND r.base_branch = $3 AND (r.state IN ('merged', 'misplaced') OR r.state = 'refused' AND NOT (coalesce(a.code, '') = ANY ($4)))
+	return first(s.mergeRequests(ctx, `WHERE r.repository = $1 AND r.head_sha = $2 AND r.base_branch = $3 AND (r.state IN ('merged', 'misplaced') OR (r.state = 'refused' OR r.state = 'open' AND a.state = 'refused') AND NOT (coalesce(a.code, '') = ANY ($4)))
 		ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.HeadSHA, subject.BaseBranch, passing))
 }
 

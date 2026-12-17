@@ -265,7 +265,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	if err != nil {
 		return resultFailed, err
 	}
-	settling := c.settleClosed(ctx, requests, numbers)
+	settling := c.settleLeft(ctx, requests, ours)
 	if mustStop(ctx, settling) {
 		return resultFailed, settling
 	}

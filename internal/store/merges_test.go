@@ -154,7 +154,7 @@ func TestAnOpenRequestIsRepeatedOrLeftAlone(t *testing.T) {
 	a := newApprovals(t)
 	first, request := a.approve(t, 7, nil)
 	id := a.mustAuthorise(t, first, request)
-	if err := a.database.SaveMergeAnswer(t.Context(), id, merger.Answer{State: merger.Unanswered, Status: 503, Code: "unavailable"}); err != nil {
+	if _, err := a.database.SaveMergeAnswer(t.Context(), id, merger.Answer{State: merger.Unanswered, Status: 503, Code: "unavailable"}); err != nil {
 		t.Fatal(err)
 	}
 	second, _ := a.approve(t, 7, nil)
@@ -192,7 +192,7 @@ func TestAnAnswerSettlesARequestForGood(t *testing.T) {
 	id := a.mustAuthorise(t, decision, request)
 	merged := merger.Answer{State: merger.Merged, Status: 200, MergeCommit: baseCommit, MergedOnto: baseCommit, AlreadyMerged: true, Migration: true}
 	for _, given := range []merger.Answer{merged, {State: merger.Refused, Code: "late", Message: "a\x00b"}} {
-		if err := a.database.SaveMergeAnswer(t.Context(), id, given); err != nil {
+		if _, err := a.database.SaveMergeAnswer(t.Context(), id, given); err != nil {
 			t.Fatal(err)
 		}
 		if last := a.last(t, 7); last.State != merger.Merged || given.State == merger.Merged && last.Answer != merged {
@@ -214,6 +214,46 @@ func TestAnAnswerSettlesARequestForGood(t *testing.T) {
 	}
 }
 
+// TestALateRefusalSettlesNothing has a stalled replica save the refusal of one attempt while another one is under way.
+func TestALateRefusalSettlesNothing(t *testing.T) {
+	t.Parallel()
+
+	refused := merger.Answer{State: merger.Refused, Status: 409, Code: "path_protected"}
+	merged := merger.Answer{State: merger.Merged, Status: 200, MergeCommit: baseCommit, MergedOnto: baseCommit}
+	for name, test := range map[string]struct {
+		repeated bool
+		answers  []merger.Answer
+		want     merger.State
+		last     merger.Answer
+	}{
+		"the only attempt":              {false, []merger.Answer{refused}, merger.Refused, refused},
+		"a repeat is under way":         {true, []merger.Answer{refused}, store.MergeOpen, refused},
+		"after an answer that was none": {false, []merger.Answer{{State: merger.Unanswered}, refused}, store.MergeOpen, refused},
+		"then merged":                   {true, []merger.Answer{refused, merged}, merger.Merged, merged},
+		"merged before":                 {true, []merger.Answer{merged, refused}, merger.Merged, merged},
+		"GitHub shows it closed":        {true, []merger.Answer{refused, {State: merger.Refused, Code: merger.ClosedWithoutMerge}}, merger.Refused, merger.Answer{State: merger.Refused, Code: merger.ClosedWithoutMerge}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			a := newApprovals(t)
+			decision, request := a.approve(t, 7, nil)
+			id := a.mustAuthorise(t, decision, request)
+			if test.repeated {
+				a.mustAuthorise(t, decision, request)
+			}
+			for _, given := range test.answers {
+				if _, err := a.database.SaveMergeAnswer(t.Context(), id, given); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := a.last(t, 7); got.State != test.want || got.Answer != test.last {
+				t.Errorf("request = %+v", got)
+			}
+		})
+	}
+}
+
 func TestWhatWasMergedBefore(t *testing.T) {
 	t.Parallel()
 
@@ -232,7 +272,7 @@ func TestWhatWasMergedBefore(t *testing.T) {
 	decision, request := a.approve(t, 7, nil)
 	id := a.mustAuthorise(t, decision, request)
 	look("while it is open", nil, 7, true)
-	if err := a.database.SaveMergeAnswer(t.Context(), id, merger.Answer{State: merger.Merged}); err != nil {
+	if _, err := a.database.SaveMergeAnswer(t.Context(), id, merger.Answer{State: merger.Merged}); err != nil {
 		t.Fatal(err)
 	}
 	look("after the merge", nil, 7)
@@ -259,8 +299,9 @@ func TestMergeRequestsWithoutADatabase(t *testing.T) {
 	_, _, lastErr := a.database.LastMergeRequest(t.Context(), storetest.Snapshot(7).Subject)
 	_, openErr := a.database.OpenMergeRequests(t.Context(), repository)
 	_, _, beforeErr := a.database.MergedBefore(t.Context(), storetest.Snapshot(7).Subject, storetest.Snapshot(7).Updates[0])
+	_, saveErr := a.database.SaveMergeAnswer(t.Context(), 1, merger.Answer{State: merger.Merged})
 	_, authoriseErr := a.authorise(t, 1, merger.Request{Number: 7})
-	for name, err := range map[string]error{"standing": standingErr, "last": lastErr, "open": openErr, "before": beforeErr, "authorise": authoriseErr, "save": a.database.SaveMergeAnswer(t.Context(), 1, merger.Answer{State: merger.Merged})} {
+	for name, err := range map[string]error{"standing": standingErr, "last": lastErr, "open": openErr, "before": beforeErr, "authorise": authoriseErr, "save": saveErr} {
 		if err == nil {
 			t.Errorf("%s: no error", name)
 		}
@@ -311,7 +352,7 @@ func TestWhatStandsForACommit(t *testing.T) {
 	} {
 		a := newApprovals(t)
 		decision, request := a.approve(t, 7, nil)
-		if err := a.database.SaveMergeAnswer(t.Context(), a.mustAuthorise(t, decision, request), test.answer); err != nil {
+		if _, err := a.database.SaveMergeAnswer(t.Context(), a.mustAuthorise(t, decision, request), test.answer); err != nil {
 			t.Fatal(err)
 		}
 		subject := storetest.Snapshot(12).Subject

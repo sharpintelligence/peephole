@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -45,6 +46,32 @@ func TestCommit(t *testing.T) {
 	}
 	if _, err := client.Commit(t.Context(), repository, "gone"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("no commit: %v", err)
+	}
+}
+
+func TestCommitsAfterReadsEveryPage(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		query := request.URL.Query()
+		if request.URL.Path != "/repos/acme/shop/commits" || query.Get("sha") != "release/1" || query.Get("since") != "2026-05-01T08:00:00Z" {
+			http.NotFound(writer, request)
+			return
+		}
+		if query.Get("page") == "" {
+			writer.Header().Set("Link", `<http://`+request.Host+request.URL.Path+"?page=2&"+query.Encode()+`>; rel="next"`)
+			_, _ = writer.Write([]byte(`[{"sha":"b","commit":{"message":"two"},"parents":[{"sha":"a"}]}]`))
+			return
+		}
+		_, _ = writer.Write([]byte(`[{"sha":"a","commit":{"message":"one"}}]`))
+	}))
+	after := time.Date(2026, 5, 1, 10, 0, 0, 0, time.FixedZone("", 2*60*60))
+	found, err := client.CommitsAfter(t.Context(), repository, "release/1", after)
+	if err != nil || len(found) != 2 || found[0].SHA != "b" || found[0].Message != "two" || strings.Join(found[0].Parents, "") != "a" || found[1].Message != "one" {
+		t.Errorf("commits = %+v, %v", found, err)
+	}
+	if _, err := client.CommitsAfter(t.Context(), repository, "gone", after); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("no branch: %v", err)
 	}
 }
 

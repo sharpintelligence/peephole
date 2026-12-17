@@ -205,7 +205,7 @@ func TestNoAnswerGivesTheTokenAway(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("a", 290) + mergertest.Token
-	for name, text := range map[string]string{"plain": "unknown credentials Bearer " + mergertest.Token, "at the limit": long, "with a break": "Bearer " + mergertest.Token[:9] + "\u200b" + mergertest.Token[9:]} {
+	for name, text := range map[string]string{"plain": "unknown credentials Bearer " + mergertest.Token, "at the limit": long, "with a break": "Bearer " + mergertest.Token[:9] + "\u200b" + mergertest.Token[9:], "over two lines": "Bearer " + mergertest.Token[:9] + "\r\n  " + mergertest.Token[9:]} {
 		doorstep := mergertest.New(t)
 		doorstep.Before = func(writer http.ResponseWriter) bool {
 			mergertest.Refuse(writer, http.StatusConflict, "merge_rejected", text)

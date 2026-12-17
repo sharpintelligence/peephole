@@ -24,6 +24,7 @@ const (
 	mainCommit  = "4444444444444444444444444444444444444444"
 	laterCommit = "5555555555555555555555555555555555555555"
 	pullSeven   = repository + "#7"
+	unlistable  = "unlistable"
 )
 
 // searching finds nothing in the way of an approval at the given commit of the base branch.
@@ -55,6 +56,24 @@ func (c commits) Commit(_ context.Context, _, sha string) (github.Commit, error)
 	return github.Commit{}, errDown
 }
 
+// CommitsAfter lists all of them as commits of main.
+func (c commits) CommitsAfter(_ context.Context, _, branch string, at time.Time) ([]github.Commit, error) {
+	var found []github.Commit
+	if before := time.Since(at); before < time.Hour || before > 2*time.Hour {
+		return nil, fmt.Errorf("asked for the commits of the last %s", before)
+	}
+	for sha, commit := range c {
+		if sha == unlistable {
+			return nil, errDown
+		}
+		if branch == "main" {
+			commit.SHA = sha
+			found = append(found, commit)
+		}
+	}
+	return found, nil
+}
+
 type merging struct {
 	*fixture
 	doorstep *mergertest.Doorstep
@@ -84,7 +103,7 @@ func (m *merging) approve(t *testing.T, number int) {
 		t.Fatal(err)
 	}
 	snapshot := storetest.Snapshot(number)
-	snapshot.Pushes = m.gitHub.pushes
+	snapshot.Pushes, snapshot.Subject.HeadSHA = m.gitHub.pushes, m.gitHub.pulls[0].HeadSHA
 	storetest.Approve(t, m.database, snapshot)
 	if err := m.database.Release(t.Context(), storetest.Lease(t, m.database)); err != nil {
 		t.Fatal(err)
@@ -377,15 +396,130 @@ func TestAnUpdateThatWasTakenBackGoesToAPerson(t *testing.T) {
 
 	m := newMerging(t)
 	m.mustPoll(t)
-	if _, err := m.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET head_sha = base_sha; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
-		t.Fatal(err)
+	m.comesAgain(t)
+	if got := m.latest(t); got.number != 12 || got.outcome != policy.NeedsPerson || got.codes != "merged-before" || len(m.doorstep.Asked()) != 1 {
+		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
 	}
-	m.gitHub.pulls[0].Number = 12
+}
+
+// comesAgain proposes the same commit under a new number and polls.
+func (m *merging) comesAgain(t *testing.T) {
+	t.Helper()
+	again := m.gitHub.pulls[0]
+	again.Number, again.Open, again.MergedAt, again.MergeCommit = 12, true, nil, ""
+	m.gitHub.pulls[0].Open = false
+	m.gitHub.pulls = append(m.gitHub.pulls, again)
+	m.options.GitHub = onlyOpen{m.gitHub}
 	m.approve(t, 12)
 	m.doorstep.Open(repository+"#12", mergertest.Pull{Head: head, Base: mainCommit})
 	m.mustPoll(t)
-	if got := m.latest(t); got.number != 12 || got.outcome != policy.NeedsPerson || got.codes != "merged-before" || len(m.doorstep.Asked()) != 1 {
-		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+}
+
+// onlyOpen lists the open pull requests only.
+type onlyOpen struct{ *fakeGitHub }
+
+func (o onlyOpen) OpenPullRequests(context.Context, string) ([]github.PullRequest, error) {
+	var open []github.PullRequest
+	for _, pull := range o.pulls {
+		if pull.Open {
+			open = append(open, pull)
+		}
+	}
+	return open, nil
+}
+
+// TestARefusalAfterALostAnswerSettlesNothing loses the answer to a merge, has the repeat refused, and lets GitHub show the merge only then.
+func TestARefusalAfterALostAnswerSettlesNothing(t *testing.T) {
+	t.Parallel()
+
+	for code, test := range map[string]struct {
+		status  int
+		outcome policy.Outcome
+		codes   string
+	}{
+		"unauthorized":   {http.StatusUnauthorized, policy.Hold, "merge-refused"},
+		"forbidden":      {http.StatusForbidden, policy.Hold, "merge-refused"},
+		"not_found":      {http.StatusNotFound, policy.Hold, "merge-refused"},
+		"checks_pending": {http.StatusConflict, policy.Hold, "merge-refused"},
+		"path_protected": {http.StatusConflict, policy.NeedsPerson, "merge-refused"},
+		"base_moved":     {http.StatusConflict, policy.Merge, ""},
+	} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+
+			m := newMerging(t)
+			m.doorstep.LoseAnswers(true)
+			m.mustPoll(t)
+			m.doorstep.LoseAnswers(false)
+			m.doorstep.Before = func(writer http.ResponseWriter) bool {
+				mergertest.Refuse(writer, test.status, code, "because")
+				return true
+			}
+			m.mustPoll(t)
+			first := m.latest(t)
+			if got := m.requests(t); got != "open:unanswered,refused "+code || first.outcome != test.outcome || first.codes != test.codes {
+				t.Errorf("requests %s, decision %+v", got, first)
+			}
+			if test.outcome != policy.Merge {
+				comment := m.gitHub.comments[101]
+				m.mustPoll(t)
+				if len(m.doorstep.Asked()) != 2 || m.gitHub.comments[101] != comment || !strings.Contains(comment, "not known") {
+					t.Errorf("asked %d times, comment %s\nbefore %s", len(m.doorstep.Asked()), m.gitHub.comments[101], comment)
+				}
+				m.later(t, "61 minutes")
+				m.mustPoll(t)
+				if asked := len(m.doorstep.Asked()); (asked == 3) != (test.outcome == policy.Hold) {
+					t.Errorf("asked %d times after an hour", asked)
+				}
+			}
+			m.doorstep.Before = nil
+			merged, asked := time.Now(), len(m.doorstep.Asked())
+			pull := &m.gitHub.pulls[0]
+			pull.MergedAt, pull.MergeCommit = &merged, strings.Repeat("e", 40)
+			m.commits[pull.MergeCommit] = github.Commit{Message: "Update\n\nDoorstep-Approved-Head: " + head, Parents: []string{mainCommit}}
+			m.comesAgain(t)
+			if got := m.latest(t); got.number != 12 || got.codes != "merged-before" || len(m.doorstep.Asked()) != asked || !strings.HasPrefix(m.requests(t), "merged:") {
+				t.Errorf("requests %s, decision %+v, asked %d times", m.requests(t), got, len(m.doorstep.Asked())-asked)
+			}
+		})
+	}
+}
+
+// TestARequestEndsWhenItsPullRequestMovesOn pushes a commit that is never approved after the answer was lost.
+func TestARequestEndsWhenItsPullRequestMovesOn(t *testing.T) {
+	t.Parallel()
+
+	mergedAs := strings.Repeat("e", 40)
+	byDoorstep := github.Commit{Message: "Update\n\nDoorstep-Approved-Head: " + head, Parents: []string{mainCommit}}
+	for name, test := range map[string]struct {
+		landed commits
+		want   string
+		failed bool
+	}{
+		"not merged":                {commits{laterCommit: {Message: "another change"}}, "abandoned:unanswered,abandoned", false},
+		"the old commit is merged":  {commits{mergedAs: byDoorstep}, "merged:unanswered,merged", false},
+		"the branch cannot be read": {commits{unlistable: {}}, "open:unanswered", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newMerging(t)
+			m.doorstep.Before = func(writer http.ResponseWriter) bool {
+				writer.WriteHeader(http.StatusBadGateway)
+				return true
+			}
+			m.mustPoll(t)
+			for sha, commit := range test.landed {
+				m.commits[sha] = commit
+			}
+			m.gitHub.pulls[0].HeadSHA = laterCommit
+			if err := m.poll(t); (err != nil) != test.failed {
+				t.Errorf("error = %v", err)
+			}
+			if got := m.requests(t); got != test.want {
+				t.Errorf("requests %s, want %s", got, test.want)
+			}
+		})
 	}
 }
 
@@ -673,8 +807,12 @@ func TestABaseThatMovedAfterALostAnswer(t *testing.T) {
 	m.doorstep.LoseAnswers(false)
 	m.doorstep.Before = rejecting("base_moved")
 	m.mustPoll(t)
-	if got := m.requests(t); got != "open:unanswered,unanswered base_moved" || m.latest(t).outcome != policy.Merge {
+	if got := m.requests(t); got != "open:unanswered,refused base_moved" || m.latest(t).outcome != policy.Merge {
 		t.Errorf("requests = %s, decision %+v", got, m.latest(t))
+	}
+	m.mustPoll(t)
+	if asked := len(m.doorstep.Asked()); asked != 3 {
+		t.Errorf("asked %d times, want the same again at every poll", asked)
 	}
 }
 
@@ -687,6 +825,11 @@ func TestAMergeThatGitHubDoesNotShowYetIsNoPersonsTask(t *testing.T) {
 	}
 	if got := m.latest(t); got.outcome != policy.Hold || got.codes != "merge-refused" || len(m.doorstep.Asked()) != 1 {
 		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+	}
+	m.later(t, "61 minutes")
+	m.mustPoll(t)
+	if got := m.latest(t); got.outcome != policy.NeedsPerson || got.codes != "merge-refused" || len(m.doorstep.Asked()) != 1 {
+		t.Errorf("an hour later: decision %+v, asked %d times", got, len(m.doorstep.Asked()))
 	}
 }
 

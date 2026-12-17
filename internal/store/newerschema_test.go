@@ -91,7 +91,8 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			return err
 		},
 		"merge answer": func(ctx context.Context) error {
-			return old.SaveMergeAnswer(ctx, 1, merger.Answer{State: merger.Merged})
+			_, err := old.SaveMergeAnswer(ctx, 1, merger.Answer{State: merger.Merged})
+			return err
 		},
 		"snapshot":    func(ctx context.Context) error { _, err := old.SaveSnapshot(ctx, lease, snapshot); return err },
 		"lease":       func(ctx context.Context) error { _, _, err := old.Acquire(ctx, "x", "y", time.Hour); return err },

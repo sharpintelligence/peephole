@@ -121,7 +121,9 @@ func Approve(tb testing.TB, database *store.Store, snapshot facts.Snapshot) (rev
 		if err != nil {
 			tb.Fatal(err)
 		}
-		document, err := json.Marshal(Report())
+		report := Report()
+		report["head_sha"] = snapshot.Subject.HeadSHA
+		document, err := json.Marshal(report)
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -129,12 +131,12 @@ func Approve(tb testing.TB, database *store.Store, snapshot facts.Snapshot) (rev
 		for _, prompt := range assignment.Bundle.Questions {
 			asked = append(asked, prompt.Question)
 		}
-		report, err := review.ParseReport(document, asked)
+		verdict, err := review.ParseReport(document, asked)
 		if err != nil {
 			tb.Fatal(err)
 		}
 		live := store.LiveHead{HeadSHA: snapshot.Subject.HeadSHA, BaseBranch: snapshot.Subject.BaseBranch, Open: true}
-		if _, err := database.SubmitVerdict(tb.Context(), assignment.VerdictToken, assignment.ReviewID, report, live, time.Hour); err != nil {
+		if _, err := database.SubmitVerdict(tb.Context(), assignment.VerdictToken, assignment.ReviewID, verdict, live, time.Hour); err != nil {
 			tb.Fatal(err)
 		}
 		return assignment.ReviewID, token.ID

@@ -56,15 +56,22 @@ no reviewer holds the commit, and the verdict behind the approval still counts: 
 | `unauthorized`, `forbidden`, `not_found` | The same. It is about peephole's own access: check the token, the list of approvers and the list of apps. |
 | any other refusal, also one that peephole does not know | A person. peephole does not ask again for this commit on this base branch, also if the branch moves away and back or another pull request brings the same commit. |
 | `merged_into_wrong_base`, `merged_onto_moved_base` | **It was merged, but not where it was approved.** A person, at once. The log has an error. |
-| nothing, a `5xx`, or an answer that is not doorstep's | Nobody knows whether it was merged. The next poll sends the same request again if a new approval leads to the same values, which doorstep answers with what happened. Other values wait five minutes, so that doorstep has settled the first request. `base_moved` on such a repeat settles nothing, because the base can have moved by this very merge. |
+| nothing, a `5xx`, or an answer that is not doorstep's | Nobody knows whether it was merged. The next poll sends the same request again if a new approval leads to the same values, which doorstep answers with what happened. Other values wait five minutes, so that doorstep has settled the first request. |
+
+**After a lost answer, a refusal proves nothing.** It is recorded and shown as above, but whatever its code, the request stays open: the first attempt can have merged before the base moved or the token was revoked. Only these settle it:
+
+- doorstep says that the pull request was merged.
+- GitHub shows the pull request closed. peephole reads whether it was merged, into which branch and onto which commit. If GitHub does not say, the request stays open, the poll counts as failed, and the other pull requests go on.
+- GitHub shows the pull request open with another commit, and the base branch has no merge of the old one.
+- A new approval with other values replaces it after five minutes.
+
+With `base_moved`, the hold is left out and the same values are repeated until then.
 
 The reason in the comment and in the decision log is `merge-refused`, with doorstep's code and words. The token is taken out of them, should something in between repeat it.
 
 **The hour** has two costs. After you repair the token or the list of approvers, updates that were refused before still wait for the rest of it, and a restart does not shorten that. And a refusal that never passes, such as a check that only doorstep requires, is asked again every hour and never becomes a person's task by itself. Watch `refused` below.
 
-If the pull request is closed before an answer arrived, peephole asks nobody again. It reads at GitHub whether it was merged, into which branch and onto which commit, and records that. If GitHub does not say, the request stays open, the poll counts as failed, and the other pull requests go on.
-
-**An update that was merged and comes back** was taken back by somebody. If the same version and content is proposed again for the same file in another pull request, it goes to a person with the reason `merged-before`. This covers merges by doorstep, not those of people. While it is not known whether the first one was merged, the second waits with the reason `merge-unsettled`.
+**An update that was merged and comes back** was taken back by somebody. If the same version and content is proposed again for the same file in another pull request, it goes to a person with the reason `merged-before`. This covers merges by doorstep, not those of people, unless the very same commit comes back. If doorstep said merged and GitHub still shows the pull request as open an hour later, that goes to a person too. While it is not known whether the first one was merged, the second waits with the reason `merge-unsettled`.
 
 ## Watch it
 

@@ -21,6 +21,9 @@ const (
 	// askAgainAfter is how long a refusal that can pass by itself stands.
 	askAgainAfter = time.Hour
 
+	// clockDifference is how far the clocks of GitHub and the database may be apart.
+	clockDifference = time.Hour
+
 	approvedHead  = "Doorstep-Approved-Head: "
 	commentAnchor = "#issuecomment-"
 )
@@ -33,7 +36,7 @@ type Merger interface {
 // MergeLog keeps every request and every answer.
 type MergeLog interface {
 	AuthoriseMerge(ctx context.Context, lease store.Lease, decisionID int64, baseBranch string, request merger.Request, updates []facts.Update) (store.MergeAttempt, error)
-	SaveMergeAnswer(ctx context.Context, id int64, answer merger.Answer) error
+	SaveMergeAnswer(ctx context.Context, id int64, answer merger.Answer) (settled bool, err error)
 	StandingRefusal(ctx context.Context, subject facts.Subject, passing []string) (store.MergeRequest, bool, error)
 	LastMergeRequest(ctx context.Context, subject facts.Subject) (store.MergeRequest, bool, error)
 	OpenMergeRequests(ctx context.Context, repository string) ([]store.MergeRequest, error)
@@ -43,6 +46,7 @@ type MergeLog interface {
 // Commits reads a merge back.
 type Commits interface {
 	Commit(ctx context.Context, repository, sha string) (github.Commit, error)
+	CommitsAfter(ctx context.Context, repository, branch string, at time.Time) ([]github.Commit, error)
 }
 
 // Merging switches merging on for the named repositories.
@@ -69,17 +73,21 @@ func (c *Controller) afterRequests(ctx context.Context, decision policy.Decision
 	if err != nil {
 		return decision, err
 	}
+	if found && ended.State == merger.Merged && ended.Request.Number != snapshot.Subject.Number {
+		return decision.WithMergeBefore(fmt.Sprintf("this commit was already merged with #%d, so somebody took it back", ended.Request.Number)), nil
+	}
 	if found {
-		return decision.WithRefusedMerge(ended.State == merger.Merged, describeAnswer(ended.Answer)), nil
+		notShownYet := ended.State == merger.Merged && c.options.Now().Before(ended.AnsweredAt.Add(askAgainAfter))
+		return decision.WithRefusedMerge(notShownYet, describeAnswer(ended.Answer, ended.State != store.MergeOpen)), nil
 	}
 	last, found, err := c.options.Merging.Log.LastMergeRequest(ctx, snapshot.Subject)
 	if err != nil {
 		return decision, err
 	}
-	if found && last.State == merger.Refused && last.Request.HeadSHA == snapshot.Subject.HeadSHA && last.BaseBranch == snapshot.Subject.BaseBranch {
-		searchedAgain := last.Answer.Code == merger.BaseMoved && decision.SearchedBase != last.Request.BaseSHA
+	if found && last.Answer.State == merger.Refused && last.Request.HeadSHA == snapshot.Subject.HeadSHA && last.BaseBranch == snapshot.Subject.BaseBranch {
+		searchedAgain := last.Answer.Code == merger.BaseMoved && (last.State == store.MergeOpen || decision.SearchedBase != last.Request.BaseSHA)
 		if !searchedAgain && c.options.Now().Before(last.AnsweredAt.Add(askAgainAfter)) {
-			return decision.WithRefusedMerge(true, describeAnswer(last.Answer)), nil
+			return decision.WithRefusedMerge(true, describeAnswer(last.Answer, last.State != store.MergeOpen)), nil
 		}
 	}
 	for _, update := range snapshot.Updates {
@@ -96,13 +104,18 @@ func (c *Controller) afterRequests(ctx context.Context, decision policy.Decision
 	return decision, nil
 }
 
-func describeAnswer(answer merger.Answer) string {
+// describeAnswer says what came of a request. If that did not settle it, an
+// earlier attempt may have merged the change.
+func describeAnswer(answer merger.Answer, settled bool) string {
 	if answer.State == merger.Merged {
 		return "this commit is merged already, as " + answer.MergeCommit
 	}
 	text := "doorstep answered " + answer.Code
 	if answer.Message != "" {
 		text += ": " + answer.Message
+	}
+	if !settled {
+		text += " (an earlier answer was lost, so it is not known whether the change was merged)"
 	}
 	return text
 }
@@ -148,28 +161,23 @@ func (c *Controller) ask(ctx context.Context, made conclusion) (conclusion, erro
 	asking, cancel := context.WithDeadline(ctx, *decision.ExpiresAt)
 	defer cancel()
 	answer, unanswered := c.options.Merging.Merger.Ask(asking, request)
-	answer = c.interpret(ctx, request, attempt, answer)
-	saving := c.settle(ctx, attempt.RequestID, answer, unanswered, log)
-	switch answer.State {
-	case merger.Unanswered:
+	answer = c.interpret(ctx, request, answer)
+	settled, saving := c.settle(ctx, attempt.RequestID, answer, unanswered, log)
+	switch {
+	case answer.State == merger.Unanswered, answer.Code == merger.BaseMoved && !settled:
 		return made, saving
-	case merger.Merged:
+	case answer.State == merger.Merged:
 		made.text = made.text.WithMerging(whoMerged(answer) + " merged this as " + answer.MergeCommit)
-	case merger.Refused, merger.Misplaced:
-		made, err = c.refused(ctx, made, answer)
+	default:
+		made, err = c.refused(ctx, made, answer, settled)
 		saving = errors.Join(saving, err)
 	}
 	return made, errors.Join(saving, c.publish(ctx, &made))
 }
 
-// interpret adds what doorstep cannot say. After a lost answer, a base that
-// moved can have moved because this very request was merged, so that settles
-// nothing yet. And only the merge commit shows whether somebody else merged.
-func (c *Controller) interpret(ctx context.Context, request merger.Request, attempt store.MergeAttempt, answer merger.Answer) merger.Answer {
-	if answer.State == merger.Refused && answer.Code == merger.BaseMoved && attempt.Number > 1 {
-		answer.State = merger.Unanswered
-		return answer
-	}
+// interpret adds what doorstep cannot say: only the merge commit shows whether
+// somebody else merged.
+func (c *Controller) interpret(ctx context.Context, request merger.Request, answer merger.Answer) merger.Answer {
 	if answer.State != merger.Merged || !answer.AlreadyMerged {
 		return answer
 	}
@@ -195,8 +203,8 @@ func delegated(commit github.Commit, head string) bool {
 }
 
 // refused records the decision that follows a refusal before anything is published.
-func (c *Controller) refused(ctx context.Context, made conclusion, answer merger.Answer) (conclusion, error) {
-	made.decision = made.decision.WithRefusedMerge(answer.State == merger.Refused && merger.Passes(answer.Code), describeAnswer(answer))
+func (c *Controller) refused(ctx context.Context, made conclusion, answer merger.Answer, settled bool) (conclusion, error) {
+	made.decision = made.decision.WithRefusedMerge(answer.State == merger.Refused && merger.Passes(answer.Code), describeAnswer(answer, settled || answer.State != merger.Refused))
 	made.text = c.render(made.decision, made.snapshot)
 	var err error
 	made.number, made.recorded, err = c.options.Store.Record(ctx, made.lease, made.decision, made.snapshot, c.options.Build)
@@ -205,7 +213,7 @@ func (c *Controller) refused(ctx context.Context, made conclusion, answer merger
 
 // settle logs an answer in both places. It outlives the end of ctx, because
 // the answer is worth more than a quick stop.
-func (c *Controller) settle(ctx context.Context, id int64, answer merger.Answer, unanswered error, log []any) error {
+func (c *Controller) settle(ctx context.Context, id int64, answer merger.Answer, unanswered error, log []any) (settled bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	c.measured.merges.Increment(string(answer.State))
@@ -228,13 +236,16 @@ func (c *Controller) openRequests(ctx context.Context, repository string) ([]sto
 	return c.options.Merging.Log.OpenMergeRequests(ctx, repository)
 }
 
-// settleClosed finds out at GitHub what became of requests whose answer was
-// lost and whose pull request is not open any more. Nothing is asked again. One
-// that cannot be read stays open and does not keep the others waiting.
-func (c *Controller) settleClosed(ctx context.Context, requests []store.MergeRequest, open []int) error {
+// settleLeft finds out at GitHub what became of requests whose answer was lost
+// and whose pull request is not open any more or has another commit now. Nothing
+// is asked again. One that cannot be read stays open and does not keep the
+// others waiting.
+func (c *Controller) settleLeft(ctx context.Context, requests []store.MergeRequest, open []github.PullRequest) error {
 	var failures []error
 	for _, request := range requests {
-		if slices.Contains(open, request.Request.Number) {
+		if slices.ContainsFunc(open, func(pull github.PullRequest) bool {
+			return pull.Number == request.Request.Number && pull.HeadSHA == request.Request.HeadSHA
+		}) {
 			continue
 		}
 		if err := c.settleOne(ctx, request); err != nil {
@@ -250,15 +261,18 @@ func (c *Controller) settleOne(ctx context.Context, request store.MergeRequest) 
 		return err
 	}
 	log := []any{"repository", request.Request.Repository, "number", request.Request.Number, "head", request.Request.HeadSHA, "request", request.ID, "read_from", "GitHub"}
-	return c.settle(ctx, request.ID, answer, nil, log)
+	_, err = c.settle(ctx, request.ID, answer, nil, log)
+	return err
 }
 
 func (c *Controller) whatBecameOf(ctx context.Context, request store.MergeRequest) (answer merger.Answer, known bool, err error) {
 	asked := request.Request
 	pull, err := c.options.GitHub.PullRequest(ctx, asked.Repository, asked.Number)
 	switch {
-	case err != nil || pull.Open:
+	case err != nil || pull.Open && pull.HeadSHA == asked.HeadSHA:
 		return merger.Answer{}, false, err
+	case pull.Open:
+		return c.movedOn(ctx, request)
 	case pull.MergedAt == nil || pull.HeadSHA != asked.HeadSHA:
 		return merger.Answer{State: merger.Refused, Code: merger.ClosedWithoutMerge, Message: "the pull request was closed and not merged at this commit"}, true, nil
 	}
@@ -266,7 +280,30 @@ func (c *Controller) whatBecameOf(ctx context.Context, request store.MergeReques
 	if err != nil {
 		return merger.Answer{}, false, err
 	}
-	answer = merger.Answer{State: merger.Merged, MergeCommit: pull.MergeCommit}
+	return landed(request, pull.MergeCommit, pull.BaseBranch, commit), true, nil
+}
+
+// movedOn answers for a request whose pull request is open with another commit.
+// GitHub does not keep a merged one open, and the base branch shows that this is
+// not just an old view of it.
+func (c *Controller) movedOn(ctx context.Context, request store.MergeRequest) (answer merger.Answer, known bool, err error) {
+	asked := request.Request
+	found, err := c.options.Merging.Commits.CommitsAfter(ctx, asked.Repository, request.BaseBranch, request.MadeAt.Add(-clockDifference))
+	if err != nil {
+		return merger.Answer{}, false, err
+	}
+	for _, commit := range found {
+		if delegated(commit, asked.HeadSHA) {
+			return landed(request, commit.SHA, request.BaseBranch, commit), true, nil
+		}
+	}
+	return merger.Answer{State: store.MergeAbandoned, Message: "the pull request has another commit now, and this one was not merged"}, true, nil
+}
+
+// landed compares a merge with what was asked for.
+func landed(request store.MergeRequest, sha, branch string, commit github.Commit) merger.Answer {
+	asked := request.Request
+	answer := merger.Answer{State: merger.Merged, MergeCommit: sha}
 	if len(commit.Parents) > 0 {
 		answer.MergedOnto = commit.Parents[0]
 	}
@@ -274,10 +311,10 @@ func (c *Controller) whatBecameOf(ctx context.Context, request store.MergeReques
 	answer.AlreadyMerged = answer.BySomebodyElse
 	switch {
 	case answer.BySomebodyElse:
-	case pull.BaseBranch != request.BaseBranch:
-		answer.State, answer.Code, answer.Message = merger.Misplaced, merger.MergedIntoWrong, "it was merged into "+pull.BaseBranch
+	case branch != request.BaseBranch:
+		answer.State, answer.Code, answer.Message = merger.Misplaced, merger.MergedIntoWrong, "it was merged into "+branch
 	case answer.MergedOnto != asked.BaseSHA:
 		answer.State, answer.Code, answer.Message = merger.Misplaced, merger.MergedOntoMoved, "it was merged onto "+answer.MergedOnto
 	}
-	return answer, true, nil
+	return answer
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const base64Encoding = "base64"
@@ -49,6 +50,7 @@ func (c *Client) MergeBase(ctx context.Context, repository, base, head string) (
 
 // Commit is a commit with its message and what it was made on top of.
 type Commit struct {
+	SHA     string
 	Message string
 	Parents []string
 }
@@ -68,11 +70,40 @@ func (c *Client) Commit(ctx context.Context, repository, sha string) (Commit, er
 	if found.SHA != sha {
 		return Commit{}, fmt.Errorf("read commit: %w", ErrIncomplete)
 	}
-	commit := Commit{Message: found.Message}
+	commit := Commit{SHA: sha, Message: found.Message}
 	for _, parent := range found.Parents {
 		commit.Parents = append(commit.Parents, parent.SHA)
 	}
 	return commit, nil
+}
+
+// CommitsAfter lists the commits of a branch that were made after a moment, newest first.
+func (c *Client) CommitsAfter(ctx context.Context, repository, branch string, at time.Time) ([]Commit, error) {
+	type response struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	var commits []Commit
+	address := c.endpoint(paged(url.Values{"sha": {branch}, "since": {at.UTC().Format(time.RFC3339)}}), repositoryEndpoint(repository, "commits")...)
+	err := eachPage(ctx, c, repository, address, func(page []response) bool {
+		for _, found := range page {
+			commit := Commit{SHA: found.SHA, Message: found.Commit.Message}
+			for _, parent := range found.Parents {
+				commit.Parents = append(commit.Parents, parent.SHA)
+			}
+			commits = append(commits, commit)
+		}
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list commits: %w", err)
+	}
+	return commits, nil
 }
 
 // Tree lists every file of a commit, without directories.

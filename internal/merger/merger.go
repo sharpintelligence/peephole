@@ -89,7 +89,8 @@ type Request struct {
 
 // Answer is what came of a request. Message can be shown to people.
 // AlreadyMerged means that this request merged nothing, and BySomebodyElse that
-// doorstep did not merge it at all, which only the merge commit shows.
+// doorstep did not merge it at all, which only the merge commit shows. Status is
+// 0 for what did not come from doorstep.
 type Answer struct {
 	State          State
 	Status         int
@@ -199,9 +200,15 @@ func readRefusal(status int, body []byte, secret string) Answer {
 
 // withoutToken makes text from an answer fit to be shown and kept. The token
 // is taken out of the printable text, so that nothing invisible can hide it,
-// and before the text is cut, so that no part of it stays.
+// also if it is broken by spaces or lines, and before the text is cut, so that
+// no part of it stays.
 func withoutToken(text, secret string) string {
-	return safetext.Line(strings.ReplaceAll(safetext.Line(text, maxAnswerBytes), secret, "(token)"), messageLimit)
+	var letters []string
+	for _, letter := range secret {
+		letters = append(letters, regexp.QuoteMeta(string(letter)))
+	}
+	broken := regexp.MustCompile(strings.Join(letters, `\s*`))
+	return safetext.Line(broken.ReplaceAllLiteralString(safetext.Line(text, maxAnswerBytes), "(token)"), messageLimit)
 }
 
 func unknown(status int) (Answer, error) {

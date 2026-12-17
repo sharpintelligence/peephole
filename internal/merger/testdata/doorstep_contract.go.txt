@@ -2,17 +2,20 @@ package cli
 
 // This file belongs to peephole (internal/merger/testdata). `just
 // doorstep-contract` copies it into a temporary clone of doorstep, whose own
-// test fixtures stand in for GitHub and Argo CD, and lets peephole's client ask
-// the real API. If it does not compile any more, doorstep changed its fixtures.
+// test fixtures stand in for GitHub and Argo CD, and lets peephole's client and
+// its whole controller work with the real API. If it does not compile any more, doorstep changed its fixtures.
 
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/doorstep/internal/core"
 	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
@@ -29,11 +32,7 @@ type contractCase struct {
 	want      []string
 }
 
-func TestPeepholeContract(t *testing.T) {
-	f := newEngineFixture(t)
-	f.homelab.Commit("main", "add apps", map[string]string{"kubernetes/apps/ntfy/app.yaml": "a: 1\n", "kubernetes/apps/plain/app.yaml": "a: 1\n"})
-	f.homelab.CreateBranch("elsewhere", "main")
-	s := startEngineServeWith(t, f, delegatedMergeConfig+`
+const contractConfig = delegatedMergeConfig + `
   - name: plain
     source:
       repo: example-user/homelab
@@ -41,10 +40,93 @@ func TestPeepholeContract(t *testing.T) {
       deployments: false
     promote:
       paths: [kubernetes/apps/plain]
-`)
-	bot := githubtest.Account{ID: 29139614, Login: "renovate[bot]"}
+`
+
+var contractBot = githubtest.Account{ID: 29139614, Login: "renovate[bot]"}
+
+// openContractPull has the bot open a pull request for an app, with a green check.
+func openContractPull(f *engineFixture, app string) (number int, branch, head string) {
+	branch = "renovate/" + strconv.Itoa(len(f.homelab.Pulls())+1)
+	f.homelab.CreateBranch(branch, "main")
+	number = f.homelab.AddPull(githubtest.PullRequest{Title: "bump", Head: branch})
+	f.homelab.SetPullAuthor(number, contractBot)
+	head = pushContractUpdate(f, app, branch)
+	f.homelab.RecordBranchCreation(branch, head, contractBot)
+	return number, branch, head
+}
+
+func pushContractUpdate(f *engineFixture, app, branch string) string {
+	head := f.homelab.Commit(branch, "bump", map[string]string{"kubernetes/apps/" + app + "/" + filepath.Base(branch) + ".yaml": "a: " + time.Now().String() + "\n"})
+	f.homelab.IdentifyCommit(head, githubtest.CommitIdentity{Author: contractBot, Committer: githubtest.Account{ID: 19864447, Login: "web-flow"}, Verified: true})
+	f.github.SetCheckRuns("example-user", "homelab", head, githubtest.CheckRun{ID: 1, Name: "lint", Status: "completed", Conclusion: "success"})
+	return head
+}
+
+// pullsBefore keeps the numbers of the controller's pull requests clear of those its own fixtures have.
+const pullsBefore = 20
+
+// TestPeepholeController lets the whole controller of peephole work with this
+// doorstep. It sees and changes the stand-in for GitHub through a small server.
+func TestPeepholeController(t *testing.T) {
+	f := newEngineFixture(t)
+	f.homelab.Commit("main", "add apps", map[string]string{"kubernetes/apps/ntfy/app.yaml": "a: 1\n", "kubernetes/apps/plain/app.yaml": "a: 1\n"})
+	s := startEngineServeWith(t, f, contractConfig)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte(s.token(core.RoleViewer)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range pullsBefore {
+		f.homelab.ClosePull(f.homelab.AddPull(githubtest.PullRequest{Title: "old", Head: "main"}))
+	}
+	push := func() { f.homelab.Commit("main", "late", map[string]string{"README": time.Now().String()}) }
+	var duringMerge atomic.Bool
+	f.homelab.OnRequest(func(method, _ string) {
+		if method == http.MethodPut && duringMerge.CompareAndSwap(true, false) {
+			push()
+		}
+	})
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/propose":
+			openContractPull(f, "ntfy")
+		case "/push":
+			push()
+		case "/push-during-the-merge":
+			duringMerge.Store(true)
+		case "/push-update":
+			branch := "renovate/" + strconv.Itoa(len(f.homelab.Pulls()))
+			before, _ := f.homelab.BranchSHA(branch)
+			f.homelab.RecordBranchUpdate(branch, "push", before, pushContractUpdate(f, "ntfy", branch), contractBot)
+		case "/revoke":
+			Run(t.Context(), []string{"token", "revoke", "engine-viewer"}, t.Output(), t.Output(), envFrom(s.env))
+		}
+		pulls, commits := []map[string]any{}, []map[string]string{}
+		for _, pull := range f.homelab.Pulls()[pullsBefore:] {
+			head, _ := f.homelab.BranchSHA(pull.Head)
+			pulls = append(pulls, map[string]any{"number": pull.Number, "head": head, "base_branch": pull.Base, "open": pull.State == "open", "merged": pull.Merged, "merge_commit": pull.MergeCommitSHA})
+		}
+		for _, commit := range f.homelab.Commits("main") {
+			commits = append(commits, map[string]string{"sha": commit.SHA, "message": commit.Message})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"pulls": pulls, "commits": commits})
+	}))
+	defer control.Close()
+	command := exec.CommandContext(t.Context(), os.Getenv("PEEPHOLE_CONTROLLER"), "-test.run", "^TestTheControllerWithDoorstep$", "-test.count", "1", "-test.v")
+	command.Env = append(os.Environ(), "PEEPHOLE_CONTRACT_CONTROL="+control.URL, "PEEPHOLE_CONTRACT_DOORSTEP=http://"+s.addr, "PEEPHOLE_CONTRACT_TOKEN_FILE="+token,
+		"PEEPHOLE_TEST_REQUIRE_DATABASE=true", "PEEPHOLE_TEST_DATABASE_URL="+os.Getenv("DOORSTEP_TEST_DATABASE_URL"))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Errorf("the controller: %v", err)
+	}
+	t.Logf("%s", output)
+}
+
+func TestPeepholeContract(t *testing.T) {
+	f := newEngineFixture(t)
+	f.homelab.Commit("main", "add apps", map[string]string{"kubernetes/apps/ntfy/app.yaml": "a: 1\n", "kubernetes/apps/plain/app.yaml": "a: 1\n"})
+	f.homelab.CreateBranch("elsewhere", "main")
+	s := startEngineServeWith(t, f, contractConfig)
 	stranger := githubtest.Account{ID: 666, Login: "mallory"}
-	webFlow := githubtest.Account{ID: 19864447, Login: "web-flow"}
 	late := func(f *engineFixture, _ int) {
 		f.homelab.Commit("main", "late", map[string]string{"README": strconv.Itoa(len(f.homelab.Commits("main")))})
 	}
@@ -87,13 +169,7 @@ func TestPeepholeContract(t *testing.T) {
 		if app == "" {
 			app = "ntfy"
 		}
-		branch := "renovate/" + strconv.Itoa(len(f.homelab.Pulls())+1)
-		f.homelab.CreateBranch(branch, "main")
-		head := f.homelab.Commit(branch, "bump", map[string]string{"kubernetes/apps/" + app + "/" + filepath.Base(branch) + ".yaml": "a: 2\n"})
-		number := f.homelab.AddPull(githubtest.PullRequest{Title: "bump", Head: branch})
-		f.homelab.SetPullAuthor(number, bot)
-		f.homelab.IdentifyCommit(head, githubtest.CommitIdentity{Author: bot, Committer: webFlow, Verified: true})
-		f.homelab.RecordBranchCreation(branch, head, bot)
+		number, branch, head := openContractPull(f, app)
 		run := githubtest.CheckRun{ID: int64(number), Name: "lint", Status: "completed", Conclusion: "success"}
 		switch c.checks {
 		case "in_progress":

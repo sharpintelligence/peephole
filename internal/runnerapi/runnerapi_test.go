@@ -113,7 +113,7 @@ func (f *fixture) call(t *testing.T, method, path, token string, body []byte) re
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	answer, err := http.DefaultClient.Do(request)
+	answer, err := f.server.Client().Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -215,7 +215,7 @@ peephole renders what an update changes before and after, in a separate worker w
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. [Runners](runners.md#verdict) lists the questions that remain and why.
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 

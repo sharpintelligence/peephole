@@ -3,6 +3,7 @@ package material_test
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -26,6 +27,7 @@ type fakeGitHub struct {
 	files    []change.File
 	releases map[string]string
 	extra    []string
+	objects  map[string]string
 	archive  []byte
 	private  map[string]bool
 	failures map[string]error
@@ -63,11 +65,11 @@ func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error
 	return f.archive, f.failures["archive"]
 }
 
-func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]string, error) {
-	var tags []string
+func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]github.Tag, error) {
+	var tags []github.Tag
 	for _, name := range append(slices.Sorted(maps.Keys(f.releases)), f.extra...) {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, tag)
+			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(f.objects[name], "first")})
 		}
 	}
 	return tags, f.failures["tags"]
@@ -93,6 +95,27 @@ type fakeStore struct {
 
 	voided     int
 	confirmErr error
+
+	proofs      []store.TagProof
+	rememberErr error
+	recallErr   error
+}
+
+func (f *fakeStore) RememberTag(_ context.Context, proof store.TagProof) error {
+	if !slices.ContainsFunc(f.proofs, func(known store.TagProof) bool { return known.Tag == proof.Tag }) {
+		f.proofs = append(f.proofs, proof)
+	}
+	return f.rememberErr
+}
+
+func (f *fakeStore) RememberedTags(_ context.Context, repository string) ([]store.TagProof, error) {
+	var found []store.TagProof
+	for _, proof := range f.proofs {
+		if proof.Repository == repository {
+			found = append(found, proof)
+		}
+	}
+	return found, f.recallErr
 }
 
 func (f *fakeStore) SetOffered(_ context.Context, _ store.Lease, _ facts.Subject, offered bool) (store.ReviewState, error) {

@@ -31,19 +31,36 @@ func (c *Client) Release(ctx context.Context, credentialRepository, upstream, ta
 	return release, nil
 }
 
+// Tag is a git tag. Object is what it points to: a commit, or the tag object of
+// an annotated or signed tag.
+type Tag struct {
+	Name   string
+	Object string
+}
+
 // Tags lists the tags of an upstream repository that start with prefix.
-func (c *Client) Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]string, error) {
+func (c *Client) Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]Tag, error) {
 	type reference struct {
-		Ref string `json:"ref"`
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
 	}
-	var tags []string
+	var tags []Tag
+	unknown := ""
 	address := c.endpoint(paged(nil), repositoryEndpoint(upstream, "git", "matching-refs", "tags", prefix)...)
 	err := eachPage(ctx, c, credentialRepository, address, func(page []reference) bool {
 		for _, found := range page {
-			tags = append(tags, strings.TrimPrefix(found.Ref, tagReference))
+			tags = append(tags, Tag{Name: strings.TrimPrefix(found.Ref, tagReference), Object: found.Object.SHA})
+			if found.Object.SHA == "" {
+				unknown = found.Ref
+			}
 		}
 		return false
 	})
+	if err == nil && unknown != "" {
+		err = fmt.Errorf("%w: %s points to nothing", ErrIncomplete, unknown)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}

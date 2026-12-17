@@ -73,6 +73,7 @@ var harmlessFiles = map[string][]rootfs.ChangeKind{
 	"/var/lib/dpkg/available":                {rootfs.OtherText},
 	"/var/lib/dpkg/status":                   {rootfs.OtherText},
 	"/var/lib/dpkg/status-old":               {rootfs.OtherText},
+	rootfs.ReleaseInformation:                {rootfs.NoProgram},
 	"/var/log/apk.log":                       {rootfs.OtherText},
 	"/var/log/alternatives.log":              {rootfs.OtherText},
 	"/var/log/apt/eipp.log.xz":               {rootfs.OtherArchive, rootfs.AddedArchive, rootfs.GoneArchive},
@@ -124,7 +125,7 @@ func JudgeRebuild(images []Image) *facts.Rebuild {
 		found := rebuildFindings{platform: image.Platform, against: map[facts.ImageChangeKind][]string{}, harmless: map[facts.ImageChangeKind][]string{}}
 		found.judgeSystem(image)
 		found.judgePackages(image)
-		found.judgePrograms(image.Programs)
+		found.judgePrograms(image)
 		found.judgeSettings(image.Old.Settings, image.New.Settings)
 		found.judgeFiles(image)
 		for _, kind := range slices.Sorted(maps.Keys(found.against)) {
@@ -241,12 +242,15 @@ func epochOf(version string) string {
 	return cmp.Or(strings.TrimLeft(epoch, noEpoch), noEpoch)
 }
 
-func (r rebuildFindings) judgePrograms(programs *Programs) {
-	if programs == nil {
+func (r rebuildFindings) judgePrograms(image Image) {
+	if image.Programs == nil {
 		r.object(facts.ProgramsUnknown, notKnown)
 		return
 	}
-	for _, program := range programs.Gone {
+	for _, program := range image.Programs.Gone {
+		if program == rootfs.ReleaseInformation && image.Files != nil && slices.Contains(image.Files.Changed, rootfs.FileChange{Path: program, How: rootfs.NoProgram}) {
+			continue
+		}
 		r.object(facts.ProgramsGone, program)
 	}
 }

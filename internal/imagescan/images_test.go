@@ -722,3 +722,54 @@ func TestDocumentationOfAnUpdatedPackage(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseInformationLosesItsMode(t *testing.T) {
+	t.Parallel()
+
+	const (
+		at       = "usr/lib/os-release"
+		text     = "ID=debian\nVERSION_ID=\"13\"\n"
+		property = "/" + at + " (properties)"
+	)
+	file := func(content string, mode int64, owner int) imageFile {
+		return imageFile{content: content, mode: mode, owner: owner}
+	}
+	for name, test := range map[string]struct {
+		path          string
+		before, after imageFile
+		want          string
+	}{
+		"as in distroless":          {at, file(text, 0o555, 0), file(text, 0o644, 0), ""},
+		"from 0755":                 {at, file(text, 0o755, 0), file(text, 0o644, 0), ""},
+		"it becomes executable":     {at, file(text, 0o644, 0), file(text, 0o555, 0), property},
+		"it stays executable":       {at, file(text, 0o555, 0), file(text, 0o755, 0), property},
+		"somebody can write to it":  {at, file(text, 0o555, 0), file(text, 0o646, 0), property},
+		"it was setuid":             {at, file(text, 0o4555, 0), file(text, 0o644, 0), property},
+		"it was readable before":    {at, file(text, 0o600, 0), file(text, 0o644, 0), property},
+		"other content":             {at, file(text, 0o555, 0), file(text+"X=1\n", 0o644, 0), property},
+		"another owner":             {at, file(text, 0o555, 0), file(text, 0o644, 1000), property},
+		"it belonged to a user":     {at, file(text, 0o555, 1000), file(text, 0o644, 1000), property},
+		"a program loses its mode":  {"usr/bin/verify", file(text, 0o555, 0), file(text, 0o644, 0), "/usr/bin/verify (properties)"},
+		"a script with its name":    {at, file("#!/bin/sh\n", 0o555, 0), file("#!/bin/sh\n", 0o644, 0), property},
+		"a library with its name":   {at, file(library, 0o555, 0), file(library, 0o644, 0), property},
+		"it becomes a link":         {at, file(text, 0o555, 0), imageFile{link: "/etc/passwd"}, property},
+		"a file with a longer name": {at + ".d", file(text, 0o555, 0), file(text, 0o644, 0), "/" + at + ".d (properties)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")
+			old.forged[test.path], current.forged[test.path] = test.before, test.after
+			rebuild := judged(t, old, current)
+			var names []string
+			for _, objection := range rebuild.Against {
+				if objection.Kind == facts.FilesDiffer {
+					names = append(names, objection.Names...)
+				}
+			}
+			if got := strings.Join(names, " "); got != test.want || rebuild.Explained() != (test.want == "") {
+				t.Errorf("against = %+v, want %q", rebuild.Against, test.want)
+			}
+		})
+	}
+}

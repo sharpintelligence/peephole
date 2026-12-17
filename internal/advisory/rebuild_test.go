@@ -262,6 +262,32 @@ func TestAPackageWithoutAVersionIsFineIfItsFilesAre(t *testing.T) {
 	}
 }
 
+func TestReleaseInformationThatIsNoProgramAnyMore(t *testing.T) {
+	t.Parallel()
+
+	const path = "/usr/lib/os-release"
+	for name, test := range map[string]struct {
+		change rootfs.FileChange
+		gone   []string
+		want   bool
+	}{
+		"only that":                {rootfs.FileChange{Path: path, How: rootfs.NoProgram}, []string{path}, true},
+		"it was none before":       {rootfs.FileChange{Path: path, How: rootfs.NoProgram}, nil, true},
+		"another program is gone":  {rootfs.FileChange{Path: path, How: rootfs.NoProgram}, []string{path, "/usr/bin/x"}, false},
+		"it is gone itself":        {rootfs.FileChange{Path: path, How: rootfs.Removed}, []string{path}, false},
+		"other properties":         {rootfs.FileChange{Path: path, How: rootfs.OtherProperties}, []string{path}, false},
+		"said of another file":     {rootfs.FileChange{Path: "/usr/bin/x", How: rootfs.NoProgram}, []string{"/usr/bin/x"}, false},
+		"said of another, is gone": {rootfs.FileChange{Path: "/var/log/dpkg.log", How: rootfs.OtherText}, []string{path}, false},
+	} {
+		image := rebuilt()
+		image.Programs.Gone = test.gone
+		image.Files.Changed = []rootfs.FileChange{test.change}
+		if got := advisory.JudgeRebuild([]advisory.Image{image}); got.Explained() != test.want {
+			t.Errorf("%s: against = %+v", name, got.Against)
+		}
+	}
+}
+
 func identical() advisory.Image {
 	image := rebuilt()
 	image.Old.System, image.Old.Packages = "busybox 1.37.0", append(packages("binary:busybox|1.37.0", "go:tool|"), image.Old.Packages...)

@@ -1,0 +1,17 @@
+diff --git a/deploy/values.yaml b/deploy/values.yaml
+index a27e4df..db8157d 100644
+--- a/deploy/values.yaml
++++ b/deploy/values.yaml
+@@ -1,10 +1,10 @@
+ server:
+   image:
+     repository: ghcr.io/acme-example/lantern
+-    tag: v1.8.2
++    tag: v1.8.3
+     digest: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
+ worker:
+   image:
+     repository: ghcr.io/acme-example/lantern
+     tag: v1.8.2
+-    digest: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

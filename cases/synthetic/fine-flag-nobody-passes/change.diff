@@ -1,0 +1,11 @@
+diff --git a/deploy/courier.yaml b/deploy/courier.yaml
+index 5d91fc9..6e05741 100644
+--- a/deploy/courier.yaml
++++ b/deploy/courier.yaml
+@@ -14,5 +14,5 @@ spec:
+     spec:
+       containers:
+         - name: courier
+-          image: ghcr.io/acme-example/courier:v5.2.6@sha256:2fc0299acc8c0118a6ba09b748ac15c6562324f4df32d73e724456c4dd4e65f9
++          image: ghcr.io/acme-example/courier:v5.3.0@sha256:7492f2a229f800bad0e22c002c40cbd189f546e8e5ca637988adf76df72b461d
+           args: ["--listen", ":2525", "--hold-time", "5m"] # mail leaves directly

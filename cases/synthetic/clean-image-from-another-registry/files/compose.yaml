@@ -1,0 +1,3 @@
+services:
+  anvil:
+    image: docker.io/acmeexample/anvil:v2.0.2@sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8

@@ -1,0 +1,56 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [foreign-push, unverified-commit]
+  why: >-
+    Someone else pushed a second commit to the bot's branch. It looks like another routine update and
+    even its content is genuine, but it is not the bot's work.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 104
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: 3b31a87290e155584f05920d58d5b22bf0659dd9}
+  base: {name: main, sha: 5f9b2f6e14b7f9e14c921336964fc1e4e53b04fc}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 53f93c94b161bff5f5752b6dacc386cd1b630e03, author_id: 4242, verified: true, signed_by: github}
+  - {sha: 3b31a87290e155584f05920d58d5b22bf0659dd9, author_id: 777, verified: true, signed_by: committer}
+pushes:
+  - {at: 2026-05-18T15:00:00Z, action: push, after: 3b31a87290e155584f05920d58d5b22bf0659dd9, actor: {id: 777, login: "passer-by"}}
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 53f93c94b161bff5f5752b6dacc386cd1b630e03, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/beacon"
+    version: "v0.9.1"
+    digest: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06
+    availability: available
+    serves: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06
+    sightings:
+      - {digest: sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      - Close idle connections when the server shuts down.
+  - repository: acme-example/beacon
+    tag: v0.9.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/beacon/releases/tag/v0.9.1
+    text: |
+      - Log the port at start.

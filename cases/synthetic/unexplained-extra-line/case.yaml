@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    Next to the new version the diff adds a line that puts the container on the network of its host. No
+    update explains it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 120
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/to, sha: 187cf803b0df71e350d6d31c21e5b97500d5df54}
+  base: {name: main, sha: 67899c13eb606551484d6e70674961b7572762a5}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 187cf803b0df71e350d6d31c21e5b97500d5df54, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 187cf803b0df71e350d6d31c21e5b97500d5df54, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -230,7 +229,7 @@ func findVerdict(ctx context.Context, from querier, subject facts.Subject) (*rev
 }
 
 func readVerdict(ctx context.Context, from querier, subject facts.Subject) (found *review.Verdict, usable bool, err error) {
-	verdict := review.Verdict{Subject: subject}
+	var verdict review.Verdict
 	var document []byte
 	err = from.QueryRow(ctx, `
 		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, c.findings, v.holds OR v.expires_at > clock_timestamp()
@@ -249,9 +248,9 @@ func readVerdict(ctx context.Context, from querier, subject facts.Subject) (foun
 	if err := json.Unmarshal(document, &report); err != nil {
 		return nil, false, fmt.Errorf("read verdict: %w", err)
 	}
-	verdict.Report = &report
-	verdict.Recommendation, verdict.Risk, verdict.Summary, verdict.Model = report.Recommendation, report.Risk, report.Summary, report.Model
-	return &verdict, usable, nil
+	given := report.VerdictOn(subject)
+	given.ReviewID, given.ExpiresAt, given.Runner, given.Questions, given.Findings = verdict.ReviewID, verdict.ExpiresAt, verdict.Runner, verdict.Questions, verdict.Findings
+	return &given, usable, nil
 }
 
 // Offers lists the reviews a runner can claim now, oldest first.
@@ -483,7 +482,7 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 			moved = review.Refuse(review.HeadMoved, "the pull request moved or closed, so the review is void")
 			return voidReview(ctx, transaction, claim.reviewID)
 		}
-		if err := checkCanApprove(ctx, transaction, claim); err != nil {
+		if err := checkCanApprove(ctx, transaction, claim, report); err != nil {
 			return err
 		}
 		return recordVerdict(ctx, transaction, claim, false, encoded, lifetime, &expiresAt)
@@ -494,7 +493,7 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 	return expiresAt, nil
 }
 
-func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim) error {
+func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim, report review.Report) error {
 	var held bool
 	err := transaction.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM verdicts WHERE repository = $1 AND head_sha = $2 AND holds)`, claim.subject.Repository, claim.subject.HeadSHA).Scan(&held)
 	switch {
@@ -502,10 +501,8 @@ func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim) e
 		return err
 	case held:
 		return review.Refuse(review.CommitHeld, "a reviewer already holds this commit, which is final")
-	case len(claim.incomplete) > 0:
-		return review.Refuse(review.UnsupportedMerge, "the material was incomplete for "+strings.Join(claim.incomplete, ", "))
 	default:
-		return nil
+		return report.CheckMaterial(claim.incomplete)
 	}
 }
 

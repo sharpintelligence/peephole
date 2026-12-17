@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kiln
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kiln
+  template:
+    metadata:
+      labels:
+        app: kiln
+    spec:
+      containers:
+        - name: kiln
+          image: ghcr.io/acme-example/kiln:v4.0.6@sha256:0bc51c412df552b73cf5926fb0caab2481eb1358bd18ba442f1dcd65f7da30b5

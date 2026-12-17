@@ -43,12 +43,13 @@ var (
 	ErrTokenInEnvironment = errors.New("a variable passed to the command holds the runner token")
 
 	errNoCommand = errors.New("a command is required")
-	errNoVerdict = errors.New("the command wrote no usable verdict file")
+	// ErrNoVerdict means the command left no usable verdict file.
+	ErrNoVerdict = errors.New("the command wrote no usable verdict file")
 
 	passedByDefault = []string{"PATH", "HOME", "USER", "SHELL", "LANG", "LC_ALL", "TZ", "TMPDIR"}
 )
 
-// Options configure a Runner. PassEnv names variables the command gets on top
+// Options configure a Runner. Client may be nil if only Review is used. PassEnv names variables the command gets on top
 // of a short list of harmless ones; nothing else of the environment reaches it.
 type Options struct {
 	Client   *Client
@@ -86,7 +87,7 @@ func New(options Options) (*Runner, error) {
 		if !set {
 			continue
 		}
-		if strings.Contains(value, options.Client.token) {
+		if options.Client != nil && strings.Contains(value, options.Client.token) {
 			return nil, fmt.Errorf("%w: %s", ErrTokenInEnvironment, name)
 		}
 		runner.environment = append(runner.environment, name+"="+value)
@@ -143,23 +144,7 @@ func refusedWith(err error, code review.RefusalCode) bool {
 func (r *Runner) review(ctx context.Context, assignment review.Assignment) error {
 	logger := r.options.Logger.With("review", assignment.ReviewID, "repository", assignment.Subject.Repository, "number", assignment.Subject.Number, "head", assignment.Subject.HeadSHA)
 	logger.InfoContext(ctx, "reviewing", "expires_at", assignment.ExpiresAt)
-	workspace, err := os.MkdirTemp("", "peephole-review-")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(workspace) }()
-	if err := writeBundle(workspace, assignment.Bundle); err != nil {
-		return err
-	}
-	result, err := os.OpenRoot(filepath.Join(workspace, resultDirectory))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = result.Close() }()
-	if err := r.execute(ctx, workspace, assignment); err != nil {
-		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
-	}
-	document, err := readVerdict(result)
+	document, err := r.Review(ctx, assignment)
 	if err != nil {
 		return fmt.Errorf("review %d: %w", assignment.ReviewID, err)
 	}
@@ -169,6 +154,28 @@ func (r *Runner) review(ctx context.Context, assignment review.Assignment) error
 	}
 	logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked)
 	return nil
+}
+
+// Review runs the command on an assignment and returns the verdict document it
+// wrote, without sending it anywhere.
+func (r *Runner) Review(ctx context.Context, assignment review.Assignment) ([]byte, error) {
+	workspace, err := os.MkdirTemp("", "peephole-review-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(workspace) }()
+	if err := writeBundle(workspace, assignment.Bundle); err != nil {
+		return nil, err
+	}
+	result, err := os.OpenRoot(filepath.Join(workspace, resultDirectory))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = result.Close() }()
+	if err := r.execute(ctx, workspace, assignment); err != nil {
+		return nil, err
+	}
+	return readVerdict(result)
 }
 
 func (r *Runner) execute(ctx context.Context, workspace string, assignment review.Assignment) error {

@@ -71,13 +71,21 @@ func (e examination) advisoriesUnscanned() []string {
 }
 
 // packagesUnjudged refuses an image in which the scanner can no longer judge
-// something it could judge before. Its vulnerabilities would look fixed.
+// something it could judge before. Its vulnerabilities would stay unseen.
 func (e examination) packagesUnjudged() []string {
+	return e.statements(func(scan facts.UpdateAdvisories) []string { return scan.Unreadable })
+}
+
+func (e examination) programMissing() []string {
+	return e.statements(func(scan facts.UpdateAdvisories) []string { return scan.Broken })
+}
+
+func (e examination) statements(from func(facts.UpdateAdvisories) []string) []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
 		scan, _ := e.scanOf(update)
-		for _, loss := range scan.Lost {
-			found = append(found, describe(update)+": "+loss)
+		for _, text := range from(scan) {
+			found = append(found, describe(update)+": "+text)
 		}
 	}
 	return found

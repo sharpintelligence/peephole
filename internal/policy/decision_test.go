@@ -179,7 +179,10 @@ func compiledRefusals() []refusal {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Unrated, Package: "web"}}
 		}},
 		{"a package can no longer be judged", policy.PackagesUnjudged, policy.Hold, func(s *facts.Snapshot) {
-			s.Advisories.Updates[0].Lost = []string{"the new image for linux/amd64 no longer lists deb:openssl"}
+			s.Advisories.Updates[0].Unreadable = []string{"packages without a usable version in the new image: deb:openssl"}
+		}},
+		{"a program in use is gone", policy.ProgramMissing, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Broken = []string{"the new image does not have curl any more"}
 		}},
 		{"brings a vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
 			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
@@ -299,6 +302,17 @@ func TestIntroducedAdvisoriesHoldFromTheThreshold(t *testing.T) {
 				t.Errorf("holds = %t, want %t", got, holds)
 			}
 		})
+	}
+}
+
+func TestWhatIsGoneIsOnlyAFact(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Advisories.Updates[0].Lost = []string{"37 packages are gone"}
+	snapshot.Advisories.Updates[0].NotJudged = []string{"which programs are gone"}
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
+		t.Errorf("reasons = %+v", decision.Reasons)
 	}
 }
 

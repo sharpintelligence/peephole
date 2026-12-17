@@ -7,6 +7,7 @@ These hold the update:
 - A vulnerability the new image **introduces**, from the severity in `advisories.hold_introduced`. An unknown severity always holds.
 - An image that was **not scanned**.
 - A package the scanner could judge in the old image and **cannot judge** in the new one.
+- A program that is **gone although something starts it**: the repository or the image itself.
 
 Vulnerabilities that are reported as **fixed** are information only. They are what the scanner reports, not proof: the list of packages comes from the new image, so whoever publishes it can make any vulnerability disappear. A fix never shortens the soak. A person can merge an urgent one early.
 
@@ -15,8 +16,8 @@ Vulnerabilities that are reported as **fixed** are information only. They are wh
 Only container images are scanned. An image update holds with the reason `advisories-unscanned` if:
 
 - an image is not pinned by digest before and after, or needs a login to pull,
-- no package is recognised in it,
-- its operating system is unknown, out of support or missing from the vulnerability database. Grype reports no vulnerability for such an image, which looks the same as a clean one, so the worker checks that the database has entries for that system,
+- the new image has no package the scanner recognises. Nothing can be looked up then,
+- the distribution of the new image is out of support, unknown or missing from the vulnerability database. Grype reports no vulnerability for it, which looks the same as a clean image, so the worker checks that the database has entries,
 - it leaves open which image a runtime would choose: several entries for one platform and variant, an entry without a platform, or a manifest whose media type and content disagree,
 - it is not offered for the same platforms and variants before and after,
 - it is too large or takes too long,
@@ -24,19 +25,32 @@ Only container images are scanned. An image update holds with the reason `adviso
 
 Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run.
 
+The second and third of these do not end by themselves, and the reason says so. Such an image needs a person for every update. If only the old image has the problem, the update is judged: the gap can make a known vulnerability look introduced, never hide one.
+
 A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. A good result is renewed every day while the pull request is open. If renewing fails, the last result counts until its data is too old.
 
 A clean result means that no vulnerability is known. It does not cover malware nobody has reported, software copied into an image without package metadata, or configuration.
+
+## What disappeared
+
+Releases drop packages, so a package that is gone is a fact in the log and the comment and not a reason to hold. Neither is a program, unless something starts it. An update holds with the reason `program-missing` if the old image has a program, the new one does not, and one of these names it:
+
+- `command`, `args`, a probe, a lifecycle hook, or the `entrypoint` and `healthcheck` of Compose, for this image in the changed files. A script that starts with `#!` in the same file counts as well.
+- `CMD`, `ENTRYPOINT`, `HEALTHCHECK` or `SHELL` in a changed Dockerfile, unless the file seems to install the program.
+- the entrypoint or command of the new image.
+
+Programs are looked up in the files of both images, through `PATH` and links. An argument counts only where a shell or a launcher such as `tini` expects a program, or if it is an absolute path.
+
+Only the changed files are read. If they do not show how the image is started, for example because they only set a tag, the result says that this was not judged.
 
 ## What the scanner cannot judge
 
 A scanner lists a package even if it cannot read its version, and then reports no vulnerability for it. An update holds with the reason `packages-unjudged` if, on any platform:
 
-- a package has no usable version in the new image, unless the old one had the same problem. Empty, `UNKNOWN`, `(devel)` and commit hashes are not usable,
-- a package of the distribution is gone and no new package was built from the same source,
-- the new image lists fewer packages of another kind, such as Go modules or npm packages, than the old one.
+- a package had a usable version in the old image and has none in the new one. Empty, `UNKNOWN`, `(devel)` and commit hashes are not usable,
+- the list of packages is suddenly empty, or a list of 20 or more shrinks to less than a quarter. The same goes for the packages of the distribution alone. Releases hardly ever drop that much at once, so it is more likely that the scanner does not find the packages any more. Shorter lists change by large parts in honest releases.
 
-The last two also happen in honest updates. A person then has to look. Packages without a usable version before and after are listed in the log and the comment as not judged.
+Other packages without a usable version are listed as not judged.
 
 ## How vulnerabilities are compared
 
@@ -89,7 +103,7 @@ Both calls are `POST` with `Authorization: Bearer <scan token>`. No other token 
 | Call | Answers |
 | --- | --- |
 | `/api/scan/v1/claim` | `200` with a job, `204` if there is none |
-| `/api/scan/v1/result` | `204` stored; `409` the claim ended or the result names another job, image, digest or platform; `413` more than 8 MiB; `422` does not follow the contract |
+| `/api/scan/v1/result` | `204` stored; `409` the claim ended or the result names another job, image, digest or platform; `413` more than 16 MiB; `422` does not follow the contract |
 
 A job:
 
@@ -112,14 +126,15 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
       "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
       "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "package": "deb:libssl3", "url": "https://..."}]
     },
-    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []}
+    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": []},
+    "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""}
   }]
 }
 ```
 
-There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package.
+There is one entry in `images` for each platform and variant, such as `linux/amd64/v3`. A package name starts with its kind. `version` is empty if the scanner could not read it, and `origin` is the source package of a distribution's package. Every finding must name a listed package. `old` has `"system_unsupported": true` if the data for its distribution is incomplete. `programs.gone` lists what the old image can start and the new one cannot, by name and path; `programs` is `null` if the scanner does not list files.
 
-`severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `unsupported-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
+`severity` is `critical`, `high`, `moderate`, `low` or `unknown`. `failure` is `pull-failed`, `timed-out`, `too-large`, `unknown-format`, `no-packages`, `unsupported-system`, `expired-system`, `platforms-differ`, `database-outdated`, `scanner-failed` or `result-not-accepted`. Unknown fields are refused. Any program that follows this contract can be a scanner.
 
 ### Updating Syft and Grype
 

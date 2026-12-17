@@ -26,7 +26,9 @@ func renderAdvisories(report *facts.AdvisoryReport) string {
 			_, _ = fmt.Fprintf(&text, "- %s was not scanned: %s\n", name, safetext.Code(scan.Unscanned, detailLimit))
 			continue
 		}
-		_, _ = fmt.Fprintf(&text, "- %s: %s, %s, %d unchanged%s\n", name, summarize("fixed", scan.Fixed), summarize("introduced", scan.Introduced), len(scan.Unchanged), summarizeNotJudged(scan.NotJudged))
+		_, _ = fmt.Fprintf(&text, "- %s: %s, %s, %d unchanged\n", name, summarize("fixed", scan.Fixed), summarize("introduced", scan.Introduced), len(scan.Unchanged))
+		writeStatements(&text, "", scan.Lost)
+		writeStatements(&text, "not judged: ", scan.NotJudged)
 	}
 	return text.String()
 }
@@ -45,14 +47,12 @@ func summarize(what string, advisories []facts.Advisory) string {
 	return fmt.Sprintf("%d %s (%s)", len(advisories), what, strings.Join(names, ", "))
 }
 
-func summarizeNotJudged(packages []string) string {
-	if len(packages) == 0 {
-		return ""
+func writeStatements(text *strings.Builder, label string, statements []string) {
+	for index, statement := range statements {
+		if index == advisoriesShown {
+			_, _ = fmt.Fprintf(text, "  - %sand %d more\n", label, len(statements)-advisoriesShown)
+			return
+		}
+		_, _ = fmt.Fprintf(text, "  - %s%s\n", label, safetext.Code(statement, detailLimit))
 	}
-	shown := packages[:min(len(packages), advisoriesShown)]
-	text := fmt.Sprintf("; %d packages not judged, before or after: %s", len(packages), safetext.Code(strings.Join(shown, ", "), detailLimit))
-	if hidden := len(packages) - len(shown); hidden > 0 {
-		text += fmt.Sprintf(" and %d more", hidden)
-	}
-	return text
 }

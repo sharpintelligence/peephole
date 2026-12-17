@@ -30,27 +30,38 @@ type Package struct {
 	Origin  string `json:"origin,omitempty"`
 }
 
-// Contents is what a scanner found in one image.
+// Contents is what a scanner found in one image. With SystemUnsupported the
+// database lacks vulnerabilities of its distribution.
 type Contents struct {
-	Packages []Package `json:"packages"`
-	Findings []Finding `json:"findings"`
+	Packages          []Package `json:"packages"`
+	Findings          []Finding `json:"findings"`
+	SystemUnsupported bool      `json:"system_unsupported,omitempty"`
 }
 
-// Image is the old and the new image for one platform.
+// Programs says what the old image can start and the new one cannot.
+// MissingAtStart is the program the new image's own entrypoint or command needs.
+type Programs struct {
+	Gone           []string `json:"gone"`
+	MissingAtStart string   `json:"missing_at_start,omitempty"`
+}
+
+// Image is the old and the new image for one platform. Programs is nil if the files could not be compared.
 type Image struct {
-	Platform string   `json:"platform"`
-	Old      Contents `json:"old"`
-	New      Contents `json:"new"`
+	Platform string    `json:"platform"`
+	Old      Contents  `json:"old"`
+	New      Contents  `json:"new"`
+	Programs *Programs `json:"programs"`
 }
 
-// Comparison is the difference between two sets of images. Lost says what
-// could be judged in the old images only, NotJudged names the packages that
-// can be judged in neither.
+// Comparison is the difference between two sets of images. Lost is what
+// disappeared, as a fact. Unreadable says what could be judged in the old
+// images only. NotJudged says what nobody knows.
 type Comparison struct {
 	Fixed      []facts.Advisory
 	Introduced []facts.Advisory
 	Unchanged  []facts.Advisory
 	Lost       []string
+	Unreadable []string
 	NotJudged  []string
 }
 
@@ -120,7 +131,7 @@ func Compare(images []Image) Comparison {
 	for _, list := range [][]facts.Advisory{result.Fixed, result.Introduced, result.Unchanged} {
 		slices.SortFunc(list, bySeverity)
 	}
-	result.Lost, result.NotJudged = comparePackages(images)
+	result.Lost, result.Unreadable, result.NotJudged = comparePackages(images)
 	return result
 }
 

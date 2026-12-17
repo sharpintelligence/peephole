@@ -3,16 +3,21 @@ package advisory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/usage"
 )
 
 const (
-	enricherName     = "image scan"
-	reasonNotAnImage = "only container images are scanned"
-	reasonNoAnswer   = "the result of the image scan could not be read"
+	enricherName       = "image scan"
+	reasonNotAnImage   = "only container images are scanned"
+	maxRememberedFiles = 500
+	reasonNoAnswer     = "the result of the image scan could not be read"
 )
 
 // UnscannedError says why an update has no result. Reason is shown to people
@@ -43,7 +48,21 @@ type Source interface {
 // Enricher adds an advisory report to a snapshot. Every update gets an entry, with the reason if it has no result.
 type Enricher struct {
 	Images Source
+	Files  Files
 	Logger *slog.Logger
+
+	contents map[fileVersion][]byte
+}
+
+// Files reads files of the repository a change belongs to.
+type Files interface {
+	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
+}
+
+type fileVersion struct {
+	repository string
+	path       string
+	commit     string
 }
 
 // Name says what is missing when Enrich fails.
@@ -51,7 +70,8 @@ func (e *Enricher) Name() string {
 	return enricherName
 }
 
-// Enrich looks up every update. It fails only if ctx ended; anything else leaves that update unscanned.
+// Enrich looks up every update. A missing scan leaves that update unscanned.
+// It fails if ctx ended or a file of the repository cannot be read.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	report := &facts.AdvisoryReport{}
 	for _, update := range snapshot.Updates {
@@ -63,7 +83,10 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			found := Compare(scan.Images)
 			entry.Scanner, entry.ScannedAt, entry.DataFrom = scan.Scanner, scan.ScannedAt, scan.DataFrom
 			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
-			entry.Lost, entry.NotJudged = found.Lost, found.NotJudged
+			entry.Lost, entry.Unreadable, entry.NotJudged = found.Lost, found.Unreadable, found.NotJudged
+			if err := e.findUses(ctx, snapshot.Subject, update, scan.Images, &entry); err != nil {
+				return err
+			}
 		case ctx.Err() != nil:
 			return err
 		case errors.As(err, &unscanned):
@@ -83,4 +106,55 @@ func (e *Enricher) scan(ctx context.Context, update facts.Update) (Scan, error) 
 		return Scan{}, &UnscannedError{Reason: reasonNotAnImage}
 	}
 	return e.Images.Scan(ctx, update)
+}
+
+// findUses checks whether the repository or the image itself starts a program that is gone.
+func (e *Enricher) findUses(ctx context.Context, subject facts.Subject, update facts.Update, images []Image, entry *facts.UpdateAdvisories) error {
+	gone := map[string]bool{}
+	for _, image := range images {
+		if image.Programs == nil {
+			continue
+		}
+		for _, program := range image.Programs.Gone {
+			gone[program] = true
+		}
+		if program := image.Programs.MissingAtStart; program != "" {
+			entry.Broken = append(entry.Broken, fmt.Sprintf("the new image for %s does not have %s, which its own entrypoint or command starts", image.Platform, program))
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	for _, path := range update.Files {
+		content, err := e.read(ctx, fileVersion{repository: subject.Repository, path: path, commit: subject.HeadSHA})
+		if err != nil {
+			return err
+		}
+		found := usage.Find(path, content, update.Package, slices.Collect(maps.Keys(gone)))
+		for _, use := range found.Uses {
+			entry.Broken = append(entry.Broken, fmt.Sprintf("the new image does not have %s any more, which %s names in %s", use.Program, path, use.Place))
+		}
+		for _, use := range found.Unclear {
+			entry.NotJudged = append(entry.NotJudged, fmt.Sprintf("whether %s installs %s, which it names in %s and the new image does not have any more", path, use.Program, use.Place))
+		}
+		if !found.Known {
+			entry.NotJudged = append(entry.NotJudged, "whether anything needs the programs that are gone, because "+path+" does not show how the image is started")
+		}
+	}
+	return nil
+}
+
+func (e *Enricher) read(ctx context.Context, wanted fileVersion) ([]byte, error) {
+	if content, known := e.contents[wanted]; known {
+		return content, nil
+	}
+	content, err := e.Files.FileContent(ctx, wanted.repository, wanted.path, wanted.commit)
+	if err != nil {
+		return nil, err
+	}
+	if e.contents == nil || len(e.contents) >= maxRememberedFiles {
+		e.contents = map[fileVersion][]byte{}
+	}
+	e.contents[wanted] = content
+	return content, nil
 }

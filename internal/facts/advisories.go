@@ -69,8 +69,10 @@ type AdvisoryReport struct {
 // UpdateAdvisories compares what a scanner reports for the old and the new
 // version. If Unscanned is set it says why there is no result, and the lists
 // mean nothing. DataFrom is how recent the advisory data is. Fixed is
-// information, not proof. Lost says what the scanner could judge in the old
-// version only. NotJudged names packages it can judge in neither.
+// information, not proof. Lost is what disappeared from the image, as a fact.
+// Unreadable says what the scanner could judge in the old version only, and
+// Broken which program is missing although something starts it. NotJudged
+// says what could not be established.
 type UpdateAdvisories struct {
 	Update     UpdateKey  `json:"update"`
 	Unscanned  string     `json:"unscanned,omitempty"`
@@ -81,6 +83,8 @@ type UpdateAdvisories struct {
 	Introduced []Advisory `json:"introduced,omitempty"`
 	Unchanged  []Advisory `json:"unchanged,omitempty"`
 	Lost       []string   `json:"lost,omitempty"`
+	Unreadable []string   `json:"unreadable,omitempty"`
+	Broken     []string   `json:"broken,omitempty"`
 	NotJudged  []string   `json:"not_judged,omitempty"`
 }
 

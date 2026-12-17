@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
@@ -37,6 +38,8 @@ const (
 	probeVersion      = "0"
 	distroNamespace   = ":distro:"
 	distroAlertPrefix = "distro-"
+	permissionDigits  = 3
+	decimalBase       = 10
 	webScheme         = "https://"
 )
 
@@ -113,39 +116,99 @@ type inventory struct {
 }
 
 // Scan implements imagescan.Scanner.
-func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (advisory.Contents, error) {
+func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.Scanned, error) {
 	inventoryPath := filepath.Join(scratch, inventoryFile)
 	if _, err := s.run(ctx, scratch, s.Syft, "scan", "oci-dir:"+layout, "--quiet", "--output", "syft-json="+inventoryPath); err != nil {
-		return advisory.Contents{}, err
+		return imagescan.Scanned{}, err
 	}
 	var listed inventory
 	if err := readJSON(inventoryPath, &listed.content); err != nil {
-		return advisory.Contents{}, err
+		return imagescan.Scanned{}, err
 	}
 	if err := json.Unmarshal(listed.content["artifacts"], &listed.artifacts); err != nil {
-		return advisory.Contents{}, fmt.Errorf("inventory: %w", err)
+		return imagescan.Scanned{}, fmt.Errorf("inventory: %w", err)
 	}
 	packages, err := listed.packages()
 	if err != nil {
-		return advisory.Contents{}, err
+		return imagescan.Scanned{}, err
+	}
+	files, err := listed.files()
+	if err != nil {
+		return imagescan.Scanned{}, err
 	}
 	matched, err := s.match(ctx, scratch, inventoryPath, matchesFile)
 	if err != nil {
-		return advisory.Contents{}, err
+		return imagescan.Scanned{}, err
 	}
-	if err := s.checkDistribution(ctx, scratch, listed, matched); err != nil {
-		return advisory.Contents{}, err
+	problem, err := s.checkDistribution(ctx, scratch, listed, matched)
+	if err != nil {
+		return imagescan.Scanned{}, err
 	}
 	findings, err := matched.findings()
 	if err != nil {
-		return advisory.Contents{}, err
+		return imagescan.Scanned{}, err
 	}
-	return advisory.Contents{Packages: packages, Findings: findings}, nil
+	return imagescan.Scanned{Contents: advisory.Contents{Packages: packages, Findings: findings}, SystemProblem: problem, Files: files}, nil
+}
+
+// files reads the file tree and the configuration of the image. Syft writes
+// the permissions as a decimal number with the digits of the octal one.
+func (i inventory) files() (*rootfs.Image, error) {
+	var source struct {
+		Metadata struct {
+			Config []byte `json:"config"`
+		} `json:"metadata"`
+	}
+	var configuration struct {
+		Config rootfs.Config `json:"config"`
+	}
+	var entries []struct {
+		Location struct {
+			Path string `json:"path"`
+		} `json:"location"`
+		Metadata struct {
+			Mode   int    `json:"mode"`
+			Type   string `json:"type"`
+			Target string `json:"linkDestination"`
+		} `json:"metadata"`
+	}
+	if i.content["files"] == nil || i.content["source"] == nil {
+		return nil, nil
+	}
+	if err := errors.Join(json.Unmarshal(i.content["source"], &source), json.Unmarshal(i.content["files"], &entries)); err != nil {
+		return nil, fmt.Errorf("files: %w", err)
+	}
+	if len(source.Metadata.Config) == 0 || len(entries) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(source.Metadata.Config, &configuration); err != nil {
+		return nil, fmt.Errorf("image configuration: %w", err)
+	}
+	image := rootfs.New(configuration.Config)
+	for _, entry := range entries {
+		switch entry.Metadata.Type {
+		case "RegularFile", "HardLink":
+			image.AddFile(entry.Location.Path, executable(entry.Metadata.Mode))
+		case "SymbolicLink":
+			image.AddLink(entry.Location.Path, entry.Metadata.Target)
+		}
+	}
+	return image, nil
+}
+
+func executable(mode int) bool {
+	for range permissionDigits {
+		if mode%decimalBase%2 == 1 {
+			return true
+		}
+		mode /= decimalBase
+	}
+	return false
 }
 
 func (i inventory) packages() ([]advisory.Package, error) {
 	if len(i.artifacts) == 0 {
-		return nil, imagescan.ErrUnknownFormat
+		return nil, imagescan.ErrNoPackages
 	}
 	var packages []advisory.Package
 	for _, artifact := range i.artifacts {
@@ -222,33 +285,34 @@ func (s *Scanner) match(ctx context.Context, scratch, inventoryPath, outputName 
 	return found, nil
 }
 
-// checkDistribution refuses an image whose distribution Grype has no data
-// for. Grype reports no vulnerability and no error for such an image, which
-// would look like a clean one. If nothing matched, the same distribution is
+// checkDistribution says whether Grype has data for the distribution of an
+// image. If it has none, it reports no vulnerability and no error, which would
+// look like a clean image. So if nothing matched, the same distribution is
 // asked about very old versions of common packages.
-func (s *Scanner) checkDistribution(ctx context.Context, scratch string, packages inventory, found matches) error {
+func (s *Scanner) checkDistribution(ctx context.Context, scratch string, packages inventory, found matches) (problem, err error) {
 	position := slices.IndexFunc(packages.artifacts, isSystemPackage)
-	if position < 0 {
-		return nil
-	}
-	if found.Distro.Name == "" || found.hasDistributionAlert() {
-		return imagescan.ErrUnsupportedSystem
-	}
-	if found.matchedDistribution() {
-		return nil
+	switch {
+	case position < 0:
+		return nil, nil
+	case found.Distro.Name == "":
+		return imagescan.ErrUnsupportedSystem, nil
+	case found.hasDistributionAlert():
+		return imagescan.ErrExpiredSystem, nil
+	case found.matchedDistribution():
+		return nil, nil
 	}
 	probePath := filepath.Join(scratch, probeFile)
 	if err := packages.writeProbe(packages.artifacts[position], probePath); err != nil {
-		return err
+		return nil, err
 	}
 	probed, err := s.match(ctx, scratch, probePath, probeMatchesFile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !probed.matchedDistribution() {
-		return imagescan.ErrUnsupportedSystem
+		return imagescan.ErrUnsupportedSystem, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func isSystemPackage(artifact map[string]any) bool {
@@ -362,7 +426,7 @@ func (s *Scanner) run(ctx context.Context, directory, binary string, arguments .
 	command.WaitDelay = killDelay
 	command.Env = []string{
 		"HOME=" + directory, "TMPDIR=" + directory, "XDG_CACHE_HOME=" + directory, "XDG_CONFIG_HOME=" + directory,
-		"SYFT_CHECK_FOR_APP_UPDATE=false", "GRYPE_CHECK_FOR_APP_UPDATE=false",
+		"SYFT_CHECK_FOR_APP_UPDATE=false", "SYFT_FILE_METADATA_SELECTION=all", "SYFT_FILE_METADATA_DIGESTS=", "GRYPE_CHECK_FOR_APP_UPDATE=false",
 		"GRYPE_DB_CACHE_DIR=" + s.DatabaseDirectory, "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false",
 	}
 	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &limitedBuffer{limit: maxDiagnostics}

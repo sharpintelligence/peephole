@@ -1,6 +1,7 @@
 package anchore_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
@@ -159,19 +161,16 @@ func TestScanRefusesWhatItCannotJudge(t *testing.T) {
 		files map[string]string
 		want  error
 	}{
-		"no packages":                  {map[string]string{"inventory": `{"artifacts": []}`}, imagescan.ErrUnknownFormat},
-		"distribution not recognised":  {map[string]string{"inventory": debianInventory, "matches": `{"matches": []}`}, imagescan.ErrUnsupportedSystem},
-		"distribution out of support":  {map[string]string{"inventory": debianInventory, "matches": `{"matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`}, imagescan.ErrUnsupportedSystem},
-		"no data for the distribution": {map[string]string{"inventory": debianInventory, "matches": cleanDebian, "probe": cleanDebian}, imagescan.ErrUnsupportedSystem},
-		"probe fails":                  {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
-		"package without a name":       {map[string]string{"inventory": `{"artifacts": [{"type": "deb"}]}`}, nil},
-		"syft fails":                   {nil, nil},
-		"inventory is not JSON":        {map[string]string{"inventory": "hello"}, nil},
-		"inventory has no packages":    {map[string]string{"inventory": "{}"}, nil},
-		"grype fails":                  {map[string]string{"inventory": debianInventory}, nil},
-		"matches are not JSON":         {map[string]string{"inventory": debianInventory, "matches": "hello"}, nil},
-		"no list of matches":           {map[string]string{"inventory": debianInventory, "matches": "{}"}, nil},
-		"match without a name":         {map[string]string{"inventory": debianInventory, "matches": `{"matches": [{"vulnerability": {"namespace": "a:distro:b"}}], "distro": {"name": "debian"}}`}, nil},
+		"no packages":               {map[string]string{"inventory": `{"artifacts": []}`}, imagescan.ErrNoPackages},
+		"probe fails":               {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, nil},
+		"package without a name":    {map[string]string{"inventory": `{"artifacts": [{"type": "deb"}]}`}, nil},
+		"syft fails":                {nil, nil},
+		"inventory is not JSON":     {map[string]string{"inventory": "hello"}, nil},
+		"inventory has no packages": {map[string]string{"inventory": "{}"}, nil},
+		"grype fails":               {map[string]string{"inventory": debianInventory}, nil},
+		"matches are not JSON":      {map[string]string{"inventory": debianInventory, "matches": "hello"}, nil},
+		"no list of matches":        {map[string]string{"inventory": debianInventory, "matches": "{}"}, nil},
+		"match without a name":      {map[string]string{"inventory": debianInventory, "matches": `{"matches": [{"vulnerability": {"namespace": "a:distro:b"}}], "distro": {"name": "debian"}}`}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -204,5 +203,64 @@ func TestScanListsPackages(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(contents.Packages, want) {
 		t.Errorf("packages = %+v, error = %v, want %+v", contents.Packages, err, want)
+	}
+}
+
+func TestScanSaysWhenTheDataIsIncomplete(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		matches, probe string
+		want           error
+	}{
+		"distribution not recognised":  {`{"matches": []}`, "", imagescan.ErrUnsupportedSystem},
+		"distribution out of support":  {`{"matches": [], "distro": {"name": "alpine"}, "alertsByPackage": [{"alerts": [{"type": "other"}, {"type": "distro-eol"}]}]}`, "", imagescan.ErrExpiredSystem},
+		"no data for the distribution": {cleanDebian, cleanDebian, imagescan.ErrUnsupportedSystem},
+		"data":                         {debianMatch, "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			made := newTools(t, map[string]string{"inventory": debianInventory, "matches": test.matches, "probe": test.probe})
+			scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+			if err != nil || !errors.Is(scanned.SystemProblem, test.want) || len(scanned.Packages) != 1 {
+				t.Errorf("scanned = %+v, error = %v, want %v", scanned, err, test.want)
+			}
+		})
+	}
+}
+
+func TestScanReadsTheFiles(t *testing.T) {
+	t.Parallel()
+
+	scan := func(source, files string) (*rootfs.Image, error) {
+		made := newTools(t, map[string]string{"matches": `{"matches": []}`, "inventory": `{"artifacts": [{"name": "a", "type": "npm", "version": "1"}], "source": ` + source + `, "files": ` + files + `}`})
+		scanned, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+		return scanned.Files, err
+	}
+	config := base64.StdEncoding.EncodeToString([]byte(`{"config": {"Entrypoint": ["/app"], "Env": ["PATH=/bin"]}}`))
+	source := `{"metadata": {"config": "` + config + `"}}`
+	image, err := scan(source, `[
+		{"location": {"path": "/bin"}, "metadata": {"mode": 20000000755, "type": "Directory"}},
+		{"location": {"path": "/bin/busybox"}, "metadata": {"mode": 755, "type": "RegularFile"}},
+		{"location": {"path": "/bin/owner"}, "metadata": {"mode": 4110, "type": "HardLink"}},
+		{"location": {"path": "/bin/readme"}, "metadata": {"mode": 644, "type": "RegularFile"}},
+		{"location": {"path": "/bin/sh"}, "metadata": {"mode": 1000000777, "type": "SymbolicLink", "linkDestination": "busybox"}}
+	]`)
+	if err != nil || image.Config.Entrypoint[0] != "/app" {
+		t.Fatalf("image = %+v, error = %v", image, err)
+	}
+	if gone := rootfs.Gone(image, rootfs.New(rootfs.Config{})); !slices.Equal(gone, []string{"/bin/busybox", "/bin/owner", "/bin/sh", "busybox", "owner", "sh"}) {
+		t.Errorf("programs = %v", gone)
+	}
+	for _, missing := range [][2]string{{`{}`, `[{}]`}, {source, `[]`}} {
+		if image, err := scan(missing[0], missing[1]); image != nil || err != nil {
+			t.Errorf("without files or configuration: %v, %v", image, err)
+		}
+	}
+	for _, broken := range [][2]string{{source, `"x"`}, {`{"metadata": {"config": "eA=="}}`, `[{}]`}} {
+		if _, err := scan(broken[0], broken[1]); err == nil {
+			t.Errorf("%v was accepted", broken)
+		}
 	}
 }

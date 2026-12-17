@@ -49,6 +49,7 @@ const (
 	AdvisoriesUnscanned Code = "advisories-unscanned"
 	AdvisoryIntroduced  Code = "advisory-introduced"
 	PackagesUnjudged    Code = "packages-unjudged"
+	ProgramMissing      Code = "program-missing"
 )
 
 // Codes of the checks on a reviewer's verdict.
@@ -106,6 +107,7 @@ var compiledChecks = []compiledCheck{
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},
+	{ProgramMissing, Hold, examination.programMissing},
 }
 
 var (

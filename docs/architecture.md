@@ -24,6 +24,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
 | `registry` | Downloads images by digest, in the worker |
+| `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |

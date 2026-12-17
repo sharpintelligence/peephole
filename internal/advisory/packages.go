@@ -11,6 +11,8 @@ import (
 const (
 	kindSeparator = ":"
 	namesShown    = 5
+	longList      = 20
+	shrinkLimit   = 4
 )
 
 // SystemKinds are the kinds of package that a distribution manages.
@@ -18,7 +20,7 @@ var SystemKinds = []string{"alpm", "apk", "deb", "portage", "rpm"}
 
 var (
 	versionStart = regexp.MustCompile(`^[A-Za-z]{0,2}\d`)
-	commitHash   = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	commitHash   = regexp.MustCompile(`^v?[0-9a-f]{7,64}$`)
 	hashLetter   = regexp.MustCompile(`[a-f]`)
 )
 
@@ -57,63 +59,107 @@ func (l packageList) has(name string) bool {
 	return listed
 }
 
-func (l packageList) countKinds() map[string]int {
-	counts := map[string]int{}
+func (l packageList) countSystem() int {
+	count := 0
 	for name := range l.origins {
-		counts[Package{Name: name}.kind()]++
+		if isSystem(name) {
+			count++
+		}
 	}
-	return counts
+	return count
 }
 
-func comparePackages(images []Image) (lost, notJudged []string) {
-	unreadable := map[string]bool{}
+func isSystem(name string) bool {
+	return slices.Contains(SystemKinds, Package{Name: name}.kind())
+}
+
+// implausible reports whether a list can no longer be trusted to be whole.
+// Releases drop packages, but hardly ever most of them at once. If the new
+// list has less than a quarter of the old one, it is more likely that the
+// scanner does not find the packages any more. Short lists change by large
+// parts, so for them only an empty one counts.
+func implausible(before, after int) bool {
+	return before > 0 && after == 0 || before >= longList && after*shrinkLimit < before
+}
+
+type statements struct {
+	platforms map[string][]string
+}
+
+func (s *statements) add(platform, format string, values ...any) {
+	text := fmt.Sprintf(format, values...)
+	s.platforms[text] = append(s.platforms[text], platform)
+}
+
+func (s *statements) list() []string {
+	var all []string
+	for _, text := range slices.Sorted(maps.Keys(s.platforms)) {
+		all = append(all, fmt.Sprintf("%s (%s)", text, strings.Join(s.platforms[text], ", ")))
+	}
+	return all
+}
+
+func comparePackages(images []Image) (lost, unreadable, notJudged []string) {
+	var gone, broken, unknown statements
+	for _, list := range []*statements{&gone, &broken, &unknown} {
+		list.platforms = map[string][]string{}
+	}
 	for _, image := range images {
 		old, current := newPackageList(image.Old.Packages), newPackageList(image.New.Packages)
-		var unjudged []string
+		var became, other []string
 		for name := range current.unreadable {
-			if old.unreadable[name] && (current.readable[name] || !old.readable[name]) {
-				unreadable[name] = true
+			if old.readable[name] && !current.readable[name] {
+				became = append(became, name)
 			} else {
-				unjudged = append(unjudged, name)
+				other = append(other, name)
 			}
 		}
-		if len(unjudged) > 0 {
-			lost = append(lost, fmt.Sprintf("the new image for %s has packages without a usable version: %s", image.Platform, listNames(unjudged)))
+		if len(became) > 0 {
+			broken.add(image.Platform, "packages that no longer have a usable version: %s", listNames(became))
 		}
-		lost = append(lost, old.missingFrom(current, image.Platform)...)
+		if len(other) > 0 {
+			unknown.add(image.Platform, "packages without a usable version: %s", listNames(other))
+		}
+		if implausible(len(old.origins), len(current.origins)) {
+			broken.add(image.Platform, "the new image lists %d packages, the old one %d", len(current.origins), len(old.origins))
+		} else if implausible(old.countSystem(), current.countSystem()) {
+			broken.add(image.Platform, "the new image lists %d packages of its distribution, the old one %d", current.countSystem(), old.countSystem())
+		}
+		if missing := old.missingFrom(current); len(missing) > 0 {
+			gone.add(image.Platform, "%d packages are gone: %s", len(missing), listNames(missing))
+		}
+		if image.Old.SystemUnsupported {
+			unknown.add(image.Platform, "the distribution of the old image has no current vulnerability data, so more than is new can look introduced")
+		}
+		if image.Programs == nil {
+			unknown.add(image.Platform, "which programs are gone")
+		} else if names := programNames(image.Programs.Gone); len(names) > 0 {
+			gone.add(image.Platform, "%d programs are gone: %s", len(names), listNames(names))
+		}
 	}
-	return lost, slices.Sorted(maps.Keys(unreadable))
+	return gone.list(), broken.list(), unknown.list()
 }
 
-// missingFrom looks for packages that are gone. A package of the distribution
-// must still be there, or must have been replaced by a new one built from the
-// same source. Libraries of a program come and go, so for them only the
-// number counts.
-func (l packageList) missingFrom(current packageList, platform string) []string {
+func programNames(gone []string) []string {
+	return slices.DeleteFunc(slices.Clone(gone), func(program string) bool { return strings.Contains(program, "/") })
+}
+
+// missingFrom returns the packages that are gone, except those of a
+// distribution that a new package built from the same source replaced.
+func (l packageList) missingFrom(current packageList) []string {
 	replaced := map[string]bool{}
 	for name, origin := range current.origins {
-		if !l.has(name) && !strings.HasSuffix(origin, kindSeparator) {
+		if !l.has(name) && isSystem(name) && !strings.HasSuffix(origin, kindSeparator) {
 			replaced[origin] = true
 		}
 	}
 	var missing []string
 	for name, origin := range l.origins {
-		if slices.Contains(SystemKinds, Package{Name: name}.kind()) && !current.has(name) && !replaced[origin] {
+		if !current.has(name) && !replaced[origin] {
 			missing = append(missing, name)
 		}
 	}
-	var lost []string
-	if len(missing) > 0 {
-		lost = append(lost, fmt.Sprintf("the new image for %s no longer lists %s", platform, listNames(missing)))
-	}
-	after := current.countKinds()
-	before := l.countKinds()
-	for _, kind := range slices.Sorted(maps.Keys(before)) {
-		if !slices.Contains(SystemKinds, kind) && after[kind] < before[kind] {
-			lost = append(lost, fmt.Sprintf("the new image for %s lists %d packages of kind %s, the old one %d", platform, after[kind], kind, before[kind]))
-		}
-	}
-	return lost
+	return missing
 }
 
 func listNames(names []string) string {

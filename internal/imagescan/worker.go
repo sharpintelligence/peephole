@@ -18,6 +18,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/registry"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
@@ -31,8 +32,9 @@ const (
 
 // Errors a Scanner returns to say why it has no result. Any other error counts as ScannerFailed.
 var (
-	ErrUnknownFormat     = errors.New("no package was recognised in the image")
-	ErrUnsupportedSystem = errors.New("no vulnerability data for the operating system")
+	ErrNoPackages        = errors.New("no package was recognised in the image")
+	ErrUnsupportedSystem = errors.New("no vulnerability data for the distribution")
+	ErrExpiredSystem     = errors.New("the distribution is out of support")
 	ErrDatabaseOutdated  = errors.New("the vulnerability database is too old")
 
 	errPull          = errors.New("pull failed")
@@ -51,7 +53,16 @@ type Scanner interface {
 	// built. It fails with ErrDatabaseOutdated if that was before notBefore.
 	Prepare(ctx context.Context, notBefore time.Time) (time.Time, error)
 	// Scan reads an image in the OCI layout. Everything it writes goes below scratch.
-	Scan(ctx context.Context, layout, scratch string) (advisory.Contents, error)
+	Scan(ctx context.Context, layout, scratch string) (Scanned, error)
+}
+
+// Scanned is what a Scanner found. SystemProblem is ErrUnsupportedSystem or
+// ErrExpiredSystem if the findings are incomplete. Files is nil if the
+// scanner does not list them.
+type Scanned struct {
+	advisory.Contents
+	SystemProblem error
+	Files         *rootfs.Image
 }
 
 // Registry downloads images.
@@ -134,8 +145,9 @@ func failureOf(err error) Failure {
 		{errTooMuchSpace, TooLarge},
 		{registry.ErrTooLarge, TooLarge},
 		{registry.ErrUnsupported, UnknownFormat},
-		{ErrUnknownFormat, UnknownFormat},
+		{ErrNoPackages, NoPackages},
 		{ErrUnsupportedSystem, UnsupportedSystem},
+		{ErrExpiredSystem, ExpiredSystem},
 		{ErrDatabaseOutdated, DatabaseOutdated},
 		{errPlatformsVary, PlatformsDiffer},
 		{errPull, PullFailed},
@@ -213,34 +225,50 @@ func (w *Worker) compare(ctx context.Context, job Job, directory string) (*Repor
 	}
 	report := &Report{Scanner: w.Scanner.Name(), DatabaseBuiltAt: builtAt}
 	for index := range before {
-		scanned := advisory.Image{Platform: before[index].Platform}
-		if scanned.Old, err = w.scanImage(ctx, before[index], directory); err != nil {
-			return nil, fmt.Errorf("old image for %s: %w", scanned.Platform, err)
+		platform := before[index].Platform
+		old, err := w.scanImage(ctx, before[index], directory)
+		if err != nil {
+			return nil, fmt.Errorf("old image for %s: %w", platform, err)
 		}
-		if scanned.New, err = w.scanImage(ctx, after[index], directory); err != nil {
-			return nil, fmt.Errorf("new image for %s: %w", scanned.Platform, err)
+		current, err := w.scanImage(ctx, after[index], directory)
+		if err == nil {
+			err = current.SystemProblem
 		}
-		report.Images = append(report.Images, scanned)
+		if err != nil {
+			return nil, fmt.Errorf("new image for %s: %w", platform, err)
+		}
+		report.Images = append(report.Images, describe(platform, old, current))
 	}
 	return report, nil
 }
 
-func (w *Worker) scanImage(ctx context.Context, image registry.Image, directory string) (contents advisory.Contents, err error) {
+// describe keeps an old image whose distribution has no complete data:
+// missing findings there can only make more look introduced.
+func describe(platform string, old, current Scanned) advisory.Image {
+	old.SystemUnsupported = old.SystemProblem != nil
+	image := advisory.Image{Platform: platform, Old: old.Contents, New: current.Contents}
+	if old.Files != nil && current.Files != nil {
+		image.Programs = &advisory.Programs{Gone: rootfs.Gone(old.Files, current.Files), MissingAtStart: rootfs.MissingAtStart(old.Files, current.Files)}
+	}
+	return image
+}
+
+func (w *Worker) scanImage(ctx context.Context, image registry.Image, directory string) (scanned Scanned, err error) {
 	own, err := os.MkdirTemp(directory, "image-")
 	if err != nil {
-		return advisory.Contents{}, err
+		return Scanned{}, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(own)) }()
 	layout, scratch := filepath.Join(own, "layout"), filepath.Join(own, "scratch")
 	if err := os.Mkdir(scratch, privateDirectory); err != nil {
-		return advisory.Contents{}, err
+		return Scanned{}, err
 	}
 	if err := w.Registry.Download(ctx, image, layout); err != nil {
-		return advisory.Contents{}, fmt.Errorf("%w: %w", errPull, err)
+		return Scanned{}, fmt.Errorf("%w: %w", errPull, err)
 	}
-	contents, err = w.Scanner.Scan(ctx, layout, scratch)
-	contents.Packages, contents.Findings = uniquePackages(contents.Packages), unique(contents.Findings)
-	return contents, err
+	scanned, err = w.Scanner.Scan(ctx, layout, scratch)
+	scanned.Packages, scanned.Findings = uniquePackages(scanned.Packages), unique(scanned.Findings)
+	return scanned, err
 }
 
 func uniquePackages(packages []advisory.Package) []advisory.Package {

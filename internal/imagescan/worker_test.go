@@ -17,11 +17,12 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/registry"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 type fakeScanner struct {
 	prepareErr error
-	scan       func(ctx context.Context, layout, scratch string) (advisory.Contents, error)
+	scan       func(ctx context.Context, layout, scratch string) (imagescan.Scanned, error)
 }
 
 func (fakeScanner) Name() string { return "fake 1" }
@@ -30,7 +31,7 @@ func (s fakeScanner) Prepare(context.Context, time.Time) (time.Time, error) {
 	return now, s.prepareErr
 }
 
-func (s fakeScanner) Scan(ctx context.Context, layout, scratch string) (advisory.Contents, error) {
+func (s fakeScanner) Scan(ctx context.Context, layout, scratch string) (imagescan.Scanned, error) {
 	return s.scan(ctx, layout, scratch)
 }
 
@@ -58,9 +59,17 @@ func found(id string) advisory.Finding {
 	return advisory.Finding{ID: id, Severity: facts.High, Package: "deb:openssl"}
 }
 
-func contents(findings ...advisory.Finding) advisory.Contents {
+func contents(findings ...advisory.Finding) imagescan.Scanned {
 	openssl := advisory.Package{Name: "deb:openssl", Version: "3.0", Origin: "openssl"}
-	return advisory.Contents{Packages: []advisory.Package{openssl, openssl}, Findings: findings}
+	files := rootfs.New(rootfs.Config{Entrypoint: []string{"/app"}})
+	files.AddFile("/app", true)
+	return imagescan.Scanned{Contents: advisory.Contents{Packages: []advisory.Package{openssl, openssl}, Findings: findings}, Files: files}
+}
+
+func withProblem(problem error) imagescan.Scanned {
+	scanned := contents()
+	scanned.Findings, scanned.SystemProblem, scanned.Files = []advisory.Finding{}, problem, nil
+	return scanned
 }
 
 func newWorker(t *testing.T, server *api) (worker *imagescan.Worker, scanner *fakeScanner, images *fakeImages) {
@@ -69,7 +78,7 @@ func newWorker(t *testing.T, server *api) (worker *imagescan.Worker, scanner *fa
 	t.Cleanup(listening.Close)
 	both := []registry.Image{{Platform: "linux/amd64"}, {Platform: "linux/arm64"}}
 	images = &fakeImages{old: both, new: both, resolveErr: map[string]error{}}
-	scanner = &fakeScanner{scan: func(_ context.Context, layout, _ string) (advisory.Contents, error) {
+	scanner = &fakeScanner{scan: func(_ context.Context, layout, _ string) (imagescan.Scanned, error) {
 		platform, err := os.ReadFile(filepath.Clean(layout))
 		return contents(found("CVE-1"), found("CVE-1"), found("CVE-"+strings.TrimPrefix(string(platform), "linux/"))), err
 	}}
@@ -89,7 +98,7 @@ func TestWorker(t *testing.T) {
 		t.Fatalf("worked %t, error %v", worked, err)
 	}
 	result := server.finished[0]
-	if result.Failure != "" || result.Scanner != "fake 1" || !result.DatabaseBuiltAt.Equal(now) || len(result.Images) != 2 || len(result.Images[0].Old.Findings) != 2 || len(result.Images[1].New.Packages) != 1 {
+	if result.Failure != "" || result.Scanner != "fake 1" || !result.DatabaseBuiltAt.Equal(now) || len(result.Images) != 2 || len(result.Images[0].Old.Findings) != 2 || len(result.Images[1].New.Packages) != 1 || result.Images[0].Programs == nil {
 		t.Errorf("result = %+v", result)
 	}
 	if left, err := os.ReadDir(worker.WorkDirectory); err != nil || len(left) != 0 {
@@ -110,7 +119,12 @@ func TestWorkerReportsWhyAnImageIsUnscanned(t *testing.T) {
 	}
 	failsWith := func(err error) func(*parts) {
 		return func(p *parts) {
-			p.scanner.scan = func(context.Context, string, string) (advisory.Contents, error) { return advisory.Contents{}, err }
+			p.scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) { return imagescan.Scanned{}, err }
+		}
+	}
+	scans := func(scanned imagescan.Scanned) func(*parts) {
+		return func(p *parts) {
+			p.scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) { return scanned, nil }
 		}
 	}
 	for name, test := range map[string]struct {
@@ -124,30 +138,31 @@ func TestWorkerReportsWhyAnImageIsUnscanned(t *testing.T) {
 		"not an image":           {func(p *parts) { p.images.resolveErr["new"] = registry.ErrUnsupported }, imagescan.UnknownFormat},
 		"no wanted platform":     {func(p *parts) { p.images.old, p.images.new = nil, nil }, imagescan.PlatformsDiffer},
 		"a platform disappeared": {func(p *parts) { p.images.new = p.images.new[:1] }, imagescan.PlatformsDiffer},
-		"no packages":            {failsWith(imagescan.ErrUnknownFormat), imagescan.UnknownFormat},
-		"unknown system":         {failsWith(imagescan.ErrUnsupportedSystem), imagescan.UnsupportedSystem},
+		"no packages":            {failsWith(imagescan.ErrNoPackages), imagescan.NoPackages},
+		"unknown system":         {scans(withProblem(imagescan.ErrUnsupportedSystem)), imagescan.UnsupportedSystem},
+		"expired system":         {scans(withProblem(imagescan.ErrExpiredSystem)), imagescan.ExpiredSystem},
 		"scanner crashes":        {failsWith(errors.New("signal: killed")), imagescan.ScannerFailed},
 		"database too old":       {func(p *parts) { p.scanner.prepareErr = imagescan.ErrDatabaseOutdated }, imagescan.DatabaseOutdated},
 		"no work directory":      {func(p *parts) { p.worker.WorkDirectory = filepath.Join(p.worker.WorkDirectory, "missing") }, imagescan.ScannerFailed},
 		"result breaks the rules": {func(p *parts) {
-			p.scanner.scan = func(context.Context, string, string) (advisory.Contents, error) {
+			p.scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
 				return contents(found("")), nil
 			}
 		}, imagescan.ResultNotAccepted},
 		"scan takes too long": {func(p *parts) {
 			p.worker.Timeout = 10 * time.Millisecond
-			p.scanner.scan = func(ctx context.Context, _, _ string) (advisory.Contents, error) {
+			p.scanner.scan = func(ctx context.Context, _, _ string) (imagescan.Scanned, error) {
 				<-ctx.Done()
-				return advisory.Contents{}, ctx.Err()
+				return imagescan.Scanned{}, ctx.Err()
 			}
 		}, imagescan.TimedOut},
 		"image unpacks without end": {func(p *parts) {
-			p.scanner.scan = func(ctx context.Context, _, scratch string) (advisory.Contents, error) {
+			p.scanner.scan = func(ctx context.Context, _, scratch string) (imagescan.Scanned, error) {
 				if err := os.WriteFile(filepath.Join(scratch, "bomb"), make([]byte, 2<<20), 0o600); err != nil {
-					return advisory.Contents{}, err
+					return imagescan.Scanned{}, err
 				}
 				<-ctx.Done()
-				return advisory.Contents{}, ctx.Err()
+				return imagescan.Scanned{}, ctx.Err()
 			}
 		}, imagescan.TooLarge},
 	} {
@@ -168,15 +183,35 @@ func TestWorkerReportsWhyAnImageIsUnscanned(t *testing.T) {
 	}
 }
 
+func TestWorkerKeepsAnOldImageWithoutCompleteData(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, _ := newWorker(t, server)
+	calls := 0
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
+		if calls++; calls%2 == 1 {
+			return withProblem(imagescan.ErrExpiredSystem), nil
+		}
+		return contents(found("CVE-1")), nil
+	}
+	if _, err := worker.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if image := server.finished[0].Images[0]; !image.Old.SystemUnsupported || image.New.SystemUnsupported || image.Programs != nil {
+		t.Errorf("image = %+v", image)
+	}
+}
+
 func TestWorkerStops(t *testing.T) {
 	t.Parallel()
 
 	server := newAPI()
 	worker, scanner, _ := newWorker(t, server)
 	ctx, stop := context.WithCancel(t.Context())
-	scanner.scan = func(context.Context, string, string) (advisory.Contents, error) {
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
 		stop()
-		return advisory.Contents{}, nil
+		return imagescan.Scanned{}, nil
 	}
 	worker.Run(ctx)
 	if len(server.finished) != 0 {

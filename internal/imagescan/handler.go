@@ -20,7 +20,7 @@ const (
 )
 
 const (
-	maxResultBytes = 8 << 20
+	maxResultBytes = 16 << 20
 	claimLifetime  = 45 * time.Minute
 	uploadTimeout  = time.Minute
 	jsonType       = "application/json"

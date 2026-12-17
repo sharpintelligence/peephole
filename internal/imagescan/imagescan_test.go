@@ -105,7 +105,14 @@ func goodImage(platform string) object {
 	packages := []object{{"name": "deb:openssl", "version": "3.0", "origin": "openssl"}, {"name": "go-module:a", "version": ""}}
 	return object{
 		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}},
+		"programs": object{"gone": []string{"curl"}},
 	}
+}
+
+func withPrograms(programs object) object {
+	image := goodImage("linux/amd64")
+	image["programs"] = programs
+	return image
 }
 
 func goodResult() object {
@@ -157,7 +164,7 @@ func TestEveryFailureIsStored(t *testing.T) {
 	t.Parallel()
 
 	for _, failure := range []imagescan.Failure{
-		imagescan.PullFailed, imagescan.TimedOut, imagescan.TooLarge, imagescan.UnknownFormat, imagescan.UnsupportedSystem,
+		imagescan.PullFailed, imagescan.TimedOut, imagescan.TooLarge, imagescan.UnknownFormat, imagescan.NoPackages, imagescan.UnsupportedSystem, imagescan.ExpiredSystem,
 		imagescan.PlatformsDiffer, imagescan.DatabaseOutdated, imagescan.ScannerFailed, imagescan.ResultNotAccepted,
 	} {
 		server := newAPI()
@@ -224,6 +231,10 @@ func TestResultIsRefused(t *testing.T) {
 		"too many images":              {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 9)), http.StatusUnprocessableEntity},
 		"same platform twice":          {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 2)), http.StatusUnprocessableEntity},
 		"platform nobody asked for":    {set("images", []object{goodImage("linux/s390x")}), http.StatusUnprocessableEntity},
+		"new image without data":       {contents("system_unsupported", true), http.StatusUnprocessableEntity},
+		"program with control":         {set("images", []object{withPrograms(object{"gone": []string{"a\nb"}})}), http.StatusUnprocessableEntity},
+		"start with control":           {set("images", []object{withPrograms(object{"gone": []string{}, "missing_at_start": "a\nb"})}), http.StatusUnprocessableEntity},
+		"too many programs":            {set("images", []object{withPrograms(object{"gone": slices.Repeat([]string{"a"}, 50_001)})}), http.StatusUnprocessableEntity},
 		"old image missing":            {func(body object) { delete(body["images"].([]object)[0], "old") }, http.StatusUnprocessableEntity},
 		"no list of findings":          {contents("findings", nil), http.StatusUnprocessableEntity},
 		"no packages":                  {contents("packages", []object{}), http.StatusUnprocessableEntity},
@@ -236,7 +247,7 @@ func TestResultIsRefused(t *testing.T) {
 		"no database date":             {func(body object) { delete(body, "database_built_at") }, http.StatusUnprocessableEntity},
 		"database from the future":     {set("database_built_at", now.Add(time.Hour)), http.StatusUnprocessableEntity},
 		"too many findings":            {contents("findings", slices.Repeat([]object{goodFinding()}, 10_001)), http.StatusUnprocessableEntity},
-		"oversized":                    {set("scanner", strings.Repeat("x", 9<<20)), http.StatusRequestEntityTooLarge},
+		"oversized":                    {set("scanner", strings.Repeat("x", 17<<20)), http.StatusRequestEntityTooLarge},
 		"finding without an id":        {found("id", ""), http.StatusUnprocessableEntity},
 		"finding with markup":          {found("id", "CVE-1](https://evil.example)"), http.StatusUnprocessableEntity},
 		"alias with markup":            {found("aliases", []string{"<img>"}), http.StatusUnprocessableEntity},
@@ -340,13 +351,13 @@ func TestSourceGivesAReasonForEveryUnscannedImage(t *testing.T) {
 		reasons[unscanned.Reason] = true
 	}
 	for _, failure := range []imagescan.Failure{
-		"", imagescan.PullFailed, imagescan.TimedOut, imagescan.TooLarge, imagescan.UnknownFormat, imagescan.UnsupportedSystem,
+		"", imagescan.PullFailed, imagescan.TimedOut, imagescan.TooLarge, imagescan.UnknownFormat, imagescan.NoPackages, imagescan.UnsupportedSystem, imagescan.ExpiredSystem,
 		imagescan.PlatformsDiffer, imagescan.DatabaseOutdated, imagescan.ScannerFailed, imagescan.ResultNotAccepted,
 	} {
 		reason(&imagescan.Source{Scans: &wanted{state: imagescan.State{Failure: failure}}}, pinned)
 	}
 	reason(&imagescan.Source{Scans: &wanted{}}, facts.Update{Package: asked.Image, NewDigest: asked.NewDigest})
-	if len(reasons) != 11 {
+	if len(reasons) != 13 {
 		t.Errorf("%d different reasons: %v", len(reasons), slices.Collect(maps.Keys(reasons)))
 	}
 	if _, err := (&imagescan.Source{Scans: &wanted{err: errors.New("down")}}).Scan(t.Context(), pinned); err == nil {

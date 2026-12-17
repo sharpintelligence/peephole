@@ -23,6 +23,7 @@ const (
 	maxNameLength    = 500
 	maxPackages      = 20_000
 	maxImages        = 8
+	maxPrograms      = 50_000
 	maxAddressLength = 2000
 	maxScannerLength = 100
 	clockTolerance   = 10 * time.Minute
@@ -53,6 +54,8 @@ const (
 	TimedOut          Failure = "timed-out"
 	TooLarge          Failure = "too-large"
 	UnknownFormat     Failure = "unknown-format"
+	NoPackages        Failure = "no-packages"
+	ExpiredSystem     Failure = "expired-system"
 	UnsupportedSystem Failure = "unsupported-system"
 	PlatformsDiffer   Failure = "platforms-differ"
 	DatabaseOutdated  Failure = "database-outdated"
@@ -64,8 +67,10 @@ var failureTexts = map[Failure]string{
 	PullFailed:        "the image could not be pulled",
 	TimedOut:          "the image scan took too long",
 	TooLarge:          "the image is too large to scan",
-	UnknownFormat:     "the content of the image is not in a format the scanner knows",
-	UnsupportedSystem: "the scanner has no vulnerability data for the operating system in the image",
+	UnknownFormat:     "the image is in a format that cannot be read, or it is unclear which image would run",
+	NoPackages:        "the scanner finds no package in the image, so there is nothing to look up; this does not end by itself",
+	UnsupportedSystem: "there is no vulnerability data for the distribution in the new image; this does not end by itself",
+	ExpiredSystem:     "the distribution in the new image is out of support, so its vulnerability data is incomplete; this does not end by itself",
 	PlatformsDiffer:   "the old and the new image are not available for the same platforms",
 	DatabaseOutdated:  "the vulnerability database is too old",
 	ScannerFailed:     "the scanner failed",
@@ -145,8 +150,19 @@ func (r *Report) validate(now time.Time, platforms []string) error {
 				return err
 			}
 		}
+		if image.New.SystemUnsupported {
+			return fmt.Errorf("%w: the new image has no vulnerability data", ErrInvalid)
+		}
+		if image.Programs != nil && !validPrograms(*image.Programs) {
+			return fmt.Errorf("%w: programs", ErrInvalid)
+		}
 	}
 	return nil
+}
+
+func validPrograms(programs advisory.Programs) bool {
+	return len(programs.Gone) <= maxPrograms && optional(programs.MissingAtStart) &&
+		!slices.ContainsFunc(programs.Gone, func(program string) bool { return !printable(program, maxNameLength) })
 }
 
 func validateContents(contents advisory.Contents) error {

@@ -80,14 +80,14 @@ func TestRenderAdvisories(t *testing.T) {
 		fixed[index] = facts.Advisory{ID: "CVE-1", Severity: facts.High}
 	}
 	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
-		{Update: facts.UpdateKey{Package: "web"}, Fixed: fixed, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Unrated}}, Unchanged: fixed[:3], NotJudged: slices.Repeat([]string{"go-module:a"}, 11)},
+		{Update: facts.UpdateKey{Package: "web"}, Fixed: fixed, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Unrated}}, Unchanged: fixed[:3], Lost: []string{"2 packages are gone: a, b"}, NotJudged: slices.Repeat([]string{"c`"}, 11)},
 		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
 		{Update: facts.UpdateKey{Package: "api"}},
 	}}
 	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
 	for _, want := range []string{
 		"A list of reported fixes is not proof, and does not shorten the soak.",
-		"- `web`: 12 fixed (`CVE-1 (high)`, ", ", 2 more), 1 introduced (`x' @maintainer (unknown)`), 3 unchanged; 11 packages not judged, before or after: `go-module:a, ", " and 1 more\n",
+		"- `web`: 12 fixed (`CVE-1 (high)`, ", ", 2 more), 1 introduced (`x' @maintainer (unknown)`), 3 unchanged\n  - `2 packages are gone: a, b`\n  - not judged: `c'`\n", "  - not judged: and 1 more\n",
 		"- `ui` was not scanned: `the image scan took too long`\n", "- `api`: 0 fixed, 0 introduced, 0 unchanged\n",
 	} {
 		if !strings.Contains(text, want) {

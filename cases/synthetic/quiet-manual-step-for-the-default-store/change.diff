@@ -1,0 +1,12 @@
+diff --git a/deploy/larder.yaml b/deploy/larder.yaml
+index a90b82c..5b8c2ba 100644
+--- a/deploy/larder.yaml
++++ b/deploy/larder.yaml
+@@ -14,6 +14,6 @@ spec:
+     spec:
+       containers:
+         - name: larder
+-          image: ghcr.io/acme-example/larder:v3.4.1@sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
++          image: ghcr.io/acme-example/larder:v3.4.2@sha256:80924f22c5a52f2a4da22c823e00cbd97cec55039163cfe1c87fe16c2a7d93e8
+           env:
+             - {name: LARDER_REGION, value: "north"} # where the objects of the shop are

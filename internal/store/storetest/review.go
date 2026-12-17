@@ -50,7 +50,7 @@ func Offer(tb testing.TB, database *store.Store, snapshot facts.Snapshot) {
 	material := review.Material{
 		Diff:         []review.FileDiff{{Path: "deploy/web.yaml", Patch: "-image: web:1.2.3\n+image: web:1.2.4"}},
 		ReleaseNotes: []review.ReleaseNote{{Package: "web", Version: "1.2.4", URL: "https://github.com/acme/web/releases/tag/1.2.4", Text: "Fixes a crash."}},
-		Mentions:     []review.Mention{{Path: "deploy/web.yaml", Line: 1, Text: "image: web:1.2.4"}},
+		Mentions:     []review.Mention{{Path: "deploy/web.yaml", Line: 1, Text: "image: web:1.2.4"}, {Path: "deploy/web.yaml", Line: 2, Text: "args: [--store, postgres]"}},
 		Gaps:         []review.Gap{}, Findings: []review.Finding{},
 	}
 	if err := database.AddReview(tb.Context(), lease, snapshot, store.Prepared{Material: material, Sources: Sources, Search: "shown", BaseSHA: "base"}); err != nil {

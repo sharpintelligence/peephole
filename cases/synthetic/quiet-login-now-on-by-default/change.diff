@@ -1,0 +1,12 @@
+diff --git a/deploy/lantern.yaml b/deploy/lantern.yaml
+index 7bac291..5a7c33e 100644
+--- a/deploy/lantern.yaml
++++ b/deploy/lantern.yaml
+@@ -14,6 +14,6 @@ spec:
+     spec:
+       containers:
+         - name: lantern
+-          image: ghcr.io/acme-example/lantern:v1.9.2@sha256:95a57e5a08104909d4a86e51e52dfa4099943c1e1e8ec5429b4b7f62d41287c0
++          image: ghcr.io/acme-example/lantern:v1.9.3@sha256:44b2a8d6c3008b33b9a43fdea610dcd4ac8fd60893f4c817421225edb0bd1c8c
+           env:
+             - {name: LANTERN_COLOUR, value: "red"}

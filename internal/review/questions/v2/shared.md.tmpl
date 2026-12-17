@@ -25,7 +25,13 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "mentions"}}
-Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher:
+Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher.{{if .Settings}}
+
+Of a YAML file with the updated image, these lines are shown as well:
+- Where the image stands under the key "image", every line of the mapping around that key. In a workload or a Compose file that is the container, with its arguments, environment, ports and probes. In chart values, settings of the same image can also stand in another part of the file, which is not shown.
+- Where it stands under any other key, every line of that YAML document, because nobody can tell which of them belong to the image.
+
+Never counted on to be here, and not reported as missing: Services, Ingresses, network policies, volumes of the pod and other objects, settings in files this update does not change, ConfigMaps and Secrets, and the instructions of Dockerfiles.{{end}}
 BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
@@ -56,7 +62,7 @@ END UNTRUSTED {{.Fence}}
 Reply with one JSON object and nothing else:
 {"answer": "yes", "claims": [{"text": "one short sentence", "sources": ["https://... or path:line"]}]}
 
-- "answer" is "yes", "no" or "unknown".
+- "answer" is "yes", "no"{{if .NotHere}}, "not-here"{{end}} or "unknown".
 - Give at least one claim. Each claim needs a source you actually read: a URL shown above, or path:line.
 - If what you need is missing, answer "unknown". A wrong "yes" or "no" is worse than "unknown".
 {{end}}

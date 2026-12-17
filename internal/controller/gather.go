@@ -12,6 +12,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -43,6 +45,11 @@ type Releases interface {
 	Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
+// Modules works out which Go modules a change moves.
+type Modules interface {
+	Analyze(ctx context.Context, change gomodule.Change) (gomodule.Result, error)
+}
+
 // Ledger remembers when a version with some content was first seen.
 type Ledger interface {
 	FirstSeen(ctx context.Context, update facts.Update) (time.Time, error)
@@ -58,11 +65,26 @@ type Enricher interface {
 type gatherer struct {
 	gitHub    GitHub
 	releases  Releases
+	modules   Modules
+	policy    *policy.Policy
 	ledger    Ledger
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
-	diffs     map[string]change.Result
+	diffs     map[string]reading
+}
+
+// reading is what the changed files say.
+type reading struct {
+	change.Result
+	packageFiles []string
+	removed      []string
+}
+
+// trees are the files of the two commits that are compared.
+type trees struct {
+	before []github.TreeEntry
+	after  []github.TreeEntry
 }
 
 func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
@@ -138,6 +160,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 		snapshot.Files = append(snapshot.Files, file.Path)
 	}
 	found, err := g.analyze(ctx, snapshot.Subject, comparison)
+	snapshot.PackageFiles, snapshot.Removed = found.packageFiles, found.removed
 	if err != nil {
 		return err
 	}
@@ -155,18 +178,38 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 
 // analyze reads the files that must be read in full and works out the
 // updates. The result depends only on two commits, so it is remembered.
-func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (change.Result, error) {
+func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
 	if known, found := g.diffs[key]; found {
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	if slices.ContainsFunc(files, change.NeedsContent) {
-		if err := g.readFiles(ctx, subject, comparison.MergeBase, files); err != nil {
-			return change.Result{}, err
+	var moduleFiles []change.File
+	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
+		isModuleFile := func(file change.File) bool { return gomodule.Reads(file.Path) }
+		moduleFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isModuleFile(file) })
+		files = slices.DeleteFunc(files, isModuleFile)
+	}
+	var known trees
+	if len(moduleFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+		var err error
+		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
+			return reading{}, err
 		}
 	}
-	result := change.Analyze(files)
+	for index := range files {
+		if change.NeedsContent(files[index]) {
+			if err := g.readFile(ctx, subject.Repository, known, &files[index]); err != nil {
+				return reading{}, err
+			}
+		}
+	}
+	result := reading{Result: change.Analyze(files)}
+	if len(moduleFiles) > 0 {
+		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
+			return result, err
+		}
+	}
 	if len(g.diffs) >= maxRememberedDiffs {
 		clear(g.diffs)
 	}
@@ -174,38 +217,32 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	return result, nil
 }
 
-// readFiles reads git objects by their identifier. Asking for a path instead
-// would follow links and return the text of another file.
-func (g gatherer) readFiles(ctx context.Context, subject facts.Subject, mergeBase string, files []change.File) error {
+func (g gatherer) readTrees(ctx context.Context, subject facts.Subject, mergeBase string) (trees, error) {
 	before, err := g.gitHub.Tree(ctx, subject.Repository, mergeBase)
 	if err != nil {
-		return err
+		return trees{}, err
 	}
 	after, err := g.gitHub.Tree(ctx, subject.Repository, subject.HeadSHA)
-	if err != nil {
+	return trees{before: before, after: after}, err
+}
+
+// readFile reads git objects by their identifier. Asking for a path instead
+// would follow links and return the text of another file.
+func (g gatherer) readFile(ctx context.Context, repository string, known trees, file *change.File) error {
+	old, next := entryAt(known.before, file.Path), entryAt(known.after, file.Path)
+	if next.SHA != file.SHA {
+		return fmt.Errorf("%w: %s is not the file the comparison names", github.ErrIncomplete, file.Path)
+	}
+	file.Regular = old.Regular() && old.Mode == next.Mode
+	if !file.Regular {
+		return nil
+	}
+	var err error
+	if file.Before, err = g.gitHub.Blob(ctx, repository, old.SHA); err != nil {
 		return err
 	}
-	for index := range files {
-		file := &files[index]
-		if !change.NeedsContent(*file) {
-			continue
-		}
-		old, next := entryAt(before, file.Path), entryAt(after, file.Path)
-		if next.SHA != file.SHA {
-			return fmt.Errorf("%w: %s is not the file the comparison names", github.ErrIncomplete, file.Path)
-		}
-		file.Regular = old.Regular() && old.Mode == next.Mode
-		if !file.Regular {
-			continue
-		}
-		if file.Before, err = g.gitHub.Blob(ctx, subject.Repository, old.SHA); err != nil {
-			return err
-		}
-		if file.After, err = g.gitHub.Blob(ctx, subject.Repository, next.SHA); err != nil {
-			return err
-		}
-	}
-	return nil
+	file.After, err = g.gitHub.Blob(ctx, repository, next.SHA)
+	return err
 }
 
 // entryAt returns the entry of a path, or one without a mode when there is none.

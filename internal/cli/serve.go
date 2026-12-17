@@ -17,6 +17,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/govulndb"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -63,10 +65,15 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	public := guardedhttp.NewClient()
+	modules := gomodule.NewClient(gomodule.Options{
+		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
+	})
 	registry := &metrics.Registry{}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
-		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
+		Releases: upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules), Modules: modules,
+		Enrichers:    []controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}},
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})

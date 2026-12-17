@@ -128,7 +128,7 @@ var (
 		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
 		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
 		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
-		"**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+		"**/vendor/modules.txt", "**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
 	}
 )
 
@@ -231,7 +231,8 @@ func (e examination) secretChange() []string {
 }
 
 func (e examination) packageFile() []string {
-	return uncovered(matchingPaths(e.snapshot.Files, packageFiles), "package manifests and lock files")
+	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
+	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files like this")
 }
 
 func (e examination) neverApprovePath() []string {
@@ -257,7 +258,7 @@ func (e examination) unexpectedChange() []string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0, "no image or chart update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart or module update was recognised")
 }
 
 func (e examination) titleMismatch() []string {

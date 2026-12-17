@@ -26,6 +26,8 @@ type Account struct {
 // Snapshot is everything known about a Subject when it was examined.
 // CollectedAt is the time before the first of these facts was read.
 // Description is the bot's own text: evidence for people, never a fact.
+// PackageFiles are the manifests and lock files a check has read in full, and
+// Removed names the packages that are gone from the build.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
@@ -46,7 +48,9 @@ type Snapshot struct {
 	SecretFiles    []string        `json:"secret_files,omitempty"`
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
+	PackageFiles   []string        `json:"read_package_files,omitempty"`
 	Updates        []Update        `json:"updates"`
+	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
@@ -78,7 +82,7 @@ type Push struct {
 	At     time.Time `json:"at"`
 }
 
-// Line is a change that is not an image or chart pin.
+// Line is a change that is not a pin peephole can read.
 type Line struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -107,7 +111,7 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images and charts are read from a change. The others
+// Datasources. Only images, charts and Go modules are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
 	Container    Datasource = "docker"
@@ -120,7 +124,7 @@ const (
 	Unrecognised Datasource = "unknown"
 )
 
-// Update is one image or chart version the change moves to.
+// Update is one image, chart or module version the change moves to.
 type Update struct {
 	Datasource Datasource   `json:"datasource"`
 	Package    string       `json:"package"`
@@ -157,7 +161,7 @@ const (
 
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
-// have chosen is kept in ClaimedAt and never counts towards the soak.
+// have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
 // FirstSeenAt is when peephole first saw the registry serve exactly this
 // content for this version, and is zero until then. CheckedAt is when the
 // registry was asked.
@@ -173,24 +177,30 @@ type Release struct {
 	Content      ContentState `json:"content"`
 }
 
-// SoakStart is when the soak began: the later of the registry's publish date
-// and the first time it was seen to serve this content. It reports false
-// until the content is confirmed, which only a registry that has it can do.
+// SoakStart is when the soak began: the latest of the registry's publish date,
+// the date the publisher claims and the first time the registry was seen to
+// serve this content. It reports false until the content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
 	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches {
 		return time.Time{}, false
 	}
-	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {
-		return *r.PublishedAt, true
+	start = r.FirstSeenAt
+	for _, date := range []*time.Time{r.PublishedAt, r.ClaimedAt} {
+		if date != nil && date.After(start) {
+			start = *date
+		}
 	}
-	return r.FirstSeenAt, true
+	return start, true
 }
 
 // Severity of an advisory.
 type Severity string
 
-// Severities, as advisory databases name them.
+// Severities, as advisory databases name them. SeverityUnknown means that the
+// database does not rate its entries.
 const (
+	SeverityUnknown Severity = "unknown"
+
 	Critical Severity = "critical"
 	High     Severity = "high"
 	Moderate Severity = "moderate"

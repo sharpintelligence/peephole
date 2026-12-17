@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/pathglob"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -52,6 +53,12 @@ type Config struct {
 	Comments     Comments             `yaml:"comments"`
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
+	Go           Go                   `yaml:"go"`
+}
+
+// Go lists module paths that no public service may be asked about.
+type Go struct {
+	PrivateModules []string `yaml:"private_modules"`
 }
 
 // Comments controls the comment on each pull request.
@@ -165,6 +172,10 @@ func (c *Config) problems() []string {
 		require(github.ValidRepository(repository), "repositories: %q is not owner/name", repository)
 		require(!seen[strings.ToLower(repository)], "repositories: %q is listed twice", repository)
 		seen[strings.ToLower(repository)] = true
+	}
+	for _, pattern := range c.Go.PrivateModules {
+		err := pathglob.Validate(pattern)
+		require(err == nil, "go.private_modules: %v", err)
 	}
 	return append(found, c.GitHub.problems()...)
 }

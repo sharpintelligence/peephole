@@ -1,0 +1,225 @@
+package gomodule
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
+
+	"github.com/sharpintelligence/peephole/internal/pathglob"
+)
+
+// Addresses of the public services.
+const (
+	PublicProxy            = "https://proxy.golang.org"
+	PublicChecksumDatabase = "https://sum.golang.org"
+)
+
+const (
+	userAgent          = "peephole (+https://github.com/sharpintelligence/peephole)"
+	maxResponseBytes   = 16 << 20
+	maxRememberedFiles = 20000
+	moduleFileName     = "go.mod"
+)
+
+var (
+	// ErrMissing means that a public service does not know the module or version.
+	ErrMissing = errors.New("not a public module version")
+	// ErrPrivate means that a module may be private, so nobody was asked about it.
+	ErrPrivate = errors.New("the module may be private, so no public service was asked about it")
+)
+
+var internalDomains = []string{"corp", "home", "internal", "intranet", "lan", "local", "localdomain", "localhost", "private"}
+
+// Client asks the public module proxy and the checksum database. It refuses
+// to send the name of a module that may be private.
+type Client struct {
+	http      *http.Client
+	proxy     string
+	checksums *checksumDatabase
+	private   []string
+
+	mutex       sync.Mutex
+	moduleFiles map[module.Version][]byte
+}
+
+// Options configure a Client. Private holds patterns of module paths, and
+// every key in Keys must have signed what the checksum database says.
+type Options struct {
+	HTTP             *http.Client
+	Proxy            string
+	ChecksumDatabase string
+	Keys             []string
+	Private          []string
+}
+
+// NewClient returns a Client.
+func NewClient(options Options) *Client {
+	client := &Client{http: options.HTTP, proxy: options.Proxy, moduleFiles: map[module.Version][]byte{}}
+	for _, pattern := range options.Private {
+		client.private = append(client.private, strings.ToLower(pattern))
+	}
+	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys)
+	return client
+}
+
+// MayBePrivate reports whether a module path matches a configured pattern or
+// names a host that the public internet does not have.
+func (c *Client) MayBePrivate(path string) bool {
+	path = strings.ToLower(path)
+	host, _, _ := strings.Cut(path, "/")
+	labels := strings.Split(host, ".")
+	_, notAddress := netip.ParseAddr(host)
+	return len(labels) == 1 || notAddress == nil || slices.Contains(internalDomains, labels[len(labels)-1]) || pathglob.MatchAny(c.private, path)
+}
+
+// ModuleFile returns the go.mod file the proxy has for a version. The caller
+// must compare it with a trusted hash.
+func (c *Client) ModuleFile(ctx context.Context, version module.Version) ([]byte, error) {
+	c.mutex.Lock()
+	known, found := c.moduleFiles[version]
+	c.mutex.Unlock()
+	if found {
+		return known, nil
+	}
+	content, err := c.ask(ctx, version.Path, "/@v/", version.Version, ".mod")
+	if err != nil {
+		return nil, err
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if len(c.moduleFiles) >= maxRememberedFiles {
+		clear(c.moduleFiles)
+	}
+	c.moduleFiles[version] = content
+	return content, nil
+}
+
+// ClaimedTime returns the date of a version. Its publisher can choose it.
+func (c *Client) ClaimedTime(ctx context.Context, version module.Version) (time.Time, error) {
+	info, err := c.info(ctx, version.Path, "/@v/", version.Version, ".info")
+	if err != nil {
+		return time.Time{}, err
+	}
+	if info.Version != version.Version {
+		return time.Time{}, fmt.Errorf("the proxy described %s instead of %s", info.Version, version)
+	}
+	return info.Time, nil
+}
+
+// Versions lists the tagged versions of a module.
+func (c *Client) Versions(ctx context.Context, path string) ([]string, error) {
+	content, err := c.ask(ctx, path, "/@v/list", "", "")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(strings.Fields(string(content)), func(version string) bool { return !semver.IsValid(version) }), nil
+}
+
+// Retraction returns why the author of a module withdrew a version, according
+// to the newest go.mod file. It is empty if the version was not withdrawn.
+func (c *Client) Retraction(ctx context.Context, version module.Version, versions []string) (string, error) {
+	newest := newestVersion(versions)
+	if newest == "" {
+		info, err := c.info(ctx, version.Path, "/@latest", "", "")
+		if err != nil {
+			return "", err
+		}
+		newest = info.Version
+	}
+	content, err := c.ModuleFile(ctx, module.Version{Path: version.Path, Version: newest})
+	if err != nil {
+		return "", err
+	}
+	file, err := modfile.ParseLax(moduleFileName, content, nil)
+	if err != nil {
+		return "", fmt.Errorf("read go.mod of %s %s: %w", version.Path, newest, err)
+	}
+	for _, retract := range file.Retract {
+		if semver.Compare(retract.Low, version.Version) <= 0 && semver.Compare(version.Version, retract.High) <= 0 {
+			return strings.TrimSpace("retracted by its author: " + retract.Rationale), nil
+		}
+	}
+	return "", nil
+}
+
+// newestVersion prefers releases, as the go command does.
+func newestVersion(versions []string) string {
+	releases := slices.DeleteFunc(slices.Clone(versions), func(version string) bool { return semver.Prerelease(version) != "" })
+	if len(releases) > 0 {
+		versions = releases
+	}
+	if len(versions) == 0 {
+		return ""
+	}
+	return slices.MaxFunc(versions, semver.Compare)
+}
+
+type versionInfo struct {
+	Version string
+	Time    time.Time
+}
+
+func (c *Client) info(ctx context.Context, path, endpoint, version, suffix string) (versionInfo, error) {
+	var info versionInfo
+	content, err := c.ask(ctx, path, endpoint, version, suffix)
+	if err != nil {
+		return info, err
+	}
+	if err := json.Unmarshal(content, &info); err != nil {
+		return info, fmt.Errorf("malformed answer about %s: %w", path, err)
+	}
+	return info, nil
+}
+
+func (c *Client) ask(ctx context.Context, path, endpoint, version, suffix string) ([]byte, error) {
+	if c.MayBePrivate(path) {
+		return nil, fmt.Errorf("%w: %s", ErrPrivate, path)
+	}
+	escapedPath, err := module.EscapePath(path)
+	if err != nil {
+		return nil, err
+	}
+	if version != "" {
+		if version, err = module.EscapeVersion(version); err != nil {
+			return nil, err
+		}
+	}
+	return c.fetch(ctx, c.proxy+"/"+escapedPath+endpoint+version+suffix)
+}
+
+func (c *Client) fetch(ctx context.Context, address string) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", userAgent)
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return nil, fmt.Errorf("%w: %s answered %d", ErrMissing, address, response.StatusCode)
+	default:
+		return nil, fmt.Errorf("%s answered %d", address, response.StatusCode)
+	}
+	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err == nil && len(content) > maxResponseBytes {
+		err = fmt.Errorf("%s answered with too much data", address)
+	}
+	return content, err
+}

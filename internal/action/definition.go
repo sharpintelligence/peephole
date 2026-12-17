@@ -167,7 +167,7 @@ func movedWithVersion(name, old, next string, update facts.Update) bool {
 	from, to := strings.TrimPrefix(update.OldVersion, "v"), strings.TrimPrefix(update.NewVersion, "v")
 	owner, _, _ := strings.Cut(strings.ToLower(update.Package), "/")
 	own := !strings.HasPrefix(old, imagePrefix) || strings.HasPrefix(strings.ToLower(old), publisherImage+owner+"/")
-	return slices.Contains(startedFiles, name) && own && from != "" && strings.ReplaceAll(old, from, to) == next
+	return slices.Contains(startedFiles, name) && own && strings.ReplaceAll(old, from, to) == next
 }
 
 func shown(found value, exists bool) string {

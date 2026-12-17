@@ -162,13 +162,13 @@ peephole does not check that the result compiles. Your required checks do that.
 
 ## GitHub Actions
 
-A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only one change of a workflow can be approved: in a `uses:` of a step or job, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
+A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only one change of a workflow can be approved: in a `uses:` of a step, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
 
 ```yaml
 - uses: acme/tools@138657d3802327733c2c415677eb495ff96a46ca # v1.2.4
 ```
 
-The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`, and reusable workflows as well as actions. These need a person: local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step or job with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
+The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`. These need a person: reusable workflows, local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
 
 **The version must be a full one**, such as `v1.2.4`. Tags such as `v4` or `v4.1` are moved to each new release by design, so they say nothing about order.
 
@@ -180,27 +180,26 @@ The same rule as for images applies: both versions of the file are read in full,
 | The commit is on the default branch or a release branch (`releases/v1`, `release-1.2`, `v4`, `4.x` and the like; up to 30 are searched) | `commit-not-on-branch`, a person |
 | The old tag points to the commit that runs today. If the old comment is wrong, nobody knows which version is newer | `old-version-wrong`, a person |
 | peephole never saw the tag on another commit, before or after | `tag-moved`, a person |
+| The name never belonged to another repository while peephole looked. GitHub numbers repositories, so one that takes over a name given up by somebody else is recognised | `repository-replaced`, a person |
 | The release is not marked as a pre-release | `release-withdrawn`, hold |
 
 The branch matters because **GitHub shows a commit that exists only in a fork as if it were in the original**: its page, its files and its tree are all served under the original's name, and a workflow can use it. Only the comparison with a branch tells them apart. A moved image tag is usually a rebuild. A moved tag of an action is how actions have been taken over, so here it is never accepted.
 
 The soak starts when peephole first saw the tag point to this commit, or at the date of the GitHub release if that is later. A release that was replaced within 72 hours by another patch release is treated as for every other update.
 
-**What changed in the action.** peephole reads its `action.yml`, or the reusable workflow, at both commits. It never runs any of it. Code decides this:
+**What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a pinned action inside, a name. Only this may differ:
 
-| What it finds | Result |
-| --- | --- |
-| An input your workflow sets or an output it reads is gone, or an input is now required that you do not set | `action-use-broken`, a person |
-| It loads an action, an image or a Dockerfile that the old version did not, also if only the version inside changed | `action-reaches-further`, a person |
-| It takes the workflow's token or secrets by itself, for example as the default of an input, and the old version did not | `action-reaches-further`, a person |
-| The jobs of a reusable workflow have other permissions, or it declares other secrets | `action-reaches-further`, a person |
-| The definition is missing, a link or not readable | `action-unreadable`, a person |
+- the description of the action, of an input or of an output,
+- new optional inputs, if nothing else differs: not required, with a default that has no `${{`, and not set by your workflow already,
+- the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner.
 
-A composite or Docker action pulls in more code. All of it is listed in the comment and for the reviewer, with what is not pinned to its content and can change at any time.
+An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
 
-The rest is a question, so the reviewer gets it as facts: new and removed inputs, changed defaults of inputs you do not set, another runtime, changed steps, permissions the documentation did not name before, and the files that differ. Release notes come from the action's own repository.
+As a consequence, actions that name the version of the tool they install as a default, and composite actions that move an inner pin, always need a person.
 
-**Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so the database is not told which ones you use. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. Without an answer the update is held.
+A reviewer gets as facts: the new inputs, what each workflow sets, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
+
+**Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so GitHub is not told which ones you use. It also asks which repository each listed name leads to today, so an entry under an earlier name of an action counts. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. An entry whose versions cannot be read counts as new. Without an answer the update is held.
 
 **What peephole cannot see.** It does not read the program itself, and compiled code such as `dist/index.js` does not have to match its source. What an action downloads while it runs is unknown too. The soak, the branch, the advisories and the reviewer stand in for that.
 

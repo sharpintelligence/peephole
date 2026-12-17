@@ -3,14 +3,13 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
@@ -22,7 +21,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/server"
-	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -44,11 +42,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, build buildi
 }
 
 func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, logger *slog.Logger, build buildinfo.Info) error {
-	databaseURL, err := os.ReadFile(filepath.Clean(settings.Database.URLFile))
-	if err != nil {
-		return fmt.Errorf("read database URL: %w", err)
-	}
-	database, err := store.Open(ctx, strings.TrimSpace(string(databaseURL)))
+	database, err := openDatabase(ctx, settings)
 	if err != nil {
 		return err
 	}
@@ -64,30 +58,52 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	registry := &metrics.Registry{}
+	endpoints := []endpoint{{settings.Listen, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger)}}
+	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
+	if settings.Reviews.Enabled {
+		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
+		verdicts = database
+		if desk, err = newDesk(ctx, database, gitHub, rules, settings.Repositories[0], logger); err != nil {
+			return err
+		}
+	}
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
+		GitHub: gitHub, Store: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
 		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
 		Enrichers:    enrichers(settings, gitHub, database, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Listen)
-	if err != nil {
-		return err
+	var listeners []net.Listener
+	var addresses []string
+	for _, endpoint := range endpoints {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", endpoint.address)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+		listeners, addresses = append(listeners, listener), append(addresses, listener.Addr().String())
 	}
-	logger.InfoContext(ctx, "watching in shadow mode", "listen", listener.Addr().String(), "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
+	logger.InfoContext(ctx, "watching in shadow mode", "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		watcher.Run(ctx)
-	}()
-	err = server.Serve(ctx, listener, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger))
-	cancel()
-	<-finished
-	return err
+	var running sync.WaitGroup
+	running.Go(func() { watcher.Run(ctx) })
+	failures := make([]error, len(endpoints))
+	for index, endpoint := range endpoints {
+		running.Go(func() {
+			defer cancel()
+			failures[index] = server.Serve(ctx, listeners[index], endpoint.handler)
+		})
+	}
+	running.Wait()
+	return errors.Join(failures...)
+}
+
+type endpoint struct {
+	address string
+	handler http.Handler
 }
 
 func credentials(settings *config.Config) github.Credentials {

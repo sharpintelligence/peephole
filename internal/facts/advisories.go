@@ -127,27 +127,61 @@ type AdvisoryReport struct {
 	Updates []UpdateAdvisories `json:"updates"`
 }
 
+// ImageChangeKind says how the contents of an image changed.
+type ImageChangeKind string
+
+// Kinds of change. PackagesJumped repeats those of PackagesUpdated that have a
+// new major version, or a new minor version for a C library. SystemChanged
+// means another distribution or another release of it.
+const (
+	PackagesAdded   ImageChangeKind = "packages-added"
+	PackagesRemoved ImageChangeKind = "packages-removed"
+	PackagesUpdated ImageChangeKind = "packages-updated"
+	PackagesJumped  ImageChangeKind = "packages-jumped"
+	ProgramsGone    ImageChangeKind = "programs-gone"
+	SystemChanged   ImageChangeKind = "system-changed"
+	SystemUnknown   ImageChangeKind = "system-unknown"
+)
+
+// Disruptive reports whether a change can break what runs in the image or
+// uses it, although the image still has the same version.
+func (k ImageChangeKind) Disruptive() bool {
+	return k != PackagesAdded && k != PackagesUpdated
+}
+
+// ImageChange is one difference between the old and the new image. Names come
+// from inside the images and can be fewer than Total.
+type ImageChange struct {
+	Kind      ImageChangeKind `json:"kind"`
+	Platforms []string        `json:"platforms"`
+	Names     []string        `json:"names"`
+	Total     int             `json:"total"`
+}
+
 // UpdateAdvisories compares what a scanner reports for the old and the new
 // version. If Unscanned is set it says why there is no result, and the lists
-// mean nothing. DataFrom is how recent the advisory data is. Fixed is
+// mean nothing; Final means that waiting does not change that. Changes lists
+// what differs between the contents of the images. DataFrom is how recent the advisory data is. Fixed is
 // information, not proof. Lost is what disappeared from the image, as a fact.
 // Unreadable says what the scanner could judge in the old version only, and
 // Broken which program is missing although something starts it. NotJudged
 // says what could not be established.
 type UpdateAdvisories struct {
-	Update     UpdateKey  `json:"update"`
-	Unscanned  string     `json:"unscanned,omitempty"`
-	Scanner    string     `json:"scanner,omitempty"`
-	ScannedAt  time.Time  `json:"scanned_at,omitzero"`
-	DataFrom   time.Time  `json:"data_from,omitzero"`
-	Balances   []Balance  `json:"balances,omitempty"`
-	Fixed      []Advisory `json:"fixed,omitempty"`
-	Introduced []Advisory `json:"introduced,omitempty"`
-	Unchanged  []Advisory `json:"unchanged,omitempty"`
-	Lost       []string   `json:"lost,omitempty"`
-	Unreadable []string   `json:"unreadable,omitempty"`
-	Broken     []string   `json:"broken,omitempty"`
-	NotJudged  []string   `json:"not_judged,omitempty"`
+	Update     UpdateKey     `json:"update"`
+	Unscanned  string        `json:"unscanned,omitempty"`
+	Final      bool          `json:"final,omitempty"`
+	Changes    []ImageChange `json:"changes,omitempty"`
+	Scanner    string        `json:"scanner,omitempty"`
+	ScannedAt  time.Time     `json:"scanned_at,omitzero"`
+	DataFrom   time.Time     `json:"data_from,omitzero"`
+	Balances   []Balance     `json:"balances,omitempty"`
+	Fixed      []Advisory    `json:"fixed,omitempty"`
+	Introduced []Advisory    `json:"introduced,omitempty"`
+	Unchanged  []Advisory    `json:"unchanged,omitempty"`
+	Lost       []string      `json:"lost,omitempty"`
+	Unreadable []string      `json:"unreadable,omitempty"`
+	Broken     []string      `json:"broken,omitempty"`
+	NotJudged  []string      `json:"not_judged,omitempty"`
 }
 
 // For returns the entry for an update, however its package name is spelled.

@@ -50,19 +50,23 @@ const (
 	QuicklyReplaced     Code = "quickly-replaced"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
+	ScanImpossible      Code = "scan-impossible"
 	AdvisoryIntroduced  Code = "advisory-introduced"
 	MoreVulnerable      Code = "more-vulnerable"
 	PackagesUnjudged    Code = "packages-unjudged"
 	ProgramMissing      Code = "program-missing"
 )
 
-// Codes of the checks on a reviewer's verdict.
+// Codes of the checks on a reviewer's verdict, or on whether one is needed.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
 	VerdictMalformed Code = "verdict-malformed"
 	VerdictExpired   Code = "verdict-expired"
 	VerdictHolds     Code = "verdict-holds"
+	VerdictHighRisk  Code = "verdict-high-risk"
+	ReviewImpossible Code = "review-impossible"
+	PinLeftBehind    Code = "pin-left-behind"
 )
 
 type examination struct {
@@ -112,6 +116,7 @@ var compiledChecks = []compiledCheck{
 	{QuicklyReplaced, NeedsPerson, releasesThat(quicklyReplaced)},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
+	{ScanImpossible, NeedsPerson, examination.scanImpossible},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
 	{MoreVulnerable, Hold, examination.moreVulnerable},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},

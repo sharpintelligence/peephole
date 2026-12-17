@@ -2,6 +2,7 @@ package imagescan
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
@@ -37,14 +38,14 @@ type Source struct {
 // Scan implements advisory.Source.
 func (s *Source) Scan(ctx context.Context, update facts.Update) (advisory.Scan, error) {
 	if !digestPattern.MatchString(update.OldDigest) || !digestPattern.MatchString(update.NewDigest) {
-		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNoDigest}
+		return advisory.Scan{}, &advisory.UnscannedError{Reason: reasonNoDigest, Final: true}
 	}
 	state, err := s.Scans.WantScan(ctx, Target{Image: update.Datasource.Canonical(update.Package), OldDigest: update.OldDigest, NewDigest: update.NewDigest, Platforms: s.Platforms})
 	if err != nil {
 		return advisory.Scan{}, err
 	}
 	if state.Report == nil {
-		return advisory.Scan{}, &advisory.UnscannedError{Reason: state.reason()}
+		return advisory.Scan{}, &advisory.UnscannedError{Reason: state.reason(), Final: slices.Contains(finalFailures, state.Failure)}
 	}
 	return advisory.Scan{
 		Scanner: state.Report.Scanner, ScannedAt: state.ScannedAt, DataFrom: state.Report.DatabaseBuiltAt,

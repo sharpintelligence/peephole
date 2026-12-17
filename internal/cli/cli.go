@@ -2,11 +2,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
+	"github.com/sharpintelligence/peephole/internal/config"
 )
 
 // Exit codes returned by Run.
@@ -19,6 +21,10 @@ const (
 const (
 	programName    = "peephole"
 	versionCommand = "version"
+	serveCommand   = "serve"
+	configCommand  = "config"
+	validateAction = "validate"
+	configFlag     = "--config"
 	helpCommand    = "help"
 	shortHelpFlag  = "-h"
 	longHelpFlag   = "--help"
@@ -30,16 +36,18 @@ Usage:
   peephole <command>
 
 Commands:
-  version   print the version, commit and commit time of this build
-  help      print this message
+  serve --config <file>             watch pull requests and report decisions
+  config validate --config <file>   check the configuration and its policy file
+  version                           print the version, commit and commit time of this build
+  help                              print this message
 
-This build cannot review pull requests yet.
+This build runs in shadow mode only: it decides and reports, and cannot merge.
 `
 
 // Run executes the command line in args, which must not include the program
 // name, writes results to stdout and diagnostics to stderr, and returns the
-// process exit code.
-func Run(args []string, stdout, stderr io.Writer, build buildinfo.Info) int {
+// process exit code. The serve command runs until ctx ends.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build buildinfo.Info) int {
 	if len(args) == 0 {
 		return usageError(stderr, "missing command")
 	}
@@ -47,6 +55,10 @@ func Run(args []string, stdout, stderr io.Writer, build buildinfo.Info) int {
 	switch command {
 	case versionCommand:
 		return runVersion(rest, stdout, stderr, build)
+	case serveCommand:
+		return runServe(ctx, rest, stderr, build)
+	case configCommand:
+		return runConfig(rest, stdout, stderr)
 	case helpCommand, shortHelpFlag, longHelpFlag:
 		return runHelp(rest, stdout, stderr)
 	default:
@@ -66,6 +78,32 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, fmt.Sprintf("%s takes no arguments, got %s", helpCommand, quoteAll(args)))
 	}
 	return write(stdout, stderr, usageText)
+}
+
+func runConfig(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != validateAction {
+		return usageError(stderr, fmt.Sprintf("%s needs the action %s", configCommand, validateAction))
+	}
+	path, ok := configPath(args[1:])
+	if !ok {
+		return usageError(stderr, fmt.Sprintf("%s %s needs %s <file>", configCommand, validateAction, configFlag))
+	}
+	_, rules, err := config.Load(path)
+	if err != nil {
+		return failure(stderr, err)
+	}
+	return write(stdout, stderr, fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest()))
+}
+
+func configPath(args []string) (string, bool) {
+	joined := strings.Join(args, "=")
+	path, found := strings.CutPrefix(joined, configFlag+"=")
+	return path, found && path != ""
+}
+
+func failure(stderr io.Writer, err error) int {
+	_, _ = fmt.Fprintf(stderr, "%s: %v\n", programName, err)
+	return ExitFailure
 }
 
 func usageError(stderr io.Writer, message string) int {

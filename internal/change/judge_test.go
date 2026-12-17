@@ -1,0 +1,111 @@
+package change_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/policy"
+)
+
+const judgePolicy = `
+version: 1
+update_bot: {id: 1, login: bot}
+required_checks: {acme/shop: [{name: test, app_id: 2}]}
+rules:
+  - {name: small, datasources: [docker], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
+`
+
+var (
+	placeholder = regexp.MustCompile(`\{([^{}\s]+:[^{}\s]+)\}`)
+	judgedAt    = time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
+)
+
+// genuineDigest is the registry the tests believe in: every image and tag has exactly one content.
+func genuineDigest(image string) string {
+	sum := sha256.Sum256([]byte(image))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func fill(text string) string {
+	return placeholder.ReplaceAllStringFunc(strings.TrimPrefix(text, "\n"), func(found string) string {
+		return genuineDigest(strings.Trim(found, "{}"))
+	})
+}
+
+func edited(path, before, after string) change.File {
+	return change.File{Path: path, Status: "modified", Regular: true, Before: []byte(fill(before)), After: []byte(fill(after))}
+}
+
+func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
+	t.Helper()
+	return judgeWith(t, files, func(*facts.Snapshot) {})
+}
+
+func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) (policy.Decision, change.Result) {
+	t.Helper()
+	rules, err := policy.Parse([]byte(judgePolicy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := judgedAt.AddDate(0, -2, 0)
+	result := change.Analyze(files)
+	for index := range result.Updates {
+		update := &result.Updates[index]
+		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers}
+		if update.NewVersion == "" || update.NewDigest == "" || update.Datasource != facts.Container {
+			update.Release.Content = facts.ContentUnverified
+		} else if update.NewDigest == genuineDigest(update.Package+":"+update.NewVersion) {
+			update.Release.Content = facts.ContentMatches
+		}
+	}
+	mergeable := true
+	bot := facts.Account{ID: 1, Login: "bot"}
+	snapshot := facts.Snapshot{
+		Subject: facts.Subject{Repository: "acme/shop", Number: 1, HeadSHA: "head", BaseBranch: "main"}, DefaultBranch: "main", HeadRepository: "acme/shop",
+		CollectedAt: judgedAt, Open: true, Mergeable: &mergeable, Author: bot, Commits: []facts.Commit{{SHA: "head", Verified: true, Origin: facts.OriginForge, Author: 1}},
+		Pushes: []facts.Push{{Actor: bot, After: "head"}}, Checks: []facts.Check{{Name: "test", AppID: 2, State: facts.CheckPassed}},
+		Advisories: &facts.AdvisoryReport{ScannedAt: judgedAt}, Updates: result.Updates, Unexpected: result.Unexpected, SecretFiles: result.SecretFiles, Incomplete: result.Incomplete,
+	}
+	for _, file := range files {
+		snapshot.Files = append(snapshot.Files, file.Path)
+	}
+	adjust(&snapshot)
+	return rules.Evaluate(snapshot, nil, judgedAt), result
+}
+
+func explain(result change.Result) string {
+	var lines []string
+	for _, update := range result.Updates {
+		lines = append(lines, summarize(update))
+	}
+	return fmt.Sprintf("updates:\n  %s\nunexpected: %v\nincomplete: %v", strings.Join(lines, "\n  "), result.Unexpected, result.Incomplete)
+}
+
+func summarize(update facts.Update) string {
+	text := fmt.Sprintf("%s %s %s->%s %s", update.Datasource, update.Package, update.OldVersion, update.NewVersion, update.Kind)
+	if update.NewDigest != "" {
+		text += " digest"
+	}
+	if update.Registry != "" {
+		text += " from " + update.Registry
+	}
+	return text + " in " + strings.Join(update.Files, ",")
+}
+
+func replace(text string, pairs ...string) string {
+	for index := range len(pairs) / 2 {
+		before, after := pairs[2*index], pairs[2*index+1]
+		if !strings.Contains(text, before) {
+			panic("fixture does not contain " + before)
+		}
+		text = strings.ReplaceAll(text, before, after)
+	}
+	return text
+}

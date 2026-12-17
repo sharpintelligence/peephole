@@ -1,0 +1,122 @@
+package policy
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+// approvalLifetime limits how long a merge outcome may be acted on.
+const approvalLifetime = 15 * time.Minute
+
+// Outcome is what should happen to a pull request.
+type Outcome string
+
+// Outcomes. Hold can end by itself, for example when the soak is over;
+// NeedsPerson cannot.
+const (
+	Merge       Outcome = "merge"
+	Hold        Outcome = "hold"
+	NeedsPerson Outcome = "needs-person"
+)
+
+// Reason is one refusal. Detail can contain text from the pull request and
+// must be escaped before it is shown.
+type Reason struct {
+	Code    Code    `json:"code"`
+	Outcome Outcome `json:"outcome"`
+	Detail  string  `json:"detail"`
+}
+
+// Decision is the result for one subject. CodeOutcome is what the code checks
+// alone concluded; Outcome also needs a reviewer's verdict.
+type Decision struct {
+	Subject       facts.Subject   `json:"subject"`
+	Outcome       Outcome         `json:"outcome"`
+	CodeOutcome   Outcome         `json:"code_outcome"`
+	Reasons       []Reason        `json:"reasons"`
+	Verdict       *review.Verdict `json:"verdict,omitempty"`
+	PolicyVersion string          `json:"policy_version"`
+	DecidedAt     time.Time       `json:"decided_at"`
+	ExpiresAt     *time.Time      `json:"expires_at,omitempty"`
+}
+
+// Evaluate applies every compiled check and the policy's rules to a snapshot.
+// A verdict can only add reasons to refuse.
+func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now time.Time) Decision {
+	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now}
+	input := examination{policy: p, snapshot: snapshot, now: now}
+	for _, check := range compiledChecks {
+		details := slices.Sorted(slices.Values(check.find(input)))
+		for _, detail := range slices.Compact(details) {
+			decision.Reasons = append(decision.Reasons, Reason{Code: check.code, Outcome: check.outcome, Detail: detail})
+		}
+	}
+	decision.CodeOutcome = worst(decision.Reasons)
+	if refusal, refused := refuseVerdict(verdict, snapshot.Subject, now); refused {
+		decision.Reasons = append(decision.Reasons, refusal)
+	}
+	decision.Outcome = worst(decision.Reasons)
+	if decision.Outcome == Merge {
+		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
+		if verdict.ExpiresAt.Before(expiry) {
+			expiry = verdict.ExpiresAt
+		}
+		decision.ExpiresAt = &expiry
+	}
+	return decision
+}
+
+// oldestAnswer makes an approval expire with the oldest fact it rests on. An
+// answer remembered for longer than approvalLifetime gives an approval that
+// has already expired, so whoever acts on it has to ask again first. It is
+// only asked about approvals, which cannot exist without an advisory scan.
+func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
+	oldest := now
+	if snapshot.CollectedAt.Before(oldest) {
+		oldest = snapshot.CollectedAt
+	}
+	if snapshot.Advisories.ScannedAt.Before(oldest) {
+		oldest = snapshot.Advisories.ScannedAt
+	}
+	for _, update := range snapshot.Updates {
+		if update.Release.CheckedAt.Before(oldest) {
+			oldest = update.Release.CheckedAt
+		}
+	}
+	return oldest
+}
+
+func worst(reasons []Reason) Outcome {
+	outcome := Merge
+	for _, reason := range reasons {
+		if reason.Outcome == NeedsPerson {
+			return NeedsPerson
+		}
+		outcome = Hold
+	}
+	return outcome
+}
+
+func refuseVerdict(verdict *review.Verdict, subject facts.Subject, now time.Time) (Reason, bool) {
+	refuse := func(code Code, format string, values ...any) (Reason, bool) {
+		return Reason{Code: code, Outcome: Hold, Detail: fmt.Sprintf(format, values...)}, true
+	}
+	switch {
+	case verdict == nil:
+		return refuse(VerdictMissing, "no reviewer has looked at this commit")
+	case verdict.Subject != subject:
+		return refuse(VerdictStale, "the verdict is for commit %s on %s", verdict.Subject.HeadSHA, verdict.Subject.BaseBranch)
+	case verdict.Recommendation != review.Approve && verdict.Recommendation != review.Hold || verdict.Model == "":
+		return refuse(VerdictMalformed, "the verdict has no usable recommendation or does not name its model")
+	case !now.Before(verdict.ExpiresAt):
+		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
+	case verdict.Recommendation == review.Hold:
+		return refuse(VerdictHolds, "%s", verdict.Summary)
+	default:
+		return Reason{}, false
+	}
+}

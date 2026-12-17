@@ -12,6 +12,14 @@ just            # lists the recipes
 just check      # format, vet, lint, actionlint, tidy, tests
 ```
 
+Tests of the store, the controller and `serve` need Postgres and are skipped without it, which also lowers the coverage below the gate. With a container engine running:
+
+```sh
+just database        # prints the export line to run next
+just coverage
+just database-stop
+```
+
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
 ## Conventions

@@ -1,0 +1,258 @@
+// Package controller polls repositories, gathers facts about each of the
+// update bot's pull requests, records a decision and reports it. It has no
+// way to merge.
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/comment"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
+)
+
+const (
+	leasePrefix       = "repository:"
+	leaseReserve      = 10 * time.Minute
+	pullRequestBudget = 5 * time.Minute
+	releaseTimeout    = 5 * time.Second
+	resultOK          = "ok"
+	resultFailed      = "failed"
+	resultElsewhere   = "held-elsewhere"
+)
+
+// Store is what the controller keeps in the database.
+type Store interface {
+	Ledger
+	Acquire(ctx context.Context, name, owner string, duration time.Duration) (store.Lease, bool, error)
+	Release(ctx context.Context, lease store.Lease) error
+	SaveSnapshot(ctx context.Context, lease store.Lease, snapshot facts.Snapshot) (store.Comment, error)
+	SaveComment(ctx context.Context, lease store.Lease, subject facts.Subject, comment store.Comment) error
+	CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error
+	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
+}
+
+// Options configure a Controller. Enrichers may be empty.
+type Options struct {
+	GitHub       GitHub
+	Releases     Releases
+	Store        Store
+	Policy       *policy.Policy
+	Verdicts     review.Source
+	Enrichers    []Enricher
+	Repositories []string
+	Interval     time.Duration
+	Comment      bool
+	Owner        string
+	Build        string
+	Logger       *slog.Logger
+	Metrics      *metrics.Registry
+	Now          func() time.Time
+}
+
+// Controller runs the polling loop.
+type Controller struct {
+	options  Options
+	gatherer gatherer
+	measured measurements
+}
+
+type measurements struct {
+	polls     *metrics.Metric
+	lastPoll  *metrics.Metric
+	outcomes  *metrics.Metric
+	recorded  *metrics.Metric
+	remaining *metrics.Metric
+}
+
+// New returns a Controller.
+func New(options Options) *Controller {
+	registry := options.Metrics
+	return &Controller{
+		options: options,
+		gatherer: gatherer{
+			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store,
+			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
+		},
+		measured: measurements{
+			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),
+			lastPoll:  registry.NewGauge("peephole_last_successful_poll_timestamp_seconds", "When a repository was last polled without an error.", "repository"),
+			outcomes:  registry.NewGauge("peephole_pull_requests", "Open pull requests of the update bot by outcome.", "repository", "outcome"),
+			recorded:  registry.NewCounter("peephole_decisions_recorded_total", "Decisions added to the log.", "outcome"),
+			remaining: registry.NewGauge("peephole_github_requests_remaining", "Requests left in the GitHub rate limit window."),
+		},
+	}
+}
+
+// Run polls until ctx ends. After GitHub's rate limit is reached it waits for the reset.
+func (c *Controller) Run(ctx context.Context) {
+	for {
+		pause := c.options.Interval
+		var limited *github.RateLimitError
+		if err := c.Poll(ctx); errors.As(err, &limited) {
+			pause = max(pause, limited.Until.Sub(c.options.Now()))
+		}
+		timer := time.NewTimer(pause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			c.releaseAll(ctx)
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *Controller) releaseAll(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	for _, repository := range c.options.Repositories {
+		lease := store.Lease{Name: leasePrefix + repository, Owner: c.options.Owner}
+		if err := c.options.Store.Release(ctx, lease); err != nil {
+			c.options.Logger.WarnContext(ctx, "lease not released", "error", err)
+		}
+	}
+}
+
+// Poll examines every repository once. A failing repository does not stop the
+// others; reaching the rate limit stops all of them.
+func (c *Controller) Poll(ctx context.Context) error {
+	var failures []error
+	for _, repository := range c.options.Repositories {
+		result, err := c.pollRepository(ctx, repository)
+		c.measured.polls.Increment(repository, result)
+		c.measured.remaining.Set(float64(c.options.GitHub.Remaining()))
+		if err == nil {
+			if result == resultOK {
+				c.measured.lastPoll.Set(float64(c.options.Now().Unix()), repository)
+			}
+			continue
+		}
+		c.options.Logger.ErrorContext(ctx, "poll failed", "repository", repository, "error", err)
+		failures = append(failures, err)
+		if mustStop(ctx, err) && !errors.Is(err, github.ErrCredentials) {
+			break
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (c *Controller) acquire(ctx context.Context, repository string) (store.Lease, bool, error) {
+	return c.options.Store.Acquire(ctx, leasePrefix+repository, c.options.Owner, c.options.Interval+leaseReserve)
+}
+
+func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {
+	lease, held, err := c.acquire(ctx, repository)
+	if err != nil {
+		return resultFailed, err
+	}
+	if !held {
+		return resultElsewhere, nil
+	}
+	pulls, err := c.options.GitHub.OpenPullRequests(ctx, repository)
+	if err != nil {
+		return resultFailed, err
+	}
+	var numbers []int
+	for _, pull := range pulls {
+		if pull.Author.ID == c.options.Policy.UpdateBot.ID {
+			numbers = append(numbers, pull.Number)
+		}
+	}
+	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
+		return resultFailed, err
+	}
+	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
+	var failures []error
+	for _, number := range numbers {
+		outcome, err := c.examine(ctx, repository, number)
+		if err == nil {
+			counts[outcome]++
+			continue
+		}
+		failures = append(failures, fmt.Errorf("pull request %d: %w", number, err))
+		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
+			return resultFailed, errors.Join(failures...)
+		}
+	}
+	for outcome, count := range counts {
+		c.measured.outcomes.Set(float64(count), repository, string(outcome))
+	}
+	if len(failures) > 0 {
+		return resultFailed, errors.Join(failures...)
+	}
+	return resultOK, nil
+}
+
+func (c *Controller) examine(ctx context.Context, repository string, number int) (policy.Outcome, error) {
+	lease, held, err := c.acquire(ctx, repository)
+	if err != nil {
+		return "", err
+	}
+	if !held {
+		return "", store.ErrLeaseLost
+	}
+	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
+	defer cancel()
+
+	snapshot, err := c.gatherer.gather(ctx, repository, number)
+	if err != nil {
+		return "", err
+	}
+	verdict, err := c.options.Verdicts.Verdict(ctx, snapshot.Subject)
+	if err != nil {
+		c.gatherer.markIncomplete(ctx, &snapshot, "reviewer verdict", err)
+		verdict = nil
+	}
+	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
+	if err != nil {
+		return "", err
+	}
+	decision := c.options.Policy.Evaluate(snapshot, verdict, c.options.Now())
+	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
+	if err != nil {
+		return "", err
+	}
+	if recorded {
+		c.measured.recorded.Increment(string(decision.Outcome))
+		c.options.Logger.InfoContext(ctx, "decided", "repository", repository, "number", number, "head", snapshot.Subject.HeadSHA,
+			"outcome", decision.Outcome, "code_outcome", decision.CodeOutcome, "decision", logNumber)
+	}
+	if c.options.Comment {
+		err = c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
+	}
+	return decision.Outcome, err
+}
+
+// report edits only the comment whose identifier peephole stored when it
+// created it. Comments are never searched, so a look-alike cannot be mistaken for it.
+func (c *Controller) report(ctx context.Context, lease store.Lease, subject facts.Subject, previous store.Comment, text string) error {
+	current := store.Comment{ID: previous.ID, Digest: comment.Digest(text)}
+	if current == previous {
+		return nil
+	}
+	if current.ID != 0 {
+		err := c.options.GitHub.UpdateComment(ctx, subject.Repository, current.ID, text)
+		if err == nil {
+			return c.options.Store.SaveComment(ctx, lease, subject, current)
+		}
+		if !errors.Is(err, github.ErrNotFound) {
+			return err
+		}
+	}
+	id, err := c.options.GitHub.CreateComment(ctx, subject.Repository, subject.Number, text)
+	if err != nil {
+		return err
+	}
+	current.ID = id
+	return c.options.Store.SaveComment(ctx, lease, subject, current)
+}

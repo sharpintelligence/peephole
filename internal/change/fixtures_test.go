@@ -1,0 +1,117 @@
+package change_test
+
+import "github.com/sharpintelligence/peephole/internal/change"
+
+const (
+	workload = `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web # the shop
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: prepare
+          image: "registry.example/acme/tools:2.0.0@{registry.example/acme/tools:2.0.0}"
+      containers:
+        - name: web
+          image: registry.example/acme/web:1.2.3@{registry.example/acme/web:1.2.3}
+          args: ["--listen", ":8080"]
+        - {name: side, image: 'cache:8.0-alpine@{cache:8.0-alpine}'}
+---
+kind: Service
+spec:
+  ports: [{port: 80}]
+`
+	kustomization = `
+resources:
+  - app.yaml
+images:
+  - name: api
+    newName: registry.example/acme/api
+    newTag: 2.0.0
+    digest: {registry.example/acme/api:2.0.0}
+  - name: registry.example/acme/web
+    newTag: "1.2.3"
+    digest: {registry.example/acme/web:1.2.3}
+`
+	values = `
+web:
+  image:
+    registry: registry.example
+    repository: acme/web
+    tag: 1.2.3
+    digest: {registry.example/acme/web:1.2.3}
+    pullPolicy: IfNotPresent
+job:
+  image:
+    repository: registry.example/acme/job
+    tag: 3.0.0
+    digest: {registry.example/acme/job:3.0.0}
+`
+	variables = `
+# images
+über_image: registry.example/acme/web:1.2.3@{registry.example/acme/web:1.2.3}
+pair: [ä, registry.example/acme/web:1.2.3@{registry.example/acme/web:1.2.3}]
+`
+	dockerfile = `
+# syntax=docker/dockerfile:1
+FROM --platform=$BUILDPLATFORM toolchain:1.2.3@{toolchain:1.2.3} AS build
+RUN make \
+  all
+FROM registry.example/acme/runtime:3.0.0@{registry.example/acme/runtime:3.0.0}
+COPY --from=build /out /app
+`
+	application = `
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+spec:
+  source:
+    repoURL: https://charts.example/stable/
+    chart: ingress
+    targetRevision: 1.2.3
+`
+	chartFile = `
+name: shop
+version: 0.1.0
+dependencies:
+  - name: database
+    repository: https://charts.example/db
+    version: 1.2.3
+`
+	helmRelease = `
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+spec:
+  chart:
+    spec:
+      chart: ingress
+      version: 1.2.3
+      sourceRef: {name: stable}
+`
+)
+
+type source struct {
+	path   string
+	before string
+	after  string
+}
+
+func bumped(path, text string) source {
+	return source{path: path, before: text, after: replace(text, "1.2.3", "1.2.4")}
+}
+
+func genuineChanges() map[string]source {
+	return map[string]source{
+		"workload":  bumped("deploy/web.yaml", workload),
+		"kustomize": bumped("deploy/kustomization.yaml", kustomization),
+		"values":    bumped("deploy/values.yml", values),
+		"variables": bumped("deploy/values-extra.yml", variables),
+		"docker":    bumped("images/web/Dockerfile", dockerfile),
+	}
+}
+
+func (s source) file() change.File {
+	return edited(s.path, s.before, s.after)
+}

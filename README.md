@@ -8,7 +8,20 @@ Reviews dependency update pull requests and decides which are safe to merge.
 
 ## Status
 
-Early. peephole cannot review anything yet: the only command is `peephole version`. Do not rely on it.
+Early, and in shadow mode only. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing: no code path exists for it.
+
+Only container images pinned by tag and digest in deployment manifests, Compose files and Dockerfiles can be approved. Changes to package manifests and lock files, chart versions, CI workflows, secrets and everything else go to a person, because no check covers them yet.
+
+There is no reviewer and no advisory scan yet, and both are required, so every decision is currently "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
+
+## Use
+
+```sh
+peephole config validate --config config.yaml
+peephole serve --config config.yaml
+```
+
+It needs a Postgres database and read access to the repositories. See the [configuration reference](docs/configuration.md) and [how it decides](docs/architecture.md).
 
 ## Build and test
 

@@ -18,10 +18,11 @@ var (
 
 // OnlyPins reports whether a line of a file is empty or says nothing but which
 // image is used: its name, registry, tag or digest, under any key that ends in
-// image. Such a line tells nothing about how the image is set up.
+// image or as a name with a path, as in kustomize. A comment with a version or
+// for Renovate adds nothing. Such a line tells nothing about how the image is set up.
 func OnlyPins(line string) bool {
 	line = strings.TrimSpace(line)
-	if line == "" || line == documentStart || anyFrom.MatchString(line) {
+	if line == "" || line == documentStart || versionComment.MatchString(line) || anyFrom.MatchString(line) {
 		return true
 	}
 	var document yaml.Node
@@ -38,7 +39,10 @@ func pinsOnly(node *yaml.Node) bool {
 	case yaml.MappingNode:
 		pins := false
 		for key, value := range entries(node) {
-			isPin := key != nameKey && slices.Contains(partKeys, key) || strings.HasSuffix(strings.ToLower(key), imageKey)
+			isPin := slices.Contains(partKeys, key) || strings.HasSuffix(strings.ToLower(key), imageKey)
+			if key == nameKey {
+				isPin = strings.Contains(value.Value, "/") && imageName.MatchString(value.Value)
+			}
 			if !isPin && key != nameKey || value.Kind != yaml.ScalarNode && !pinsOnly(value) {
 				return false
 			}

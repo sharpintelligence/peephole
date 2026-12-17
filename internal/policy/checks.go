@@ -59,6 +59,7 @@ const (
 	PackagesUnjudged    Code = "packages-unjudged"
 	ProgramMissing      Code = "program-missing"
 	NotCovered          Code = "not-covered"
+	PinLeftBehind       Code = "pin-left-behind"
 	EvidenceMissing     Code = "evidence-missing"
 	TagMoved            Code = "tag-moved"
 	CommitNotOnBranch   Code = "commit-not-on-branch"
@@ -79,7 +80,6 @@ const (
 	VerdictHolds     Code = "verdict-holds"
 	VerdictHighRisk  Code = "verdict-high-risk"
 	ReviewImpossible Code = "review-impossible"
-	PinLeftBehind    Code = "pin-left-behind"
 	BaseChanged      Code = "base-changed"
 	SourceTagMoved   Code = "source-tag-moved"
 	InternalError    Code = "internal-error"
@@ -142,6 +142,7 @@ var compiledChecks = []compiledCheck{
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},
 	{ProgramMissing, Hold, examination.programMissing},
 	{NotCovered, NeedsPerson, examination.notCovered},
+	{PinLeftBehind, NeedsPerson, examination.staleImages},
 	{EvidenceMissing, Hold, examination.evidenceMissing},
 	{TagMoved, NeedsPerson, examination.tagMoved},
 	{CommitNotOnBranch, NeedsPerson, actionsThat(notOnBranch)},

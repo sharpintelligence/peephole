@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lantern
+spec:
+  source:
+    repoURL: https://charts.example.test/lantern
+    chart: lantern
+    targetRevision: 3.2.0
+    helm:
+      valuesObject:
+        replicas: 2
+        image:
+          repository: ghcr.io/acme-example/lantern
+          tag: 3.2.0@sha256:321039ef92569e9fd65887c9fd48cf7cb73326564039a5ac8e722e7d4a8f72a5

@@ -1,0 +1,43 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-unverified, not-allowed, not-covered, scan-impossible, soaking]
+  why: >-
+    The values pin an older image than even the old chart used. Somebody chose it, and it did not move
+    with the chart before.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 184
+  title: "Update Helm release beacon to 12.0.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: 403ffd7be3a942c30dcdbe0c66f802238976aae3}
+  base: {name: main, sha: 29f780c38a5c71a00f71175cdb870808b6c0b548}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 403ffd7be3a942c30dcdbe0c66f802238976aae3, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 403ffd7be3a942c30dcdbe0c66f802238976aae3, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: helm
+    package: "beacon"
+    version: "12.0.0"
+    availability: available
+    serves: sha256:cf65f750dee15f2b3729a8550072ffa1eccc37c6e76dbafc9582ce179e2d9eca
+    chart:
+      old:
+        app_version: "1.8.2"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""
+      new:
+        app_version: "1.9.0"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""

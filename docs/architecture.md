@@ -172,9 +172,11 @@ A Go module must have a higher version, in the order the go command uses. Any ot
 
 ## Is there a newer release already
 
-A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3` or `v1.2.3-alpine`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
+A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
 
-- **Same line** means the same major and minor version, as many numbers, the same suffix character by character, and a `v` in front of both or of neither. `1.2.4-alpine3.23` is therefore not newer than `1.2.3-alpine3.22`, and nothing is newer than a tag of two numbers, such as `17.2` or `1.2`. What cannot be read as a version is never newer.
+- **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
+- **The line of two numbers**, as in `18.6`, depends on the list. If it has a third number for this version, such as `3.25.1` for `3.25`, with the same suffix or none, then `3.25` is a tag that moves with these releases and nothing is newer. If it has none, as for PostgreSQL, `18.6` is a release itself. Its line is the major version: `18.7` is newer, `19.0` is not.
+- **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. So `1.2.4-alpine3.23` does not count as newer than `1.2.3-alpine3.22`, although it is. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
 - **Its age** counts from the last time peephole saw a list without it. A release that was there when peephole first looked is taken to be old.
 - **A release that has not soaked** does not hold. The comment and the `should_exist` prompt name it.
 - **If the registry does not list its tags,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`.

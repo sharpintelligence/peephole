@@ -480,7 +480,7 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		release.SupersededBy = ""
 	}
 	if len(release.Newer) > 0 {
-		r.gap("the registry has %s today, which is newer than %s; add newer if it was there", release.Newer[0].Version, name)
+		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)
 		release.Newer = nil
 	}
 	release.ClaimedAt = nil

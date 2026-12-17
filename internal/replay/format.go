@@ -142,15 +142,15 @@ type Release struct {
 	PublishedAt  *time.Time         `yaml:"published_at,omitempty"`
 	Withdrawn    string             `yaml:"withdrawn,omitempty"`
 	SupersededBy string             `yaml:"superseded_by,omitempty"`
-	Newer        []NewerTag         `yaml:"newer,omitempty"`
+	Tags         []OtherTag         `yaml:"tags,omitempty"`
 	TagsUnlisted bool               `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
 }
 
-// NewerTag is a higher release of the same line the registry had. AbsentAt is
-// when peephole last saw the registry without it, if it ever did.
-type NewerTag struct {
-	Version  string    `yaml:"version"`
+// OtherTag is another tag the registry had. AbsentAt is when peephole last saw
+// the registry without it, if it ever did.
+type OtherTag struct {
+	Tag      string    `yaml:"tag"`
 	AbsentAt time.Time `yaml:"absent_at,omitempty"`
 }
 

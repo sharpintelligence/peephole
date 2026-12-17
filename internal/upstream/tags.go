@@ -58,7 +58,7 @@ func (m *manifestReader) newer(ctx context.Context, current string) ([]string, e
 		if err := json.Unmarshal(body, &page); err != nil {
 			return nil, fmt.Errorf("malformed list: %w", err)
 		}
-		found = append(found, version.NewerInLine(current, page.Tags)...)
+		found = append(found, page.Tags...)
 		next := nextPage.FindStringSubmatch(header.Get(nextPageLink))
 		if next == nil {
 			return version.NewerInLine(current, found), nil

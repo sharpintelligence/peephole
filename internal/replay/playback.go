@@ -187,8 +187,8 @@ func listsTags(update facts.Update, availability facts.Availability) bool {
 func newerTags(release Release) []facts.NewerTag {
 	var names []string
 	absent := map[string]time.Time{}
-	for _, newer := range release.Newer {
-		names, absent[newer.Version] = append(names, newer.Version), newer.AbsentAt
+	for _, other := range release.Tags {
+		names, absent[other.Tag] = append(names, other.Tag), other.AbsentAt
 	}
 	var found []facts.NewerTag
 	for _, name := range version.NewerInLine(release.Version, names) {
@@ -201,8 +201,8 @@ func newerTags(release Release) []facts.NewerTag {
 func (p *playback) SeenWithout(_ context.Context, update facts.Update, _ []string, _ time.Duration) (map[string]time.Time, error) {
 	release, err := p.find(update)
 	absent := map[string]time.Time{}
-	for _, newer := range release.Newer {
-		absent[newer.Version] = newer.AbsentAt
+	for _, other := range release.Tags {
+		absent[other.Tag] = other.AbsentAt
 	}
 	return absent, err
 }

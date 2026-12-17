@@ -31,8 +31,17 @@ func TestNewerReleasesOfTheLineAreFound(t *testing.T) {
 	if err != nil || moved.Content != facts.ContentDiffers || len(moved.Newer) != 1 {
 		t.Errorf("a tag that moved on: %+v, %v", moved, err)
 	}
-	for _, tag := range []string{"1.2", "latest"} {
-		if release, err := resolve(facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: tag, NewDigest: pinned}); err != nil || release.TagsListed || release.Newer != nil {
+	registry.Push("two numbers", "18.6", "18.7", "3.25", "3.26", "3.26.0", "3.25.1")
+	for tag, want := range map[string]struct {
+		listed bool
+		newer  string
+	}{"1.2": {true, ""}, "latest": {false, ""}, "18.6": {true, "18.7"}, "3.25": {true, ""}} {
+		release, err := resolve(facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: tag, NewDigest: pinned})
+		newest := ""
+		if len(release.Newer) > 0 {
+			newest = release.Newer[0].Version
+		}
+		if err != nil || release.TagsListed != want.listed || newest != want.newer {
 			t.Errorf("%s: %+v, %v", tag, release, err)
 		}
 	}

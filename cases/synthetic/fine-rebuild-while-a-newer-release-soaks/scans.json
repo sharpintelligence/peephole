@@ -2,7 +2,7 @@
   {
     "image": "ghcr.io/acme-example/beacon",
     "old_digest": "sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06",
-    "new_digest": "sha256:9ae832844d70dd5a06b8c70f3f4f68bbe1c907b116d378c9654b217d4a7b6b4c",
+    "new_digest": "sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530",
     "platforms": [
       "linux/amd64"
     ],

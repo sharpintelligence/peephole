@@ -50,7 +50,8 @@ func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 	}{
 		"a release":            {func(*facts.Update) {}, true},
 		"with a suffix":        {func(u *facts.Update) { u.NewVersion = "1.2.4-alpine" }, true},
-		"a moving tag":         {func(u *facts.Update) { u.NewVersion = "1.2" }, false},
+		"two numbers":          {func(u *facts.Update) { u.NewVersion = "18.6" }, true},
+		"a date":               {func(u *facts.Update) { u.NewVersion = "22.04" }, false},
 		"a name":               {func(u *facts.Update) { u.NewVersion = "trixie" }, false},
 		"a chart":              {func(u *facts.Update) { u.Datasource = facts.Helm }, false},
 		"registry unreachable": {func(u *facts.Update) { u.Release.Availability = facts.Unreachable }, false},

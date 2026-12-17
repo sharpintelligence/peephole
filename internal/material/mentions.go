@@ -110,32 +110,14 @@ type fileMentions struct {
 	path      string
 	relevance relevance
 	lines     []review.Mention
-	hidden    hiddenLines
-}
-
-// hiddenLines has lines with a secret, and how they are shown instead.
-type hiddenLines map[string]string
-
-// hideIn replaces the lines in the diff of their file, which shows some too.
-func (h hiddenLines) hideIn(patch string) string {
-	lines := strings.Split(patch, "\n")
-	for index, line := range lines {
-		if line == "" {
-			continue
-		}
-		if shown, found := h[line[1:]]; found {
-			lines[index] = line[:1] + shown
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 // addMentions also returns the pins that still have the old content of an
-// updated image, and the secrets in the changed files.
-func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, map[string]hiddenLines, error) {
+// updated image.
+func addMentions(material *review.Material, archive []byte, snapshot facts.Snapshot) ([]review.Obstacle, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	limited := &io.LimitedReader{R: unpacked, N: maxUnpackedBytes}
 	files := tar.NewReader(limited)
@@ -143,7 +125,6 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 	nearby := withPublishers(wanted, snapshot.Updates)
 	var found []fileMentions
 	var leftBehind []review.Obstacle
-	hidden := map[string]hiddenLines{}
 	for {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
@@ -154,7 +135,7 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 			break
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if header.Typeflag != tar.TypeReg {
 			continue
@@ -166,7 +147,7 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 		}
 		content, err := io.ReadAll(files)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		leftBehind = append(leftBehind, oldPins(name, content, snapshot.Updates)...)
 		looked := wanted
@@ -180,13 +161,10 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 		}
 		if mentions := search(material, name, content, looked, changed, settings); mentions.relevance > unrelated {
 			found = append(found, mentions)
-			if changed {
-				hidden[name] = mentions.hidden
-			}
 		}
 	}
 	keepMostRelevant(material, found)
-	return leftBehind, hidden, nil
+	return leftBehind, nil
 }
 
 func keepMostRelevant(material *review.Material, found []fileMentions) {
@@ -240,11 +218,6 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	if len(settings) > maxMentionsPerFile {
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
-	}
-	found.hidden = hiddenLines{}
-	for number, text := range usage.HideSecrets(name, content) {
-		found.hidden[review.Visible(strings.TrimSuffix(lines[number-1], "\r"))] = review.Visible(text)
-		lines[number-1] = text
 	}
 	for _, index := range slices.Sorted(slices.Values(slices.Concat(chosen, settings))) {
 		isSetting := slices.Contains(settings, index)

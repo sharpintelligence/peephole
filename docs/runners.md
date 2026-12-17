@@ -169,7 +169,7 @@ Of a YAML file with an updated image, `mentions` also has the lines that can set
 
 The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
 
-A written value whose name looks like a secret (`password`, `token`, `secret`, `key`, `credential` and similar), and an address with a password in it, is replaced with a note that a value is set. The name stays. This covers environment variables, keys, `NAME=value` and options with a value, in all YAML lines of `mentions` and in the diff. It does not cover text inside scripts, comments, or names that say nothing. Keep secrets in a Secret.
+**The reviewer and its model see the files as they are in the repository.** peephole hides no values in them, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
 ### When something is missing
 

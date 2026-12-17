@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -56,6 +57,7 @@ type fakeGitHub struct {
 	afterRead    func(reads int, pull *github.PullRequest)
 	failures     map[string]error
 	contents     map[string]string
+	modes        map[string]string
 	contentReads int
 }
 
@@ -73,13 +75,13 @@ func newGitHub() *fakeGitHub {
 		comparison: github.Comparison{
 			MergeBase: "fork",
 			Commits:   []facts.Commit{{SHA: head, Verified: true, Origin: facts.OriginForge, Author: botID}},
-			Files:     []change.File{{Path: "deploy/web.yaml", Status: "modified"}},
+			Files:     []change.File{{Path: "deploy/values.yaml", SHA: head + " deploy/values.yaml", Status: "modified"}},
 		},
 		pushes:   []facts.Push{{Actor: bot, Action: "branch_creation", After: head}},
 		checks:   []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckPassed}},
 		comments: map[int64]string{1: "### peephole: safe to merge\nwritten by somebody else"},
 		failures: map[string]error{},
-		contents: map[string]string{"fork deploy/web.yaml": webImage("1.2.3", "a"), head + " deploy/web.yaml": webImage("1.2.4", "b")},
+		contents: map[string]string{"fork deploy/values.yaml": webImage("1.2.3", "a"), head + " deploy/values.yaml": webImage("1.2.4", "b")},
 	}
 }
 
@@ -111,12 +113,24 @@ func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Co
 	return f.comparison, f.failures["compare"]
 }
 
-func (f *fakeGitHub) FileContent(_ context.Context, _, path, commit string) ([]byte, error) {
+// Tree lists the files of contents. The object of a file is named after its commit and path.
+func (f *fakeGitHub) Tree(_ context.Context, _, commit string) ([]github.TreeEntry, error) {
+	var entries []github.TreeEntry
+	for object := range f.contents {
+		if path, found := strings.CutPrefix(object, commit+" "); found {
+			entries = append(entries, github.TreeEntry{Path: path, Mode: cmp.Or(f.modes[object], github.ModeFile), SHA: object})
+		}
+	}
+	return entries, f.failures["tree "+commit]
+}
+
+func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
+	commit, _, _ := strings.Cut(object, " ")
 	if err := f.failures["content "+commit]; err != nil {
 		return nil, err
 	}
 	f.contentReads++
-	return []byte(f.contents[commit+" "+path]), nil
+	return []byte(f.contents[object]), nil
 }
 
 func (f *fakeGitHub) Pushes(context.Context, string, string) ([]facts.Push, error) {
@@ -322,15 +336,19 @@ func TestIncompleteDataHolds(t *testing.T) {
 	t.Parallel()
 
 	for name, change := range map[string]func(*fixture){
-		"commits":          func(f *fixture) { f.gitHub.failures["compare"] = errDown },
-		"pushes":           func(f *fixture) { f.gitHub.failures["pushes"] = github.ErrIncomplete },
-		"checks":           func(f *fixture) { f.gitHub.failures["checks"] = errDown },
-		"commit count":     func(f *fixture) { f.gitHub.pulls[0].Commits = 2 },
-		"file count":       func(f *fixture) { f.gitHub.pulls[0].ChangedFiles = 2 },
-		"diff":             func(f *fixture) { f.gitHub.contents[head+" deploy/web.yaml"] = "" },
-		"advisory scan":    func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} },
-		"verdict":          func(f *fixture) { f.options.Verdicts = verdicts{recommendation: review.Approve, err: errDown} },
-		"too many updates": func(f *fixture) { manyUpdates(f.gitHub) },
+		"commits":              func(f *fixture) { f.gitHub.failures["compare"] = errDown },
+		"old tree":             func(f *fixture) { f.gitHub.failures["tree fork"] = errDown },
+		"new tree":             func(f *fixture) { f.gitHub.failures["tree "+head] = errDown },
+		"other object":         func(f *fixture) { f.gitHub.comparison.Files[0].SHA = "another" },
+		"file not in the tree": func(f *fixture) { delete(f.gitHub.contents, head+" deploy/values.yaml") },
+		"pushes":               func(f *fixture) { f.gitHub.failures["pushes"] = github.ErrIncomplete },
+		"checks":               func(f *fixture) { f.gitHub.failures["checks"] = errDown },
+		"commit count":         func(f *fixture) { f.gitHub.pulls[0].Commits = 2 },
+		"file count":           func(f *fixture) { f.gitHub.pulls[0].ChangedFiles = 2 },
+		"diff":                 func(f *fixture) { f.gitHub.contents[head+" deploy/values.yaml"] = "" },
+		"advisory scan":        func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} },
+		"verdict":              func(f *fixture) { f.options.Verdicts = verdicts{recommendation: review.Approve, err: errDown} },
+		"too many updates":     func(f *fixture) { manyUpdates(f.gitHub) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -357,7 +375,42 @@ func manyUpdates(gitHub *fakeGitHub) {
 		before.WriteString(name + ":1.0.0\n")
 		after.WriteString(name + ":1.0.1\n")
 	}
-	gitHub.contents = map[string]string{"fork deploy/web.yaml": before.String(), head + " deploy/web.yaml": after.String()}
+	gitHub.contents = map[string]string{"fork deploy/values.yaml": before.String(), head + " deploy/values.yaml": after.String()}
+}
+
+// TestOnlyRegularFilesAreRead changes what the path is in git. The text a
+// path leads to is a genuine update each time.
+func TestOnlyRegularFilesAreRead(t *testing.T) {
+	t.Parallel()
+
+	const link, submodule = "120000", "160000"
+	for name, test := range map[string]struct {
+		before, after string
+		reads         int
+	}{
+		"plain files":       {github.ModeFile, github.ModeFile, 2},
+		"executable files":  {github.ModeExecutable, github.ModeExecutable, 2},
+		"link moved":        {link, link, 0},
+		"link becomes file": {link, github.ModeFile, 0},
+		"file becomes link": {github.ModeFile, link, 0},
+		"submodule":         {submodule, submodule, 0},
+		"mode changed":      {github.ModeFile, github.ModeExecutable, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.gitHub.modes = map[string]string{"fork deploy/values.yaml": test.before, head + " deploy/values.yaml": test.after}
+			f.soaked(t)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := map[bool]policy.Outcome{true: policy.Merge, false: policy.NeedsPerson}[test.reads > 0]
+			if got := f.latest(t); got.codeOutcome != want || f.gitHub.contentReads != 2*test.reads {
+				t.Errorf("decision = %+v after %d reads", got, f.gitHub.contentReads)
+			}
+		})
+	}
 }
 
 func TestFilesAreReadOnce(t *testing.T) {

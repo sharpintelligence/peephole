@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -47,7 +48,32 @@ type yamlReader struct {
 	pins []pin
 }
 
-func readYAML(before, after []byte) (pins []pin, problems []string) {
+// deploymentFile names files that deployment tools read by convention and
+// that do not say themselves what they are.
+var deploymentFile = regexp.MustCompile(`^(?:kustomization|values(?:[-._].+)?|(?:docker-)?compose(?:[-._].+)?|Chart)\.ya?ml$`)
+
+// deployments are the kinds of object whose images are known to be deployed
+// and nothing else. Anything not listed, such as the pipeline of a CI system
+// nobody thought of, is not read.
+var deployments = []string{
+	"v1 Pod", "v1 PodTemplate", "v1 ReplicationController", "apps/v1 Deployment", "apps/v1 StatefulSet", "apps/v1 DaemonSet", "apps/v1 ReplicaSet",
+	"batch/v1 Job", "batch/v1 CronJob", "argoproj.io/v1alpha1 Application", "argoproj.io/v1alpha1 ApplicationSet", "helm.toolkit.fluxcd.io/v2 HelmRelease",
+}
+
+func yamlReaderFor(base string) reader {
+	named := deploymentFile.MatchString(base)
+	return func(before, after []byte) ([]pin, []string) { return readYAML(before, after, named) }
+}
+
+func deploys(document *yaml.Node) bool {
+	if document.Content[0].Kind != yaml.MappingNode {
+		return false
+	}
+	values := entries(document.Content[0])
+	return slices.Contains(deployments, text(values, "apiVersion")+" "+text(values, "kind"))
+}
+
+func readYAML(before, after []byte, named bool) (pins []pin, problems []string) {
 	old, oldOK := parseYAML(before)
 	next, nextOK := parseYAML(after)
 	if !oldOK || !nextOK {
@@ -55,7 +81,9 @@ func readYAML(before, after []byte) (pins []pin, problems []string) {
 	}
 	var r yamlReader
 	for index := range min(len(old), len(next)) {
-		r.compare(old[index], next[index])
+		if named || deploys(old[index]) {
+			r.compare(old[index], next[index])
+		}
 	}
 	return r.pins, nil
 }

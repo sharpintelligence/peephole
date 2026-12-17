@@ -29,7 +29,8 @@ type GitHub interface {
 	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
-	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
 	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
@@ -160,16 +161,8 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	for index := range files {
-		file := &files[index]
-		if !change.NeedsContent(*file) {
-			continue
-		}
-		var err error
-		if file.Before, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, comparison.MergeBase); err != nil {
-			return change.Result{}, err
-		}
-		if file.After, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, subject.HeadSHA); err != nil {
+	if slices.ContainsFunc(files, change.NeedsContent) {
+		if err := g.readFiles(ctx, subject, comparison.MergeBase, files); err != nil {
 			return change.Result{}, err
 		}
 	}
@@ -179,6 +172,49 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	g.diffs[key] = result
 	return result, nil
+}
+
+// readFiles reads git objects by their identifier. Asking for a path instead
+// would follow links and return the text of another file.
+func (g gatherer) readFiles(ctx context.Context, subject facts.Subject, mergeBase string, files []change.File) error {
+	before, err := g.gitHub.Tree(ctx, subject.Repository, mergeBase)
+	if err != nil {
+		return err
+	}
+	after, err := g.gitHub.Tree(ctx, subject.Repository, subject.HeadSHA)
+	if err != nil {
+		return err
+	}
+	for index := range files {
+		file := &files[index]
+		if !change.NeedsContent(*file) {
+			continue
+		}
+		old, next := entryAt(before, file.Path), entryAt(after, file.Path)
+		if next.SHA != file.SHA {
+			return fmt.Errorf("%w: %s is not the file the comparison names", github.ErrIncomplete, file.Path)
+		}
+		file.Regular = old.Regular() && old.Mode == next.Mode
+		if !file.Regular {
+			continue
+		}
+		if file.Before, err = g.gitHub.Blob(ctx, subject.Repository, old.SHA); err != nil {
+			return err
+		}
+		if file.After, err = g.gitHub.Blob(ctx, subject.Repository, next.SHA); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// entryAt returns the entry of a path, or one without a mode when there is none.
+func entryAt(tree []github.TreeEntry, path string) github.TreeEntry {
+	index := slices.IndexFunc(tree, func(entry github.TreeEntry) bool { return entry.Path == path })
+	if index < 0 {
+		return github.TreeEntry{}
+	}
+	return tree[index]
 }
 
 func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {

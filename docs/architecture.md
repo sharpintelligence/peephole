@@ -47,12 +47,18 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Only updates of **container images pinned by tag and digest**, in YAML files and in the `FROM` lines of Dockerfiles. This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
+Only updates of **container images pinned by tag and digest** in files known to deploy or build something:
+
+- Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
+- `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
+- `FROM` lines of Dockerfiles
+
+This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
 - **Package manifests and lock files of every language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
-- CI workflows and encrypted secrets.
+- CI workflows and encrypted secrets. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
 Support for a lock file format can come back on its own, with its own threat analysis.
@@ -72,7 +78,9 @@ YAML must be valid and without anchors, aliases, merge keys and repeated keys, b
 
 Each file is judged on its own. Several old versions of one new version are several updates.
 
-Two limits remain. GitHub does not report a changed file mode, so one that comes together with a genuine update is not detected; a file in which only the mode changed needs a person. And peephole cannot know whether a chart uses the `digest` in its values.
+The text comes from the git objects the comparison names, not from the path, because a path can be a link to another file. A link, a submodule and a changed file mode need a person.
+
+One limit remains: peephole cannot know whether a chart uses the `digest` in its values.
 
 ## Is it newer
 

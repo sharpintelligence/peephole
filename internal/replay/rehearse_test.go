@@ -128,7 +128,7 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		"newer, not for long":    {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
 		"newer, and an old one":  {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}, {tag: v1.8.5, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{policy.NewerRelease}},
 		"other lines":            {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.9.0}, {tag: v1.8.4-alpine}, {tag: latest}]", []policy.Code{}},
-		"tags not listed":        {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: true", []policy.Code{policy.TagsUnlisted}},
+		"tags not listed":        {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: there is none", []policy.Code{policy.TagsUnlisted}},
 		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
 		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
 		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},

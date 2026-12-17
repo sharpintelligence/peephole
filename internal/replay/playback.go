@@ -175,7 +175,7 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
-		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsListed: !release.TagsUnlisted && listsTags(update, release.Availability), Newer: newerTags(release),
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release),
 	}, nil
 }
 

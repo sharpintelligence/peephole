@@ -41,6 +41,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts |
 | `report` | The weekly report built from the decision log, and its one-time publishing |
+| `guard` | Catches panics, so that one broken input does not stop everything |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -223,13 +224,16 @@ A Go module must have a higher version, in the order the go command uses. Any ot
 A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it exists for longer than the soak**. This applies to rebuilds and to new versions alike.
 
 - **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
-- **The line of two numbers**, as in `18.6`, depends on the list. If it has a third number for this version, such as `3.25.1` for `3.25`, with the same suffix or none, then `3.25` is a tag that moves with these releases and nothing is newer. If it has none, as for PostgreSQL, `18.6` is a release itself. Its line is the major version: `18.7` is newer, `19.0` is not.
+- **The line of two numbers**, as in `18.6`, is the major version: `18.7` is newer, `19.0` is not. But for many images such a tag moves with its releases. It counts as moving, and nothing is newer, if the list has any tag with a dot and more behind it, such as `3.22.1` for `3.22` or `3.12.2024.11.22` for `3.12`, or one that ends in it behind another version, such as `2.0.1-3.12`. For PostgreSQL there is none, so `18.6` is taken for a release.
 - **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. So `1.2.4-alpine3.23` does not count as newer than `1.2.3-alpine3.22`, although it is. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
 - **Its age** counts from the last time peephole saw a list without it. A release that was there when peephole first looked is taken to be old.
 - **A release that has not soaked** does not hold. The comment and the `should_exist` prompt name it.
-- **If the registry does not list its tags,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`.
+- **Without a complete list,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`, and the reason says what was wrong: the registry gives no list, its answer has errors, the list lacks the tag that was just served, it took more than a minute or a quarter of the time left for the pull request, or it has more than 400 pages, 100,000 tags or 16 MB. It is asked again after half an hour.
+- **Mirrors** that fetch on demand list only what they happen to have. peephole knows `mirror.gcr.io` and `docker.m.daocloud.io` and holds all their updates with a release tag. Name the original registry in your files and let your container runtime use the mirror.
 
-If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+**The list cannot settle every case.** If a tag of two numbers moves and nothing in the list shows it, its updates are held for good; name the image in [`two_number_tags_move`](configuration.md#policyyaml). In the other direction, some newer releases go unnoticed: `registry.k8s.io/pause:3.10` is fixed although there is a `3.10.2`, `rockylinux:9.3` has only tags with a build date behind it, and a partial list that has the served tag looks complete.
+
+`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
 
 ## Is the content genuine
 
@@ -308,6 +312,14 @@ The search is repeated right before an approval counts, against the base branch 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
 [Long release notes](runners.md#long-release-notes) are reviewed in parts, each with a verdict of its own. An objection to one part holds the update, and only an approval of every part approves it.
+
+If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
+
+- An approval is recorded last. Everything that can fail comes before it, also writing the text of the comment. Only publishing the comment comes after it. If that fails, the decision stands, and the next poll publishes again.
+- After a failure the hold is recorded first, with what the list of pull requests says. Then the review is withdrawn, then the stored facts are replaced, then the comment is published. Each step is tried even if another one failed, with one exception: the facts stay if the review could not be withdrawn, so that nobody reviews a change without its facts.
+- The poll after a failure approves nothing. An approval becomes a hold with the reason `recovering`, and the poll after that can approve. This also holds after a restart, because it is read from the decision log. The exception is a hold that could not be recorded, for example because the database was away: an earlier approval then lasts until it expires, at most 15 minutes, and after a restart or a change of replica the next complete examination can approve at once.
+
+The log has the message `panic` with the stack, and the cause cut to 300 characters. If the same commit fails again with the same cause, the log only says `panic again`. The comment does not name the cause, because it can hold text of the change. The poll counts as `failed` until it is repaired.
 
 The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
 

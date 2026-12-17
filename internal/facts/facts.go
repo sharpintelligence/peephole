@@ -187,7 +187,9 @@ const (
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
 // content that the version no longer serves. TagsListed says that the registry
-// listed its tags, and Newer which of them follow the version, the highest first.
+// listed its tags, TagsUnlisted why not, and Newer which of them follow the
+// version, the highest first. TagMoves says that the policy names the image as
+// one whose tags of two numbers move, so that nothing follows it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
 type Release struct {
@@ -206,6 +208,8 @@ type Release struct {
 	ServedDigest string       `json:"served_digest,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
 	TagsListed   bool         `json:"tags_listed,omitempty"`
+	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
+	TagMoves     bool         `json:"tag_moves,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
 }
 

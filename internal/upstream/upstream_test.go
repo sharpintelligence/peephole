@@ -328,10 +328,14 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	const digestOfEmptyObject = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 	var requests atomic.Int32
 	current := now
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
 		current = current.Add(time.Minute)
 		writer.Header().Set("Docker-Content-Digest", digest)
+		if strings.HasSuffix(request.URL.Path, "/tags/list") {
+			_, _ = io.WriteString(writer, `{"tags": ["1.2.4"]}`)
+			return
+		}
 		_, _ = io.WriteString(writer, "{}")
 	}))
 	t.Cleanup(server.Close)

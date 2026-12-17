@@ -60,7 +60,7 @@ func notesOn(updates []facts.Update) []string {
 			notes = append(notes, describe(update)+": peephole never saw this tag serve the digest that runs today, so it does not know which of the two is newer")
 		}
 		if len(release.Newer) > 0 {
-			notes = append(notes, fmt.Sprintf("%s: the newest release of this line is %s, %s", describe(update), release.Newer[0].Version, sinceWhen(release.Newer[0])))
+			notes = append(notes, alsoListed(update, release.Newer[0]))
 		}
 	}
 	slices.Sort(notes)

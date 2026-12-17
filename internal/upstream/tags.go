@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -16,26 +18,86 @@ import (
 const (
 	tagsPath     = "/tags/list"
 	tagsPerPage  = "1000"
-	maxTagPages  = 200
 	jsonFormat   = "application/json"
 	nextPageLink = "Link"
+
+	// The largest list known when this was written has 48,000 tags, and some registries put 100 on a page.
+	maxTagPages  = 400
+	maxTags      = 100_000
+	maxListBytes = 16 << 20
+	maxNewer     = 500
+
+	// A list may take this long, and no more than this part of the time that is left for the pull request.
+	listTime  = time.Minute
+	listShare = 4
+
+	isMirror    = "the registry is a mirror, which lists only a part of what it serves"
+	isPartial   = "the list lacks the tag that the registry has just served"
+	isTooSlow   = "the list took too long"
+	isTooLong   = "the list is too long"
+	isUnusable  = "the registry gave no usable list"
+	isTooMany   = "the list has too many newer releases"
+	isNotGiving = "the registry does not give a list"
 )
+
+// mirrors are public pull-through caches. They list what they have fetched so far.
+var mirrors = []string{"mirror.gcr.io", "docker.m.daocloud.io"}
 
 var nextPage = regexp.MustCompile(`<([^>]+)>;\s*rel="?next"?`)
 
+// unlistedError says in words for people why there is no list.
+type unlistedError struct {
+	why   string
+	cause error
+}
+
+func (e *unlistedError) Error() string {
+	return fmt.Sprintf("list the tags: %s: %v", e.why, e.cause)
+}
+
+func (e *unlistedError) Unwrap() error {
+	return e.cause
+}
+
 // addNewer lists the tags of the image and keeps the higher releases in the
-// line of a version. A registry that never lists them is no failure: then the
-// release says that there is no list.
+// line of a version that the registry has just served. Without a complete list
+// the release says why. It only fails if the time for everything has ended, or
+// for the operator's log, and the release can be used even then.
 func (m *manifestReader) addNewer(ctx context.Context, current string, release *facts.Release) error {
 	if !version.HasLine(current) {
 		return nil
 	}
-	names, err := m.newer(ctx, current)
-	if errors.Is(err, errUnsupported) || errors.Is(err, errMissing) {
+	if slices.Contains(mirrors, m.image.registry) {
+		release.TagsUnlisted = isMirror
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUnlisted, err)
+	limited, cancel := context.WithTimeout(ctx, timeForList(ctx))
+	defer cancel()
+	tags, err := m.tags(limited)
+	var failure *unlistedError
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case limited.Err() != nil:
+		release.TagsUnlisted = isTooSlow
+		return &unlistedError{isTooSlow, limited.Err()}
+	case errors.Is(err, errUnsupported), errors.Is(err, errMissing):
+		release.TagsUnlisted = isNotGiving
+		return nil
+	case errors.As(err, &failure):
+		release.TagsUnlisted = failure.why
+		return failure
+	case err != nil:
+		release.TagsUnlisted = isUnusable
+		return &unlistedError{isUnusable, err}
+	case !slices.Contains(tags, current):
+		release.TagsUnlisted = isPartial
+		return nil
+	}
+	names := version.NewerInLine(current, tags)
+	if len(names) > maxNewer {
+		release.TagsUnlisted = isTooMany
+		return nil
 	}
 	release.TagsListed = true
 	for _, name := range names {
@@ -44,30 +106,49 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, release *
 	return nil
 }
 
-func (m *manifestReader) newer(ctx context.Context, current string) ([]string, error) {
+func timeForList(ctx context.Context) time.Duration {
+	end, limited := ctx.Deadline()
+	if !limited {
+		return listTime
+	}
+	return min(listTime, time.Until(end)/listShare)
+}
+
+func (m *manifestReader) tags(ctx context.Context) ([]string, error) {
 	query := url.Values{"n": {tagsPerPage}}.Encode()
 	var found []string
+	left := maxListBytes
 	for range maxTagPages {
-		header, body, err := m.ask(ctx, http.MethodGet, tagsPath+"?"+query, jsonFormat)
+		header, body, err := m.ask(ctx, http.MethodGet, tagsPath+"?"+query, jsonFormat, left)
+		if errors.Is(err, errTooLarge) {
+			return nil, &unlistedError{isTooLong, err}
+		}
 		if err != nil {
 			return nil, err
 		}
+		left -= len(body)
 		var page struct {
-			Tags []string `json:"tags"`
+			Tags   *[]string         `json:"tags"`
+			Errors []json.RawMessage `json:"errors"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil {
 			return nil, fmt.Errorf("malformed list: %w", err)
 		}
-		found = append(found, page.Tags...)
+		if page.Tags == nil || len(page.Errors) > 0 {
+			return nil, errors.New("the answer has errors or no list")
+		}
+		if found = append(found, *page.Tags...); len(found) > maxTags {
+			return nil, &unlistedError{isTooLong, fmt.Errorf("more than %d tags", maxTags)}
+		}
 		next := nextPage.FindStringSubmatch(header.Get(nextPageLink))
 		if next == nil {
-			return version.NewerInLine(current, found), nil
+			return found, nil
 		}
 		address, err := url.Parse(next[1])
 		if err != nil {
-			return nil, fmt.Errorf("%w: the next page has no address", errUnsupported)
+			return nil, fmt.Errorf("the next page has no address: %w", err)
 		}
 		query = address.RawQuery
 	}
-	return nil, fmt.Errorf("%w: more than %d pages of tags", errUnsupported, maxTagPages)
+	return nil, &unlistedError{isTooLong, fmt.Errorf("more than %d pages", maxTagPages)}
 }

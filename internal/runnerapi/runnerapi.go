@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -110,7 +111,11 @@ func (s *service) handle(serve func(exchange) (reply, error)) http.HandlerFunc {
 			current.Body = http.MaxBytesReader(writer, request.Body, review.MaxReportBytes)
 		}
 		current.secret, _ = strings.CutPrefix(request.Header.Get("Authorization"), bearerScheme)
-		answer, err := serve(current)
+		var answer reply
+		err := guard.Call(ctx, s.Logger, request.Method+" "+request.URL.Path, func() (err error) {
+			answer, err = serve(current)
+			return err
+		})
 		if err != nil {
 			s.refuse(writer, current.Request, err)
 			return
@@ -148,8 +153,10 @@ func (s *service) authenticated(ctx context.Context, secret string, limit tokenL
 	if err != nil {
 		return nil, err
 	}
-	err = check()
-	done()
+	err = func() error {
+		defer done()
+		return check()
+	}()
 	if err != nil {
 		return nil, err
 	}

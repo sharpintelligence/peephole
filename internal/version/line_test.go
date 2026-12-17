@@ -1,7 +1,10 @@
 package version_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -33,7 +36,13 @@ func TestNewerInLine(t *testing.T) {
 		"moving tag, plain release":   {"3.25-slim", []string{"3.25.1", "3.26-slim"}, nil},
 		"moving tag, with a v":        {"3.25", []string{"v3.25.1", "3.26"}, nil},
 		"moving tag, four numbers":    {"3.25", []string{"3.25.1.4", "3.26"}, nil},
-		"only another suffix":         {"18.6", []string{"18.6.1-beta", "18.7"}, []string{"18.7"}},
+		"a third number with a word":  {"18.6", []string{"18.6.1-beta", "18.7"}, nil},
+		"dates behind it":             {"3.12", []string{"3.12.2024.11.22.17-x86_64", "3.13"}, nil},
+		"anything behind a dot":       {"3.12", []string{"v3.12.x", "3.13"}, nil},
+		"behind another version":      {"3.12", []string{"1-3.12", "3.13"}, nil},
+		"behind it, with the suffix":  {"1.22-bookworm", []string{"2.0.1-1.22-bookworm", "1.23-bookworm"}, nil},
+		"behind it, without suffix":   {"1.22-bookworm", []string{"1-1.22", "1.23-bookworm"}, nil},
+		"not the last part":           {"18.6", []string{"18.6-alpine3.22", "1-18.6-trixie", "118.6", "1-118.6", "18.65", "18.7"}, []string{"18.65", "18.7"}},
 		"a third number elsewhere":    {"18.6", []string{"18.5.1", "18.7.1", "17.6.1", "18.7"}, []string{"18.7"}},
 		"leading zero":                {"22.04", []string{"22.10", "24.04", "22.04.1"}, nil},
 		"a leading zero is not newer": {"22.1", []string{"22.04", "22.10"}, []string{"22.10"}},
@@ -49,6 +58,41 @@ func TestNewerInLine(t *testing.T) {
 	for text, want := range map[string]bool{"1.2.3": true, "v1.2.3-alpine": true, "18.6": true, "18.6-alpine": true, "22.04": false, "2026.05.1": false, "18": false, "1.0.0": true, "latest": false, "": false} {
 		if version.HasLine(text) != want {
 			t.Errorf("HasLine(%q) = %t", text, !want)
+		}
+	}
+}
+
+// TestRecordedListsOfTags has tags of public images as their registries listed them, shortened.
+func TestRecordedListsOfTags(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ list, current, newest string }{
+		{"postgres", "18.6", "18.7"},
+		{"postgres", "18.6-alpine", "18.7-alpine"},
+		{"postgres", "18.7", ""},
+		{"postgres", "17.10", "17.12"},
+		{"lambda-python", "3.12", ""},
+		{"lambda-python", "3.13", ""},
+		{"devcontainers-python", "3.12", ""},
+		{"devcontainers-python", "3.13", ""},
+		{"devcontainers-go", "1.22", ""},
+		{"devcontainers-go", "1.22-bookworm", ""},
+		{"alpine", "3.22", ""},
+		{"alpine", "3.22.1", "3.22."},
+		{"pause", "3.10", ""},
+		{"pause", "3.10.1", "3.10.2"},
+	} {
+		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := strings.Fields(string(content))
+		if !slices.Contains(tags, test.current) {
+			t.Errorf("%s does not have %s", test.list, test.current)
+		}
+		newer := version.NewerInLine(test.current, tags)
+		if (len(newer) == 0) != (test.newest == "") || len(newer) > 0 && !strings.HasPrefix(newer[0], test.newest) {
+			t.Errorf("%s:%s: newer = %v, want %q", test.list, test.current, newer, test.newest)
 		}
 	}
 }

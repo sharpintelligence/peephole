@@ -87,7 +87,7 @@ func (r *Resolver) anonymousToken(ctx context.Context, image imageName, challeng
 	query.Set("service", fields["service"])
 	query.Set("scope", "repository:"+image.repository+":pull")
 	realm.RawQuery = query.Encode()
-	_, body, err := r.fetch(ctx, http.MethodGet, realm.String(), nil)
+	_, body, err := r.fetch(ctx, realm.String(), nil)
 	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
 		return "", fmt.Errorf("%w: no anonymous access", errUnsupported)
 	}
@@ -128,7 +128,7 @@ func (r *Resolver) helm(ctx context.Context, update facts.Update) (facts.Release
 	if !strings.HasPrefix(update.Registry, secureScheme) {
 		return release, errUnsupported
 	}
-	_, body, err := r.fetch(ctx, http.MethodGet, release.Source, nil)
+	_, body, err := r.fetch(ctx, release.Source, nil)
 	if err != nil {
 		return release, err
 	}

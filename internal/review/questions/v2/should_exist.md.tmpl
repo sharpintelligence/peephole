@@ -3,5 +3,5 @@ Question: should this update be made at all?
 
 Answer "no" if a comment or a text in the repository says that this version is held back, must not change or follows something else, or if the release notes tell users to skip this release.
 Answer "yes" if nothing shown says so.
-{{if .Newer}}A newer release of the same line that has not been out for long is no reason for "no" by itself. Code holds the update once it has.
+{{if .Newer}}A higher version of the same line that has not been out for long is no reason for "no" by itself. Code holds the update once it has.
 {{end}}{{template "update" .}}{{template "newer" .}}{{template "mentions" .}}{{template "notes" .}}{{template "answer" .}}

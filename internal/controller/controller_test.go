@@ -809,6 +809,7 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 }
 
 type offers struct {
+	outcomes  []policy.Outcome
 	awaiting  []bool
 	obstacles []review.Obstacle
 	err       error

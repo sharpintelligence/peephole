@@ -3,11 +3,15 @@ package version
 import (
 	"regexp"
 	"slices"
+	"strings"
 )
 
 const (
 	fewestComponents = 2
 	versionPrefix    = 1
+	marks            = "vV"
+	dot              = "."
+	dash             = "-"
 )
 
 // leadingZero finds dates such as 22.04 or 2026.05.1, which count months and no releases.
@@ -49,13 +53,14 @@ func HasLine(text string) bool {
 
 // NewerInLine returns the tags that are a higher release than current in the
 // same line, written the same way and with exactly the same suffix, the highest
-// first. The line of 1.2.3 is 1.2. The line of 18.6 is 18, unless the tags have
-// a third number for it, such as 18.6.1: then 18.6 moves with these releases and
-// nothing is newer. A tag that is written differently is never newer. All tags
+// first. The line of 1.2.3 is 1.2. The line of 18.6 is 18, unless another tag
+// shows that 18.6 moves: one with a dot and more behind it, such as 18.6.1, or
+// one that ends in it behind another version, such as 2.0-18.6. Then nothing is
+// newer. A tag that is written differently is never newer. All tags
 // of the image have to be given at once.
 func NewerInLine(current string, tags []string) []string {
 	own, from, found := lineOf(current)
-	if !found || slices.ContainsFunc(tags, func(tag string) bool { return extends(own, from, tag) }) {
+	if !found || TwoNumbers(current) && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
 		return nil
 	}
 	type candidate struct {
@@ -76,9 +81,15 @@ func NewerInLine(current string, tags []string) []string {
 	return slices.Compact(names)
 }
 
-// extends reports whether a tag has a third number for a version of two, with
-// the same suffix or none. A longer version is never equal to the first two. A v in front makes no difference here.
-func extends(own line, current Version, tag string) bool {
-	other, parsed, valid := lineOf(tag)
-	return valid && other.count > fewestComponents && slices.Equal(parsed.numbers[:fewestComponents], current.numbers) && (other.suffix == own.suffix || other.suffix == "")
+// showsMove reports whether a tag shows that one of two numbers moves.
+func showsMove(current, suffix, tag string) bool {
+	whole := strings.TrimLeft(current, marks)
+	numbers := strings.TrimSuffix(whole, suffix)
+	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || strings.HasSuffix(tag, dash+whole) || strings.HasSuffix(tag, dash+numbers)
+}
+
+// TwoNumbers reports whether a version has a line and two numbers, such as 18.6.
+func TwoNumbers(text string) bool {
+	own, _, found := lineOf(text)
+	return found && own.count == fewestComponents
 }

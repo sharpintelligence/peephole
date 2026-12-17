@@ -70,7 +70,8 @@ func TestSettingsAreOnlyInQuestionsAboutUse(t *testing.T) {
 	for _, prompt := range bundle.Questions {
 		shown := strings.Contains(prompt.Text, "a.yaml:2: args: [--spool]")
 		explained := strings.Contains(prompt.Text, "every line of a container that runs the image")
-		if wanted := prompt.Question == review.BreakingChanges; shown != wanted || explained != wanted {
+		wanted := !slices.Contains([]review.Question{review.ShouldExist, review.CompanionPins}, prompt.Question) && strings.Contains(prompt.Text, "a.yaml:1: image: web")
+		if shown != wanted || explained != wanted || prompt.Question == review.BreakingChanges && !shown {
 			t.Errorf("%s: shown = %t, explained = %t", prompt.Question, shown, explained)
 		}
 	}

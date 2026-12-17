@@ -532,6 +532,16 @@ func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
 	}
 }
 
+func TestAChangeThatCouldNotBeExaminedHolds(t *testing.T) {
+	t.Parallel()
+
+	subject := goodSnapshot().Subject
+	decision := parse(t, policyText).Broken(subject, now)
+	if decision.Subject != subject || decision.Outcome != policy.Hold || decision.CodeOutcome != policy.Hold || !slices.Equal(codes(decision), []policy.Code{policy.InternalError}) || decision.AwaitsReview() || decision.PolicyVersion == "" || decision.ExpiresAt != nil {
+		t.Errorf("decision = %+v", decision)
+	}
+}
+
 func TestAMergeThatCannotBeForeseenHolds(t *testing.T) {
 	t.Parallel()
 

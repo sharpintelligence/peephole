@@ -19,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/govulndb"
+	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -111,7 +112,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	for index, endpoint := range endpoints {
 		running.Go(func() {
 			defer cancel()
-			failures[index] = server.Serve(ctx, listeners[index], endpoint.handler)
+			failures[index] = server.Serve(ctx, listeners[index], guard.Handler(logger, endpoint.handler))
 		})
 	}
 	if settings.Report.Enabled {

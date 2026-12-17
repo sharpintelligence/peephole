@@ -44,6 +44,7 @@ type fakeRepository struct {
 	sizes    map[string]int64
 	failures map[string]error
 	reads    int
+	broken   bool
 }
 
 func (r *fakeRepository) MergeBase(_ context.Context, _, base, head string) (string, error) {
@@ -73,6 +74,9 @@ func (r *fakeRepository) Blob(_ context.Context, _, sha string) ([]byte, error) 
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	r.reads++
+	if r.broken {
+		panic("broken")
+	}
 	for _, commit := range r.commits {
 		for _, content := range commit {
 			if sum := sha256.Sum256([]byte(content)); hex.EncodeToString(sum[:]) == sha {

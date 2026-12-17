@@ -2,7 +2,9 @@ package policy
 
 import (
 	"slices"
+	"time"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/review"
 )
 
@@ -43,6 +45,15 @@ func (d Decision) WithObstacles(obstacles []review.Obstacle) Decision {
 	}
 	d.Outcome = worst(d.Reasons)
 	return d
+}
+
+// Broken is the decision for a change that peephole failed to examine. What
+// went wrong is in its log, because it can hold text of the change.
+func (p *Policy) Broken(subject facts.Subject, now time.Time) Decision {
+	return Decision{
+		Subject: subject, Outcome: Hold, CodeOutcome: Hold, PolicyVersion: p.digest, DecidedAt: now,
+		Reasons: []Reason{{Code: InternalError, Outcome: Hold, Detail: "peephole failed while it examined this pull request; its log has the details"}},
+	}
 }
 
 // WithChangedBase returns the decision for a change whose merge into the

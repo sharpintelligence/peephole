@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"slices"
 	"time"
+
+	"github.com/sharpintelligence/peephole/internal/guard"
 )
 
 const (
@@ -30,7 +32,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 		tick = scheduleTick
 	}
 	for {
-		s.Once(ctx)
+		_ = guard.Call(ctx, s.Logger, "weekly report", func() error {
+			s.Once(ctx)
+			return nil
+		})
 		timer := time.NewTimer(tick)
 		select {
 		case <-ctx.Done():

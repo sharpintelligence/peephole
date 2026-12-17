@@ -15,6 +15,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/comment"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -145,7 +146,11 @@ func (c *Controller) releaseAll(ctx context.Context) {
 func (c *Controller) Poll(ctx context.Context) error {
 	var failures []error
 	for _, repository := range c.options.Repositories {
-		result, err := c.pollRepository(ctx, repository)
+		result := resultFailed
+		err := guard.Call(ctx, c.options.Logger, "poll "+repository, func() (err error) {
+			result, err = c.pollRepository(ctx, repository)
+			return err
+		})
 		c.measured.polls.Increment(repository, result)
 		c.recordPoll(ctx, repository, result, err)
 		c.measured.remaining.Set(float64(c.options.GitHub.Remaining()))
@@ -259,14 +264,52 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	return resultOK, nil
 }
 
-func (c *Controller) examine(ctx context.Context, repository string, number int) (policy.Outcome, error) {
-	lease, held, err := c.acquire(ctx, repository)
+// examine decides on one pull request. If that panics, the pull request is
+// held, and an approval from before no longer is the latest decision.
+func (c *Controller) examine(ctx context.Context, repository string, number int) (outcome policy.Outcome, err error) {
+	var lease store.Lease
+	task := fmt.Sprintf("examine %s#%d", repository, number)
+	err = guard.Call(ctx, c.options.Logger, task, func() (err error) {
+		outcome, err = c.decide(ctx, repository, number, &lease)
+		return err
+	})
+	if !errors.Is(err, guard.ErrPanic) {
+		return outcome, err
+	}
+	return "", errors.Join(err, guard.Call(ctx, c.options.Logger, "hold "+task, func() error { return c.holdBroken(ctx, lease, repository, number) }))
+}
+
+// holdBroken uses nothing of what was gathered, because any of it can be what
+// the examination failed on.
+func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, repository string, number int) error {
+	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
+	defer cancel()
+	pull, err := c.options.GitHub.PullRequest(ctx, repository, number)
+	if err != nil {
+		return err
+	}
+	snapshot := describePull(repository, pull)
+	snapshot.CollectedAt = c.options.Now()
+	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
+	if err != nil {
+		return err
+	}
+	decision := c.options.Policy.Broken(snapshot.Subject, c.options.Now())
+	if c.options.Reviews != nil {
+		_, err = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
+	}
+	return errors.Join(err, c.conclude(ctx, lease, decision, snapshot, previous))
+}
+
+func (c *Controller) decide(ctx context.Context, repository string, number int, held *store.Lease) (policy.Outcome, error) {
+	lease, acquired, err := c.acquire(ctx, repository)
 	if err != nil {
 		return "", err
 	}
-	if !held {
+	if !acquired {
 		return "", store.ErrLeaseLost
 	}
+	*held = lease
 	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 
@@ -291,19 +334,27 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if c.options.Reviews != nil {
 		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
 	}
+	if err := c.conclude(ctx, lease, decision, snapshot, previous); err != nil {
+		return "", errors.Join(offering, err)
+	}
+	return decision.Outcome, offering
+}
+
+// conclude records a decision and reports it.
+func (c *Controller) conclude(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, previous store.Comment) error {
 	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if recorded {
 		c.measured.recorded.Increment(string(decision.Outcome))
-		c.options.Logger.InfoContext(ctx, "decided", "repository", repository, "number", number, "head", snapshot.Subject.HeadSHA,
+		c.options.Logger.InfoContext(ctx, "decided", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "head", snapshot.Subject.HeadSHA,
 			"outcome", decision.Outcome, "code_outcome", decision.CodeOutcome, "decision", logNumber)
 	}
-	if c.options.Comment {
-		err = c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
+	if !c.options.Comment {
+		return nil
 	}
-	return decision.Outcome, errors.Join(offering, err)
+	return c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
 }
 
 // report edits only the comment whose identifier peephole stored when it

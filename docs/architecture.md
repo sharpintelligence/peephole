@@ -40,6 +40,7 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts |
 | `report` | The weekly report built from the decision log, and its one-time publishing |
+| `guard` | Catches panics, so that one broken input does not stop everything |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -245,6 +246,8 @@ The search is repeated right before an approval counts, against the base branch 
 **Other facts belong to an older base.** Required checks ran for the head commit, perhaps against the base of that day, and what a rollback would change is rendered from the commit the branch started from. Neither is repeated when the base branch moves. If your checks depend on what else is on the base branch, require branches to be up to date before merging.
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
+
+If peephole itself fails while it examines a pull request, that one is held with the reason `internal-error`, its review is withdrawn, and an approval from before no longer is the latest decision. The others are examined as usual. The log has the message `panic` with the stack; the comment does not say more, because the cause can hold text of the change. The poll counts as `failed` until it is repaired.
 
 The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
 

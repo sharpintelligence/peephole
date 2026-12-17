@@ -78,6 +78,9 @@ func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
 	if snapshot.CollectedAt.Before(oldest) {
 		oldest = snapshot.CollectedAt
 	}
+	if snapshot.Advisories != nil && snapshot.Advisories.ScannedAt.Before(oldest) {
+		oldest = snapshot.Advisories.ScannedAt
+	}
 	for _, update := range snapshot.Updates {
 		if update.Release.CheckedAt.Before(oldest) {
 			oldest = update.Release.CheckedAt

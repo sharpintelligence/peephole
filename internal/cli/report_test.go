@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/cli"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
@@ -30,8 +31,11 @@ func TestReportPrintsAWeek(t *testing.T) {
 			t.Errorf("%v: exit code %d, %q", week, code, stderr.String())
 		}
 	}
-	database, err := storetest.OpenAt(t, strings.TrimSpace(readFile(t, filepath.Join(directory, "db"))))
+	database, err := store.Open(t.Context(), strings.TrimSpace(readFile(t, filepath.Join(directory, "db"))))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	database.Close()

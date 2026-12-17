@@ -131,7 +131,7 @@ func Load(path string) (*Config, *policy.Policy, error) {
 		return nil, nil, fmt.Errorf("%s: %w", policyPath, err)
 	}
 	if parsed.Mode != Shadow {
-		return nil, nil, errors.Join(parsedPolicy.ReadyToApprove(), ErrModeUnsupported)
+		return nil, nil, ErrModeUnsupported
 	}
 	return parsed, parsedPolicy, nil
 }
@@ -152,6 +152,14 @@ func Parse(data []byte) (*Config, error) {
 // ReportHour is the hour of Monday, in UTC, from which the report of the week that just ended is published.
 func (c *Config) ReportHour() int {
 	return *c.Report.Hour
+}
+
+// ReportIssueRepository is where the weekly report becomes an issue, or empty when the report is off or has no issue.
+func (c *Config) ReportIssueRepository() string {
+	if !c.Report.Enabled {
+		return ""
+	}
+	return c.Report.Issue.Repository
 }
 
 // Interval is the time between two polls.

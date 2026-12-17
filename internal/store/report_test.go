@@ -161,8 +161,12 @@ func TestPollsAreCountedInUTCHoursWhateverTheSessionZone(t *testing.T) {
 	t.Parallel()
 
 	databaseURL := storetest.DatabaseURL(t) + "&timezone=Asia/Kolkata"
-	database, err := storetest.OpenAt(t, databaseURL)
+	database, err := store.Open(t.Context(), databaseURL)
 	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if _, err := database.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	polls := []struct {

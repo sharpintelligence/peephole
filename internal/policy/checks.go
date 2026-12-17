@@ -27,8 +27,9 @@ const (
 	UnverifiedCommit    Code = "unverified-commit"
 	WorkflowChange      Code = "workflow-change"
 	SecretChange        Code = "secret-change"
-	ProtectedPath       Code = "protected-path"
-	ProtectedPackage    Code = "protected-package"
+	NeverApprovePath    Code = "never-approve-path"
+	NeverApprovePackage Code = "never-approve-package"
+	PackageFile         Code = "package-file"
 	UnexpectedChange    Code = "unexpected-change"
 	NoUpdate            Code = "no-update"
 	TitleMismatch       Code = "title-mismatch"
@@ -82,8 +83,9 @@ var compiledChecks = []compiledCheck{
 	{UnverifiedCommit, NeedsPerson, examination.unverifiedCommit},
 	{WorkflowChange, NeedsPerson, examination.workflowChange},
 	{SecretChange, NeedsPerson, examination.secretChange},
-	{ProtectedPath, NeedsPerson, examination.protectedPath},
-	{ProtectedPackage, NeedsPerson, examination.protectedPackage},
+	{NeverApprovePath, NeedsPerson, examination.neverApprovePath},
+	{NeverApprovePackage, NeedsPerson, examination.neverApprovePackage},
+	{PackageFile, NeedsPerson, examination.packageFile},
 	{UnexpectedChange, NeedsPerson, examination.unexpectedChange},
 	{NoUpdate, NeedsPerson, examination.noUpdate},
 	{TitleMismatch, NeedsPerson, examination.titleMismatch},
@@ -114,8 +116,19 @@ var (
 		"**/*.sops.*", "**/*.sops", "**/.sops.yaml", "**/.sops.yml", "**/*.enc", "**/*.enc.*", "**/*.encrypted", "**/*.age", "**/*.gpg",
 		"**/*.asc", "**/*.pem", "**/*.key", "**/*sealedsecret*", "**/*sealed-secret*", "**/*vault.yml", "**/*vault.yaml", "**/.env", "**/.env.*",
 	}
-	protectedPackages = []string{
-		"**/sharpintelligence/peephole", "sharpintelligence/peephole", "**/sharpintelligence/doorstep", "sharpintelligence/doorstep",
+	// packageFiles name what package managers read. Every other file that is
+	// not YAML or a Dockerfile needs a person as well; this list gives these
+	// a clear reason and covers those that are YAML.
+	packageFiles = []string{
+		"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/yarn.lock", "**/.yarnrc*",
+		"**/bun.lock*", "**/deno.json*", "**/deno.lock", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml", "**/cargo.lock",
+		"**/pyproject.toml", "**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile", "**/pipfile.lock", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
+		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/pixi.lock", "**/meta.yaml",
+		"**/gemfile", "**/gemfile.lock", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml", "**/gradle.lockfile",
+		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
+		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
+		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
+		"**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
 	}
 )
 
@@ -199,36 +212,36 @@ func (e examination) unverifiedCommit() []string {
 	return found
 }
 
-func (e examination) workflowChange() []string {
-	return matchingPaths(e.snapshot.Files, workflowPaths)
-}
-
-func (e examination) secretChange() []string {
-	found := matchingPaths(e.snapshot.Files, secretPaths)
-	for _, file := range e.snapshot.SecretFiles {
-		if !slices.Contains(found, file) {
-			found = append(found, file)
-		}
+// uncovered says why a file needs a person: there is no check that could judge it yet.
+func uncovered(files []string, what string) []string {
+	var found []string
+	for _, file := range files {
+		found = append(found, file+": no check covers "+what+" yet")
 	}
 	return found
 }
 
-func (e examination) protectedPath() []string {
-	patterns := slices.Clone(e.policy.NeverApprove)
-	for _, component := range e.policy.Protected.components() {
-		patterns = append(patterns, component.Paths...)
-	}
-	return matchingPaths(e.snapshot.Files, patterns)
+func (e examination) workflowChange() []string {
+	return uncovered(matchingPaths(e.snapshot.Files, workflowPaths), "CI workflows")
 }
 
-func (e examination) protectedPackage() []string {
-	patterns := slices.Clone(protectedPackages)
-	for _, component := range e.policy.Protected.components() {
-		patterns = append(patterns, component.Packages...)
-	}
+func (e examination) secretChange() []string {
+	files := append(matchingPaths(e.snapshot.Files, secretPaths), e.snapshot.SecretFiles...)
+	return uncovered(files, "secrets")
+}
+
+func (e examination) packageFile() []string {
+	return uncovered(matchingPaths(e.snapshot.Files, packageFiles), "package manifests and lock files")
+}
+
+func (e examination) neverApprovePath() []string {
+	return matchingPaths(e.snapshot.Files, e.policy.NeverPaths)
+}
+
+func (e examination) neverApprovePackage() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if matchesPackage(patterns, update) || len(matchingPaths([]string{update.Package}, patterns)) > 0 {
+		if matchesPackage(e.policy.NeverPackages, update) {
 			found = append(found, update.Package)
 		}
 	}
@@ -238,51 +251,34 @@ func (e examination) protectedPackage() []string {
 func (e examination) unexpectedChange() []string {
 	var found []string
 	for _, changed := range e.snapshot.Unexpected {
-		found = append(found, changed.Path+": "+changed.Text)
+		found = append(found, changed.Path+": no check covers this change yet: "+changed.Text)
 	}
 	return found
 }
 
 func (e examination) noUpdate() []string {
-	return one(!slices.ContainsFunc(e.snapshot.Updates, func(update facts.Update) bool { return !update.Indirect }), "no package update was recognised in the diff")
+	return one(len(e.snapshot.Updates) == 0, "no image or chart update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
 	return one(e.snapshot.TitleMismatch != "", "%s", e.snapshot.TitleMismatch)
 }
 
-func (e examination) direct() []facts.Update {
-	return slices.DeleteFunc(slices.Clone(e.snapshot.Updates), func(update facts.Update) bool { return update.Indirect })
-}
-
-// unknownKind also looks at indirect updates: a downgrade is never routine.
 func (e examination) unknownKind() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Kind == version.Unknown || update.Kind == "" || update.Kind == version.Added && !update.Indirect {
-			found = append(found, describe(update))
+		if update.Kind == version.Unknown || update.Kind == "" {
+			found = append(found, fmt.Sprintf("%s is not provably newer than %s", describe(update), orNone(update.OldVersion)))
 		}
 	}
 	return found
 }
 
 func (e examination) notAllowed() []string {
-	var found, paths, covered []string
-	for _, update := range e.direct() {
-		rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update)
-		if !allowed {
+	var found []string
+	for _, update := range e.snapshot.Updates {
+		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed {
 			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
-			continue
-		}
-		paths = append(paths, rule.Paths...)
-		covered = append(covered, update.Files...)
-	}
-	if len(found) > 0 {
-		return found
-	}
-	for _, file := range e.snapshot.Files {
-		if !slices.Contains(covered, file) && !pathglob.MatchAny(paths, file) {
-			found = append(found, "no matching rule covers the path "+file)
 		}
 	}
 	return found
@@ -380,11 +376,10 @@ func (e examination) soaking() []string {
 	return found
 }
 
+// soakFor returns the soak of the matching rule. An update without a rule
+// needs a person anyway; its soak is shown as the longest there is.
 func (e examination) soakFor(update facts.Update) time.Duration {
-	if e.fixesNamedSeverity(update) {
-		return time.Duration(*e.policy.SecuritySoak.Soak)
-	}
-	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed && !update.Indirect {
+	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)
 	}
 	longest := minimumSoak
@@ -392,15 +387,6 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 		longest = max(longest, time.Duration(*rule.Soak))
 	}
 	return longest
-}
-
-func (e examination) fixesNamedSeverity(update facts.Update) bool {
-	if e.policy.SecuritySoak == nil || e.snapshot.Advisories == nil {
-		return false
-	}
-	return slices.ContainsFunc(e.snapshot.Advisories.Fixed, func(advisory facts.Advisory) bool {
-		return update.Datasource.SamePackage(advisory.Package, update.Package) && slices.Contains(e.policy.SecuritySoak.Severities, advisory.Severity)
-	})
 }
 
 func (e examination) advisoriesUnscanned() []string {
@@ -416,6 +402,13 @@ func (e examination) advisoryIntroduced() []string {
 		found = append(found, fmt.Sprintf("%s (%s) in %s", advisory.ID, advisory.Severity, advisory.Package))
 	}
 	return found
+}
+
+func orNone(text string) string {
+	if text == "" {
+		return "nothing"
+	}
+	return text
 }
 
 func describe(update facts.Update) string {

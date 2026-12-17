@@ -538,3 +538,19 @@ func TestWebhookRefuses(t *testing.T) {
 		t.Error("nothing listens there")
 	}
 }
+
+func TestAFailureToRecordTheRetryDelayIsOnlyLogged(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{failing: true}
+	publisher := newPublisher(failingClaims{Store: database, failOn: ":backoff"}, "me", issues, nil)
+	for range 2 {
+		if err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err == nil {
+			t.Fatal("the failure must be reported")
+		}
+	}
+	if issues.attempts != 2 {
+		t.Errorf("attempts = %d", issues.attempts)
+	}
+}

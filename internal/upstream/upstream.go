@@ -1,5 +1,5 @@
-// Package upstream asks the registry of a package what it says about one
-// version: when it was published, whether it was withdrawn or quickly
+// Package upstream asks the registry of an image or chart what it says about
+// one version: when it was published, whether it was withdrawn or quickly
 // replaced, and whether the pinned content is what it published.
 package upstream
 
@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -39,36 +38,13 @@ var (
 	errUnsupported = errors.New("the registry cannot be asked about it")
 )
 
-// GitHub is the part of the GitHub client used for upstream repositories.
-type GitHub interface {
-	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
-	Releases(ctx context.Context, credentialRepository, upstream string) ([]github.Release, error)
-	TagCommit(ctx context.Context, credentialRepository, upstream, tag string) (string, error)
-}
-
-// Endpoints are the addresses of the public registries.
-type Endpoints struct {
-	NPM       string
-	PyPI      string
-	Crates    string
-	GoProxy   string
-	GoSum     string
-	DockerHub string
-}
-
-// PublicEndpoints returns the well-known public registries.
-func PublicEndpoints() Endpoints {
-	return Endpoints{
-		NPM: "https://registry.npmjs.org", PyPI: "https://pypi.org", Crates: "https://crates.io",
-		GoProxy: "https://proxy.golang.org", GoSum: "https://sum.golang.org", DockerHub: "https://hub.docker.com",
-	}
-}
+// DockerHub is the address of the API that knows when a tag was pushed.
+const DockerHub = "https://hub.docker.com"
 
 // Resolver looks up releases and remembers the answers for a short time.
 type Resolver struct {
 	http      *http.Client
-	github    GitHub
-	endpoints Endpoints
+	dockerHub string
 	now       func() time.Time
 
 	mutex   sync.Mutex
@@ -76,15 +52,15 @@ type Resolver struct {
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
-func New(client *http.Client, gitHub GitHub, endpoints Endpoints, now func() time.Time) *Resolver {
-	return &Resolver{http: client, github: gitHub, endpoints: endpoints, now: now, answers: map[string]facts.Release{}}
+func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}}
 }
 
 // Resolve describes the release an update moves to, from an answer no older
 // than maxAge. The returned release always says how far the lookup got; the
 // error is for the operator's log. FirstSeenAt is left for the caller.
-func (r *Resolver) Resolve(ctx context.Context, repository string, update facts.Update, maxAge time.Duration) (facts.Release, error) {
-	key := cacheKey(repository, update)
+func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
+	key := cacheKey(update)
 	r.mutex.Lock()
 	cached, found := r.answers[key]
 	r.mutex.Unlock()
@@ -92,12 +68,12 @@ func (r *Resolver) Resolve(ctx context.Context, repository string, update facts.
 	if found && asked.Sub(cached.CheckedAt) < maxAge {
 		return cached, nil
 	}
-	release, err := r.lookup(ctx, repository, update)
+	release, err := r.lookup(ctx, update)
 	release.CheckedAt = asked
 	switch {
 	case err == nil:
 		release.Availability = facts.Available
-	case errors.Is(err, errMissing), errors.Is(err, github.ErrNotFound):
+	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
 		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, nil
@@ -117,35 +93,18 @@ func (r *Resolver) remember(key string, release facts.Release) {
 	r.answers[key] = release
 }
 
-func cacheKey(repository string, update facts.Update) string {
-	parts := []string{repository, string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}
-	for _, hash := range update.Hashes {
-		parts = append(parts, hash.Label, hash.Value)
-	}
-	return strings.Join(parts, "\x00")
+func cacheKey(update facts.Update) string {
+	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
 }
 
-func (r *Resolver) lookup(ctx context.Context, repository string, update facts.Update) (facts.Release, error) {
-	switch update.Datasource {
-	case facts.NPM:
-		return r.npm(ctx, update)
-	case facts.PyPI:
-		return r.pypi(ctx, update)
-	case facts.Crates:
-		return r.crates(ctx, update)
-	case facts.Go:
-		return r.goModule(ctx, update)
-	case facts.Container:
+func (r *Resolver) lookup(ctx context.Context, update facts.Update) (facts.Release, error) {
+	if update.Datasource == facts.Container {
 		return r.container(ctx, update)
-	case facts.Helm:
-		return r.helm(ctx, update)
-	case facts.GitHub:
-		return r.githubTag(ctx, repository, update)
-	case facts.Unrecognised:
-		return facts.Release{}, errUnsupported
-	default:
-		return facts.Release{}, errUnsupported
 	}
+	if update.Datasource == facts.Helm {
+		return r.helm(ctx, update)
+	}
+	return facts.Release{}, errUnsupported
 }
 
 type statusError int
@@ -227,22 +186,6 @@ func replacement(current string, published time.Time, candidates []candidate) st
 		}
 	}
 	return name
-}
-
-func compareHashes(pinned []facts.Hash, published []string) facts.ContentState {
-	if len(pinned) == 0 || len(published) == 0 {
-		return facts.ContentUnverified
-	}
-	for _, hash := range pinned {
-		matched := false
-		for _, known := range published {
-			matched = matched || hash.Value == known
-		}
-		if !matched {
-			return facts.ContentDiffers
-		}
-	}
-	return facts.ContentMatches
 }
 
 func compareDigest(pinned, published string) facts.ContentState {

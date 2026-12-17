@@ -59,9 +59,6 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		return err
 	}
 	logger.InfoContext(ctx, "database is ready", "applied_migrations", applied)
-	if err := rules.ReadyToApprove(); err != nil {
-		logger.WarnContext(ctx, "the policy does not name everything that needs a person", "error", err)
-	}
 
 	gitHub, err := github.New(github.Options{APIURL: settings.GitHub.APIURL, Credentials: credentials(settings)})
 	if err != nil {
@@ -71,7 +68,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	owner := rand.Text()
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: review.None{},
-		Releases:     upstream.New(guardedhttp.NewClient(), gitHub, upstream.PublicEndpoints(), time.Now),
+		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
@@ -102,13 +99,6 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	return err
 }
 
-func reportRepository(settings *config.Config) string {
-	if settings.Report.Enabled {
-		return settings.Report.Issue.Repository
-	}
-	return ""
-}
-
 func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {
 	publisher := &report.Publisher{Claims: claims, Owner: owner, Logger: logger, IssueRepository: settings.Report.Issue.Repository}
 	if settings.Report.Webhook.URL != "" {
@@ -136,7 +126,7 @@ func credentials(settings *config.Config) github.Credentials {
 	case settings.GitHub.App != nil:
 		return &github.App{
 			ID: settings.GitHub.App.ID, PrivateKeyFile: settings.GitHub.App.PrivateKeyFile, APIURL: settings.GitHub.APIURL,
-			CanComment: settings.Comments.Enabled, ReportRepository: reportRepository(settings), HTTPClient: client, Now: time.Now,
+			CanComment: settings.Comments.Enabled, ReportRepository: settings.ReportIssueRepository(), HTTPClient: client, Now: time.Now,
 		}
 	case settings.GitHub.TokenEndpoint != nil:
 		return &github.TokenEndpoint{

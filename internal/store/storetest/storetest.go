@@ -75,20 +75,6 @@ func OpenWithURL(tb testing.TB) (*store.Store, string) {
 	return st, databaseURL
 }
 
-// OpenAt migrates the schema a URL from DatabaseURL points at and returns its store.
-func OpenAt(tb testing.TB, databaseURL string) (*store.Store, error) {
-	tb.Helper()
-	st, err := store.Open(tb.Context(), databaseURL)
-	if err != nil {
-		return nil, err
-	}
-	tb.Cleanup(st.Close)
-	if _, err := st.Migrate(tb.Context()); err != nil {
-		return nil, err
-	}
-	return st, nil
-}
-
 // Pool returns a plain connection pool for checks the store does not offer.
 func Pool(tb testing.TB, databaseURL string) *pgxpool.Pool {
 	tb.Helper()

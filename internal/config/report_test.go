@@ -53,3 +53,18 @@ func TestReportRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestReportIssueRepositoryIsOnlyKnownWhileTheReportIsOn(t *testing.T) {
+	t.Parallel()
+
+	for report, want := range map[string]string{
+		"report: {enabled: true, issue: {repository: acme/reports}}":     "acme/reports",
+		"report: {enabled: false, issue: {repository: acme/reports}}":    "",
+		"report: {enabled: true, webhook: {url: \"https://a.example\"}}": "",
+	} {
+		parsed, err := config.Parse([]byte(configText + report + "\n"))
+		if err != nil || parsed.ReportIssueRepository() != want {
+			t.Errorf("%s: %q, %v", report, parsed.ReportIssueRepository(), err)
+		}
+	}
+}

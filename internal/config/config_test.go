@@ -20,12 +20,7 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
-	policyText    = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
-	protectedList = `protected:
-  peephole: {packages: [a], paths: [a]}
-  merger: {packages: [b], paths: [b]}
-  reviewer: {packages: [c], paths: [c]}
-`
+	policyText = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 )
 
 func TestParseFillsInDefaults(t *testing.T) {
@@ -126,12 +121,7 @@ func TestLoad(t *testing.T) {
 func TestShadowModeCannotEnd(t *testing.T) {
 	t.Parallel()
 
-	approving := configText + "mode: approve\n"
-	if _, _, err := config.Load(write(t, approving, policyText)); !errors.Is(err, policy.ErrUnprotected) {
-		t.Errorf("without the protected list: %v, want ErrUnprotected", err)
-	}
-	_, _, err := config.Load(write(t, approving, policyText+protectedList))
-	if !errors.Is(err, config.ErrModeUnsupported) || errors.Is(err, policy.ErrUnprotected) {
-		t.Errorf("with the protected list: %v, want only ErrModeUnsupported", err)
+	if _, _, err := config.Load(write(t, configText+"mode: approve\n", policyText)); !errors.Is(err, config.ErrModeUnsupported) {
+		t.Errorf("error = %v, want ErrModeUnsupported", err)
 	}
 }

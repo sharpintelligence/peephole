@@ -505,3 +505,16 @@ func TestSummaryAlwaysHasTheCountsAndSaysWhatBecameOfTheIssue(t *testing.T) {
 		}
 	}
 }
+
+func TestTheWeekSoFarIsReadAsOfNow(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	source.atEnd = []store.PullState{state(3, "Update db", policy.NeedsPerson, at(2026, time.December, 15, 0))}
+	opts := options(source, nil)
+	opts.Now = func() time.Time { return at(2026, time.December, 17, 0) }
+	built, err := report.Build(t.Context(), opts, weekFiftyOne)
+	if err != nil || len(built.NeedsPerson) != 1 || built.NeedsPerson[0].Waiting != 48*time.Hour {
+		t.Errorf("%+v, %v", built.NeedsPerson, err)
+	}
+}

@@ -145,21 +145,47 @@ func TestOnlyVersionsAndImagesMayChange(t *testing.T) {
 func TestATemplateThatRenderedNothing(t *testing.T) {
 	t.Parallel()
 
-	for name, change := range map[string]files{
-		"a comment is no resource":        {"app/templates/db.yaml": "# Copyright Example\n{{ if .Values.absent }}\na: b\n{{ end }}\n"},
-		"nothing that asks the cluster":   {"app/templates/db.yaml": "{{ if .Values.absent }}\na: b\n{{ end }}\n"},
-		"a template of an inner chart":    {"app/charts/more/templates/db.yaml": "{{ if .Values.absent }}\na: b\n{{ end }}\n"},
-		"an image from a definition":      {"app/templates/db.yaml": "{{ if .Capabilities.APIVersions.Has \"db.example/v1\" }}{{ include \"app.pod\" . }}{{ end }}\n", "app/templates/_pod.tpl": "{{ define \"app.pod\" }}image: {{ .Chart.Version }}{{ end }}"},
-		"a comment that names the source": {"app/templates/db.yaml": "# Source: c/charts/app/templates/db.yaml\n# more\n"},
+	empty := files{"app/templates/db.yaml": "# Copyright Example\n{{ if .Values.absent }}\na: b\n{{ end }}\n"}
+	for name, test := range map[string]struct {
+		change files
+		unseen bool
+	}{
+		"nothing asks the cluster":    {nil, false},
+		"a word that only contains a": {files{"app/README.md": "capable of looking up"}, false},
+		"another template":            {files{"app/templates/more.yaml": "apiVersion: v1\nkind: Service\nmetadata: {name: '{{ .Capabilities.KubeVersion.Major }}'}\n"}, true},
+		"a definition":                {files{"app/templates/_more.tpl": `{{ define "more" }}{{ lookup "v1" "Secret" "" "" }}{{ end }}`}, true},
+		"an inner chart":              {files{"app/charts/more/templates/_more.tpl": `{{ define "more" }}{{ lookup "v1" "Secret" "" "" }}{{ end }}`}, true},
+		"the values":                  {files{"app/values.yaml": application["app/values.yaml"] + "text: '{{ lookup }}'\n"}, true},
+		"a file it can read":          {files{"app/files/settings.txt": "{{ .Capabilities }}"}, true},
+		"a document it can read":      {files{"app/README.md": "{{ lookup }}"}, true},
+		"another spelling":            {files{"app/files/settings.txt": "CAPABILITIES"}, true},
+		"the number of upgrades":      {files{"app/templates/_more.tpl": `{{ define "more" }}{{ .Release.Revision }}{{ end }}`}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", change), packedWrapper(t, "1.0.1", change))
-			if got := codes(response); !slices.Equal(got, []facts.RollbackCode{facts.TemplateUnseen}) || !strings.Contains(response.Reasons[0].Detail, "templates/db.yaml") {
-				t.Errorf("codes = %v\n%+v", got, response)
+			both := empty.with(test.change)
+			response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", both), packedWrapper(t, "1.0.1", both))
+			var want []facts.RollbackCode
+			if test.unseen {
+				want = []facts.RollbackCode{facts.TemplateUnseen}
+			}
+			if got := codes(response); !slices.Equal(got, want) || test.unseen && !strings.Contains(response.Reasons[0].Detail, "templates/db.yaml") {
+				t.Errorf("codes = %v, want %v\n%+v", got, want, response)
 			}
 		})
+	}
+	asking := wrapper.with(files{"c/values.yaml": wrapper["c/values.yaml"] + "note: lookup\n"})
+	before, after := packedWrapper(t, "1.0.0", empty), packedWrapper(t, "1.0.1", empty)
+	before["c/values.yaml"], after["c/values.yaml"] = asking["c/values.yaml"], asking["c/values.yaml"]
+	if got := codes(compare(t, newWorker(t), wrapperUnit, before, after)); !slices.Equal(got, []facts.RollbackCode{facts.TemplateUnseen}) {
+		t.Errorf("a word in the values of the operator: codes = %v", got)
+	}
+	configured := wrapperUnit
+	configured.Values = []string{"own.yaml"}
+	before, after = packedWrapper(t, "1.0.0", empty).with(files{"own.yaml": "note: lookup\n"}), packedWrapper(t, "1.0.1", empty).with(files{"own.yaml": "note: lookup\n"})
+	if got := codes(compare(t, newWorker(t), configured, before, after)); !slices.Equal(got, []facts.RollbackCode{facts.TemplateUnseen}) {
+		t.Errorf("a word in a values file of the configuration: codes = %v", got)
 	}
 	either := files{"app/templates/db.yaml": "{{ if .Release.IsInstall }}\napiVersion: v1\nkind: Service\nmetadata: {name: db}\n{{ end }}\n", "app/templates/more.yaml": "{{ if .Release.IsUpgrade }}\napiVersion: v1\nkind: Service\nmetadata: {name: up}\n{{ end }}\n"}
 	if response := compare(t, newWorker(t), wrapperUnit, packedWrapper(t, "1.0.0", either), packedWrapper(t, "1.0.1", either)); len(response.Reasons) > 0 {

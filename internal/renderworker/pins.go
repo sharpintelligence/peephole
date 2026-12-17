@@ -34,6 +34,7 @@ var (
 	documentFolders  = []string{"ci", "tests", "unittests", "docs", "examples", "changelog", "changelogs"}
 	documentName     = regexp.MustCompile(`(?i)^([^/]+\.(md|rst|adoc|md\.gotmpl|png|svg|ico|jpg)|(readme|changelog|changes|history|licen[cs]e|notice|authors|maintainers|owners|contributing)(\.txt)?)$`)
 	fileAccess       = regexp.MustCompile(`\.Files\b|["'` + "`" + `]Files\b`)
+	clusterWord      = regexp.MustCompile(`(?i)capabilities|lookup|release\.revision`)
 	plainVersion     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$`)
 	plainDigest      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	plainImage       = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(?::[0-9]+)?/)?([a-z0-9][a-z0-9._/-]*)(?::([A-Za-z0-9_][A-Za-z0-9_.-]*))?(?:@sha256:[0-9a-f]{64})?$`)
@@ -75,7 +76,7 @@ func compareCharts(request render.Request, before, after *side, response *render
 			response.Unused = append(response.Unused, name)
 		}
 	}
-	if unseen := after.unseenTemplates(); len(unseen) > 0 {
+	if unseen := after.unseenTemplates(); len(unseen) > 0 && (before.mentionsCluster() || after.mentionsCluster()) {
 		raise(facts.TemplateUnseen, "no resource came from "+nameSome(unseen)+", which may be different in your cluster")
 	}
 	return changed
@@ -110,6 +111,15 @@ func (t *chartTree) readsFiles() bool {
 		}
 	}
 	return false
+}
+
+func (s *side) mentionsCluster() bool {
+	for _, content := range s.tree.files {
+		if clusterWord.Match(content) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(s.unit.Values, func(name string) bool { return clusterWord.Match(s.inspected.files.files[name]) })
 }
 
 func (s *side) unseenTemplates() []string {

@@ -20,7 +20,9 @@ Two things have to hold. Both lists are compiled in.
 - in values files: the tag or digest of an image, or the same image with another tag;
 - lock files, documents such as `README.md`, licence and changelog, pictures, folders with tests or examples, and the words in a values schema.
 
-If a template reads `.Files`, documents and folders with tests or examples have to be the same too. Also, **every template has to produce a resource**, because one that produces none here may do so in your cluster. A chart with an optional part that is switched off is therefore `unknown`, and nearly every public chart has one. Small charts of your own and kustomizations are what can be `reversible`. For a kustomization the same is asked of every file that kustomize reads, where the commit of a remote base and `newTag` may change too.
+If a template reads `.Files`, documents and folders with tests or examples have to be the same too. 
+
+**A template that produces nothing** is usually an optional part that your values switch off. It is switched off in your cluster too, because the same files and the same values give the same output. That is different only if the chart asks the cluster something. So peephole searches every file of the chart and of the charts inside it, and your values files, for the words `Capabilities`, `lookup` and `Release.Revision`, in any case. If one of them is there, every template has to produce a resource, as an installation or as an upgrade. This is a search for a word, not an analysis: a word in a comment or a document counts as well. A chart could only hide the word on purpose. Malicious releases are what the soak and the other checks are for, not this one.
 
 **This gives something up on purpose: an update that changes any template is `unknown`, even if the rendering looks harmless.** Most releases of most charts change one. The names of the changed files and the differences in the rendering are in the report, for a person or a reviewer to judge.
 
@@ -72,7 +74,7 @@ These codes mean `unknown`:
 | `reviewer-sees-risk` | The reviewer does not call the risk low |
 | `node-access` | A changed workload can reach its node |
 | `access-unseen` | What the ServiceAccount of a workload with a new image may do cannot be seen |
-| `template-not-rendered` | No resource came from a template, as an installation or as an upgrade. It may be switched off by your values, or it may depend on the cluster, where the new version then matters. Files that start with `_` and `NOTES.txt` do not count. |
+| `template-not-rendered` | The chart mentions something only the cluster knows, and no resource came from a template, as an installation or as an upgrade. In your cluster it may produce one, and the new version then matters. Files that start with `_` and `NOTES.txt` do not count. |
 | `content-not-rendered` | A resource that deploys something else changed, such as an Argo CD `Application` or a Flux source |
 | `render-failed`, `render-timed-out`, `render-too-large`, `render-empty`, `render-ambiguous`, `render-incomplete` | The tool failed or went over a limit, nothing was rendered, two resources have the same name, or the worker did not confirm that it judged everything. What a chart says when it fails is not repeated, because it can hold a secret. |
 | `tool-missing`, `worker-unavailable` | The render worker cannot do its work |

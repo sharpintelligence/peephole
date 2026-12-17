@@ -32,12 +32,14 @@ type Package struct {
 	Origin  string `json:"origin,omitempty"`
 }
 
-// Contents is what a scanner found in one image. With SystemUnsupported the
+// Contents is what a scanner found in one image. System is the distribution
+// and its version, such as "debian 13". With SystemUnsupported the
 // database lacks vulnerabilities of its distribution.
 type Contents struct {
 	Packages          []Package `json:"packages"`
 	Findings          []Finding `json:"findings"`
 	SystemUnsupported bool      `json:"system_unsupported,omitempty"`
+	System            string    `json:"system,omitempty"`
 }
 
 // Programs says what the old image can start and the new one cannot.

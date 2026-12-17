@@ -149,3 +149,24 @@ func TestShadowModeCannotEnd(t *testing.T) {
 		t.Errorf("error = %v, want ErrModeUnsupported", err)
 	}
 }
+
+func TestReviewSettings(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "reviews: {enabled: true, claim_lifetime: 1h}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviews := parsed.Reviews; !reviews.Enabled || reviews.Listen != ":8081" || time.Duration(*reviews.ClaimLifetime) != time.Hour || time.Duration(*reviews.VerdictLifetime) != 14*24*time.Hour || *reviews.MaxAttempts != 3 || *reviews.ClaimsPerRunner != 4 {
+		t.Errorf("reviews = %+v", reviews)
+	}
+	if parsed, err := config.Parse([]byte(configText)); err != nil || parsed.Reviews.Enabled || time.Duration(*parsed.Reviews.ClaimLifetime) != 45*time.Minute {
+		t.Errorf("reviews = %+v, %v", parsed, err)
+	}
+	for _, field := range []string{"claim_lifetime: 1m", "claim_lifetime: 1d", "verdict_lifetime: 1m", "verdict_lifetime: 90d", "max_attempts: 0", "max_attempts: 21", "claims_per_runner: 0", "claims_per_runner: 101"} {
+		name, _, _ := strings.Cut(field, ":")
+		if _, err := config.Parse([]byte(configText + "reviews: {" + field + "}\n")); err == nil || !strings.Contains(err.Error(), "reviews."+name) {
+			t.Errorf("%s: error = %v", field, err)
+		}
+	}
+}

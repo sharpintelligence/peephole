@@ -22,9 +22,11 @@ const (
 )
 
 // UnscannedError says why an update has no result. Reason is shown to people
-// and must not change from one attempt to the next.
+// and must not change from one attempt to the next. Final means that no later
+// attempt can succeed.
 type UnscannedError struct {
 	Reason string
+	Final  bool
 }
 
 // Error implements error.
@@ -86,7 +88,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 		case err == nil:
 			found := Compare(scan.Images)
 			entry.Scanner, entry.ScannedAt, entry.DataFrom = scan.Scanner, scan.ScannedAt, scan.DataFrom
-			entry.Balances = found.Balances
+			entry.Balances, entry.Changes = found.Balances, Changes(scan.Images)
 			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
 			entry.Lost, entry.Unreadable, entry.NotJudged = found.Lost, found.Unreadable, found.NotJudged
 			for _, platform := range scan.NotOffered {
@@ -98,7 +100,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 		case ctx.Err() != nil:
 			return err
 		case errors.As(err, &unscanned):
-			entry.Unscanned = unscanned.Reason
+			entry.Unscanned, entry.Final = unscanned.Reason, unscanned.Final
 		default:
 			e.Logger.WarnContext(ctx, "image scan not read", "package", update.Package, "error", err)
 			entry.Unscanned = reasonNoAnswer
@@ -111,7 +113,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 
 func (e *Enricher) scan(ctx context.Context, update facts.Update) (Scan, error) {
 	if update.Datasource != facts.Container {
-		return Scan{}, &UnscannedError{Reason: reasonNotAnImage}
+		return Scan{}, &UnscannedError{Reason: reasonNotAnImage, Final: true}
 	}
 	return e.Images.Scan(ctx, update)
 }

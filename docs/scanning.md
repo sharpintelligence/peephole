@@ -39,7 +39,7 @@ Only container images are scanned. An image update holds with the reason `adviso
 
 Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run. A platform that neither image offers is listed as not judged.
 
-The second and third of these do not end by themselves, and the reason says so. Such an image needs a person for every update. If only the distribution of the old image lacks data, the update is judged: the gap can make the old image look better than it is, never the new one.
+The second and third of these do not end by themselves, and neither does a missing digest. They have the reason `scan-impossible` instead, and such an image needs a person for every update. If only the distribution of the old image lacks data, the update is judged: the gap can make the old image look better than it is, never the new one.
 
 A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. A good result is renewed every day while the pull request is open. If renewing fails, or a worker delivers a result from an older database, the last result counts until its data is too old.
 
@@ -47,7 +47,7 @@ A clean result means that no vulnerability is known. It does not cover malware n
 
 ## What disappeared
 
-Releases drop packages, so a package that is gone is a fact in the log and the comment and not a reason to hold. Neither is a program, unless something starts it. An update holds with the reason `program-missing` if the old image has a program, the new one does not, and one of these names it:
+What changed in the packages is recorded and shown to the [reviewer](runners.md). Releases drop packages, so a package that is gone is a fact in the log and the comment and not a reason to hold. Neither is a program, unless something starts it. An update holds with the reason `program-missing` if the old image has a program, the new one does not, and one of these names it:
 
 - `command`, `args`, a probe, a lifecycle hook, or the `entrypoint` and `healthcheck` of Compose, for this image in the changed files. A script that starts with `#!` in the same file counts as well.
 - `CMD`, `ENTRYPOINT`, `HEALTHCHECK` or `SHELL` in a changed Dockerfile, unless the file seems to install the program.

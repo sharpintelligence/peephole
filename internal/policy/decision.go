@@ -114,10 +114,12 @@ func refuseVerdict(verdict *review.Verdict, subject facts.Subject, now time.Time
 		return refuse(VerdictStale, "the verdict is for commit %s on %s", verdict.Subject.HeadSHA, verdict.Subject.BaseBranch)
 	case verdict.Recommendation != review.Approve && verdict.Recommendation != review.Hold || verdict.Model == "":
 		return refuse(VerdictMalformed, "the verdict has no usable recommendation or does not name its model")
-	case !now.Before(verdict.ExpiresAt):
-		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
 	case verdict.Recommendation == review.Hold:
 		return refuse(VerdictHolds, "%s", verdict.Summary)
+	case verdict.Risk == review.HighRisk:
+		return Reason{Code: VerdictHighRisk, Outcome: NeedsPerson, Detail: verdict.Summary}, true
+	case !now.Before(verdict.ExpiresAt):
+		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
 	default:
 		return Reason{}, false
 	}

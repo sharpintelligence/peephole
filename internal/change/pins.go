@@ -66,7 +66,7 @@ func splitPins(node *yaml.Node) []Pin {
 	return slices.Clip(found)
 }
 
-// everyEntry follows aliases and merge keys. Updates are not read from files
+// everyEntry follows aliases and merge keys. Updates are not read from mappings
 // that have them, but old pins are found there. Mappings merged into a merged
 // one are not followed, so one that contains itself ends.
 func everyEntry(mapping *yaml.Node) map[string]*yaml.Node {

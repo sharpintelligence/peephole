@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 const (
 	textTag  = "!!str"
+	mergeTag = "!!merge"
 	mergeKey = "<<"
 	chartKey = "chart"
 )
@@ -69,10 +71,11 @@ type Document struct {
 }
 
 // Documents reads a YAML file in the way updates are read from it. It
-// reports false for a file peephole does not read.
+// reports false for a file peephole does not read, and for one with anchors or
+// merge keys, in which a setting can stand elsewhere.
 func Documents(filePath string, content []byte) ([]Document, bool) {
 	parsed, ok := parseYAML(content)
-	if !ok {
+	if !ok || slices.ContainsFunc(parsed, sharesAnything) {
 		return nil, false
 	}
 	named := deploymentFile.MatchString(path.Base(filePath))
@@ -87,7 +90,7 @@ func readYAML(before, after []byte, named bool) (pins []pin, problems []string) 
 	old, oldOK := parseYAML(before)
 	next, nextOK := parseYAML(after)
 	if !oldOK || !nextOK {
-		return nil, []string{"the file is not YAML that peephole reads: it must be valid, without anchors, aliases, merge keys and repeated keys"}
+		return nil, []string{"the file is not YAML that peephole reads: it must be valid, and every key must be written out and stand once in its mapping"}
 	}
 	var r yamlReader
 	for index := range min(len(old), len(next)) {
@@ -112,18 +115,13 @@ func parseYAML(content []byte) (documents []*yaml.Node, ok bool) {
 	}
 }
 
-// plain refuses what could make one text mean something in several places, or
-// mean different things to different parsers. Aliases need an anchor, so
-// refusing anchors refuses both.
+// plain refuses keys that could mean different things to different parsers.
 func plain(node *yaml.Node) bool {
-	if node.Anchor != "" {
-		return false
-	}
 	if node.Kind == yaml.MappingNode {
 		seen := map[string]bool{}
 		for index := 0; index < len(node.Content); index += 2 {
 			key := node.Content[index]
-			if key.Kind != yaml.ScalarNode || seen[key.Value] || key.Value == mergeKey {
+			if key.Kind != yaml.ScalarNode || key.Anchor != "" || seen[key.Value] {
 				return false
 			}
 			seen[key.Value] = true
@@ -132,8 +130,28 @@ func plain(node *yaml.Node) bool {
 	return !slices.ContainsFunc(node.Content, func(child *yaml.Node) bool { return !plain(child) })
 }
 
+// shared reports whether a value can have an effect elsewhere in its document,
+// or can get a part of its meaning from there.
+func shared(node *yaml.Node) bool {
+	if node.Anchor != "" || node.Kind == yaml.AliasNode {
+		return true
+	}
+	for index := 0; node.Kind == yaml.MappingNode && index < len(node.Content); index += 2 {
+		if key := node.Content[index]; key.Value == mergeKey || key.ShortTag() == mergeTag {
+			return true
+		}
+	}
+	return false
+}
+
+func sharesAnything(node *yaml.Node) bool {
+	return shared(node) || slices.ContainsFunc(node.Content, sharesAnything)
+}
+
+// compare never looks into shared values, so that no pin is read from them or
+// from anything they contain.
 func (r *yamlReader) compare(old, next *yaml.Node) {
-	if len(old.Content) != len(next.Content) {
+	if shared(old) || shared(next) || len(old.Content) != len(next.Content) {
 		return
 	}
 	if old.Kind == yaml.MappingNode {
@@ -169,7 +187,7 @@ func (r *yamlReader) compareMapping(old, next *yaml.Node) {
 // so, the new value must have both a tag and a digest.
 func (r *yamlReader) wholeImage(old, next *yaml.Node, key string) bool {
 	name, before, after, ok := movedImage(old.Value, next.Value)
-	if !ok || key != imageKey && (after.version == "" || after.digest == "") {
+	if !ok || shared(old) || shared(next) || key != imageKey && (after.version == "" || after.digest == "") {
 		return false
 	}
 	r.pins = append(r.pins, pin{datasource: facts.Container, name: name, before: before, after: after, edits: []edit{replacing(old, next)}})
@@ -177,8 +195,14 @@ func (r *yamlReader) wholeImage(old, next *yaml.Node, key string) bool {
 }
 
 // splitPin records an image or chart whose name, tag and digest are separate
-// values of one mapping. Values of other mappings are never looked at.
+// values of one mapping. Values of other mappings are never looked at, and
+// none of these may be shared.
 func (r *yamlReader) splitPin(old, next map[string]*yaml.Node, changed []string) {
+	for _, values := range []map[string]*yaml.Node{old, next} {
+		if slices.ContainsFunc(slices.Collect(maps.Values(values)), shared) {
+			return
+		}
+	}
 	var edits []edit
 	for _, key := range changed {
 		if next[key] == nil || next[key].Tag != textTag {
@@ -218,7 +242,7 @@ func entries(mapping *yaml.Node) map[string]*yaml.Node {
 }
 
 func text(values map[string]*yaml.Node, key string) string {
-	if value, found := values[key]; found {
+	if value, found := values[key]; found && value.Kind == yaml.ScalarNode {
 		return value.Value
 	}
 	return ""

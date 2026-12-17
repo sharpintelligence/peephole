@@ -102,6 +102,27 @@ spec:
               tag: 1.2.3@{registry.example/acme/web:1.2.3}
             env: {TZ: Etc/UTC}
 `
+	sharedSettings = `
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app web
+spec:
+  values:
+    controllers:
+      web:
+        containers:
+          app:
+            image:
+              repository: registry.example/acme/web
+              tag: 1.2.3@{registry.example/acme/web:1.2.3}
+            probes:
+              liveness: &probes {port: &port 80}
+              readiness: *probes
+            resources: {limits: {<<: {cpu: 1}, memory: 1Gi}}
+    service:
+      app: {controller: *app, ports: {http: {port: *port}}}
+`
 	variables = `
 # images
 über_image: registry.example/acme/web:1.2.3@{registry.example/acme/web:1.2.3}
@@ -198,6 +219,7 @@ func genuineChanges() map[string]source {
 		"digest twice":                         bumped("deploy/values.yaml", digestTwice),
 		"kustomize with the digest in the tag": bumped("deploy/kustomization.yaml", kustomizeDigestInTag),
 		"flux release":                         bumped("deploy/web.yaml", fluxRelease),
+		"shared settings":                      bumped("deploy/web.yaml", sharedSettings),
 		"docker":                               bumped("images/web/Dockerfile", dockerfile),
 		"workflow":                             bumped(".github/workflows/ci.yml", workflow),
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -76,21 +77,21 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 }
 
 // addNotes adds the notes of every release the new image can contain and the
-// old one did not. It reports whether the image is a rebuild of the same
-// version, for which there are none. The git tags of the source prove that.
-func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (rebuilt bool, err error) {
+// old one did not. For a rebuild of the same version there are none, and it
+// returns the git tags of the source that prove that.
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (proofs []store.TagProof, err error) {
 	if !onlyDigest(update) {
-		return false, d.addVersionNotes(ctx, repository, update, material)
+		return nil, d.addVersionNotes(ctx, repository, update, material)
 	}
 	source, known := d.sourceOf(update)
-	if rebuilt, err := d.provenRebuild(ctx, repository, source, known, update); rebuilt || err != nil {
-		return rebuilt, err
+	if proofs, err := d.provenRebuild(ctx, repository, source, known, update); len(proofs) > 0 || err != nil {
+		return proofs, err
 	}
 	possible := *material
 	possible.Gaps = nil
 	if known {
 		if err := d.addVersionNotes(ctx, repository, update, &possible); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	switch {
@@ -101,46 +102,47 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 	default:
 		material.ReleaseNotes = possible.ReleaseNotes
 	}
-	return false, nil
+	return nil, nil
 }
 
-// provenRebuild reports whether the tag can only mean one version: the source
-// has a git tag for it, and nothing longer or with a suffix that is not
-// clearly a pre-release of it.
-func (d *Desk) provenRebuild(ctx context.Context, repository string, source policy.ReleaseSource, known bool, update facts.Update) (bool, error) {
+// provenRebuild returns the git tags that prove that the image tag can only
+// mean one version: the source has a tag for exactly it, and nothing longer or
+// with a suffix that is not clearly a pre-release of it.
+func (d *Desk) provenRebuild(ctx context.Context, repository string, source policy.ReleaseSource, known bool, update facts.Update) ([]store.TagProof, error) {
 	name, plain := source.VersionOfImage(update.NewVersion)
 	if !known || !plain || unfinished.MatchString(update.NewVersion) {
-		return false, nil
+		return nil, nil
 	}
 	public, err := d.GitHub.Public(ctx, repository, source.Repository)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	exists := false
+	var proofs []store.TagProof
 	for index, spelling := range []policy.ReleaseSource{source, source.OtherSpelling()} {
 		for _, prefix := range spelling.ReleasePrefixes(name) {
 			tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
 			if errors.Is(err, github.ErrIncomplete) {
-				return false, nil
+				return nil, nil
 			}
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			for _, tag := range tags {
-				found, whole := spelling.VersionOfRelease(tag)
+				found, whole := spelling.VersionOfRelease(tag.Name)
 				switch {
+				case found == name && whole && index == 0:
+					proofs = append(proofs, store.TagProof{Repository: source.Repository, Tag: tag.Name, Object: tag.Object})
 				case found == name && whole:
-					exists = exists || index == 0
-				case found == name && !isPrerelease(tag), strings.HasPrefix(found, name+"."):
-					return false, nil
+				case found == name && !isPrerelease(tag.Name), strings.HasPrefix(found, name+"."):
+					return nil, nil
 				}
 			}
 		}
 	}
-	return exists, nil
+	return proofs, nil
 }
 
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
@@ -265,7 +267,8 @@ func (d *Desk) releasesBetween(ctx context.Context, repository string, source po
 		if err != nil {
 			return upstreamRange{}, err
 		}
-		for _, tag := range tags {
+		for _, listed := range tags {
+			tag := listed.Name
 			name, plain := source.VersionOfRelease(tag)
 			parsed, valid := version.Parse(name)
 			if !valid {

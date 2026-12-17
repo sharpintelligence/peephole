@@ -91,6 +91,9 @@ const (
 	IncompleteMaterial ObstacleKind = "incomplete-material"
 	// PinLeftBehind means that code already found what a reviewer would look for.
 	PinLeftBehind ObstacleKind = "pin-left-behind"
+	// SourceTagMoved means that a git tag no longer is what it was when it
+	// proved which version an image is.
+	SourceTagMoved ObstacleKind = "source-tag-moved"
 )
 
 // Obstacle is one reason not to ask a reviewer. Detail can repeat names

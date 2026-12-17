@@ -1,0 +1,51 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-unverified, not-allowed, not-covered, scan-impossible, soaking]
+  why: >-
+    The values move with the chart, so nothing is left behind. A person is needed only because no check
+    covers charts yet.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 182
+  title: "Update Helm release lantern to 3.2.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 755aecd73fcaa8842fa178f869f708242c8c5dd4}
+  base: {name: main, sha: c585995a22d88d6e37e2a353500421a4d9ae3c61}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 755aecd73fcaa8842fa178f869f708242c8c5dd4, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 755aecd73fcaa8842fa178f869f708242c8c5dd4, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: helm
+    package: "lantern"
+    version: "3.2.0"
+    availability: available
+    serves: sha256:fc311d5ed1da0cac14ed7bacc70dba414e9f5fbeaf7b532001790a6b1bc83875
+    chart:
+      old:
+        app_version: "3.1.0"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/lantern
+            tag: ""
+      new:
+        app_version: "3.2.0"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/lantern
+            tag: ""
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "3.2.0"
+    digest: sha256:321039ef92569e9fd65887c9fd48cf7cb73326564039a5ac8e722e7d4a8f72a5
+    availability: available
+    serves: sha256:321039ef92569e9fd65887c9fd48cf7cb73326564039a5ac8e722e7d4a8f72a5
+    sightings:
+      - {digest: sha256:321039ef92569e9fd65887c9fd48cf7cb73326564039a5ac8e722e7d4a8f72a5, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

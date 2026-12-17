@@ -17,6 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -320,8 +321,9 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
+	charts := &chartimage.Enricher{Files: r, Charts: r.sofar(), Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{scanner}, Logger: logger, Now: r.moment,
+		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{scanner, charts}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
@@ -479,6 +481,9 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if release.SupersededBy != "" {
 		r.gap("%s followed soon after %s; add superseded_by if it was there", release.SupersededBy, name)
 		release.SupersededBy = ""
+	}
+	if update.Datasource == facts.Helm {
+		r.gap("the default images of the chart %s are not recorded; add chart with those of the old and the new version", name)
 	}
 	if len(release.Newer) > 0 {
 		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)

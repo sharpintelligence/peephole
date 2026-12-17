@@ -40,7 +40,7 @@ type tree struct {
 	files   map[string]string
 }
 
-func (f Files) read(ctx context.Context, directory, head string, wanted map[string]bool) (tree, error) {
+func (f Files) read(ctx context.Context, directory, head string, wanted func(path string) bool) (tree, error) {
 	var packed []byte
 	var err error
 	switch f {
@@ -126,7 +126,7 @@ func packCommit(ctx context.Context, clone, commit string) ([]byte, error) {
 	return packed.Bytes(), nil
 }
 
-func unpack(packed []byte, head string, wanted map[string]bool) (found map[string]string, entries []github.TreeEntry, err error) {
+func unpack(packed []byte, head string, wanted func(path string) bool) (found map[string]string, entries []github.TreeEntry, err error) {
 	compressed, err := gzip.NewReader(bytes.NewReader(packed))
 	if err != nil {
 		return nil, nil, err
@@ -157,7 +157,7 @@ func unpack(packed []byte, head string, wanted map[string]bool) (found map[strin
 			mode = github.ModeExecutable
 		}
 		entries = append(entries, entryOf(path, mode, string(content)))
-		if wanted[path] {
+		if wanted(path) {
 			found[path] = string(content)
 		}
 	}

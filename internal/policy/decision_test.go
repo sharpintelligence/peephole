@@ -588,6 +588,7 @@ func TestWhatComesOfAskingForAMerge(t *testing.T) {
 	}{
 		"refused for now":  {approved.WithRefusedMerge(true, "no"), policy.Hold, policy.MergeRefused},
 		"refused for good": {approved.WithRefusedMerge(false, "no"), policy.NeedsPerson, policy.MergeRefused},
+		"not settled":      {approved.WithUnsettledMerge("#3"), policy.Hold, policy.MergeUnsettled},
 		"merged before":    {approved.WithMergeBefore("#3"), policy.NeedsPerson, policy.MergedBefore},
 	} {
 		if test.after.Outcome != test.outcome || test.after.ExpiresAt != nil || !slices.Equal(codes(test.after), []policy.Code{test.code}) {

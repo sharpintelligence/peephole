@@ -1,0 +1,139 @@
+package cli
+
+// This file belongs to peephole (internal/merger/testdata). `just
+// doorstep-contract` copies it into a temporary clone of doorstep, whose own
+// test fixtures stand in for GitHub and Argo CD, and lets peephole's client ask
+// the real API. If it does not compile any more, doorstep changed its fixtures.
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/sharpintelligence/doorstep/internal/core"
+	"github.com/sharpintelligence/doorstep/internal/github/githubtest"
+)
+
+type contractCase struct {
+	name      string
+	app       string
+	migration bool
+	checks    string
+	prepare   func(f *engineFixture, number int, branch, head string)
+	during    func(f *engineFixture, number int)
+	change    func(scenario map[string]any)
+	want      []string
+}
+
+func TestPeepholeContract(t *testing.T) {
+	f := newEngineFixture(t)
+	f.homelab.Commit("main", "add apps", map[string]string{"kubernetes/apps/ntfy/app.yaml": "a: 1\n", "kubernetes/apps/plain/app.yaml": "a: 1\n"})
+	f.homelab.CreateBranch("elsewhere", "main")
+	s := startEngineServeWith(t, f, delegatedMergeConfig+`
+  - name: plain
+    source:
+      repo: example-user/homelab
+      required_checks: [lint]
+      deployments: false
+    promote:
+      paths: [kubernetes/apps/plain]
+`)
+	bot := githubtest.Account{ID: 29139614, Login: "renovate[bot]"}
+	stranger := githubtest.Account{ID: 666, Login: "mallory"}
+	webFlow := githubtest.Account{ID: 19864447, Login: "web-flow"}
+	late := func(f *engineFixture, _ int) {
+		f.homelab.Commit("main", "late", map[string]string{"README": strconv.Itoa(len(f.homelab.Commits("main")))})
+	}
+	tokens := map[string]string{}
+	for name, role := range map[string]core.Role{"approver": core.RoleViewer, "deployer": core.RoleDeployer} {
+		tokens[name] = filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(tokens[name], []byte(s.token(role)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []contractCase{
+		{name: "merged, and the same again", want: []string{"merged", "merged already", "merged already"}},
+		{name: "a migration", migration: true, want: []string{"merged", "merged already"}},
+		{name: "a migration nobody tracks", app: "plain", migration: true, want: []string{"refused migration_not_tracked"}},
+		{name: "another base", change: func(s map[string]any) { s["base"] = s["head"] }, want: []string{"refused base_moved", "refused base_moved"}},
+		{name: "the base moves during the merge", during: late, want: []string{"misplaced merged_onto_moved_base", "misplaced merged_onto_moved_base"}},
+		{name: "retargeted during the merge", during: func(f *engineFixture, number int) { f.homelab.SetPullBase(number, "elsewhere") }, want: []string{"misplaced merged_into_wrong_base", "misplaced merged_into_wrong_base"}},
+		{name: "checks pending", checks: "in_progress", want: []string{"refused checks_pending"}},
+		{name: "checks failed", checks: "failure", want: []string{"refused checks_failed"}},
+		{name: "a draft", prepare: func(f *engineFixture, number int, _, _ string) { f.homelab.SetPullDraft(number, true) }, want: []string{"refused pull_request_draft"}},
+		{name: "closed", prepare: func(f *engineFixture, number int, _, _ string) { f.homelab.ClosePull(number) }, want: []string{"refused pull_request_closed"}},
+		{name: "by somebody else", prepare: func(f *engineFixture, number int, _, _ string) { f.homelab.SetPullAuthor(number, stranger) }, want: []string{"refused author_not_allowed"}},
+		{name: "pushed by somebody else", prepare: func(f *engineFixture, _ int, branch, head string) {
+			f.homelab.ForgetBranchActivity(branch)
+			f.homelab.RecordBranchCreation(branch, head, stranger)
+		}, want: []string{"refused pushed_by_other"}},
+		{name: "merged by a person", prepare: func(f *engineFixture, number int, _, _ string) { f.homelab.MergePull(number, "by hand") }, want: []string{"merged already"}},
+		{name: "another head", change: func(s map[string]any) { s["head"] = "5555555555555555555555555555555555555555" }, want: []string{"refused head_moved"}},
+		{name: "no such pull request", change: func(s map[string]any) { s["number"] = 999 }, want: []string{"refused not_found"}},
+		{name: "no such repository", change: func(s map[string]any) { s["repository"] = "example-user/other" }, want: []string{"refused not_found"}},
+		{name: "GitHub is still computing", prepare: func(f *engineFixture, number int, _, _ string) { f.homelab.HoldTestMerge(number, false) }, want: []string{"unanswered unavailable"}},
+		{name: "a token that is no approver", change: func(s map[string]any) { s["token_file"] = tokens["deployer"] }, want: []string{"refused forbidden"}},
+		{name: "a revoked token", prepare: func(*engineFixture, int, string, string) {
+			if code := Run(t.Context(), []string{"token", "revoke", "engine-viewer"}, t.Output(), t.Output(), envFrom(s.env)); code != 0 {
+				t.Fatalf("token revoke = %d", code)
+			}
+		}, want: []string{"refused unauthorized", "refused unauthorized"}},
+	} {
+		app := c.app
+		if app == "" {
+			app = "ntfy"
+		}
+		branch := "renovate/" + strconv.Itoa(len(f.homelab.Pulls())+1)
+		f.homelab.CreateBranch(branch, "main")
+		head := f.homelab.Commit(branch, "bump", map[string]string{"kubernetes/apps/" + app + "/" + filepath.Base(branch) + ".yaml": "a: 2\n"})
+		number := f.homelab.AddPull(githubtest.PullRequest{Title: "bump", Head: branch})
+		f.homelab.SetPullAuthor(number, bot)
+		f.homelab.IdentifyCommit(head, githubtest.CommitIdentity{Author: bot, Committer: webFlow, Verified: true})
+		f.homelab.RecordBranchCreation(branch, head, bot)
+		run := githubtest.CheckRun{ID: int64(number), Name: "lint", Status: "completed", Conclusion: "success"}
+		switch c.checks {
+		case "in_progress":
+			run.Status, run.Conclusion = c.checks, ""
+		case "failure":
+			run.Conclusion = c.checks
+		}
+		f.github.SetCheckRuns("example-user", "homelab", head, run)
+		base, _ := f.homelab.BranchSHA("main")
+		if c.prepare != nil {
+			c.prepare(f, number, branch, head)
+		}
+		merging := "/repos/example-user/homelab/pulls/" + strconv.Itoa(number) + "/merge"
+		acted := false
+		f.homelab.OnRequest(func(method, path string) {
+			if c.during != nil && !acted && method == http.MethodPut && path == merging {
+				acted = true
+				c.during(f, number)
+			}
+		})
+		scenario := map[string]any{
+			"url": "http://" + s.addr, "token_file": tokens["approver"], "repository": "example-user/homelab", "number": number, "head": head, "base": base, "migration": c.migration, "want": c.want,
+		}
+		if c.change != nil {
+			c.change(scenario)
+		}
+		content, err := json.Marshal(scenario)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "scenario.json")
+		if err := os.WriteFile(file, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(t.Context(), os.Getenv("PEEPHOLE_CONTRACT"), "-test.run", "^TestContractWithDoorstep$", "-test.count", "1", "-test.v")
+		command.Env = append(os.Environ(), "PEEPHOLE_CONTRACT_SCENARIO="+file)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", c.name, err, output)
+		} else {
+			t.Logf("%s: %v", c.name, c.want)
+		}
+	}
+}

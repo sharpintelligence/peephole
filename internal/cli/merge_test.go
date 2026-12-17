@@ -18,9 +18,10 @@ func TestServeSaysThatMergingIsOn(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
-		added string
-		on    bool
-	}{"off": {"", false}, "on": {switches, true}} {
+		added  string
+		on     bool
+		warned bool
+	}{"off": {"", false, false}, "on": {switches, true, true}, "encrypted": {strings.Replace(switches, "http:", "https:", 1), true, false}} {
 		path := tokenConfig(t, storetest.DatabaseURL(t))
 		text, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
@@ -31,8 +32,9 @@ func TestServeSaysThatMergingIsOn(t *testing.T) {
 		}
 		logs, stop := startServe(t, path)
 		stop()
-		if got := strings.Contains(logs.String(), "merging is on"); got != test.on {
-			t.Errorf("%s: says that merging is on: %t\n%s", name, got, logs.String())
+		on, warned := strings.Contains(logs.String(), "merging is on"), strings.Contains(logs.String(), "sent without encryption")
+		if on != test.on || warned != test.warned {
+			t.Errorf("%s: says that merging is on: %t, warns: %t\n%s", name, on, warned, logs.String())
 		}
 	}
 }

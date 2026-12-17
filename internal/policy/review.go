@@ -93,6 +93,12 @@ func (d Decision) WithMergeBefore(why string) Decision {
 	return d.withoutMerge(Reason{Code: MergedBefore, Outcome: NeedsPerson, Detail: why})
 }
 
+// WithUnsettledMerge returns the decision for a change while it is not known
+// whether the same update was merged already.
+func (d Decision) WithUnsettledMerge(why string) Decision {
+	return d.withoutMerge(Reason{Code: MergeUnsettled, Outcome: Hold, Detail: why})
+}
+
 func (d Decision) withoutMerge(reason Reason) Decision {
 	if d.Outcome != Merge {
 		return d

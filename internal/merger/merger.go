@@ -72,6 +72,7 @@ var (
 	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 	errNotDoorstep = errors.New("the answer is not one that doorstep gives")
+	errNoToken     = errors.New("the file is empty")
 )
 
 // Request names one change to merge and what it was approved against.
@@ -87,16 +88,22 @@ type Request struct {
 }
 
 // Answer is what came of a request. Message can be shown to people.
+// AlreadyMerged means that this request merged nothing, and BySomebodyElse that
+// doorstep did not merge it at all, which only the merge commit shows.
 type Answer struct {
-	State         State
-	Status        int
-	Code          string
-	Message       string
-	MergeCommit   string
-	MergedOnto    string
-	AlreadyMerged bool
-	Migration     bool
+	State          State
+	Status         int
+	Code           string
+	Message        string
+	MergeCommit    string
+	MergedOnto     string
+	AlreadyMerged  bool
+	BySomebodyElse bool
+	Migration      bool
 }
+
+// Passing returns the codes of refusals that can end without a person.
+func Passing() []string { return slices.Clone(passing) }
 
 // Passes reports whether a refusal with this code can end without a person.
 func Passes(code string) bool { return slices.Contains(passing, code) }
@@ -139,24 +146,25 @@ type mergedBody struct {
 // Ask sends a request once. The answer always has a state. The error is for
 // the operator's log, because it can name the address of doorstep.
 func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
-	status, body, err := c.send(ctx, request)
+	token, err := os.ReadFile(filepath.Clean(c.tokenFile))
+	secret := strings.TrimSpace(string(token))
+	if err == nil && secret == "" {
+		err = errNoToken
+	}
 	if err != nil {
-		return Answer{State: Unanswered, Status: status, Message: "doorstep did not answer"}, err
+		return Answer{State: Unanswered, Message: "peephole has no token for doorstep"}, fmt.Errorf("read the token for doorstep: %w", err)
+	}
+	status, body, err := c.send(ctx, request, secret)
+	if err != nil {
+		return Answer{State: Unanswered, Status: status, Message: "doorstep did not answer"}, errors.New(withoutToken(err.Error(), secret))
 	}
 	if status == http.StatusOK {
 		return readMerge(request, status, body)
 	}
-	var refusal struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(body, &refusal); err != nil {
-		return unknown(status)
-	}
-	answer := Answer{State: Refused, Status: status, Code: refusal.Error.Code, Message: safetext.Line(refusal.Error.Message, messageLimit)}
+	answer := readRefusal(status, body, secret)
 	switch {
+	case status == http.StatusUnauthorized:
+		answer.Code, answer.Message = "unauthorized", "doorstep does not accept the token of peephole"
 	case answer.Code == MergedOntoMoved || answer.Code == MergedIntoWrong:
 		answer.State = Misplaced
 	case status >= http.StatusInternalServerError && codePattern.MatchString(answer.Code):
@@ -166,6 +174,34 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 		return unknown(status)
 	}
 	return answer, nil
+}
+
+// readRefusal reads both forms doorstep has: that of its API, and a flat one
+// from what stands in front of it.
+func readRefusal(status int, body []byte, secret string) Answer {
+	answer := Answer{State: Refused, Status: status}
+	var refusal struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	var flat struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &refusal) == nil {
+		answer.Code, answer.Message = refusal.Error.Code, withoutToken(refusal.Error.Message, secret)
+	} else if json.Unmarshal(body, &flat) == nil {
+		answer.Code = flat.Error
+	}
+	return answer
+}
+
+// withoutToken makes text from an answer fit to be shown and kept. The token
+// is taken out of the printable text, so that nothing invisible can hide it,
+// and before the text is cut, so that no part of it stays.
+func withoutToken(text, secret string) string {
+	return safetext.Line(strings.ReplaceAll(safetext.Line(text, maxAnswerBytes), secret, "(token)"), messageLimit)
 }
 
 func unknown(status int) (Answer, error) {
@@ -190,11 +226,7 @@ func readMerge(request Request, status int, body []byte) (Answer, error) {
 	return answer, nil
 }
 
-func (c *Client) send(ctx context.Context, request Request) (int, []byte, error) {
-	token, err := os.ReadFile(filepath.Clean(c.tokenFile))
-	if err != nil {
-		return 0, nil, fmt.Errorf("read the token for doorstep: %w", err)
-	}
+func (c *Client) send(ctx context.Context, request Request, secret string) (int, []byte, error) {
 	payload, err := json.Marshal(requestBody{
 		HeadSHA: request.HeadSHA, BaseSHA: request.BaseSHA, Reason: request.Reason, PolicyVersion: request.PolicyVersion, EvidenceURL: request.EvidenceURL, Migration: request.Migration,
 	})
@@ -207,7 +239,7 @@ func (c *Client) send(ctx context.Context, request Request) (int, []byte, error)
 	if err != nil {
 		return 0, nil, err
 	}
-	sent.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	sent.Header.Set("Authorization", "Bearer "+secret)
 	sent.Header.Set("Content-Type", "application/json")
 	sent.Header.Set("User-Agent", userAgent)
 	response, err := c.http.Do(sent)

@@ -18,6 +18,7 @@ CREATE TABLE merge_requests (
 );
 
 CREATE UNIQUE INDEX merge_requests_one_open ON merge_requests (repository, number) WHERE state = 'open';
+CREATE INDEX merge_requests_by_commit ON merge_requests (repository, head_sha, base_branch, id DESC);
 CREATE INDEX merge_requests_by_pull_request ON merge_requests (repository, number, id DESC);
 
 CREATE TABLE merge_answers (
@@ -32,6 +33,7 @@ CREATE TABLE merge_answers (
     merge_commit_sha text NOT NULL DEFAULT '',
     merged_onto_sha text NOT NULL DEFAULT '',
     already_merged boolean NOT NULL DEFAULT false,
+    by_somebody_else boolean NOT NULL DEFAULT false,
     migration boolean NOT NULL DEFAULT false
 );
 
@@ -67,6 +69,15 @@ BEGIN
         RAISE EXCEPTION 'decision % is no approval of this merge request', NEW.decision_id USING ERRCODE = 'restrict_violation';
     END IF;
     PERFORM refuse_held_commit(NEW.repository, NEW.head_sha);
+    PERFORM 1 FROM decisions d JOIN verdicts v ON v.review_id = (d.verdict->>'review_id')::bigint JOIN reviews r ON r.id = v.review_id
+            JOIN review_claims c ON c.id = v.claim_id JOIN api_tokens t ON t.id = c.token_id
+        WHERE d.id = NEW.decision_id AND NOT v.holds AND v.repository = NEW.repository AND v.head_sha = NEW.head_sha AND v.expires_at > clock_timestamp()
+            AND r.state = 'reviewed' AND t.revoked_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM api_tokens other WHERE other.id = ANY (v.token_ids) AND other.revoked_at IS NOT NULL)
+        FOR SHARE OF t, r;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'the verdict behind decision % does not count any more', NEW.decision_id USING ERRCODE = 'restrict_violation';
+    END IF;
     RETURN NEW;
 END;
 $$;

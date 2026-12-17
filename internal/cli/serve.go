@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -109,6 +110,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	})
 	if settings.Merges() {
 		logger.WarnContext(ctx, "merging is on: peephole asks doorstep to merge what it approves", "doorstep", settings.Merge.URL, "repositories", settings.Merge.Repositories)
+		if strings.HasPrefix(strings.ToLower(settings.Merge.URL), "http:") {
+			logger.WarnContext(ctx, "the token for doorstep is sent without encryption, because merge.url is http; whoever can read it can have doorstep merge")
+		}
 	}
 	var listeners []net.Listener
 	var addresses []string

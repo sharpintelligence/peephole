@@ -61,18 +61,25 @@ func identify(update facts.Update) mergedUpdate {
 	}
 }
 
+// MergeAttempt is one sending of a request. Number is 1 for the first.
+type MergeAttempt struct {
+	RequestID int64
+	Number    int
+}
+
 // AuthoriseMerge writes a request before it is sent. The database accepts it
 // only if the decision is the latest of the pull request, approves exactly
-// these values and has not expired, and no reviewer holds the commit. If the
-// same request is open, this is another attempt of it.
-func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int64, baseBranch string, request merger.Request, updates []facts.Update) (id int64, err error) {
+// these values and has not expired, no reviewer holds the commit and the
+// approving reviewer's token still counts. If the same request is open, this is
+// another attempt of it.
+func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int64, baseBranch string, request merger.Request, updates []facts.Update) (attempt MergeAttempt, err error) {
 	identities := []mergedUpdate{}
 	for _, update := range updates {
 		identities = append(identities, identify(update))
 	}
 	encoded, err := encode(identities)
 	if err != nil {
-		return 0, err
+		return MergeAttempt{}, err
 	}
 	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		var same, settled bool
@@ -80,15 +87,14 @@ func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int6
 			SELECT id, (head_sha, base_branch, base_sha, policy_version, migration, reason, evidence_url) = ($3, $4, $5, $6, $7::boolean, $8, $9),
 				last_sent_at < clock_timestamp() - $10::interval
 			FROM merge_requests WHERE repository = $1 AND number = $2 AND state = 'open' FOR UPDATE`,
-			request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, settlingTime).Scan(&id, &same, &settled)
+			request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, settlingTime).Scan(&attempt.RequestID, &same, &settled)
 		switch {
 		case err == nil && same:
-			_, err = transaction.Exec(ctx, `UPDATE merge_requests SET attempts = attempts + 1, decision_id = $2, last_sent_at = clock_timestamp() WHERE id = $1`, id, decisionID)
-			return err
+			return transaction.QueryRow(ctx, `UPDATE merge_requests SET attempts = attempts + 1, decision_id = $2, last_sent_at = clock_timestamp() WHERE id = $1 RETURNING attempts`, attempt.RequestID, decisionID).Scan(&attempt.Number)
 		case err == nil && !settled:
 			return ErrUnsettled
 		case err == nil:
-			if err := answer(ctx, transaction, id, merger.Answer{State: MergeAbandoned, Message: "its values are out of date"}); err != nil {
+			if err := answer(ctx, transaction, attempt.RequestID, merger.Answer{State: MergeAbandoned, Message: "its values are out of date"}); err != nil {
 				return err
 			}
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -96,17 +102,17 @@ func (s *Store) AuthoriseMerge(ctx context.Context, lease Lease, decisionID int6
 		}
 		return transaction.QueryRow(ctx, `
 			INSERT INTO merge_requests (decision_id, repository, number, head_sha, base_branch, base_sha, policy_version, migration, reason, evidence_url, updates)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-			decisionID, request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, encoded).Scan(&id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, attempts`,
+			decisionID, request.Repository, request.Number, request.HeadSHA, baseBranch, request.BaseSHA, request.PolicyVersion, request.Migration, request.Reason, request.EvidenceURL, encoded).Scan(&attempt.RequestID, &attempt.Number)
 	})
 	var refused *pgconn.PgError
 	if errors.As(err, &refused) && refused.Code == restrictViolation {
-		return 0, fmt.Errorf("%w: %s", ErrNotApproved, refused.Message)
+		return MergeAttempt{}, fmt.Errorf("%w: %s", ErrNotApproved, refused.Message)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("authorise merge: %w", err)
+		return MergeAttempt{}, fmt.Errorf("authorise merge: %w", err)
 	}
-	return id, nil
+	return attempt, nil
 }
 
 // SaveMergeAnswer adds an answer to the log. Any but Unanswered settles the
@@ -125,23 +131,23 @@ func answer(ctx context.Context, transaction pgx.Tx, id int64, given merger.Answ
 		}
 	}
 	_, err := transaction.Exec(ctx, `
-		INSERT INTO merge_answers (request_id, decision_id, state, status, code, message, merge_commit_sha, merged_onto_sha, already_merged, migration)
-		SELECT id, decision_id, $2, $3, $4, $5, $6, $7, $8, $9 FROM merge_requests WHERE id = $1`,
-		id, given.State, given.Status, given.Code, clean(given.Message), given.MergeCommit, given.MergedOnto, given.AlreadyMerged, given.Migration)
+		INSERT INTO merge_answers (request_id, decision_id, state, status, code, message, merge_commit_sha, merged_onto_sha, already_merged, by_somebody_else, migration)
+		SELECT id, decision_id, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM merge_requests WHERE id = $1`,
+		id, given.State, given.Status, given.Code, clean(given.Message), given.MergeCommit, given.MergedOnto, given.AlreadyMerged, given.BySomebodyElse, given.Migration)
 	return err
 }
 
 const selectMergeRequests = `
 	SELECT r.id, r.decision_id, r.base_branch, r.repository, r.number, r.head_sha, r.base_sha, r.reason, r.policy_version, r.evidence_url, r.migration, r.state,
 		coalesce(a.state, ''), coalesce(a.status, 0), coalesce(a.code, ''), coalesce(a.message, ''), coalesce(a.merge_commit_sha, ''), coalesce(a.merged_onto_sha, ''),
-		coalesce(a.already_merged, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at)
+		coalesce(a.already_merged, false), coalesce(a.by_somebody_else, false), coalesce(a.migration, false), coalesce(a.answered_at, r.last_sent_at)
 	FROM merge_requests r LEFT JOIN LATERAL (SELECT * FROM merge_answers WHERE request_id = r.id ORDER BY id DESC LIMIT 1) a ON true `
 
 func readMergeRequest(row pgx.CollectableRow) (MergeRequest, error) {
 	var found MergeRequest
 	request, given := &found.Request, &found.Answer
 	err := row.Scan(&found.ID, &found.DecisionID, &found.BaseBranch, &request.Repository, &request.Number, &request.HeadSHA, &request.BaseSHA, &request.Reason, &request.PolicyVersion, &request.EvidenceURL, &request.Migration, &found.State,
-		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.Migration, &found.AnsweredAt)
+		&given.State, &given.Status, &given.Code, &given.Message, &given.MergeCommit, &given.MergedOnto, &given.AlreadyMerged, &given.BySomebodyElse, &given.Migration, &found.AnsweredAt)
 	return found, err
 }
 
@@ -157,14 +163,26 @@ func (s *Store) mergeRequests(ctx context.Context, condition string, arguments .
 	return found, nil
 }
 
-// LastMergeRequest returns the latest request for a pull request. It reports
-// false if there is none.
-func (s *Store) LastMergeRequest(ctx context.Context, subject facts.Subject) (MergeRequest, bool, error) {
-	found, err := s.mergeRequests(ctx, `WHERE r.repository = $1 AND r.number = $2 ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.Number)
+// StandingRefusal returns the latest request for a commit that ended for
+// good: merged, or refused with a code that is not in passing. Whatever number
+// the pull request had, and whatever was asked for since, it is for this commit
+// on this base branch. It reports false if there is none.
+func (s *Store) StandingRefusal(ctx context.Context, subject facts.Subject, passing []string) (MergeRequest, bool, error) {
+	return first(s.mergeRequests(ctx, `WHERE r.repository = $1 AND r.head_sha = $2 AND r.base_branch = $3 AND (r.state IN ('merged', 'misplaced') OR r.state = 'refused' AND NOT (coalesce(a.code, '') = ANY ($4)))
+		ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.HeadSHA, subject.BaseBranch, passing))
+}
+
+func first(found []MergeRequest, err error) (MergeRequest, bool, error) {
 	if err != nil || len(found) == 0 {
 		return MergeRequest{}, false, err
 	}
 	return found[0], true, nil
+}
+
+// LastMergeRequest returns the latest request for a pull request. It reports
+// false if there is none.
+func (s *Store) LastMergeRequest(ctx context.Context, subject facts.Subject) (MergeRequest, bool, error) {
+	return first(s.mergeRequests(ctx, `WHERE r.repository = $1 AND r.number = $2 ORDER BY r.id DESC LIMIT 1`, subject.Repository, subject.Number))
 }
 
 // OpenMergeRequests returns the requests of a repository that have no final answer.
@@ -174,16 +192,19 @@ func (s *Store) OpenMergeRequests(ctx context.Context, repository string) ([]Mer
 
 // MergedBefore returns the number of an earlier pull request through which
 // the same version and content already got into one of the same files, or 0.
-func (s *Store) MergedBefore(ctx context.Context, subject facts.Subject, update facts.Update) (number int, err error) {
+// Merges by somebody else do not count. If unsettled is set, it is not known yet
+// whether that one was merged.
+func (s *Store) MergedBefore(ctx context.Context, subject facts.Subject, update facts.Update) (number int, unsettled bool, err error) {
 	wanted := identify(update)
 	err = s.pool.QueryRow(ctx, `
-		SELECT r.number FROM merge_requests r CROSS JOIN LATERAL jsonb_to_recordset(r.updates) AS u(datasource text, package text, version text, digest text, files jsonb)
-		WHERE r.repository = $1 AND r.number <> $2 AND r.state IN ('merged', 'misplaced')
+		SELECT r.number, r.state = 'open' FROM merge_requests r CROSS JOIN LATERAL jsonb_to_recordset(r.updates) AS u(datasource text, package text, version text, digest text, files jsonb)
+		WHERE r.repository = $1 AND r.number <> $2 AND r.state IN ('merged', 'misplaced', 'open')
 			AND u.datasource = $3 AND u.package = $4 AND u.version = $5 AND u.digest = $6 AND u.files ?| $7::text[]
-		ORDER BY r.id DESC LIMIT 1`,
-		subject.Repository, subject.Number, string(wanted.Datasource), wanted.Package, wanted.Version, wanted.Digest, wanted.Files).Scan(&number)
+			AND NOT EXISTS (SELECT 1 FROM merge_answers a WHERE a.request_id = r.id AND a.by_somebody_else)
+		ORDER BY r.state = 'open', r.id DESC LIMIT 1`,
+		subject.Repository, subject.Number, string(wanted.Datasource), wanted.Package, wanted.Version, wanted.Digest, wanted.Files).Scan(&number, &unsettled)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("look for an earlier merge: %w", err)
+		return 0, false, fmt.Errorf("look for an earlier merge: %w", err)
 	}
-	return number, nil
+	return number, unsettled, nil
 }

@@ -23,20 +23,25 @@ type approvals struct {
 	database *store.Store
 	pool     *pgxpool.Pool
 	lease    store.Lease
+	reviews  map[int]int64
+	tokens   map[int]int64
 }
 
 func newApprovals(t *testing.T) approvals {
 	t.Helper()
 	database, databaseURL := storetest.OpenWithURL(t)
-	return approvals{database, storetest.Pool(t, databaseURL), storetest.Lease(t, database)}
+	return approvals{database, storetest.Pool(t, databaseURL), storetest.Lease(t, database), map[int]int64{}, map[int]int64{}}
 }
 
 func (a approvals) approve(t *testing.T, number int, change func(*policy.Decision, *facts.Snapshot)) (int64, merger.Request) {
 	t.Helper()
 	snapshot := storetest.Snapshot(number)
+	if a.reviews[number] == 0 {
+		a.reviews[number], a.tokens[number] = storetest.Approve(t, a.database, snapshot)
+	}
 	snapshot.Rollback = &facts.RollbackReport{Result: facts.Reversible}
 	expires := time.Now().Add(time.Minute)
-	approved := policy.Decision{Subject: snapshot.Subject, Outcome: policy.Merge, CodeOutcome: policy.Merge, PolicyVersion: "sha256:p", DecidedAt: time.Now(), ExpiresAt: &expires, SearchedBase: baseCommit}
+	approved := policy.Decision{Subject: snapshot.Subject, Outcome: policy.Merge, CodeOutcome: policy.Merge, PolicyVersion: "sha256:p", DecidedAt: time.Now(), ExpiresAt: &expires, SearchedBase: baseCommit, Verdict: &review.Verdict{ReviewID: a.reviews[number], Model: "test"}}
 	if change != nil {
 		change(&approved, &snapshot)
 	}
@@ -51,7 +56,8 @@ func (a approvals) approve(t *testing.T, number int, change func(*policy.Decisio
 
 func (a approvals) authorise(t *testing.T, decisionID int64, request merger.Request) (int64, error) {
 	t.Helper()
-	return a.database.AuthoriseMerge(t.Context(), a.lease, decisionID, "main", request, storetest.Snapshot(request.Number).Updates)
+	attempt, err := a.database.AuthoriseMerge(t.Context(), a.lease, decisionID, "main", request, storetest.Snapshot(request.Number).Updates)
+	return attempt.RequestID, err
 }
 
 func (a approvals) mustAuthorise(t *testing.T, decisionID int64, request merger.Request) int64 {
@@ -118,12 +124,12 @@ func TestARequestIsBoundToItsApproval(t *testing.T) {
 func TestACommitThatAReviewerHoldsIsNeverRequested(t *testing.T) {
 	t.Parallel()
 
-	d := newDesk(t)
-	assignment := d.claim(t)
-	a := approvals{d.database, d.pool, storetest.Lease(t, d.database)}
+	a := newApprovals(t)
 	id, request := a.approve(t, 7, nil)
-	held := review.Report{HeadSHA: storetest.Head, Recommendation: review.Hold, Model: "test"}
-	if _, err := d.database.SubmitVerdict(t.Context(), assignment.VerdictToken, assignment.ReviewID, held, store.LiveHead{}, time.Hour); err != nil {
+	if _, err := a.pool.Exec(t.Context(), `WITH c AS (
+			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, expires_at)
+			SELECT review_id, token_id, sha256('another'), head_sha, base_branch, questions_version, asked, findings, incomplete_questions, expires_at FROM review_claims LIMIT 1 RETURNING id, review_id)
+		INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, expires_at) SELECT c.review_id, c.id, $1, $2, true, '{"recommendation": "hold"}', now() FROM c`, repository, storetest.Head); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.authorise(t, id, request); !errors.Is(err, store.ErrNotApproved) || !strings.Contains(err.Error(), "holds commit") {
@@ -213,19 +219,19 @@ func TestWhatWasMergedBefore(t *testing.T) {
 
 	a := newApprovals(t)
 	subject, update := storetest.Snapshot(8).Subject, storetest.Snapshot(8).Updates[0]
-	look := func(when string, change func(*facts.Update), want int) {
+	look := func(when string, change func(*facts.Update), want int, open ...bool) {
 		t.Helper()
 		changed := update
 		if change != nil {
 			change(&changed)
 		}
-		if got, err := a.database.MergedBefore(t.Context(), subject, changed); err != nil || got != want {
+		if got, unsettled, err := a.database.MergedBefore(t.Context(), subject, changed); err != nil || got != want || unsettled != (len(open) > 0) {
 			t.Errorf("%s: %d, %v, want %d", when, got, err, want)
 		}
 	}
 	decision, request := a.approve(t, 7, nil)
 	id := a.mustAuthorise(t, decision, request)
-	look("while it is open", nil, 0)
+	look("while it is open", nil, 7, true)
 	if err := a.database.SaveMergeAnswer(t.Context(), id, merger.Answer{State: merger.Merged}); err != nil {
 		t.Fatal(err)
 	}
@@ -249,13 +255,75 @@ func TestMergeRequestsWithoutADatabase(t *testing.T) {
 		t.Errorf("found = %t, %v", found, err)
 	}
 	a.database.Close()
+	_, _, standingErr := a.database.StandingRefusal(t.Context(), storetest.Snapshot(7).Subject, nil)
 	_, _, lastErr := a.database.LastMergeRequest(t.Context(), storetest.Snapshot(7).Subject)
 	_, openErr := a.database.OpenMergeRequests(t.Context(), repository)
-	_, beforeErr := a.database.MergedBefore(t.Context(), storetest.Snapshot(7).Subject, storetest.Snapshot(7).Updates[0])
+	_, _, beforeErr := a.database.MergedBefore(t.Context(), storetest.Snapshot(7).Subject, storetest.Snapshot(7).Updates[0])
 	_, authoriseErr := a.authorise(t, 1, merger.Request{Number: 7})
-	for name, err := range map[string]error{"last": lastErr, "open": openErr, "before": beforeErr, "authorise": authoriseErr, "save": a.database.SaveMergeAnswer(t.Context(), 1, merger.Answer{State: merger.Merged})} {
+	for name, err := range map[string]error{"standing": standingErr, "last": lastErr, "open": openErr, "before": beforeErr, "authorise": authoriseErr, "save": a.database.SaveMergeAnswer(t.Context(), 1, merger.Answer{State: merger.Merged})} {
 		if err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestARequestNeedsAVerdictThatStillCounts(t *testing.T) {
+	t.Parallel()
+
+	for name, statement := range map[string]string{
+		"revoked":          "",
+		"another revoked":  `ALTER TABLE verdicts DISABLE TRIGGER USER; INSERT INTO api_tokens (kind, name, digest, revoked_at) VALUES ('runner', 'gone', sha256('x'), now()); UPDATE verdicts SET token_ids = (SELECT array_agg(id) FROM api_tokens)`,
+		"review void":      `UPDATE reviews SET state = 'void', offered = false, material = NULL`,
+		"verdict expired":  `ALTER TABLE verdicts DISABLE TRIGGER USER; UPDATE verdicts SET expires_at = now()`,
+		"for other commit": `ALTER TABLE verdicts DISABLE TRIGGER USER; UPDATE verdicts SET head_sha = 'other'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			a := newApprovals(t)
+			id, request := a.approve(t, 7, nil)
+			if statement == "" {
+				if err := a.database.RevokeToken(t.Context(), a.tokens[7]); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := a.pool.Exec(t.Context(), statement); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.authorise(t, id, request); !errors.Is(err, store.ErrNotApproved) || !strings.Contains(err.Error(), "does not count any more") {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestWhatStandsForACommit(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		answer merger.Answer
+		stands bool
+	}{
+		"refused for good": {merger.Answer{State: merger.Refused, Code: "path_protected"}, true},
+		"refused for now":  {merger.Answer{State: merger.Refused, Code: "checks_pending"}, false},
+		"merged":           {merger.Answer{State: merger.Merged}, true},
+		"misplaced":        {merger.Answer{State: merger.Misplaced, Code: "merged_onto_moved_base"}, true},
+		"unanswered":       {merger.Answer{State: merger.Unanswered}, false},
+	} {
+		a := newApprovals(t)
+		decision, request := a.approve(t, 7, nil)
+		if err := a.database.SaveMergeAnswer(t.Context(), a.mustAuthorise(t, decision, request), test.answer); err != nil {
+			t.Fatal(err)
+		}
+		subject := storetest.Snapshot(12).Subject
+		if found, stands, err := a.database.StandingRefusal(t.Context(), subject, merger.Passing()); err != nil || stands != test.stands || stands && found.Answer.State != test.answer.State {
+			t.Errorf("%s: %+v, %t, %v", name, found, stands, err)
+		}
+		for _, change := range []func(*facts.Subject){func(s *facts.Subject) { s.HeadSHA = baseCommit }, func(s *facts.Subject) { s.BaseBranch = "other" }, func(s *facts.Subject) { s.Repository = "acme/other" }} {
+			other := subject
+			change(&other)
+			if _, stands, err := a.database.StandingRefusal(t.Context(), other, merger.Passing()); err != nil || stands {
+				t.Errorf("%s: stands for %+v, %v", name, other, err)
+			}
 		}
 	}
 }

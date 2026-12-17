@@ -138,6 +138,13 @@ func Refuse(writer http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
+// RefuseFlat answers as doorstep does in front of its API.
+func RefuseFlat(writer http.ResponseWriter, status int, word string) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(map[string]string{"error": word})
+}
+
 // ServeHTTP implements http.Handler.
 func (d *Doorstep) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	d.mutex.Lock()
@@ -157,7 +164,7 @@ func (d *Doorstep) ServeHTTP(writer http.ResponseWriter, request *http.Request) 
 		Refuse(writer, http.StatusNotFound, "not_found", "there is no such path")
 		return
 	case d.revoked || request.Header.Get("Authorization") != "Bearer "+Token:
-		Refuse(writer, http.StatusUnauthorized, "unauthorized", "the token is unknown")
+		RefuseFlat(writer, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	if problem := asked.problem(); readable != nil || problem != "" {

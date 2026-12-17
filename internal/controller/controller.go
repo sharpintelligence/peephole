@@ -261,12 +261,20 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
 		return resultFailed, err
 	}
-	if err := c.settleClosed(ctx, repository, numbers); err != nil {
+	requests, err := c.openRequests(ctx, repository)
+	if err != nil {
 		return resultFailed, err
+	}
+	settling := c.settleClosed(ctx, requests, numbers)
+	if mustStop(ctx, settling) {
+		return resultFailed, settling
 	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
 	silent, isCounted := 0, true
 	var failures []error
+	if settling != nil {
+		failures = append(failures, settling)
+	}
 	for _, pull := range ours {
 		made, err := c.examine(ctx, lease, repository, pull)
 		if made.silent {

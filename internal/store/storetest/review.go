@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,4 +97,48 @@ func Report() map[string]any {
 		"schema_version": 1, "head_sha": Head, "recommendation": "merge", "risk": "low", "model": "test-model", "summary": "Looks fine.", "unchecked": []string{},
 		"answers": map[string]any{"should_exist": answer("yes"), "migrations": answer("no"), "breaking_changes": answer("no"), "companion_pins": answer("no")},
 	}
+}
+
+// Approve offers a snapshot for review and has a new runner approve it. It
+// returns the number of the review and of the runner's token.
+func Approve(tb testing.TB, database *store.Store, snapshot facts.Snapshot) (reviewID, tokenID int64) {
+	tb.Helper()
+	Offer(tb, database, snapshot)
+	token, _, err := database.CreateRunnerToken(tb.Context(), "approver-"+strconv.Itoa(snapshot.Subject.Number))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	limits := store.ClaimLimits{Lifetime: time.Hour, MaxAttempts: 1, PerRunner: 1}
+	offers, err := database.Offers(tb.Context(), limits)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	for _, offer := range offers {
+		if offer.Subject != snapshot.Subject {
+			continue
+		}
+		assignment, err := database.Claim(tb.Context(), token.ID, offer.ID, limits)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		document, err := json.Marshal(Report())
+		if err != nil {
+			tb.Fatal(err)
+		}
+		var asked []review.Question
+		for _, prompt := range assignment.Bundle.Questions {
+			asked = append(asked, prompt.Question)
+		}
+		report, err := review.ParseReport(document, asked)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		live := store.LiveHead{HeadSHA: snapshot.Subject.HeadSHA, BaseBranch: snapshot.Subject.BaseBranch, Open: true}
+		if _, err := database.SubmitVerdict(tb.Context(), assignment.VerdictToken, assignment.ReviewID, report, live, time.Hour); err != nil {
+			tb.Fatal(err)
+		}
+		return assignment.ReviewID, token.ID
+	}
+	tb.Fatal("the review is not offered")
+	return 0, 0
 }

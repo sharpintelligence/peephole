@@ -3,6 +3,7 @@ package merger_test
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,15 +57,28 @@ func TestAnswers(t *testing.T) {
 		code   string
 		failed bool
 	}{
-		"merged":                          {state: merger.Merged},
-		"merged by a person elsewhere":    {pull: mergertest.Pull{MergeCommit: other, MergedOnto: other}, state: merger.Merged},
-		"the base moved":                  {pull: mergertest.Pull{Base: other}, state: merger.Refused, code: "base_moved"},
-		"the base moved at the end":       {during: func(p *mergertest.Pull) { p.Base = other }, state: merger.Misplaced, code: "merged_onto_moved_base"},
-		"the head moved":                  {pull: mergertest.Pull{Head: other}, state: merger.Refused, code: "head_moved"},
-		"no migrations there":             {pull: mergertest.Pull{NotMigratable: true}, state: merger.Refused, code: "migration_not_tracked"},
-		"another branch":                  {before: refused(http.StatusConflict, "merged_into_wrong_base"), state: merger.Misplaced, code: "merged_into_wrong_base"},
-		"a code nobody knows":             {before: refused(http.StatusConflict, "brand_new"), state: merger.Refused, code: "brand_new"},
-		"forbidden":                       {before: refused(http.StatusForbidden, "forbidden"), state: merger.Refused, code: "forbidden"},
+		"merged":                       {state: merger.Merged},
+		"merged by a person elsewhere": {pull: mergertest.Pull{MergeCommit: other, MergedOnto: other}, state: merger.Merged},
+		"the base moved":               {pull: mergertest.Pull{Base: other}, state: merger.Refused, code: "base_moved"},
+		"the base moved at the end":    {during: func(p *mergertest.Pull) { p.Base = other }, state: merger.Misplaced, code: "merged_onto_moved_base"},
+		"the head moved":               {pull: mergertest.Pull{Head: other}, state: merger.Refused, code: "head_moved"},
+		"no migrations there":          {pull: mergertest.Pull{NotMigratable: true}, state: merger.Refused, code: "migration_not_tracked"},
+		"another branch":               {before: refused(http.StatusConflict, "merged_into_wrong_base"), state: merger.Misplaced, code: "merged_into_wrong_base"},
+		"a code nobody knows":          {before: refused(http.StatusConflict, "brand_new"), state: merger.Refused, code: "brand_new"},
+		"forbidden":                    {before: refused(http.StatusForbidden, "forbidden"), state: merger.Refused, code: "forbidden"},
+		"revoked": {before: func(w http.ResponseWriter) bool {
+			mergertest.RefuseFlat(w, http.StatusUnauthorized, "unauthenticated")
+			return true
+		}, state: merger.Refused, code: "unauthorized"},
+		"a page that asks to log in": {before: answered("<html>", http.StatusUnauthorized), state: merger.Refused, code: "unauthorized"},
+		"forbidden in front": {before: func(w http.ResponseWriter) bool {
+			mergertest.RefuseFlat(w, http.StatusForbidden, "forbidden")
+			return true
+		}, state: merger.Refused, code: "forbidden"},
+		"no database in front": {before: func(w http.ResponseWriter) bool {
+			mergertest.RefuseFlat(w, http.StatusServiceUnavailable, "unavailable")
+			return true
+		}, state: merger.Unanswered, code: "unavailable"},
 		"invalid":                         {before: refused(http.StatusBadRequest, "invalid_request"), state: merger.Refused, code: "invalid_request"},
 		"try again":                       {before: refused(http.StatusServiceUnavailable, "unavailable"), state: merger.Unanswered, code: "unavailable"},
 		"an error in doorstep":            {before: refused(http.StatusInternalServerError, "internal"), state: merger.Unanswered, code: "internal"},
@@ -184,5 +198,59 @@ func TestWhatPassesByItself(t *testing.T) {
 		if merger.Passes(code) != passes {
 			t.Errorf("%q passes = %t", code, !passes)
 		}
+	}
+}
+
+func TestNoAnswerGivesTheTokenAway(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("a", 290) + mergertest.Token
+	for name, text := range map[string]string{"plain": "unknown credentials Bearer " + mergertest.Token, "at the limit": long, "with a break": "Bearer " + mergertest.Token[:9] + "\u200b" + mergertest.Token[9:]} {
+		doorstep := mergertest.New(t)
+		doorstep.Before = func(writer http.ResponseWriter) bool {
+			mergertest.Refuse(writer, http.StatusConflict, "merge_rejected", text)
+			return true
+		}
+		answer, err := merger.NewClient(doorstep.URL, mergertest.TokenFile(t)).Ask(t.Context(), request())
+		if err != nil || strings.Contains(answer.Message, mergertest.Token[:15]) || strings.Contains(answer.Message, mergertest.Token[9:]) || len([]rune(answer.Message)) > 301 {
+			t.Errorf("%s: %+v, %v", name, answer, err)
+		}
+	}
+}
+
+// TestAnAnswerThatIsNoHTTPGivesNothingAway has an error of the HTTP client that quotes what it received.
+func TestAnAnswerThatIsNoHTTPGivesNothingAway(t *testing.T) {
+	t.Parallel()
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = connection.Read(make([]byte, 1024))
+		_, _ = io.WriteString(connection, "Bearer "+mergertest.Token+"\r\n\r\n")
+		_ = connection.Close()
+	}()
+	answer, err := merger.NewClient("http://"+listener.Addr().String(), mergertest.TokenFile(t)).Ask(t.Context(), request())
+	if err == nil || answer.State != merger.Unanswered || !strings.Contains(err.Error(), "(token)") || strings.Contains(err.Error(), mergertest.Token) {
+		t.Errorf("answer = %+v, %v", answer, err)
+	}
+}
+
+func TestAnEmptyTokenIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	doorstep := mergertest.New(t)
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := merger.NewClient(doorstep.URL, path).Ask(t.Context(), request()); err == nil || answer.State != merger.Unanswered || len(doorstep.Asked()) != 0 {
+		t.Errorf("answer = %+v, %v, asked %d times", answer, err, len(doorstep.Asked()))
 	}
 }

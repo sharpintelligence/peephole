@@ -71,8 +71,9 @@ const (
 
 // Codes of the checks on a reviewer's verdict, or on whether one is needed.
 // InternalError stands for a decision that could not be worked out at all, and
-// Recovering for an approval right after one. MergeRefused and MergedBefore
-// stand for what came of asking for the merge of this or of the same update.
+// Recovering for an approval right after one. MergeRefused,
+// MergeUnsettled and MergedBefore stand for what came of asking for the merge of
+// this or of the same update.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
@@ -86,6 +87,7 @@ const (
 	InternalError    Code = "internal-error"
 	Recovering       Code = "recovering"
 	MergeRefused     Code = "merge-refused"
+	MergeUnsettled   Code = "merge-unsettled"
 	MergedBefore     Code = "merged-before"
 )
 

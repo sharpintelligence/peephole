@@ -17,6 +17,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
+	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
 const (
@@ -45,16 +46,6 @@ func (r reversible) Enrich(_ context.Context, snapshot *facts.Snapshot) error {
 	return nil
 }
 
-// harmless is the verdict of a reviewer who found no migration and no risk.
-type harmless struct{}
-
-func (harmless) Verdict(_ context.Context, subject facts.Subject) (*review.Verdict, error) {
-	return &review.Verdict{
-		Subject: subject, Recommendation: review.Approve, Model: "test-model", ExpiresAt: time.Now().Add(time.Hour), Risk: review.LowRisk, ReviewID: 3,
-		Report: &review.Report{Answers: map[review.Question]review.Answer{review.Migrations: {Reply: review.No, Claims: []review.Claim{{Text: "two fixes", Sources: []string{"https://notes.example/1.2.4"}}}}}},
-	}, nil
-}
-
 type commits map[string]github.Commit
 
 func (c commits) Commit(_ context.Context, _, sha string) (github.Commit, error) {
@@ -76,13 +67,28 @@ func newMerging(t *testing.T) *merging {
 	t.Helper()
 	m := &merging{fixture: newFixture(t), doorstep: mergertest.New(t), commits: commits{}, base: mainCommit}
 	m.gitHub.pulls[0].URL = "https://github.example/acme/shop/pull/7"
-	m.options.Verdicts = harmless{}
+	m.options.Verdicts = m.database
 	m.options.Reviews = searching{&m.base}
 	m.options.Enrichers = append(m.options.Enrichers, reversible{facts.Reversible})
 	m.soaked(t)
+	m.approve(t, 7)
 	m.options.Merging = &controller.Merging{Merger: merger.NewClient(m.doorstep.URL, mergertest.TokenFile(t)), Log: m.database, Commits: m.commits, Repositories: []string{strings.ToUpper(repository)}}
 	m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: mainCommit})
 	return m
+}
+
+// approve has a runner approve the pull request as the controller describes it.
+func (m *merging) approve(t *testing.T, number int) {
+	t.Helper()
+	if err := m.database.Release(t.Context(), store.Lease{Name: store.RepositoryLease + repository, Owner: "me"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := storetest.Snapshot(number)
+	snapshot.Pushes = m.gitHub.pushes
+	storetest.Approve(t, m.database, snapshot)
+	if err := m.database.Release(t.Context(), storetest.Lease(t, m.database)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (m *merging) poll(t *testing.T) error {
@@ -121,7 +127,7 @@ func TestAnApprovedChangeIsMerged(t *testing.T) {
 	m := newMerging(t)
 	m.mustPoll(t)
 	asked := m.doorstep.Asked()
-	if len(asked) != 1 || asked[0].HeadSHA != head || asked[0].BaseSHA != mainCommit || asked[0].Migration || asked[0].Reason != "every check of peephole passed, and review 3 supports the merge" || asked[0].PolicyVersion != m.options.Policy.Digest() || asked[0].EvidenceURL != "https://github.example/acme/shop/pull/7#issuecomment-101" {
+	if len(asked) != 1 || asked[0].HeadSHA != head || asked[0].BaseSHA != mainCommit || asked[0].Migration || asked[0].Reason != "every check of peephole passed, and review 1 supports the merge" || asked[0].PolicyVersion != m.options.Policy.Digest() || asked[0].EvidenceURL != "https://github.example/acme/shop/pull/7#issuecomment-101" {
 		t.Fatalf("asked %+v", asked)
 	}
 	if pull := m.doorstep.Pull(pullSeven); pull.MergeCommit == "" || m.requests(t) != "merged:merged" || m.latest(t).outcome != policy.Merge {
@@ -192,7 +198,7 @@ func TestRefusals(t *testing.T) {
 		askedNext int
 	}{
 		"the head moved":              {func(m *merging) { m.doorstep.Open(pullSeven, mergertest.Pull{Head: laterCommit, Base: mainCommit}) }, policy.Hold, 1, 2},
-		"the base moved, seen late":   {func(m *merging) { m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: laterCommit}) }, policy.Hold, 1, 1},
+		"the base moved, seen late":   {func(m *merging) { m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: laterCommit}) }, policy.Hold, 1, 2},
 		"revoked":                     {func(m *merging) { m.doorstep.Revoke() }, policy.Hold, 1, 2},
 		"unknown pull request":        {refuse(http.StatusNotFound, "not_found"), policy.Hold, 1, 2},
 		"checks pending":              {refuse(http.StatusConflict, "checks_pending"), policy.Hold, 1, 2},
@@ -371,7 +377,11 @@ func TestAnUpdateThatWasTakenBackGoesToAPerson(t *testing.T) {
 
 	m := newMerging(t)
 	m.mustPoll(t)
+	if _, err := m.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET head_sha = base_sha; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
 	m.gitHub.pulls[0].Number = 12
+	m.approve(t, 12)
 	m.doorstep.Open(repository+"#12", mergertest.Pull{Head: head, Base: mainCommit})
 	m.mustPoll(t)
 	if got := m.latest(t); got.number != 12 || got.outcome != policy.NeedsPerson || got.codes != "merged-before" || len(m.doorstep.Asked()) != 1 {
@@ -387,6 +397,7 @@ func TestNothingIsAskedWhenAStepBeforeFails(t *testing.T) {
 		"the comment cannot be written": func(m *merging) { m.gitHub.failures["update"] = errDown },
 		"the log cannot be read":        func(m *merging) { m.options.Merging.Log = brokenLog{m.database, "last"} },
 		"earlier merges are unknown":    func(m *merging) { m.options.Merging.Log = brokenLog{m.database, "before"} },
+		"refusals are unknown":          func(m *merging) { m.options.Merging.Log = brokenLog{m.database, "standing"} },
 		"open requests are unknown":     func(m *merging) { m.options.Merging.Log = brokenLog{m.database, "open"} },
 		"the request cannot be written": func(m *merging) { m.options.Merging.Log = brokenLog{m.database, "authorise"} },
 		"there is no comment":           func(m *merging) { m.options.Comment = false },
@@ -425,9 +436,14 @@ func (b brokenLog) LastMergeRequest(ctx context.Context, subject facts.Subject) 
 	return found, known, errors.Join(err, b.fail("last"))
 }
 
-func (b brokenLog) MergedBefore(ctx context.Context, subject facts.Subject, update facts.Update) (int, error) {
-	number, err := b.Store.MergedBefore(ctx, subject, update)
-	return number, errors.Join(err, b.fail("before"))
+func (b brokenLog) StandingRefusal(ctx context.Context, subject facts.Subject, passing []string) (store.MergeRequest, bool, error) {
+	found, known, err := b.Store.StandingRefusal(ctx, subject, passing)
+	return found, known, errors.Join(err, b.fail("standing"))
+}
+
+func (b brokenLog) MergedBefore(ctx context.Context, subject facts.Subject, update facts.Update) (int, bool, error) {
+	number, unsettled, err := b.Store.MergedBefore(ctx, subject, update)
+	return number, unsettled, errors.Join(err, b.fail("before"))
 }
 
 func (b brokenLog) OpenMergeRequests(ctx context.Context, name string) ([]store.MergeRequest, error) {
@@ -435,9 +451,9 @@ func (b brokenLog) OpenMergeRequests(ctx context.Context, name string) ([]store.
 	return found, errors.Join(err, b.fail("open"))
 }
 
-func (b brokenLog) AuthoriseMerge(ctx context.Context, lease store.Lease, decision int64, base string, request merger.Request, updates []facts.Update) (int64, error) {
+func (b brokenLog) AuthoriseMerge(ctx context.Context, lease store.Lease, decision int64, base string, request merger.Request, updates []facts.Update) (store.MergeAttempt, error) {
 	if err := b.fail("authorise"); err != nil {
-		return 0, err
+		return store.MergeAttempt{}, err
 	}
 	return b.Store.AuthoriseMerge(ctx, lease, decision, base, request, updates)
 }
@@ -515,10 +531,10 @@ func (a answering) Ask(ctx context.Context, _ merger.Request) (merger.Answer, er
 }
 
 // brief is an approval that ends soon.
-type brief struct{ harmless }
+type brief struct{ *store.Store }
 
 func (b brief) Verdict(ctx context.Context, subject facts.Subject) (*review.Verdict, error) {
-	verdict, err := b.harmless.Verdict(ctx, subject)
+	verdict, err := b.Store.Verdict(ctx, subject)
 	verdict.ExpiresAt = time.Now().Add(30 * time.Second)
 	return verdict, err
 }
@@ -527,7 +543,7 @@ func TestARequestEndsWithItsApproval(t *testing.T) {
 	t.Parallel()
 
 	m := newMerging(t)
-	m.options.Verdicts = brief{}
+	m.options.Verdicts = brief{m.database}
 	var left time.Duration
 	m.options.Merging.Merger = answering{merger.Answer{State: merger.Merged}, func(ctx context.Context) {
 		end, _ := ctx.Deadline()
@@ -548,5 +564,155 @@ func TestAnAnswerIsKeptWhenPeepholeStops(t *testing.T) {
 	_ = controller.New(m.options).Poll(ctx)
 	if got := m.requests(t); got != "merged:merged" {
 		t.Errorf("requests = %s", got)
+	}
+}
+
+func rejecting(code string) func(http.ResponseWriter) bool {
+	return func(writer http.ResponseWriter) bool {
+		mergertest.Refuse(writer, http.StatusConflict, code, "because")
+		return true
+	}
+}
+
+// TestWhatGoesToAPersonStaysThere comes back to a commit that doorstep refused for good.
+func TestWhatGoesToAPersonStaysThere(t *testing.T) {
+	t.Parallel()
+
+	for name, detour := range map[string]string{
+		"another head in between":   `UPDATE merge_requests SET state = state WHERE false`,
+		"another branch in between": `UPDATE merge_requests SET state = state WHERE false`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			m := newMerging(t)
+			m.doorstep.Before = rejecting("path_protected")
+			m.mustPoll(t)
+			column := map[string]string{"another head in between": "head_sha", "another branch in between": "base_branch"}[name]
+			if _, err := m.pool.Exec(t.Context(), detour+`; ALTER TABLE merge_requests DISABLE TRIGGER USER;
+				INSERT INTO merge_requests (decision_id, repository, number, head_sha, base_branch, base_sha, policy_version, migration, reason, evidence_url, updates, state)
+				SELECT decision_id, repository, number, head_sha, base_branch, base_sha, policy_version, migration, reason, evidence_url, updates, 'refused' FROM merge_requests;
+				UPDATE merge_requests SET `+column+` = 'another' WHERE id = (SELECT max(id) FROM merge_requests); ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
+				t.Fatal(err)
+			}
+			m.mustPoll(t)
+			if got := m.latest(t); got.outcome != policy.NeedsPerson || got.codes != "merge-refused" || len(m.doorstep.Asked()) != 1 {
+				t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+			}
+		})
+	}
+}
+
+func TestANewNumberDoesNotAskAgainForACommitOfAPerson(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.Before = rejecting("path_protected")
+	m.mustPoll(t)
+	m.gitHub.pulls[0].Number = 12
+	m.approve(t, 12)
+	m.mustPoll(t)
+	if got := m.latest(t); got.number != 12 || got.outcome != policy.NeedsPerson || got.codes != "merge-refused" || len(m.doorstep.Asked()) != 1 {
+		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+	}
+}
+
+// gone cannot read one closed pull request.
+type gone struct{ *fakeGitHub }
+
+func (g gone) PullRequest(ctx context.Context, name string, number int) (github.PullRequest, error) {
+	if number == 3 {
+		return github.PullRequest{}, github.ErrNotFound
+	}
+	return g.fakeGitHub.PullRequest(ctx, name, number)
+}
+
+func TestARequestThatCannotBeSettledStopsNothingElse(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.LoseAnswers(true)
+	m.mustPoll(t)
+	if _, err := m.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET number = 3; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	m.options.GitHub = gone{m.gitHub}
+	before := len(m.decisions(t))
+	if err := m.poll(t); err == nil || len(m.decisions(t)) == before {
+		t.Errorf("error = %v, %d new decisions", err, len(m.decisions(t))-before)
+	}
+	if got := m.latest(t); got.outcome != policy.Hold || got.codes != "merge-unsettled" || len(m.doorstep.Asked()) != 1 {
+		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+	}
+}
+
+func TestAMergeByAPersonIsCalledThat(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.Open(pullSeven, mergertest.Pull{Head: head, Base: laterCommit, MergeCommit: laterCommit, MergedOnto: laterCommit})
+	m.commits[laterCommit] = github.Commit{Message: "by hand"}
+	m.mustPoll(t)
+	if text := m.gitHub.comments[101]; strings.Contains(text, "doorstep merged") || !strings.Contains(text, "somebody else merged this as "+laterCommit) {
+		t.Errorf("comment = %s", text)
+	}
+	m.gitHub.pulls[0].Number, m.gitHub.pulls[0].HeadSHA = 12, head
+	m.doorstep.Open(repository+"#12", mergertest.Pull{Head: head, Base: mainCommit})
+	if number, _, err := m.database.MergedBefore(t.Context(), facts.Subject{Repository: repository, Number: 12}, facts.Update{Datasource: facts.Container, Package: "registry.example/web", NewVersion: "1.2.4", NewDigest: "sha256:" + strings.Repeat("b", 64), Files: []string{"deploy/values.yaml"}}); err != nil || number != 0 {
+		t.Errorf("merged before in #%d, %v", number, err)
+	}
+}
+
+// TestABaseThatMovedAfterALostAnswer gets base_moved for a request whose first answer was lost, which can mean that it was merged.
+func TestABaseThatMovedAfterALostAnswer(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.LoseAnswers(true)
+	m.mustPoll(t)
+	m.doorstep.LoseAnswers(false)
+	m.doorstep.Before = rejecting("base_moved")
+	m.mustPoll(t)
+	if got := m.requests(t); got != "open:unanswered,unanswered base_moved" || m.latest(t).outcome != policy.Merge {
+		t.Errorf("requests = %s, decision %+v", got, m.latest(t))
+	}
+}
+
+func TestAMergeThatGitHubDoesNotShowYetIsNoPersonsTask(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	for range 2 {
+		m.mustPoll(t)
+	}
+	if got := m.latest(t); got.outcome != policy.Hold || got.codes != "merge-refused" || len(m.doorstep.Asked()) != 1 {
+		t.Errorf("decision %+v, asked %d times", got, len(m.doorstep.Asked()))
+	}
+}
+
+// exhausted reaches the rate limit when it is asked for a pull request that is not listed.
+type exhausted struct{ *fakeGitHub }
+
+func (e exhausted) PullRequest(ctx context.Context, name string, number int) (github.PullRequest, error) {
+	if number == 3 {
+		return github.PullRequest{}, &github.RateLimitError{Until: time.Now().Add(time.Minute)}
+	}
+	return e.fakeGitHub.PullRequest(ctx, name, number)
+}
+
+func TestTheRateLimitStopsTheSettlingToo(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	m.doorstep.LoseAnswers(true)
+	m.mustPoll(t)
+	if _, err := m.pool.Exec(t.Context(), `ALTER TABLE merge_requests DISABLE TRIGGER USER; UPDATE merge_requests SET number = 3; ALTER TABLE merge_requests ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	m.options.GitHub = exhausted{m.gitHub}
+	before := len(m.decisions(t))
+	var limited *github.RateLimitError
+	if err := m.poll(t); !errors.As(err, &limited) || len(m.decisions(t)) != before {
+		t.Errorf("error = %v, %d new decisions", err, len(m.decisions(t))-before)
 	}
 }

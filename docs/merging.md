@@ -25,7 +25,7 @@ merge:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `merge.enabled` | `false` | Needs `mode: approve`, and the other way round |
-| `merge.url` | none | Address of doorstep. Use `https` unless it is reached inside a network you trust, because the token is sent to it. |
+| `merge.url` | none | Address of doorstep. Use `https` unless it is reached inside a network you trust: whoever can read the token can have doorstep merge anything within its limits. With `http`, `serve` warns at every start, and the token also goes unencrypted through a proxy set in `HTTP_PROXY`. |
 | `merge.token_file` | none | File with the approver's token, read again for every request |
 | `merge.repositories` | none | The repositories in which peephole may ask for merges. Each must be in `repositories` too. The others stay in shadow mode. |
 
@@ -42,7 +42,7 @@ An approval alone is not enough. peephole examines the update a second time, wit
 - names exactly the head commit, the searched commit of the base branch and the policy version of the request,
 - says that a rollback is possible, or the request flags a migration,
 
-and no reviewer holds the commit. The request is written down before it is sent.
+no reviewer holds the commit, and the verdict behind the approval still counts: its review is not void and its runner's token is not revoked. All of this is checked in the transaction that writes the request down. Then it is sent.
 
 `migration` is sent as `true` unless peephole [knows that the update can be rolled back](rollback.md). It is never lowered to get a merge through.
 
@@ -50,25 +50,27 @@ and no reviewer holds the commit. The request is written down before it is sent.
 
 | doorstep says | Then |
 | --- | --- |
-| merged | Done. The comment names the merge commit. |
-| `base_moved` | Hold. The next poll searches the repository again at the new commit of the base branch, and asks again only from that new approval. |
+| merged | Done. The comment names the merge commit and says whether doorstep or somebody else made it. |
+| `base_moved` | Hold. The next poll searches the repository again at the new commit of the base branch, and asks again from that new approval. If it finds the same commit as before, it waits an hour like the others. |
 | `head_moved`, `pull_request_draft`, `pull_request_closed`, `checks_pending`, `checks_failed`, `not_mergeable`, `migration_not_tracked` | Hold, for at least an hour. Then a new approval can ask again. For `migration_not_tracked`, give the app a `migrations` block in doorstep or merge yourself. |
 | `unauthorized`, `forbidden`, `not_found` | The same. It is about peephole's own access: check the token, the list of approvers and the list of apps. |
-| any other refusal, also one that peephole does not know | A person. peephole does not ask again for this commit. |
+| any other refusal, also one that peephole does not know | A person. peephole does not ask again for this commit on this base branch, also if the branch moves away and back or another pull request brings the same commit. |
 | `merged_into_wrong_base`, `merged_onto_moved_base` | **It was merged, but not where it was approved.** A person, at once. The log has an error. |
-| nothing, a `5xx`, or an answer that is not doorstep's | Nobody knows whether it was merged. The next poll sends the same request again if a new approval leads to the same values, which doorstep answers with what happened. Other values wait five minutes, so that doorstep has settled the first request. |
+| nothing, a `5xx`, or an answer that is not doorstep's | Nobody knows whether it was merged. The next poll sends the same request again if a new approval leads to the same values, which doorstep answers with what happened. Other values wait five minutes, so that doorstep has settled the first request. `base_moved` on such a repeat settles nothing, because the base can have moved by this very merge. |
 
-The reason in the comment and in the decision log is `merge-refused`, with doorstep's code and words.
+The reason in the comment and in the decision log is `merge-refused`, with doorstep's code and words. The token is taken out of them, should something in between repeat it.
 
-If the pull request is closed before an answer arrived, peephole asks nobody again. It reads at GitHub whether it was merged, into which branch and onto which commit, and records that.
+**The hour** has two costs. After you repair the token or the list of approvers, updates that were refused before still wait for the rest of it, and a restart does not shorten that. And a refusal that never passes, such as a check that only doorstep requires, is asked again every hour and never becomes a person's task by itself. Watch `refused` below.
 
-**An update that was merged and comes back** was taken back by somebody. If the same version and content is proposed again for the same file in another pull request, it goes to a person with the reason `merged-before`. This covers merges that peephole asked for, not those of people.
+If the pull request is closed before an answer arrived, peephole asks nobody again. It reads at GitHub whether it was merged, into which branch and onto which commit, and records that. If GitHub does not say, the request stays open, the poll counts as failed, and the other pull requests go on.
+
+**An update that was merged and comes back** was taken back by somebody. If the same version and content is proposed again for the same file in another pull request, it goes to a person with the reason `merged-before`. This covers merges by doorstep, not those of people. While it is not known whether the first one was merged, the second waits with the reason `merge-unsettled`.
 
 ## Watch it
 
 Every request and every answer is in the tables `merge_requests` and `merge_answers`, which cannot be changed afterwards, and in the log as `asking for a merge` and `answer to a merge request`.
 
-`peephole_merge_requests_total` counts the answers by `state`: `merged`, `refused`, `misplaced` and `unanswered`. Alert on any `misplaced`, and on `unanswered` without `merged` for an hour.
+`peephole_merge_requests_total` counts the answers by `state`: `merged`, `refused`, `misplaced` and `unanswered`. Alert on any `misplaced`, on `unanswered` without `merged` for an hour, and on `refused` that keeps growing.
 
 ## What remains
 

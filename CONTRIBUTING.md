@@ -30,6 +30,15 @@ Tests that send image files through the real Syft are skipped unless `PEEPHOLE_S
 
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
+The [merge requests](docs/merging.md) are tested against a stand-in for doorstep. To check the contract with the real one, after either side changed it:
+
+```sh
+just doorstep-contract                                  # the default branch of doorstep
+just doorstep-contract ../doorstep some-branch          # a checkout, with a branch, tag or commit
+```
+
+It builds doorstep in a temporary clone, with doorstep's own stand-ins for GitHub and Argo CD, and needs a container engine. It is not part of CI. Correct `internal/merger/mergertest` if the answers differ.
+
 ## Conventions
 
 - Standard library only unless a dependency earns its place.

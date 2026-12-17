@@ -150,7 +150,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	if err != nil {
 		return Preparation{}, fmt.Errorf("collect review material: %w", err)
 	}
-	material.Mentions = found.Mentions
+	material.Mentions, material.Mounted = found.Mentions, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
 	bundle, err := review.NewBundle(snapshot, material)
 	if err != nil {
@@ -250,6 +250,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 // searched is what the repository says about the updates once they are merged.
 type searched struct {
 	Mentions   []review.Mention
+	Mounted    []review.MountedFile
 	Gaps       []review.Gap
 	LeftBehind []review.Obstacle
 
@@ -295,7 +296,7 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 	case err != nil:
 		return searched{}, err
 	}
-	return searched{Mentions: found.Mentions, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
+	return searched{Mentions: found.Mentions, Mounted: found.Mounted, Gaps: found.Gaps, LeftBehind: leftBehind, baseSHA: base}, nil
 }
 
 func addDiff(material *review.Material, files []change.File) {

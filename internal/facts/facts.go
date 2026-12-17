@@ -213,7 +213,10 @@ const (
 // SupersededBy is a version that followed quickly, at SupersededAt.
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
-// content that the version no longer serves.
+// content that the version no longer serves. TagsListed says that the registry
+// listed its tags, TagsUnlisted why not, and Newer which of them follow the
+// version, the highest first. TagMoves says that the policy names the image as
+// one whose tags of two numbers move, so that nothing follows it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
 type Release struct {
@@ -231,6 +234,18 @@ type Release struct {
 	Content      ContentState `json:"content"`
 	ServedDigest string       `json:"served_digest,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
+	TagsListed   bool         `json:"tags_listed,omitempty"`
+	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
+	TagMoves     bool         `json:"tag_moves,omitempty"`
+	Newer        []NewerTag   `json:"newer,omitempty"`
+}
+
+// NewerTag is a higher release in the same line as the version of an update,
+// the same major and minor version with the same suffix. AbsentAt is when
+// peephole last saw the registry without it, and zero if it never did.
+type NewerTag struct {
+	Version  string    `json:"version"`
+	AbsentAt time.Time `json:"absent_at,omitzero"`
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.

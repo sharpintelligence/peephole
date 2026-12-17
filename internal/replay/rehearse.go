@@ -152,6 +152,7 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
+	rules.SettleTags(&snapshot)
 	prepared, err := (&material.Desk{GitHub: answers, Policy: rules}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
 }

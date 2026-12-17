@@ -62,6 +62,7 @@ func TestImagesLeftAtTheOldDefault(t *testing.T) {
 		"named item of a list":      {chart("1.0.0", "", "images: [a/a:1, a/b:5]"), chart("1.1.0", "", "images: [a/a:2, a/b:5]"), []string{"images: [a/a:1, a/b:5]"}, "1.yaml:1 1 tag 1>2"},
 		"another chart, by name":    {old, next, []string{wrapper, "kind: Application\nspec: {source: {chart: other, targetRevision: 1.0.0}}", "a: " + app}, "3.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"},
 		"alias":                     {old, next, []string{"v: &v 3.1.0\nimage: {repository: acme/lantern, tag: *v}"}, "1.yaml:2 3.1.0 appVersion 3.1.0>3.2.0"},
+		"beside a script":           {old, next, []string{"run: |\n  if [ -f a ]; then\n  b: [\nimage: " + app}, "1.yaml:4 3.1.0 appVersion 3.1.0>3.2.0"},
 		"an anchor that has itself": {old, next, []string{"a: &a {b: *a}\nimage: " + app}, "1.yaml:2 3.1.0 appVersion 3.1.0>3.2.0"},
 
 		"moved with the chart":       {old, next, []string{"image: {repository: acme/lantern, tag: 3.2.0}"}, ""},

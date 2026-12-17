@@ -66,6 +66,9 @@ func notesOn(updates []facts.Update) []string {
 		if update.Kind == version.Digest && release.ReplacedUnseen {
 			notes = append(notes, describe(update)+": peephole never saw this tag serve the digest that runs today, so it does not know which of the two is newer")
 		}
+		if len(release.Newer) > 0 {
+			notes = append(notes, alsoListed(update, release.Newer[0]))
+		}
 	}
 	slices.Sort(notes)
 	return slices.Compact(notes)

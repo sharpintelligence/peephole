@@ -37,6 +37,7 @@ const (
 var (
 	errMissing     = errors.New("the registry does not have it")
 	errUnsupported = errors.New("the registry cannot be asked about it")
+	errTooLarge    = errors.New("the answer is too large")
 )
 
 // DockerHub is the address of the API that knows when a tag was pushed.
@@ -53,11 +54,12 @@ type Resolver struct {
 	mutex   sync.Mutex
 	answers map[string]facts.Release
 	indexes map[string][]platformManifest
+	lists   map[imageName]tagList
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
-	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}}
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}, lists: map[imageName]tagList{}}
 }
 
 // WithModules lets the resolver look up Go modules. Without it they are unsupported.
@@ -79,11 +81,18 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if asked.Sub(cached.CheckedAt) < maxAge {
 		return cached, nil
 	}
-	release, err := r.lookup(ctx, update)
-	release.CheckedAt = asked
+	release, err := r.lookup(ctx, update, maxAge)
+	if release.CheckedAt.IsZero() || asked.Before(release.CheckedAt) {
+		release.CheckedAt = asked
+	}
+	var unlisted *unlistedError
 	switch {
 	case err == nil:
 		release.Availability = facts.Available
+	case errors.As(err, &unlisted):
+		release.Availability = facts.Available
+		r.remember(key, release)
+		return release, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
@@ -108,9 +117,9 @@ func cacheKey(update facts.Update) string {
 	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
 }
 
-func (r *Resolver) lookup(ctx context.Context, update facts.Update) (facts.Release, error) {
+func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	if update.Datasource == facts.Container {
-		return r.container(ctx, update)
+		return r.container(ctx, update, maxAge)
 	}
 	if update.Datasource == facts.Helm {
 		return r.helm(ctx, update)
@@ -130,7 +139,15 @@ func (e statusError) Error() string {
 	return fmt.Sprintf("the registry answered %d", int(e))
 }
 
-func (r *Resolver) fetch(ctx context.Context, method, address string, header http.Header) (http.Header, []byte, error) {
+func (r *Resolver) fetch(ctx context.Context, address string, header http.Header) (http.Header, []byte, error) {
+	answered, body, err := r.fetchUpTo(ctx, http.MethodGet, address, header, maxResponseBytes)
+	if errors.Is(err, errTooLarge) {
+		err = fmt.Errorf("%w: %w", errUnsupported, err)
+	}
+	return answered, body, err
+}
+
+func (r *Resolver) fetchUpTo(ctx context.Context, method, address string, header http.Header, limit int) (http.Header, []byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errUnsupported, err)
@@ -144,12 +161,12 @@ func (r *Resolver) fetch(ctx context.Context, method, address string, header htt
 		return nil, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(body) > maxResponseBytes {
-		return nil, nil, fmt.Errorf("%w: the answer is too large", errUnsupported)
+	if len(body) > limit {
+		return nil, nil, errTooLarge
 	}
 	switch response.StatusCode {
 	case http.StatusOK:
@@ -162,7 +179,7 @@ func (r *Resolver) fetch(ctx context.Context, method, address string, header htt
 }
 
 func (r *Resolver) fetchJSON(ctx context.Context, address string, out any) error {
-	_, body, err := r.fetch(ctx, http.MethodGet, address, nil)
+	_, body, err := r.fetch(ctx, address, nil)
 	if err != nil {
 		return err
 	}

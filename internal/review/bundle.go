@@ -55,6 +55,27 @@ type Mention struct {
 	Setting bool   `json:"setting,omitempty"`
 }
 
+// MountedFile is a file of the repository that a container of an updated image
+// mounts, as a whole. When it is Withheld, that is the reason, written by
+// peephole, and Path can also be a directory or a name as it stands in the
+// manifest.
+type MountedFile struct {
+	Path     string `json:"path"`
+	Text     string `json:"text,omitempty"`
+	Withheld string `json:"withheld,omitempty"`
+}
+
+// Lines is the text of the file with the place of each line before it.
+func (f MountedFile) Lines() string {
+	var text strings.Builder
+	number := 0
+	for line := range strings.Lines(f.Text) {
+		number++
+		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", f.Path, number, strings.TrimSuffix(line, "\n"))
+	}
+	return text.String()
+}
+
 // Section is one part of the material.
 type Section string
 
@@ -63,9 +84,10 @@ const (
 	DiffSection     Section = "diff"
 	NotesSection    Section = "release_notes"
 	MentionsSection Section = "mentions"
+	MountedSection  Section = "mounted"
 )
 
-var sectionNames = map[Section]string{DiffSection: "the diff", NotesSection: "the release notes", MentionsSection: "the repository lines"}
+var sectionNames = map[Section]string{DiffSection: "the diff", NotesSection: "the release notes", MentionsSection: "the repository lines", MountedSection: "the mounted files"}
 
 // Gap is something that was left out of the material. Reason is written by
 // peephole. Detail can repeat names chosen by strangers.
@@ -117,11 +139,12 @@ type Content struct {
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established.
+// code established. Mounted is nil if nobody looked for such files.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
 	Mentions     []Mention     `json:"mentions"`
+	Mounted      []MountedFile `json:"mounted"`
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
 	Contents     []Content     `json:"contents"`
@@ -251,7 +274,7 @@ func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 var sectionsOf = map[Question][]Section{
 	ShouldExist:     {NotesSection, MentionsSection},
 	Migrations:      {NotesSection, MentionsSection},
-	BreakingChanges: {NotesSection, MentionsSection},
+	BreakingChanges: {NotesSection, MentionsSection, MountedSection},
 	CompanionPins:   {DiffSection, MentionsSection},
 }
 
@@ -261,6 +284,7 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images and Actions what kinds of update there are.
 type promptData struct {
+	Newer      string
 	Images     bool
 	Actions    bool
 	Settings   bool
@@ -270,6 +294,9 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	Looked     bool
+	Mounted    string
+	Withheld   string
 	Missing    string
 	Incomplete []string
 	Findings   []string
@@ -288,7 +315,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 			data.Incomplete = append(data.Incomplete, entry)
 		}
 	}
-	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material, data.Settings)}
+	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material, data.Settings), MountedSection: describeMounted(material)}
 	for _, finding := range material.Findings {
 		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
@@ -313,7 +340,16 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
+		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
+		withheld, whole := fit(describeWithheld(material))
+		if data.Withheld = withheld; withheld == nothing || !data.Looked {
+			data.Withheld = ""
+		}
+		if !whole {
+			miss(MountedSection, sectionCut)
+		}
 		var details string
 		data.Contents, details = describeContents(material)
 		names, whole := fit(details)
@@ -343,6 +379,21 @@ func describeUpdates(snapshot facts.Snapshot) string {
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
+}
+
+// describeNewer names the newest release of the line of each image that is not at it.
+func describeNewer(snapshot facts.Snapshot) string {
+	var text strings.Builder
+	for index, update := range snapshot.Updates {
+		if len(update.Release.Newer) > 0 {
+			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	fitted, _ := fit(text.String())
+	return fitted
 }
 
 // describeContents lists the facts with the names that belong to them. The
@@ -378,6 +429,26 @@ func describeMentions(material Material, settings bool) string {
 			continue
 		}
 		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
+	}
+	return text.String()
+}
+
+func describeMounted(material Material) string {
+	var text strings.Builder
+	for _, file := range material.Mounted {
+		if file.Withheld == "" {
+			_, _ = fmt.Fprintf(&text, "file: %s\n%s", file.Path, file.Lines())
+		}
+	}
+	return text.String()
+}
+
+func describeWithheld(material Material) string {
+	var text strings.Builder
+	for _, file := range material.Mounted {
+		if file.Withheld != "" {
+			_, _ = fmt.Fprintf(&text, "%s: %s\n", file.Path, file.Withheld)
+		}
 	}
 	return text.String()
 }

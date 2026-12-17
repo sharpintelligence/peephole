@@ -92,9 +92,18 @@ func (o Objection) shownIn(bundle review.Bundle, source string) bool {
 	if !inFile {
 		return strings.Contains(bundle.Questions[index].Text, source)
 	}
-	return slices.ContainsFunc(bundle.Material.Mentions, func(mention review.Mention) bool {
-		return mention.Path == file && first <= mention.Line && mention.Line <= last && strings.Contains(bundle.Questions[index].Text, fmt.Sprintf("%s:%d: ", file, mention.Line))
-	})
+	shows := func(line int) bool {
+		return first <= line && line <= last && strings.Contains(bundle.Questions[index].Text, fmt.Sprintf("%s:%d: ", file, line))
+	}
+	return slices.ContainsFunc(bundle.Material.Mentions, func(mention review.Mention) bool { return mention.Path == file && shows(mention.Line) }) ||
+		slices.ContainsFunc(bundle.Material.Mounted, func(mounted review.MountedFile) bool {
+			for number := range strings.Count(mounted.Lines(), "\n") {
+				if mounted.Path == file && shows(number+1) {
+					return true
+				}
+			}
+			return false
+		})
 }
 
 // readPlace reads a file with lines. Without lines it means the whole file.

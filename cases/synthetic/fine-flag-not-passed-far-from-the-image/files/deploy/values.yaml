@@ -1,0 +1,11 @@
+images:
+  courier:
+    repository: ghcr.io/acme-example/courier
+    tag: v5.3.3@sha256:2472027a7e59bbf8318aa1c0a235106823cdbc4fd2762620c083bbd028f969bb
+courier:
+  replicas: 1
+  extraArgs:
+    - --listen
+    - ":2525"
+    - --name
+    - mail.local

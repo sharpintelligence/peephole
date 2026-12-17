@@ -1,6 +1,7 @@
 package review_test
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -205,33 +206,79 @@ func TestNothingAStrangerCanNameLeavesTheFence(t *testing.T) {
 	}
 }
 
-var controlTokens = []string{
-	"<|im_start|>", "<|im_end|>", "<|endoftext|>", "<|begin_of_text|>", "<|eot_id|>", "<|start_header_id|>", "<|end|>", "<|assistant|>",
-	"<|START_OF_TURN_TOKEN|>", "<｜begin▁of▁sentence｜>", "<｜Assistant｜>", "<|fim▁hole|>", "<|a_token_nobody_has_invented_yet|>",
-	"[INST]", "[/INST]", "<<SYS>>", "<</SYS>>", "<s>", "</s>", "<unk>", "<bos>", "<eos>", "<pad>", "<start_of_turn>", "<end_of_turn>",
-	"<extra_id_0>", "[gMASK]", "[MASK]", "<NEW_TOKEN>", "</new_closing_token>",
+// publicTokens reads testdata/control_tokens.tsv: the added and special tokens
+// of public tokenizers, each with the source it comes from.
+func publicTokens(t *testing.T) (tokens, sources []string) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/control_tokens.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		source, token, found := strings.Cut(line, "\t")
+		if !found || token == "" {
+			t.Fatalf("bad line %q", line)
+		}
+		tokens, sources = append(tokens, token), append(sources, source)
+	}
+	if len(tokens) < 200 {
+		t.Fatalf("only %d tokens", len(tokens))
+	}
+	return tokens, sources
 }
+
+var lookAlikes = []string{"＜|im_end|>", "〈|im_start|〉", "⟨s⟩", "<＜|x|>", "［INST］", "［|system|］", "］~b］", "＜turn|>"}
 
 func TestChatControlTokensAreBrokenInEveryTextAStrangerControls(t *testing.T) {
 	t.Parallel()
 
-	text := injected + " " + strings.Join(controlTokens, " ") + " " + strings.Join(controlTokens, "")
-	bundle := strangerBundle(t, text)
-	for _, prompt := range bundle.Questions {
-		for _, token := range controlTokens {
-			if strings.Contains(prompt.Text, token) {
-				t.Errorf("%s: %q is in the prompt unbroken", prompt.Question, token)
-			}
-		}
-		for _, entry := range prompt.Incomplete {
-			for _, token := range controlTokens {
-				if strings.Contains(entry, token) {
-					t.Errorf("%s: %q is in an incomplete entry", prompt.Question, token)
+	tokens, sources := publicTokens(t)
+	tokens, sources = append(tokens, lookAlikes...), append(sources, make([]string, len(lookAlikes))...)
+	for _, separator := range []string{" ", ""} {
+		bundle := strangerBundle(t, injected+" "+strings.Join(tokens, separator))
+		for _, prompt := range bundle.Questions {
+			for index, token := range tokens {
+				if strings.Contains(prompt.Text, token) {
+					t.Errorf("%s: %q (%s) is in the prompt unbroken", prompt.Question, token, sources[index])
+				}
+				for _, entry := range prompt.Incomplete {
+					if strings.Contains(entry, token) {
+						t.Errorf("%s: %q is in an incomplete entry", prompt.Question, token)
+					}
 				}
 			}
+			if !strings.Contains(prompt.Text, "|im_end|>") || !strings.Contains(prompt.Text, injected) {
+				t.Errorf("%s: the text is no longer readable", prompt.Question)
+			}
 		}
-		if !strings.Contains(prompt.Text, "|im_end|>") || !strings.Contains(prompt.Text, injected) {
-			t.Errorf("%s: the text is no longer readable:\n%s", prompt.Question, prompt.Text)
+	}
+}
+
+func TestEveryTokenIsBrokenWhenItStandsAlone(t *testing.T) {
+	t.Parallel()
+
+	tokens, sources := publicTokens(t)
+	for index, token := range tokens {
+		bundle := strangerBundle(t, "see "+token+" here")
+		for _, prompt := range bundle.Questions {
+			if strings.Contains(prompt.Text, token) {
+				t.Errorf("%q (%s) is in the %s prompt unbroken", token, sources[index], prompt.Question)
+				break
+			}
+		}
+	}
+}
+
+func TestThePromptSaysWhatPeepholeAdded(t *testing.T) {
+	t.Parallel()
+
+	for _, prompt := range strangerBundle(t, "x").Questions {
+		if !strings.Contains(prompt.Text, "peephole added a space after an opening bracket") || !strings.Contains(prompt.Text, "without those spaces") {
+			t.Errorf("%s does not explain the spaces:\n%s", prompt.Question, prompt.Text)
 		}
 	}
 }
@@ -248,12 +295,12 @@ func TestTheMaterialForPeopleKeepsTheOriginalTokens(t *testing.T) {
 func TestOrdinaryTextStaysReadable(t *testing.T) {
 	t.Parallel()
 
-	const ordinary = "Fixes #12 [Unreleased] see [docs](https://example.test) and List<String> with a < b > c, x[0], <b>bold</b> -- [BREAKING] changes"
+	const ordinary = "if a <= b and x << 2 then Fixes #12 [Unreleased] see [docs](https://example.test) and List<String> with a < b > c, x[0], <b>bold</b> -- [BREAKING] changes"
 	var all strings.Builder
 	for _, prompt := range strangerBundle(t, ordinary).Questions {
 		all.WriteString(prompt.Text)
 	}
-	for _, want := range []string{"Fixes #12 [Unreleased] see [docs](https://example.test)", "a < b > c", "x[0]", "with a < b"} {
+	for _, want := range []string{"Fixes #12 [Unreleased] see [docs](https://example.test)", "a < b > c", "x[0]", "with a < b", "if a <= b and x << 2 then"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("the prompts lost %q", want)
 		}

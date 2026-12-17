@@ -244,3 +244,32 @@ func TestSchemaNamesTheSameFields(t *testing.T) {
 		}
 	}
 }
+
+func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
+	t.Parallel()
+
+	for source, want := range map[string]string{
+		"app/[ ID]/x.yaml:3":                   "app/[ID]/x.yaml:3",
+		"src/< PASSWORD>.go:7":                 "src/<PASSWORD>.go:7",
+		"https://example.test/a/[ INST]/notes": "https://example.test/a/[INST]/notes",
+		"deploy/web.yaml:3":                    "deploy/web.yaml:3",
+		"app/［ ID］/x.yaml:3":                   "app/［ID］/x.yaml:3",
+		"app/］ ~b］/x.yaml:3":                   "app/］~b］/x.yaml:3",
+	} {
+		changed := document()
+		answersOf(changed)["migrations"] = answer("no", claims(source))
+		report, err := review.ParseReport(encode(t, changed), review.Questions())
+		if err != nil || len(report.Answers[review.Migrations].Claims[0].Sources) != 1 || report.Answers[review.Migrations].Claims[0].Sources[0] != want {
+			t.Errorf("%q: %+v, %v", source, report.Answers[review.Migrations].Claims, err)
+		}
+	}
+	for _, source := range []string{"app/x y.yaml:3", "app/[ ab]/x.yaml:3", "app/ [ID]/x.yaml:3", "app/<  PASSWORD>.go:1", "app/[ ID ]/x.yaml:3"} {
+		changed := document()
+		changed["recommendation"] = "hold"
+		answersOf(changed)["migrations"] = answer("no", claims(source))
+		report, err := review.ParseReport(encode(t, changed), review.Questions())
+		if err != nil || len(report.Answers[review.Migrations].Claims[0].Sources) != 0 {
+			t.Errorf("%q must stay refused: %+v, %v", source, report.Answers[review.Migrations].Claims, err)
+		}
+	}
+}

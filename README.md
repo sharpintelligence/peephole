@@ -21,7 +21,7 @@ peephole config validate --config config.yaml
 peephole serve --config config.yaml
 ```
 
-It needs a Postgres database and read access to the repositories. Container images are scanned by a separate worker. See the [configuration reference](docs/configuration.md), [how to run a reviewer](docs/runners.md), [how to measure one on recorded updates](docs/replay.md), [how it decides](docs/architecture.md), [image scans](docs/scanning.md), [which updates cannot be rolled back](docs/rollback.md) and [the weekly report](docs/report.md).
+It needs a Postgres database and read access to the repositories. Releases publish three container images: `peephole`, `peephole-render-worker` (renders charts and kustomizations in a sandbox) and `peephole-scan-worker` (scans container images), all under `ghcr.io/sharpintelligence`, signed, with an SBOM and provenance. Container images are scanned by a separate worker. See the [configuration reference](docs/configuration.md), [how to run a reviewer](docs/runners.md), [how to measure one on recorded updates](docs/replay.md), [how it decides](docs/architecture.md), [image scans](docs/scanning.md), [which updates cannot be rolled back](docs/rollback.md) and [the weekly report](docs/report.md).
 
 ## Build and test
 
@@ -33,6 +33,7 @@ just check      # format, vet, lint, actionlint, tidy, tests
 just coverage   # tests with the 95% coverage gate CI enforces
 just build      # writes bin/peephole
 just image      # container image, needs docker
+just render-worker-image
 just scan-worker-image
 just vuln       # govulncheck
 ```

@@ -36,8 +36,10 @@ type ChangeKind string
 // Kinds of change. OtherProperties means another type, mode, owner or group.
 // Unlisted is a file of an updated package that does not have the checksum
 // its package database lists, or has none there. Redirected is a link of an
-// updated package that leads to anything but a file of the same package, or
-// any link that leads nowhere now and did not before. Claimed is a path that
+// updated package that leads to anything but a file of the same package whose
+// name begins with its own, or any link that leads nowhere now and did not
+// before. Missing is a file that an updated package lists and the image does
+// not have. Claimed is a path that
 // belonged to another package or to none before.
 const (
 	Added           ChangeKind = "added"
@@ -46,6 +48,7 @@ const (
 	OtherProperties ChangeKind = "properties"
 	Unlisted        ChangeKind = "unlisted"
 	Redirected      ChangeKind = "redirected"
+	Missing         ChangeKind = "missing"
 	Claimed         ChangeKind = "claimed"
 )
 
@@ -77,7 +80,7 @@ const (
 
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
-	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Claimed,
+	Added, Removed, OtherContent, OtherProperties, Unlisted, Redirected, Missing, Claimed,
 	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty,
 }
 
@@ -193,7 +196,31 @@ func CompareFiles(before, after *Image, moved map[string]bool) (changed []FileCh
 			changed = append(changed, FileChange{Path: name, How: how})
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(current.claimed)) {
+		if _, known := paths[name]; !known && name != rootDirectory && current.lacks(name, old, moved) {
+			changed = append(changed, FileChange{Path: name, How: Missing})
+		}
+	}
 	return changed, replaced
+}
+
+const rootDirectory = "/"
+
+// leftOut matches what small images leave out on purpose.
+var leftOut = regexp.MustCompile(`^/usr/share/(?:doc|man|info|locale|lintian)/`)
+
+// lacks reports whether an updated package lists a path that neither image
+// has, unless the same package did so before.
+func (s side) lacks(name string, old side, moved map[string]bool) bool {
+	if leftOut.MatchString(name) {
+		return false
+	}
+	for owner := range s.claimed[name] {
+		if _, before := old.claimed[name][owner]; moved[owner] && !before {
+			return true
+		}
+	}
+	return false
 }
 
 // Debian creates both of these in some builds and not in others.
@@ -319,7 +346,8 @@ func (p comparedPath) changed() ChangeKind {
 }
 
 // byItsPackage explains a file that has the checksum its package lists, and a
-// link to such a file of the same package in the given directory. Anything
+// link to such a file of the same package in the given directory, if its name
+// begins with that of the link, as libz.so.1.3 does for libz.so.1. Anything
 // else, such as a device or a pipe, is never explained.
 func (p comparedPath) byItsPackage(directory string) ChangeKind {
 	switch p.after.entry.Type {
@@ -329,7 +357,8 @@ func (p comparedPath) byItsPackage(directory string) ChangeKind {
 		}
 		return Unlisted
 	case Link:
-		if found, ofPackage := p.after.linkedFile(p.name); ofPackage && found == directory {
+		found, ofPackage := p.after.linkedFile(p.name)
+		if ofPackage && found == directory && strings.HasPrefix(path.Base(p.after.entry.Target), path.Base(p.name)) {
 			return byUpdate
 		}
 		return Redirected

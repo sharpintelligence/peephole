@@ -451,12 +451,31 @@ func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
 		change func(*debianImage)
 		want   string
 	}{
-		"library of the next version":   {func(*debianImage) {}, ""},
-		"link leads to a program":       {at(link, imageFile{link: "/usr/bin/true"}), "/" + link + " (redirected)"},
-		"link leads to another package": {at(link, imageFile{link: "../../bin/bash"}), "/" + link + " (redirected)"},
-		"link leads to nothing":         {at(link, imageFile{link: "libfoo.so.1.2.3"}), "/" + link + " (redirected)"},
-		"checker becomes a link":        {at(checker, imageFile{link: "true"}), "/" + checker + " (properties)"},
-		"link becomes a file":           {at(link, program("evil")), "/" + link + " (properties)"},
+		"library of the next version":                  {func(*debianImage) {}, ""},
+		"link leads to a program":                      {at(link, imageFile{link: "/usr/bin/true"}), "/" + link + " (redirected)"},
+		"link leads to another package":                {at(link, imageFile{link: "../../bin/bash"}), "/" + link + " (redirected)"},
+		"link leads to another program of its package": {at(link, imageFile{link: "libm.so.6"}), "/" + link + " (redirected)"},
+		"checker leads to another program of its package": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], "usr/bin/yes")
+			current.files["usr/bin/yes"], current.forged["usr/bin/check"] = program("yes"), imageFile{link: "yes"}
+		}, "/usr/bin/check (redirected)"},
+		"update brings a file that is not there": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], libraries+"libnew.so.1")
+		}, "/" + libraries + "libnew.so.1 (missing)"},
+		"file of the update is taken away in a layer": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], "usr/bin/audit")
+			current.files["usr/bin/audit"] = program("audit")
+			current.above = map[string]imageFile{"usr/bin/.wh.audit": {mode: 0o644}}
+		}, "/usr/bin/audit (missing)"},
+		"next library is taken away in a layer": {func(current *debianImage) {
+			current.above = map[string]imageFile{libraries + ".wh.libfoo.so.1.2.4": {mode: 0o644}}
+		}, "/" + second + " (missing)"},
+		"documentation is left out": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], "usr/share/doc/libc6/NEWS.gz", "usr/share/man/man1/verify.1.gz")
+		}, ""},
+		"link leads to nothing":  {at(link, imageFile{link: "libfoo.so.1.2.3"}), "/" + link + " (redirected)"},
+		"checker becomes a link": {at(checker, imageFile{link: "true"}), "/" + checker + " (properties)"},
+		"link becomes a file":    {at(link, program("evil")), "/" + link + " (properties)"},
 		"checker becomes a directory": {func(current *debianImage) {
 			delete(current.files, checker)
 			current.forged[checker+"/"] = imageFile{mode: 0o755}
@@ -492,7 +511,9 @@ func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
 			images := []*debianImage{smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")}
 			for index, version := range []string{first, second} {
 				image := images[index]
-				image.owned["libc6"] = append(image.owned["libc6"], version, link, checker)
+				image.owned["libc6"] = append(image.owned["libc6"], version, link, checker, "usr/bin/check", "usr/share/left/out")
+				image.files["usr/bin/check-1"], image.files["usr/bin/check"] = program("check"), imageFile{link: "check-1"}
+				image.owned["libc6"] = append(image.owned["libc6"], "usr/bin/check-1")
 				image.files[version], image.files[link], image.files[checker] = program(version), imageFile{link: filepath.Base(version)}, program(fmt.Sprint("verify", index))
 				image.packages["coreutils"], image.owned["coreutils"] = "9.7-3", []string{"usr/bin/true"}
 				image.files["usr/bin/true"] = program("true")

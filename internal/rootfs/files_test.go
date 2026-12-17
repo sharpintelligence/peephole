@@ -165,16 +165,17 @@ func TestWhereALinkOfAnUpdatedPackageMayLead(t *testing.T) {
 	image := func(target string) *rootfs.Image {
 		made := tree(map[string]rootfs.Entry{
 			"/usr/lib/libz.so.1.2": regular("2"), "/usr/lib/libz.so.1.3": regular("3"), "/usr/lib/z/libz.so.1.3": regular("3"), "/usr/lib/libother.so.1": regular("o"),
-			"/usr/lib/unlisted.so": regular("u"), "/usr/lib/changed.so": regular("c"), "/usr/lib/libz.so": {Type: rootfs.Link, Target: "libz.so.1.2", Checksums: []string{"sum of link"}},
-			"/usr/lib/device": {Type: "CharacterDevice"}, "/usr/lib/z": {Type: rootfs.Directory},
+			"/usr/lib/libz.so.1.unlisted": regular("u"), "/usr/lib/libz.so.1.changed": regular("c"), "/usr/lib/verify": regular("v"), "/usr/lib/libz.so": regular("s"), "/usr/lib/libz.so.1.link": {Type: rootfs.Link, Target: "libz.so.1.2", Checksums: []string{"sum of link"}},
+			"/usr/lib/libz.so.1.device": {Type: "CharacterDevice"}, "/usr/lib/libz.so.1.d": {Type: rootfs.Directory}, "/usr/lib/z": {Type: rootfs.Directory}, "/usr/lib/libz.so.1.other": regular("o"),
 		})
 		for path, sum := range map[string]string{
-			link: "", "/usr/lib/libz.so.1.2": "sum of 2", "/usr/lib/libz.so.1.3": "sum of 3", "/usr/lib/z/libz.so.1.3": "sum of 3", "/usr/lib/unlisted.so": "", "/usr/lib/changed.so": "sum of x",
-			"/usr/lib/libz.so": "sum of link", "/usr/lib/device": "", "/usr/lib/z": "",
+			link: "", "/usr/lib/libz.so.1.2": "sum of 2", "/usr/lib/libz.so.1.3": "sum of 3", "/usr/lib/z/libz.so.1.3": "sum of 3", "/usr/lib/libz.so.1.unlisted": "", "/usr/lib/libz.so.1.changed": "sum of x", "/usr/lib/verify": "sum of v", "/usr/lib/libz.so": "sum of s",
+			"/usr/lib/libz.so.1.link": "sum of link", "/usr/lib/libz.so.1.device": "", "/usr/lib/libz.so.1.d": "", "/usr/lib/z": "",
 		} {
 			made.Own(path, "deb:zlib", sum)
 		}
 		made.Own("/usr/lib/libother.so.1", "deb:other", "sum of o")
+		made.Own("/usr/lib/libz.so.1.other", "deb:other", "sum of o")
 		if target != "" {
 			made.Add(link, rootfs.Entry{Type: rootfs.Link, Target: target})
 		}
@@ -188,19 +189,22 @@ func TestWhereALinkOfAnUpdatedPackageMayLead(t *testing.T) {
 		"next version, whole path":         {"/usr/lib/libz.so.1.2", "/usr/lib/libz.so.1.3", ""},
 		"next version, long way":           {"libz.so.1.2", "../lib/./libz.so.1.3", ""},
 		"another directory":                {"libz.so.1.2", "z/libz.so.1.3", rootfs.Redirected},
-		"file of another package":          {"libz.so.1.2", "libother.so.1", rootfs.Redirected},
-		"file that has no checksum":        {"libz.so.1.2", "unlisted.so", rootfs.Redirected},
-		"file with another checksum":       {"libz.so.1.2", "changed.so", rootfs.Redirected},
-		"another link":                     {"libz.so.1.2", "libz.so", rootfs.Redirected},
-		"device":                           {"libz.so.1.2", "device", rootfs.Redirected},
-		"directory":                        {"libz.so.1.2", "z", rootfs.Redirected},
-		"nothing":                          {"libz.so.1.2", "gone.so", rootfs.Redirected},
+		"file of another package":          {"libz.so.1.2", "libz.so.1.other", rootfs.Redirected},
+		"file that has no checksum":        {"libz.so.1.2", "libz.so.1.unlisted", rootfs.Redirected},
+		"file with another checksum":       {"libz.so.1.2", "libz.so.1.changed", rootfs.Redirected},
+		"another link":                     {"libz.so.1.2", "libz.so.1.link", rootfs.Redirected},
+		"device":                           {"libz.so.1.2", "libz.so.1.device", rootfs.Redirected},
+		"directory":                        {"libz.so.1.2", "libz.so.1.d", rootfs.Redirected},
+		"nothing":                          {"libz.so.1.2", "libz.so.1.gone", rootfs.Redirected},
+		"another file of the package":      {"libz.so.1.2", "verify", rootfs.Redirected},
+		"file with a shorter name":         {"libz.so.1.2", "libz.so", rootfs.Redirected},
+		"new, another file of the package": {"", "verify", rootfs.Redirected},
 		"itself":                           {"libz.so.1.2", "libz.so.1", rootfs.Redirected},
 		"it led to another package before": {"libother.so.1", "libz.so.1.3", rootfs.Redirected},
 		"it led to nothing before":         {"gone.so", "libz.so.1.3", rootfs.Redirected},
 		"new":                              {"", "libz.so.1.3", ""},
 		"new, to another directory":        {"", "z/libz.so.1.3", rootfs.Redirected},
-		"new, to another package":          {"", "libother.so.1", rootfs.Redirected},
+		"new, to another package":          {"", "libz.so.1.other", rootfs.Redirected},
 	} {
 		changed, _ := rootfs.CompareFiles(image(test.before), image(test.after), map[string]bool{"deb:zlib": true, "deb:other": true})
 		changed = slices.DeleteFunc(changed, func(change rootfs.FileChange) bool { return change.Path != link })
@@ -253,6 +257,43 @@ func TestAFileTakenAwayFromAnUpdatedPackage(t *testing.T) {
 		}
 		if changed, replaced := rootfs.CompareFiles(before, after, moved); replaced != test.want || test.want == 0 && changed[0].How != rootfs.Removed {
 			t.Errorf("%s: changed = %+v, %d replaced", name, changed, replaced)
+		}
+	}
+}
+
+func TestAFileThatAnUpdatedPackageListsAndTheImageLacks(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		path          string
+		before, after string
+		missing       bool
+	}{
+		"new in the list":                     {"/usr/lib/x", "", "deb:moved", true},
+		"setting":                             {"/etc/x", "", "deb:moved", true},
+		"listed and missing before":           {"/usr/lib/x", "deb:moved", "deb:moved", false},
+		"another package listed it before":    {"/usr/lib/x", "deb:kept", "deb:moved", true},
+		"package that was not updated":        {"/usr/lib/x", "", "deb:kept", false},
+		"documentation":                       {"/usr/share/doc/a/x", "", "deb:moved", false},
+		"manual":                              {"/usr/share/man/x", "", "deb:moved", false},
+		"info":                                {"/usr/share/info/x", "", "deb:moved", false},
+		"translation":                         {"/usr/share/locale/x", "", "deb:moved", false},
+		"exceptions of lintian":               {"/usr/share/lintian/x", "", "deb:moved", false},
+		"something that only looks like that": {"/usr/share/docker/x", "", "deb:moved", true},
+		"documentation elsewhere":             {"/opt/usr/share/doc/x", "", "deb:moved", true},
+		"the root directory":                  {"/", "", "deb:moved", false},
+	} {
+		before, after := tree(nil), tree(nil)
+		if test.before != "" {
+			before.Own(test.path, test.before, "sum of x")
+		}
+		after.Own(test.path, test.after, "sum of x")
+		var want []rootfs.FileChange
+		if test.missing {
+			want = []rootfs.FileChange{{Path: test.path, How: rootfs.Missing}}
+		}
+		if changed, _ := rootfs.CompareFiles(before, after, map[string]bool{"deb:moved": true}); !slices.Equal(changed, want) {
+			t.Errorf("%s: changed = %+v, want %+v", name, changed, want)
 		}
 	}
 }

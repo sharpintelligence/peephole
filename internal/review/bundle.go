@@ -24,6 +24,7 @@ const (
 	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
+	paragraphsLimit    = 2 * promptSectionLimit
 	maxParts           = 8
 	maxNoteParts       = 4
 	moreAbove          = "[more lines stand directly above and are not shown]\n"
@@ -304,13 +305,13 @@ func (b Bundle) Obstacles() []Obstacle {
 // NewBundles adds a prompt for every question that code has not answered. The
 // questions about release notes are asked again for every part of them. Other
 // lines of the repository get parts of their own, which only ask whether the
-// update should be made. With more than fits into all parts, all bundles have
+// update should be made and do not repeat the mentions of the first parts. With more than fits into all parts, all bundles have
 // a gap.
 func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
-	notes := divide(material.ReleaseNotes, describeNote)
+	notes := divide(material.ReleaseNotes, describeNote, promptSectionLimit)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
-		for _, part := range divide(paragraphsOf(material.OtherLines), describeParagraph) {
+		for _, part := range divide(paragraphsOf(material.OtherLines), describeParagraph, paragraphsLimit) {
 			lines = append(lines, slices.Concat(part...))
 		}
 	}
@@ -342,7 +343,7 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 			return nil, err
 		}
 	}
-	material.ReleaseNotes = []ReleaseNote{}
+	material.ReleaseNotes, material.Mentions = []ReleaseNote{}, []Mention{}
 	for _, part := range lines {
 		material.OtherLines = part
 		if err := add(material, []Question{ShouldExist}); err != nil {
@@ -373,12 +374,12 @@ func newBundle(snapshot facts.Snapshot, material Material, questions []Question,
 // divide puts as many entries into each part as fit a prompt, in their order.
 // A release is never divided, because a heading can be about what stands far
 // below it. One that does not fit by itself is cut later.
-func divide[Entry any](entries []Entry, describe func(Entry) string) [][]Entry {
+func divide[Entry any](entries []Entry, describe func(Entry) string, limit int) [][]Entry {
 	parts := [][]Entry{nil}
 	used := 0
 	for _, entry := range entries {
 		size := len(readable(describe(entry)))
-		if used > 0 && used+size > promptSectionLimit {
+		if used > 0 && used+size > limit {
 			parts, used = append(parts, nil), 0
 		}
 		last := len(parts) - 1
@@ -468,7 +469,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	if len(material.OtherLines) > 0 {
 		var whole bool
-		if data.OtherLines, whole = fit(describeOthers(material.OtherLines)); !whole {
+		if data.OtherLines, whole = fitWithin(describeOthers(material.OtherLines), paragraphsLimit); !whole {
 			miss(MentionsSection, sectionCut)
 		}
 	}
@@ -605,7 +606,7 @@ func paragraphsOf(lines []Mention) [][]Mention {
 	for index, line := range lines {
 		length := len(readable(describeParagraph([]Mention{line})))
 		follows := index > 0 && lines[index-1].Path == line.Path && lines[index-1].Line+1 == line.Line
-		if !follows || size+length > promptSectionLimit {
+		if !follows || size+length > paragraphsLimit {
 			if last := len(found) - 1; follows {
 				found[last][len(found[last])-1].More.Below, line.More.Above = true, true
 			}
@@ -689,12 +690,14 @@ func readable(text string) string {
 
 // fit makes text readable and short enough for a prompt. It reports false
 // when anything was left out, here or before.
-func fit(text string) (fitted string, whole bool) {
+func fit(text string) (fitted string, whole bool) { return fitWithin(text, promptSectionLimit) }
+
+func fitWithin(text string, limit int) (fitted string, whole bool) {
 	text = readable(strings.TrimSpace(text))
 	if text == "" {
 		return nothing, true
 	}
-	fitted = Cut(text, promptSectionLimit)
+	fitted = Cut(text, limit)
 	return fitted, !strings.Contains(fitted, cutNote)
 }
 

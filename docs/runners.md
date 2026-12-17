@@ -216,7 +216,7 @@ Lines with a name or the word are shown whole, whatever their length. A line aro
 Two things are divided into parts when they do not fit one prompt (48 KiB):
 
 - <a id="long-release-notes"></a>**Long release notes**, by whole releases. Every part has the questions about release notes. `companion_pins` is asked only with the first.
-- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They also have `mentions`, and no release notes.
+- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 96 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before.
 
 Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 
@@ -228,7 +228,7 @@ While you upgrade from a version without parts and a replica of it still runs, t
 
 An update that needs more than 4 parts for its release notes or 8 in all, or has a release that does not fit by itself, goes to a person.
 
-**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 8 parts has 11 prompts, or 17 if 4 parts have release notes. A prompt with paragraphs has up to 48 KiB of them and repeats `mentions`, which can be as much again.
+**What it costs:** each question is one prompt. A review in one part has at most 4. Every further part with release notes has at most 3, every part with paragraphs 1. A review of 8 parts has 11 prompts, or 17 if 4 parts have release notes. A prompt with paragraphs has up to 96 KiB of them.
 
 ### When something is missing
 

@@ -130,7 +130,7 @@ func TestNoLineWithTheWordIsLeftOut(t *testing.T) {
 	for _, bundle := range bundles {
 		lines += len(bundle.Material.OtherLines)
 	}
-	if len(bundles) != 4 || lines != want {
+	if len(bundles) != 3 || lines != want {
 		t.Errorf("%d parts with %d lines, want %d", len(bundles), lines, want)
 	}
 }
@@ -339,9 +339,9 @@ func TestWhereAnImageIsNamed(t *testing.T) {
 func TestMoreLinesWithAWordThanPartsAreCounted(t *testing.T) {
 	t.Parallel()
 
-	const lines = 8000
+	const lines = 16000
 	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": "image: postgres:18.7-alpine", "big.md": strings.Repeat("the store of the shop is called postgres and nothing else is\n\n", lines)})
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (8001 lines)") {
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "are more than can be read in parts (16001 lines)") {
 		t.Errorf("obstacles %q", found.obstacles)
 	}
 }

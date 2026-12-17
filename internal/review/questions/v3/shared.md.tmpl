@@ -49,7 +49,8 @@ Never counted on to be here, and not reported as missing: the other steps and ot
 BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}
-{{if .NotShown}}
+{{template "notshown" .}}{{end}}
+{{define "notshown"}}{{if .NotShown}}
 These files name {{if .Images}}the image{{else}}the action{{end}} or use a word of its name and cannot be shown, each with the reason:
 BEGIN UNTRUSTED {{.Fence}}
 {{.NotShown}}
@@ -64,7 +65,7 @@ Does anything here speak against this update now, or ask for something to be don
 BEGIN UNTRUSTED {{.Fence}}
 {{.OtherLines}}
 END UNTRUSTED {{.Fence}}
-{{end}}{{end}}
+{{template "notshown" .}}{{end}}{{end}}
 {{define "mounted"}}{{if .Looked}}
 Files of this repository that a container of the updated image is given, the way they are once the update is merged. peephole looks for them only in the files with the new image:
 - In a Compose file: bind mounts, configs and environment files of the service. Their paths are read from the directory of this file. With several Compose files, Compose reads all paths from the directory of the first.

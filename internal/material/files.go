@@ -37,7 +37,6 @@ type kept struct {
 	commit  string
 	held    map[string]bool
 	extra   map[string][]byte
-	size    int
 }
 
 // needed lists the objects of the files that are searched.
@@ -96,6 +95,10 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 		}
 		missing = store.lacks(objects)
 	}
+	if d.kept == nil {
+		d.kept = map[string]*kept{}
+	}
+	d.kept[repository] = store
 	if len(store.extra)+len(missing) > maxFetchedAfter {
 		store.forget(objects)
 	}
@@ -105,29 +108,28 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 	if store.extra == nil {
 		store.extra = map[string][]byte{}
 	}
+	size := 0
+	for _, content := range store.extra {
+		size += len(content)
+	}
 	for _, object := range missing {
 		content, err := d.GitHub.Blob(ctx, repository, object)
 		if err != nil {
 			return nil, err
 		}
-		if store.size += len(content); store.size > maxFetchedBytes {
+		if size += len(content); size > maxFetchedBytes {
 			delete(d.kept, repository)
 			return nil, errTooLarge
 		}
 		store.extra[object] = content
 	}
-	if d.kept == nil {
-		d.kept = map[string]*kept{}
-	}
-	d.kept[repository] = store
 	return store, nil
 }
 
 // forget drops the files that were read one by one and are not among objects.
 func (k *kept) forget(objects map[string]bool) {
-	for object, content := range k.extra {
+	for object := range k.extra {
 		if !objects[object] {
-			k.size -= len(content)
 			delete(k.extra, object)
 		}
 	}

@@ -481,6 +481,9 @@ func TestAnUnusableArchiveIsAnObstacle(t *testing.T) {
 	if found := collect(t, &fakeGitHub{failures: map[string]error{"archive": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
 		t.Errorf("obstacles = %q", found.obstacles)
 	}
+	if found := collect(t, &fakeGitHub{failures: map[string]error{"tree": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
 }
 
 func TestAFailureIsTriedAgainLater(t *testing.T) {
@@ -627,6 +630,9 @@ func TestTheRepositoryIsSearchedAgainWhenTheBaseMoves(t *testing.T) {
 			decision, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot)
 			if decision.Outcome != test.outcome || (err != nil) != test.failed || reviews.voided != test.voided || gitHub.blobs-first != test.blobs || gitHub.archives != 1 {
 				t.Errorf("outcome %q, error %v, %d voided, %d files and %d archives read", decision.Outcome, err, reviews.voided, gitHub.blobs-first, gitHub.archives)
+			}
+			if last := decision.Reasons; name == "the same file changed" && last[len(last)-1].Code != policy.BaseChanged {
+				t.Errorf("reasons = %+v", last)
 			}
 			if test.failed || test.voided > 0 {
 				return

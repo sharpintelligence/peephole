@@ -172,6 +172,8 @@ Some updates are not offered at all and go to a person:
 
 peephole looks again after six hours.
 
+An update is also held, with the reason `base-changed`, while it is not known [what its merge will contain](architecture.md#what-the-merge-will-contain).
+
 When the base branch moves, the repository is searched again: at the next poll for a review that waits, and always before an approval counts. If the result differs from what the reviewer was shown, the review and its approval are void and the update is reviewed again.
 
 `gaps` lists what is missing, and each question names what concerns it in `incomplete`. Both are empty in a review that is offered, unless something changed since. A question with an entry in `incomplete` cannot support `merge`, and its prompt says so outside the untrusted text.

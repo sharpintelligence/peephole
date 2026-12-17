@@ -85,6 +85,7 @@ A case is a directory. Keep cases from private repositories in a private place a
 | `files/` or `files.tar.gz` | The whole repository at the head commit |
 | `scans.json` | The [image scans](scanning.md#scan-api), if there are any |
 | `before/` | Rarely needed: the whole earlier content of changed files whose diff is missing |
+| `moved/` | Only if the base branch moved: the files that are new or different there, with `pull_request.base.moved_to` |
 
 ```yaml
 version: 1
@@ -141,7 +142,8 @@ release_notes:
 | `as_of` | The moment all facts are from. A fact with a later date is an error. |
 | `decided_at` | When the decision is made, if later. Set it to after the soak to see what happens then. Scans count as renewed in between. |
 | `pull_request` | Set `head.repository` only if the branch is in another repository. `description` is optional. `draft` and `conflicts` are `false` unless set. |
-| `files` | One of `directory`, `archive`, both next to `case.yaml`, or `clone`: the path of a local clone that has the head commit. Nothing but that commit is read from it. The merge into the base branch is taken to have the same files. |
+| `files` | One of `directory`, `archive`, both next to `case.yaml`, or `clone`: the path of a local clone that has the head commit. Nothing but that commit is read from it. The merge into the base branch has the same files, unless the base branch moved. |
+| `pull_request.base.moved_to` | Optional. The commit the base branch is at by now. The directory `moved` next to `case.yaml` then holds each file that is new or different there, with its path. Files that were removed cannot be shown. |
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |

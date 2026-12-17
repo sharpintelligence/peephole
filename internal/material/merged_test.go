@@ -136,7 +136,8 @@ func (c comparing) Compare(_ context.Context, _, base, _ string) (github.Compari
 // sized has files of the given sizes, whose content is short.
 type sized struct {
 	*fakeGitHub
-	sizes []int64
+	sizes   []int64
+	fetched int
 }
 
 func (s sized) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
@@ -147,7 +148,9 @@ func (s sized) Tree(context.Context, string, string) ([]github.TreeEntry, error)
 	return entries, nil
 }
 
-func (s sized) Blob(context.Context, string, string) ([]byte, error) { return []byte("x"), nil }
+func (s sized) Blob(context.Context, string, string) ([]byte, error) {
+	return make([]byte, s.fetched), nil
+}
 
 func TestPartsOfTheBranchThatAreAlreadyInTheBase(t *testing.T) {
 	t.Parallel()
@@ -248,6 +251,9 @@ func TestLimitsOfTheSearch(t *testing.T) {
 	if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 1 {
 		t.Errorf("a commit is read again: %+v, %v", prepared.Obstacles, err)
 	}
+	if gitHub.archives != 1 {
+		t.Errorf("the same archive was read %d times", gitHub.archives)
+	}
 	gitHub.base, gitHub.commits["next"] = "next", many
 	if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 0 {
 		t.Errorf("300 files to fetch: %+v, %v", prepared.Obstacles, err)
@@ -264,12 +270,14 @@ func TestHugeRepositories(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
-		sizes []int64
-		want  string
+		sizes   []int64
+		fetched int
+		want    string
 	}{
-		"a large file":  {[]int64{16<<20 + 1}, "a file is too large to search (0)"},
-		"large in all":  {make([]int64, 65), "the repository is too large to search"},
-		"just possible": {[]int64{16 << 20}, ""},
+		"a large file":      {[]int64{16<<20 + 1}, 1, "a file is too large to search (0)"},
+		"large in all":      {make([]int64, 65), 1, "the repository is too large to search"},
+		"just possible":     {[]int64{16 << 20}, 16 << 20, ""},
+		"too much to fetch": {make([]int64, 3), 11 << 20, "the repository is too large to search"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -282,7 +290,7 @@ func TestHugeRepositories(t *testing.T) {
 					sizes[index] = 16 << 20
 				}
 			}
-			desk.GitHub = sized{gitHub, sizes}
+			desk.GitHub = sized{gitHub, sizes, test.fetched}
 			prepared, err := desk.Prepare(t.Context(), snapshot)
 			var details []string
 			for _, obstacle := range prepared.Obstacles {
@@ -293,5 +301,42 @@ func TestHugeRepositories(t *testing.T) {
 				t.Errorf("obstacles %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestAnotherPullRequestMakesRoomForItsFiles(t *testing.T) {
+	t.Parallel()
+
+	many := repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1"}
+	for number := range 297 {
+		many[strconv.Itoa(number)] = fmt.Sprint("file ", number)
+	}
+	gitHub, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, repositoryFiles{})
+	gitHub.commits["now"], gitHub.commits["other head"] = many, repositoryFiles{"a.yaml": newOperator + "\n", "b.yaml": "b: 2"}
+	for _, head := range []string{"head", "other head", "head"} {
+		snapshot.Subject.HeadSHA = head
+		if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 0 {
+			t.Errorf("%s: %+v, %v", head, prepared.Obstacles, err)
+		}
+	}
+}
+
+func TestEveryFileIsReportedOnceAndInOrder(t *testing.T) {
+	t.Parallel()
+
+	now, want := repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1", "link": "120000|" + oldOperator}, []string{}
+	for number := range 9 {
+		name := fmt.Sprintf("%d.sops.yaml", number)
+		now[name] = "uses acme/operator"
+		want = append(want, "the repository lines: a file that mentions an update may hold secrets and is not shown ("+name+")")
+	}
+	_, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, now)
+	prepared, err := desk.Prepare(t.Context(), snapshot)
+	var got []string
+	for _, obstacle := range prepared.Obstacles {
+		got = append(got, obstacle.Detail)
+	}
+	if err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\n%v", strings.Join(got, "\n"), err)
 	}
 }

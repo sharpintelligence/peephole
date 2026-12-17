@@ -262,7 +262,7 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
-		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit")
+		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
 	}
 	pull.Base.SHA = comparison.MergeBase
 	for _, commit := range comparison.Commits {

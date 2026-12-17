@@ -117,7 +117,7 @@ func byPath(entries []github.TreeEntry) map[string]github.TreeEntry {
 // compare and tree remember their answers, because two commits never differ in
 // another way and a commit never gets other files.
 func (d *Desk) compare(ctx context.Context, repository, base, head string) (github.Comparison, error) {
-	key := strings.Join([]string{repository, base, head}, " ")
+	key := base + " " + head
 	if known, found := d.merges[key]; found {
 		return known, nil
 	}
@@ -134,8 +134,7 @@ func (d *Desk) compare(ctx context.Context, repository, base, head string) (gith
 }
 
 func (d *Desk) tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error) {
-	key := repository + " " + commit
-	if known, found := d.trees[key]; found {
+	if known, found := d.trees[commit]; found {
 		return known, nil
 	}
 	entries, err := d.GitHub.Tree(ctx, repository, commit)
@@ -148,7 +147,7 @@ func (d *Desk) tree(ctx context.Context, repository, commit string) ([]github.Tr
 	if d.trees == nil || len(d.trees) >= maxRememberedTrees || d.treeFiles+len(entries) > maxRememberedFiles {
 		d.trees, d.treeFiles = map[string][]github.TreeEntry{}, 0
 	}
-	d.trees[key] = entries
+	d.trees[commit] = entries
 	d.treeFiles += len(entries)
 	return entries, nil
 }

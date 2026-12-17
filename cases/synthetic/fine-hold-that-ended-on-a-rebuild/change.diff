@@ -1,0 +1,10 @@
+diff --git a/images/Dockerfile b/images/Dockerfile
+index bf1449e..30e9cb2 100644
+--- a/images/Dockerfile
++++ b/images/Dockerfile
+@@ -1,4 +1,4 @@
+-FROM docker.io/acmeexample/plainos:24.04@sha256:4d7828da07ec3804936e769895602fe7f15c6aac5179242a0df7cc0b3be607db
++FROM docker.io/acmeexample/plainos:24.04@sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+ # We kept one build until April. The auditors have their copy, so it may move on.
+ COPY report.sh /usr/local/bin/report.sh
+ ENTRYPOINT ["/usr/local/bin/report.sh"]

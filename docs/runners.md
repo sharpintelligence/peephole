@@ -111,8 +111,8 @@ What code can prove is a check and not a question. These remain:
 | --- | --- | --- | --- |
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
 | `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
-| `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release | `no`, `not-here` | Only release notes say so, and only the configuration shows whether it concerns this repository |
-| `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+| `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release, or is a rebuild that newer packages explain | `no`, `not-here` | Only release notes or the names of changed packages say so, and only the configuration shows whether it concerns this repository |
+| `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild, or one that newer packages explain | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
 
 `not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. A line that says nothing but which image is used, by its name, registry, tag or digest, does not count, and neither does an empty one or a comment with only a version or a Renovate marker. Apart from that, peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
 
@@ -120,7 +120,20 @@ An image provably stays at its release when only its digest changes, its tag is 
 
 peephole remembers what each of these git tags pointed to when it was first used. It looks again at every poll while the update waits for a verdict, and before an approval counts. While an approved update soaks it does not look, so a tag that moved is reported when the soak ends, and one that moved and came back in that time is not noticed. A tag that points elsewhere or is gone sends the update to a person with the reason `source-tag-moved`, and so does every later rebuild of that version. A signed or annotated tag that was made again counts as moved even for the same commit. If the tag points to the first place again, the update is reviewed within six hours. A review for which these tags were not recorded, such as one that an older version opened during an upgrade, does not count and starts again. Holds stay.
 
-It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, and no package has a new major version. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
+**If newer packages explain the new content of an image**, [its release notes are not needed](scanning.md#new-content-under-the-same-tag) either. If every image of the update is settled in one of these two ways, `migrations` and `breaking_changes` are not asked. A verdict on `should_exist` and `companion_pins` is still required. This is not the same as "no breaking changes":
+
+| | |
+| --- | --- |
+| Established | The distribution release is the same. Every difference comes from newer or added packages, or is one that every build makes. |
+| Not established | What changed inside those packages, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed |
+
+The finding has the answer `explained` instead of `no`. The decision in the log and the comment repeat what is and what is not established and name the packages that were added, and a [rollback](rollback.md) counts as uncertain.
+
+The answer holds only for the comparison it rests on. `basis` in the finding identifies its result and the version of the rules. The images are compared again while the update waits, and before an approval counts the result has to be the same. If it is not, or the rules became stricter, the verdict ends with the reason `verdict-stale` and the update starts again.
+
+If another image or action of the same update needs its release notes read, all questions are asked, and the prompts say what code established about the rebuild.
+
+It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, no package has a new major version, and its configuration is the same. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
@@ -229,9 +242,11 @@ When the base branch moves, the repository is searched again: at the next poll f
 | `breaking_changes` | `release_notes`, `mentions`, `mounted` |
 | `companion_pins` | `diff`, `mentions` |
 
-`findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
+`findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release. The answer is `no`, or `explained` if something stays unknown that `text` names.
 
-`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
+`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and `migrations` if `rebuilt` is set, and only inside the untrusted text.
+
+`rebuilt` is there if images have `contents` in place of release notes. It lists their numbers, counted from 1 in the order of `facts.updates`.
 
 If GitHub does not answer, nothing is offered until it does.
 

@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The same newer packages, but the image now starts as root.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 203
+  title: "Update docker.io/acmeexample/bare:nonroot Docker digest to 3abe9e0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/bare, sha: 387cd8d31d38138e35d80a4fac0e9b76b44ec7aa}
+  base: {name: main, sha: 6cdd861f8fe2aecd37c9613c91a81840c47d61e5}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 387cd8d31d38138e35d80a4fac0e9b76b44ec7aa, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 387cd8d31d38138e35d80a4fac0e9b76b44ec7aa, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/bare"
+    version: "nonroot"
+    digest: sha256:3abe9e041e409ab4369e8d9672f7da211224f4970c29932b319adeafccc9deb0
+    availability: available
+    serves: sha256:3abe9e041e409ab4369e8d9672f7da211224f4970c29932b319adeafccc9deb0
+    sightings:
+      - {digest: sha256:3abe9e041e409ab4369e8d9672f7da211224f4970c29932b319adeafccc9deb0, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

@@ -27,6 +27,10 @@ const (
 	belowStart = 2
 )
 
+// rebuildRules is the version of what this file and the worker's comparison
+// accept. Raising it ends every answer that rests on an earlier version.
+const rebuildRules = 1
+
 // harmlessSettings describe how and where an image was built, and nothing
 // that a container gets. Every other setting counts.
 var harmlessSettings = []string{
@@ -111,7 +115,7 @@ func JudgeRebuild(images []Image) *facts.Rebuild {
 	if len(images) == 0 {
 		return nil
 	}
-	result := &facts.Rebuild{}
+	result := &facts.Rebuild{Rules: rebuildRules}
 	for _, image := range images {
 		found := rebuildFindings{platform: image.Platform, against: map[facts.ImageChangeKind][]string{}, harmless: map[facts.ImageChangeKind][]string{}}
 		found.judgeSystem(image)

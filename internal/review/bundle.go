@@ -103,13 +103,17 @@ type Gap struct {
 }
 
 // Finding is something code established that bears on a question. With an
-// Answer the question is not asked. Text is written by peephole. Detail can
-// repeat names chosen by strangers.
+// Answer the question is not asked. Text is written by peephole. Detail and
+// Added, the packages that are new in an image, can repeat names chosen by
+// strangers. With a Basis the finding counts only as long as the comparison of
+// two images has exactly this result.
 type Finding struct {
 	Question Question `json:"question"`
 	Answer   Reply    `json:"answer,omitempty"`
 	Text     string   `json:"text"`
 	Detail   string   `json:"detail,omitempty"`
+	Added    []string `json:"added,omitempty"`
+	Basis    string   `json:"basis,omitempty"`
 }
 
 // ObstacleKind says why a change is not given to a reviewer.
@@ -144,7 +148,9 @@ type Content struct {
 
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
-// code established. Mounted is nil if nobody looked for such files.
+// code established. Mounted is nil if nobody looked for such files. Rebuilt has
+// the numbers of the images, counted from 1 as in the facts, that have Contents
+// in place of release notes.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -153,6 +159,7 @@ type Material struct {
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
 	Contents     []Content     `json:"contents"`
+	Rebuilt      []int         `json:"rebuilt,omitempty"`
 }
 
 // Miss records a gap.
@@ -367,6 +374,7 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	Rebuilt    string
 	Looked     bool
 	Mounted    string
 	Withheld   string
@@ -390,7 +398,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	texts := map[Section]string{DiffSection: describeDiff(material), NotesSection: describeNotes(material), MentionsSection: describeMentions(material, data.Settings), MountedSection: describeMounted(material)}
 	for _, finding := range material.Findings {
-		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
+		if finding.Question == question && finding.Basis == "" && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
 		}
 	}
@@ -413,6 +421,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
+	data.Rebuilt = describeRebuilt(material)
 	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
@@ -423,6 +432,8 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		if !whole {
 			miss(MountedSection, sectionCut)
 		}
+	}
+	if question == BreakingChanges || question == Migrations && data.Rebuilt != "" {
 		var details string
 		data.Contents, details = describeContents(material)
 		names, whole := fit(details)
@@ -431,6 +442,14 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		}
 	}
 	return data
+}
+
+func describeRebuilt(material Material) string {
+	var images []string
+	for _, number := range material.Rebuilt {
+		images = append(images, fmt.Sprintf("image %d", number))
+	}
+	return strings.Join(images, ", ")
 }
 
 func insideName(data promptData) string {

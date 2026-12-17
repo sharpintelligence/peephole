@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: should_exist
+      answer: no
+      sources:
+        - images/Dockerfile:2
+  why: >-
+    Newer packages explain the whole rebuild, so code asks nothing about breaking changes. A comment
+    still says that this build has to stay for now.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 220
+  title: "Update docker.io/acmeexample/plainos:24.04 Docker digest to 4f1931f"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: 638592b936f887f649ff1fc0decc635fa225c1da}
+  base: {name: main, sha: c3f5d203c9d6ba93e0fd03f0a398b60eb95d3c99}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 638592b936f887f649ff1fc0decc635fa225c1da, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 638592b936f887f649ff1fc0decc635fa225c1da, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    availability: available
+    serves: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    sightings:
+      - {digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

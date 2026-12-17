@@ -1,0 +1,166 @@
+[
+  {
+    "image": "docker.io/acmeexample/bare",
+    "old_digest": "sha256:09882cd539c1d4e6f138c20d966974d71fbc2ab0e78bcd8169cb938bfc1c1de5",
+    "new_digest": "sha256:3abe9e041e409ab4369e8d9672f7da211224f4970c29932b319adeafccc9deb0",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8+deb13u7"
+            },
+            {
+              "name": "deb:media-types",
+              "version": "13.0.0"
+            },
+            {
+              "name": "deb:netbase",
+              "version": "6.5"
+            },
+            {
+              "name": "deb:tzdata",
+              "version": "2026a-0+deb13u1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13.8",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "User"
+              ],
+              "value": "\"65532\""
+            },
+            {
+              "path": [
+                "config",
+                "WorkingDir"
+              ],
+              "value": "\"/home/nonroot\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:base-files",
+              "version": "13.8+deb13u8"
+            },
+            {
+              "name": "deb:media-types",
+              "version": "13.0.0"
+            },
+            {
+              "name": "deb:netbase",
+              "version": "6.5"
+            },
+            {
+              "name": "deb:tzdata",
+              "version": "2026b-0+deb13u1"
+            }
+          ],
+          "findings": [],
+          "system": "debian 13.8",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "User"
+              ],
+              "value": "\"0\""
+            },
+            {
+              "path": [
+                "config",
+                "WorkingDir"
+              ],
+              "value": "\"/home/nonroot\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-05-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
+        },
+        "programs": {
+          "gone": []
+        },
+        "files": {
+          "changed": [
+            {
+              "path": "/etc/debian_version",
+              "how": "text"
+            },
+            {
+              "path": "/var/lib/dpkg/status.d/base-files",
+              "how": "text"
+            },
+            {
+              "path": "/var/lib/dpkg/status.d/tzdata.md5sums",
+              "how": "text"
+            }
+          ],
+          "total": 3,
+          "replaced": 41
+        }
+      }
+    ]
+  }
+]

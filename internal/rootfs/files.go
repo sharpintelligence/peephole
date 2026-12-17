@@ -166,6 +166,31 @@ func (i *Image) owners() map[string]claims {
 	return found
 }
 
+// Found records a file in which a scanner found a package.
+func (i *Image) Found(name, at string) {
+	if i.places[name] == nil {
+		i.places[name] = map[string]bool{}
+	}
+	i.places[name][path.Clean(at)] = true
+}
+
+// SameFiles reports whether a package was found in the same files of both
+// images, and none of them differs. It is false for one that was found in none.
+func SameFiles(before, after *Image, name string) bool {
+	places := before.places[name]
+	if len(places) == 0 || !maps.Equal(places, after.places[name]) {
+		return false
+	}
+	for place := range places {
+		old, existed := before.entries[place]
+		current, exists := after.entries[place]
+		if !existed || !exists || old.Type != Regular || !old.same(current) {
+			return false
+		}
+	}
+	return true
+}
+
 // CompareFiles lists every path that differs, except the files of packages in
 // moved, which have another version than before. Those are only counted if
 // nothing but the update explains them.

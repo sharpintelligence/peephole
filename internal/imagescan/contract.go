@@ -198,7 +198,8 @@ func validPrograms(programs advisory.Programs) bool {
 }
 
 func validFiles(files advisory.ChangedFiles) bool {
-	return len(files.Changed) <= maxFiles && files.Total >= len(files.Changed) && files.Replaced >= 0 &&
+	return len(files.Changed) <= maxFiles && files.Total >= len(files.Changed) && files.Replaced >= 0 && len(files.Kept) <= maxPackages &&
+		!slices.ContainsFunc(files.Kept, func(name string) bool { return !printable(name, maxNameLength) }) &&
 		!slices.ContainsFunc(files.Changed, func(change rootfs.FileChange) bool {
 			return !printable(change.Path, maxNameLength) || !slices.Contains(rootfs.ChangeKinds, change.How)
 		})

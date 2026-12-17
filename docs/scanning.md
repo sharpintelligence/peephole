@@ -84,7 +84,7 @@ For everything else:
 | Part | Explained if |
 | --- | --- |
 | Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
-| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
+| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. If a package has no usable version, such as the tools in an image of Go, every file the scanner found it in must be the same. New packages are fine and are named. |
 | Programs | None is gone |
 | Configuration | Every entry is the same, and peephole knows all of them in exactly this spelling. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
 | Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Type, mode and owner are the same as before. A file that is gone is not in the package database any more. Every file it lists is there, unless the same package already listed it without its being there, or it stands below `/usr/share/doc`, `man`, `info`, `locale` or `lintian`, which small images leave out. |
@@ -97,7 +97,7 @@ Being on the list is not enough. Apart from the two exceptions in it, the file m
 
 | File | Expected |
 | --- | --- |
-| Logs of `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
+| Logs of `apk`, `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
 | What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
 | `/etc/debian_version`, if `base-files` was updated | text |
 | `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
@@ -213,6 +213,8 @@ These fields serve the comparison of [new content under the same tag](#new-conte
   | `dates`, `comments` | Only days of password changes in `/etc/shadow`, or only comments in `debian.sources` |
 
   Those from `text` to `comments` are given only for files nobody can execute, and for files that stay only with the same mode and owner. An archive has to belong to root.
+
+- `files.kept`: the packages of the new image without a usable version that were found in the same files before, none of which differs.
 
 A text that is too long or has characters nobody can see starts with `~` and is quoted, cut and followed by its hash.
 

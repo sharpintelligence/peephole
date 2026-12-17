@@ -35,6 +35,11 @@ func compareFiles(old, current Scanned) *advisory.ChangedFiles {
 	for _, change := range changed[:min(len(changed), maxFiles)] {
 		files.Changed = append(files.Changed, rootfs.FileChange{Path: legible(change.Path), How: change.How})
 	}
+	for _, name := range advisory.WithoutVersion(current.Packages) {
+		if rootfs.SameFiles(old.Files, current.Files, name) {
+			files.Kept = append(files.Kept, name)
+		}
+	}
 	return files
 }
 

@@ -178,7 +178,7 @@ func TestHarmlessDifferences(t *testing.T) {
 	for _, path := range []string{
 		"/etc/cloud/build.info", "/etc/debian_version", "/lib/apk/db/installed", "/var/cache/debconf/config.dat-old", "/var/cache/debconf/templates.dat-old",
 		"/var/lib/dpkg/available", "/var/lib/dpkg/info/libc6:amd64.symbols", "/var/lib/dpkg/status",
-		"/var/lib/dpkg/status-old", "/var/lib/dpkg/status.d/base-files", "/var/lib/dpkg/status.d/base-files.md5sums", "/var/log/alternatives.log",
+		"/var/lib/dpkg/status-old", "/var/lib/dpkg/status.d/base-files", "/var/lib/dpkg/status.d/base-files.md5sums", "/var/log/alternatives.log", "/var/log/apk.log",
 		"/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
 	} {
 		changed = append(changed, rootfs.FileChange{Path: path, How: rootfs.OtherText})
@@ -230,6 +230,33 @@ func TestLongValuesAreCut(t *testing.T) {
 	got := advisory.JudgeRebuild([]advisory.Image{image})
 	if name := got.Against[0].Names[0]; len(name) > 450 || !strings.HasSuffix(name, "...") {
 		t.Errorf("name = %q", name)
+	}
+}
+
+func TestAPackageWithoutAVersionIsFineIfItsFilesAre(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		before, after string
+		kept          []string
+		want          bool
+	}{
+		"same files":                    {"go:cmd/go|UNKNOWN", "go:cmd/go|UNKNOWN", []string{"go:cmd/go"}, true},
+		"no version at all":             {"go:cmd/go|", "go:cmd/go|", []string{"go:cmd/go"}, true},
+		"files are not known":           {"go:cmd/go|UNKNOWN", "go:cmd/go|UNKNOWN", nil, false},
+		"files of another package":      {"go:cmd/go|UNKNOWN", "go:cmd/go|UNKNOWN", []string{"go:cmd/vet"}, false},
+		"it had a version":              {"go:cmd/go|1.27", "go:cmd/go|UNKNOWN", []string{"go:cmd/go"}, false},
+		"it has another unusable one":   {"go:cmd/go|(devel)", "go:cmd/go|UNKNOWN", []string{"go:cmd/go"}, false},
+		"it is new":                     {"go:a|1", "go:a|1 go:cmd/go|UNKNOWN", []string{"go:cmd/go"}, false},
+		"a version does not need files": {"go:cmd/go|1.27", "go:cmd/go|1.27", nil, true},
+	} {
+		image := rebuilt()
+		image.Old.Packages = append(image.Old.Packages, packages(strings.Fields(test.before)...)...)
+		image.New.Packages = append(image.New.Packages, packages(strings.Fields(test.after)...)...)
+		image.Files.Kept = test.kept
+		if got := advisory.JudgeRebuild([]advisory.Image{image}); got.Explained() != test.want {
+			t.Errorf("%s: against = %+v", name, got.Against)
+		}
 	}
 }
 

@@ -55,7 +55,7 @@ var (
 		{plainText, []string{
 			"/etc/cloud/build.info", "/etc/debian_version", "/lib/apk/db/installed", "/var/cache/debconf/config.dat-old", "/var/cache/debconf/templates.dat-old",
 			"/var/lib/dpkg/available", "/var/lib/dpkg/status", "/var/lib/dpkg/status-old",
-			"/var/log/alternatives.log", "/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
+			"/var/log/alternatives.log", "/var/log/apk.log", "/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
 		}},
 		{contentCheck{OtherArchive, both(isArchive)}, []string{solverLog}},
 		{contentCheck{OtherLibraryScan, both(scanMagic.Match)}, []string{"/var/cache/ldconfig/aux-cache"}},

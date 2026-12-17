@@ -79,7 +79,7 @@ An update must be provably newer, or be new content under the same tag (`digest`
 
 ## Is the content genuine
 
-A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed. A tag that moved after the pull request was opened counts as a mismatch.
+A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed. A tag that moved after the pull request was opened counts as a mismatch. Tags that are rebuilt more often than the soak lasts, as those of many base images are, therefore never qualify today.
 
 The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. So updates that were already open when peephole starts for the first time wait for a full soak.
 

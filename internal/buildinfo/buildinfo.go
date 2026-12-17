@@ -52,8 +52,8 @@ func read(link linked, readBuildInfo func() (*debug.BuildInfo, bool)) Info {
 		CommitTime: link.commitTime,
 		GoVersion:  runtime.Version(),
 	}
-	build, ok := readBuildInfo()
-	if !ok || build == nil {
+	build, _ := readBuildInfo()
+	if build == nil {
 		return info
 	}
 	if build.GoVersion != "" {

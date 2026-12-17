@@ -37,6 +37,7 @@ const (
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
+	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
 	mentionsLeftOut   = "there are more files that mention an update than are shown"
 	mentionsLineCut   = "a line that has to be read is cut"
 	mentionsExcluded  = "the repository leaves files out of its archive"
@@ -148,6 +149,9 @@ func addMentions(material *review.Material, archive []byte, snapshot facts.Snaps
 			return nil, err
 		}
 		leftBehind = append(leftBehind, oldPins(name, content, snapshot.Updates)...)
+		if canHideOldPin(name, content, snapshot.Updates) {
+			material.Miss(review.MentionsSection, mentionsMerges, name)
+		}
 		looked := wanted
 		if slices.ContainsFunc(snapshot.Files, func(changed string) bool { return path.Dir(changed) == path.Dir(name) }) {
 			looked = nearby

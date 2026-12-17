@@ -250,7 +250,7 @@ func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 
 var sectionsOf = map[Question][]Section{
 	ShouldExist:     {NotesSection, MentionsSection},
-	Migrations:      {NotesSection},
+	Migrations:      {NotesSection, MentionsSection},
 	BreakingChanges: {NotesSection, MentionsSection},
 	CompanionPins:   {DiffSection, MentionsSection},
 }
@@ -264,6 +264,7 @@ type promptData struct {
 	Images     bool
 	Actions    bool
 	Settings   bool
+	NotHere    bool
 	Fence      string
 	Update     string
 	Diff       string
@@ -277,7 +278,7 @@ type promptData struct {
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
-	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question)}
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
 	isAction := func(update facts.Update) bool { return update.Datasource == facts.GitHubActions }
 	data.Actions = slices.ContainsFunc(snapshot.Updates, isAction)
 	data.Images = !data.Actions || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return !isAction(update) })

@@ -65,7 +65,7 @@ END UNTRUSTED {{.Fence}}
 Reply with one JSON object and nothing else:
 {"answer": "yes", "claims": [{"text": "one short sentence", "sources": ["https://... or path:line"]}]}
 
-- "answer" is "yes", "no" or "unknown".
+- "answer" is "yes", "no"{{if .NotHere}}, "not-here"{{end}} or "unknown".
 - Give at least one claim. Each claim needs a source you actually read: a URL shown above, or path:line.
 - If what you need is missing, answer "unknown". A wrong "yes" or "no" is worse than "unknown".
 {{end}}

@@ -26,9 +26,9 @@ var (
 	// Any other key could give the step or job a meaning peephole does not know.
 	stepKeys = []string{"id", "if", "name", usesKey, withKey, "env", "continue-on-error", "timeout-minutes"}
 
-	pinnedAction   = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)@([0-9a-f]{40})$`)
-	versionComment = regexp.MustCompile(`^( +# *)(\S+)$`)
-	fullVersion    = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.+][0-9A-Za-z.+-]+)?$`)
+	pinnedAction     = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)@([0-9a-f]{40})$`)
+	commentBehindPin = regexp.MustCompile(`^( +# *)(\S+)$`)
+	fullVersion      = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-.+][0-9A-Za-z.+-]+)?$`)
 )
 
 // IsWorkflow reports whether GitHub runs a file as a workflow.
@@ -181,7 +181,7 @@ func commentBehind(value *yaml.Node, lines []string) []string {
 	if column > len(characters) {
 		return nil
 	}
-	return versionComment.FindStringSubmatch(string(characters[column:]))
+	return commentBehindPin.FindStringSubmatch(string(characters[column:]))
 }
 
 // lineOf returns nothing for a line that only YAML counts as one.

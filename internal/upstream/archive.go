@@ -47,7 +47,7 @@ func (r *Resolver) repositoryChart(ctx context.Context, repository, name, chartV
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", errUnsupported, err)
 	}
-	_, body, err := r.fetch(ctx, http.MethodGet, base.String(), nil)
+	_, body, err := r.fetch(ctx, base.String(), nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -69,7 +69,7 @@ func (r *Resolver) repositoryChart(ctx context.Context, repository, name, chartV
 		if err != nil {
 			return nil, "", fmt.Errorf("malformed chart index: %w", err)
 		}
-		_, content, err := r.fetch(ctx, http.MethodGet, location.String(), nil)
+		_, content, err := r.fetch(ctx, location.String(), nil)
 		return content, published.Digest, err
 	}
 	return nil, "", errMissing
@@ -80,14 +80,14 @@ func (r *Resolver) registryChart(ctx context.Context, chart imageName, chartVers
 	header := http.Header{"Accept": {chartManifest}}
 	tag := strings.ReplaceAll(chartVersion, "+", "_")
 	address := base + "/manifests/" + url.PathEscape(tag)
-	answered, body, err := r.fetch(ctx, http.MethodGet, address, header)
+	answered, body, err := r.fetch(ctx, address, header)
 	if isStatus(err, http.StatusUnauthorized) {
 		bearer, tokenErr := r.anonymousToken(ctx, chart, answered.Get(authenticate))
 		if tokenErr != nil {
 			return nil, "", tokenErr
 		}
 		header.Set("Authorization", "Bearer "+bearer)
-		_, body, err = r.fetch(ctx, http.MethodGet, address, header)
+		_, body, err = r.fetch(ctx, address, header)
 	}
 	if err != nil {
 		return nil, "", err
@@ -106,7 +106,7 @@ func (r *Resolver) registryChart(ctx context.Context, chart imageName, chartVers
 			continue
 		}
 		header.Del("Accept")
-		_, content, err := r.fetch(ctx, http.MethodGet, base+"/blobs/"+layer.Digest, header)
+		_, content, err := r.fetch(ctx, base+"/blobs/"+layer.Digest, header)
 		return content, layer.Digest, err
 	}
 	return nil, "", fmt.Errorf("%w: it is not a chart", errUnsupported)
@@ -115,7 +115,7 @@ func (r *Resolver) registryChart(ctx context.Context, chart imageName, chartVers
 // SourceArchive downloads a public GitHub repository at one commit.
 func (r *Resolver) SourceArchive(ctx context.Context, repository, commit string) ([]byte, error) {
 	owner, name, _ := strings.Cut(repository, "/")
-	_, content, err := r.fetch(ctx, http.MethodGet, join(gitHubArchives, owner, name, "tar.gz", commit), nil)
+	_, content, err := r.fetch(ctx, join(gitHubArchives, owner, name, "tar.gz", commit), nil)
 	if err != nil {
 		return nil, fmt.Errorf("download %s at %s: %w", repository, commit, err)
 	}

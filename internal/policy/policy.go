@@ -39,6 +39,7 @@ type Policy struct {
 	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
 	UnbuiltPass    []string                   `yaml:"unbuilt_modules_need_no_rule"`
+	MovingTags     []string                   `yaml:"two_number_tags_move"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
@@ -139,6 +140,7 @@ func (p *Policy) problems() []string {
 	p.ignoredStatusProblems(&found)
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
+	found.patterns("two_number_tags_move", p.MovingTags)
 	p.releaseSourceProblems(&found)
 	p.Advisories.problems(&found)
 	for _, repository := range p.UnbuiltPass {

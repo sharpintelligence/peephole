@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: granary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: granary
+  template:
+    metadata:
+      labels:
+        app: granary
+    spec:
+      containers:
+        - name: granary
+          image: ghcr.io/acme-example/granary:18.6@sha256:4e36393d43052ca306a7f14203dc821284828939218df93eae601f020963ebe7

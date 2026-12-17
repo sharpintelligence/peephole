@@ -154,6 +154,7 @@ func TestContainerRegistryWithAnonymousTokens(t *testing.T) {
 					return
 				}
 				writer.Header().Set("Docker-Content-Digest", digest)
+				_, _ = io.WriteString(writer, `{"tags": []}`)
 			}))
 			t.Cleanup(server.Close)
 			source := registry{server: server, host: strings.TrimPrefix(server.URL, "https://")}
@@ -327,10 +328,14 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	const digestOfEmptyObject = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 	var requests atomic.Int32
 	current := now
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
 		current = current.Add(time.Minute)
 		writer.Header().Set("Docker-Content-Digest", digest)
+		if strings.HasSuffix(request.URL.Path, "/tags/list") {
+			_, _ = io.WriteString(writer, `{"tags": ["1.2.4"]}`)
+			return
+		}
 		_, _ = io.WriteString(writer, "{}")
 	}))
 	t.Cleanup(server.Close)
@@ -348,19 +353,19 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 		t.Errorf("content %s, checked at %v; want a match from the time before the request", first.Content, first.CheckedAt)
 	}
 	current = now.Add(20 * time.Minute)
-	if again := ask(digest, upstream.PollAnswerAge); !again.CheckedAt.Equal(now) || requests.Load() != 1 {
+	if again := ask(digest, upstream.PollAnswerAge); !again.CheckedAt.Equal(now) || requests.Load() != 2 {
 		t.Errorf("a remembered answer says %v after %d requests", again.CheckedAt, requests.Load())
 	}
-	if other := ask(digestOfEmptyObject, upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 3 {
+	if other := ask(digestOfEmptyObject, upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 5 {
 		t.Errorf("another digest got %s after %d requests", other.Content, requests.Load())
 	}
 	asked := current
-	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 4 {
+	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 7 {
 		t.Errorf("before a merge the answer is from %v after %d requests", fresh.CheckedAt, requests.Load())
 	}
 	current = current.Add(time.Hour)
 	ask(digest, upstream.PollAnswerAge)
-	if requests.Load() != 5 {
+	if requests.Load() != 9 {
 		t.Errorf("%d requests, want a new one after the answer expired", requests.Load())
 	}
 }

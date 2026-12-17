@@ -21,10 +21,14 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `change` | Reads the changed files: image and chart updates, and everything else that changed |
 | `upstream` | Asks registries about an image or chart |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
+| `advisory` | Compares the packages and vulnerabilities of the old and the new image |
+| `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
+| `registry` | Downloads images by digest, in the worker |
+| `rootfs`, `usage` | Which programs an image has, and where the repository starts one |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | The reviewer's verdict and where it comes from |
-| `store` | Postgres: leases, soak ledger, snapshots, decision log |
+| `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log |
 | `comment`, `safetext` | The comment, and escaping for text from strangers |
 
 ## Whose work is it
@@ -102,14 +106,20 @@ A moved tag usually means a routine rebuild, and sometimes a withdrawal. The dec
 | The pinned digest is gone, or the manifest of one of its platforms | hold | It can no longer be deployed everywhere. Attestations may be missing. |
 | After the pinned digest the tag served older content again, or the digest the update replaces | hold, also after the tag moves on from there | The publisher rolled the version back |
 | The pinned digest was replaced within 24 hours of its first sighting | needs a person | It may have been broken |
-| Nothing has compared the newer digest with the pinned one yet | hold, if a comparison is configured | It may fix something serious |
-| The newer digest fixes a vulnerability of high, critical or unknown severity | hold | Deploying the older one would be a known mistake |
+| The two digests have not been compared by an image scan | hold | The newer one may fix something serious |
+| The newer digest has fewer critical vulnerabilities, or as many and fewer high ones, on any platform, or it fixes one that is known to be exploited | hold | Deploying the older one would be a known mistake |
 
-A registry does not say why a tag moved. The two signs an engineer would look at are time and content. A publisher who notices a broken build replaces it within hours, while a rebuild follows the schedule of its base image, so a quick replacement goes to a person. It can be a coincidence, and a tag that is rebuilt every day always looks like this. Content is the job of the image scan: it plugs in as `controller.Comparer`, which is asked what the newer digest fixes. No comparison is built in yet.
+A registry does not say why a tag moved. The two signs an engineer would look at are time and content. A publisher who notices a broken build replaces it within hours, while a rebuild follows the schedule of its base image, so a quick replacement goes to a person. It can be a coincidence, and a tag that is rebuilt every day always looks like this. Content is the job of the [image scan](scanning.md). It asks the usual question the other way round: would an update from the newer digest to the pinned one be worse? The scan is requested only once the soak is over and nothing above stands in the way, so a tag that moves often does not cause a scan each time.
 
-Some things stay unseen. peephole asks about a tag only while a pull request pins it, so it does not know what happened before. A tag that goes back to content peephole has never seen looks like a move forward. A correction that takes longer than a day looks like a rebuild unless the comparison finds a vulnerability. Layers are not checked, only manifests.
+Some things stay unseen. peephole asks about a tag only while a pull request pins it, so it does not know what happened before. A tag that goes back to content peephole has never seen looks like a move forward. A correction that takes longer than a day looks like a rebuild unless the scan shows it. Layers are not checked, only manifests.
 
 The bot can also replace the digest in the pull request while it soaks. See [how to prevent that](configuration.md#keep-the-digest-through-the-soak).
+
+## Known vulnerabilities
+
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md).
+
+Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 
 ## Checks
 
@@ -119,7 +129,7 @@ CI runs the update's code before any of this. Give pull requests of the bot no s
 
 ## How long facts last
 
-Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, the oldest registry answer or the advisory scan. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
+Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, or the oldest registry answer. It also ends when the data of an image scan becomes older than `advisories.max_database_age`. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
 
 ## The comment
 
@@ -133,4 +143,6 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_polls_total` | Polls by `repository` and `result` |
 | `peephole_pull_requests` | Open pull requests of the bot by `outcome` |
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
+| `peephole_image_scans_total` | Answers of scan workers by `result` |
+| `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |

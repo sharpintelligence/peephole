@@ -1,18 +1,18 @@
 package controller_test
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/upstream/registrytest"
 )
@@ -300,62 +300,84 @@ func TestOnlyAnswersAreRecorded(t *testing.T) {
 	}
 }
 
-type comparison struct {
-	fixed    []facts.Advisory
-	answered bool
-	err      error
-	asked    []string
-}
-
-func (c *comparison) FixedBy(_ context.Context, update facts.Update, newer string) ([]facts.Advisory, bool, error) {
-	c.asked = append(c.asked, update.NewDigest+" "+newer)
-	return c.fixed, c.answered, c.err
-}
-
-func TestTheNewerContentIsCompared(t *testing.T) {
+// TestTheNewerContentIsScanned uses the real scan queue and plays the worker.
+func TestTheNewerContentIsScanned(t *testing.T) {
 	t.Parallel()
 
-	serious := []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Critical, Package: "openssl"}}
+	high := advisory.Finding{ID: "CVE-0000-0001", Severity: facts.High, Fix: facts.FixAvailable, Package: "deb:a"}
 	for name, test := range map[string]struct {
-		comparer comparison
-		codes    string
+		pinned, next []advisory.Finding
+		outcome      policy.Outcome
+		codes        string
 	}{
-		"not answered yet":       {comparison{}, "successor-unscanned verdict-missing"},
-		"failed":                 {comparison{answered: true, err: errDown}, "successor-unscanned verdict-missing"},
-		"fixes nothing":          {comparison{answered: true}, "verdict-missing"},
-		"fixes something minor":  {comparison{answered: true, fixed: []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Low}}}, "verdict-missing"},
-		"fixes something severe": {comparison{answered: true, fixed: serious}, "successor-fixes verdict-missing"},
+		"newer content is as good": {[]advisory.Finding{high}, []advisory.Finding{high}, policy.Merge, "verdict-missing"},
+		"newer content is better":  {[]advisory.Finding{high}, nil, policy.Hold, "successor-better verdict-missing"},
+		"newer content is worse":   {nil, []advisory.Finding{high}, policy.Merge, "verdict-missing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			story := newTagStory(t)
-			story.options.Comparer = &test.comparer
+			database := story.scanWithWorkers()
+			old := story.Push(oldBuild)
+			findings := map[string][]advisory.Finding{old: {high, high}, story.pinned: test.pinned}
 			story.poll()
-			story.wait(8 * day)
-			story.poll()
-			if len(test.comparer.asked) != 0 {
-				t.Errorf("asked about %v before the tag moved", test.comparer.asked)
+			story.work(database, findings, old+" "+story.pinned)
+			story.wait(4 * day)
+			for _, build := range []string{`{"layers":["second"]}`, nextBuild} {
+				findings[story.Push(build, webTag)] = test.next
+				story.poll()
 			}
-			served := story.Push(nextBuild, webTag)
-			story.wait(time.Hour)
-			if got := story.poll(); got.codes != test.codes || !slices.Equal(test.comparer.asked, []string{story.pinned + " " + served}) {
-				t.Errorf("decision = %+v after questions %v", got, test.comparer.asked)
+			story.work(database, findings)
+			story.wait(4 * day)
+			if got := story.poll(); got.codes != "successor-unscanned verdict-missing" {
+				t.Errorf("before the comparison: %+v", got)
+			}
+			story.work(database, findings, story.Push(nextBuild)+" "+story.pinned)
+			if got := story.poll(); got.codeOutcome != test.outcome || got.codes != test.codes {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
 			}
 		})
 	}
 }
 
-func TestARateLimitStopsTheComparison(t *testing.T) {
-	t.Parallel()
+func (s *tagStory) scanWithWorkers() *store.Store {
+	s.t.Helper()
+	database, isStore := s.options.Store.(*store.Store)
+	if !isStore {
+		s.t.Fatal("the fixture has no database")
+	}
+	s.options.Enrichers = []controller.Enricher{&advisory.Enricher{
+		Images: &imagescan.Source{Scans: database, Platforms: []string{"linux/amd64"}}, Files: s.gitHub, Logger: s.options.Logger,
+		WantsSuccessor: func(repository string, update facts.Update) bool {
+			return s.options.Policy.WantsSuccessorScan(repository, update, time.Now())
+		},
+	}}
+	return database
+}
 
-	story := newTagStory(t)
-	story.poll()
-	story.wait(8 * day)
-	story.Push(nextBuild, webTag)
-	limited := &github.RateLimitError{Until: time.Now().Add(time.Hour)}
-	story.options.Comparer = &comparison{err: limited}
-	if err := controller.New(story.options).Poll(t.Context()); !errors.Is(err, limited) || len(story.decisions(t)) != 1 {
-		t.Errorf("error = %v, %d decisions", err, len(story.decisions(t)))
+// work answers every scan that is due and checks that it compares exactly the wanted pairs.
+func (s *tagStory) work(database *store.Store, findings map[string][]advisory.Finding, wanted ...string) {
+	s.t.Helper()
+	var scanned []string
+	for {
+		job, found, err := database.ClaimScan(s.t.Context(), time.Minute)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		if !found {
+			break
+		}
+		scanned = append(scanned, job.OldDigest+" "+job.NewDigest)
+		packages := []advisory.Package{{Name: "deb:a", Version: "1", Origin: "a"}}
+		report := &imagescan.Report{Scanner: "test", DatabaseBuiltAt: time.Now(), Images: []advisory.Image{{
+			Platform: "linux/amd64", Old: advisory.Contents{Packages: packages, Findings: findings[job.OldDigest]}, New: advisory.Contents{Packages: packages, Findings: findings[job.NewDigest]},
+		}}}
+		if stored, err := database.FinishScan(s.t.Context(), imagescan.Result{ID: job.ID, Claim: job.Claim, Target: job.Target, Report: report}); err != nil || !stored {
+			s.t.Fatalf("not stored: %v", err)
+		}
+	}
+	if !slices.Equal(scanned, wanted) {
+		s.t.Errorf("scanned %v, want %v", scanned, wanted)
 	}
 }

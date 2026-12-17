@@ -145,3 +145,32 @@ jobs:
             VERSION=ci
             COMMIT=${{ github.sha }}
             COMMIT_TIME=${{ env.COMMIT_TIME }}
+      - name: Build the amd64 image of the scan worker
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: scan-worker
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: peephole-scan-worker:ci
+      - name: Check that the scanners are in the worker's image only
+        run: |
+          for scanner in syft grype; do
+            docker run --rm --entrypoint "/usr/local/bin/$scanner" peephole-scan-worker:ci version
+            if docker run --rm --entrypoint "/usr/local/bin/$scanner" peephole:ci version; then
+              echo "$scanner is in the image of the main process" >&2
+              exit 1
+            fi
+          done
+      - name: Build the multi-architecture image of the scan worker without pushing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: scan-worker
+          platforms: linux/amd64,linux/arm64
+          push: false
+          provenance: false
+          sbom: false

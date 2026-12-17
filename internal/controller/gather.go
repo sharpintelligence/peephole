@@ -49,13 +49,6 @@ type Ledger interface {
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
 }
 
-// Comparer says which advisories the content with the digest newer fixes that
-// the content an update pins still has. It is asked when the tag has moved on
-// to newer. While answered is false, or after an error, the update is held.
-type Comparer interface {
-	FixedBy(ctx context.Context, update facts.Update, newer string) (fixed []facts.Advisory, answered bool, err error)
-}
-
 // Enricher adds facts another component established, such as an advisory
 // scan. When it fails, the snapshot is marked incomplete and holds.
 type Enricher interface {
@@ -67,7 +60,6 @@ type gatherer struct {
 	gitHub    GitHub
 	releases  Releases
 	ledger    Ledger
-	comparer  Comparer
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
@@ -259,9 +251,6 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 		if err := g.addSightings(ctx, update); err != nil {
 			return err
 		}
-		if err := g.addComparison(ctx, update); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -291,24 +280,6 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	}
 	if !seen.FirstSeenAt.IsZero() {
 		release.Content, release.Sightings = facts.ContentMoved, seen
-	}
-	return nil
-}
-
-func (g gatherer) addComparison(ctx context.Context, update *facts.Update) error {
-	if g.comparer == nil || update.Release.Content != facts.ContentMoved {
-		return nil
-	}
-	fixed, answered, err := g.comparer.FixedBy(ctx, *update, update.Release.ServedDigest)
-	if err != nil {
-		if mustStop(ctx, err) {
-			return err
-		}
-		g.logger.WarnContext(ctx, "comparison with the newer content failed", "package", update.Package, "error", err)
-	}
-	update.Release.Successor.State = facts.ComparisonPending
-	if answered && err == nil {
-		update.Release.Successor = facts.Comparison{State: facts.ComparisonDone, Fixed: fixed}
 	}
 	return nil
 }

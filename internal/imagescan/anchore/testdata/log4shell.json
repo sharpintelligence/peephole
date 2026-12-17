@@ -1,0 +1,97 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "GHSA-jfh8-c2jp-5v3q",
+        "dataSource": "https://github.com/advisories/GHSA-jfh8-c2jp-5v3q",
+        "namespace": "github:language:java",
+        "severity": "Critical",
+        "fix": {
+          "versions": [
+            "2.15.0"
+          ],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "2.15.0",
+              "date": "2021-12-10",
+              "kind": "first-observed"
+            }
+          ]
+        },
+        "knownExploited": [
+          {
+            "cve": "CVE-2021-44228",
+            "vendorProject": "Apache",
+            "product": "Log4j2",
+            "dateAdded": "2021-12-10",
+            "requiredAction": "For all affected software assets for which updates exist, the only acceptable remediation actions are: 1) Apply updates; OR 2) remove affected assets from agency networks. Temporary mitigations using one of the measures provided at https://www.cisa.gov/uscert/ed-22-02-apache-log4j-recommended-mitigation-measures are only acceptable until updates are available.",
+            "dueDate": "2021-12-24",
+            "knownRansomwareCampaignUse": "known",
+            "urls": [
+              "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+            ],
+            "cwes": [
+              "CWE-20",
+              "CWE-400",
+              "CWE-502"
+            ]
+          }
+        ]
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2021-44228",
+          "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2021-44228",
+          "namespace": "nvd:cpe",
+          "severity": "Critical",
+          "knownExploited": [
+            {
+              "cve": "CVE-2021-44228",
+              "vendorProject": "Apache",
+              "product": "Log4j2",
+              "dateAdded": "2021-12-10",
+              "requiredAction": "For all affected software assets for which updates exist, the only acceptable remediation actions are: 1) Apply updates; OR 2) remove affected assets from agency networks. Temporary mitigations using one of the measures provided at https://www.cisa.gov/uscert/ed-22-02-apache-log4j-recommended-mitigation-measures are only acceptable until updates are available.",
+              "dueDate": "2021-12-24",
+              "knownRansomwareCampaignUse": "known",
+              "urls": [
+                "https://nvd.nist.gov/vuln/detail/CVE-2021-44228"
+              ],
+              "cwes": [
+                "CWE-20",
+                "CWE-400",
+                "CWE-502"
+              ]
+            }
+          ]
+        }
+      ],
+      "artifact": {
+        "name": "log4j-core",
+        "version": "2.14.1",
+        "type": "java-archive"
+      }
+    }
+  ],
+  "distro": {
+    "name": "",
+    "version": "",
+    "idLike": null
+  },
+  "descriptor": {
+    "name": "grype",
+    "version": "0.122.1",
+    "db": {
+      "providers": {
+        "kev": {
+          "captured": "2026-12-16T00:22:14Z",
+          "input": "xxh64:d07d8f671454044c"
+        },
+        "github": {
+          "captured": "2026-12-16T00:23:15Z",
+          "input": "xxh64:700ec928ddb8ae19"
+        }
+      }
+    }
+  }
+}

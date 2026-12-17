@@ -67,6 +67,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Policy: rules, Verdicts: review.None{},
 		Releases:     upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
+		Enrichers:    enrichers(settings, rules, gitHub, database, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: rand.Text(), Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
@@ -83,7 +84,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		defer close(finished)
 		watcher.Run(ctx)
 	}()
-	err = server.Serve(ctx, listener, server.Handler(database.Ping, registry))
+	err = server.Serve(ctx, listener, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger))
 	cancel()
 	<-finished
 	return err

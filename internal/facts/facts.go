@@ -176,7 +176,6 @@ type Release struct {
 	Content      ContentState `json:"content"`
 	ServedDigest string       `json:"served_digest,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
-	Successor    Comparison   `json:"successor,omitzero"`
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.
@@ -191,22 +190,6 @@ type Sightings struct {
 	WentBack    bool      `json:"went_back,omitempty"`
 }
 
-// ComparisonState says how far a comparison got. It is empty if nothing is configured that compares.
-type ComparisonState string
-
-// States of a comparison.
-const (
-	ComparisonPending ComparisonState = "pending"
-	ComparisonDone    ComparisonState = "done"
-)
-
-// Comparison holds the advisories that the content a version serves now fixes
-// and the pinned content still has.
-type Comparison struct {
-	State ComparisonState `json:"state"`
-	Fixed []Advisory      `json:"fixed,omitempty"`
-}
-
 // SoakStart is when the soak began: the later of the registry's publish date
 // and the first time it was seen to serve this content. It keeps running
 // when the version moves on to other content. It reports false until the
@@ -219,31 +202,4 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		return *r.PublishedAt, true
 	}
 	return r.FirstSeenAt, true
-}
-
-// Severity of an advisory.
-type Severity string
-
-// Severities, as advisory databases name them.
-const (
-	Critical Severity = "critical"
-	High     Severity = "high"
-	Moderate Severity = "moderate"
-	Low      Severity = "low"
-)
-
-// Advisory is one published vulnerability.
-type Advisory struct {
-	ID       string   `json:"id"`
-	Severity Severity `json:"severity"`
-	Package  string   `json:"package"`
-	URL      string   `json:"url"`
-}
-
-// AdvisoryReport is the result of a finished scan. A nil report means nothing was scanned.
-type AdvisoryReport struct {
-	Scanner    string     `json:"scanner"`
-	ScannedAt  time.Time  `json:"scanned_at"`
-	Fixed      []Advisory `json:"fixed"`
-	Introduced []Advisory `json:"introduced"`
 }

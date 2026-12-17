@@ -21,10 +21,11 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 	if err != nil {
 		return release, moduleError(err)
 	}
-	release.Content = compareDigest(update.NewDigest, published.Content)
+	release.ServedDigest = published.Content
 	if update.NewDigest == published.ModuleFile {
-		release.Content = facts.ContentMatches
+		release.ServedDigest = published.ModuleFile
 	}
+	release.Content = compareDigest(update.NewDigest, release.ServedDigest)
 	claimed, err := r.modules.ClaimedTime(ctx, subject)
 	if err != nil {
 		return release, moduleError(err)

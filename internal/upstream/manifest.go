@@ -1,0 +1,144 @@
+package upstream
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+const (
+	digestAlgorithm     = "sha256:"
+	maxPlatforms        = 100
+	unspecifiedPlatform = "unknown"
+	goneText            = "can no longer be pulled from the registry"
+)
+
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// manifestReader reads manifests of one image and keeps the anonymous token
+// the registry asked for.
+type manifestReader struct {
+	resolver *Resolver
+	image    imageName
+	bearer   string
+}
+
+type platformManifest struct {
+	digest string
+	name   string
+}
+
+func (m *manifestReader) read(ctx context.Context, method, reference string) (http.Header, []byte, error) {
+	address := secureScheme + m.image.host() + "/v2/" + m.image.repository + "/manifests/" + reference
+	header := http.Header{"Accept": {manifestFormats}}
+	if m.bearer != "" {
+		header.Set("Authorization", "Bearer "+m.bearer)
+	}
+	answered, body, err := m.resolver.fetch(ctx, method, address, header)
+	if isStatus(err, http.StatusUnauthorized) {
+		m.bearer, err = m.resolver.anonymousToken(ctx, m.image, answered.Get(authenticate))
+		if err != nil {
+			return nil, nil, err
+		}
+		header.Set("Authorization", "Bearer "+m.bearer)
+		answered, body, err = m.resolver.fetch(ctx, method, address, header)
+	}
+	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
+		return nil, nil, fmt.Errorf("%w: access denied", errUnsupported)
+	}
+	return answered, body, err
+}
+
+// gone says which part of an image can no longer be pulled. An image for
+// several platforms is complete only with the manifest of each, and registries
+// can delete those one by one.
+func (m *manifestReader) gone(ctx context.Context, digest string) (string, error) {
+	platforms, err := m.platforms(ctx, digest)
+	if errors.Is(err, errMissing) {
+		return "the pinned content " + goneText, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, platform := range platforms {
+		_, _, err := m.read(ctx, http.MethodHead, platform.digest)
+		if errors.Is(err, errMissing) {
+			return "the pinned content for " + platform.name + " " + goneText, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// platforms lists the manifests an image consists of. The digest fixes the
+// list, so it is downloaded once; after that only its presence is checked.
+func (m *manifestReader) platforms(ctx context.Context, digest string) ([]platformManifest, error) {
+	m.resolver.mutex.Lock()
+	known, remembered := m.resolver.indexes[digest]
+	m.resolver.mutex.Unlock()
+	if remembered {
+		_, _, err := m.read(ctx, http.MethodHead, digest)
+		return known, err
+	}
+	_, body, err := m.read(ctx, http.MethodGet, digest)
+	if err != nil {
+		return nil, err
+	}
+	platforms, err := parsePlatforms(body, digest)
+	if err != nil {
+		return nil, err
+	}
+	m.resolver.mutex.Lock()
+	defer m.resolver.mutex.Unlock()
+	if len(m.resolver.indexes) >= maxCachedReleases {
+		clear(m.resolver.indexes)
+	}
+	m.resolver.indexes[digest] = platforms
+	return platforms, nil
+}
+
+func parsePlatforms(body []byte, digest string) ([]platformManifest, error) {
+	sum := sha256.Sum256(body)
+	if digestAlgorithm+hex.EncodeToString(sum[:]) != digest {
+		return nil, errors.New("the registry served other content for a digest")
+	}
+	var index struct {
+		Manifests []struct {
+			Digest   string `json:"digest"`
+			Platform struct {
+				System       string `json:"os"`
+				Architecture string `json:"architecture"`
+				Variant      string `json:"variant"`
+			} `json:"platform"`
+		} `json:"manifests"`
+	}
+	if err := json.Unmarshal(body, &index); err != nil {
+		return nil, fmt.Errorf("malformed manifest: %w", err)
+	}
+	if len(index.Manifests) > maxPlatforms {
+		return nil, fmt.Errorf("%w: %d platforms", errUnsupported, len(index.Manifests))
+	}
+	var platforms []platformManifest
+	for _, manifest := range index.Manifests {
+		if manifest.Platform.System == unspecifiedPlatform {
+			continue
+		}
+		if !digestPattern.MatchString(manifest.Digest) {
+			return nil, fmt.Errorf("%w: a platform has no usable digest", errUnsupported)
+		}
+		name := strings.Trim(strings.Join([]string{manifest.Platform.System, manifest.Platform.Architecture, manifest.Platform.Variant}, "/"), "/")
+		if name == "" {
+			name = manifest.Digest
+		}
+		platforms = append(platforms, platformManifest{digest: manifest.Digest, name: name})
+	}
+	return platforms, nil
+}

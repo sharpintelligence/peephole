@@ -42,7 +42,7 @@ func withModules(t *testing.T, rules string) (*fixture, *fakeModules) {
 		Updates: []facts.Update{{Datasource: facts.Go, Package: "example.com/web", OldVersion: "v1.2.3", NewVersion: "v1.2.4", Kind: version.Patch, NewDigest: "h1:new"}},
 		Removed: []string{"example.com/extra v1.0.0"},
 	}}
-	f.options.Policy, f.options.Modules = parsed, modules
+	f.options.Policy, f.options.Modules, f.releases.release.ServedDigest = parsed, modules, "h1:new"
 	f.gitHub.comparison.Files = []change.File{{Path: "go.mod", SHA: head + " go.mod", Status: "modified"}, {Path: "go.sum", SHA: head + " go.sum", Status: "modified"}}
 	f.gitHub.pulls[0].ChangedFiles = 2
 	f.gitHub.contents = map[string]string{"fork go.mod": "old module", "fork go.sum": "old sums", head + " go.mod": "new module", head + " go.sum": "new sums", "fork main.go": "", head + " main.go": ""}
@@ -129,6 +129,25 @@ func TestModuleChangesThatAreNotApproved(t *testing.T) {
 				t.Errorf("the module services were asked %d times", len(modules.asked))
 			}
 		})
+	}
+}
+
+// TestAModuleVersionNeverMoves has the checksum database name another hash
+// for a version after it confirmed the pinned one for long enough.
+func TestAModuleVersionNeverMoves(t *testing.T) {
+	t.Parallel()
+
+	f, _ := withModules(t, modulePolicy)
+	f.soaked(t)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE soak_ledger SET last_seen_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	f.releases.release.Content, f.releases.release.ServedDigest = facts.ContentDiffers, "h1:other"
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.codeOutcome != policy.NeedsPerson || !strings.Contains(got.codes, string(policy.ContentMismatch)) {
+		t.Errorf("decision = %+v", got)
 	}
 }
 

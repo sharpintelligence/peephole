@@ -324,12 +324,14 @@ func TestHelm(t *testing.T) {
 func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	t.Parallel()
 
+	const digestOfEmptyObject = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 	var requests atomic.Int32
 	current := now
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		current = current.Add(time.Minute)
 		writer.Header().Set("Docker-Content-Digest", digest)
+		_, _ = io.WriteString(writer, "{}")
 	}))
 	t.Cleanup(server.Close)
 	resolver := upstream.New(server.Client(), server.URL, func() time.Time { return current })
@@ -349,16 +351,16 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	if again := ask(digest, upstream.PollAnswerAge); !again.CheckedAt.Equal(now) || requests.Load() != 1 {
 		t.Errorf("a remembered answer says %v after %d requests", again.CheckedAt, requests.Load())
 	}
-	if other := ask("sha256:other", upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 2 {
+	if other := ask(digestOfEmptyObject, upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 3 {
 		t.Errorf("another digest got %s after %d requests", other.Content, requests.Load())
 	}
 	asked := current
-	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 3 {
+	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 4 {
 		t.Errorf("before a merge the answer is from %v after %d requests", fresh.CheckedAt, requests.Load())
 	}
 	current = current.Add(time.Hour)
 	ask(digest, upstream.PollAnswerAge)
-	if requests.Load() != 4 {
+	if requests.Load() != 5 {
 		t.Errorf("%d requests, want a new one after the answer expired", requests.Load())
 	}
 }

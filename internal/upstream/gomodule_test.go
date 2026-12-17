@@ -103,6 +103,9 @@ func TestGoModules(t *testing.T) {
 			if got := describe(release, err); got != test.want {
 				t.Errorf("outcome = %+v, error %v, want %+v", got, err, test.want)
 			}
+			if confirmed := release.ServedDigest == test.digest; confirmed != (release.Content == facts.ContentMatches) && release.Availability == facts.Available {
+				t.Errorf("the database served %q for the pinned %q: %s", release.ServedDigest, test.digest, release.Content)
+			}
 		})
 	}
 }

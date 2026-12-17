@@ -200,3 +200,44 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, nobody can tell what the new content is, and a person is needed. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.
+
+## Keep the digest through the soak
+
+A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and no branches.
+
+Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict` or `tag-went-back`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
+
+### Renovate
+
+By default Renovate regenerates the branch when [a newer version is released](https://docs.renovatebot.com/updating-rebasing/#newer-dependency-versions), and does the same for a newer digest. It stops when the pull request has the label [`stop-updating`](https://docs.renovatebot.com/configuration-options/#stopupdatinglabel). Let Renovate set it when it opens the pull request:
+
+```json
+{
+  "packageRules": [
+    {
+      "matchDatasources": ["docker"],
+      "addLabels": ["stop-updating"]
+    }
+  ]
+}
+```
+
+To refresh a pull request, tick its rebase checkbox or remove the label. [`"rebaseWhen": "never"`](https://docs.renovatebot.com/configuration-options/#rebasewhen) has the same effect without a label. Renovate advises against it because branches can stay in conflict, which is true of the label as well.
+
+[`minimumReleaseAge`](https://docs.renovatebot.com/key-concepts/minimum-release-age/#digest-updates) does not replace this. On Docker Hub the age restarts with every push of the tag, and most other registries report no date, so by default such updates are never proposed. Use it only to have fewer pull requests.
+
+### Dependabot
+
+By default Dependabot [rebases its open pull requests](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy--) when its schedule runs and when they conflict. It looks the digest up again when it does. Switch it off:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    rebase-strategy: disabled
+```
+
+Pull requests that were open before the change are still rebased until they are 30 days old. To refresh one, comment `@dependabot rebase`. GitHub does not document what happens when a newer version, and not only a newer digest, appears: expect a new pull request that replaces the old one, with a soak of its own. `cooldown` delays new versions and does not keep the digest of an open pull request.

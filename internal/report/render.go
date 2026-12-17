@@ -144,26 +144,33 @@ func reasonSummary(reasons []policy.Reason) string {
 }
 
 func (r Report) writeSecurity(text *strings.Builder, options RenderOptions) {
-	empty := "No open image update fixes a known advisory."
+	security := r.Security
+	empty := "The scanner reports no fixed advisory for the open image and Go module updates."
 	switch {
-	case r.Security.ImageUpdates == 0:
-		empty = "No open update is an image update, so there is nothing to scan."
-	case r.Security.Unscanned == r.Security.ImageUpdates:
-		empty = fmt.Sprintf("Not scanned: no advisory scan has reported on the %d open image updates, so nothing is known about their advisories.", r.Security.ImageUpdates)
-	case r.Security.Unscanned > 0:
-		empty = fmt.Sprintf("Not scanned for %d of %d open image updates.", r.Security.Unscanned, r.Security.ImageUpdates)
+	case security.Updates == 0:
+		empty = "No open update is an image or a Go module update, so there is nothing to scan."
+	case security.Unscanned == security.Updates:
+		empty = fmt.Sprintf("Not scanned: no scan has reported on the %d open image and Go module updates, so nothing is known about their advisories.", security.Updates)
+	case security.Unscanned > 0:
+		empty = fmt.Sprintf("The scanner reports no fixed advisory. Not scanned: %d of %d open image and Go module updates.", security.Unscanned, security.Updates)
 	}
-	writeSection(text, options, "Security fixes", len(r.Security.Fixes), empty, func(index int) string {
-		return securityLine(r.Security.Fixes[index])
+	writeSection(text, options, "Security fixes the scanner reports", len(security.Fixes), empty, func(index int) string {
+		return securityLine(security.Fixes[index])
 	})
-	if len(r.Security.Fixes) > 0 && r.Security.Unscanned > 0 {
-		fmt.Fprintf(text, "Not scanned for %d of %d open image updates, which may fix more.\n\n", r.Security.Unscanned, r.Security.ImageUpdates)
+	if len(security.Fixes) > 0 {
+		text.WriteString("What the scanner reports as fixed is information, not proof.\n\n")
+	}
+	if len(security.Fixes) > 0 && security.Unscanned > 0 {
+		fmt.Fprintf(text, "Not scanned: %d of %d open image and Go module updates, which may fix more.\n\n", security.Unscanned, security.Updates)
+	}
+	if security.Lost > 0 || security.NotJudged > 0 {
+		fmt.Fprintf(text, "Something disappeared from the image in %d updates, and the scanner could not establish everything for %d. The pull requests have the details.\n\n", security.Lost, security.NotJudged)
 	}
 }
 
 func securityLine(fix SecurityFix) string {
 	advisory := safetext.Link(fix.Advisory.ID, fix.Advisory.URL, titleLimit)
-	return fmt.Sprintf("%s (%s) in %s fixed by %s, %s%s", advisory, safetext.Line(string(fix.Advisory.Severity), titleLimit),
+	return fmt.Sprintf("%s (%s) in %s, reported as fixed by %s, %s%s", advisory, safetext.Line(string(fix.Advisory.Severity), titleLimit),
 		safetext.Code(fix.Advisory.Package, titleLimit), pullLink(fix.Entry), outcomeText[fix.Entry.Outcome], decisionNote(fix.Entry))
 }
 

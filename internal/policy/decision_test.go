@@ -1,11 +1,13 @@
 package policy_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -43,7 +45,7 @@ func TestApprovalExpiresWithItsOldestAnswer(t *testing.T) {
 	for name, change := range map[string]func(*facts.Snapshot){
 		"registry answer": func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = now.Add(-20 * time.Minute) },
 		"snapshot":        func(s *facts.Snapshot) { s.CollectedAt = now.Add(-20 * time.Minute) },
-		"advisory scan":   func(s *facts.Snapshot) { s.Advisories.ScannedAt = now.Add(-20 * time.Minute) },
+		"advisory data":   func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5 * day) },
 		"no age":          func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = time.Time{} },
 	} {
 		snapshot := goodSnapshot()
@@ -98,6 +100,7 @@ func compiledRefusals() []refusal {
 		{"unsigned commit with the bot's author field", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Commits = append(s.Commits, facts.Commit{SHA: "forged", Author: botID, Origin: facts.OriginNone})
 		}},
+		{"the bot's commit without a verified signature", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Verified = false }},
 		{"verified commit by somebody else", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Author = strangerID }},
 		{"verified with an unrelated key", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Origin = facts.OriginNone }},
 		{"no commits", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits = nil }},
@@ -136,6 +139,9 @@ func compiledRefusals() []refusal {
 		{"no check at all", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
 			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
 		}},
+		{"nothing but skipped checks", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", []facts.Check{{Name: "docs", State: facts.CheckSkipped}}
+		}},
 		{"required check absent", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks = nil }},
 		{"required check skipped", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckSkipped }},
 		{"required check from another application", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks[0].AppID = 999 }},
@@ -150,10 +156,18 @@ func compiledRefusals() []refusal {
 		{"registry never asked", policy.RegistryUnreachable, policy.Hold, release(func(r *facts.Release) { r.Availability = "" })},
 		{"version deleted", policy.ReleaseMissing, policy.Hold, release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		{"version yanked", policy.ReleaseWithdrawn, policy.Hold, release(func(r *facts.Release) { r.Withdrawn = "yanked" })},
-		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
+		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "1.2.5", now.Add(-day) })},
+		{"quick follow-up release after the soak", policy.QuicklyReplaced, policy.NeedsPerson, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
 		{"digest of something else", policy.ContentMismatch, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
 		{"nothing to compare the content with", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentUnverified })},
 		{"registry cannot be asked", policy.ContentUnverified, policy.NeedsPerson, release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, "" })},
+		{"pinned content deleted", policy.ContentGone, policy.Hold, moved(func(r *facts.Release) { r.Gone = "the pinned content is gone" })},
+		{"tag back on older content", policy.TagWentBack, policy.Hold, moved(func(r *facts.Release) { r.WentBack = true })},
+		{"replaced within hours", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt.Add(day - time.Second) })},
+		{"tag deleted in between", policy.TagWasMissing, policy.NeedsPerson, moved(func(r *facts.Release) { r.MissingAt = now.Add(-5 * day) })},
+		{"not seen for a full day", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.LastSeenAt = r.FirstSeenAt.Add(day - time.Second) })},
+		{"moved at an unknown time", policy.QuicklyReplaced, policy.NeedsPerson, moved(func(r *facts.Release) { r.MovedAt = time.Time{} })},
+		{"soaking although the tag moved on", policy.Soaking, policy.Hold, moved(func(r *facts.Release) { r.FirstSeenAt = now.Add(-7*day + time.Second) })},
 		{"published recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.PublishedAt = pointer(now.Add(-6 * day)) })},
 		{"published long ago but seen recently", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-6 * day) })},
 		{"publisher claims an old date", policy.Soaking, policy.Hold, release(func(r *facts.Release) {
@@ -161,8 +175,33 @@ func compiledRefusals() []refusal {
 		})},
 		{"never seen", policy.Soaking, policy.Hold, release(func(r *facts.Release) { r.FirstSeenAt = time.Time{} })},
 		{"not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories = nil }},
-		{"brings a vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
-			s.Advisories.Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Package: "web"}}
+		{"scan failed", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Unscanned = "the image scan took too long" }},
+		{"no scan can succeed", policy.ScanImpossible, policy.NeedsPerson, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unscanned, s.Advisories.Updates[0].Final = "there is no vulnerability data", true
+		}},
+		{"scan of another digest", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].Update.NewDigest = "sha256:other" }},
+		{"one of two updates not scanned", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) {
+			other := s.Updates[0]
+			other.NewVersion = "1.2.5"
+			s.Updates = append(s.Updates, other)
+		}},
+		{"advisory data too old", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5*day - time.Second) }},
+		{"advisory data without a date", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = time.Time{} }},
+		{"advisory data from the future", policy.AdvisoriesUnscanned, policy.Hold, func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(day) }},
+		{"brings a critical vulnerability", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Critical, Package: "web"}}
+		}},
+		{"brings a lesser vulnerability that is exploited", policy.AdvisoryIntroduced, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "CVE-0000-0001", Severity: facts.Low, Exploited: true, Package: "web"}}
+		}},
+		{"more vulnerabilities than before", policy.MoreVulnerable, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Balances = []facts.Balance{{Platform: "linux/amd64", After: facts.Counts{High: 3}, New: facts.Counts{High: 3}}}
+		}},
+		{"a package can no longer be judged", policy.PackagesUnjudged, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unreadable = []string{"packages without a usable version in the new image: deb:openssl"}
+		}},
+		{"a program in use is gone", policy.ProgramMissing, policy.Hold, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Broken = []string{"the new image does not have curl any more"}
 		}},
 	}
 }
@@ -208,6 +247,8 @@ func TestVerdictRefuses(t *testing.T) {
 		{"unknown recommendation", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Recommendation = "ship it"; return v }},
 		{"no model", policy.VerdictMalformed, func(v *review.Verdict) *review.Verdict { v.Model = ""; return v }},
 		{"expired", policy.VerdictExpired, func(v *review.Verdict) *review.Verdict { v.ExpiresAt = now; return v }},
+		{"high risk", policy.VerdictHighRisk, func(v *review.Verdict) *review.Verdict { v.Risk = review.HighRisk; return v }},
+		{"held longer ago than a verdict counts", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation, v.ExpiresAt = review.Hold, now; return v }},
 		{"holds", policy.VerdictHolds, func(v *review.Verdict) *review.Verdict { v.Recommendation = review.Hold; return v }},
 	}
 	for _, test := range tests {
@@ -218,8 +259,12 @@ func TestVerdictRefuses(t *testing.T) {
 			if got := codes(decision); len(got) != 1 || got[0] != test.code {
 				t.Errorf("reasons = %v, want only %s", got, test.code)
 			}
-			if decision.Outcome != policy.Hold || decision.CodeOutcome != policy.Merge {
-				t.Errorf("outcome = %s, code alone = %s, want hold and merge", decision.Outcome, decision.CodeOutcome)
+			want := policy.Hold
+			if test.code == policy.VerdictHighRisk {
+				want = policy.NeedsPerson
+			}
+			if decision.Outcome != want || decision.CodeOutcome != policy.Merge {
+				t.Errorf("outcome = %s, code alone = %s, want %s and merge", decision.Outcome, decision.CodeOutcome, want)
 			}
 		})
 	}
@@ -236,8 +281,8 @@ func TestEvaluateSoak(t *testing.T) {
 	}{
 		{"exactly the rule's soak", 7 * day, func(*facts.Snapshot) {}, false},
 		{"one second short", 7*day - time.Second, func(*facts.Snapshot) {}, true},
-		{"says it fixes a critical advisory", time.Hour, func(s *facts.Snapshot) {
-			s.Advisories.Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Critical, Package: s.Updates[0].Package}}
+		{"reported fixes do not shorten it", 7*day - time.Second, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Critical, Package: "deb:openssl"}}
 		}, true},
 		{"every update soaks", 10 * day, func(s *facts.Snapshot) {
 			young := s.Updates[0]
@@ -262,6 +307,76 @@ func TestEvaluateSoak(t *testing.T) {
 				t.Errorf("soaking = %t, want %t: %+v", got, test.soaking, decision.Reasons)
 			}
 		})
+	}
+}
+
+// TestVulnerabilityRule compares real findings, so that counting and judging are tested together.
+func TestVulnerabilityRule(t *testing.T) {
+	t.Parallel()
+
+	type findings = []advisory.Finding
+	list := func(severity facts.Severity, names ...string) findings {
+		var found findings
+		for _, name := range names {
+			found = append(found, advisory.Finding{ID: name, Severity: severity, Package: "deb:a"})
+		}
+		return found
+	}
+	many := func(severity facts.Severity, count int) findings {
+		var names []string
+		for index := range count {
+			names = append(names, fmt.Sprintf("CVE-%s-%d", severity, index))
+		}
+		return list(severity, names...)
+	}
+	exploited := findings{{ID: "CVE-9", Severity: facts.Moderate, Exploited: true, Package: "deb:a"}}
+	image := func(platform string, before, after findings) advisory.Image {
+		return advisory.Image{Platform: platform, Old: advisory.Contents{Findings: before}, New: advisory.Contents{Findings: after}, Programs: &advisory.Programs{}}
+	}
+	amd64 := func(before, after findings) []advisory.Image {
+		return []advisory.Image{image("linux/amd64", before, after)}
+	}
+	for name, test := range map[string]struct {
+		images []advisory.Image
+		want   []policy.Code
+	}{
+		"nothing":                                    {amd64(nil, nil), nil},
+		"fewer high":                                 {amd64(many(facts.High, 15), list(facts.High, "CVE-1", "CVE-2", "CVE-3")), nil},
+		"as many high, but others":                   {amd64(list(facts.High, "CVE-1"), list(facts.High, "CVE-2")), nil},
+		"more high":                                  {amd64(nil, list(facts.High, "CVE-1")), []policy.Code{policy.MoreVulnerable}},
+		"fewer critical and more high":               {amd64(many(facts.Critical, 2), many(facts.High, 9)), nil},
+		"as many critical and more high":             {amd64(many(facts.Critical, 1), slices.Concat(many(facts.Critical, 1), many(facts.High, 1))), []policy.Code{policy.MoreVulnerable}},
+		"a new critical behind many fixes":           {amd64(slices.Concat(many(facts.Critical, 20), many(facts.High, 50)), list(facts.Critical, "CVE-1")), []policy.Code{policy.AdvisoryIntroduced}},
+		"more critical":                              {amd64(many(facts.High, 50), list(facts.Critical, "CVE-1")), []policy.Code{policy.AdvisoryIntroduced, policy.MoreVulnerable}},
+		"a new exploited one behind many fixes":      {amd64(many(facts.Critical, 20), exploited), []policy.Code{policy.AdvisoryIntroduced}},
+		"an exploited one that was there":            {amd64(exploited, exploited), nil},
+		"lesser and unknown ones":                    {amd64(nil, slices.Concat(many(facts.Moderate, 9), many(facts.Low, 9), many(facts.Unrated, 9))), nil},
+		"one vulnerability in several packages":      {amd64(list(facts.High, "CVE-1"), findings{{ID: "CVE-2", Severity: facts.High, Package: "deb:a"}, {ID: "GHSA-1", Aliases: []string{"CVE-2"}, Severity: facts.High, Package: "npm:b"}}), nil},
+		"one platform gets worse, the other better":  {[]advisory.Image{image("linux/amd64", many(facts.High, 9), nil), image("linux/arm64", nil, list(facts.High, "CVE-1"))}, []policy.Code{policy.MoreVulnerable}},
+		"critical on one platform, known on another": {[]advisory.Image{image("linux/amd64", list(facts.Critical, "CVE-1"), list(facts.Critical, "CVE-1")), image("linux/arm64", list(facts.Critical, "CVE-2"), list(facts.Critical, "CVE-1"))}, []policy.Code{policy.AdvisoryIntroduced}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			compared := advisory.Compare(test.images)
+			snapshot := goodSnapshot()
+			snapshot.Advisories.Updates[0].Balances, snapshot.Advisories.Updates[0].Introduced = compared.Balances, compared.Introduced
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			if got := codes(decision); !slices.Equal(got, test.want) {
+				t.Errorf("reasons = %+v, want %v", decision.Reasons, test.want)
+			}
+		})
+	}
+}
+
+func TestWhatIsGoneIsOnlyAFact(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Advisories.Updates[0].Lost = []string{"37 packages are gone"}
+	snapshot.Advisories.Updates[0].NotJudged = []string{"which programs are gone"}
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
+		t.Errorf("reasons = %+v", decision.Reasons)
 	}
 }
 
@@ -306,13 +421,73 @@ func TestTheBotsWordsDecideNothing(t *testing.T) {
 func TestNobodyIsSpecial(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"ghcr.io/sharpintelligence/peephole", "ghcr.io/sharpintelligence/doorstep"} {
+	for _, name := range []string{"ghcr.io/sharpintelligence/peephole", "ghcr.io/sharpintelligence/peephole-scan-worker", "ghcr.io/sharpintelligence/doorstep"} {
 		snapshot := goodSnapshot()
 		snapshot.Files = []string{"deploy/peephole/app.yaml"}
 		snapshot.Updates[0].Package, snapshot.Updates[0].Files = name, snapshot.Files
+		scanned(&snapshot)
 		if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
 			t.Errorf("%s: %+v", name, decision.Reasons)
 		}
+	}
+}
+
+// TestExactReasons pins down cases in which several checks could answer, or none.
+func TestExactReasons(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*facts.Snapshot)
+		want   []string
+	}{
+		"nothing is applicable and no check ran": {func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
+		}, []string{
+			"not-allowed: no rule allows registry.example/acme/web 1.2.4 in deploy/web.yaml", "checks-unconfigured: the policy names no required check for what this change touches", "check-missing: no check has passed for this commit",
+		}},
+		"only skipped checks": {func(s *facts.Snapshot) { s.Checks = s.Checks[1:] }, []string{"check-missing: no check has passed for this commit", "check-missing: test has not passed, or was not reported by App 15368"}},
+		"required check failed while another passed": {func(s *facts.Snapshot) {
+			s.Checks = []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckFailed}, {Name: "docs", AppID: 15368, State: facts.CheckPassed}}
+		}, []string{"check-missing: test has not passed, or was not reported by App 15368", "check-failed: test"}},
+		"forged digest": {func(s *facts.Snapshot) { s.Updates[0].Release.Content = facts.ContentDiffers }, []string{
+			"content-mismatch: registry.example/acme/web 1.2.4: the pinned content is not what the registry serves for this version, and peephole never saw it there", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"registry down": {func(s *facts.Snapshot) {
+			s.Updates[0].Release = facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified}
+		}, []string{
+			"registry-unreachable: registry.example/acme/web 1.2.4: the registry did not answer", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"digest without a tag": {func(s *facts.Snapshot) {
+			s.Updates[0].OldVersion, s.Updates[0].NewVersion, s.Updates[0].Kind = "", "", version.Unknown
+		}, []string{"unknown-kind: registry.example/acme/web is not provably newer than \"\"", "not-allowed: no rule allows registry.example/acme/web in deploy/web.yaml"}},
+		"secret known by name and content": {func(s *facts.Snapshot) { s.Files, s.SecretFiles = []string{"a.sops.yaml"}, []string{"a.sops.yaml"} }, []string{"secret-change: a.sops.yaml: no check covers secrets yet"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			test.change(&snapshot)
+			scanned(&snapshot)
+			verdict := goodVerdict()
+			verdict.Subject = snapshot.Subject
+			var got []string
+			for _, reason := range parse(t, policyText).Evaluate(snapshot, verdict, now).Reasons {
+				got = append(got, string(reason.Code)+": "+reason.Detail)
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestApprovalFromTheFutureStillExpires(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.CollectedAt, snapshot.Advisories.Updates[0].ScannedAt, snapshot.Updates[0].Release.CheckedAt = now.Add(time.Hour), now.Add(time.Hour), now.Add(time.Hour)
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !decision.ExpiresAt.Equal(now.Add(15 * time.Minute)) {
+		t.Errorf("expires at %v", decision.ExpiresAt)
 	}
 }
 
@@ -343,5 +518,146 @@ func TestReasonsAreSortedAndUnique(t *testing.T) {
 	}
 	if got := strings.Join(details, ","); got != "a,b" {
 		t.Errorf("details = %s, want a,b", got)
+	}
+}
+
+func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
+	decision := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	changed := decision.WithObstacles([]review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes"}, {Kind: review.PinLeftBehind, Detail: "deploy/old.yaml:1"}})
+	want := []policy.Code{policy.VerdictMissing, policy.ReviewImpossible, policy.PinLeftBehind}
+	if got := codes(changed); !slices.Equal(got, want) || changed.Outcome != policy.NeedsPerson || changed.CodeOutcome != policy.Merge || changed.AwaitsReview() || len(decision.Reasons) != 1 {
+		t.Errorf("decision = %+v", changed)
+	}
+}
+
+const moduleRules = policyText + `
+  - name: modules
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
+    soak: 7d
+`
+
+// unbuiltRules also let modules that are not built pass without a rule.
+const unbuiltRules = moduleRules + `
+unbuilt_modules_need_no_rule: [Acme/Shop]
+`
+
+func moduleSnapshot() facts.Snapshot {
+	snapshot := goodSnapshot()
+	snapshot.Files, snapshot.PackageFiles = []string{"go.mod", "go.sum"}, []string{"go.mod", "go.sum"}
+	update := &snapshot.Updates[0]
+	update.Datasource, update.Package, update.Files = facts.Go, "example.com/web", snapshot.Files
+	scanned(&snapshot)
+	return snapshot
+}
+
+func TestModuleUpdates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		rules string
+		edit  func(*facts.Snapshot)
+		want  []policy.Code
+	}{
+		{"allowed", moduleRules, func(*facts.Snapshot) {}, nil},
+		{"no rule names them", policyText, func(*facts.Snapshot) {}, []policy.Code{policy.NotAllowed}},
+		{"files that were not read", moduleRules, func(s *facts.Snapshot) { s.PackageFiles = nil }, []policy.Code{policy.PackageFile}},
+		{"another lock file next to them", moduleRules, func(s *facts.Snapshot) { s.Files = append(s.Files, "package-lock.json") }, []policy.Code{policy.PackageFile}},
+		{"one of several is new", moduleRules, func(s *facts.Snapshot) {
+			added := s.Updates[0]
+			added.Package, added.OldVersion, added.Kind = "example.com/extra", "", version.Unknown
+			s.Updates = append(s.Updates, added)
+			scanned(s)
+		}, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
+		{"one of several is soaking", moduleRules, func(s *facts.Snapshot) {
+			moved := s.Updates[0]
+			moved.Package, moved.Release.FirstSeenAt = "example.com/helper", now.Add(-6*day)
+			s.Updates = append(s.Updates, moved)
+			scanned(s)
+		}, []policy.Code{policy.Soaking}},
+		{"publisher claims a later date", moduleRules, func(s *facts.Snapshot) {
+			claimed := now.Add(-day)
+			s.Updates[0].Release.ClaimedAt = &claimed
+		}, []policy.Code{policy.Soaking}},
+		{"vulnerability of unknown severity", moduleRules, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.Unrated, Package: "example.com/web"}}
+		}, []policy.Code{policy.AdvisoryIntroduced}},
+		{"not built, higher, and no rule allows it", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, nil},
+		{"not built, not switched on", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built, switched on elsewhere", strings.Replace(unbuiltRules, "Acme/Shop", "acme/other", 1), func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built and replaced quickly, not switched on", moduleRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, []policy.Code{policy.QuicklyReplaced}},
+		{"built, and no rule allows it", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, []policy.Code{policy.NotAllowed}},
+		{"not built and lower", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Kind = true, version.Unknown }, []policy.Code{policy.UnknownKind, policy.NotAllowed}},
+		{"not built and protected", unbuiltRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Package = true, "guard"
+			scanned(s)
+		}, []policy.Code{policy.NeverApprovePackage}},
+		{"not built and soaking for the longest rule", unbuiltRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Kind, s.Updates[0].Release.FirstSeenAt = true, version.Major, now.Add(-13*day)
+		}, []policy.Code{policy.Soaking}},
+		{"not built and unconfirmed", unbuiltRules, func(s *facts.Snapshot) {
+			s.Updates[0].NotBuilt, s.Updates[0].Release.Content = true, facts.ContentDiffers
+		}, []policy.Code{policy.ContentMismatch, policy.Soaking}},
+		{"not built and replaced quickly", unbuiltRules, func(s *facts.Snapshot) { s.Updates[0].NotBuilt, s.Updates[0].Release.SupersededBy = true, "v1.2.5" }, nil},
+		{"a service did not answer", moduleRules, func(s *facts.Snapshot) { s.Updates, s.Incomplete = nil, []string{"modules"} }, []policy.Code{policy.IncompleteData}},
+	}
+	for _, test := range tests {
+		snapshot := moduleSnapshot()
+		test.edit(&snapshot)
+		decision := parse(t, test.rules).Evaluate(snapshot, goodVerdict(), now)
+		if got := codes(decision); !slices.Equal(got, test.want) {
+			t.Errorf("%s: refused because of %v, want %v", test.name, got, test.want)
+		}
+		if test.name == "a service did not answer" && decision.Outcome != policy.Hold {
+			t.Errorf("%s: outcome = %s", test.name, decision.Outcome)
+		}
+	}
+}
+
+func TestAVersionThatWasReplacedQuickly(t *testing.T) {
+	t.Parallel()
+
+	published, followed := now.Add(-40*day), now.Add(-38*day)
+	with := func(edit func(*facts.Snapshot)) facts.Snapshot {
+		snapshot := moduleSnapshot()
+		release := &snapshot.Updates[0].Release
+		release.SupersededBy, release.SupersededAt, release.ClaimedAt = "1.2.5", &followed, &published
+		edit(&snapshot)
+		return snapshot
+	}
+	const start = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+	tests := []struct {
+		name string
+		edit func(*facts.Snapshot)
+		code policy.Code
+		want string
+	}{
+		{"soaking", func(s *facts.Snapshot) { s.Updates[0].Release.FirstSeenAt = now.Add(-day) }, policy.ReleaseSuperseded, start + "; today's version 1.2.3 is older than both"},
+		{"never confirmed", func(s *facts.Snapshot) { s.Updates[0].Release.FirstSeenAt = time.Time{} }, policy.ReleaseSuperseded, start + "; today's version 1.2.3 is older than both"},
+		{"soaked", func(*facts.Snapshot) {}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both"},
+		{"not newer", func(s *facts.Snapshot) { s.Updates[0].Kind = version.Unknown }, policy.QuicklyReplaced, start + "; it is not known to be newer than what runs today"},
+		{"new", func(s *facts.Snapshot) { s.Updates[0].OldVersion = "" }, policy.QuicklyReplaced, start + "; it is not known to be newer than what runs today"},
+		{"fixes a vulnerability", func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].FixedNext = []facts.Advisory{{ID: "GO-1"}, {ID: "GO-2"}}
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; according to the test, 1.2.5 fixes GO-1, GO-2"},
+		{"retracted", func(s *facts.Snapshot) { s.Updates[0].Release.Withdrawn = "retracted by its author: wrong tag" }, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; it was retracted by its author: wrong tag"},
+		{"without dates", func(s *facts.Snapshot) { s.Updates[0].Release.SupersededAt = nil }, policy.QuicklyReplaced, "example.com/web 1.2.4 was followed within days by 1.2.5, so it may have been replaced because it was broken; today's version 1.2.3 is older than both"},
+	}
+	for _, test := range tests {
+		decision := parse(t, moduleRules).Evaluate(with(test.edit), goodVerdict(), now)
+		var found []policy.Reason
+		for _, reason := range decision.Reasons {
+			if reason.Code == policy.ReleaseSuperseded || reason.Code == policy.QuicklyReplaced {
+				found = append(found, reason)
+			}
+		}
+		if len(found) != 1 || found[0].Code != test.code || found[0].Detail != test.want {
+			t.Errorf("%s: reasons = %+v, want %s: %s", test.name, found, test.code, test.want)
+		}
 	}
 }

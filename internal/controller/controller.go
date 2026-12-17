@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/comment"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -49,14 +48,23 @@ type Store interface {
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
 
-// Options configure a Controller. Enrichers may be empty.
+// Reviews offers changes to reviewers. Offer returns the decision to record,
+// which differs when a change cannot be reviewed. It is usable even with an error.
+type Reviews interface {
+	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
+}
+
+// Options configure a Controller. Enrichers may be empty and Reviews may be
+// nil. Without Modules, changes of Go modules go to a person.
 type Options struct {
 	GitHub       GitHub
 	Releases     Releases
+	Modules      Modules
 	Store        Store
 	Polls        PollRecorder
 	Policy       *policy.Policy
 	Verdicts     review.Source
+	Reviews      Reviews
 	Enrichers    []Enricher
 	Repositories []string
 	Interval     time.Duration
@@ -89,8 +97,8 @@ func New(options Options) *Controller {
 	return &Controller{
 		options: options,
 		gatherer: gatherer{
-			gitHub: options.GitHub, releases: options.Releases, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]change.Result{},
+			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
+			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]reading{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),
@@ -266,16 +274,20 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if err != nil {
 		return "", err
 	}
+	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
+	if err != nil {
+		return "", err
+	}
 	verdict, err := c.options.Verdicts.Verdict(ctx, snapshot.Subject)
 	if err != nil {
 		c.gatherer.markIncomplete(ctx, &snapshot, "reviewer verdict", err)
 		verdict = nil
 	}
-	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
-	if err != nil {
-		return "", err
-	}
 	decision := c.options.Policy.Evaluate(snapshot, verdict, c.options.Now())
+	var offering error
+	if c.options.Reviews != nil {
+		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
+	}
 	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
 	if err != nil {
 		return "", err
@@ -288,7 +300,7 @@ func (c *Controller) examine(ctx context.Context, repository string, number int)
 	if c.options.Comment {
 		err = c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
 	}
-	return decision.Outcome, err
+	return decision.Outcome, errors.Join(offering, err)
 }
 
 // report edits only the comment whose identifier peephole stored when it

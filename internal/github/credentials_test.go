@@ -81,7 +81,7 @@ func TestTokenEndpoint(t *testing.T) {
 	var elapsed atomic.Int64
 	path := writeFile(t, "one")
 	endpoint := &github.TokenEndpoint{URL: server.URL + "/token?keep=1", BearerFile: path, HTTPClient: server.Client(), Now: func() time.Time { return now.Add(time.Duration(elapsed.Load())) }}
-	for _, name := range []string{repository, repository, "acme/other"} {
+	for _, name := range []string{repository, repository, "acme/other", repository} {
 		if got, err := endpoint.Token(t.Context(), name); err != nil || got != "for "+name {
 			t.Errorf("%s: %q, %v", name, got, err)
 		}
@@ -102,45 +102,47 @@ func TestTokenEndpoint(t *testing.T) {
 func TestTokenEndpointRefuses(t *testing.T) {
 	t.Parallel()
 
-	for name, answer := range map[string]http.HandlerFunc{
-		"denied": func(writer http.ResponseWriter, _ *http.Request) {
-			writer.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(writer, "hunter2")
-		},
-		"malformed": func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, "hunter2") },
-		"empty": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"token":"","expires_at":"2027-01-01T00:00:00Z"}`)
-		},
-		"expired": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"token":"hunter2","expires_at":"2026-01-01T00:00:00Z"}`)
-		},
-		"no expiry": func(writer http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(writer, `{"token":"hunter2"}`)
-		},
-		"redirect": func(writer http.ResponseWriter, request *http.Request) {
+	say := func(status int, body string) http.HandlerFunc {
+		return func(writer http.ResponseWriter, _ *http.Request) {
+			writer.WriteHeader(status)
+			_, _ = io.WriteString(writer, body)
+		}
+	}
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   string
+	}{
+		"denied":    {say(http.StatusForbidden, "hunter2"), "the issuer answered 403"},
+		"malformed": {say(http.StatusOK, "hunter2"), "malformed JSON"},
+		"empty":     {say(http.StatusOK, `{"token":"","expires_at":"2027-01-01T00:00:00Z"}`), "empty or expired"},
+		"expired":   {say(http.StatusOK, `{"token":"hunter2","expires_at":"2026-01-01T00:00:00Z"}`), "empty or expired"},
+		"no expiry": {say(http.StatusOK, `{"token":"hunter2"}`), "empty or expired"},
+		"redirect": {func(writer http.ResponseWriter, request *http.Request) {
 			http.Redirect(writer, request, "/elsewhere", http.StatusFound)
-		},
+		}, "the issuer answered 302"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			server := httptest.NewServer(answer)
+			server := httptest.NewServer(test.answer)
 			t.Cleanup(server.Close)
 			endpoint := &github.TokenEndpoint{URL: server.URL, BearerFile: writeFile(t, "bearer"), HTTPClient: server.Client(), Now: clock}
 			_, err := endpoint.Token(t.Context(), repository)
-			if !errors.Is(err, github.ErrCredentials) || strings.Contains(err.Error(), "hunter2") {
-				t.Errorf("error = %v", err)
+			if !errors.Is(err, github.ErrCredentials) || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error = %v, want %q", err, test.want)
 			}
 		})
 	}
-	for name, endpoint := range map[string]*github.TokenEndpoint{
-		"no bearer":   {URL: "http://127.0.0.1:1", BearerFile: "/nonexistent"},
-		"bad URL":     {URL: "http://[", BearerFile: writeFile(t, "bearer")},
-		"unreachable": {URL: "http://127.0.0.1:1", BearerFile: writeFile(t, "bearer")},
+	for name, test := range map[string]struct {
+		url, bearer, want string
+	}{
+		"no bearer":   {"http://127.0.0.1:1", "/nonexistent", "no such file"},
+		"bad URL":     {"http://[", writeFile(t, "bearer"), "invalid token endpoint URL"},
+		"unreachable": {"http://127.0.0.1:1", writeFile(t, "bearer"), "connection refused"},
 	} {
-		endpoint.HTTPClient, endpoint.Now = http.DefaultClient, clock
-		if _, err := endpoint.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) {
-			t.Errorf("%s: error = %v", name, err)
+		endpoint := &github.TokenEndpoint{URL: test.url, BearerFile: test.bearer, HTTPClient: http.DefaultClient, Now: clock}
+		if _, err := endpoint.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, test.want)
 		}
 	}
 }
@@ -237,17 +239,40 @@ func TestAppRefusesBadKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths := map[string]string{
-		"missing":   "/nonexistent",
-		"not PEM":   writeFile(t, "key"),
-		"not a key": writeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")}))),
-		"not RSA":   writeFile(t, encodeKey(t, "PRIVATE KEY", curve)),
-		"too short": writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 1024))),
-		"no server": writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 2048))),
+	for name, test := range map[string]struct{ path, want string }{
+		"missing":   {"/nonexistent", "no such file"},
+		"not PEM":   {writeFile(t, "key"), "holds no PEM block"},
+		"not a key": {writeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")}))), "is not an RSA private key"},
+		"not RSA":   {writeFile(t, encodeKey(t, "PRIVATE KEY", curve)), "is not an RSA private key"},
+		"too short": {writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 1024))), "is shorter than 2048 bits"},
+		"no server": {writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 2048))), "connection refused"},
+	} {
+		app := &github.App{ID: "12", PrivateKeyFile: test.path, APIURL: "http://127.0.0.1:1", HTTPClient: http.DefaultClient, Now: clock}
+		if _, err := app.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, test.want)
+		}
 	}
-	for name, path := range paths {
-		app := &github.App{ID: "12", PrivateKeyFile: path, APIURL: "http://127.0.0.1:1", HTTPClient: http.DefaultClient, Now: clock}
-		if _, err := app.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) {
+}
+
+func TestAppNeedsAnInstallation(t *testing.T) {
+	t.Parallel()
+
+	key := writeFile(t, encodeKey(t, "PRIVATE KEY", newKey(t, 2048)))
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{"error with a body that looks right": {http.StatusInternalServerError, `{"id":5}`}, "no identifier": {http.StatusOK, `{}`}, "malformed": {http.StatusOK, `{"id":5`}, "malformed but with an identifier": {http.StatusOK, `{"id":5} x`}, "wrong type": {http.StatusOK, `{"id":5,"id":"x"}`}} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if !strings.HasSuffix(request.URL.Path, "/installation") {
+				_ = json.NewEncoder(writer).Encode(map[string]any{"token": "issued", "expires_at": now.Add(time.Hour)})
+				return
+			}
+			writer.WriteHeader(answer.status)
+			_, _ = io.WriteString(writer, answer.body)
+		}))
+		t.Cleanup(server.Close)
+		app := &github.App{ID: "12", PrivateKeyFile: key, APIURL: server.URL, HTTPClient: server.Client(), Now: clock}
+		if _, err := app.Token(t.Context(), repository); !errors.Is(err, github.ErrCredentials) || !strings.Contains(err.Error(), "no installation for acme/shop") {
 			t.Errorf("%s: error = %v", name, err)
 		}
 	}

@@ -15,7 +15,8 @@ import (
 
 const (
 	nameLimit   = 120
-	detailLimit = 240
+	detailLimit = 400
+	noteLimit   = 400
 	listLimit   = 25
 	quoteLimit  = 600
 	digestShown = 19
@@ -47,6 +48,16 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s (%s): %s\n", reason.Code, outcomeText[reason.Outcome], safetext.Code(reason.Detail, detailLimit))
 		}
 	}
+	if len(decision.Notes) > 0 {
+		write("\n**Also good to know**\n\n")
+		for index, note := range decision.Notes {
+			if index == listLimit {
+				write("- and %d more\n", len(decision.Notes)-listLimit)
+				break
+			}
+			write("- %s\n", safetext.Code(note, noteLimit))
+		}
+	}
 	if len(snapshot.Updates) > 0 {
 		write("\n**Updates**\n\n")
 		for index, update := range snapshot.Updates {
@@ -57,6 +68,10 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 			write("- %s\n", describe(update))
 		}
 	}
+	if len(snapshot.Removed) > 0 {
+		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
+	}
+	text.WriteString(renderAdvisories(snapshot.Advisories))
 	if len(snapshot.Updates) == 0 {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
@@ -84,6 +99,9 @@ func describe(update facts.Update) string {
 	}
 	if update.Release.PublishedAt != nil {
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
+	}
+	if update.NotBuilt {
+		dated += ", not built"
 	}
 	return fmt.Sprintf("%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }

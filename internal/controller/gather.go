@@ -12,6 +12,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -29,7 +31,8 @@ type GitHub interface {
 	OpenPullRequests(ctx context.Context, repository string) ([]github.PullRequest, error)
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
-	FileContent(ctx context.Context, repository, path, commit string) ([]byte, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
 	Pushes(ctx context.Context, repository, branch string) ([]facts.Push, error)
 	Checks(ctx context.Context, repository, sha string) ([]facts.Check, error)
 	CreateComment(ctx context.Context, repository string, number int, text string) (int64, error)
@@ -42,9 +45,15 @@ type Releases interface {
 	Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error)
 }
 
-// Ledger remembers when a version with some content was first seen.
+// Modules works out which Go modules a change moves.
+type Modules interface {
+	Analyze(ctx context.Context, change gomodule.Change) (gomodule.Result, error)
+}
+
+// Ledger remembers what registries were seen to serve for a version.
 type Ledger interface {
-	FirstSeen(ctx context.Context, update facts.Update) (time.Time, error)
+	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
+	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -57,11 +66,27 @@ type Enricher interface {
 type gatherer struct {
 	gitHub    GitHub
 	releases  Releases
+	modules   Modules
+	policy    *policy.Policy
 	ledger    Ledger
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
-	diffs     map[string]change.Result
+	diffs     map[string]reading
+}
+
+// reading is what the changed files say.
+type reading struct {
+	change.Result
+	packageFiles []string
+	removed      []string
+	askAgain     bool
+}
+
+// trees are the files of the two commits that are compared.
+type trees struct {
+	before []github.TreeEntry
+	after  []github.TreeEntry
 }
 
 func (g gatherer) gather(ctx context.Context, repository string, number int) (facts.Snapshot, error) {
@@ -137,6 +162,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 		snapshot.Files = append(snapshot.Files, file.Path)
 	}
 	found, err := g.analyze(ctx, snapshot.Subject, comparison)
+	snapshot.PackageFiles, snapshot.Removed = found.packageFiles, found.removed
 	if err != nil {
 		return err
 	}
@@ -153,32 +179,89 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 }
 
 // analyze reads the files that must be read in full and works out the
-// updates. The result depends only on two commits, so it is remembered.
-func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (change.Result, error) {
+// updates. The result depends only on two commits, so it is remembered, unless
+// it says that something does not exist yet.
+func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
 	if known, found := g.diffs[key]; found {
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	for index := range files {
-		file := &files[index]
-		if !change.NeedsContent(*file) {
-			continue
-		}
-		var err error
-		if file.Before, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, comparison.MergeBase); err != nil {
-			return change.Result{}, err
-		}
-		if file.After, err = g.gitHub.FileContent(ctx, subject.Repository, file.Path, subject.HeadSHA); err != nil {
-			return change.Result{}, err
+	var moduleFiles []change.File
+	var result reading
+	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
+		isModuleFile := func(file change.File) bool { return gomodule.Reads(file.Path) }
+		moduleFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isModuleFile(file) })
+		files = slices.DeleteFunc(files, isModuleFile)
+		for _, file := range moduleFiles {
+			result.packageFiles = append(result.packageFiles, file.Path)
 		}
 	}
-	result := change.Analyze(files)
+	var known trees
+	if len(moduleFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+		var err error
+		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
+			return result, err
+		}
+	}
+	for index := range files {
+		if change.NeedsContent(files[index]) {
+			if err := g.readFile(ctx, subject.Repository, known, &files[index]); err != nil {
+				return result, err
+			}
+		}
+	}
+	result.Result = change.Analyze(files)
+	if len(moduleFiles) > 0 {
+		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
+			return result, err
+		}
+	}
+	if result.askAgain {
+		return result, nil
+	}
 	if len(g.diffs) >= maxRememberedDiffs {
 		clear(g.diffs)
 	}
 	g.diffs[key] = result
 	return result, nil
+}
+
+func (g gatherer) readTrees(ctx context.Context, subject facts.Subject, mergeBase string) (trees, error) {
+	before, err := g.gitHub.Tree(ctx, subject.Repository, mergeBase)
+	if err != nil {
+		return trees{}, err
+	}
+	after, err := g.gitHub.Tree(ctx, subject.Repository, subject.HeadSHA)
+	return trees{before: before, after: after}, err
+}
+
+// readFile reads git objects by their identifier. Asking for a path instead
+// would follow links and return the text of another file.
+func (g gatherer) readFile(ctx context.Context, repository string, known trees, file *change.File) error {
+	old, next := entryAt(known.before, file.Path), entryAt(known.after, file.Path)
+	if next.SHA != file.SHA {
+		return fmt.Errorf("%w: %s is not the file the comparison names", github.ErrIncomplete, file.Path)
+	}
+	file.Regular = old.Regular() && old.Mode == next.Mode
+	if !file.Regular {
+		return nil
+	}
+	var err error
+	if file.Before, err = g.gitHub.Blob(ctx, repository, old.SHA); err != nil {
+		return err
+	}
+	file.After, err = g.gitHub.Blob(ctx, repository, next.SHA)
+	return err
+}
+
+// entryAt returns the entry of a path, or one without a mode when there is none.
+func entryAt(tree []github.TreeEntry, path string) github.TreeEntry {
+	index := slices.IndexFunc(tree, func(entry github.TreeEntry) bool { return entry.Path == path })
+	if index < 0 {
+		return github.TreeEntry{}
+	}
+	return tree[index]
 }
 
 func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -210,13 +293,42 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
-		if release.Availability == facts.Available && release.Content == facts.ContentMatches {
-			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update)
-			if err != nil {
-				return err
-			}
-		}
 		update.Release = release
+		if err := g.addSightings(ctx, update); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addSightings records what the registry answered before it looks for the
+// pinned content. Only the registry's own answers get into the ledger, so
+// finding the pinned content there proves that the version once served it.
+// Only the tag of an image may move: other content for any other version means
+// that somebody is lying.
+func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
+	release := &update.Release
+	if release.ServedDigest == "" && release.Availability != facts.Missing {
+		return nil
+	}
+	age := min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
+	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: age}); err != nil {
+		return err
+	}
+	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
+		return nil
+	}
+	seen, err := g.ledger.Sightings(ctx, *update)
+	if err != nil {
+		return err
+	}
+	switch {
+	case seen.FirstSeenAt.IsZero():
+	case release.Content == facts.ContentDiffers && update.Datasource != facts.Container:
+	case release.Content == facts.ContentDiffers:
+		release.Content, release.Sightings = facts.ContentMoved, seen
+	default:
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen}
 	}
 	return nil
 }

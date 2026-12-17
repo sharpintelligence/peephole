@@ -58,18 +58,27 @@ type Entry struct {
 	Waiting    time.Duration
 }
 
-// SecurityFix is an advisory that an image update fixes.
+// SecurityFix is an advisory that the scanner reports as fixed by an update.
+// It is information, not proof.
 type SecurityFix struct {
 	Entry    Entry
+	Package  string
 	Advisory facts.Advisory
 }
 
-// Security is the security section. Unscanned counts open image updates that
-// no advisory scan has reported on, so that silence is never read as "nothing found".
+// Security is the security section. Updates counts the open image and Go
+// module updates, Unscanned those without a scan result, so that silence is
+// never read as "nothing found". UnscannedImages is the part of Unscanned
+// that an image scan worker is expected to cover. Lost and NotJudged count
+// updates for which something disappeared from the image or the scanner could
+// not establish everything.
 type Security struct {
-	Fixes        []SecurityFix
-	ImageUpdates int
-	Unscanned    int
+	Fixes           []SecurityFix
+	Updates         int
+	Unscanned       int
+	UnscannedImages int
+	Lost            int
+	NotJudged       int
 }
 
 // ChangeKind says how a pull request differs from the week before.
@@ -179,15 +188,23 @@ func entryOf(state store.PullState, at time.Time) Entry {
 func securityOf(open []store.PullState, at time.Time) Security {
 	var security Security
 	for _, state := range open {
-		if !state.ImageUpdate {
-			continue
-		}
-		security.ImageUpdates++
-		if !state.Scanned {
-			security.Unscanned++
-		}
-		for _, advisory := range state.Fixed {
-			security.Fixes = append(security.Fixes, SecurityFix{Entry: entryOf(state, at), Advisory: advisory})
+		for _, scan := range state.Scans {
+			security.Updates++
+			if !scan.Scanned {
+				security.Unscanned++
+				if scan.Datasource == string(facts.Container) {
+					security.UnscannedImages++
+				}
+			}
+			if scan.Lost > 0 {
+				security.Lost++
+			}
+			if scan.NotJudged > 0 {
+				security.NotJudged++
+			}
+			for _, advisory := range scan.Fixed {
+				security.Fixes = append(security.Fixes, SecurityFix{Entry: entryOf(state, at), Package: scan.Package, Advisory: advisory})
+			}
 		}
 	}
 	return security

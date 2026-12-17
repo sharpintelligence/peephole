@@ -3,20 +3,21 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/govulndb"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -45,11 +46,7 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, build buildi
 }
 
 func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, logger *slog.Logger, build buildinfo.Info) error {
-	databaseURL, err := os.ReadFile(filepath.Clean(settings.Database.URLFile))
-	if err != nil {
-		return fmt.Errorf("read database URL: %w", err)
-	}
-	database, err := store.Open(ctx, strings.TrimSpace(string(databaseURL)))
+	database, err := openDatabase(ctx, settings)
 	if err != nil {
 		return err
 	}
@@ -64,39 +61,63 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	public := guardedhttp.NewClient()
+	modules := gomodule.NewClient(gomodule.Options{
+		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
+		LogHeads: database,
+	})
 	registry := &metrics.Registry{}
 	owner := rand.Text()
+	endpoints := []endpoint{{settings.Listen, withScanAPI(server.Handler(database.Ping, registry), settings, rules, database, registry, logger)}}
+	desk, verdicts := controller.Reviews(nil), review.Source(review.None{})
+	if settings.Reviews.Enabled {
+		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
+		verdicts = database
+		if desk, err = newDesk(ctx, database, gitHub, rules, settings.Repositories[0], logger); err != nil {
+			return err
+		}
+	}
 	watcher := controller.New(controller.Options{
-		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: review.None{},
-		Releases:  upstream.New(guardedhttp.NewClient(), upstream.DockerHub, time.Now),
-		Enrichers: enrichers(settings), Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
+		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
+		Releases:     upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules),
+		Modules:      modules,
+		Enrichers:    append([]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}}, enrichers(settings, gitHub, database, logger)...),
+		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Listen)
-	if err != nil {
-		return err
+	var listeners []net.Listener
+	var addresses []string
+	for _, endpoint := range endpoints {
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", endpoint.address)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+		listeners, addresses = append(listeners, listener), append(addresses, listener.Addr().String())
 	}
-	logger.InfoContext(ctx, "watching in shadow mode", "listen", listener.Addr().String(), "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
+	logger.InfoContext(ctx, "watching in shadow mode", "listen", addresses[0], "runner_listen", addresses[1:], "repositories", settings.Repositories, "policy", rules.Digest(), "comments", settings.Comments.Enabled)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		watcher.Run(ctx)
-	}()
-	if settings.Report.Enabled {
-		reporting := make(chan struct{})
-		defer func() { <-reporting }()
-		go func() {
-			defer close(reporting)
-			reporter(settings, database, gitHub, owner, logger).Run(ctx)
-		}()
+	var running sync.WaitGroup
+	running.Go(func() { watcher.Run(ctx) })
+	failures := make([]error, len(endpoints))
+	for index, endpoint := range endpoints {
+		running.Go(func() {
+			defer cancel()
+			failures[index] = server.Serve(ctx, listeners[index], endpoint.handler)
+		})
 	}
-	err = server.Serve(ctx, listener, server.Handler(database.Ping, registry))
-	cancel()
-	<-finished
-	return err
+	if settings.Report.Enabled {
+		running.Go(func() { reporter(settings, database, gitHub, owner, logger).Run(ctx) })
+	}
+	running.Wait()
+	return errors.Join(failures...)
+}
+
+type endpoint struct {
+	address string
+	handler http.Handler
 }
 
 func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {
@@ -110,16 +131,8 @@ func publisherFor(settings *config.Config, claims report.Claims, owner string, l
 func reportOptions(settings *config.Config, database *store.Store, delivery report.Delivery) report.Options {
 	return report.Options{
 		Source: database, Deployments: report.NoDeployments{}, Delivery: delivery, Repositories: settings.Repositories,
-		PollInterval: settings.Interval(), ScanConfigured: len(enrichers(settings)) > 0, Now: time.Now,
+		PollInterval: settings.Interval(), ScanConfigured: len(enrichers(settings, nil, nil, nil)) > 0, Now: time.Now,
 	}
-}
-
-// enrichers lists the advisory scanners that add to what the controller
-// knows about a pull request. Both the controller and the report read this
-// list, so a scanner that is added here is expected to report, and the report
-// says when it does not.
-func enrichers(*config.Config) []controller.Enricher {
-	return nil
 }
 
 func reporter(settings *config.Config, database *store.Store, gitHub *github.Client, owner string, logger *slog.Logger) *report.Scheduler {

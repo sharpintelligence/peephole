@@ -32,12 +32,14 @@ type Reason struct {
 }
 
 // Decision is the result for one subject. CodeOutcome is what the code checks
-// alone concluded; Outcome also needs a reviewer's verdict.
+// alone concluded; Outcome also needs a reviewer's verdict. Notes say what a
+// reader should know although it does not refuse anything.
 type Decision struct {
 	Subject       facts.Subject   `json:"subject"`
 	Outcome       Outcome         `json:"outcome"`
 	CodeOutcome   Outcome         `json:"code_outcome"`
 	Reasons       []Reason        `json:"reasons"`
+	Notes         []string        `json:"notes,omitempty"`
 	Verdict       *review.Verdict `json:"verdict,omitempty"`
 	PolicyVersion string          `json:"policy_version"`
 	DecidedAt     time.Time       `json:"decided_at"`
@@ -47,7 +49,7 @@ type Decision struct {
 // Evaluate applies every compiled check and the policy's rules to a snapshot.
 // A verdict can only add reasons to refuse.
 func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now time.Time) Decision {
-	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now}
+	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))
@@ -62,6 +64,11 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {
 		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
+		for _, scan := range snapshot.Advisories.Updates {
+			if outdated := scan.DataFrom.Add(p.MaxDatabaseAge()); outdated.Before(expiry) {
+				expiry = outdated
+			}
+		}
 		if verdict.ExpiresAt.Before(expiry) {
 			expiry = verdict.ExpiresAt
 		}
@@ -72,14 +79,12 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 
 // oldestAnswer makes an approval expire with the oldest fact it rests on. An
 // answer remembered for longer than approvalLifetime gives an approval that
-// has already expired, so whoever acts on it has to ask again first.
+// has already expired, so whoever acts on it has to ask again first. Image
+// scans are read again for every decision and have an age limit of their own.
 func oldestAnswer(snapshot facts.Snapshot, now time.Time) time.Time {
 	oldest := now
 	if snapshot.CollectedAt.Before(oldest) {
 		oldest = snapshot.CollectedAt
-	}
-	if snapshot.Advisories != nil && snapshot.Advisories.ScannedAt.Before(oldest) {
-		oldest = snapshot.Advisories.ScannedAt
 	}
 	for _, update := range snapshot.Updates {
 		if update.Release.CheckedAt.Before(oldest) {
@@ -111,10 +116,12 @@ func refuseVerdict(verdict *review.Verdict, subject facts.Subject, now time.Time
 		return refuse(VerdictStale, "the verdict is for commit %s on %s", verdict.Subject.HeadSHA, verdict.Subject.BaseBranch)
 	case verdict.Recommendation != review.Approve && verdict.Recommendation != review.Hold || verdict.Model == "":
 		return refuse(VerdictMalformed, "the verdict has no usable recommendation or does not name its model")
-	case !now.Before(verdict.ExpiresAt):
-		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
 	case verdict.Recommendation == review.Hold:
 		return refuse(VerdictHolds, "%s", verdict.Summary)
+	case verdict.Risk == review.HighRisk:
+		return Reason{Code: VerdictHighRisk, Outcome: NeedsPerson, Detail: verdict.Summary}, true
+	case !now.Before(verdict.ExpiresAt):
+		return refuse(VerdictExpired, "the verdict expired at %s", verdict.ExpiresAt.UTC().Format(time.RFC3339))
 	default:
 		return Reason{}, false
 	}

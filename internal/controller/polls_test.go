@@ -111,7 +111,7 @@ func TestAPullRequestWithoutImageUpdatesCanBeReported(t *testing.T) {
 		t.Errorf("updates are stored as %q, %v", stored, err)
 	}
 	open, err := f.database.OpenAt(t.Context(), time.Now().Add(time.Minute))
-	if err != nil || len(open) != 1 || open[0].ImageUpdate {
+	if err != nil || len(open) != 1 || len(open[0].Scans) != 0 {
 		t.Fatalf("open = %+v, %v", open, err)
 	}
 }

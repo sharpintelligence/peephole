@@ -29,20 +29,43 @@ type PullState struct {
 	DecisionID  int64
 	Outcome     policy.Outcome
 	Reasons     []policy.Reason
-	ImageUpdate bool
-	Scanned     bool
-	Fixed       []facts.Advisory
+	Scans       []UpdateScan
+}
+
+// UpdateScan is what the advisory scan says about one image or Go module
+// update of a pull request. Scanned is false when there is no entry for the
+// update, or when the entry says why it could not be scanned. Fixed is what
+// the scanner reports, information and not proof. Lost and NotJudged count
+// what disappeared from the image and what the scanner could not establish.
+type UpdateScan struct {
+	Datasource string           `json:"datasource"`
+	Package    string           `json:"package"`
+	Scanned    bool             `json:"scanned"`
+	Unscanned  string           `json:"unscanned"`
+	Fixed      []facts.Advisory `json:"fixed"`
+	Lost       int              `json:"lost"`
+	NotJudged  int              `json:"not_judged"`
 }
 
 const pullStateSelect = `
 	SELECT p.repository, p.number, left(p.title, 300), left(p.url, 500), p.first_seen_at, p.closed_at,
-		d.id, d.outcome, d.reasons, d.image, d.scanned, d.fixed
+		d.id, d.outcome, d.reasons, d.scans
 	FROM pull_requests p
 	JOIN LATERAL (
 		SELECT id, outcome, reasons,
-			facts @> '{"updates":[{"datasource":"docker"}]}'::jsonb AS image,
-			coalesce(jsonb_typeof(facts->'advisories') = 'object', false) AS scanned,
-			coalesce(facts #> '{advisories,fixed}', '[]'::jsonb) AS fixed
+			coalesce((
+				SELECT jsonb_agg(jsonb_build_object(
+					'datasource', u->>'datasource', 'package', u->>'package',
+					'scanned', m.e IS NOT NULL AND coalesce(m.e->>'unscanned', '') = '',
+					'unscanned', coalesce(m.e->>'unscanned', ''),
+					'fixed', CASE WHEN jsonb_typeof(m.e->'fixed') = 'array' THEN m.e->'fixed' ELSE '[]'::jsonb END,
+					'lost', CASE WHEN jsonb_typeof(m.e->'lost') = 'array' THEN jsonb_array_length(m.e->'lost') ELSE 0 END,
+					'not_judged', CASE WHEN jsonb_typeof(m.e->'not_judged') = 'array' THEN jsonb_array_length(m.e->'not_judged') ELSE 0 END))
+				FROM jsonb_array_elements(CASE WHEN jsonb_typeof(facts->'updates') = 'array' THEN facts->'updates' ELSE '[]'::jsonb END) u
+				LEFT JOIN LATERAL (
+					SELECT x AS e FROM jsonb_array_elements(CASE WHEN jsonb_typeof(facts #> '{advisories,updates}') = 'array' THEN facts #> '{advisories,updates}' ELSE '[]'::jsonb END) x
+					WHERE x->'update'->>'datasource' = u->>'datasource' AND x->'update'->>'package' = u->>'package' LIMIT 1) m ON true
+				WHERE u->>'datasource' IN ('docker', 'go')), '[]'::jsonb) AS scans
 		FROM decisions
 		WHERE repository = p.repository AND number = p.number AND recorded_at < %s
 		ORDER BY id DESC LIMIT 1) d ON true
@@ -71,7 +94,7 @@ func (s *Store) pullStates(ctx context.Context, query string, arguments ...any) 
 	states, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PullState, error) {
 		var state PullState
 		err := row.Scan(&state.Repository, &state.Number, &state.Title, &state.URL, &state.FirstSeenAt, &state.ClosedAt,
-			&state.DecisionID, &state.Outcome, &state.Reasons, &state.ImageUpdate, &state.Scanned, &state.Fixed)
+			&state.DecisionID, &state.Outcome, &state.Reasons, &state.Scans)
 		return state, err
 	})
 	if err != nil {

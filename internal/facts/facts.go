@@ -26,6 +26,8 @@ type Account struct {
 // Snapshot is everything known about a Subject when it was examined.
 // CollectedAt is the time before the first of these facts was read.
 // Description is the bot's own text: evidence for people, never a fact.
+// PackageFiles are the manifests and lock files a check has read in full, and
+// Removed names the packages that are gone from the build.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
@@ -46,7 +48,9 @@ type Snapshot struct {
 	SecretFiles    []string        `json:"secret_files,omitempty"`
 	Unexpected     []Line          `json:"unexpected,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
+	PackageFiles   []string        `json:"read_package_files,omitempty"`
 	Updates        []Update        `json:"updates"`
+	Removed        []string        `json:"removed,omitempty"`
 	Checks         []Check         `json:"checks"`
 	Advisories     *AdvisoryReport `json:"advisories,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
@@ -78,7 +82,7 @@ type Push struct {
 	At     time.Time `json:"at"`
 }
 
-// Line is a change that is not an image or chart pin.
+// Line is a change that is not a pin peephole can read.
 type Line struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -107,7 +111,7 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images and charts are read from a change. The others
+// Datasources. Only images, charts and Go modules are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
 	Container    Datasource = "docker"
@@ -120,7 +124,9 @@ const (
 	Unrecognised Datasource = "unknown"
 )
 
-// Update is one image or chart version the change moves to.
+// Update is one image, chart or module version the change moves to. NotBuilt
+// means that go.sum has no hash of its content, so that a build that does not
+// add hashes cannot use any code of it.
 type Update struct {
 	Datasource Datasource   `json:"datasource"`
 	Package    string       `json:"package"`
@@ -131,6 +137,7 @@ type Update struct {
 	NewDigest  string       `json:"new_digest,omitempty"`
 	Kind       version.Kind `json:"kind"`
 	Files      []string     `json:"files"`
+	NotBuilt   bool         `json:"not_built,omitempty"`
 	Release    Release      `json:"release"`
 }
 
@@ -148,67 +155,78 @@ const (
 // ContentState compares what the change pins with what the version published.
 type ContentState string
 
-// Results of the comparison.
+// Results of the comparison. ContentMoved means that the registry now serves
+// something else for the version, and that peephole itself saw it serve the
+// pinned content before.
 const (
 	ContentMatches    ContentState = "matches"
+	ContentMoved      ContentState = "moved"
 	ContentDiffers    ContentState = "differs"
 	ContentUnverified ContentState = "unverified"
 )
 
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
-// have chosen is kept in ClaimedAt and never counts towards the soak.
-// FirstSeenAt is when peephole first saw the registry serve exactly this
-// content for this version, and is zero until then. CheckedAt is when the
-// registry was asked.
+// have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
+// SupersededBy is a version that followed quickly, at SupersededAt.
+// CheckedAt is when the registry was asked, and ServedDigest what it served
+// for the version then. Gone says what can no longer be pulled of pinned
+// content that the version no longer serves.
 type Release struct {
 	Availability Availability `json:"availability"`
 	Source       string       `json:"source,omitempty"`
 	PublishedAt  *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt    *time.Time   `json:"claimed_at,omitempty"`
-	FirstSeenAt  time.Time    `json:"first_seen_at"`
+	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
 	SupersededBy string       `json:"superseded_by,omitempty"`
+	SupersededAt *time.Time   `json:"superseded_at,omitempty"`
 	Content      ContentState `json:"content"`
+	ServedDigest string       `json:"served_digest,omitempty"`
+	Gone         string       `json:"gone,omitempty"`
 }
 
-// SoakStart is when the soak began: the later of the registry's publish date
-// and the first time it was seen to serve this content. It reports false
-// until both the registry and the content are confirmed.
+// Sightings is what peephole itself saw a registry serve for a version.
+// FirstSeenAt and LastSeenAt are about the pinned content, and zero if it was
+// never seen there. PushedAt is the latest push of it the registry reported.
+// ReplacedUnseen means that the content the update replaces was never seen for
+// this version. The others are set only for ContentMoved: MovedAt is when
+// content that was new at the time was first seen in its place, MissingAt when
+// the registry last did not have the version although it had served the pinned
+// content before, and WentBack means that content from before it returned.
+type Sightings struct {
+	FirstSeenAt    time.Time  `json:"first_seen_at"`
+	LastSeenAt     time.Time  `json:"last_seen_at,omitzero"`
+	PushedAt       *time.Time `json:"pushed_at,omitempty"`
+	MovedAt        time.Time  `json:"moved_at,omitzero"`
+	MissingAt      time.Time  `json:"missing_at,omitzero"`
+	WentBack       bool       `json:"went_back,omitempty"`
+	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
+}
+
+// Observation is one answer of a registry about a version. Digest is what it
+// served and empty if it does not have the version. PushedAt is set only if
+// the registry reported when this content was pushed. Age is how long ago it answered.
+type Observation struct {
+	Digest   string
+	PushedAt *time.Time
+	Age      time.Duration
+}
+
+// SoakStart is when the soak began: the latest of the registry's publish dates,
+// the date the publisher claims and the first time it was seen to serve this content. It keeps running
+// when the version moves on to other content. It reports false until the
+// content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Availability != Available || r.Content != ContentMatches {
+	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
-	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {
-		return *r.PublishedAt, true
+	start = r.FirstSeenAt
+	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
+		if date != nil && date.After(start) {
+			start = *date
+		}
 	}
-	return r.FirstSeenAt, true
-}
-
-// Severity of an advisory.
-type Severity string
-
-// Severities, as advisory databases name them.
-const (
-	Critical Severity = "critical"
-	High     Severity = "high"
-	Moderate Severity = "moderate"
-	Low      Severity = "low"
-)
-
-// Advisory is one published vulnerability.
-type Advisory struct {
-	ID       string   `json:"id"`
-	Severity Severity `json:"severity"`
-	Package  string   `json:"package"`
-	URL      string   `json:"url"`
-}
-
-// AdvisoryReport is the result of a finished scan. A nil report means nothing was scanned.
-type AdvisoryReport struct {
-	Scanner    string     `json:"scanner"`
-	ScannedAt  time.Time  `json:"scanned_at"`
-	Fixed      []Advisory `json:"fixed"`
-	Introduced []Advisory `json:"introduced"`
+	return start, true
 }

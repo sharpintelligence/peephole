@@ -29,9 +29,16 @@ comments:
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
-| `listen` | `:8080` | Address for `/healthz`, `/readyz` and `/metrics` |
+| `listen` | `:8080` | Address for `/healthz`, `/readyz`, `/metrics` and the scan API |
 | `poll_interval` | `5m` | Between `1m` and `1h` |
+| `go.private_modules` | none | Patterns of Go module paths that no public service may be asked about, one per entry. They work as in `GOPRIVATE`: `git.example.com` and `github.com/acme-*` also cover everything below, and `*` stays within one segment. This differs from the patterns in `policy.yaml`. Upper and lower case are the same. A pattern that can never match is an error. Set it before a rule names `go`; see [private modules](architecture.md#go-modules). |
 | `comments.enabled` | `false` | Keep one comment on each pull request |
+| `reviews.enabled` | `false` | Offer updates to [runners](runners.md) and use their verdicts |
+| `reviews.listen` | `:8081` | Address for the [runner API](runners.md), used only with `reviews.enabled` |
+| `reviews.claim_lifetime` | `45m` | How long a runner may work on one review, `5m` to `4h` |
+| `reviews.verdict_lifetime` | `14d` | How long an approval counts, `1h` to `60d`. It should outlast your longest soak. A hold never expires. |
+| `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
+| `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
 | `report.*` | off | The weekly report: an issue and a webhook. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
@@ -67,7 +74,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Permission | Access | Used for |
 | --- | --- | --- |
 | Metadata | read | Always needed |
-| Contents | read | Commits, changed files, who pushed to the branch |
+| Contents | read | Commits, changed files, who pushed to the branch; with `reviews.enabled` all files of the head commit |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 
@@ -75,9 +82,21 @@ The weekly report needs **Issues: write** in its issue repository, and only if `
 
 Never give peephole write access to contents. It has no use for it.
 
+### Scan worker
+
+```yaml
+scan:
+  token_hashes: ["sha256:..."]
+  platforms: [linux/amd64, linux/arm64]
+```
+
+Without `scan`, every image update is unscanned and holds. `token_hashes` takes what `peephole scan-token` prints. It is a hash of a random token, not a secret. List in `platforms` every one that images run on in your installation; both are the default. See [image scans](scanning.md).
+
 ### Database
 
 Postgres with a database or schema of its own. `serve` applies its migrations at start. Several replicas can run: one of them works on a repository at a time. If it crashes, another takes over within `poll_interval` plus ten minutes.
+
+Each migration's SHA-256 is recorded when it is applied, and every start compares the applied ones with the files in the binary. A changed file, or a migration the binary does not have (a newer build ran against this database), stops the start with an error that names it: run the build that applied it, or put the file back and add a new migration for the change. A database from before checksums existed is refused the same way and has to be recreated; no release was made without them.
 
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
@@ -94,6 +113,10 @@ required_checks:
     - {name: build image, app_id: 15368, paths: ["images/**"]}
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["registry.example/models/**"]
+advisories:
+  max_database_age: 5d
+release_sources:
+  - {image: docker.io/library/traefik, repository: traefik/traefik}
 rules:
   - name: everyday images
     datasources: [docker]
@@ -101,22 +124,134 @@ rules:
     paths: ["deploy/**"]
     kinds: [digest, patch, minor]
     soak: 7d
+  - name: go modules
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: go modules of the Go project
+    datasources: [go]
+    packages: ["golang.org/x/**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [major]
+    soak: 14d
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
-| `never_approve_paths`, `never_approve_packages` | Optional. Paths and images that should always go to a person in your installation. |
+| `never_approve_paths`, `never_approve_packages` | Optional. Paths, images and modules that should always go to a person in your installation. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
+| `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
+| `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
 
-A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image or module changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-Rules can only allow updates of container images pinned by tag and digest. Package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+Rules can only allow updates of container images pinned by tag and digest, and of Go modules. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
-- `datasources`: only `docker`. Anything else is refused.
-- `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`.
+- `datasources`: `docker` for images and `go` for Go modules. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
+- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built).
+- `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
 
+### Release sources
+
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository:
+
+```yaml
+release_sources:
+  - image: docker.io/library/traefik
+    repository: traefik/traefik
+  - image: docker.io/library/nginx
+    repository: nginx/nginx
+    image_tag: "{version}-alpine*"
+    release_tag: "release-{version}"
+  - image: docker.io/library/redis
+    repository: redis/redis
+    image_tag: "{version}-alpine"
+    release_tag: "{version}"
+  - image: docker.io/library/golang
+    repository: golang/go
+    image_tag: "{version}-alpine*"
+    release_tag: "go{version}"
+  - image: docker.io/library/postgres
+    repository: postgres/postgres
+    image_tag: "{version}-alpine"
+    release_tag: "REL_{version_}"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
+| `repository` | `owner/name` of a public GitHub repository |
+| `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
+
+Without the patterns both tags must be the version itself, with or without a leading `v`.
+
+The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
+
+peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
+
+- no source is known, or it has no release for the new version,
+- a version in between has a tag and no release, or exists only with a suffix that is not a pre-release,
+- an image tag does not fit the pattern, such as `latest` or a nightly build,
+- there are more than 12 releases in between, or notes are empty or too long.
+
+A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, nobody can tell what the new content is, and a person is needed. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
+
 The policy version in the log and in comments is the SHA-256 of the file.
+
+### Modules that are not built
+
+Many Go modules only take part in choosing versions. `go.sum` has no hash of their content, so the go command refuses to compile them. With this setting a higher version of such a module needs no rule:
+
+```yaml
+unbuilt_modules_need_no_rule: [acme/shop]
+```
+
+**List a repository only if nothing in its CI or its release build adds hashes to `go.sum`.** `go get`, `go mod tidy` and `go build -mod=mod` do. A build that runs one of them can compile a module that no rule allowed, and the checks are green. peephole cannot see this. `go mod tidy -diff` and `go mod download` are safe.
+
+## Keep the digest through the soak
+
+A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and no branches.
+
+Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict` or `tag-went-back`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
+
+### Renovate
+
+By default Renovate regenerates the branch when [a newer version is released](https://docs.renovatebot.com/updating-rebasing/#newer-dependency-versions), and does the same for a newer digest. It stops when the pull request has the label [`stop-updating`](https://docs.renovatebot.com/configuration-options/#stopupdatinglabel). Let Renovate set it when it opens the pull request:
+
+```json
+{
+  "packageRules": [
+    {
+      "matchDatasources": ["docker"],
+      "addLabels": ["stop-updating"]
+    }
+  ]
+}
+```
+
+To refresh a pull request, tick its rebase checkbox or remove the label. [`"rebaseWhen": "never"`](https://docs.renovatebot.com/configuration-options/#rebasewhen) has the same effect without a label. Renovate advises against it because branches can stay in conflict, which is true of the label as well.
+
+[`minimumReleaseAge`](https://docs.renovatebot.com/key-concepts/minimum-release-age/#digest-updates) does not replace this. On Docker Hub the age restarts with every push of the tag, and most other registries report no date, so by default such updates are never proposed. Use it only to have fewer pull requests.
+
+### Dependabot
+
+By default Dependabot [rebases its open pull requests](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy--) when its schedule runs and when they conflict. It looks the digest up again when it does. Switch it off:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    rebase-strategy: disabled
+```
+
+Pull requests that were open before the change are still rebased until they are 30 days old. To refresh one, comment `@dependabot rebase`. GitHub does not document what happens when a newer version, and not only a newer digest, appears: expect a new pull request that replaces the old one, with a soak of its own. `cooldown` delays new versions and does not keep the digest of an open pull request.

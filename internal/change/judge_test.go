@@ -40,7 +40,7 @@ func fill(text string) string {
 }
 
 func edited(path, before, after string) change.File {
-	return change.File{Path: path, Status: "modified", Before: []byte(fill(before)), After: []byte(fill(after))}
+	return change.File{Path: path, Status: "modified", Regular: true, Before: []byte(fill(before)), After: []byte(fill(after))}
 }
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
@@ -56,8 +56,10 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 	}
 	long := judgedAt.AddDate(0, -2, 0)
 	result := change.Analyze(files)
+	advisories := &facts.AdvisoryReport{}
 	for index := range result.Updates {
 		update := &result.Updates[index]
+		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), DataFrom: judgedAt})
 		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers}
 		if update.NewVersion == "" || update.NewDigest == "" || update.Datasource != facts.Container {
 			update.Release.Content = facts.ContentUnverified
@@ -71,7 +73,7 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 		Subject: facts.Subject{Repository: "acme/shop", Number: 1, HeadSHA: "head", BaseBranch: "main"}, DefaultBranch: "main", HeadRepository: "acme/shop",
 		CollectedAt: judgedAt, Open: true, Mergeable: &mergeable, Author: bot, Commits: []facts.Commit{{SHA: "head", Verified: true, Origin: facts.OriginForge, Author: 1}},
 		Pushes: []facts.Push{{Actor: bot, After: "head"}}, Checks: []facts.Check{{Name: "test", AppID: 2, State: facts.CheckPassed}},
-		Advisories: &facts.AdvisoryReport{ScannedAt: judgedAt}, Updates: result.Updates, Unexpected: result.Unexpected, SecretFiles: result.SecretFiles, Incomplete: result.Incomplete,
+		Advisories: advisories, Updates: result.Updates, Unexpected: result.Unexpected, SecretFiles: result.SecretFiles, Incomplete: result.Incomplete,
 	}
 	for _, file := range files {
 		snapshot.Files = append(snapshot.Files, file.Path)

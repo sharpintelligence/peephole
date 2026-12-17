@@ -1,4 +1,4 @@
-// Package upstream asks the registry of an image or chart what it says about
+// Package upstream asks the registry of an image, chart or Go module what it says about
 // one version: when it was published, whether it was withdrawn or quickly
 // replaced, and whether the pinned content is what it published.
 package upstream
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -45,27 +46,36 @@ const DockerHub = "https://hub.docker.com"
 type Resolver struct {
 	http      *http.Client
 	dockerHub string
+	modules   *gomodule.Client
 	now       func() time.Time
 
 	mutex   sync.Mutex
 	answers map[string]facts.Release
+	indexes map[string][]platformManifest
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
-	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}}
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}}
+}
+
+// WithModules lets the resolver look up Go modules. Without it they are unsupported.
+func (r *Resolver) WithModules(client *gomodule.Client) *Resolver {
+	r.modules = client
+	return r
 }
 
 // Resolve describes the release an update moves to, from an answer no older
 // than maxAge. The returned release always says how far the lookup got; the
-// error is for the operator's log. FirstSeenAt is left for the caller.
+// error is for the operator's log. Sightings are left for the caller, who has
+// to record ServedDigest. It is set even if a later step of the lookup failed.
 func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	key := cacheKey(update)
 	r.mutex.Lock()
-	cached, found := r.answers[key]
+	cached := r.answers[key]
 	r.mutex.Unlock()
 	asked := r.now()
-	if found && asked.Sub(cached.CheckedAt) < maxAge {
+	if asked.Sub(cached.CheckedAt) < maxAge {
 		return cached, nil
 	}
 	release, err := r.lookup(ctx, update)
@@ -76,9 +86,9 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
-		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, nil
+		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest}, nil
 	default:
-		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	}
 	r.remember(key, release)
 	return release, nil
@@ -103,6 +113,9 @@ func (r *Resolver) lookup(ctx context.Context, update facts.Update) (facts.Relea
 	}
 	if update.Datasource == facts.Helm {
 		return r.helm(ctx, update)
+	}
+	if update.Datasource == facts.Go && r.modules != nil {
+		return r.goModule(ctx, update)
 	}
 	return facts.Release{}, errUnsupported
 }
@@ -170,22 +183,19 @@ type candidate struct {
 
 // replacement returns the newest patch release that followed quickly after
 // the given version, which usually means that version was broken.
-func replacement(current string, published time.Time, candidates []candidate) string {
-	base, valid := version.Parse(current)
-	if !valid {
-		return ""
-	}
-	best, name := base, ""
+func replacement(current string, published time.Time, candidates []candidate) (name string, at *time.Time) {
+	base, _ := version.Parse(current)
+	best := base
 	for _, other := range candidates {
-		parsed, ok := version.Parse(other.version)
-		if !ok || parsed.Prerelease() || !parsed.SameMinor(base) || !parsed.SameFlavour(base) || parsed.Compare(best) <= 0 {
+		parsed, _ := version.Parse(other.version)
+		if !parsed.SameMinor(base) || !parsed.SameFlavour(base) || parsed.Compare(best) <= 0 {
 			continue
 		}
 		if gap := other.at.Sub(published); gap <= quickReplacement {
-			best, name = parsed, other.version
+			best, name, at = parsed, other.version, &other.at
 		}
 	}
-	return name
+	return name, at
 }
 
 func compareDigest(pinned, published string) facts.ContentState {

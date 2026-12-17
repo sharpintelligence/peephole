@@ -318,7 +318,7 @@ func TestHealthIsOnlySaidWhenProven(t *testing.T) {
 
 func imageUpdate(number int, scanned bool, fixed ...facts.Advisory) store.PullState {
 	pull := state(number, "Update image", policy.Hold, at(2026, time.October, 1, 0))
-	pull.ImageUpdate, pull.Scanned, pull.Fixed = true, scanned, fixed
+	pull.Scans = []store.UpdateScan{{Datasource: "docker", Package: "web", Scanned: scanned, Fixed: fixed}}
 	return pull
 }
 
@@ -328,7 +328,7 @@ func TestAMissingScannerIsNotAnEmptyResult(t *testing.T) {
 	source := provenSource()
 	source.atEnd = []store.PullState{imageUpdate(5, false), state(6, "Update library", policy.Hold, at(2026, time.October, 1, 0))}
 	text := build(t, source, nil).Markdown(report.IssueRendering)
-	if !strings.Contains(text, "Not scanned: no advisory scan has reported on the 1 open image updates") || strings.Contains(text, "fixes a known advisory") {
+	if !strings.Contains(text, "Not scanned: no scan has reported on the 1 open image and Go module updates") || strings.Contains(text, "reports no fixed advisory") {
 		t.Errorf("unscanned image updates are not named:\n%s", text)
 	}
 	source.atEnd = []store.PullState{state(6, "Update library", policy.Hold, at(2026, time.October, 1, 0))}
@@ -336,7 +336,7 @@ func TestAMissingScannerIsNotAnEmptyResult(t *testing.T) {
 		t.Errorf("no image updates:\n%s", text)
 	}
 	source.atEnd = []store.PullState{imageUpdate(5, true)}
-	if text := build(t, source, nil).Markdown(report.IssueRendering); !strings.Contains(text, "No open image update fixes a known advisory.") {
+	if text := build(t, source, nil).Markdown(report.IssueRendering); !strings.Contains(text, "The scanner reports no fixed advisory for the open image and Go module updates.") {
 		t.Errorf("scanned and clean:\n%s", text)
 	}
 }
@@ -348,11 +348,11 @@ func TestFixesThatAreStillWaitingStayInTheSecuritySection(t *testing.T) {
 	advisory := facts.Advisory{ID: "GHSA-1", Severity: facts.Critical, Package: "web", URL: "https://advisories.example/GHSA-1"}
 	source.atEnd = []store.PullState{imageUpdate(5, true, advisory), imageUpdate(6, false)}
 	built := build(t, source, nil)
-	if len(built.Security.Fixes) != 1 || built.Security.Unscanned != 1 || built.Security.ImageUpdates != 2 {
+	if len(built.Security.Fixes) != 1 || built.Security.Unscanned != 1 || built.Security.Updates != 2 {
 		t.Fatalf("security = %+v", built.Security)
 	}
 	text := built.Markdown(report.IssueRendering)
-	for _, want := range []string{"## Security fixes (1)", "[`GHSA-1`](https://advisories.example/GHSA-1) (critical)", "Not scanned for 1 of 2 open image updates, which may fix more."} {
+	for _, want := range []string{"## Security fixes the scanner reports (1)", "[`GHSA-1`](https://advisories.example/GHSA-1) (critical)", "reported as fixed by", "information, not proof", "Not scanned: 1 of 2 open image and Go module updates, which may fix more."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}
@@ -367,7 +367,7 @@ func TestAConfiguredScannerThatDidNotReportIsAProblem(t *testing.T) {
 	opts := options(source, nil)
 	opts.ScanConfigured = true
 	built, err := report.Build(t.Context(), opts, weekFiftyOne)
-	if err != nil || built.Health.Status != report.NotHealthy || !strings.Contains(built.Health.Line(), "advisory scan did not report on 1 image updates") {
+	if err != nil || built.Health.Status != report.NotHealthy || !strings.Contains(built.Health.Line(), "image scan did not report on 1 image updates") {
 		t.Errorf("%+v, %v", built.Health, err)
 	}
 }
@@ -519,5 +519,47 @@ func TestTheWeekSoFarIsReadAsOfNow(t *testing.T) {
 	built, err := report.Build(t.Context(), opts, weekFiftyOne)
 	if err != nil || len(built.NeedsPerson) != 1 || built.NeedsPerson[0].Waiting != 48*time.Hour {
 		t.Errorf("%+v, %v", built.NeedsPerson, err)
+	}
+}
+
+func TestGoModuleUpdatesAreScannedBesideImagesAndNeverAlarmTheImageScan(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	module := state(8, "Update a module", policy.Hold, at(2026, time.October, 1, 0))
+	module.Scans = []store.UpdateScan{{Datasource: "go", Package: "example.com/lib", Scanned: false, Unscanned: "no data", Lost: 0, NotJudged: 2}, {Datasource: "docker", Package: "web", Scanned: true, Lost: 1}}
+	source.atEnd = []store.PullState{module}
+	opts := options(source, nil)
+	opts.ScanConfigured = true
+	built, err := report.Build(t.Context(), opts, weekFiftyOne)
+	if err != nil || built.Security.Updates != 2 || built.Security.Unscanned != 1 || built.Security.UnscannedImages != 0 || built.Security.Lost != 1 || built.Security.NotJudged != 1 || built.Health.Status != report.Healthy {
+		t.Fatalf("%+v, %+v, %v", built.Security, built.Health, err)
+	}
+	text := built.Markdown(report.IssueRendering)
+	for _, want := range []string{"Not scanned: 1 of 2", "Something disappeared from the image in 1 updates, and the scanner could not establish everything for 1"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+}
+
+func TestNewReasonsAppearUnderTheHeadingOfTheirOutcome(t *testing.T) {
+	t.Parallel()
+
+	source := provenSource()
+	source.atEnd = []store.PullState{
+		state(1, "Pin", policy.Hold, at(2026, time.December, 1, 0), policy.Reason{Code: policy.PinLeftBehind, Outcome: policy.Hold, Detail: "x"}),
+		state(2, "Review", policy.NeedsPerson, at(2026, time.December, 1, 0), policy.Reason{Code: policy.ReviewImpossible, Outcome: policy.NeedsPerson, Detail: "x"}),
+		state(3, "Scan", policy.NeedsPerson, at(2026, time.December, 1, 0), policy.Reason{Code: policy.ScanImpossible, Outcome: policy.NeedsPerson, Detail: "x"}),
+		state(4, "Replaced", policy.NeedsPerson, at(2026, time.December, 1, 0), policy.Reason{Code: policy.QuicklyReplaced, Outcome: policy.NeedsPerson, Detail: "x"}),
+	}
+	built := build(t, source, nil)
+	if !slices.Equal(numbers(built.Held), []int{1}) || !slices.Equal(numbers(built.NeedsPerson), []int{2, 3, 4}) {
+		t.Errorf("held %v, needs a person %v", numbers(built.Held), numbers(built.NeedsPerson))
+	}
+	for _, code := range []string{"pin-left-behind", "review-impossible", "scan-impossible", "quickly-replaced"} {
+		if !strings.Contains(built.Markdown(report.IssueRendering), "Why: "+code+":") {
+			t.Errorf("the reason %s is not shown", code)
+		}
 	}
 }

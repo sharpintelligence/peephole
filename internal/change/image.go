@@ -15,10 +15,11 @@ var (
 	imageDigest    = regexp.MustCompile(`^` + digestPattern + `$`)
 )
 
-func parseImage(text string) (name string, found reference, ok bool) {
-	match := imageReference.FindStringSubmatch(text)
-	if match == nil {
-		return "", reference{}, false
+// movedImage reads two references to the same image.
+func movedImage(old, next string) (name string, before, after reference, ok bool) {
+	from, to := imageReference.FindStringSubmatch(old), imageReference.FindStringSubmatch(next)
+	if from == nil || to == nil || from[1] != to[1] {
+		return "", reference{}, reference{}, false
 	}
-	return match[1], reference{version: match[2], digest: match[3]}, true
+	return to[1], reference{version: from[2], digest: from[3]}, reference{version: to[2], digest: to[3]}, true
 }

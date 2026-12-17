@@ -45,18 +45,29 @@ const (
 	ReleaseSuperseded   Code = "release-superseded"
 	ContentMismatch     Code = "content-mismatch"
 	ContentUnverified   Code = "content-unverified"
+	ContentGone         Code = "content-gone"
+	TagWentBack         Code = "tag-went-back"
+	TagWasMissing       Code = "tag-was-missing"
+	QuicklyReplaced     Code = "quickly-replaced"
 	Soaking             Code = "soaking"
 	AdvisoriesUnscanned Code = "advisories-unscanned"
+	ScanImpossible      Code = "scan-impossible"
 	AdvisoryIntroduced  Code = "advisory-introduced"
+	MoreVulnerable      Code = "more-vulnerable"
+	PackagesUnjudged    Code = "packages-unjudged"
+	ProgramMissing      Code = "program-missing"
 )
 
-// Codes of the checks on a reviewer's verdict.
+// Codes of the checks on a reviewer's verdict, or on whether one is needed.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
 	VerdictMalformed Code = "verdict-malformed"
 	VerdictExpired   Code = "verdict-expired"
 	VerdictHolds     Code = "verdict-holds"
+	VerdictHighRisk  Code = "verdict-high-risk"
+	ReviewImpossible Code = "review-impossible"
+	PinLeftBehind    Code = "pin-left-behind"
 )
 
 type examination struct {
@@ -98,12 +109,20 @@ var compiledChecks = []compiledCheck{
 	{RegistryUnreachable, Hold, releasesThat(unreachable)},
 	{ReleaseMissing, Hold, releasesThat(missing)},
 	{ReleaseWithdrawn, Hold, releasesThat(withdrawn)},
-	{ReleaseSuperseded, Hold, releasesThat(superseded)},
+	{ReleaseSuperseded, Hold, examination.superseded},
 	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
+	{ContentGone, Hold, releasesThat(contentGone)},
+	{TagWentBack, Hold, releasesThat(tagWentBack)},
+	{TagWasMissing, NeedsPerson, releasesThat(tagWasMissing)},
+	{QuicklyReplaced, NeedsPerson, examination.replaced},
 	{Soaking, Hold, examination.soaking},
 	{AdvisoriesUnscanned, Hold, examination.advisoriesUnscanned},
+	{ScanImpossible, NeedsPerson, examination.scanImpossible},
 	{AdvisoryIntroduced, Hold, examination.advisoryIntroduced},
+	{MoreVulnerable, Hold, examination.moreVulnerable},
+	{PackagesUnjudged, Hold, examination.packagesUnjudged},
+	{ProgramMissing, Hold, examination.programMissing},
 }
 
 var (
@@ -128,7 +147,7 @@ var (
 		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
 		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
 		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
-		"**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+		"**/vendor/modules.txt", "**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
 	}
 )
 
@@ -169,7 +188,7 @@ func (e examination) conflict() []string {
 }
 
 func (e examination) isBot(id int64) bool {
-	return id != 0 && id == e.policy.UpdateBot.ID
+	return id == e.policy.UpdateBot.ID
 }
 
 func (e examination) foreignAuthor() []string {
@@ -182,7 +201,7 @@ func (e examination) foreignRepository() []string {
 
 func (e examination) unexpectedBase() []string {
 	base := e.snapshot.Subject.BaseBranch
-	return one(base == "" || base != e.snapshot.DefaultBranch, "merges into %s, not into %s", base, e.snapshot.DefaultBranch)
+	return one(base != e.snapshot.DefaultBranch, "merges into %s, not into %s", base, e.snapshot.DefaultBranch)
 }
 
 func (e examination) foreignPush() []string {
@@ -231,7 +250,8 @@ func (e examination) secretChange() []string {
 }
 
 func (e examination) packageFile() []string {
-	return uncovered(matchingPaths(e.snapshot.Files, packageFiles), "package manifests and lock files")
+	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
+	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files")
 }
 
 func (e examination) neverApprovePath() []string {
@@ -257,7 +277,7 @@ func (e examination) unexpectedChange() []string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0, "no image or chart update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart or module update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
@@ -267,8 +287,8 @@ func (e examination) titleMismatch() []string {
 func (e examination) unknownKind() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Kind == version.Unknown || update.Kind == "" {
-			found = append(found, fmt.Sprintf("%s is not provably newer than %s", describe(update), orNone(update.OldVersion)))
+		if update.Kind == version.Unknown {
+			found = append(found, fmt.Sprintf("%s is not provably newer than %q", describe(update), update.OldVersion))
 		}
 	}
 	return found
@@ -277,11 +297,18 @@ func (e examination) unknownKind() []string {
 func (e examination) notAllowed() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if _, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); !allowed {
+		_, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update)
+		if !allowed && (!e.neverBuilt(update) || update.Kind == version.Unknown) {
 			found = append(found, fmt.Sprintf("no rule allows %s in %s", describe(update), strings.Join(update.Files, ", ")))
 		}
 	}
 	return found
+}
+
+// neverBuilt reports whether no code of the update can get into the build. Only
+// the operator knows that the repository's build does not add missing hashes.
+func (e examination) neverBuilt(update facts.Update) bool {
+	return update.NotBuilt && slices.ContainsFunc(e.policy.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, e.snapshot.Subject.Repository) })
 }
 
 func (e examination) applicableChecks() []RequiredCheck {
@@ -336,17 +363,13 @@ func withdrawn(release facts.Release) (string, bool) {
 	return release.Withdrawn, release.Withdrawn != ""
 }
 
-func superseded(release facts.Release) (string, bool) {
-	return release.SupersededBy + " followed within days", release.SupersededBy != ""
-}
-
 func contentDiffers(release facts.Release) (string, bool) {
-	return "the pinned content is not what the registry serves for this version", release.Content == facts.ContentDiffers
+	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
 }
 
 func contentUnverified(release facts.Release) (string, bool) {
 	answered := release.Availability == facts.Available || release.Availability == facts.Unsupported
-	return "nothing to compare the pinned content with", answered && release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers
+	return "nothing to compare the pinned content with", answered && !slices.Contains(comparedStates, release.Content)
 }
 
 func releasesThat(problem releaseProblem) func(examination) []string {
@@ -369,15 +392,21 @@ func (e examination) soaking() []string {
 			found = append(found, describe(update)+": starts when the registry serves this content")
 			continue
 		}
-		if end := start.Add(e.soakFor(update)); e.now.Before(end) {
-			found = append(found, fmt.Sprintf("%s until %s", describe(update), end.UTC().Format(time.RFC3339)))
+		if e.soaks(update) {
+			found = append(found, fmt.Sprintf("%s until %s", describe(update), timestamp(start.Add(e.soakFor(update)))))
 		}
 	}
 	return found
 }
 
-// soakFor returns the soak of the matching rule. An update without a rule
-// needs a person anyway; its soak is shown as the longest there is.
+func (e examination) soaks(update facts.Update) bool {
+	start, started := update.Release.SoakStart()
+	return !started || e.now.Before(start.Add(e.soakFor(update)))
+}
+
+// soakFor returns the soak of the matching rule. Without one it is the longest
+// there is, for an update that needs a person anyway and for one that needs no
+// rule because it is not built.
 func (e examination) soakFor(update facts.Update) time.Duration {
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)
@@ -389,35 +418,6 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 	return longest
 }
 
-func (e examination) advisoriesUnscanned() []string {
-	return one(e.snapshot.Advisories == nil, "no advisory scan covers this update")
-}
-
-func (e examination) advisoryIntroduced() []string {
-	if e.snapshot.Advisories == nil {
-		return nil
-	}
-	var found []string
-	for _, advisory := range e.snapshot.Advisories.Introduced {
-		found = append(found, fmt.Sprintf("%s (%s) in %s", advisory.ID, advisory.Severity, advisory.Package))
-	}
-	return found
-}
-
-func orNone(text string) string {
-	if text == "" {
-		return "nothing"
-	}
-	return text
-}
-
 func describe(update facts.Update) string {
-	text := update.Package
-	if update.NewVersion != "" {
-		text += " " + update.NewVersion
-	}
-	if update.NewDigest != "" && update.Kind == version.Digest {
-		text += "@" + update.NewDigest
-	}
-	return text
+	return strings.TrimSpace(update.Package + " " + update.NewVersion)
 }

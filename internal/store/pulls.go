@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,8 +15,9 @@ type Comment struct {
 	Digest string
 }
 
-// SaveSnapshot stores the pull request, its head and the facts about it, and
-// returns the comment recorded for it.
+// SaveSnapshot stores the pull request, its head and the facts about it,
+// voids reviews of any other head or base, and returns the comment recorded
+// for it.
 func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Snapshot) (Comment, error) {
 	encoded, err := encode(withLists(snapshot))
 	if err != nil {
@@ -34,6 +34,9 @@ func (s *Store) SaveSnapshot(ctx context.Context, lease Lease, snapshot facts.Sn
 			RETURNING id, coalesce(comment_id, 0), coalesce(comment_digest, '')`,
 			subject.Repository, subject.Number, clean(snapshot.Title), clean(snapshot.URL), snapshot.Author.ID, clean(snapshot.Author.Login)).Scan(&id, &comment.ID, &comment.Digest)
 		if err != nil {
+			return err
+		}
+		if err := voidReviews(ctx, transaction, id, snapshot); err != nil {
 			return err
 		}
 		_, err = transaction.Exec(ctx, `
@@ -65,24 +68,13 @@ func (s *Store) SaveComment(ctx context.Context, lease Lease, subject facts.Subj
 func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string, open []int) error {
 	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		_, err := transaction.Exec(ctx, `UPDATE pull_requests SET open = false, closed_at = clock_timestamp() WHERE repository = $1 AND open AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
-		return err
+		if err != nil {
+			return err
+		}
+		return voidClosed(ctx, transaction, repository)
 	})
 	if err != nil {
 		return fmt.Errorf("close pull requests: %w", err)
 	}
 	return nil
-}
-
-// FirstSeen returns when this version with this content was first seen, and
-// records it as seen now if it never was.
-func (s *Store) FirstSeen(ctx context.Context, update facts.Update) (time.Time, error) {
-	var seen time.Time
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO soak_ledger (datasource, registry, package, version, content) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET first_seen_at = soak_ledger.first_seen_at
-		RETURNING first_seen_at`, update.Datasource, clean(update.Registry), clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion), clean(update.NewDigest)).Scan(&seen)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("read soak ledger: %w", err)
-	}
-	return seen, nil
 }

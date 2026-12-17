@@ -25,6 +25,8 @@ const (
 	versionPrefix    = "sha256:"
 )
 
+var approvable = []facts.Datasource{facts.Container, facts.Go}
+
 // ErrInvalid wraps every problem found in a policy file.
 var ErrInvalid = errors.New("invalid policy")
 
@@ -35,7 +37,10 @@ type Policy struct {
 	RequiredChecks map[string][]RequiredCheck `yaml:"required_checks"`
 	NeverPaths     []string                   `yaml:"never_approve_paths"`
 	NeverPackages  []string                   `yaml:"never_approve_packages"`
+	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
+	UnbuiltPass    []string                   `yaml:"unbuilt_modules_need_no_rule"`
+	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 
 	digest string
 }
@@ -71,6 +76,7 @@ func Parse(data []byte) (*Policy, error) {
 	if err := strictyaml.Decode(data, &parsed); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	parsed.Advisories.applyDefaults()
 	if problems := parsed.problems(); len(problems) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, strings.Join(problems, "; "))
 	}
@@ -124,6 +130,13 @@ func (p *Policy) problems() []string {
 	}
 	found.patterns("never_approve_paths", p.NeverPaths)
 	found.patterns("never_approve_packages", p.NeverPackages)
+	p.releaseSourceProblems(&found)
+	p.Advisories.problems(&found)
+	for _, repository := range p.UnbuiltPass {
+		if !github.ValidRepository(repository) {
+			found.add("unbuilt_modules_need_no_rule: %q is not owner/name", repository)
+		}
+	}
 	names := map[string]bool{}
 	for index, rule := range p.Rules {
 		if rule.Name == "" || names[rule.Name] {
@@ -150,8 +163,8 @@ func (r Rule) problems(found *problemList) {
 		}
 	}
 	for _, datasource := range r.Datasources {
-		if datasource != facts.Container {
-			found.add("%s: datasource %q cannot be approved, only %s can", field, datasource, facts.Container)
+		if !slices.Contains(approvable, datasource) {
+			found.add("%s: datasource %q cannot be approved, only %s and %s can", field, datasource, facts.Container, facts.Go)
 		}
 	}
 	for _, kind := range r.Kinds {
@@ -163,10 +176,13 @@ func (r Rule) problems(found *problemList) {
 	found.patterns(field+" paths", r.Paths)
 }
 
+func (r Rule) appliesTo(repository string) bool {
+	return len(r.Repositories) == 0 || slices.ContainsFunc(r.Repositories, func(name string) bool { return strings.EqualFold(name, repository) })
+}
+
 func (r Rule) allows(repository string, update facts.Update) bool {
 	covered := !slices.ContainsFunc(update.Files, func(file string) bool { return !pathglob.MatchAny(r.Paths, file) })
-	inRepository := len(r.Repositories) == 0 || slices.ContainsFunc(r.Repositories, func(name string) bool { return strings.EqualFold(name, repository) })
-	return inRepository && covered && slices.Contains(r.Datasources, update.Datasource) && slices.Contains(r.Kinds, update.Kind) &&
+	return r.appliesTo(repository) && covered && slices.Contains(r.Datasources, update.Datasource) && slices.Contains(r.Kinds, update.Kind) &&
 		matchesPackage(r.Packages, update)
 }
 
@@ -174,6 +190,14 @@ func (r Rule) allows(repository string, update facts.Update) bool {
 func matchesPackage(patterns []string, update facts.Update) bool {
 	name := update.Datasource.Canonical(update.Package)
 	return slices.ContainsFunc(patterns, func(pattern string) bool { return pathglob.Match(update.Datasource.Canonical(pattern), name) })
+}
+
+// Names reports whether a rule could allow updates from a datasource in a
+// repository. If none does, nobody needs to be asked about its packages.
+func (p *Policy) Names(repository string, datasource facts.Datasource) bool {
+	return slices.ContainsFunc(p.Rules, func(rule Rule) bool {
+		return rule.appliesTo(repository) && slices.Contains(rule.Datasources, datasource)
+	})
 }
 
 func (p *Policy) ruleFor(repository string, update facts.Update) (Rule, bool) {

@@ -41,6 +41,14 @@ Commands:
   report --config <file> [--week <week>]
                                     print the report of a week, like 2026-W07, "last" (the default) or "current"
   config validate --config <file>   check the configuration and its policy file
+  token create --config <file> <name>   create a runner token and print it once
+  token list --config <file>        list runner tokens without their secrets
+  token revoke --config <file> <id> end a runner token at once
+  run-reviewer --url <address> --token-file <file> -- <command>
+                                    claim reviews and run a command for each
+  scan-token                        create a token for a scan worker
+  scan-worker --server <url> --token-file <file> --work-dir <directory>
+                                    scan container images for a peephole server
   version                           print the version, commit and commit time of this build
   help                              print this message
 
@@ -49,7 +57,7 @@ This build runs in shadow mode only: it decides and reports, and cannot merge.
 
 // Run executes the command line in args, which must not include the program
 // name, writes results to stdout and diagnostics to stderr, and returns the
-// process exit code. The serve command runs until ctx ends.
+// process exit code. The serve and run-reviewer commands run until ctx ends.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build buildinfo.Info) int {
 	if len(args) == 0 {
 		return usageError(stderr, "missing command")
@@ -60,10 +68,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runVersion(rest, stdout, stderr, build)
 	case serveCommand:
 		return runServe(ctx, rest, stderr, build)
+	case scanTokenCommand:
+		return runScanToken(rest, stdout, stderr)
+	case scanWorkerCommand:
+		return runScanWorker(ctx, rest, stderr)
 	case reportCommand:
 		return runReport(ctx, rest, stdout, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
+	case tokenCommand:
+		return runToken(ctx, rest, stdout, stderr)
+	case reviewerCommand:
+		return runReviewer(ctx, rest, stderr)
 	case helpCommand, shortHelpFlag, longHelpFlag:
 		return runHelp(rest, stdout, stderr)
 	default:

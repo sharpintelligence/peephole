@@ -65,12 +65,9 @@ func checkRedirect(_ *http.Request, via []*http.Request) error {
 }
 
 func checkAddress(_, address string, _ syscall.RawConn) error {
-	endpoint, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrRefused, err)
-	}
+	endpoint, _ := netip.ParseAddrPort(address)
 	if !public(endpoint.Addr().Unmap()) {
-		return fmt.Errorf("%w: %s is not a public address", ErrRefused, endpoint.Addr())
+		return fmt.Errorf("%w: %s is not a public address", ErrRefused, address)
 	}
 	return nil
 }

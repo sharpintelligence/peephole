@@ -14,7 +14,9 @@ import (
 
 var monday = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
-const imageFacts = `{"updates":[{"datasource":"docker","package":"web"}],"advisories":{"fixed":[{"id":"GHSA-1","severity":"high","package":"web","url":"https://advisories.example/1"}]}}`
+const imageFacts = `{"updates":[{"datasource":"docker","package":"web"},{"datasource":"go","package":"example.com/lib"},{"datasource":"npm","package":"left-pad"}],
+	"advisories":{"updates":[{"update":{"datasource":"docker","package":"web"},"fixed":[{"id":"GHSA-1","severity":"high","package":"web","url":"https://advisories.example/1"}],"lost":["a","b"],"not_judged":["c"]},
+	{"update":{"datasource":"go","package":"example.com/lib"},"unscanned":"no data"}]}}`
 
 func seedPull(t *testing.T, pool *pgxpool.Pool, number int, firstSeen time.Time, closedAt *time.Time) {
 	t.Helper()
@@ -70,11 +72,11 @@ func TestOpenAtReadsTheNewestDecisionBeforeTheInstant(t *testing.T) {
 		t.Fatalf("open = %+v", open)
 	}
 	first := open[0]
-	if first.Outcome != policy.NeedsPerson || !first.ImageUpdate || !first.Scanned || len(first.Fixed) != 1 || first.Fixed[0].ID != "GHSA-1" ||
+	if first.Outcome != policy.NeedsPerson || len(first.Scans) != 2 || !first.Scans[0].Scanned || len(first.Scans[0].Fixed) != 1 || first.Scans[0].Fixed[0].ID != "GHSA-1" || first.Scans[0].Lost != 2 || first.Scans[0].NotJudged != 1 || first.Scans[1].Scanned || first.Scans[1].Unscanned != "no data" ||
 		len(first.Reasons) != 1 || first.Reasons[0].Code != policy.Soaking || first.ClosedAt != nil || first.Title == "" {
 		t.Errorf("first = %+v", first)
 	}
-	if open[1].ImageUpdate || open[1].Scanned || len(open[1].Fixed) != 0 || open[1].ClosedAt == nil {
+	if len(open[1].Scans) != 0 || open[1].ClosedAt == nil {
 		t.Errorf("second = %+v", open[1])
 	}
 	later, err := database.OpenAt(t.Context(), monday.Add(7*24*time.Hour))
@@ -279,7 +281,7 @@ func TestRowsWithNullUpdatesAreReadable(t *testing.T) {
 	seedPull(t, pool, 2, monday.Add(-72*time.Hour), nil)
 	seedDecision(t, pool, 2, monday.Add(-time.Hour), "needs-person", "b", `{}`)
 	open, err := database.OpenAt(t.Context(), monday)
-	if err != nil || len(open) != 2 || open[0].ImageUpdate || open[1].ImageUpdate {
+	if err != nil || len(open) != 2 || len(open[0].Scans) != 0 || len(open[1].Scans) != 0 {
 		t.Errorf("open = %+v, %v", open, err)
 	}
 }

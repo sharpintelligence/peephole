@@ -15,12 +15,6 @@ var ErrBadPattern = errors.New("bad path pattern")
 
 // Validate reports whether pattern is a usable path pattern.
 func Validate(pattern string) error {
-	if pattern == "" {
-		return fmt.Errorf("%w: empty", ErrBadPattern)
-	}
-	if strings.HasPrefix(pattern, "/") || strings.HasSuffix(pattern, "/") {
-		return fmt.Errorf("%w: %q must be relative to the repository root, without a leading or trailing slash", ErrBadPattern, pattern)
-	}
 	previous := ""
 	for seg := range strings.SplitSeq(pattern, "/") {
 		if seg == anySegments && previous == anySegments {
@@ -29,7 +23,7 @@ func Validate(pattern string) error {
 		previous = seg
 		switch {
 		case seg == "":
-			return fmt.Errorf("%w: %q has an empty segment", ErrBadPattern, pattern)
+			return fmt.Errorf("%w: %q must be relative to the repository root, without empty segments or a leading or trailing slash", ErrBadPattern, pattern)
 		case seg == "." || seg == "..":
 			return fmt.Errorf("%w: %q must not contain %q", ErrBadPattern, pattern, seg)
 		case seg == anySegments:
@@ -61,7 +55,7 @@ func Match(pattern, name string) bool {
 
 func namesDirectory(pattern []string) bool {
 	last := pattern[len(pattern)-1]
-	return last != anySegments && !strings.ContainsAny(last, `*?[\`)
+	return !strings.ContainsAny(last, `*?[\`)
 }
 
 // MatchAny reports whether any pattern matches name.
@@ -88,8 +82,7 @@ func matchSegments(pattern, name []string) bool {
 		if len(name) == 0 {
 			return false
 		}
-		ok, err := path.Match(pattern[0], name[0])
-		if err != nil || !ok {
+		if ok, _ := path.Match(pattern[0], name[0]); !ok {
 			return false
 		}
 		pattern, name = pattern[1:], name[1:]

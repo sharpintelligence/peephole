@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -55,6 +56,14 @@ type Config struct {
 	Report       Report               `yaml:"report"`
 	Database     Database             `yaml:"database"`
 	GitHub       GitHub               `yaml:"github"`
+	Reviews      Reviews              `yaml:"reviews"`
+	Scan         *Scan                `yaml:"scan"`
+	Go           Go                   `yaml:"go"`
+}
+
+// Go lists module paths that no public service may be asked about.
+type Go struct {
+	PrivateModules []string `yaml:"private_modules"`
 }
 
 // Comments controls the comment on each pull request.
@@ -185,6 +194,8 @@ func (c *Config) applyDefaults() {
 	if c.GitHub.APIURL == "" {
 		c.GitHub.APIURL = defaultAPIURL
 	}
+	c.Reviews.applyDefaults()
+	c.Scan.applyDefaults()
 }
 
 func (c *Config) problems() []string {
@@ -206,8 +217,11 @@ func (c *Config) problems() []string {
 		require(!seen[strings.ToLower(repository)], "repositories: %q is listed twice", repository)
 		seen[strings.ToLower(repository)] = true
 	}
-	found = append(found, c.Report.problems()...)
-	return append(found, c.GitHub.problems()...)
+	for _, pattern := range c.Go.PrivateModules {
+		err := gomodule.ValidatePattern(pattern)
+		require(err == nil, "go.private_modules: %v", err)
+	}
+	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.Scan.problems())
 }
 
 func (r Report) problems() []string {

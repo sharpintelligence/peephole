@@ -73,7 +73,7 @@ func TestOnlyImagesAndChartsAreLookedUp(t *testing.T) {
 
 	source := newRegistry(t, nil)
 	for _, datasource := range []facts.Datasource{facts.NPM, facts.PyPI, facts.Unrecognised, "maven"} {
-		if got := describe(source.resolver().Resolve(t.Context(), facts.Update{Datasource: datasource, Package: "x", NewVersion: "1.0.0"}, upstream.PollAnswerAge)); got != unsupported {
+		if got := describe(source.resolver().Resolve(t.Context(), facts.Update{Datasource: datasource, Registry: source.server.URL, Package: "x", NewVersion: "1.0.0"}, upstream.PollAnswerAge)); got != unsupported {
 			t.Errorf("%s: %+v", datasource, got)
 		}
 	}
@@ -128,6 +128,7 @@ func TestContainerRegistryWithAnonymousTokens(t *testing.T) {
 		}, "/token", outcome{availability: facts.Available, content: facts.ContentMatches}},
 		{"useless token", func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, `{"token":"other"}`) }, "/token", unsupported},
 		{"malformed token", func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, `{`) }, "/token", unreachable},
+		{"forbidden", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusForbidden) }, "/token", unsupported},
 		{"login required", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusUnauthorized) }, "/token", unsupported},
 		{"issuer down", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusBadGateway) }, "/token", unreachable},
 		{"no realm", nil, "", unsupported},
@@ -186,7 +187,9 @@ func TestDockerHubPushDate(t *testing.T) {
 	}{
 		{"official image", "cache", http.StatusOK, `{"digest":"` + digest + `","tag_last_pushed":"2026-05-01T00:00:00Z"}`, outcome{availability: facts.Available, content: facts.ContentMatches, published: true}},
 		{"with the registry's name", "docker.io/library/cache", http.StatusOK, `{"digest":"` + digest + `","tag_last_pushed":"2026-05-01T00:00:00Z"}`, outcome{availability: facts.Available, content: facts.ContentMatches, published: true}},
+		{"registry down although the date is known", "down", http.StatusOK, `{"digest":"` + digest + `","tag_last_pushed":"2026-05-01T00:00:00Z"}`, unreachable},
 		{"date of another digest", "cache", http.StatusOK, `{"digest":"sha256:other","tag_last_pushed":"2026-05-01T00:00:00Z"}`, outcome{availability: facts.Available, content: facts.ContentMatches}},
+		{"malformed date", "cache", http.StatusOK, "{", unreachable},
 		{"no date", "cache", http.StatusNotFound, "", outcome{availability: facts.Available, content: facts.ContentMatches}},
 		{"down", "cache", http.StatusInternalServerError, "", unreachable},
 	}
@@ -196,6 +199,10 @@ func TestDockerHubPushDate(t *testing.T) {
 
 			client := &http.Client{Transport: dockerHub{http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				switch request.URL.Host + request.URL.Path {
+				case "registry-1.docker.io/v2/library/down/manifests/8-alpine":
+					writer.WriteHeader(http.StatusInternalServerError)
+				case "hub.docker.com/v2/namespaces/library/repositories/down/tags/8-alpine":
+					_, _ = io.WriteString(writer, test.body)
 				case "registry-1.docker.io/v2/library/cache/manifests/8-alpine":
 					writer.Header().Set("Docker-Content-Digest", digest)
 				case "hub.docker.com/v2/namespaces/library/repositories/cache/tags/8-alpine":
@@ -214,11 +221,77 @@ func TestDockerHubPushDate(t *testing.T) {
 	}
 }
 
+func TestRegistriesThatAnswerBadly(t *testing.T) {
+	t.Parallel()
+
+	const tooLarge = 32<<20 + 1
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   outcome
+		text   string
+	}{
+		"no digest": {func(http.ResponseWriter, *http.Request) {}, outcome{availability: facts.Available, content: facts.ContentUnverified}, ""},
+		"unusable realm": {func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("WWW-Authenticate", `Bearer realm="http://["`)
+			writer.WriteHeader(http.StatusUnauthorized)
+		}, unsupported, ""},
+		"token issuer down": {func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/token" {
+				writer.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			writer.Header().Set("WWW-Authenticate", `Bearer realm="https://`+request.Host+`/token"`)
+			writer.WriteHeader(http.StatusUnauthorized)
+		}, unreachable, "the registry answered 502"},
+		"token too large": {func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/token" {
+				_, _ = writer.Write(make([]byte, tooLarge))
+				return
+			}
+			writer.Header().Set("WWW-Authenticate", `Bearer realm="https://`+request.Host+`/token"`)
+			writer.WriteHeader(http.StatusUnauthorized)
+		}, unsupported, ""},
+		"token cut short": {func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == "/token" {
+				writer.Header().Set("Content-Length", "100")
+				_, _ = io.WriteString(writer, `{"token":"x"}`)
+				return
+			}
+			writer.Header().Set("WWW-Authenticate", `Bearer realm="https://`+request.Host+`/token"`)
+			writer.WriteHeader(http.StatusUnauthorized)
+		}, unreachable, "unexpected EOF"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewTLSServer(test.answer)
+			t.Cleanup(server.Close)
+			update := facts.Update{Datasource: facts.Container, Package: strings.TrimPrefix(server.URL, "https://") + "/web", NewVersion: "1", NewDigest: digest}
+			release, err := registry{server: server}.resolver().Resolve(t.Context(), update, upstream.PollAnswerAge)
+			if got := describe(release, err); got != test.want || test.text != "" && !strings.Contains(err.Error(), test.text) {
+				t.Errorf("got %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestRegistryThatIsNotThere(t *testing.T) {
+	t.Parallel()
+
+	source := newRegistry(t, nil)
+	source.server.Close()
+	update := facts.Update{Datasource: facts.Container, Package: source.host + "/web", NewVersion: "1", NewDigest: digest}
+	if got := describe(source.resolver().Resolve(t.Context(), update, upstream.PollAnswerAge)); got != unreachable {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestHelm(t *testing.T) {
 	t.Parallel()
 
 	source := newRegistry(t, map[string]string{
-		"/charts/index.yaml": "entries:\n  db:\n    - {version: 1.0.0, created: 2026-05-01T00:00:00Z, deprecated: true}\n    - {version: 1.0.1, created: 2026-05-02T00:00:00Z}\n    - {version: 2.0.0}\n",
+		"/charts/index.yaml": "entries:\n  db:\n    - {version: 1.0.0, created: 2026-05-01T00:00:00Z, deprecated: true}\n    - {version: 1.0.1, created: 2026-05-02T00:00:00Z}\n    - {version: 2.0.0}\n    - {version: 1.5.0, created: 2026-05-01T00:00:00Z}\n    - {version: 1.5.1-debug, created: 2026-05-02T00:00:00Z}\n    - {version: 1.7.0, created: 2026-05-01T00:00:00Z}\n    - {version: 1.7.1, created: 2026-05-09T00:00:00Z}\n",
+		"/down/index.yaml":   "status 500",
 		"/broken/index.yaml": "entries: [",
 	})
 	base := source.server.URL
@@ -227,6 +300,9 @@ func TestHelm(t *testing.T) {
 		want              outcome
 	}{
 		"found, only a claimed date":  {base + "/charts", "1.0.1", outcome{availability: facts.Available, content: facts.ContentUnverified, claimed: true}},
+		"replaced by another flavour": {base + "/charts", "1.5.0", outcome{availability: facts.Available, content: facts.ContentUnverified, claimed: true}},
+		"replaced much later":         {base + "/charts", "1.7.0", outcome{availability: facts.Available, content: facts.ContentUnverified, claimed: true}},
+		"index down":                  {base + "/down", "1.0.0", unreachable},
 		"deprecated and replaced":     {base + "/charts", "1.0.0", outcome{availability: facts.Available, content: facts.ContentUnverified, claimed: true, withdrawn: "deprecated", superseded: "1.0.1"}},
 		"no date":                     {base + "/charts", "2.0.0", outcome{availability: facts.Available, content: facts.ContentUnverified}},
 		"version missing":             {base + "/charts", "3.0.0", missing},
@@ -248,12 +324,14 @@ func TestHelm(t *testing.T) {
 func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	t.Parallel()
 
+	const digestOfEmptyObject = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 	var requests atomic.Int32
 	current := now
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		current = current.Add(time.Minute)
 		writer.Header().Set("Docker-Content-Digest", digest)
+		_, _ = io.WriteString(writer, "{}")
 	}))
 	t.Cleanup(server.Close)
 	resolver := upstream.New(server.Client(), server.URL, func() time.Time { return current })
@@ -273,16 +351,16 @@ func TestAnswersAreRememberedForAWhile(t *testing.T) {
 	if again := ask(digest, upstream.PollAnswerAge); !again.CheckedAt.Equal(now) || requests.Load() != 1 {
 		t.Errorf("a remembered answer says %v after %d requests", again.CheckedAt, requests.Load())
 	}
-	if other := ask("sha256:other", upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 2 {
+	if other := ask(digestOfEmptyObject, upstream.PollAnswerAge); other.Content != facts.ContentDiffers || requests.Load() != 3 {
 		t.Errorf("another digest got %s after %d requests", other.Content, requests.Load())
 	}
 	asked := current
-	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 3 {
+	if fresh := ask(digest, upstream.MergeAnswerAge); !fresh.CheckedAt.Equal(asked) || requests.Load() != 4 {
 		t.Errorf("before a merge the answer is from %v after %d requests", fresh.CheckedAt, requests.Load())
 	}
 	current = current.Add(time.Hour)
 	ask(digest, upstream.PollAnswerAge)
-	if requests.Load() != 4 {
+	if requests.Load() != 5 {
 		t.Errorf("%d requests, want a new one after the answer expired", requests.Load())
 	}
 }

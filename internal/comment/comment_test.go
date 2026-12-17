@@ -2,6 +2,7 @@ package comment_test
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,17 +27,18 @@ func TestRender(t *testing.T) {
 		Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge, PolicyVersion: "sha256:0123456789abcdef0123456789abcdef",
 		Reasons: []policy.Reason{{Code: policy.VerdictMissing, Outcome: policy.Hold, Detail: "no reviewer has looked at this commit"}},
 	}
-	snapshot := facts.Snapshot{Updates: []facts.Update{
-		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
+	snapshot := facts.Snapshot{Removed: []string{"old v1.0.0", "older v2.0.0"}, Updates: []facts.Update{
+		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, NotBuilt: true, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
 		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
 		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
 		"Commit `abc` into `main`.\n\n**Why**\n\n- verdict-missing (hold): `no reviewer has looked at this commit`\n\n**Updates**\n\n" +
-		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28)\n" +
+		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28, not built)\n" +
 		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
 		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n\n" +
+		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot, 12); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -71,6 +73,37 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	}
 }
 
+func TestRenderAdvisories(t *testing.T) {
+	t.Parallel()
+
+	balance := facts.Balance{Platform: "linux/amd64", Before: facts.Counts{High: 15}, After: facts.Counts{High: 7}, New: facts.Counts{High: 3}}
+	same, other := balance, balance
+	same.Platform, other.Platform, other.After.High = "linux/arm64", "linux/arm64", 8
+	introduced := slices.Repeat([]facts.Advisory{{ID: "CVE-1", Severity: facts.High, Fix: facts.FixAvailable, Package: "a"}}, 12)
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{Update: facts.UpdateKey{Package: "web"}, Balances: []facts.Balance{balance, same}, Introduced: introduced, Fixed: introduced[:2], Unchanged: introduced[:3], Lost: []string{"2 packages are gone: a, b"}, NotJudged: slices.Repeat([]string{"c`"}, 11)},
+		{Update: facts.UpdateKey{Package: "ui"}, Unscanned: "the image scan took too long"},
+		{Update: facts.UpdateKey{Package: "api"}, Balances: []facts.Balance{balance, other}, Introduced: []facts.Advisory{{ID: "x` @maintainer", Severity: facts.Low, Fix: facts.NoFix, Exploited: true, Package: "b"}}},
+	}}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1)
+	for _, want := range []string{
+		"not proof, and it does not shorten the soak.",
+		"- `web`: 15 critical and high before, 7 after; 3 new, none critical\n  - of any severity: 2 no longer reported, 3 unchanged, 12 new: `CVE-1 in a (high, a fix is available)`, ", ", 2 more\n",
+		"  - `2 packages are gone: a, b`\n  - not judged: `c'`\n", "  - not judged: and 1 more\n",
+		"- `ui` was not scanned: `the image scan took too long`\n",
+		"- `api`: `linux/amd64` 15 critical and high before, 7 after; 3 new, none critical; `linux/arm64` 15 critical and high before, 8 after; 3 new, none critical\n",
+		"0 unchanged, 1 new: `x' @maintainer in b (low, no fix yet, known to be exploited)`\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in\n%s", want, text)
+		}
+	}
+	report.Updates = slices.Repeat(report.Updates, 10)
+	if text := comment.Render(policy.Decision{}, facts.Snapshot{Advisories: report}, 1); !strings.Contains(text, "- and 5 more\n") {
+		t.Errorf("the list is not limited:\n%s", text)
+	}
+}
+
 func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 	t.Parallel()
 
@@ -84,10 +117,70 @@ func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 	}
 }
 
+func TestAnApprovalHasNoReasons(t *testing.T) {
+	t.Parallel()
+
+	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}, 1)
+	if strings.Contains(text, "**Why**") || !strings.Contains(text, "**Updates**") || strings.Contains(text, "not verified**") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}, 1); strings.Contains(text, "**Updates**") {
+		t.Errorf("text = %s", text)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	t.Parallel()
 
 	if comment.Digest("a") == comment.Digest("b") || len(comment.Digest("a")) != 64 {
 		t.Error("the digest does not identify the text")
+	}
+}
+
+func TestModuleVulnerabilities(t *testing.T) {
+	t.Parallel()
+
+	module := func(name string) facts.UpdateKey {
+		return facts.Update{Datasource: facts.Go, Package: name}.Key()
+	}
+	found := []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.Unrated, Fix: facts.FixUnknown, Package: "example.com/web"}}
+	report := facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{Update: module("example.com/quiet")},
+		{Update: module("example.com/web"), Fixed: found, Introduced: found},
+		{Update: module("example.com/lost"), Unscanned: "no answer"},
+	}}
+	render := func() string {
+		return comment.Render(policy.Decision{Subject: subject()}, facts.Snapshot{Advisories: &report}, 1)
+	}
+	want := "every new vulnerability holds the update.\n\n" +
+		"- `example.com/web`: 1 fixed, 0 unchanged, 1 new: `GO-2026-0001 in example.com/web (unknown, fix unknown)`\n" +
+		"- `example.com/lost` was not looked up: `no answer`\n" +
+		"- 1 with no known vulnerability before or after\n"
+	if text := render(); !strings.Contains(text, want) || strings.Contains(text, "image scanner") {
+		t.Errorf("comment = %s, want %s", text, want)
+	}
+	const many = 100
+	for range many {
+		report.Updates = append(report.Updates, facts.UpdateAdvisories{Update: module("example.com/lost"), Unscanned: "no answer"})
+	}
+	if text := render(); !strings.Contains(text, "more\n- 1 with no known vulnerability") {
+		t.Errorf("comment = %s", text)
+	}
+}
+
+func TestNotesAreQuotedAndLimited(t *testing.T) {
+	t.Parallel()
+
+	decision := policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge}
+	for range 25 {
+		decision.Notes = append(decision.Notes, "the tag of @somebody has moved on")
+	}
+	text := comment.Render(decision, facts.Snapshot{}, 1)
+	if !strings.Contains(text, "**Also good to know**\n\n- `the tag of @somebody has moved on`\n") || strings.Count(text, "moved on") != 25 || strings.Contains(text, "more") {
+		t.Errorf("comment = %s", text)
+	}
+	decision.Notes = append(decision.Notes, "one", "another")
+	if text := comment.Render(decision, facts.Snapshot{}, 1); !strings.Contains(text, "- and 2 more\n") || strings.Contains(text, "another") {
+		t.Errorf("comment = %s", text)
 	}
 }

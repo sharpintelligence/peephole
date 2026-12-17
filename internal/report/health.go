@@ -89,8 +89,8 @@ func assess(ctx context.Context, options Options, period Period, now time.Time, 
 			firstPoll = polls.FirstPollAt
 		}
 	}
-	if options.ScanConfigured && security.Unscanned > 0 {
-		verdict.note(NotHealthy, "the advisory scan did not report on %d image updates", security.Unscanned)
+	if options.ScanConfigured && security.UnscannedImages > 0 {
+		verdict.note(NotHealthy, "the image scan did not report on %d image updates", security.UnscannedImages)
 	}
 	if deployments.State == DeploymentsFailed {
 		verdict.note(NotHealthy, "the deployment history could not be read")

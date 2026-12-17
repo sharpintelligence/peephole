@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ repositories: [acme/shop]
 database: {url_file: /run/secrets/database-url}
 github: {token_file: /run/secrets/token}
 `
+	tokenHash  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	policyText = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 )
 
@@ -32,6 +34,15 @@ func TestParseFillsInDefaults(t *testing.T) {
 	}
 	if parsed.Mode != config.Shadow || parsed.Listen != ":8080" || parsed.Interval() != 5*time.Minute || parsed.Comments.Enabled || parsed.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("config = %+v", parsed)
+	}
+}
+
+func TestParseScan(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "scan: {token_hashes: [" + tokenHash + "]}\n"))
+	if err != nil || !slices.Equal(parsed.Scan.Platforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Errorf("config = %+v, error = %v", parsed, err)
 	}
 }
 
@@ -48,6 +59,15 @@ func TestParseAcceptsEveryCredential(t *testing.T) {
 	}
 }
 
+func TestParseReadsPrivateModules(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "\ngo: {private_modules: [\"git.example/**\"]}\n"))
+	if err != nil || !slices.Equal(parsed.Go.PrivateModules, []string{"git.example/**"}) {
+		t.Errorf("configuration = %+v, error %v", parsed, err)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -55,6 +75,7 @@ func TestParseRefuses(t *testing.T) {
 	for _, test := range []struct{ name, old, new, want string }{
 		{"no version", "version: 1\n", "", "version must be 1"},
 		{"unknown field", "version: 1\n", "version: 1\nmerge: {enabled: true}\n", "merge"},
+		{"private module that cannot match", "version: 1\n", "version: 1\ngo: {private_modules: [\"git.example//lib\"]}\n", "go.private_modules"},
 		{"unknown mode", "version: 1\n", "version: 1\nmode: yolo\n", "unknown mode"},
 		{"no policy", "policy_file: policy.yaml\n", "", "policy_file"},
 		{"no database", "{url_file: /run/secrets/database-url}", "{}", "database.url_file"},
@@ -67,7 +88,16 @@ func TestParseRefuses(t *testing.T) {
 		{"two credentials", fileLogin, "{token_file: /a, app: {app_id: \"1\", private_key_file: /b}}", "exactly one"},
 		{"incomplete app", fileLogin, "{app: {app_id: \"1\"}}", "github.app needs"},
 		{"incomplete endpoint", fileLogin, "{token_endpoint: {url: \"https://a.example\"}}", "token_endpoint needs"},
+		{"app without an identifier", fileLogin, "{app: {private_key_file: /k}}", "github.app needs"},
+		{"unparsable API URL", fileLogin, "{api_url: \"http://[\", token_file: /a}", "api_url"},
+		{"API URL of another scheme", fileLogin, "{api_url: \"ftp://api.example\", token_file: /a}", "api_url"},
+		{"API URL without a host", fileLogin, "{api_url: \"https:///path\", token_file: /a}", "api_url"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
+		{"scan without a token", "version: 1\n", "version: 1\nscan: {}\n", "scan.token_hashes is required"},
+		{"scan token instead of its hash", "version: 1\n", "version: 1\nscan: {token_hashes: [hunter2]}\n", "entry 1 is not a hash"},
+		{"unknown platform", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [windows/amd64]}\n", "scan.platforms"},
+		{"platform twice", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: [linux/amd64, linux/amd64]}\n", "scan.platforms"},
+		{"no platforms", "version: 1\n", "version: 1\nscan: {token_hashes: [" + tokenHash + "], platforms: []}\n", "scan.platforms"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -102,18 +132,22 @@ func TestLoad(t *testing.T) {
 	if err != nil || parsed.Repositories[0] != "acme/shop" || rules.UpdateBot.ID != 4242 {
 		t.Errorf("config = %+v, policy = %+v, %v", parsed, rules, err)
 	}
+	elsewhere := filepath.Join(filepath.Dir(write(t, configText, policyText)), "policy.yaml")
+	if _, _, err := config.Load(write(t, strings.Replace(configText, "policy.yaml", elsewhere, 1), "")); err != nil {
+		t.Errorf("absolute path: %v", err)
+	}
 	for name, test := range map[string]struct {
 		path string
 		want error
+		text string
 	}{
-		"no file":       {"/nonexistent/config.yaml", config.ErrInvalid},
-		"bad file":      {write(t, "version: 2", policyText), config.ErrInvalid},
-		"no policy":     {write(t, configText, ""), policy.ErrInvalid},
-		"bad policy":    {write(t, configText, "version: 2"), policy.ErrInvalid},
-		"absolute path": {write(t, strings.Replace(configText, "policy.yaml", "/nonexistent/policy.yaml", 1), policyText), policy.ErrInvalid},
+		"no file":    {"/nonexistent/config.yaml", config.ErrInvalid, "no such file"},
+		"bad file":   {write(t, "version: 2", policyText), config.ErrInvalid, "version must be 1"},
+		"no policy":  {write(t, configText, ""), policy.ErrInvalid, "no such file"},
+		"bad policy": {write(t, configText, "version: 2"), policy.ErrInvalid, "version must be 1"},
 	} {
-		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) {
-			t.Errorf("%s: error = %v, want %v", name, err, test.want)
+		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
+			t.Errorf("%s: error = %v, want %v with %q", name, err, test.want, test.text)
 		}
 	}
 }
@@ -123,5 +157,26 @@ func TestShadowModeCannotEnd(t *testing.T) {
 
 	if _, _, err := config.Load(write(t, configText+"mode: approve\n", policyText)); !errors.Is(err, config.ErrModeUnsupported) {
 		t.Errorf("error = %v, want ErrModeUnsupported", err)
+	}
+}
+
+func TestReviewSettings(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(configText + "reviews: {enabled: true, claim_lifetime: 1h}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviews := parsed.Reviews; !reviews.Enabled || reviews.Listen != ":8081" || time.Duration(*reviews.ClaimLifetime) != time.Hour || time.Duration(*reviews.VerdictLifetime) != 14*24*time.Hour || *reviews.MaxAttempts != 3 || *reviews.ClaimsPerRunner != 4 {
+		t.Errorf("reviews = %+v", reviews)
+	}
+	if parsed, err := config.Parse([]byte(configText)); err != nil || parsed.Reviews.Enabled || time.Duration(*parsed.Reviews.ClaimLifetime) != 45*time.Minute {
+		t.Errorf("reviews = %+v, %v", parsed, err)
+	}
+	for _, field := range []string{"claim_lifetime: 1m", "claim_lifetime: 1d", "verdict_lifetime: 1m", "verdict_lifetime: 90d", "max_attempts: 0", "max_attempts: 21", "claims_per_runner: 0", "claims_per_runner: 101"} {
+		name, _, _ := strings.Cut(field, ":")
+		if _, err := config.Parse([]byte(configText + "reviews: {" + field + "}\n")); err == nil || !strings.Contains(err.Error(), "reviews."+name) {
+			t.Errorf("%s: error = %v", field, err)
+		}
 	}
 }

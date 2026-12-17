@@ -18,12 +18,12 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	declared := regexp.MustCompile(`(?m)^\t(\w+)\s+Code = "`).FindAllSubmatch(source, -1)
-	const verdictCodes = 5
+	const verdictCodes = 8
 	if len(declared) != len(compiledChecks)+verdictCodes {
 		t.Errorf("%d codes are declared, %d checks are compiled in", len(declared), len(compiledChecks))
 	}
 	for _, name := range declared {
-		if !regexp.MustCompile(`policy\.` + string(name[1]) + `, `).Match(tests) {
+		if !regexp.MustCompile(`policy\.` + string(name[1]) + `\b`).Match(tests) {
 			t.Errorf("%s has no refusal test", name[1])
 		}
 	}

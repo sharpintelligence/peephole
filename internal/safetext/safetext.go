@@ -52,7 +52,7 @@ func printable(character rune) rune {
 	switch {
 	case unicode.IsSpace(character):
 		return ' '
-	case !unicode.IsPrint(character), character == unicode.ReplacementChar:
+	case !unicode.IsPrint(character):
 		return -1
 	default:
 		return character

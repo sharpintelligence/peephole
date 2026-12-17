@@ -16,7 +16,7 @@ The command only reads the database, and prints the complete report without the 
 
 **Events of the week.** How many pull requests were decided and how many decisions differed from the one before for the same pull request (an approval that is logged again unchanged is not a change, and a pull request that flips back and forth counts every flip; only watched repositories count), which pull requests opened or closed, which changed outcome since the start of the week, and the merger's deployments (merged, failed or rolled back).
 
-The deployment section shows "unavailable" until a merger records its history, so that an empty list never passes for a quiet week. The security section covers image updates only. An image update that no advisory scan has reported on counts as "not scanned", never as "nothing found".
+The deployment section shows "unavailable" until a merger records its history, so that an empty list never passes for a quiet week. The security section covers image and Go module updates. What the scanner reports as fixed is information, not proof, and the section says so. An update that no scan has reported on counts as "not scanned", never as "nothing found", and updates for which something disappeared from the image or the scanner could not establish everything are counted.
 
 The report reads only the rows and columns it needs: the newest decision of each open pull request with its reasons and the fixed advisories, never the facts of every decision.
 
@@ -32,7 +32,7 @@ The first line under the title of the issue, and the first words after the week 
 - at least 90 percent of the polls of the week succeeded,
 - a poll succeeded in at least 97 percent of the hours of the week (counted from the first recorded poll, for a new installation), and no run of more than three hours went by without a successful poll. The Health section always prints the hours and the longest gap,
 - the previous week's report reached every configured output,
-- an advisory scanner, when the controller has one, reported on every open image update, and the deployment history, when there is one, could be read.
+- an image scan worker, when one is configured, reported on every open image update, and the deployment history, when there is one, could be read.
 
 A repository without any recorded poll, or a previous delivery that cannot be checked, makes the health "not known". Failed polls are shown as a fixed category (`rate limited`, `credentials`, `GitHub error`, `timeout`, `database`, `lease lost`, `other`) and a count. The text of an error is never stored or published, because it can name internal addresses; it stays in the log. peephole records every poll in the `poll_results` table, one row per repository, hour and outcome.
 
@@ -115,9 +115,11 @@ Every open pull request is listed once, under the outcome of its newest decision
 
 - [`acme/shop#38`](https://github.com/acme/shop/pull/38) `Update deploy tooling`. Why: unexpected-change: `deploy/web.yaml: line 12 changed` (decision 438)
 
-## Security fixes (1)
+## Security fixes the scanner reports (1)
 
-- [`GHSA-xxxx-yyyy-zzzz`](https://github.com/advisories/GHSA-xxxx-yyyy-zzzz) (high) in `libexample` fixed by [`acme/shop#44`](https://github.com/acme/shop/pull/44), would merge (decision 444)
+- [`GHSA-xxxx-yyyy-zzzz`](https://github.com/advisories/GHSA-xxxx-yyyy-zzzz) (high) in `libexample`, reported as fixed by [`acme/shop#44`](https://github.com/acme/shop/pull/44), would merge (decision 444)
+
+What the scanner reports as fixed is information, not proof.
 
 ## Oldest waiting (3)
 

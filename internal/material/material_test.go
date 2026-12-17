@@ -479,17 +479,43 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 func TestFilesThatCannotBeShownAreObstacles(t *testing.T) {
 	t.Parallel()
 
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
-		"deploy/db.sops.yaml": "operator: hunter2", "binary": "operator\x00", "latin": "operator \xff", "huge": strings.Repeat("x", 17<<20),
-	})})
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"binary": "acme/operator\x00", "latin": "acme/operator \xff", "huge": strings.Repeat("x", 17<<20)})})
 	found := collect(t, gitHub, update)
-	for _, want := range []string{"may hold secrets and is not shown (deploy/db.sops.yaml)", "is not text and is not shown (binary)", "is not text and is not shown (latin)", "too large to search (huge)"} {
+	for _, want := range []string{"is not text and is not shown (binary)", "is not text and is not shown (latin)", "too large to search (huge)"} {
 		if !strings.Contains(found.obstacles, want) {
 			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
 		}
 	}
-	if strings.Contains(fmt.Sprint(found), "hunter2") {
-		t.Error("a secret is shown")
+}
+
+func TestOnlyTheContentOfAFileSaysThatItIsEncrypted(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
+		"deploy/db.sops.yaml": "image: acme/operator:1.2.5\npassword: ENC[AES256_GCM,data:x]", "deploy/plain.sops.yaml": "image: acme/operator:1.2.5 # plain", ".env": "IMAGE=acme/operator:1.2.5",
+		"deploy/other.sops.yaml": "a: ENC[AES256_GCM,data:x]",
+	})})
+	found := collect(t, gitHub, update)
+	if found.obstacles != "" {
+		t.Errorf("obstacles = %q", found.obstacles)
+	}
+	want := []review.NotShown{{Path: "deploy/db.sops.yaml", Reason: "it is encrypted"}}
+	if !slices.Equal(found.NotShown, want) {
+		t.Errorf("not shown = %+v, want %+v", found.NotShown, want)
+	}
+	for path, shown := range map[string]bool{"deploy/db.sops.yaml": false, "deploy/plain.sops.yaml": true, ".env": true} {
+		if slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == path }) != shown {
+			t.Errorf("%s: shown = %t", path, !shown)
+		}
+	}
+}
+
+func TestAnOldPinInAnEncryptedFileIsFound(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"deploy/db.sops.yaml": "image: acme/operator:1.2.4\npassword: ENC[AES256_GCM,data:x]\nother: ghcr.io/acme/operator:1.2.4"})})
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "deploy/db.sops.yaml:3 still has the old version") {
+		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }
 
@@ -585,9 +611,9 @@ func TestAnOldDigestWithoutItsAlgorithmIsFoundInFilesThatCannotBeShown(t *testin
 	t.Parallel()
 
 	before := strings.Repeat("a", 64)
-	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"db.sops.yaml": "x: " + before})})
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"db.sops.yaml": "x: " + before + "\ny: ENC[AES256_GCM,data:x]"})})
 	update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+strings.Repeat("b", 64)
-	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "(db.sops.yaml)") {
+	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "db.sops.yaml:1 still has the old version") {
 		t.Errorf("obstacles = %q", found.obstacles)
 	}
 }

@@ -137,6 +137,15 @@ type Content struct {
 	Total int      `json:"total,omitempty"`
 }
 
+// NotShown is a file that mentions an update and of which lines are missing
+// from Mentions without being a gap. Lines is how many, or 0 for all of them.
+// Reason is written by peephole.
+type NotShown struct {
+	Path   string `json:"path"`
+	Lines  int    `json:"lines,omitempty"`
+	Reason string `json:"reason"`
+}
+
 // Material is the text a reviewer reads. Strangers wrote most of it. Gaps
 // lists everything that is known to be missing from it, and Findings what
 // code established. Mounted is nil if nobody looked for such files.
@@ -144,6 +153,7 @@ type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
 	Mentions     []Mention     `json:"mentions"`
+	NotShown     []NotShown    `json:"not_shown"`
 	Mounted      []MountedFile `json:"mounted"`
 	Gaps         []Gap         `json:"gaps"`
 	Findings     []Finding     `json:"findings"`
@@ -294,6 +304,7 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	NotShown   string
 	Looked     bool
 	Mounted    string
 	Withheld   string
@@ -319,6 +330,12 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	for _, finding := range material.Findings {
 		if finding.Question == question && !slices.Contains(data.Findings, finding.Text) {
 			data.Findings = append(data.Findings, finding.Text)
+		}
+	}
+	if slices.Contains(sectionsOf[question], MentionsSection) && len(material.NotShown) > 0 {
+		var whole bool
+		if data.NotShown, whole = fit(describeNotShown(material)); !whole {
+			miss(MentionsSection, sectionCut)
 		}
 	}
 	for _, section := range sectionsOf[question] {
@@ -429,6 +446,18 @@ func describeMentions(material Material, settings bool) string {
 			continue
 		}
 		_, _ = fmt.Fprintf(&text, "%s:%d: %s\n", mention.Path, mention.Line, mention.Text)
+	}
+	return text.String()
+}
+
+func describeNotShown(material Material) string {
+	var text strings.Builder
+	for _, file := range material.NotShown {
+		if file.Lines > 0 {
+			_, _ = fmt.Fprintf(&text, "%s: %d lines: %s\n", file.Path, file.Lines, file.Reason)
+			continue
+		}
+		_, _ = fmt.Fprintf(&text, "%s: %s\n", file.Path, file.Reason)
 	}
 	return text.String()
 }

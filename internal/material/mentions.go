@@ -13,7 +13,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
@@ -32,7 +31,6 @@ const (
 
 	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
 	mentionsTooLarge  = "a file is too large to search"
-	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsLines     = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
@@ -173,6 +171,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			material.Miss(review.MentionsSection, mentionsTooLarge, entry.Path)
 		}
 		material.Gaps = append(material.Gaps, result.gaps.Gaps...)
+		material.NotShown = append(material.NotShown, result.gaps.NotShown...)
 		leftBehind = append(leftBehind, result.leftBehind...)
 		if result.mentions.relevance > unrelated {
 			found = append(found, result.mentions)
@@ -225,8 +224,8 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	if level == unrelated {
 		return found
 	}
-	if policy.HoldsSecrets(name) {
-		material.Miss(review.MentionsSection, mentionsSecret, name)
+	if isEncrypted(content) {
+		material.NotShown = append(material.NotShown, review.NotShown{Path: review.Visible(name), Reason: encrypted})
 		return found
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {

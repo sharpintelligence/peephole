@@ -1,0 +1,67 @@
+package change
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const documentStart = "---"
+
+var (
+	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
+	// versionComment is a comment that repeats the version or talks to the update bot.
+	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
+)
+
+// OnlyPins reports whether a line of a file is empty or says nothing but which
+// image is used: its name, registry, tag or digest, under any key that ends in
+// image or as a name with a path, as in kustomize. A comment with a version or
+// for Renovate adds nothing. Such a line tells nothing about how the image is set up.
+func OnlyPins(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" || line == documentStart || versionComment.MatchString(line) || anyFrom.MatchString(line) {
+		return true
+	}
+	var document yaml.Node
+	if yaml.Unmarshal([]byte(line), &document) != nil || len(document.Content) == 0 || !commentsAreVersions(&document) {
+		return false
+	}
+	return pinsOnly(document.Content[0])
+}
+
+func pinsOnly(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.SequenceNode:
+		return !slices.ContainsFunc(node.Content, func(item *yaml.Node) bool { return !pinsOnly(item) })
+	case yaml.MappingNode:
+		pins := false
+		for key, value := range entries(node) {
+			isPin := slices.Contains(partKeys, key) || strings.HasSuffix(strings.ToLower(key), imageKey)
+			if key == nameKey {
+				isPin = strings.Contains(value.Value, "/") && imageName.MatchString(value.Value)
+			}
+			if !isPin && key != nameKey || value.Kind != yaml.ScalarNode && !pinsOnly(value) {
+				return false
+			}
+			pins = pins || isPin
+		}
+		return pins
+	case yaml.ScalarNode:
+		match := imageReference.FindStringSubmatch(node.Value)
+		return match != nil && (match[2] != "" || match[3] != "")
+	case yaml.DocumentNode, yaml.AliasNode:
+	}
+	return false
+}
+
+func commentsAreVersions(node *yaml.Node) bool {
+	for _, comment := range []string{node.HeadComment, node.LineComment, node.FootComment} {
+		if comment != "" && !versionComment.MatchString(comment) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(node.Content, func(child *yaml.Node) bool { return !commentsAreVersions(child) })
+}

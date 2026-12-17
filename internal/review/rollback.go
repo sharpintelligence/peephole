@@ -21,6 +21,8 @@ func (v *Verdict) RollbackReasons() []facts.RollbackReason {
 	case Yes:
 		raise(facts.RaisedByReviewer, "the update needs a migration or another step that cannot be undone")
 	case No:
+	case NotHere:
+		raise(facts.MigrationUnclear, "the update has a migration that the reviewer says does not concern this repository")
 	case Unknown:
 		fallthrough
 	default:

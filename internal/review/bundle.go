@@ -250,7 +250,7 @@ func NewBundle(snapshot facts.Snapshot, material Material) (Bundle, error) {
 
 var sectionsOf = map[Question][]Section{
 	ShouldExist:     {NotesSection, MentionsSection},
-	Migrations:      {NotesSection},
+	Migrations:      {NotesSection, MentionsSection},
 	BreakingChanges: {NotesSection, MentionsSection},
 	CompanionPins:   {DiffSection, MentionsSection},
 }
@@ -261,6 +261,7 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 type promptData struct {
 	Settings   bool
+	NotHere    bool
 	Fence      string
 	Update     string
 	Diff       string
@@ -274,7 +275,7 @@ type promptData struct {
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
-	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question)}
+	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {

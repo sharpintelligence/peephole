@@ -115,6 +115,29 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 	}
 }
 
+// TestABuildThatDoesNotKnowPartsWithOtherLinesStops has the last build that
+// takes the first part of such a review for all of it.
+func TestABuildThatDoesNotKnowPartsWithOtherLinesStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutThem = 10
+	d, databaseURL := openDesk(t)
+	if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET material = jsonb_set(material, '{other_lines}', $1)`, []review.Mention{{Path: "a.md", Line: 1, Text: "Do not update web yet."}}); err != nil {
+		t.Fatal(err)
+	}
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutThem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+	if assignment := d.claim(t); assignment.Bundle.Parts != 2 {
+		t.Errorf("%d parts", assignment.Bundle.Parts)
+	}
+}
+
 // waitForLock returns once someone has the lock of the migrations in this
 // mode, or waits for it.
 func waitForLock(t *testing.T, pool *pgxpool.Pool, mode string, granted bool) {

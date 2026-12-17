@@ -27,7 +27,7 @@ const (
 )
 
 // ClaimLimits bound what runners can hold. VerdictLifetime is how long an
-// approval of one part of the release notes counts.
+// approval of one part of a review counts.
 type ClaimLimits struct {
 	Lifetime    time.Duration
 	MaxAttempts int
@@ -486,7 +486,7 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 // hold needs none of this: it is kept for its commit even when the review has
 // ended, and counts as soon as that commit is the head again.
 //
-// An approval of one part of the release notes is kept until every part has
+// An approval of one part of a review is kept until every part has
 // one. Only then is there a verdict, which lasts from the first of them.
 func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (Recorded, error) {
 	var recorded Recorded

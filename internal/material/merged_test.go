@@ -337,9 +337,9 @@ func TestEveryFileIsReportedOnceAndInOrder(t *testing.T) {
 
 	now, want := repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1", "link": "120000|" + oldOperator}, []string{}
 	for number := range 9 {
-		name := fmt.Sprintf("%d.sops.yaml", number)
-		now[name] = "uses acme/operator"
-		want = append(want, "the repository lines: a file that mentions an update may hold secrets and is not shown ("+name+")")
+		name := fmt.Sprintf("%d.bin", number)
+		now[name] = "uses acme/operator\x00"
+		want = append(want, "the repository lines: a file that mentions an update is not text and is not shown ("+name+")")
 	}
 	_, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, now)
 	prepared, err := desk.Prepare(t.Context(), snapshot)

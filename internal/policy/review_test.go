@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
@@ -42,13 +41,5 @@ func TestOnlyWaitingAndTheVerdictMayBeMissingForAReview(t *testing.T) {
 				t.Errorf("awaits review = %t, want %t: %v", got, test.want, codes(decision))
 			}
 		})
-	}
-}
-
-func TestHoldsSecrets(t *testing.T) {
-	t.Parallel()
-
-	if !policy.HoldsSecrets("deploy/db.sops.yaml") || !policy.HoldsSecrets(".env") || policy.HoldsSecrets("deploy/web.yaml") {
-		t.Error("secret paths are not told apart")
 	}
 }

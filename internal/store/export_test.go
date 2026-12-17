@@ -29,3 +29,14 @@ func OpenLater(ctx context.Context, databaseURL, script string) (*Store, error) 
 	database.migrations, err = loadMigrations(files)
 	return database, err
 }
+
+// OpenEarlier opens a store as an earlier build does that has only the first
+// migrations.
+func OpenEarlier(ctx context.Context, databaseURL string, newest int) (*Store, error) {
+	database, err := Open(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	database.migrations = database.migrations[:newest]
+	return database, nil
+}

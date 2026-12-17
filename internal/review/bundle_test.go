@@ -301,3 +301,28 @@ func TestContentsAreShownOnlyWhereAQuestionUsesThem(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesThatAreNotShownAreNamed(t *testing.T) {
+	t.Parallel()
+
+	material := review.Material{NotShown: []review.NotShown{{Path: "deploy/" + injected, Reason: "it is encrypted"}, {Path: "logo.bin", Reason: "it is not text"}}}
+	bundle, err := newBundle(facts.Snapshot{}, material)
+	if err != nil || len(bundle.Obstacles()) != 0 || len(bundle.IncompleteQuestions()) != 0 {
+		t.Fatalf("obstacles %v, incomplete %v, %v", bundle.Obstacles(), bundle.IncompleteQuestions(), err)
+	}
+	for _, prompt := range bundle.Questions {
+		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
+		for _, want := range []string{"deploy/" + injected + ": it is encrypted\n", "logo.bin: it is not text\n"} {
+			if !strings.Contains(prompt.Text, want) || strings.Contains(outside, want) {
+				t.Errorf("%s: %q is not named inside the fence", prompt.Question, want)
+			}
+		}
+		if strings.Contains(outside, "Nothing is known to be missing") || !strings.Contains(outside, "cannot be shown, each with the reason") {
+			t.Errorf("%s does not say that lines are missing:\n%s", prompt.Question, outside)
+		}
+	}
+	many := review.Material{NotShown: []review.NotShown{{Path: strings.Repeat("long/", 12<<10), Reason: "x"}}}
+	if bundle, err := newBundle(facts.Snapshot{}, many); err != nil || len(bundle.IncompleteQuestions()) != 4 {
+		t.Errorf("a list that is cut is a gap: %v, %v", bundle.IncompleteQuestions(), err)
+	}
+}

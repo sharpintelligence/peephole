@@ -232,6 +232,17 @@ func TestCompiledRuleRefuses(t *testing.T) {
 	}
 }
 
+func TestADecisionSaysWhatNoReviewerWasAsked(t *testing.T) {
+	t.Parallel()
+
+	verdict := goodVerdict()
+	verdict.Findings = []review.Finding{{Question: review.Migrations, Answer: review.Explained, Text: review.RebuildExplained, Detail: "ubuntu 24.04"}}
+	decision := parse(t, policyText).Evaluate(goodSnapshot(), verdict, now)
+	if decision.Outcome != policy.Merge || !slices.Contains(decision.Notes, "no reviewer was asked about migrations: "+review.RebuildExplained+" (ubuntu 24.04)") {
+		t.Errorf("outcome %s, notes %q", decision.Outcome, decision.Notes)
+	}
+}
+
 func TestVerdictRefuses(t *testing.T) {
 	t.Parallel()
 

@@ -54,6 +54,7 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision := Decision{Subject: snapshot.Subject, Verdict: verdict, PolicyVersion: p.digest, DecidedAt: now, Notes: notesOn(snapshot.Updates)}
 	input := examination{policy: p, snapshot: snapshot, now: now}
 	decision.Notes = append(decision.Notes, p.ignoredNotes(snapshot)...)
+	decision.Notes = append(decision.Notes, verdict.NotAsked()...)
 	for _, check := range compiledChecks {
 		details := slices.Sorted(slices.Values(check.find(input)))
 		for _, detail := range slices.Compact(details) {

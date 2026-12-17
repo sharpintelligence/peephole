@@ -73,6 +73,11 @@ const (
 	No      Reply = "no"
 	NotHere Reply = "not-here"
 	Unknown Reply = "unknown"
+
+	// Explained is only given by code, in a Finding: the question is not asked,
+	// and what could not be established about it stands in the finding. It does
+	// not mean no.
+	Explained Reply = "explained"
 )
 
 var replyThatAllowsMerge = map[Question]Reply{

@@ -1,0 +1,47 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    One image is a rebuild that newer packages explain. The notes of the other tell of a new layout for a
+    store the shop does not use.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 223
+  title: "Update images of the shop"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/larder, sha: 8b8c469d5826d33ad729b337aac4181bfbea15b6}
+  base: {name: main, sha: 7682cef820e40d7692608e4891c260af170b212f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8b8c469d5826d33ad729b337aac4181bfbea15b6, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8b8c469d5826d33ad729b337aac4181bfbea15b6, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    availability: available
+    serves: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924
+    sightings:
+      - {digest: sha256:4f1931f5e16684b8f7e1fdad0e53ec4e132f0fa262cdbe6404d0477f14a7d924, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: docker
+    package: "ghcr.io/acme-example/larder"
+    version: "v3.4.1"
+    digest: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+    availability: available
+    serves: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243
+    sightings:
+      - {digest: sha256:89ec27c961156105d210df9ac9c94e188186301a42d4a0b9c0e6f1e997601243, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/larder
+    tag: v3.4.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/larder/releases/tag/v3.4.1
+    text: |
+      - Queries over a year need a third of the time.
+      - The SQLite store is written in a new layout when the server starts. v3.4.0 does not open it.

@@ -49,7 +49,7 @@ func TestAnExplainedRebuildNeedsNoReleaseNotes(t *testing.T) {
 				t.Fatalf("obstacles = %+v", reviews.obstacles)
 			}
 			found := reviews.added[0]
-			if !slices.Equal(found.Rebuilt, []int{1}) || len(found.Gaps) != 0 || len(found.Findings) != 0 {
+			if !slices.Equal(found.Rebuilt, []int{1}) || len(found.Gaps) != 0 || !slices.Equal(explainedQuestions(found), []review.Question{review.Migrations, review.BreakingChanges}) {
 				t.Errorf("rebuilt = %v, gaps %v, findings %v", found.Rebuilt, found.Gaps, found.Findings)
 			}
 			texts := contentTexts(found)
@@ -165,6 +165,65 @@ func TestARebuildWithOtherSettingsIsNotPlain(t *testing.T) {
 			}
 			if slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, "what changed in them") }) {
 				t.Errorf("contents = %q, although release notes are not missing", texts)
+			}
+		})
+	}
+}
+
+func explainedQuestions(found review.Material) []review.Question {
+	var questions []review.Question
+	for _, finding := range found.Findings {
+		if finding.Answer == review.Explained && finding.Text == review.RebuildExplained && finding.Detail != "" {
+			questions = append(questions, finding.Question)
+		}
+	}
+	return questions
+}
+
+func TestCodeAnswersForARebuildOnlyIfItSettlesEveryUpdate(t *testing.T) {
+	t.Parallel()
+
+	ubuntu, debian := image("ubuntu", "24.04", "24.04"), image("debian", "trixie-slim", "trixie-slim")
+	proven, higher := image("quay.io/acme/web", "1.2.3", "1.2.3"), image("quay.io/acme/web", "1.2.3", "1.2.4")
+	otherUser := []facts.ImageChange{difference(facts.SettingsChanged, `config.User "a".."b"`)}
+	for name, test := range map[string]struct {
+		updates   []facts.Update
+		against   []facts.ImageChange
+		explained []review.Question
+		answered  []review.Question
+	}{
+		"two rebuilds":                    {[]facts.Update{ubuntu, debian}, nil, []review.Question{review.Migrations, review.BreakingChanges, review.Migrations, review.BreakingChanges}, nil},
+		"next to a new version":           {[]facts.Update{ubuntu, higher}, nil, nil, nil},
+		"next to a proven rebuild":        {[]facts.Update{ubuntu, proven}, nil, []review.Question{review.Migrations, review.BreakingChanges}, nil},
+		"next to one with another user":   {[]facts.Update{ubuntu, proven}, otherUser, []review.Question{review.Migrations}, nil},
+		"only a rebuild a git tag proves": {[]facts.Update{proven}, nil, nil, []review.Question{review.Migrations, review.BreakingChanges}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			scans := plainScan(test.updates)
+			for index := range scans.Updates {
+				scans.Updates[index].Rebuild = &facts.Rebuild{}
+			}
+			if len(test.updates) > 1 {
+				scans.Updates[1].Rebuild.Against = test.against
+			}
+			reviews := &fakeStore{state: missing}
+			gitHub := &fakeGitHub{extra: []string{"acme/web@v1.2.3"}, releases: map[string]string{"acme/web@v1.2.4": "fixes"}}
+			if _, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: test.updates, Advisories: scans}); err != nil {
+				t.Fatal(err)
+			}
+			if len(reviews.added) != 1 {
+				t.Fatalf("obstacles = %+v", reviews.obstacles)
+			}
+			var answeredNo []review.Question
+			for _, question := range review.Questions() {
+				if answered(reviews.added[0], question) {
+					answeredNo = append(answeredNo, question)
+				}
+			}
+			if got := explainedQuestions(reviews.added[0]); !slices.Equal(got, test.explained) || !slices.Equal(answeredNo, test.answered) {
+				t.Errorf("explained = %v, answered with no = %v, want %v and %v", got, answeredNo, test.explained, test.answered)
 			}
 		})
 	}

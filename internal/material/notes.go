@@ -220,13 +220,28 @@ func onlyDigest(update facts.Update) bool {
 // is a rebuild of the same version. Upstream then migrated nothing. What the
 // rebuild itself can break is a question, unless the scanner saw that the image
 // kept its distribution, its packages with their major versions, and its settings.
+//
+// Newer packages that explain every difference settle both questions as well,
+// with an answer that says what stays unknown.
 func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapshot facts.Snapshot) {
 	unchanged := slices.DeleteFunc(slices.Clone(rebuilt), func(update facts.Update) bool { return !plainRebuild(snapshot.Advisories, update) })
 	answer := func(settled []facts.Update) review.Reply {
-		if len(settled) == len(snapshot.Updates) {
+		switch {
+		case len(settled)+len(material.Rebuilt) < len(snapshot.Updates):
+			return ""
+		case len(material.Rebuilt) > 0:
+			return review.Explained
+		default:
 			return review.No
 		}
-		return ""
+	}
+	for _, number := range material.Rebuilt {
+		for _, finding := range []review.Finding{{Question: review.Migrations, Answer: answer(rebuilt)}, {Question: review.BreakingChanges, Answer: answer(unchanged)}} {
+			if finding.Answer == review.Explained {
+				finding.Text, finding.Detail = review.RebuildExplained, describe(snapshot.Updates[number-1])
+				material.Establish(finding)
+			}
+		}
 	}
 	for _, update := range rebuilt {
 		material.Establish(review.Finding{Question: review.Migrations, Answer: answer(rebuilt), Text: sameVersion, Detail: describe(update)})

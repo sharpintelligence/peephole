@@ -18,6 +18,7 @@ const (
 	maxNesting   = 50
 	maxImages    = 2000
 	maxTogether  = 5000
+	maxVersion   = 128
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 	revisionKey    = "targetRevision"
 	repoKey        = "repo"
 	kindKey        = "kind"
+	valuesKey      = "values"
 	listItem       = "[]"
 	nullTag        = "!!null"
 	digestMark     = "@"
@@ -39,10 +41,11 @@ const (
 )
 
 var (
-	errNotYAML  = errors.New("it is not valid YAML")
-	errTooLarge = errors.New("it is too large")
-	errTooDeep  = errors.New("it is nested too deep")
-	errTooMany  = errors.New("it names too many images")
+	errNotYAML   = errors.New("it is not valid YAML")
+	errNotValues = errors.New("the text under values is not valid YAML")
+	errTooLarge  = errors.New("it is too large")
+	errTooDeep   = errors.New("it is nested too deep")
+	errTooMany   = errors.New("it names too many images")
 
 	applications = []string{"Application", applicationSet, "HelmRelease"}
 	wholeImage   = regexp.MustCompile(`^([a-z0-9][A-Za-z0-9._/-]*(?::\d+/[a-z0-9._/-]+)?):([A-Za-z0-9_][A-Za-z0-9_.-]*)(?:@sha256:[0-9a-f]{64})?$`)
@@ -177,7 +180,7 @@ func (r *reader) scalar(node *yaml.Node) error {
 		text := &reader{found: r.found, base: node.Line, inner: true}
 		if err := text.documents([]byte(node.Value)); err != nil {
 			if errors.Is(err, errNotYAML) {
-				return nil
+				return r.ifValues(errNotValues)
 			}
 			return err
 		}
@@ -189,6 +192,15 @@ func (r *reader) scalar(node *yaml.Node) error {
 		return nil
 	}
 	return r.add(image{repository: match[1], tag: match[2], line: node.Line})
+}
+
+// ifValues returns the error if the text was meant to be values. Any other
+// text need not be YAML.
+func (r *reader) ifValues(err error) error {
+	if len(r.keys) > 0 && r.keys[len(r.keys)-1] == valuesKey {
+		return err
+	}
+	return nil
 }
 
 func (r *reader) underImage() bool {

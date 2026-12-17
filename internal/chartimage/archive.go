@@ -66,5 +66,8 @@ func describe(files map[string][]byte) (Chart, error) {
 	if err := yaml.Unmarshal(files[chartFile], &about); err != nil || about.Version == "" {
 		return Chart{}, fmt.Errorf("%w: %s names no version", errUnreadable, chartFile)
 	}
+	if max(len(about.Version), len(about.AppVersion)) > maxVersion {
+		return Chart{}, fmt.Errorf("%w: a version in %s has more than %d characters", errUnreadable, chartFile, maxVersion)
+	}
 	return Chart{Version: about.Version, AppVersion: about.AppVersion, Values: files[valuesFile]}, nil
 }

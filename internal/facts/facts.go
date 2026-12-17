@@ -140,7 +140,8 @@ const (
 // add hashes cannot use any code of it. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
 // the two commits. StaleImages and NotCompared are set for charts only;
-// NotCompared says why nobody looked for such images.
+// NotCompared says why nobody looked for such images, and ChartRemarks what else
+// a person may want to know about them.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -156,8 +157,9 @@ type Update struct {
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
 
-	StaleImages []StaleImage `json:"stale_images,omitempty"`
-	NotCompared []string     `json:"not_compared,omitempty"`
+	StaleImages  []StaleImage `json:"stale_images,omitempty"`
+	NotCompared  []string     `json:"not_compared,omitempty"`
+	ChartRemarks []string     `json:"chart_remarks,omitempty"`
 }
 
 // DefaultOf says what a chart takes for the tag of an image it names.

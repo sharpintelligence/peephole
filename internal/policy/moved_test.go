@@ -99,9 +99,9 @@ func TestANoteSaysThatNobodyLookedBesideAChart(t *testing.T) {
 	t.Parallel()
 
 	snapshot := goodSnapshot()
-	snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.Helm, Package: "web", NewVersion: "2.0.0", NotCompared: []string{"a.yaml cannot be used", "b.yaml cannot be used"}})
+	snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.Helm, Package: "web", NewVersion: "2.0.0", NotCompared: []string{"a.yaml cannot be used", "b.yaml cannot be used"}, ChartRemarks: []string{"a remark"}})
 	want := "web 2.0.0: nobody looked for images that stayed at the old chart's default: a.yaml cannot be used; b.yaml cannot be used"
-	if decision := parse(t, policyText).Evaluate(snapshot, nil, now); !slices.Contains(decision.Notes, want) {
+	if decision := parse(t, policyText).Evaluate(snapshot, nil, now); !slices.Contains(decision.Notes, want) || !slices.Contains(decision.Notes, "web 2.0.0: a remark") {
 		t.Errorf("notes = %q", decision.Notes)
 	}
 }

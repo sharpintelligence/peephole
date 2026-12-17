@@ -113,9 +113,9 @@ func TestHostileChartsStayCheap(t *testing.T) { //nolint:paralleltest // it meas
 		runtime.ReadMemStats(&before)
 		chart, err := chartimage.Read(archive)
 		if err == nil {
-			_, notCompared := chartimage.Compare("web", chart, chart, []chartimage.File{{Path: "values.yaml", Content: chart.Values}})
-			if len(notCompared) > 0 {
-				err = errors.New(notCompared[0])
+			result := chartimage.Compare("web", chart, chart, []chartimage.File{{Path: "values.yaml", Content: chart.Values}})
+			if len(result.NotCompared) > 0 {
+				err = errors.New(result.NotCompared[0])
 			}
 		}
 		runtime.ReadMemStats(&after)

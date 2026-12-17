@@ -50,7 +50,8 @@ func TestRead(t *testing.T) {
 	}
 	whole := pack(t, about, values)
 	for name, archive := range map[string][]byte{
-		"nothing": nil, "no archive": []byte("x"), "cut": whole[:len(whole)/2], "no version": pack(t, values), "twice": pack(t, about, about), "broken": pack(t, entry{"web/Chart.yaml", "a: ["}),
+		"nothing": nil, "no archive": []byte("x"), "cut": whole[:len(whole)/2], "no version": pack(t, values), "twice": pack(t, about, about), "long version": pack(t, entry{"web/Chart.yaml", "version: 1." + strings.Repeat("1", 127)}), "long appVersion": pack(t, entry{"web/Chart.yaml", "version: 1.0.0\nappVersion: 1." + strings.Repeat("1", 127)}),
+		"broken":    pack(t, entry{"web/Chart.yaml", "a: ["}),
 		"too large": pack(t, about, entry{"web/other", strings.Repeat("x", 65<<20)}), "large values": pack(t, about, entry{"web/values.yaml", strings.Repeat("x", 513<<10)}),
 	} {
 		if _, err := chartimage.Read(archive); err == nil {

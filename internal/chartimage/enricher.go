@@ -81,7 +81,8 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			update.NotCompared = []string{why}
 			continue
 		}
-		update.StaleImages, update.NotCompared = Compare(update.Package, old, next, files)
+		result := Compare(update.Package, old, next, files)
+		update.StaleImages, update.NotCompared, update.ChartRemarks = result.Stale, result.NotCompared, result.Remarks
 	}
 	return nil
 }

@@ -15,16 +15,21 @@ func chart(version, app, values string) chartimage.Chart {
 }
 
 func compare(old, next chartimage.Chart, texts ...string) (stale, notCompared string) {
+	stale, notCompared, _ = compareWithRemarks(old, next, texts...)
+	return stale, notCompared
+}
+
+func compareWithRemarks(old, next chartimage.Chart, texts ...string) (stale, notCompared, remarks string) {
 	var files []chartimage.File
 	for index, text := range texts {
 		files = append(files, chartimage.File{Path: fmt.Sprintf("%d.yaml", index+1), Content: []byte(text)})
 	}
-	found, why := chartimage.Compare("lantern", old, next, files)
+	result := chartimage.Compare("lantern", old, next, files)
 	var lines []string
-	for _, one := range found {
+	for _, one := range result.Stale {
 		lines = append(lines, fmt.Sprintf("%s:%d %s %s %s>%s", one.Path, one.Line, one.Tag, one.Of, one.Old, one.New))
 	}
-	return strings.Join(lines, ", "), strings.Join(why, "; ")
+	return strings.Join(lines, ", "), strings.Join(result.NotCompared, "; "), strings.Join(result.Remarks, "; ")
 }
 
 const (
@@ -105,24 +110,58 @@ func TestNothingIsReportedWhenSomethingWasNotRead(t *testing.T) {
 		files     []string
 		want      string
 	}{
-		"staging beside production": {old, next, []string{application("3.2.0"), application("3.1.0")}, "more than one application in the directory installs lantern"},
-		"a file is not YAML":        {old, next, []string{stale, "a: ["}, "2.yaml cannot be used: it is not valid YAML"},
-		"not YAML later":            {old, next, []string{stale + "\n---\na: ["}, "1.yaml cannot be used: it is not valid YAML"},
-		"two files":                 {old, next, []string{"a: [", "b: ["}, "1.yaml cannot be used: it is not valid YAML; 2.yaml"},
-		"old values broken":         {chart("3.1.0", "", "a: ["), next, []string{stale}, "the values of lantern 3.1.0 cannot be used"},
-		"new values broken":         {old, chart("3.2.0", "", "a: ["), []string{stale}, "the values of lantern 3.2.0 cannot be used"},
-		"no image in the chart":     {chart("3.1.0", "3.1.0", "a: 1"), next, []string{stale}, "no image is recognised among the values of lantern 3.1.0"},
-		"too deep":                  {old, next, []string{strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
-		"too deep in a text":        {old, next, []string{"a: |\n  " + strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
-		"too large":                 {old, next, []string{"# " + strings.Repeat("x", 600<<10)}, "too large"},
-		"too many images":           {old, next, []string{strings.Repeat("- {repository: a/b, tag: 1}\n", 2001)}, "too many images"},
-		"too many images together":  {old, next, []string{manyImages, manyImages, manyImages}, "more than 5000 images"},
+		"staging beside production":     {old, next, []string{application("3.2.0"), application("3.1.0")}, "more than one application in the directory installs lantern"},
+		"a file is not YAML":            {old, next, []string{stale, "a: ["}, "2.yaml cannot be used: it is not valid YAML"},
+		"values in a text are not YAML": {old, next, []string{stale, "spec:\n  helm:\n    values: |\n      a: ["}, "2.yaml cannot be used: the text under values is not valid YAML"},
+		"not YAML later":                {old, next, []string{stale + "\n---\na: ["}, "1.yaml cannot be used: it is not valid YAML"},
+		"two files":                     {old, next, []string{"a: [", "b: ["}, "1.yaml cannot be used: it is not valid YAML; 2.yaml"},
+		"old values broken":             {chart("3.1.0", "", "a: ["), next, []string{stale}, "the values of lantern 3.1.0 cannot be used"},
+		"new values broken":             {old, chart("3.2.0", "", "a: ["), []string{stale}, "the values of lantern 3.2.0 cannot be used"},
+		"no image in the chart":         {chart("3.1.0", "3.1.0", "a: 1"), next, []string{stale}, "no image is recognised among the values of lantern 3.1.0"},
+		"too deep":                      {old, next, []string{strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
+		"too deep in a text":            {old, next, []string{"a: |\n  " + strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
+		"too large":                     {old, next, []string{"# " + strings.Repeat("x", 600<<10)}, "too large"},
+		"too many images":               {old, next, []string{strings.Repeat("- {repository: a/b, tag: 1}\n", 2001)}, "too many images"},
+		"too many images together":      {old, next, []string{manyImages, manyImages, manyImages}, "more than 5000 images"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			if found, why := compare(test.old, test.next, test.files...); found != "" || !strings.Contains(why, test.want) {
 				t.Errorf("stale = %q, not compared: %q, want %q", found, why, test.want)
+			}
+		})
+	}
+}
+
+func TestAnImageThatTheChartTakesFromAnotherPlace(t *testing.T) {
+	t.Parallel()
+
+	const remark = "names the image quay.io/acme/lantern, and the chart now has registry.example/acme/lantern in its place"
+	from := func(registry, app string) chartimage.Chart {
+		return chart("3."+app, app, "image: {repository: "+registry+"/acme/lantern}")
+	}
+	old, next := from("quay.io", "1.0.0"), from("registry.example", "1.1.0")
+	for name, test := range map[string]struct {
+		old, next             chartimage.Chart
+		text, stale, remarked string
+	}{
+		"no name, old tag":      {old, next, "image: {tag: 1.0.0}", "2.yaml:1 1.0.0 appVersion 1.0.0>1.1.0", ""},
+		"no name, new tag":      {old, next, "image: {tag: 1.1.0}", "", ""},
+		"the old name":          {old, next, "image: {repository: quay.io/acme/lantern, tag: 1.0.0}", "", "2.yaml:1 " + remark},
+		"the old name, new tag": {old, next, "a: 1\nimage: {repository: quay.io/acme/lantern, tag: 1.1.0}", "", "2.yaml:2 " + remark},
+		"the new name":          {old, next, "image: {repository: registry.example/acme/lantern, tag: 1.0.0}", "", ""},
+		"nothing about it":      {old, next, "a: 1", "", ""},
+		"same version":          {old, from("registry.example", "1.0.0"), "image: {tag: 1.0.0}", "", ""},
+		"gone from that place":  {old, chart("3.1", "1.1.0", "other: {repository: registry.example/acme/lantern}"), "image: {repository: quay.io/acme/lantern, tag: 1.0.0}", "", ""},
+		"items of a list":       {chart("3.0", "1.0.0", "images: [{repository: quay.io/acme/lantern}]"), chart("3.1", "1.1.0", "images: [{repository: registry.example/acme/lantern}]"), "images: [{repository: quay.io/acme/lantern, tag: 1.0.0}]", "", ""},
+		"still named elsewhere": {chart("3.0", "1.0.0", "image: {repository: quay.io/acme/lantern}"), chart("3.1", "1.1.0", "image: {repository: registry.example/acme/lantern}\njob: {repository: quay.io/acme/lantern}"), "job: {repository: quay.io/acme/lantern, tag: 1.0.0}", "2.yaml:1 1.0.0 appVersion 1.0.0>1.1.0", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if stale, why, remarks := compareWithRemarks(test.old, test.next, wrapper, test.text); stale != test.stale || remarks != test.remarked || why != "" {
+				t.Errorf("stale = %q, want %q, remarks = %q, want %q, not compared: %q", stale, test.stale, remarks, test.remarked, why)
 			}
 		})
 	}

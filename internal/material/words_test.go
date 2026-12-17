@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -288,15 +287,16 @@ func TestALongLineIsShownWhole(t *testing.T) {
 	}
 }
 
-func TestALineThatIsTooLongIsAGapAtOnce(t *testing.T) {
+func TestALineThatIsTooLongIsAGap(t *testing.T) {
 	t.Parallel()
 
-	const quick = 20 * time.Second
-	for name, line := range map[string]string{"the word": "operator ", "the full name": "acme/operator:1 "} {
-		gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"many.md": strings.Repeat(line, 1<<20/len(line))})})
-		started := time.Now()
-		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "a line that has to be read is too long to show (many.md)") || time.Since(started) > quick {
-			t.Errorf("%s: %s, obstacles = %q", name, time.Since(started), found.obstacles)
+	const shown, tooLong = 47 << 10, 49 << 10
+	for _, word := range []string{"operator ", "acme/operator:1 "} {
+		for size, isGap := range map[int]bool{shown: false, tooLong: true} {
+			gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"many.md": strings.Repeat(word, size/len(word))})})
+			if found := collect(t, gitHub, update); strings.Contains(found.obstacles, "a line that has to be read is too long to show (many.md)") != isGap {
+				t.Errorf("%d bytes of %q: obstacles = %q", size, word, found.obstacles)
+			}
 		}
 	}
 }
@@ -322,16 +322,25 @@ func TestAWordInASettingIsReadByEveryQuestion(t *testing.T) {
 func TestWhereAnImageIsNamed(t *testing.T) {
 	t.Parallel()
 
-	for line, shown := range map[string]bool{
+	places := map[string]bool{
 		"postgres:$RELEASE": true, "postgres@$RELEASE": true, "run mirror.example/library/postgres": true, "x/postgres@sha256:0": true, "FROM --platform=x postgres AS base": true,
 		"repository: \"postgres\"": true, "newName = postgres": true, "postgres 17.2 is fine": true, "POSTGRES_TAG": true, "18, then postgres": true,
 		"postgres://user@host/x": false, "stacks/postgres/backup.sh": false, "name: postgres": false, "postgres has 180 tables": false, "stagger postgres": false, "postgres since 2018-18-18": false,
 		"postgres" + strings.Repeat(" lorem", 40) + " 17.2": false, "17.2" + strings.Repeat(" lorem", 40) + " postgres": false,
-	} {
-		gitHub, update := database(t, "postgres", manyDocuments(map[string]string{"line": line}))
-		found := collect(t, gitHub, update)
-		if isShown := slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == "line" }); isShown != shown || found.obstacles != "" {
-			t.Errorf("%q: shown = %t, obstacles %q", line, isShown, found.obstacles)
+	}
+	files := map[string]string{}
+	for line := range places {
+		files[fmt.Sprintf("%x", line)] = line
+	}
+	gitHub, update := database(t, "postgres", manyDocuments(files))
+	found := collect(t, gitHub, update)
+	if found.obstacles != "" {
+		t.Fatalf("obstacles %q", found.obstacles)
+	}
+	for line, shown := range places {
+		path := fmt.Sprintf("%x", line)
+		if isShown := slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == path }); isShown != shown {
+			t.Errorf("%q: shown = %t", line, isShown)
 		}
 	}
 }

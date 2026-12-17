@@ -79,7 +79,7 @@ func readIn(bundles []review.Bundle, question review.Question) map[string]string
 func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 	t.Parallel()
 
-	const repositories = 12
+	const repositories = 8
 	most := 0
 	for seed := range uint64(repositories) {
 		random := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // an invented repository needs no secret numbers

@@ -17,13 +17,13 @@ type evidence struct {
 }
 
 var (
-	registryAnswer = evidence{"an answer of its registry", func(_ examination, update facts.Update) bool { return update.Release.Availability != "" }}
-	advisoryEntry  = evidence{"a lookup of its known vulnerabilities", func(e examination, update facts.Update) bool {
+	registryAnswer = evidence{"answer of its registry", func(_ examination, update facts.Update) bool { return update.Release.Availability != "" }}
+	advisoryEntry  = evidence{"lookup of its known vulnerabilities", func(e examination, update facts.Update) bool {
 		_, found := e.snapshot.Advisories.For(update)
 		return found
 	}}
-	actionFacts = evidence{"a comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
-	actionUses  = evidence{"the places that use the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 }}
+	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
+	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 }}
 )
 
 // approvable lists every datasource that a rule can name, with what has to be
@@ -49,7 +49,7 @@ func (e examination) evidenceMissing() []string {
 	for _, update := range e.snapshot.Updates {
 		for _, needed := range approvable[update.Datasource] {
 			if !needed.known(e, update) {
-				found = append(found, describe(update)+": there is no "+strings.TrimPrefix(needed.name, "an "))
+				found = append(found, describe(update)+": there is no "+needed.name)
 			}
 		}
 	}

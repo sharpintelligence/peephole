@@ -19,12 +19,13 @@ version: 1
 update_bot: {id: 1, login: bot}
 required_checks: {acme/shop: [{name: test, app_id: 2}]}
 rules:
-  - {name: small, datasources: [docker], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
+  - {name: small, datasources: [docker, github-actions], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
 `
 
 var (
-	placeholder = regexp.MustCompile(`\{([^{}\s]+:[^{}\s]+)\}`)
-	judgedAt    = time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
+	placeholder       = regexp.MustCompile(`\{([^{}\s]+:[^{}\s]+)\}`)
+	commitPlaceholder = regexp.MustCompile(`<([^<>\s]+:[^<>\s]+)>`)
+	judgedAt          = time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
 )
 
 // genuineDigest is the registry the tests believe in: every image and tag has exactly one content.
@@ -33,14 +34,22 @@ func genuineDigest(image string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// genuineCommit is the GitHub the tests believe in: every version of an action has exactly one commit.
+func genuineCommit(action string) string {
+	const commitLength = 40
+	sum := sha256.Sum256([]byte(action))
+	return hex.EncodeToString(sum[:])[:commitLength]
+}
+
 func fill(text string) string {
+	text = commitPlaceholder.ReplaceAllStringFunc(text, func(found string) string { return genuineCommit(strings.Trim(found, "<>")) })
 	return placeholder.ReplaceAllStringFunc(strings.TrimPrefix(text, "\n"), func(found string) string {
 		return genuineDigest(strings.Trim(found, "{}"))
 	})
 }
 
 func edited(path, before, after string) change.File {
-	return change.File{Path: path, Status: "modified", Regular: true, Before: []byte(fill(before)), After: []byte(fill(after))}
+	return change.File{Path: path, Status: "modified", Regular: true, Workflow: change.IsWorkflow(path), Before: []byte(fill(before)), After: []byte(fill(after))}
 }
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
@@ -61,6 +70,13 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 		update := &result.Updates[index]
 		advisories.Updates = append(advisories.Updates, facts.UpdateAdvisories{Update: update.Key(), DataFrom: judgedAt})
 		update.Release = facts.Release{Availability: facts.Available, FirstSeenAt: long, CheckedAt: judgedAt, Content: facts.ContentDiffers}
+		if update.Datasource == facts.GitHubActions {
+			update.Action = &facts.ActionChange{Branch: "main", ReplacedCommit: genuineCommit(update.Package + ":" + update.OldVersion)}
+			if update.NewDigest == genuineCommit(update.Package+":"+update.NewVersion) {
+				update.Release.Content = facts.ContentMatches
+			}
+			continue
+		}
 		if update.NewVersion == "" || update.NewDigest == "" || update.Datasource != facts.Container {
 			update.Release.Content = facts.ContentUnverified
 		} else if update.NewDigest == genuineDigest(update.Package+":"+update.NewVersion) {
@@ -73,7 +89,7 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 		Subject: facts.Subject{Repository: "acme/shop", Number: 1, HeadSHA: "head", BaseBranch: "main"}, DefaultBranch: "main", HeadRepository: "acme/shop",
 		CollectedAt: judgedAt, Open: true, Mergeable: &mergeable, Author: bot, Commits: []facts.Commit{{SHA: "head", Verified: true, Origin: facts.OriginForge, Author: 1}},
 		Pushes: []facts.Push{{Actor: bot, After: "head"}}, Checks: []facts.Check{{Name: "test", AppID: 2, State: facts.CheckPassed}},
-		Advisories: advisories, Updates: result.Updates, Unexpected: result.Unexpected, SecretFiles: result.SecretFiles, Incomplete: result.Incomplete,
+		Advisories: advisories, Updates: result.Updates, Unexpected: result.Unexpected, SecretFiles: result.SecretFiles, Incomplete: result.Incomplete, WorkflowFiles: result.Workflows,
 	}
 	for _, file := range files {
 		snapshot.Files = append(snapshot.Files, file.Path)

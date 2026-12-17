@@ -108,7 +108,11 @@ func TestAnImageUnderAnotherKeyShowsTheWholeDocument(t *testing.T) {
 		"key image":              {"web:\n  image: " + pin + "\nargs: [--spool]", ""},
 		"another document":       {"web: " + pin + "\n---\nargs: [--spool]", ""},
 	} {
-		gitHub, update := operator(&fakeGitHub{archive: pack(t, crowded("operator", map[string]string{"values.yaml": test.text})), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
+		repository := map[string]string{"values.yaml": test.text}
+		if test.want == "" {
+			repository = crowded("operator", repository)
+		}
+		gitHub, update := operator(&fakeGitHub{archive: pack(t, repository), files: []change.File{{Path: "values.yaml", Patch: "+x"}}})
 		update.Files = []string{"values.yaml"}
 		found := collect(t, gitHub, update)
 		shown := ""

@@ -182,3 +182,24 @@ func podGets(t *testing.T, built []byte, place, content string) bool {
 	}
 	return pod.Spec.Containers[0].VolumeMounts[0].MountPath == place && texts[pod.Spec.Volumes[0].ConfigMap.Name] == content
 }
+
+// TestKeysLookAtEveryLineOnlyAFewTimes counts instead of measuring time.
+func TestKeysLookAtEveryLineOnlyAFewTimes(t *testing.T) {
+	t.Parallel()
+
+	const count, timesPerLine = 3000, 12
+	for name, text := range map[string]string{
+		"steps": strings.Repeat("      - run: make # 1\n", count), "a list in brackets": "      - with: [\n" + strings.Repeat("          1.2,\n", count) + "          ]\n",
+		"dashes on their own line": strings.Repeat("      -\n        run: make\n", count),
+	} {
+		content := "jobs:\n  a:\n    steps:\n" + text
+		lines := make([]int, strings.Count(content, "\n"))
+		for index := range lines {
+			lines[index] = index + 1
+		}
+		keys, steps := usage.KeysWithSteps([]byte(content), lines)
+		if len(keys) < count || steps > timesPerLine*len(lines) {
+			t.Errorf("%s: %d keys, looked %d times at %d lines", name, len(keys), steps, len(lines))
+		}
+	}
+}

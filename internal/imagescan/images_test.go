@@ -473,6 +473,16 @@ func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
 		"documentation is left out": {func(current *debianImage) {
 			current.owned["libc6"] = append(current.owned["libc6"], "usr/share/doc/libc6/NEWS.gz", "usr/share/man/man1/verify.1.gz")
 		}, ""},
+		"link leads to a file as if it were a directory": {at(link, imageFile{link: "libfoo.so.1.2.4/"}), "/" + link + " (redirected)"},
+		"link leads through another link": {func(current *debianImage) {
+			current.forged[link] = imageFile{link: "side/../libfoo.so.1.2.4"}
+			current.forged[libraries+"side"] = imageFile{link: "/srv/elsewhere"}
+		}, "/" + link + " (redirected)"},
+		"link leads through a link that was there": {at(link, imageFile{link: "usual/../libfoo.so.1.2.4"}), "/" + link + " (redirected)"},
+		"link names its whole directory":           {at(link, imageFile{link: "/" + second}), ""},
+		"new link through another link": {func(current *debianImage) {
+			current.files[added], current.owned["libc6"] = imageFile{link: "usual/../libfoo.so.1.2.4"}, append(current.owned["libc6"], added)
+		}, "/" + added + " (redirected)"},
 		"link leads to nothing":  {at(link, imageFile{link: "libfoo.so.1.2.3"}), "/" + link + " (redirected)"},
 		"checker becomes a link": {at(checker, imageFile{link: "true"}), "/" + checker + " (properties)"},
 		"link becomes a file":    {at(link, program("evil")), "/" + link + " (properties)"},
@@ -514,6 +524,7 @@ func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
 				image.owned["libc6"] = append(image.owned["libc6"], version, link, checker, "usr/bin/check", "usr/share/left/out")
 				image.files["usr/bin/check-1"], image.files["usr/bin/check"] = program("check"), imageFile{link: "check-1"}
 				image.owned["libc6"] = append(image.owned["libc6"], "usr/bin/check-1")
+				image.files["srv/usual/x"], image.files[libraries+"usual"] = imageFile{content: "x", mode: 0o644}, imageFile{link: "/srv/usual"}
 				image.files[version], image.files[link], image.files[checker] = program(version), imageFile{link: filepath.Base(version)}, program(fmt.Sprint("verify", index))
 				image.packages["coreutils"], image.owned["coreutils"] = "9.7-3", []string{"usr/bin/true"}
 				image.files["usr/bin/true"] = program("true")

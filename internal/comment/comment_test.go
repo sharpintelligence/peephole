@@ -27,17 +27,18 @@ func TestRender(t *testing.T) {
 		Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge, PolicyVersion: "sha256:0123456789abcdef0123456789abcdef",
 		Reasons: []policy.Reason{{Code: policy.VerdictMissing, Outcome: policy.Hold, Detail: "no reviewer has looked at this commit"}},
 	}
-	snapshot := facts.Snapshot{Updates: []facts.Update{
-		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
+	snapshot := facts.Snapshot{Removed: []string{"old v1.0.0", "older v2.0.0"}, Updates: []facts.Update{
+		{Datasource: facts.NPM, Package: "ui", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, NotBuilt: true, Release: facts.Release{FirstSeenAt: seen, PublishedAt: &published}},
 		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
 		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
 		"Commit `abc` into `main`.\n\n**Why**\n\n- verdict-missing (hold): `no reviewer has looked at this commit`\n\n**Updates**\n\n" +
-		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28)\n" +
+		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28, not built)\n" +
 		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
 		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n\n" +
+		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot, 12); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -154,6 +155,37 @@ func TestDigest(t *testing.T) {
 
 	if comment.Digest("a") == comment.Digest("b") || len(comment.Digest("a")) != 64 {
 		t.Error("the digest does not identify the text")
+	}
+}
+
+func TestModuleVulnerabilities(t *testing.T) {
+	t.Parallel()
+
+	module := func(name string) facts.UpdateKey {
+		return facts.Update{Datasource: facts.Go, Package: name}.Key()
+	}
+	found := []facts.Advisory{{ID: "GO-2026-0001", Severity: facts.Unrated, Fix: facts.FixUnknown, Package: "example.com/web"}}
+	report := facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+		{Update: module("example.com/quiet")},
+		{Update: module("example.com/web"), Fixed: found, Introduced: found},
+		{Update: module("example.com/lost"), Unscanned: "no answer"},
+	}}
+	render := func() string {
+		return comment.Render(policy.Decision{Subject: subject()}, facts.Snapshot{Advisories: &report}, 1)
+	}
+	want := "every new vulnerability holds the update.\n\n" +
+		"- `example.com/web`: 1 fixed, 0 unchanged, 1 new: `GO-2026-0001 in example.com/web (unknown, fix unknown)`\n" +
+		"- `example.com/lost` was not looked up: `no answer`\n" +
+		"- 1 with no known vulnerability before or after\n"
+	if text := render(); !strings.Contains(text, want) || strings.Contains(text, "image scanner") {
+		t.Errorf("comment = %s, want %s", text, want)
+	}
+	const many = 100
+	for range many {
+		report.Updates = append(report.Updates, facts.UpdateAdvisories{Update: module("example.com/lost"), Unscanned: "no answer"})
+	}
+	if text := render(); !strings.Contains(text, "more\n- 1 with no known vulnerability") {
+		t.Errorf("comment = %s", text)
 	}
 }
 

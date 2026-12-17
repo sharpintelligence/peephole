@@ -54,6 +54,8 @@ const (
 	ContentNotShown   RollbackCode = "content-not-rendered"
 	AccessUnseen      RollbackCode = "access-unseen"
 	FilesChanged      RollbackCode = "files-changed"
+	MigrationUnclear  RollbackCode = "migration-unclear"
+	ReviewerUnsure    RollbackCode = "reviewer-sees-risk"
 	TemplateUnseen    RollbackCode = "template-not-rendered"
 	MigrationPossible RollbackCode = "migration-possible"
 	SourceUnreadable  RollbackCode = "source-unreadable"

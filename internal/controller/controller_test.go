@@ -335,6 +335,32 @@ func TestBothKeysAreRecordedButNothingIsMerged(t *testing.T) {
 	}
 }
 
+type rollback struct{}
+
+func (rollback) Name() string { return "rollback analysis" }
+
+func (rollback) Enrich(_ context.Context, snapshot *facts.Snapshot) error {
+	snapshot.Rollback = facts.NewRollbackReport()
+	return nil
+}
+
+func TestTheVerdictRaisesTheRiskOfARollback(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.options.Enrichers = append(f.options.Enrichers, rollback{})
+	for verdict, want := range map[review.Source]string{review.None{}: "reversible", verdicts{recommendation: review.Approve}: "unknown"} {
+		f.options.Verdicts = verdict
+		if err := controller.New(f.options).Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var result string
+		if err := f.pool.QueryRow(t.Context(), `SELECT facts->'rollback'->>'result' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&result); err != nil || result != want {
+			t.Errorf("with %T: the log says %q, want %q, %v", verdict, result, want, err)
+		}
+	}
+}
+
 func TestIncompleteDataHolds(t *testing.T) {
 	t.Parallel()
 

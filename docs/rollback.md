@@ -8,7 +8,7 @@ peephole renders each Helm chart and kustomization that an update changes, once 
 | `not-reversible` | At least one change is known to stay after a rollback |
 | `unknown` | Something else changed, or could not be rendered or compared. **Treat it as not reversible.** |
 
-The result does not hold an update. It says whether going back is safe, so that whoever merges can take a backup first and switch off automatic rollback. Reasons are only ever added: a label on the pull request can raise the risk, and nothing can lower it.
+The result does not hold an update. It says whether going back is safe, so that whoever merges can take a backup first and switch off automatic rollback. Reasons are only ever added: a label on the pull request and the verdict of a reviewer can raise the risk, and nothing can lower it. A verdict that finds nothing does not turn `unknown` into `reversible`.
 
 ## What counts as reversible
 
@@ -58,6 +58,7 @@ These codes mean `not-reversible`:
 | `migration-job` | A new or changed container whose name or command says that it migrates data |
 | `operated-resource-changed` | The image, version, size or number of instances in a custom resource changes, so its operator will act |
 | `operator-changed` | An operator has a new image |
+| `raised-by-reviewer` | The [reviewer](runners.md) says that the update needs a migration, or calls its risk high |
 | `raised-by-label` | The pull request has the label in `not_reversible_label` |
 
 These codes mean `unknown`:
@@ -67,6 +68,8 @@ These codes mean `unknown`:
 | `files-changed` | More than versions and images changed. The report lists the files. |
 | `change-unrecognised` | A difference in the rendering that is not on the list |
 | `migration-possible` | A workload with a new image shows a sign of a database |
+| `migration-unclear` | There is a verdict, and it does not establish with a source whether the update needs a migration |
+| `reviewer-sees-risk` | The reviewer does not call the risk low |
 | `node-access` | A changed workload can reach its node |
 | `access-unseen` | What the ServiceAccount of a workload with a new image may do cannot be seen |
 | `template-not-rendered` | The new version may matter in an unchanged template that rendered nothing here but may in your cluster, because it asks for API versions, the Kubernetes version, existing resources or the number of upgrades |

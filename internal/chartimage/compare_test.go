@@ -167,3 +167,40 @@ func TestAnImageThatTheChartTakesFromAnotherPlace(t *testing.T) {
 		})
 	}
 }
+
+// TestAChartThatOnlySpellsAnImageAnotherWay has charts that write out a
+// registry or leave it out.
+func TestAChartThatOnlySpellsAnImageAnotherWay(t *testing.T) {
+	t.Parallel()
+
+	const short, long = "repository: acme/lantern", "registry: docker.io, repository: acme/lantern"
+	moved := func(key, before, after string) [2]chartimage.Chart {
+		return [2]chartimage.Chart{chart("3.0", "1.0.0", key+": {"+before+"}"), chart("3.1", "1.1.0", key+": {"+after+"}")}
+	}
+	inList := [2]chartimage.Chart{chart("3.0", "1.0.0", "images: [{"+short+"}]"), chart("3.1", "1.1.0", "images: [{"+long+"}]")}
+	elsewhere := func(before, after string) [2]chartimage.Chart {
+		return [2]chartimage.Chart{chart("3.0", "1.0.0", "image: {"+before+"}"), chart("3.1", "1.1.0", "image: {repository: quay.io/acme/lantern}\njob: {"+after+"}")}
+	}
+	const stale = " 1.0.0 appVersion 1.0.0>1.1.0"
+	for name, test := range map[string]struct {
+		charts      [2]chartimage.Chart
+		text, stale string
+	}{
+		"written out":                  {moved("image", short, long), "image: {repository: acme/lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"written out, named so":        {moved("image", short, long), "image: {repository: docker.io/acme/lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"left out":                     {moved("image", long, short), "image: {repository: acme/lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"an official image":            {moved("image", "repository: lantern", "repository: docker.io/library/lantern"), "image: {repository: lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"in a list":                    {inList, "images: [{repository: acme/lantern, tag: 1.0.0}]", "2.yaml:1" + stale},
+		"still there at another place": {elsewhere(short, long), "job: {repository: acme/lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"there with the name left out": {elsewhere(long, short), "job: {repository: acme/lantern, tag: 1.0.0}", "2.yaml:1" + stale},
+		"new tag":                      {moved("image", short, long), "image: {repository: acme/lantern, tag: 1.1.0}", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if found, why, remarks := compareWithRemarks(test.charts[0], test.charts[1], wrapper, test.text); found != test.stale || remarks != "" || why != "" {
+				t.Errorf("stale = %q, want %q, remarks = %q, not compared: %q", found, test.stale, remarks, why)
+			}
+		})
+	}
+}

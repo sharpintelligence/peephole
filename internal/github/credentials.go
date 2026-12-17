@@ -73,7 +73,7 @@ type tokenCache struct {
 func (c *tokenCache) token(repository string, now time.Time, issue func() (expiringToken, error)) (string, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	if cached, found := c.tokens[repository]; found && now.Add(tokenRefreshMargin).Before(cached.expiresAt) {
+	if cached := c.tokens[repository]; now.Add(tokenRefreshMargin).Before(cached.expiresAt) {
 		return cached.value, nil
 	}
 	issued, err := issue()
@@ -238,9 +238,9 @@ func readPrivateKey(path string) (*rsa.PrivateKey, error) {
 	}
 	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
-		parsed, pkcs8Err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		parsed, _ := x509.ParsePKCS8PrivateKey(block.Bytes)
 		rsaKey, isRSA := parsed.(*rsa.PrivateKey)
-		if pkcs8Err != nil || !isRSA {
+		if !isRSA {
 			return nil, fmt.Errorf("%w: %s is not an RSA private key", ErrCredentials, path)
 		}
 		key = rsaKey

@@ -9,8 +9,12 @@ func TestLoadMigrationsRefusesGaps(t *testing.T) {
 	t.Parallel()
 
 	file := &fstest.MapFile{Data: []byte("SELECT 1")}
+	if migrations, err := loadMigrations(fstest.MapFS{"migrations/0001_a.sql": file, "migrations/0002_b.sql": file}); err != nil || len(migrations) != 2 || migrations[1].name != "0002_b.sql" {
+		t.Errorf("migrations = %+v, %v", migrations, err)
+	}
 	for name, files := range map[string]fstest.MapFS{
 		"none":       {},
+		"zero":       {"migrations/zero_a.sql": file},
 		"gap":        {"migrations/0001_a.sql": file, "migrations/0003_b.sql": file},
 		"no number":  {"migrations/first.sql": file},
 		"duplicate":  {"migrations/0001_a.sql": file, "migrations/0001_b.sql": file},

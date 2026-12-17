@@ -9,7 +9,7 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 5. offers the change to a reviewer, if only a verdict is missing,
 6. updates its comment, if comments are enabled.
 
-There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. ADR 0001 explains why.
+There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
 In this version no code can merge, approve or push. Missing data is always a reason to refuse.
 
@@ -19,8 +19,8 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | --- | --- |
 | `controller` | Polls, gathers facts, records, reports |
 | `github` | GitHub client and credentials |
-| `change` | Reads the diff: package updates and lines nothing explains |
-| `upstream` | Asks registries about a version |
+| `change` | Reads the changed files: image and chart updates, and everything else that changed |
+| `upstream` | Asks registries about an image or chart |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `facts` | The data passed between all of these |
 | `policy` | Compiled checks, policy file, decisions |
@@ -43,45 +43,48 @@ Signatures alone are not enough: when someone squash merges one of the bot's pul
 
 A bot that pushes unsigned commits never qualifies. For self-hosted Renovate, run it as a GitHub App with `platformCommit` enabled.
 
-The title and description can be edited by others. The description is not used. The title can only cause a refusal, when it announces a version the diff does not contain.
+The title and description can be edited by others. The description is kept as evidence and never used. The title can only cause a refusal, when it announces a version the diff does not contain.
+
+## What can be approved
+
+Only updates of **container images pinned by tag and digest**, in YAML files and in the `FROM` lines of Dockerfiles. This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
+
+
+- **Package manifests and lock files of every language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
+- **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
+- CI workflows and encrypted secrets.
+- Any other file or line, and added, removed, renamed or copied files.
+
+Support for a lock file format can come back on its own, with its own threat analysis.
 
 ## What changed
 
-Every difference must end up in one of three places: an update that is checked under its own rule, a removed package in the log, or a line that needs a person. Nothing is dropped.
+Both versions of a file are read in full, at the merge base and at the head commit. An update is recorded only where an image is written as:
 
-**Lock files and Go modules** are read in full at the merge base and at the head commit, and compared entry by entry: `go.mod` with `go.sum`, `package-lock.json` (lockfileVersion 3), `pnpm-lock.yaml` (9.0), `yarn.lock` (version 1), `Cargo.lock`, `uv.lock`, `poetry.lock` and `requirements*.txt`. A changed entry that peephole does not fully understand needs a person, for example one with another source, an alias, a download that belongs to another package, or an unknown field. So does an entry that changed without a new version, and an added or removed direct dependency.
+- one value with tag and digest, such as `image: registry.example/web:1.2.4@sha256:...`,
+- `repository` or `image` with `tag` and `digest` in the same mapping, optionally with `registry`,
+- `newName` or `name` with `newTag` and `digest` in the same mapping, as in kustomize,
+- `FROM image:tag@sha256:...` in a Dockerfile, written literally.
 
-Every package that moves is recorded with its own old and new version, per file. Several old versions of one new version are several updates. A downgrade always needs a person, also when it only happens because a nested copy appeared or an entry now points at an older version.
+Then peephole puts the recorded pins into the old text. **The result must equal the new text exactly**, character by character. If anything else differs, even a comment or a space, a person is needed. A tag and a digest count together only when they stand in the same value or the same mapping.
 
-A package counts as **indirect** only if the lock file itself lists what the repository asks for and this package is not on that list, before or after. `yarn.lock`, `poetry.lock` and `requirements*.txt` do not have such a list, so everything in them counts as direct. Indirect updates need no rule for their kind, but they must be genuine and must have soaked.
+YAML must be valid and without anchors, aliases, merge keys and repeated keys, because there one value can have an effect in several places. A value that YAML does not read as text, such as `tag: 1.10`, is not accepted.
 
-**Other files** are read line by line. Each changed line must replace a line that differs in nothing but the version or digest of the same package. Entries of `package.json`, `Cargo.toml` and `pyproject.toml` are tied to the version that the nearest changed lock file installs for them. Without one, their content is unverified.
+Each file is judged on its own. Several old versions of one new version are several updates.
 
-Everything else needs a person, including added, removed and renamed files.
+Two limits remain. GitHub does not report a changed file mode, so one that comes together with a genuine update is not detected; a file in which only the mode changed needs a person. And peephole cannot know whether a chart uses the `digest` in its values.
 
-Two limits: GitHub does not report a changed file mode, so it is not detected. A new indirect package must be what its registry published, but peephole cannot tell whether the update needed it, so a compromised bot could add a genuine, older package to a lock file. Changes to what an updated entry says about its own dependencies are not compared with the registry; the packages installed for them are.
+## Is it newer
+
+An update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
 ## Is the content genuine
 
-A compromised bot could pin a digest that has nothing to do with the version next to it, so each pinned digest or hash is compared with what the registry serves for that version.
+A compromised bot could pin a digest that has nothing to do with the tag next to it, so the digest is compared with what the registry serves for that tag. A missing digest or tag, or a registry that cannot be asked anonymously, means there is nothing to compare, and a person is needed. A tag that moved after the pull request was opened counts as a mismatch. Tags that are rebuilt more often than the soak lasts, as those of many base images are, therefore never qualify today.
 
-| Datasource | Compared | Publish date used |
-| --- | --- | --- |
-| `docker` | Digest of the tag | Docker Hub: last push of the tag |
-| `npm` | Integrity hash | Publish time |
-| `pypi` | SHA-256 of each file | Upload of the newest file |
-| `crate` | Checksum | Publish time |
-| `github` | Commit of the tag | Only of immutable releases |
-| `go` | Hashes in the checksum database | None |
-| `helm` | Nothing | None |
+The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. So updates that were already open when peephole starts for the first time wait for a full soak.
 
-Where there is nothing to compare, a person is needed. That includes every Helm chart from a chart repository, an image pinned by tag only, and tools peephole cannot look up. A tag that moved after the pull request was opened counts as a mismatch.
-
-The soak starts at the later of two moments: the publish date, and the first time peephole saw the registry serve exactly this content for this version. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A date its publisher could choose, such as the time in a Go module, a chart index or a release that can still be changed, is logged and never used.
-
-So updates that were already open when peephole starts for the first time wait for a full soak.
-
-A version is also held when the registry no longer has it, when it was yanked, deprecated, retracted or marked as a pre-release, or when the next patch release followed within three days.
+A version is also held when the registry no longer has it.
 
 ## Checks
 
@@ -103,7 +106,7 @@ A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-ris
 
 ## How long facts last
 
-Registry answers are reused for up to 30 minutes between polls, and each one records when it was given. An approval expires 15 minutes after its oldest fact, so one that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
+Registry answers are reused for up to 30 minutes between polls, and each one records when it was asked for. An approval expires 15 minutes after the oldest fact it rests on: the moment before the pull request was first read, the oldest registry answer or the advisory scan. One that rests on an older answer has expired from the start. Before a merge is requested, every registry must be asked again (`upstream.MergeAnswerAge`). Every approval is logged, also when nothing changed since the last one.
 
 ## The comment
 

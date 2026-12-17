@@ -58,9 +58,6 @@ func needlesFor(updates []facts.Update) needles {
 	wanted := needles{}
 	add := func(level relevance, text string) { wanted[level] = append(wanted[level], strings.ToLower(text)) }
 	for _, update := range updates {
-		if update.Indirect {
-			continue
-		}
 		add(namedInFull, update.Package)
 		if registry, rest, found := strings.Cut(update.Package, "/"); found && strings.Contains(registry, ".") && strings.Contains(rest, "/") {
 			add(namedInFull, rest)

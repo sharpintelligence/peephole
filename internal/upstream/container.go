@@ -55,7 +55,7 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 		return release, err
 	}
 	release.Content = compareDigest(update.NewDigest, current)
-	if image.registry == hubHost && release.Content == facts.ContentMatches {
+	if image.registry == hubHost {
 		release.PublishedAt, err = r.hubPushDate(ctx, image, update)
 	}
 	return release, err
@@ -84,7 +84,8 @@ func (r *Resolver) tagDigest(ctx context.Context, image imageName, address strin
 
 func isStatus(err error, status int) bool {
 	var failure statusError
-	return errors.As(err, &failure) && int(failure) == status
+	_ = errors.As(err, &failure)
+	return int(failure) == status
 }
 
 func (r *Resolver) anonymousToken(ctx context.Context, image imageName, challenge string) (string, error) {
@@ -126,11 +127,11 @@ func (r *Resolver) hubPushDate(ctx context.Context, image imageName, update fact
 		Digest   string     `json:"digest"`
 		PushedAt *time.Time `json:"tag_last_pushed"`
 	}
-	err := r.fetchJSON(ctx, join(r.endpoints.DockerHub, "v2", "namespaces", namespace, "repositories", name, "tags", update.NewVersion), &tag)
-	if isMissing(err) {
+	err := r.fetchJSON(ctx, join(r.dockerHub, "v2", "namespaces", namespace, "repositories", name, "tags", update.NewVersion), &tag)
+	if errors.Is(err, errMissing) {
 		return nil, nil
 	}
-	if err != nil || tag.Digest != update.NewDigest {
+	if tag.Digest != update.NewDigest {
 		return nil, err
 	}
 	return tag.PushedAt, nil

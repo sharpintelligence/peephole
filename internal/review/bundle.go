@@ -257,14 +257,8 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for _, update := range snapshot.Updates {
-		if update.Indirect {
-			continue
-		}
 		_, _ = fmt.Fprintf(&text, "%s %s: %s %s -> %s %s in %s\n", update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
-	}
-	for _, name := range snapshot.Removed {
-		_, _ = fmt.Fprintf(&text, "removed: %s\n", name)
 	}
 	return text.String()
 }

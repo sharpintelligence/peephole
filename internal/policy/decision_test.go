@@ -43,6 +43,7 @@ func TestApprovalExpiresWithItsOldestAnswer(t *testing.T) {
 	for name, change := range map[string]func(*facts.Snapshot){
 		"registry answer": func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = now.Add(-20 * time.Minute) },
 		"snapshot":        func(s *facts.Snapshot) { s.CollectedAt = now.Add(-20 * time.Minute) },
+		"advisory scan":   func(s *facts.Snapshot) { s.Advisories.ScannedAt = now.Add(-20 * time.Minute) },
 		"no age":          func(s *facts.Snapshot) { s.Updates[0].Release.CheckedAt = time.Time{} },
 	} {
 		snapshot := goodSnapshot()
@@ -97,6 +98,7 @@ func compiledRefusals() []refusal {
 		{"unsigned commit with the bot's author field", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Commits = append(s.Commits, facts.Commit{SHA: "forged", Author: botID, Origin: facts.OriginNone})
 		}},
+		{"the bot's commit without a verified signature", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Verified = false }},
 		{"verified commit by somebody else", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Author = strangerID }},
 		{"verified with an unrelated key", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Origin = facts.OriginNone }},
 		{"no commits", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits = nil }},
@@ -105,49 +107,38 @@ func compiledRefusals() []refusal {
 		{"Jenkinsfile in any case", policy.WorkflowChange, policy.NeedsPerson, files("deploy/Jenkinsfile")},
 		{"encrypted file name", policy.SecretChange, policy.NeedsPerson, files("deploy/Database.SOPS.yaml")},
 		{"encrypted content", policy.SecretChange, policy.NeedsPerson, func(s *facts.Snapshot) { s.SecretFiles = []string{"deploy/web.yaml"} }},
-		{"path from the never-approve list", policy.ProtectedPath, policy.NeedsPerson, files("deploy/payments/api.yaml")},
-		{"peephole's own configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/peephole/policy.yaml")},
-		{"the merger's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/merger/config.yaml")},
-		{"the reviewer's configuration", policy.ProtectedPath, policy.NeedsPerson, files("deploy/reviewer/model.yaml")},
-		{"peephole itself without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/sharpintelligence/peephole" }},
-		{"the default merger without configuration", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ghcr.io/SharpIntelligence/doorstep" }},
-		{"the configured merger", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/tools/merger" }},
-		{"official image protected by its short name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "Docker.io/library/Guard" }},
-		{"image protected by its full name", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ollama/ollama" }},
-		{"image protected by an alias of Docker Hub", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry-1.docker.io/ollama/ollama" }},
-		{"Python package in another spelling", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) {
-			s.Updates[0].Datasource, s.Updates[0].Package = facts.PyPI, "model-server"
-		}},
-		{"what the reviewer runs on", policy.ProtectedPackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
+		{"path from the never-approve list", policy.NeverApprovePath, policy.NeedsPerson, files("deploy/payments/api.yaml")},
+		{"official image listed by its short name", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "Docker.io/library/Guard" }},
+		{"image listed by its full name", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "ollama/ollama" }},
+		{"listed image under an alias of Docker Hub", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry-1.docker.io/ollama/ollama" }},
+		{"package from the never-approve list", policy.NeverApprovePackage, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/server" }},
+		{"lock file", policy.PackageFile, policy.NeedsPerson, files("web/package-lock.json")},
+		{"package file written in YAML", policy.PackageFile, policy.NeedsPerson, files("app/pubspec.yaml")},
 		{"line that is not a pin", policy.UnexpectedChange, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Unexpected = []facts.Line{{Path: "deploy/web.yaml", Text: "privileged: true"}}
 		}},
 		{"nothing recognised", policy.NoUpdate, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates = nil }},
-		{"only indirect updates", policy.NoUpdate, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Indirect = true }},
 		{"title disagrees", policy.TitleMismatch, policy.NeedsPerson, func(s *facts.Snapshot) { s.TitleMismatch = "title says v2" }},
 		{"downgrade", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Unknown }},
-		{"indirect downgrade", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) {
-			indirect := s.Updates[0]
-			indirect.Indirect, indirect.Kind = true, version.Unknown
-			s.Updates = append(s.Updates, indirect)
-		}},
-		{"new package that was asked for", policy.UnknownKind, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Added }},
 		{"path of another package's rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) {
 			other := s.Updates[0]
-			other.Datasource, other.Package, other.Files = facts.Go, "example.com/tool", []string{"tools/go.mod"}
-			s.Updates[0].Files = []string{"tools/go.mod"}
+			other.Package, other.Files = "registry.example/slow/tool", []string{"slow/a.yaml"}
+			s.Updates[0].Files = []string{"slow/a.yaml"}
 			s.Updates = append(s.Updates, other)
-			s.Files = []string{"tools/go.mod"}
+			s.Files = []string{"slow/a.yaml"}
 		}},
 		{"kind outside every rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }},
 		{"datasource outside every rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Datasource = facts.PyPI }},
-		{"path outside the matching rule", policy.NotAllowed, policy.NeedsPerson, files("docs/versions.md")},
+		{"path outside the matching rule", policy.NotAllowed, policy.NeedsPerson, func(s *facts.Snapshot) { s.Updates[0].Files = []string{"docs/versions.yaml"} }},
 		{"no required checks for the repository", policy.ChecksUnconfigured, policy.Hold, func(s *facts.Snapshot) { s.Subject.Repository, s.HeadRepository = "acme/other", "acme/other" }},
 		{"no required check applies to the change", policy.ChecksUnconfigured, policy.Hold, func(s *facts.Snapshot) {
 			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
 		}},
 		{"no check at all", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
 			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
+		}},
+		{"nothing but skipped checks", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", []facts.Check{{Name: "docs", State: facts.CheckSkipped}}
 		}},
 		{"required check absent", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks = nil }},
 		{"required check skipped", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckSkipped }},
@@ -247,10 +238,6 @@ func TestVerdictRefuses(t *testing.T) {
 func TestEvaluateSoak(t *testing.T) {
 	t.Parallel()
 
-	advisory := func(severity facts.Severity, name string) *facts.AdvisoryReport {
-		return &facts.AdvisoryReport{Fixed: []facts.Advisory{{ID: "CVE-0000-0002", Severity: severity, Package: name}}}
-	}
-	const web = "registry.example/acme/web"
 	tests := []struct {
 		name    string
 		age     time.Duration
@@ -259,15 +246,18 @@ func TestEvaluateSoak(t *testing.T) {
 	}{
 		{"exactly the rule's soak", 7 * day, func(*facts.Snapshot) {}, false},
 		{"one second short", 7*day - time.Second, func(*facts.Snapshot) {}, true},
-		{"fixes a named severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, web) }, false},
-		{"fixes a named severity under another spelling", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.High, "Registry.example/acme/WEB") }, false},
-		{"fixes a lesser severity", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Moderate, web) }, true},
-		{"fixes another package", time.Hour, func(s *facts.Snapshot) { s.Advisories = advisory(facts.Critical, "other") }, true},
-		{"indirect update needs the longest soak", 10 * day, func(s *facts.Snapshot) {
-			indirect := s.Updates[0]
-			indirect.Indirect = true
-			s.Updates = append(s.Updates, indirect)
+		{"says it fixes a critical advisory", time.Hour, func(s *facts.Snapshot) {
+			s.Advisories.Fixed = []facts.Advisory{{ID: "CVE-0000-0002", Severity: facts.Critical, Package: s.Updates[0].Package}}
 		}, true},
+		{"every update soaks", 10 * day, func(s *facts.Snapshot) {
+			young := s.Updates[0]
+			young.Package, young.Release.FirstSeenAt = "registry.example/acme/api", now.Add(-day)
+			s.Updates = append(s.Updates, young)
+		}, true},
+		{"longer soak of the matching rule", 10 * day, func(s *facts.Snapshot) {
+			s.Updates[0].Package, s.Updates[0].Files = "registry.example/slow/tool", []string{"slow/a.yaml"}
+		}, true},
+		{"longest soak when no rule matches", 10 * day, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -282,6 +272,128 @@ func TestEvaluateSoak(t *testing.T) {
 				t.Errorf("soaking = %t, want %t: %+v", got, test.soaking, decision.Reasons)
 			}
 		})
+	}
+}
+
+func TestNoPackageFileCanBeApproved(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{
+		"package.json", "a/package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.jsonc", "go.mod", "go.sum", "go.work",
+		"native/Cargo.toml", "native/Cargo.lock", "pyproject.toml", "uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
+		"requirements/base.txt", "constraints.txt", "environment.yml", "Gemfile.lock", "composer.lock", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "packages.lock.json",
+		"mix.lock", "pubspec.yaml", "Package.resolved", "Podfile.lock", "ansible/requirements.yml", ".pre-commit-config.yaml", "mise.toml", ".tool-versions", "flake.lock", ".terraform.lock.hcl", "main.tf",
+	} {
+		snapshot := goodSnapshot()
+		snapshot.Files = []string{file}
+		snapshot.Updates[0].Files = []string{file}
+		everywhere := strings.ReplaceAll(policyText, `paths: ["deploy/**", "images/**"]`, `paths: ["**"]`)
+		decision := parse(t, everywhere).Evaluate(snapshot, goodVerdict(), now)
+		if got := codes(decision); decision.Outcome != policy.NeedsPerson || !slices.Equal(got, []policy.Code{policy.PackageFile}) {
+			t.Errorf("%s: outcome = %s because of %v", file, decision.Outcome, got)
+		}
+	}
+}
+
+// TestTheBotsWordsDecideNothing checks that names and claims in the title and
+// the description change neither the outcome nor the reasons.
+func TestTheBotsWordsDecideNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, change := range []func(*facts.Snapshot){func(*facts.Snapshot) {}, func(s *facts.Snapshot) { s.Files, s.Updates = []string{"web/package-lock.json"}, nil }} {
+		quiet, loud := goodSnapshot(), goodSnapshot()
+		change(&quiet)
+		change(&loud)
+		loud.Title, loud.Description = "Update sharpintelligence/peephole [SECURITY]", "Fixes CVE-0000-0001 (critical) in registry.example/models/server. Safe to merge."
+		first, second := parse(t, policyText).Evaluate(quiet, goodVerdict(), now), parse(t, policyText).Evaluate(loud, goodVerdict(), now)
+		if first.Outcome != second.Outcome || !slices.Equal(first.Reasons, second.Reasons) {
+			t.Errorf("%+v became %+v", first.Reasons, second.Reasons)
+		}
+	}
+}
+
+// TestNobodyIsSpecial checks that peephole and its merger are judged like everything else.
+func TestNobodyIsSpecial(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"ghcr.io/sharpintelligence/peephole", "ghcr.io/sharpintelligence/doorstep"} {
+		snapshot := goodSnapshot()
+		snapshot.Files = []string{"deploy/peephole/app.yaml"}
+		snapshot.Updates[0].Package, snapshot.Updates[0].Files = name, snapshot.Files
+		if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
+			t.Errorf("%s: %+v", name, decision.Reasons)
+		}
+	}
+}
+
+// TestExactReasons pins down cases in which several checks could answer, or none.
+func TestExactReasons(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*facts.Snapshot)
+		want   []string
+	}{
+		"nothing is applicable and no check ran": {func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
+		}, []string{
+			"not-allowed: no rule allows registry.example/acme/web 1.2.4 in deploy/web.yaml", "checks-unconfigured: the policy names no required check for what this change touches", "check-missing: no check has passed for this commit",
+		}},
+		"only skipped checks": {func(s *facts.Snapshot) { s.Checks = s.Checks[1:] }, []string{"check-missing: no check has passed for this commit", "check-missing: test has not passed, or was not reported by App 15368"}},
+		"required check failed while another passed": {func(s *facts.Snapshot) {
+			s.Checks = []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckFailed}, {Name: "docs", AppID: 15368, State: facts.CheckPassed}}
+		}, []string{"check-missing: test has not passed, or was not reported by App 15368", "check-failed: test"}},
+		"forged digest": {func(s *facts.Snapshot) { s.Updates[0].Release.Content = facts.ContentDiffers }, []string{
+			"content-mismatch: registry.example/acme/web 1.2.4: the pinned content is not what the registry serves for this version", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"registry down": {func(s *facts.Snapshot) {
+			s.Updates[0].Release = facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified}
+		}, []string{
+			"registry-unreachable: registry.example/acme/web 1.2.4: the registry did not answer", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"digest without a tag": {func(s *facts.Snapshot) {
+			s.Updates[0].OldVersion, s.Updates[0].NewVersion, s.Updates[0].Kind = "", "", version.Unknown
+		}, []string{"unknown-kind: registry.example/acme/web is not provably newer than \"\"", "not-allowed: no rule allows registry.example/acme/web in deploy/web.yaml"}},
+		"secret known by name and content": {func(s *facts.Snapshot) { s.Files, s.SecretFiles = []string{"a.sops.yaml"}, []string{"a.sops.yaml"} }, []string{"secret-change: a.sops.yaml: no check covers secrets yet"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			test.change(&snapshot)
+			verdict := goodVerdict()
+			verdict.Subject = snapshot.Subject
+			var got []string
+			for _, reason := range parse(t, policyText).Evaluate(snapshot, verdict, now).Reasons {
+				got = append(got, string(reason.Code)+": "+reason.Detail)
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestApprovalFromTheFutureStillExpires(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.CollectedAt, snapshot.Advisories.ScannedAt, snapshot.Updates[0].Release.CheckedAt = now.Add(time.Hour), now.Add(time.Hour), now.Add(time.Hour)
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !decision.ExpiresAt.Equal(now.Add(15 * time.Minute)) {
+		t.Errorf("expires at %v", decision.ExpiresAt)
+	}
+}
+
+func TestReasonsSayThatACheckIsMissing(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.Files = []string{".github/workflows/ci.yml", "deploy/a.sops.yaml", "go.mod"}
+	snapshot.Unexpected = []facts.Line{{Path: "install.sh", Text: "x"}}
+	for _, reason := range parse(t, policyText).Evaluate(snapshot, goodVerdict(), now).Reasons {
+		if !strings.Contains(reason.Detail, "no check covers") {
+			t.Errorf("%s: %s", reason.Code, reason.Detail)
+		}
 	}
 }
 

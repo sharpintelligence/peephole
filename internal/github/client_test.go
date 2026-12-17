@@ -70,7 +70,7 @@ func (r routes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 func TestNewRefusesBadURLs(t *testing.T) {
 	t.Parallel()
 
-	for _, address := range []string{"", "api.example", "ftp://api.example", "https://api.example/?a=b", "://"} {
+	for _, address := range []string{"", "https:///path", "api.example", "ftp://api.example", "https://api.example/?a=b", "://"} {
 		if _, err := github.New(github.Options{APIURL: address}); err == nil {
 			t.Errorf("%q was accepted", address)
 		}
@@ -136,7 +136,7 @@ func TestPagination(t *testing.T) {
 }
 
 func pullJSON(baseRepository string) string {
-	return `{"number":7,"title":"Update web","html_url":"https://github.example/7","state":"open","mergeable":true,"commits":1,"changed_files":2,
+	return `{"number":7,"title":"Update web","body":"why","html_url":"https://github.example/7","state":"open","mergeable":true,"commits":1,"changed_files":2,
 		"user":{"id":4242,"login":"bot"},"head":{"ref":"bot/web","sha":"` + head + `","repo":{"full_name":"acme/shop"}},
 		"base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"` + baseRepository + `","default_branch":"main"}}}`
 }
@@ -144,12 +144,20 @@ func pullJSON(baseRepository string) string {
 func TestPullRequest(t *testing.T) {
 	t.Parallel()
 
-	client := newClient(t, routes{"/repos/acme/shop/pulls/7": pullJSON("Acme/Shop"), "/repos/acme/shop/pulls/8": pullJSON("acme/shop"), "/repos/acme/moved/pulls/7": pullJSON("acme/shop")})
+	client := newClient(t, routes{
+		"/repos/acme/shop/pulls/7": pullJSON("Acme/Shop"), "/repos/acme/shop/pulls/8": pullJSON("acme/shop"), "/repos/acme/moved/pulls/7": pullJSON("acme/shop"),
+		"/repos/acme/headless/pulls/7": strings.Replace(pullJSON("acme/headless"), head, "", 1), "/repos/acme/baseless/pulls/7": strings.Replace(pullJSON("acme/baseless"), base, "", 1),
+	})
+	for _, name := range []string{"acme/headless", "acme/baseless"} {
+		if _, err := client.PullRequest(t.Context(), name, 7); !errors.Is(err, github.ErrIncomplete) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	pull, err := client.PullRequest(t.Context(), repository, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pull.Open || pull.Mergeable == nil || !*pull.Mergeable || pull.HeadSHA != head || pull.BaseSHA != base || pull.DefaultBranch != "main" || pull.ChangedFiles != 2 {
+	if !pull.Open || pull.Mergeable == nil || !*pull.Mergeable || pull.HeadSHA != head || pull.BaseSHA != base || pull.DefaultBranch != "main" || pull.ChangedFiles != 2 || pull.Description != "why" {
 		t.Errorf("pull = %+v", pull)
 	}
 	if _, err := client.PullRequest(t.Context(), repository, 8); !errors.Is(err, github.ErrIncomplete) {
@@ -199,6 +207,7 @@ func TestCompareEstablishesWhoMadeEachCommit(t *testing.T) {
 		{"forged author on an unsigned commit", botID, botID, false, "unsigned", facts.Commit{Origin: facts.OriginNone, Author: botID}},
 		{"forged author on a stranger's signed commit", botID, 777, true, "valid", facts.Commit{Verified: true, Origin: facts.OriginNone, Author: botID}},
 		{"verified without a valid reason", botID, webFlow, true, "unknown_key", facts.Commit{Origin: facts.OriginNone, Author: botID}},
+		{"valid reason without being verified", botID, webFlow, false, "valid", facts.Commit{Origin: facts.OriginNone, Author: botID}},
 		{"signed by GitHub for a person", 777, webFlow, true, "valid", facts.Commit{Verified: true, Origin: facts.OriginForge, Author: 777}},
 		{"no accounts", 0, 0, true, "valid", facts.Commit{Verified: true, Origin: facts.OriginNone}},
 	}
@@ -214,7 +223,7 @@ func TestCompareEstablishesWhoMadeEachCommit(t *testing.T) {
 			if comparison.Commits[0] != test.want {
 				t.Errorf("commit = %+v, want %+v", comparison.Commits[0], test.want)
 			}
-			if len(comparison.Files) != 1 || comparison.Files[0].Additions != 1 {
+			if len(comparison.Files) != 1 || comparison.Files[0].Patch != "@@" {
 				t.Errorf("files = %+v", comparison.Files)
 			}
 		})
@@ -374,11 +383,100 @@ func TestConditionalRequests(t *testing.T) {
 	}
 }
 
-func TestUnexpectedNotModified(t *testing.T) {
+func TestRequestsWithoutAnythingToCompare(t *testing.T) {
 	t.Parallel()
 
-	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNotModified) }))
-	if _, err := client.OpenPullRequests(t.Context(), repository); !errors.Is(err, github.ErrIncomplete) {
+	requests := 0
+	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests++
+		if _, conditional := request.Header["If-None-Match"]; conditional || strings.HasSuffix(request.RequestURI, "?") {
+			writer.WriteHeader(http.StatusTeapot)
+			return
+		}
+		if requests == 3 {
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(writer, pullJSON("acme/shop"))
+	}))
+	for range 2 {
+		if _, err := client.PullRequest(t.Context(), repository, 7); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := client.PullRequest(t.Context(), repository, 7); !errors.Is(err, github.ErrIncomplete) {
+		t.Errorf("not modified without an earlier answer: %v", err)
+	}
+}
+
+func TestBrokenAnswers(t *testing.T) {
+	t.Parallel()
+
+	const tooLarge = 32<<20 + 1
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   string
+	}{
+		"too large": {func(writer http.ResponseWriter, _ *http.Request) { _, _ = writer.Write(make([]byte, tooLarge)) }, "too large"},
+		"cut short": {func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(writer, "[]")
+		}, "unexpected EOF"},
+		"error without a message": {func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Retry-After", "5")
+			writer.WriteHeader(http.StatusInternalServerError)
+		}, "500: no message"},
+	} {
+		_, err := newClient(t, test.answer).OpenPullRequests(t.Context(), repository)
+		var limited *github.RateLimitError
+		if err == nil || !strings.Contains(err.Error(), test.want) || errors.As(err, &limited) {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+}
+
+func TestRemainingIsKept(t *testing.T) {
+	t.Parallel()
+
+	remaining := []string{"10", "", "9"}
+	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("X-RateLimit-Remaining", remaining[0])
+		remaining = remaining[1:]
+		_, _ = io.WriteString(writer, "[]")
+	}))
+	for _, want := range []int{10, 10, 9} {
+		if _, err := client.OpenPullRequests(t.Context(), repository); err != nil || client.Remaining() != want {
+			t.Errorf("remaining = %d, %v, want %d", client.Remaining(), err, want)
+		}
+	}
+}
+
+type recordingTransport struct{ used bool }
+
+func (r *recordingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	r.used = true
+	return nil, errors.New("offline")
+}
+
+func TestOwnHTTPClientIsUsed(t *testing.T) {
+	t.Parallel()
+
+	transport := &recordingTransport{}
+	client, err := github.New(github.Options{APIURL: "https://api.example", Credentials: staticToken("secret"), HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.OpenPullRequests(t.Context(), repository); err == nil || !transport.used {
+		t.Errorf("error = %v, used = %t", err, transport.used)
+	}
+}
+
+func TestAsManyChecksAsGitHubListsAtMost(t *testing.T) {
+	t.Parallel()
+
+	answers := checkRoutes()
+	answers["/repos/acme/shop/commits/"+head+"/status"] = `{"total_count":1000,"statuses":[` + strings.TrimSuffix(strings.Repeat(`{"context":"a","state":"success"},`, 1000), ",") + `]}`
+	if _, err := newClient(t, answers).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrIncomplete) {
 		t.Errorf("error = %v, want ErrIncomplete", err)
 	}
 }
@@ -398,6 +496,9 @@ func TestRateLimits(t *testing.T) {
 		{"secondary limit with a wait", http.StatusForbidden, map[string]string{"Retry-After": "90"}, "{}", now.Add(90 * time.Second)},
 		{"secondary limit by message", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit"}`, now.Add(time.Minute)},
 		{"too many requests", http.StatusTooManyRequests, nil, "busy", now.Add(time.Minute)},
+		{"unusable wait", http.StatusForbidden, map[string]string{"Retry-After": "soon"}, "{}", now.Add(time.Minute)},
+		{"no wait", http.StatusForbidden, map[string]string{"Retry-After": "-5"}, "{}", now.Add(time.Minute)},
+		{"reset of a limit that is not used up", http.StatusTooManyRequests, map[string]string{"X-RateLimit-Remaining": "5", "X-RateLimit-Reset": strconv.FormatInt(reset.Unix(), 10)}, "{}", now.Add(time.Minute)},
 		{"reset in the past", http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1"}, "{}", now.Add(time.Minute)},
 	}
 	for _, test := range tests {
@@ -510,36 +611,20 @@ func TestComments(t *testing.T) {
 	}
 }
 
-func TestReleasesAndTags(t *testing.T) {
+func TestReleases(t *testing.T) {
 	t.Parallel()
 
 	client := newClient(t, routes{
-		"/repos/up/tool/releases":             `[{"tag_name":"v1.0.1","published_at":"2026-05-01T00:00:00Z"}]`,
-		"/repos/up/tool/releases/tags/v1.0.0": `{"tag_name":"v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true}`,
-		"/repos/up/tool/git/ref/tags/v1.0.0":  `{"object":{"sha":"abc","type":"commit"}}`,
-		"/repos/up/tool/git/ref/tags/a%2Fv2":  `{"object":{"sha":"t1","type":"tag"}}`,
-		"/repos/up/tool/git/tags/t1":          `{"object":{"sha":"def","type":"commit"}}`,
-		"/repos/up/tool/git/ref/tags/loop":    `{"object":{"sha":"t2","type":"tag"}}`,
-		"/repos/up/tool/git/tags/t2":          `{"object":{"sha":"t2","type":"tag"}}`,
+		"/repos/up/tool/releases":                 `[{"tag_name":"v1.0.1","published_at":"2026-05-01T00:00:00Z"}]`,
+		"/repos/up/tool/releases/tags/a%2Fv1.0.0": `{"tag_name":"a/v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true}`,
 	})
 	releases, err := client.Releases(t.Context(), repository, "up/tool")
 	if err != nil || len(releases) != 1 || releases[0].Tag != "v1.0.1" {
 		t.Errorf("releases = %+v, %v", releases, err)
 	}
-	release, err := client.Release(t.Context(), repository, "up/tool", "v1.0.0")
+	release, err := client.Release(t.Context(), repository, "up/tool", "a/v1.0.0")
 	if err != nil || !release.Prerelease || release.PublishedAt == nil {
 		t.Errorf("release = %+v, %v", release, err)
-	}
-	for tag, want := range map[string]string{"v1.0.0": "abc", "a/v2": "def"} {
-		if got, err := client.TagCommit(t.Context(), repository, "up/tool", tag); err != nil || got != want {
-			t.Errorf("%s points at %q, %v, want %q", tag, got, err, want)
-		}
-	}
-	if _, err := client.TagCommit(t.Context(), repository, "up/tool", "loop"); !errors.Is(err, github.ErrIncomplete) {
-		t.Errorf("a tag loop: %v", err)
-	}
-	if _, err := client.TagCommit(t.Context(), repository, "up/tool", "none"); !errors.Is(err, github.ErrNotFound) {
-		t.Errorf("a missing tag: %v", err)
 	}
 	if _, err := client.Release(t.Context(), repository, "up/tool", "none"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("a missing release: %v", err)

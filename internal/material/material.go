@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	maxDiffBytes     = 256 << 10
-	maxDirectUpdates = 20
+	maxDiffBytes = 256 << 10
+	maxUpdates   = 20
 
 	archiveTooLarge = "the repository is too large to search"
 	archiveBroken   = "the files of the repository could not be read"
@@ -90,12 +90,8 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 		return review.Material{}, err
 	}
 	addDiff(&material, comparison.Files)
-	direct := 0
-	for _, update := range snapshot.Updates {
-		if update.Indirect {
-			continue
-		}
-		if direct++; direct > maxDirectUpdates {
+	for index, update := range snapshot.Updates {
+		if index >= maxUpdates {
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}

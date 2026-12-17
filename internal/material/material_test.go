@@ -202,7 +202,7 @@ func TestMappedImageHasEveryReleaseInBetween(t *testing.T) {
 	gitHub := &fakeGitHub{releases: map[string]string{
 		"nginx/nginx@release-1.29.1": "old", "nginx/nginx@release-1.29.2": "two\x00", "nginx/nginx@release-1.29.10": "ten", "nginx/nginx@release-1.29.11": "later", "nginx/nginx@1.29.3": "another scheme",
 	}, extra: []string{"nginx/nginx@release-1.29.9-rc1"}}
-	found := collect(t, gitHub, image("nginx", "1.29.1-alpine", "1.29.10-alpine3.22"), facts.Update{Package: "indirect", Indirect: true})
+	found := collect(t, gitHub, image("nginx", "1.29.1-alpine", "1.29.10-alpine3.22"))
 	if found.obstacles != "" || len(found.ReleaseNotes) != 2 || found.ReleaseNotes[0].Text != "ten" || found.ReleaseNotes[1].Text != "two<U+0000>" {
 		t.Errorf("notes = %+v, obstacles %q", found.ReleaseNotes, found.obstacles)
 	}

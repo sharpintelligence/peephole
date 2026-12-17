@@ -726,14 +726,14 @@ func TestRunWaitsForTheRateLimit(t *testing.T) {
 
 type offers struct {
 	awaiting  []bool
-	obstacles []string
+	obstacles []review.Obstacle
 	err       error
 }
 
 func (o *offers) Offer(_ context.Context, _ store.Lease, decision policy.Decision, _ facts.Snapshot) (policy.Decision, error) {
 	o.awaiting = append(o.awaiting, decision.AwaitsReview())
 	if len(o.obstacles) > 0 {
-		decision = decision.ReviewImpossible(o.obstacles)
+		decision = decision.WithObstacles(o.obstacles)
 	}
 	return decision, o.err
 }
@@ -803,7 +803,7 @@ func TestAChangeThatCannotBeReviewedIsRecordedForAPerson(t *testing.T) {
 
 	f := newFixture(t)
 	f.soaked(t)
-	f.options.Reviews = &offers{obstacles: []string{"the release notes: none are known"}}
+	f.options.Reviews = &offers{obstacles: []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "none are known"}}}
 	if err := controller.New(f.options).Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}

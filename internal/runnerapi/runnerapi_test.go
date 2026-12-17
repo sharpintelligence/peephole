@@ -183,7 +183,7 @@ func TestReviewFromClaimToVerdict(t *testing.T) {
 	if left := time.Until(assignment.ExpiresAt); left < 44*time.Minute || left > 46*time.Minute {
 		t.Errorf("the claim lasts %s", left)
 	}
-	if assignment.Subject != offers[0].Subject || assignment.Bundle.Facts.Title == "" || len(assignment.Bundle.Material.Diff) != 1 || len(assignment.Bundle.Questions) != 5 {
+	if assignment.Subject != offers[0].Subject || assignment.Bundle.Facts.Title == "" || len(assignment.Bundle.Material.Diff) != 1 || len(assignment.Bundle.Questions) != 4 {
 		t.Errorf("assignment = %+v", assignment)
 	}
 	if remaining := f.offers(t, f.token); len(remaining) != 0 {
@@ -196,7 +196,7 @@ func TestReviewFromClaimToVerdict(t *testing.T) {
 	}
 	verdict, err := f.database.Verdict(t.Context(), assignment.Subject)
 	if err != nil || verdict == nil || verdict.Subject != assignment.Subject || verdict.Recommendation != review.Approve || verdict.Runner != "first" ||
-		verdict.Model != "test-model" || verdict.Questions != review.QuestionsVersion || !verdict.ExpiresAt.Equal(receipt.ExpiresAt) || len(verdict.Report.Answers) != 5 {
+		verdict.Model != "test-model" || verdict.Questions != review.QuestionsVersion || !verdict.ExpiresAt.Equal(receipt.ExpiresAt) || len(verdict.Report.Answers) != 4 {
 		t.Errorf("verdict = %+v, %v", verdict, err)
 	}
 	for _, secret := range []string{f.token, assignment.VerdictToken} {

@@ -32,7 +32,7 @@ const (
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
 
-	sameVersion = "an image changes only its digest and stays at the same version, so there is no new release"
+	sameVersion = "an image changes only its digest and stays at the same version, so it has no new release and no release notes"
 )
 
 var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+`)
@@ -59,9 +59,7 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 
 func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
-	onlyDigest := update.OldVersion != "" && update.OldVersion == update.NewVersion
-	if onlyDigest && fullVersion.MatchString(update.NewVersion) {
-		material.Establish(review.NotesSection, sameVersion, describe(update))
+	if onlyDigest(update) && fullVersion.MatchString(update.NewVersion) {
 		return nil
 	}
 	source, known := d.sourceOf(update)
@@ -100,15 +98,33 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 		return nil
 	}
 	found, err := d.addReleases(ctx, repository, source, update, tags, after, material)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case !found:
+	}
+	if !found {
 		miss(releaseAbsent)
-	case onlyDigest:
-		material.Establish(review.NotesSection, sameVersion, describe(update))
 	}
 	return nil
+}
+
+func onlyDigest(update facts.Update) bool {
+	return update.OldVersion != "" && update.OldVersion == update.NewVersion
+}
+
+// establishSameVersions answers what only release notes could say when no
+// image changes its version. A version that is not known for certain has
+// already left a gap.
+func establishSameVersions(material *review.Material, updates []facts.Update) {
+	same := slices.DeleteFunc(slices.Clone(updates), func(update facts.Update) bool { return !onlyDigest(update) })
+	var answer review.Reply
+	if len(same) == len(updates) {
+		answer = review.No
+	}
+	for _, update := range same {
+		for _, question := range []review.Question{review.Migrations, review.BreakingChanges} {
+			material.Establish(review.Finding{Question: question, Answer: answer, Text: sameVersion, Detail: describe(update)})
+		}
+	}
 }
 
 // release is one version of an upstream repository and the tags it has.

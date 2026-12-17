@@ -41,21 +41,21 @@ var (
 	fileLine   = regexp.MustCompile(`^([^:\\]+):[1-9][0-9]{0,6}(-[1-9][0-9]{0,6})?$`)
 )
 
-// Question is one thing every verdict must answer.
+// Question is something a reviewer is asked because code cannot answer it.
 type Question string
 
-// The required questions, in the order they are asked.
+// The questions, in the order they are asked. ShouldExist is always asked.
+// The others are left out of a review in which code can answer them.
 const (
 	ShouldExist     Question = "should_exist"
 	Migrations      Question = "migrations"
 	BreakingChanges Question = "breaking_changes"
-	SecurityFixes   Question = "security_fixes"
 	CompanionPins   Question = "companion_pins"
 )
 
-// RequiredQuestions lists every question in the order they are asked.
-func RequiredQuestions() []Question {
-	return []Question{ShouldExist, Migrations, BreakingChanges, SecurityFixes, CompanionPins}
+// Questions lists every question in the order they are asked.
+func Questions() []Question {
+	return []Question{ShouldExist, Migrations, BreakingChanges, CompanionPins}
 }
 
 // Reply is the short form of an answer.
@@ -68,12 +68,11 @@ const (
 	Unknown Reply = "unknown"
 )
 
-var repliesThatAllowMerge = map[Question][]Reply{
-	ShouldExist:     {Yes},
-	Migrations:      {No},
-	BreakingChanges: {No},
-	SecurityFixes:   {Yes, No},
-	CompanionPins:   {No},
+var replyThatAllowsMerge = map[Question]Reply{
+	ShouldExist:     Yes,
+	Migrations:      No,
+	BreakingChanges: No,
+	CompanionPins:   No,
 }
 
 // Claim is one statement and where it can be verified: an https URL or a
@@ -111,12 +110,13 @@ func (r Report) Holds() bool {
 	return r.Recommendation != Approve || r.Risk == HighRisk
 }
 
-// ParseReport reads a verdict document. Unknown, repeated and missing fields
+// ParseReport reads a verdict document, which must answer exactly the
+// questions that were asked. Unknown, repeated and missing fields
 // are refused as Malformed, and a recommendation to merge that the answers do
 // not support as UnsupportedMerge. Sources that are neither an https URL nor
 // path:line are dropped, and what they should have supported is added to
 // Unchecked.
-func ParseReport(data []byte) (Report, error) {
+func ParseReport(data []byte, asked []Question) (Report, error) {
 	var report Report
 	if len(data) > MaxReportBytes {
 		return Report{}, Refuse(TooLarge, fmt.Sprintf("a verdict has at most %d bytes", MaxReportBytes))
@@ -124,17 +124,17 @@ func ParseReport(data []byte) (Report, error) {
 	if err := json.Unmarshal(data, &report, json.RejectUnknownMembers(true)); err != nil {
 		return Report{}, Refuse(Malformed, safetext.Line(err.Error(), maxSummaryLength))
 	}
-	if problems := report.problems(); len(problems) > 0 {
+	if problems := report.problems(asked); len(problems) > 0 {
 		return Report{}, Refuse(Malformed, strings.Join(problems, "; "))
 	}
-	report.normalise()
-	if gaps := report.gaps(); report.Recommendation == Approve && len(gaps) > 0 {
+	report.normalise(asked)
+	if gaps := report.gaps(asked); report.Recommendation == Approve && len(gaps) > 0 {
 		return Report{}, Refuse(UnsupportedMerge, strings.Join(gaps, "; "))
 	}
 	return report, nil
 }
 
-func (r *Report) problems() []string {
+func (r *Report) problems(asked []Question) []string {
 	var found []string
 	require := func(valid bool, format string, values ...any) {
 		if !valid {
@@ -154,8 +154,8 @@ func (r *Report) problems() []string {
 	for _, entry := range r.Unchecked {
 		require(text(entry, maxClaimLength), "each entry of unchecked needs 1 to %d characters", maxClaimLength)
 	}
-	require(len(r.Answers) == len(RequiredQuestions()), "answers must hold exactly the %d required questions", len(RequiredQuestions()))
-	for _, question := range RequiredQuestions() {
+	require(len(r.Answers) == len(asked), "answers must hold exactly the %d questions that were asked", len(asked))
+	for _, question := range asked {
 		answer := r.Answers[question]
 		require(slices.Contains([]Reply{Yes, No, Unknown}, answer.Reply), "answers.%s.answer must be %s, %s or %s", question, Yes, No, Unknown)
 		require(answer.Claims != nil && len(answer.Claims) <= maxClaims, "answers.%s.claims must be a list of at most %d claims", question, maxClaims)
@@ -167,13 +167,13 @@ func (r *Report) problems() []string {
 	return found
 }
 
-func (r *Report) normalise() {
+func (r *Report) normalise(asked []Question) {
 	r.Model = safetext.Line(r.Model, maxModelLength)
 	r.Summary = safetext.Line(r.Summary, maxSummaryLength)
 	for index, entry := range r.Unchecked {
 		r.Unchecked[index] = safetext.Line(entry, maxClaimLength)
 	}
-	for _, question := range RequiredQuestions() {
+	for _, question := range asked {
 		for index, claim := range r.Answers[question].Claims {
 			claim.Text = safetext.Line(claim.Text, maxClaimLength)
 			claim.Sources = slices.DeleteFunc(slices.Clone(claim.Sources), func(source string) bool { return !ValidSource(source) })
@@ -185,14 +185,14 @@ func (r *Report) normalise() {
 	}
 }
 
-func (r *Report) gaps() []string {
+func (r *Report) gaps(asked []Question) []string {
 	var found []string
-	for _, question := range RequiredQuestions() {
+	for _, question := range asked {
 		answer := r.Answers[question]
 		switch {
 		case !answer.checked():
 			found = append(found, fmt.Sprintf("%s is unchecked: it needs an answer whose every claim has a source", question))
-		case !slices.Contains(repliesThatAllowMerge[question], answer.Reply):
+		case answer.Reply != replyThatAllowsMerge[question]:
 			found = append(found, fmt.Sprintf("%s is answered with %s", question, answer.Reply))
 		}
 	}

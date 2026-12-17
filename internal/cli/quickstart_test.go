@@ -21,7 +21,7 @@ import (
 )
 
 const modelStandIn = `#!/bin/sh
-case "$(cat)" in *"should this update exist"*) reply=yes ;; *) reply=no ;; esac
+case "$(cat)" in *"should this update be made"*) reply=yes ;; *) reply=no ;; esac
 echo "{\"answer\": \"$reply\", \"claims\": [{\"text\": \"As shown.\", \"sources\": [\"deploy/web.yaml:1\"]}]}"
 `
 

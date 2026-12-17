@@ -75,7 +75,7 @@ func lastPush(snapshot facts.Snapshot) *time.Time {
 // Missing means that it has no review yet. Obstacles say why it cannot have one.
 type ReviewState struct {
 	Missing   bool
-	Obstacles []string
+	Obstacles []review.Obstacle
 }
 
 // SetOffered says whether runners may claim the pending review of a change.
@@ -120,21 +120,21 @@ func (s *Store) AddReview(ctx context.Context, lease Lease, snapshot facts.Snaps
 	if err != nil {
 		return err
 	}
-	return s.insertReview(ctx, lease, snapshot, "pending", encoded, []string{}, sources)
+	return s.insertReview(ctx, lease, snapshot, "pending", encoded, []review.Obstacle{}, sources)
 }
 
-// AddObstacles records that a change cannot be reviewed, and why.
-func (s *Store) AddObstacles(ctx context.Context, lease Lease, snapshot facts.Snapshot, obstacles []string, sources string) error {
-	cleaned := make([]string, len(obstacles))
-	for index, obstacle := range obstacles {
-		cleaned[index] = clean(obstacle)
+// AddObstacles records that a change is not given to a reviewer, and why.
+func (s *Store) AddObstacles(ctx context.Context, lease Lease, snapshot facts.Snapshot, obstacles []review.Obstacle, sources string) error {
+	return s.insertReview(ctx, lease, snapshot, "impossible", nil, obstacles, sources)
+}
+
+func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, state string, material []byte, obstacles []review.Obstacle, sources string) error {
+	encoded, err := encode(obstacles)
+	if err != nil {
+		return err
 	}
-	return s.insertReview(ctx, lease, snapshot, "impossible", nil, cleaned, sources)
-}
-
-func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Snapshot, state string, material []byte, obstacles []string, sources string) error {
 	subject := snapshot.Subject
-	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
+	err = s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `SELECT 1 FROM pull_requests WHERE repository = $1 AND number = $2 FOR UPDATE`, subject.Repository, subject.Number); err != nil {
 			return err
 		}
@@ -144,7 +144,7 @@ func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Sn
 		_, err := transaction.Exec(ctx, `
 			INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, state, offered, material, obstacles, sources)
 			SELECT id, $3, $4, $5, $6, $6 = 'pending', $7, $8, $9 FROM pull_requests WHERE repository = $1 AND number = $2`,
-			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, obstacles, sources)
+			subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch, lastPush(snapshot), state, material, encoded, sources)
 		return err
 	})
 	if err != nil {
@@ -188,12 +188,12 @@ func readVerdict(ctx context.Context, from querier, subject facts.Subject) (foun
 	verdict := review.Verdict{Subject: subject}
 	var document []byte
 	err = from.QueryRow(ctx, `
-		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, v.holds OR v.expires_at > clock_timestamp()
+		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, c.findings, v.holds OR v.expires_at > clock_timestamp()
 		FROM verdicts v JOIN reviews r ON r.id = v.review_id JOIN pull_requests p ON p.id = v.pull_request_id
 			JOIN review_claims c ON c.id = v.claim_id JOIN api_tokens t ON t.id = c.token_id
 		WHERE p.repository = $1 AND p.number = $2 AND v.head_sha = $3 AND (v.holds OR `+currentSubject+` AND r.state = 'reviewed' AND t.revoked_at IS NULL)
 		ORDER BY v.holds DESC, v.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch).
-		Scan(&verdict.ReviewID, &document, &verdict.ExpiresAt, &verdict.Runner, &verdict.Questions, &usable)
+		Scan(&verdict.ReviewID, &document, &verdict.ExpiresAt, &verdict.Runner, &verdict.Questions, &verdict.Findings, &usable)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -251,12 +251,16 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		if err != nil {
 			return err
 		}
+		findings, err := encode(append([]review.Finding{}, material.Findings...))
+		if err != nil {
+			return err
+		}
 		secret, digest := newSecret(verdictTokenPrefix)
 		assignment = review.Assignment{ReviewID: reviewID, Subject: subject, VerdictToken: secret, Bundle: bundle}
 		return transaction.QueryRow(ctx, `
-			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, incomplete_questions, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + $8::interval) RETURNING expires_at`,
-			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.IncompleteQuestions(), limits.Lifetime).Scan(&assignment.ExpiresAt)
+			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp() + $10::interval) RETURNING expires_at`,
+			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), limits.Lifetime).Scan(&assignment.ExpiresAt)
 	})
 	if err != nil {
 		return review.Assignment{}, fmt.Errorf("claim review: %w", err)
@@ -322,21 +326,28 @@ type heldClaim struct {
 	reviewID    int64
 	pullRequest int64
 	subject     facts.Subject
+	asked       []review.Question
 	incomplete  []string
+}
+
+// OpenClaim is what a verdict token stands for.
+type OpenClaim struct {
+	Subject facts.Subject
+	Asked   []review.Question
 }
 
 type querier interface {
 	QueryRow(ctx context.Context, sql string, arguments ...any) pgx.Row
 }
 
-// CheckVerdictToken returns the change a token may deliver a verdict for, or
+// CheckVerdictToken returns what a token may deliver a verdict for, or
 // a Refusal. SubmitVerdict checks again.
-func (s *Store) CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (facts.Subject, error) {
+func (s *Store) CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (OpenClaim, error) {
 	claim, err := findClaim(ctx, s.pool, secret, reviewID)
 	if err != nil {
-		return facts.Subject{}, fmt.Errorf("check verdict token: %w", err)
+		return OpenClaim{}, fmt.Errorf("check verdict token: %w", err)
 	}
-	return claim.subject, nil
+	return OpenClaim{Subject: claim.subject, Asked: claim.asked}, nil
 }
 
 // CountSubmission counts one try to deliver the verdict of a claim. The claim
@@ -362,13 +373,13 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 	var claim heldClaim
 	var revoked, used, void, expired bool
 	err := from.QueryRow(ctx, `
-		SELECT c.id, c.review_id, p.id, c.incomplete_questions, p.repository, p.number, c.head_sha, c.base_branch,
+		SELECT c.id, c.review_id, p.id, c.asked, c.incomplete_questions, p.repository, p.number, c.head_sha, c.base_branch,
 			t.revoked_at IS NOT NULL, c.used_at IS NOT NULL,
 			c.voided_at IS NOT NULL OR r.state = 'void' OR NOT p.open OR r.head_sha <> c.head_sha OR r.base_branch <> c.base_branch,
 			c.expires_at <= clock_timestamp()
 		FROM review_claims c JOIN reviews r ON r.id = c.review_id JOIN pull_requests p ON p.id = r.pull_request_id JOIN api_tokens t ON t.id = c.token_id
 		WHERE c.digest = $1`, digestOf(secret)).
-		Scan(&claim.id, &claim.reviewID, &claim.pullRequest, &claim.incomplete, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &void, &expired)
+		Scan(&claim.id, &claim.reviewID, &claim.pullRequest, &claim.asked, &claim.incomplete, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &void, &expired)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return heldClaim{}, err
 	}

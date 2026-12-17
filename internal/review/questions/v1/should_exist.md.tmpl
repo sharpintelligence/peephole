@@ -1,6 +1,6 @@
 {{template "rules" .}}
-Question: should this update exist at all?
+Question: should this update be made at all?
 
-Answer "no" if the release was withdrawn or replaced, if a comment in the repository says the version is held back or follows something else, if the update belongs inside another one, or if it moves to another edition or variant.
-Answer "yes" if it is an ordinary move to a newer version that nothing above speaks against.
+Answer "no" if a comment or a text in the repository says that this version is held back, must not change or follows something else, or if the release notes tell users to skip this release.
+Answer "yes" if nothing shown says so.
 {{template "update" .}}{{template "mentions" .}}{{template "notes" .}}{{template "answer" .}}

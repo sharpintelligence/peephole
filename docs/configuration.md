@@ -145,7 +145,7 @@ release_sources:
 
 | Field | Meaning |
 | --- | --- |
-| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. OCI charts work too. |
+| `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
 | `repository` | `owner/name` of a public GitHub repository |
 | `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. |
 
@@ -160,6 +160,6 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 - an image tag does not fit the pattern, or could follow later releases, such as `1.3` when there is a `1.3.1`,
 - there are more than 12 releases in between, or notes are empty or too long.
 
-A new digest for the same full version, such as `3.14.2-slim`, has no new release. peephole tells the reviewer so and no source is needed. With a tag such as `latest` or `13` the version is not known, and a person is needed.
+A new digest for the same full version, such as `3.14.2-slim`, has no new release. No source is needed, and the reviewer is not asked about release notes. With a tag such as `latest` or `13` the version is not known, and a person is needed.
 
 The policy version in the log and in comments is the SHA-256 of the file.

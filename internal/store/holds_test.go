@@ -233,7 +233,7 @@ func TestObstaclesAreRememberedForAWhile(t *testing.T) {
 	if _, err := database.SaveSnapshot(t.Context(), lease, snapshot); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AddObstacles(t.Context(), lease, snapshot, []string{"no notes\x00"}, storetest.Sources); err != nil {
+	if err := database.AddObstacles(t.Context(), lease, snapshot, []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes\x00"}}, storetest.Sources); err != nil {
 		t.Fatal(err)
 	}
 	state, err := database.SetOffered(t.Context(), lease, snapshot.Subject, true)

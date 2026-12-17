@@ -34,12 +34,12 @@ func TestEveryPromptAsksOneQuestionAndFencesUntrustedText(t *testing.T) {
 	t.Parallel()
 
 	bundle := hostileBundle(t)
-	if len(bundle.Questions) != len(review.RequiredQuestions()) {
+	if len(bundle.Questions) != len(review.Questions()) {
 		t.Fatalf("%d prompts", len(bundle.Questions))
 	}
 	fences := map[string]bool{}
 	for index, prompt := range bundle.Questions {
-		if prompt.Question != review.RequiredQuestions()[index] || strings.Count(prompt.Text, "\nQuestion: ") != 1 {
+		if prompt.Question != review.Questions()[index] || strings.Count(prompt.Text, "\nQuestion: ") != 1 {
 			t.Errorf("prompt %d asks %s:\n%s", index, prompt.Question, prompt.Text)
 		}
 		fence := regexp.MustCompile(`(?m)^BEGIN UNTRUSTED ([A-Z2-7]{20,})$`).FindStringSubmatch(prompt.Text)
@@ -66,7 +66,7 @@ func TestWhatIsMissingIsSaidOutsideTheFence(t *testing.T) {
 	t.Parallel()
 
 	bundle := hostileBundle(t)
-	want := []string{"should_exist", "migrations", "breaking_changes", "security_fixes"}
+	want := []string{"should_exist", "migrations", "breaking_changes"}
 	if got := bundle.IncompleteQuestions(); !slices.Equal(got, want) {
 		t.Errorf("incomplete = %v, want %v", got, want)
 	}
@@ -96,7 +96,7 @@ func TestAPaddedReleaseDoesNotHideTheOthers(t *testing.T) {
 			t.Errorf("release %d is missing", index)
 		}
 	}
-	if len(bundle.IncompleteQuestions()) != 4 {
+	if len(bundle.IncompleteQuestions()) != 3 {
 		t.Errorf("incomplete = %v", bundle.IncompleteQuestions())
 	}
 }
@@ -121,19 +121,20 @@ func TestVisibleAndCut(t *testing.T) {
 	}
 }
 
-func TestFindingsAreStatedOutsideTheFence(t *testing.T) {
+func TestWhatCodeAnsweredIsNotAsked(t *testing.T) {
 	t.Parallel()
 
 	material := review.Material{Mentions: []review.Mention{{Path: "deploy/web.yaml", Line: 3, Text: "image: web"}}}
-	material.Establish(review.NotesSection, "nothing new was released", "web 1.2.3 "+hostile)
+	material.Establish(review.Finding{Question: review.Migrations, Answer: review.No, Text: "nothing new was released"})
+	material.Establish(review.Finding{Question: review.BreakingChanges, Text: "one image stays at its version", Detail: "web 1.2.3 " + hostile})
 	bundle, err := review.NewBundle(facts.Snapshot{}, material)
-	if err != nil || len(bundle.Obstacles()) != 0 || len(bundle.IncompleteQuestions()) != 0 {
-		t.Fatalf("obstacles = %v, %v", bundle.Obstacles(), err)
+	if err != nil || len(bundle.Obstacles()) != 0 || !slices.Equal(bundle.Asked(), []review.Question{review.ShouldExist, review.BreakingChanges, review.CompanionPins}) {
+		t.Fatalf("asked %v, obstacles %v, %v", bundle.Asked(), bundle.Obstacles(), err)
 	}
 	for _, prompt := range bundle.Questions {
 		outside := regexp.MustCompile(`(?ms)^BEGIN UNTRUSTED.*?^END UNTRUSTED [A-Z2-7]{20,}$`).ReplaceAllString(prompt.Text, "")
-		stated := strings.Contains(outside, "peephole established:\n- the release notes: nothing new was released\n")
-		if stated != (prompt.Question != review.CompanionPins) || strings.Contains(prompt.Text, hostile) || !strings.Contains(prompt.Text, "deploy/web.yaml:3") {
+		stated := strings.Contains(outside, "Code has also established:\n- one image stays at its version\n")
+		if stated != (prompt.Question == review.BreakingChanges) || strings.Contains(prompt.Text, hostile) || !strings.Contains(outside, "Code has already checked") {
 			t.Errorf("%s:\n%s", prompt.Question, prompt.Text)
 		}
 	}
@@ -142,7 +143,10 @@ func TestFindingsAreStatedOutsideTheFence(t *testing.T) {
 func TestObstaclesNameEachGapOnce(t *testing.T) {
 	t.Parallel()
 
-	want := []string{"the release notes: a note is missing (web 1.2.3 " + hostile + ")", "the release notes: it was cut to fit this prompt"}
+	want := []review.Obstacle{
+		{Kind: review.IncompleteMaterial, Detail: "the release notes: a note is missing (web 1.2.3 " + hostile + ")"},
+		{Kind: review.IncompleteMaterial, Detail: "the release notes: it was cut to fit this prompt"},
+	}
 	if got := hostileBundle(t).Obstacles(); !slices.Equal(got, want) {
 		t.Errorf("obstacles = %q", got)
 	}

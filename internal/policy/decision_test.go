@@ -418,8 +418,8 @@ func TestAChangeThatCannotBeReviewedNeedsAPerson(t *testing.T) {
 	t.Parallel()
 
 	decision := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
-	changed := decision.ReviewImpossible([]string{"the release notes: none"})
-	want := []policy.Code{policy.VerdictMissing, policy.ReviewImpossible}
+	changed := decision.WithObstacles([]review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes"}, {Kind: review.PinLeftBehind, Detail: "deploy/old.yaml:1"}})
+	want := []policy.Code{policy.VerdictMissing, policy.ReviewImpossible, policy.PinLeftBehind}
 	if got := codes(changed); !slices.Equal(got, want) || changed.Outcome != policy.NeedsPerson || changed.CodeOutcome != policy.Merge || changed.AwaitsReview() || len(decision.Reasons) != 1 {
 		t.Errorf("decision = %+v", changed)
 	}

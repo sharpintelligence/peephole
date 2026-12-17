@@ -65,6 +65,6 @@ func Report() map[string]any {
 	}
 	return map[string]any{
 		"schema_version": 1, "head_sha": Head, "recommendation": "merge", "risk": "low", "model": "test-model", "summary": "Looks fine.", "unchecked": []string{},
-		"answers": map[string]any{"should_exist": answer("yes"), "migrations": answer("no"), "breaking_changes": answer("no"), "security_fixes": answer("no"), "companion_pins": answer("no")},
+		"answers": map[string]any{"should_exist": answer("yes"), "migrations": answer("no"), "breaking_changes": answer("no"), "companion_pins": answer("no")},
 	}
 }

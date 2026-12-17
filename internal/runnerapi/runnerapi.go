@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -41,7 +40,7 @@ type Store interface {
 	Runner(ctx context.Context, secret string) (int64, error)
 	Offers(ctx context.Context, limits store.ClaimLimits) ([]review.Offer, error)
 	Claim(ctx context.Context, runner, reviewID int64, limits store.ClaimLimits) (review.Assignment, error)
-	CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (facts.Subject, error)
+	CheckVerdictToken(ctx context.Context, secret string, reviewID int64) (store.OpenClaim, error)
 	CountSubmission(ctx context.Context, secret string) error
 	SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (time.Time, error)
 }
@@ -238,15 +237,16 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	if err != nil {
 		return review.Receipt{}, err
 	}
-	var subject facts.Subject
+	var claim store.OpenClaim
 	release, err := s.authenticated(ctx, request.secret, verdictLimit, func() error {
-		subject, err = s.Store.CheckVerdictToken(ctx, request.secret, id)
+		claim, err = s.Store.CheckVerdictToken(ctx, request.secret, id)
 		return err
 	})
 	if err != nil {
 		return review.Receipt{}, err
 	}
 	defer release()
+	subject := claim.Subject
 	if err := s.Store.CountSubmission(ctx, request.secret); err != nil {
 		return review.Receipt{}, err
 	}
@@ -254,7 +254,7 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	if err != nil {
 		return review.Receipt{}, unreadable(err)
 	}
-	report, err := review.ParseReport(body)
+	report, err := review.ParseReport(body, claim.Asked)
 	if err != nil {
 		return review.Receipt{}, err
 	}

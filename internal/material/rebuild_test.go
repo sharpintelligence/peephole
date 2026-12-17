@@ -216,6 +216,11 @@ func TestCodeAnswersForARebuildOnlyIfItSettlesEveryUpdate(t *testing.T) {
 			if len(reviews.added) != 1 {
 				t.Fatalf("obstacles = %+v", reviews.obstacles)
 			}
+			if slices.ContainsFunc(reviews.added[0].Findings, func(finding review.Finding) bool {
+				return finding.Text == review.RebuildExplained && finding.Answer == ""
+			}) {
+				t.Error("a question that is asked has a finding that says it is not")
+			}
 			var answeredNo []review.Question
 			for _, question := range review.Questions() {
 				if answered(reviews.added[0], question) {

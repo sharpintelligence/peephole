@@ -22,6 +22,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/registry"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
@@ -127,7 +128,7 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 	logger.InfoContext(ctx, "waiting for scans", "server", settings.server, "scanner", scanner.Name())
 	return &imagescan.Worker{
 		Server: settings.server, Token: strings.TrimSpace(string(token)),
-		HTTP:     &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTP:     &http.Client{Transport: privatehttp.NewTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Registry: &registry.Client{HTTP: downloads, MaxImageBytes: settings.maxImageMiB * bytesPerMiB},
 		Scanner:  scanner, WorkDirectory: directory, MaxWorkBytes: settings.maxWorkMiB * bytesPerMiB, Timeout: imagescan.DefaultTimeout, Logger: logger,
 	}, nil

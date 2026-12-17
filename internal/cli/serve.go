@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/render"
 	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/report"
@@ -136,7 +137,7 @@ func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases
 		return nil
 	}
 	return []controller.Enricher{rendering.New(rendering.Options{
-		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{}},
+		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{Transport: privatehttp.NewTransport()}},
 		Rules: settings.Rendering.Repositories, Label: settings.Rendering.NotReversibleLabel, Logger: logger,
 	})}
 }
@@ -163,7 +164,7 @@ func reporter(settings *config.Config, database *store.Store, gitHub *github.Cli
 }
 
 func credentials(settings *config.Config) github.Credentials {
-	client := &http.Client{Timeout: gitHubTimeout}
+	client := &http.Client{Timeout: gitHubTimeout, Transport: privatehttp.NewTransport()}
 	switch {
 	case settings.GitHub.App != nil:
 		return &github.App{

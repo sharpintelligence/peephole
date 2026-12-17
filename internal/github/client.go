@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 )
 
 const (
@@ -92,7 +94,7 @@ func New(options Options) (*Client, error) {
 	}
 	client := &Client{base: base, credentials: options.Credentials, http: options.HTTPClient, now: options.Now, cache: newConditionalCache(), remaining: -1}
 	if client.http == nil {
-		client.http = &http.Client{Timeout: requestTimeout}
+		client.http = &http.Client{Timeout: requestTimeout, Transport: privatehttp.NewTransport()}
 	}
 	if client.now == nil {
 		client.now = time.Now

@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
 // Comment is the comment peephole wrote on a pull request. ID is 0 when there is none.
@@ -77,4 +78,29 @@ func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string
 		return fmt.Errorf("close pull requests: %w", err)
 	}
 	return nil
+}
+
+// Comment returns the stored comment of a pull request that was saved before.
+func (s *Store) Comment(ctx context.Context, subject facts.Subject) (Comment, error) {
+	var comment Comment
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(comment_id, 0), coalesce(comment_digest, '') FROM pull_requests WHERE repository = $1 AND number = $2`,
+		subject.Repository, subject.Number).Scan(&comment.ID, &comment.Digest)
+	if err != nil {
+		return Comment{}, fmt.Errorf("read comment: %w", err)
+	}
+	return comment, nil
+}
+
+// LastFailed reports whether the latest decision on a pull request is the hold
+// that follows a failure inside peephole.
+func (s *Store) LastFailed(ctx context.Context, subject facts.Subject) (bool, error) {
+	var failed bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT coalesce((SELECT jsonb_path_exists(reasons, '$[*] ? (@.code == $code)', jsonb_build_object('code', $3::text))
+			FROM decisions WHERE repository = $1 AND number = $2 ORDER BY id DESC LIMIT 1), false)`,
+		subject.Repository, subject.Number, string(policy.InternalError)).Scan(&failed)
+	if err != nil {
+		return false, fmt.Errorf("read the latest decision: %w", err)
+	}
+	return failed, nil
 }

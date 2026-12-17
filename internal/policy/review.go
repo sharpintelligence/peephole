@@ -68,10 +68,20 @@ func (d Decision) WithChangedBase(why string) Decision {
 // approval, which may no longer fit the repository. Other decisions stay as
 // they are.
 func (d Decision) WithoutApproval(why string) Decision {
+	return d.withoutMerge(Reason{Code: VerdictStale, Outcome: Hold, Detail: why})
+}
+
+// AfterFailure returns the decision for a change on which peephole failed the
+// last time. It is approved only after one examination without a failure.
+func (d Decision) AfterFailure() Decision {
+	return d.withoutMerge(Reason{Code: Recovering, Outcome: Hold, Detail: "peephole failed on this pull request the last time; it can approve at the next poll"})
+}
+
+func (d Decision) withoutMerge(reason Reason) Decision {
 	if d.Outcome != Merge {
 		return d
 	}
-	d.Reasons = append(slices.Clone(d.Reasons), Reason{Code: VerdictStale, Outcome: Hold, Detail: why})
+	d.Reasons = append(slices.Clone(d.Reasons), reason)
 	d.Outcome, d.ExpiresAt = worst(d.Reasons), nil
 	return d
 }

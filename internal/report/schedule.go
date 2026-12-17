@@ -48,11 +48,17 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 // Once publishes the due week and the few before it that were missed, oldest
 // first, skipping weeks that ended before peephole first polled. A week that
-// was already published costs two reads.
+// was already published costs two reads. A week that fails leaves the others alone.
 func (s *Scheduler) Once(ctx context.Context) {
 	for _, period := range s.weeks(ctx) {
-		err := s.Publisher.Publish(ctx, period, func(ctx context.Context) (Report, error) {
-			return Build(ctx, s.Options, period)
+		err := guard.Call(ctx, s.Logger, "publish the report of "+period.Key(), func() error {
+			return s.Publisher.Publish(ctx, period, func(ctx context.Context) (built Report, err error) {
+				err = guard.Call(ctx, s.Logger, "build the report of "+period.Key(), func() (err error) {
+					built, err = Build(ctx, s.Options, period)
+					return err
+				})
+				return built, err
+			})
 		})
 		if err != nil {
 			s.Logger.ErrorContext(ctx, "report not published", "week", period.Key(), "error", err)

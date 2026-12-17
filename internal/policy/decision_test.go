@@ -542,6 +542,19 @@ func TestAChangeThatCouldNotBeExaminedHolds(t *testing.T) {
 	}
 }
 
+func TestNoApprovalRightAfterAFailure(t *testing.T) {
+	t.Parallel()
+
+	approved := parse(t, policyText).Evaluate(goodSnapshot(), goodVerdict(), now)
+	if held := approved.AfterFailure(); approved.Outcome != policy.Merge || held.Outcome != policy.Hold || held.CodeOutcome != policy.Merge || held.ExpiresAt != nil || !slices.Equal(codes(held), []policy.Code{policy.Recovering}) {
+		t.Errorf("decision = %+v", held)
+	}
+	waiting := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	if after := waiting.AfterFailure(); !slices.Equal(codes(after), codes(waiting)) {
+		t.Errorf("a decision that is no approval became %+v", after)
+	}
+}
+
 func TestAMergeThatCannotBeForeseenHolds(t *testing.T) {
 	t.Parallel()
 

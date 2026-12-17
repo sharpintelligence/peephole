@@ -61,6 +61,13 @@ func (f *faultyStore) SaveSnapshot(ctx context.Context, lease store.Lease, snaps
 	return f.Store.SaveSnapshot(ctx, lease, snapshot)
 }
 
+func (f *faultyStore) LastFailed(ctx context.Context, subject facts.Subject) (bool, error) {
+	if err := f.outcome("last"); err != nil {
+		return false, err
+	}
+	return f.Store.LastFailed(ctx, subject)
+}
+
 func (f *faultyStore) CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error {
 	if err := f.outcome("close"); err != nil {
 		return err
@@ -94,6 +101,7 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		"close":     {after: []string{"snapshot", "record", "comment"}},
 		"sightings": {after: []string{"snapshot", "record", "comment"}, reads: 1},
 		"snapshot":  {after: []string{"record", "comment"}, reads: 2},
+		"last":      {after: []string{"record", "comment"}, reads: 2},
 		"record":    {after: []string{"comment"}, reads: 2},
 		"comment":   {reads: 2, comments: 1, recorded: 1},
 		"lease":     {acquire: 2, after: []string{"snapshot", "record", "comment"}},

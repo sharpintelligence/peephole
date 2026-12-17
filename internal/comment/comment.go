@@ -30,7 +30,7 @@ var outcomeText = map[policy.Outcome]string{
 
 // Render returns Markdown in which every text that came from the pull
 // request, a registry or a reviewer sits in a code span.
-func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) string {
+func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	var text strings.Builder
 	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
 
@@ -77,8 +77,16 @@ func Render(decision policy.Decision, snapshot facts.Snapshot, logNumber int64) 
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
 	writeRollback(write, snapshot.Rollback)
-	write("\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", logNumber, shorten(decision.PolicyVersion))
-	return text.String()
+	return Text{body: text.String(), policy: shorten(decision.PolicyVersion)}
+}
+
+// Text is a comment that lacks the number of its decision, so that it can be
+// written before the decision is recorded.
+type Text struct{ body, policy string }
+
+// Numbered returns the whole comment.
+func (t Text) Numbered(logNumber int64) string {
+	return fmt.Sprintf("%s\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", t.body, logNumber, t.policy)
 }
 
 func writeRollback(write func(string, ...any), report *facts.RollbackReport) {

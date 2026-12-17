@@ -29,7 +29,7 @@ func TestRenderActions(t *testing.T) {
 		Updates:    []facts.Update{tools, fork, {Datasource: facts.Container, Package: "web"}},
 		Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{scan(tools, ""), scan(fork, "no answer")}},
 	}
-	text := comment.Render(policy.Decision{}, snapshot, 1)
+	text := comment.Render(policy.Decision{}, snapshot).Numbered(1)
 	for _, want := range []string{
 		"- `acme/tools`, commit `new` on branch `main`\n  - 40 files of its repository differ: `n0`, ", "`n11`, 28 more\n",
 		"  - it runs 1 other actions or images, 1 of them not pinned to their content: `x/y@v1' @maintainer`\n", "- `acme/fork`, commit `evil` not found on a branch\n",
@@ -43,7 +43,7 @@ func TestRenderActions(t *testing.T) {
 		t.Errorf("actions are shown as images:\n%s", text)
 	}
 	snapshot.Updates, snapshot.Advisories.Updates = slices.Repeat([]facts.Update{tools}, 30), slices.Repeat(snapshot.Advisories.Updates[:1], 30)
-	if text := comment.Render(policy.Decision{}, snapshot, 1); strings.Count(text, "- and 5 more\n") != 3 {
+	if text := comment.Render(policy.Decision{}, snapshot).Numbered(1); strings.Count(text, "- and 5 more\n") != 3 {
 		t.Errorf("the lists are not limited:\n%s", text)
 	}
 }

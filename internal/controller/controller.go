@@ -45,6 +45,8 @@ type Store interface {
 	Release(ctx context.Context, lease store.Lease) error
 	SaveSnapshot(ctx context.Context, lease store.Lease, snapshot facts.Snapshot) (store.Comment, error)
 	SaveComment(ctx context.Context, lease store.Lease, subject facts.Subject, comment store.Comment) error
+	Comment(ctx context.Context, subject facts.Subject) (store.Comment, error)
+	LastFailed(ctx context.Context, subject facts.Subject) (bool, error)
 	CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
@@ -77,9 +79,12 @@ type Options struct {
 	Now          func() time.Time
 }
 
-// Controller runs the polling loop.
+// Controller runs the polling loop. It remembers which pull requests are
+// broken in case their hold could not be recorded.
 type Controller struct {
 	options  Options
+	panics   *guard.Journal
+	broken   map[string]bool
 	gatherer gatherer
 	measured measurements
 }
@@ -97,6 +102,8 @@ func New(options Options) *Controller {
 	registry := options.Metrics
 	return &Controller{
 		options: options,
+		panics:  guard.NewJournal(options.Logger),
+		broken:  map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
 			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]reading{},
@@ -147,7 +154,7 @@ func (c *Controller) Poll(ctx context.Context) error {
 	var failures []error
 	for _, repository := range c.options.Repositories {
 		result := resultFailed
-		err := guard.Call(ctx, c.options.Logger, "poll "+repository, func() (err error) {
+		err := c.panics.Call(ctx, "poll "+repository, func() (err error) {
 			result, err = c.pollRepository(ctx, repository)
 			return err
 		})
@@ -234,9 +241,10 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 		return resultFailed, err
 	}
 	var numbers []int
+	var ours []github.PullRequest
 	for _, pull := range pulls {
 		if pull.Author.ID == c.options.Policy.UpdateBot.ID {
-			numbers = append(numbers, pull.Number)
+			numbers, ours = append(numbers, pull.Number), append(ours, pull)
 		}
 	}
 	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
@@ -244,13 +252,13 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
 	var failures []error
-	for _, number := range numbers {
-		outcome, err := c.examine(ctx, repository, number)
+	for _, pull := range ours {
+		outcome, err := c.examine(ctx, lease, repository, pull)
 		if err == nil {
 			counts[outcome]++
 			continue
 		}
-		failures = append(failures, fmt.Errorf("pull request %d: %w", number, err))
+		failures = append(failures, fmt.Errorf("pull request %d: %w", pull.Number, err))
 		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
 			return resultFailed, errors.Join(failures...)
 		}
@@ -264,62 +272,108 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	return resultOK, nil
 }
 
-// examine decides on one pull request. If that panics, the pull request is
-// held, and an approval from before no longer is the latest decision.
-func (c *Controller) examine(ctx context.Context, repository string, number int) (outcome policy.Outcome, err error) {
-	var lease store.Lease
-	task := fmt.Sprintf("examine %s#%d", repository, number)
-	err = guard.Call(ctx, c.options.Logger, task, func() (err error) {
-		outcome, err = c.decide(ctx, repository, number, &lease)
+// conclusion is a recorded decision and what is left to do about it.
+type conclusion struct {
+	lease    store.Lease
+	decision policy.Decision
+	number   int64
+	recorded bool
+	previous store.Comment
+	text     comment.Text
+}
+
+// examine decides on one pull request and then publishes the decision. If
+// deciding panics, the pull request is held, and an approval from before no
+// longer is the latest decision. If publishing fails, the decision stands and
+// the next poll publishes again.
+func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (policy.Outcome, error) {
+	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
+	defer cancel()
+	known := describePull(repository, listed)
+	var made conclusion
+	err := c.guarded(budget, "examine", known.Subject, func() (err error) {
+		made, err = c.decide(budget, &known)
 		return err
 	})
-	if !errors.Is(err, guard.ErrPanic) {
-		return outcome, err
+	if errors.Is(err, guard.ErrPanic) {
+		return "", errors.Join(err, c.holdBroken(ctx, lease, known))
 	}
-	return "", errors.Join(err, guard.Call(ctx, c.options.Logger, "hold "+task, func() error { return c.holdBroken(ctx, lease, repository, number) }))
-}
-
-// holdBroken uses nothing of what was gathered, because any of it can be what
-// the examination failed on.
-func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, repository string, number int) error {
-	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
-	defer cancel()
-	pull, err := c.options.GitHub.PullRequest(ctx, repository, number)
-	if err != nil {
-		return err
-	}
-	snapshot := describePull(repository, pull)
-	snapshot.CollectedAt = c.options.Now()
-	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
-	if err != nil {
-		return err
-	}
-	decision := c.options.Policy.Broken(snapshot.Subject, c.options.Now())
-	if c.options.Reviews != nil {
-		_, err = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
-	}
-	return errors.Join(err, c.conclude(ctx, lease, decision, snapshot, previous))
-}
-
-func (c *Controller) decide(ctx context.Context, repository string, number int, held *store.Lease) (policy.Outcome, error) {
-	lease, acquired, err := c.acquire(ctx, repository)
-	if err != nil {
+	if made.number == 0 {
 		return "", err
 	}
-	if !acquired {
-		return "", store.ErrLeaseLost
-	}
-	*held = lease
+	return made.decision.Outcome, errors.Join(err, c.publish(budget, made))
+}
+
+func (c *Controller) guarded(ctx context.Context, step string, subject facts.Subject, work func() error) error {
+	return c.panics.Call(ctx, fmt.Sprintf("%s %s at %s", step, pullName(subject), subject.HeadSHA), work)
+}
+
+func pullName(subject facts.Subject) string {
+	return fmt.Sprintf("%s#%d", subject.Repository, subject.Number)
+}
+
+// holdBroken holds a pull request of which only the description is known,
+// because anything else can be what the examination failed on. The hold is
+// recorded before anything else is tried, and no step depends on another one
+// except that the facts of an open review are left alone.
+func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, known facts.Snapshot) error {
 	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
+	c.broken[pullName(known.Subject)] = true
+	known.CollectedAt = c.options.Now()
+	held := conclusion{lease: lease, decision: c.options.Policy.Broken(known.Subject, known.CollectedAt)}
+	holding := c.guarded(ctx, "hold", known.Subject, func() (err error) {
+		held.number, held.recorded, err = c.options.Store.Record(ctx, lease, held.decision, known, c.options.Build)
+		return err
+	})
+	withdrawing := c.guarded(ctx, "withdraw the review of", known.Subject, func() error {
+		if c.options.Reviews == nil {
+			return nil
+		}
+		_, err := c.options.Reviews.Offer(ctx, lease, held.decision, known)
+		return err
+	})
+	describing := c.guarded(ctx, "describe", known.Subject, func() (err error) {
+		if withdrawing == nil {
+			held.previous, err = c.options.Store.SaveSnapshot(ctx, lease, known)
+		} else {
+			held.previous, err = c.options.Store.Comment(ctx, known.Subject)
+		}
+		held.text = comment.Render(held.decision, known)
+		return err
+	})
+	failed := errors.Join(holding, withdrawing, describing)
+	if holding != nil || describing != nil {
+		return failed
+	}
+	return errors.Join(failed, c.publish(ctx, held))
+}
+
+// decide does everything that can fail before it records the decision, which
+// is its last step. It keeps the subject it worked on for the hold that
+// follows a panic.
+func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclusion, error) {
+	repository, number := known.Subject.Repository, known.Subject.Number
+	lease, acquired, err := c.acquire(ctx, repository)
+	if err != nil {
+		return conclusion{}, err
+	}
+	if !acquired {
+		return conclusion{}, store.ErrLeaseLost
+	}
 
 	snapshot, err := c.gatherer.gather(ctx, repository, number)
 	if err != nil {
-		return "", err
+		return conclusion{}, err
 	}
+	known.Subject = snapshot.Subject
 	previous, err := c.options.Store.SaveSnapshot(ctx, lease, snapshot)
 	if err != nil {
-		return "", err
+		return conclusion{}, err
+	}
+	recovering, err := c.options.Store.LastFailed(ctx, snapshot.Subject)
+	if err != nil {
+		return conclusion{}, err
 	}
 	verdict, err := c.options.Verdicts.Verdict(ctx, snapshot.Subject)
 	if err != nil {
@@ -334,27 +388,32 @@ func (c *Controller) decide(ctx context.Context, repository string, number int, 
 	if c.options.Reviews != nil {
 		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
 	}
-	if err := c.conclude(ctx, lease, decision, snapshot, previous); err != nil {
-		return "", errors.Join(offering, err)
+	if recovering || c.broken[pullName(snapshot.Subject)] {
+		decision = decision.AfterFailure()
 	}
-	return decision.Outcome, offering
+	made := conclusion{lease: lease, decision: decision, previous: previous, text: comment.Render(decision, snapshot)}
+	made.number, made.recorded, err = c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
+	if err != nil {
+		return conclusion{}, errors.Join(offering, err)
+	}
+	delete(c.broken, pullName(snapshot.Subject))
+	return made, offering
 }
 
-// conclude records a decision and reports it.
-func (c *Controller) conclude(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, previous store.Comment) error {
-	logNumber, recorded, err := c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
-	if err != nil {
-		return err
-	}
-	if recorded {
-		c.measured.recorded.Increment(string(decision.Outcome))
-		c.options.Logger.InfoContext(ctx, "decided", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "head", snapshot.Subject.HeadSHA,
-			"outcome", decision.Outcome, "code_outcome", decision.CodeOutcome, "decision", logNumber)
-	}
-	if !c.options.Comment {
-		return nil
-	}
-	return c.report(ctx, lease, snapshot.Subject, previous, comment.Render(decision, snapshot, logNumber))
+// publish makes a recorded decision known. It cannot change it any more.
+func (c *Controller) publish(ctx context.Context, made conclusion) error {
+	subject := made.decision.Subject
+	return c.guarded(ctx, "publish the decision on", subject, func() error {
+		if made.recorded {
+			c.measured.recorded.Increment(string(made.decision.Outcome))
+			c.options.Logger.InfoContext(ctx, "decided", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
+				"outcome", made.decision.Outcome, "code_outcome", made.decision.CodeOutcome, "decision", made.number)
+		}
+		if !c.options.Comment {
+			return nil
+		}
+		return c.report(ctx, made.lease, subject, made.previous, made.text.Numbered(made.number))
+	})
 }
 
 // report edits only the comment whose identifier peephole stored when it

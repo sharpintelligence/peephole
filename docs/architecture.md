@@ -295,7 +295,13 @@ The search is repeated right before an approval counts, against the base branch 
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
-If peephole itself fails while it examines a pull request, that one is held with the reason `internal-error`, its review is withdrawn, and an approval from before no longer is the latest decision. The others are examined as usual. The log has the message `panic` with the stack; the comment does not say more, because the cause can hold text of the change. The poll counts as `failed` until it is repaired.
+If peephole itself fails (a panic) while it examines a pull request, that one is held with the reason `internal-error`, and the others are examined as usual. The order of the steps makes sure that no approval outlives a failure:
+
+- An approval is recorded last. Everything that can fail comes before it, also writing the text of the comment. Only publishing the comment comes after it. If that fails, the decision stands, and the next poll publishes again.
+- After a failure the hold is recorded first, with what the list of pull requests says. Then the review is withdrawn, then the stored facts are replaced, then the comment is published. Each step is tried even if another one failed, with one exception: the facts stay if the review could not be withdrawn, so that nobody reviews a change without its facts.
+- The poll after a failure approves nothing. An approval becomes a hold with the reason `recovering`, and the poll after that can approve. This also holds after a restart, because it is read from the decision log.
+
+The log has the message `panic` with the stack, and the cause cut to 300 characters. If the same commit fails again with the same cause, the log only says `panic again`. The comment does not name the cause, because it can hold text of the change. The poll counts as `failed` until it is repaired.
 
 The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
 

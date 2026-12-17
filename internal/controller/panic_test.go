@@ -88,8 +88,10 @@ func TestAPanicHoldsOnlyItsPullRequest(t *testing.T) {
 			}
 			part.enriching, part.offering = false, false
 			f.options.Enrichers, f.options.Reviews = []controller.Enricher{part}, part
-			if err := controller.New(f.options).Poll(t.Context()); err != nil || f.latestOf(t, brokenPull).outcome != policy.Merge {
-				t.Errorf("after the repair: %v, %+v", err, f.latestOf(t, brokenPull))
+			for _, want := range []policy.Outcome{policy.Hold, policy.Merge} {
+				if err := controller.New(f.options).Poll(t.Context()); err != nil || f.latestOf(t, brokenPull).outcome != want {
+					t.Errorf("after the repair: %v, %+v, want %s", err, f.latestOf(t, brokenPull), want)
+				}
 			}
 		})
 	}
@@ -126,19 +128,19 @@ func TestAPanicInOneRepositoryLeavesTheOthers(t *testing.T) {
 	}
 }
 
-// unreadable breaks again when the pull request is looked at for the hold.
+// unreadable breaks before anything but the list of pull requests is known.
 type unreadable struct{ *fakeGitHub }
 
 func (unreadable) PullRequest(context.Context, string, int) (github.PullRequest, error) {
 	panic("broken")
 }
 
-func TestAPanicWithoutAnyFactsIsOnlyAnError(t *testing.T) {
+func TestAPanicWithoutAnyFactsHolds(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
 	f.options.GitHub = unreadable{f.gitHub}
-	if err := controller.New(f.options).Poll(t.Context()); !errors.Is(err, guard.ErrPanic) || len(f.decisions(t)) != 0 {
+	if err := controller.New(f.options).Poll(t.Context()); !errors.Is(err, guard.ErrPanic) || outcomesOf(f.decisions(t)) != "hold internal-error" {
 		t.Errorf("error = %v, %d decisions", err, len(f.decisions(t)))
 	}
 }

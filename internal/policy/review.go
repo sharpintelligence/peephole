@@ -77,6 +77,22 @@ func (d Decision) AfterFailure() Decision {
 	return d.withoutMerge(Reason{Code: Recovering, Outcome: Hold, Detail: "peephole failed on this pull request the last time; it can approve at the next poll"})
 }
 
+// WithRefusedMerge returns the decision for a change whose merge was asked for
+// and refused. If it does not pass by itself, it needs a person.
+func (d Decision) WithRefusedMerge(passes bool, why string) Decision {
+	outcome := NeedsPerson
+	if passes {
+		outcome = Hold
+	}
+	return d.withoutMerge(Reason{Code: MergeRefused, Outcome: outcome, Detail: why})
+}
+
+// WithMergeBefore returns the decision for a change that was merged before.
+// That it is proposed again means that somebody took it back.
+func (d Decision) WithMergeBefore(why string) Decision {
+	return d.withoutMerge(Reason{Code: MergedBefore, Outcome: NeedsPerson, Detail: why})
+}
+
 func (d Decision) withoutMerge(reason Reason) Decision {
 	if d.Outcome != Merge {
 		return d

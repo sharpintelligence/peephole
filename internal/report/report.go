@@ -37,12 +37,14 @@ type Delivery interface {
 // Options say what a report covers. Delivery may be nil, which makes the
 // health "not known". ScanConfigured says whether an advisory scanner is
 // expected to report on image updates. MaxAttempts is how often a review can
-// be claimed within a day.
+// be claimed within a day. Merging lists the repositories in which peephole
+// asks for merges.
 type Options struct {
 	Source         Source
 	Deployments    DeploymentHistory
 	Delivery       Delivery
 	Repositories   []string
+	Merging        []string
 	PollInterval   time.Duration
 	MaxAttempts    int
 	ScanConfigured bool
@@ -117,6 +119,7 @@ type Report struct {
 	Period       Period
 	GeneratedAt  time.Time
 	Repositories []string
+	Merging      []string
 	WouldMerge   []Entry
 	Held         []Entry
 	NeedsPerson  []Entry
@@ -156,7 +159,7 @@ func Build(ctx context.Context, options Options, period Period) (Report, error) 
 	}
 	atEnd, atStart, closed = keepWatched(atEnd, watched), keepWatched(atStart, watched), keepWatched(closed, watched)
 
-	report := Report{Period: period, GeneratedAt: now, Repositories: slices.Clone(options.Repositories), Activity: activity}
+	report := Report{Period: period, GeneratedAt: now, Repositories: slices.Clone(options.Repositories), Merging: slices.Clone(options.Merging), Activity: activity}
 	report.Deployments = readDeployments(ctx, options.Deployments, period)
 	for _, state := range atEnd {
 		entry := entryOf(state, endState)

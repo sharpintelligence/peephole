@@ -1,6 +1,6 @@
 // Package controller polls repositories, gathers facts about each of the
-// update bot's pull requests, records a decision and reports it. It has no
-// way to merge.
+// update bot's pull requests, records a decision and reports it. It cannot
+// merge; with Merging it asks doorstep to.
 package controller
 
 import (
@@ -20,6 +20,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
+	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
 const (
@@ -58,7 +59,8 @@ type Reviews interface {
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be
-// nil. Without Modules, changes of Go modules go to a person.
+// nil. Without Modules, changes of Go modules go to a person. Without Merging
+// nothing is ever merged.
 type Options struct {
 	GitHub       GitHub
 	Releases     Releases
@@ -68,6 +70,7 @@ type Options struct {
 	Policy       *policy.Policy
 	Verdicts     review.Source
 	Reviews      Reviews
+	Merging      *Merging
 	Enrichers    []Enricher
 	Repositories []string
 	Interval     time.Duration
@@ -97,6 +100,7 @@ type measurements struct {
 	recorded  *metrics.Metric
 	remaining *metrics.Metric
 	silent    *metrics.Metric
+	merges    *metrics.Metric
 }
 
 // New returns a Controller.
@@ -108,7 +112,7 @@ func New(options Options) *Controller {
 		broken:  map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, diffs: map[string]reading{},
+			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),
@@ -117,6 +121,7 @@ func New(options Options) *Controller {
 			recorded:  registry.NewCounter("peephole_decisions_recorded_total", "Decisions added to the log.", "outcome"),
 			remaining: registry.NewGauge("peephole_github_requests_remaining", "Requests left in the GitHub rate limit window."),
 			silent:    registry.NewGauge("peephole_reviews_without_verdict", "Updates that wait for a verdict although runners claimed their review again and again.", "repository"),
+			merges:    registry.NewCounter("peephole_merge_requests_total", "Answers to merge requests by what is known after them.", "state"),
 		},
 	}
 }
@@ -256,6 +261,9 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
 		return resultFailed, err
 	}
+	if err := c.settleClosed(ctx, repository, numbers); err != nil {
+		return resultFailed, err
+	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
 	silent, isCounted := 0, true
 	var failures []error
@@ -304,6 +312,7 @@ func (c *Controller) forget(repository string) {
 type conclusion struct {
 	lease     store.Lease
 	decision  policy.Decision
+	snapshot  facts.Snapshot
 	number    int64
 	recorded  bool
 	silent    bool
@@ -319,10 +328,17 @@ type conclusion struct {
 func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (conclusion, error) {
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
-	known := describePull(repository, listed)
+	made, err := c.examineOnce(budget, lease, describePull(repository, listed), upstream.PollAnswerAge)
+	if err != nil || made.decision.Outcome != policy.Merge || !c.merges(repository) {
+		return made, err
+	}
+	return c.merge(ctx, lease, made, listed)
+}
+
+func (c *Controller) examineOnce(ctx context.Context, lease store.Lease, known facts.Snapshot, maxAge time.Duration) (conclusion, error) {
 	var made conclusion
-	err := c.guarded(budget, "examine", known.Subject, func() (err error) {
-		made, err = c.decide(budget, &known)
+	err := c.guarded(ctx, "examine", known.Subject, func() (err error) {
+		made, err = c.decide(ctx, &known, maxAge)
 		return err
 	})
 	if errors.Is(err, guard.ErrPanic) {
@@ -331,7 +347,8 @@ func (c *Controller) examine(ctx context.Context, lease store.Lease, repository 
 	if made.number == 0 {
 		return conclusion{}, err
 	}
-	return made, errors.Join(err, c.publish(budget, made))
+	publishing := c.publish(ctx, &made)
+	return made, errors.Join(err, publishing)
 }
 
 func (c *Controller) guarded(ctx context.Context, step string, subject facts.Subject, work func() error) error {
@@ -369,20 +386,20 @@ func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, known fa
 		} else {
 			held.previous, err = c.options.Store.Comment(ctx, known.Subject)
 		}
-		held.text = comment.Render(held.decision, known)
+		held.text = c.render(held.decision, known)
 		return err
 	})
 	failed := errors.Join(holding, withdrawing, describing)
 	if holding != nil || describing != nil {
 		return failed
 	}
-	return errors.Join(failed, c.publish(ctx, held))
+	return errors.Join(failed, c.publish(ctx, &held))
 }
 
 // decide does everything that can fail before it records the decision, which
 // is its last step. It keeps the subject it worked on for the hold that
 // follows a panic.
-func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclusion, error) {
+func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge time.Duration) (conclusion, error) {
 	repository, number := known.Subject.Repository, known.Subject.Number
 	lease, acquired, err := c.acquire(ctx, repository)
 	if err != nil {
@@ -392,7 +409,9 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclus
 		return conclusion{}, store.ErrLeaseLost
 	}
 
-	snapshot, err := c.gatherer.gather(ctx, repository, number)
+	collector := c.gatherer
+	collector.maxAge = maxAge
+	snapshot, err := collector.gather(ctx, repository, number)
 	if err != nil {
 		return conclusion{}, err
 	}
@@ -422,7 +441,10 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclus
 	if recovering || c.broken[pullName(snapshot.Subject)] {
 		decision = decision.AfterFailure()
 	}
-	made := conclusion{lease: lease, decision: decision, previous: previous, text: comment.Render(decision, snapshot)}
+	if decision, err = c.afterRequests(ctx, decision, snapshot); err != nil {
+		return conclusion{}, errors.Join(offering, err)
+	}
+	made := conclusion{lease: lease, decision: decision, snapshot: snapshot, previous: previous, text: c.render(decision, snapshot)}
 	if decision.AwaitsReview() {
 		claims, err := c.options.Store.Unanswered(ctx, snapshot.Subject, c.options.Now())
 		offering, made.uncounted = errors.Join(offering, err), err != nil
@@ -438,10 +460,18 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclus
 	return made, offering
 }
 
+func (c *Controller) render(decision policy.Decision, snapshot facts.Snapshot) comment.Text {
+	text := comment.Render(decision, snapshot)
+	if c.merges(snapshot.Subject.Repository) {
+		return text.WithMerging("")
+	}
+	return text
+}
+
 // publish makes a recorded decision known. It cannot change it any more.
-func (c *Controller) publish(ctx context.Context, made conclusion) error {
+func (c *Controller) publish(ctx context.Context, made *conclusion) error {
 	subject := made.decision.Subject
-	return c.guarded(ctx, "publish the decision on", subject, func() error {
+	return c.guarded(ctx, "publish the decision on", subject, func() (err error) {
 		if made.recorded {
 			c.measured.recorded.Increment(string(made.decision.Outcome))
 			c.options.Logger.InfoContext(ctx, "decided", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
@@ -450,30 +480,32 @@ func (c *Controller) publish(ctx context.Context, made conclusion) error {
 		if !c.options.Comment || made.uncounted {
 			return nil
 		}
-		return c.report(ctx, made.lease, subject, made.previous, made.text.Numbered(made.number))
+		made.previous, err = c.report(ctx, made.lease, subject, made.previous, made.text.Numbered(made.number))
+		return err
 	})
 }
 
 // report edits only the comment whose identifier peephole stored when it
-// created it. Comments are never searched, so a look-alike cannot be mistaken for it.
-func (c *Controller) report(ctx context.Context, lease store.Lease, subject facts.Subject, previous store.Comment, text string) error {
+// created it, and returns what is there now. Comments are never searched, so a
+// look-alike cannot be mistaken for it.
+func (c *Controller) report(ctx context.Context, lease store.Lease, subject facts.Subject, previous store.Comment, text string) (store.Comment, error) {
 	current := store.Comment{ID: previous.ID, Digest: comment.Digest(text)}
 	if current == previous {
-		return nil
+		return current, nil
 	}
 	if current.ID != 0 {
 		err := c.options.GitHub.UpdateComment(ctx, subject.Repository, current.ID, text)
 		if err == nil {
-			return c.options.Store.SaveComment(ctx, lease, subject, current)
+			return current, c.options.Store.SaveComment(ctx, lease, subject, current)
 		}
 		if !errors.Is(err, github.ErrNotFound) {
-			return err
+			return previous, err
 		}
 	}
 	id, err := c.options.GitHub.CreateComment(ctx, subject.Repository, subject.Number, text)
 	if err != nil {
-		return err
+		return previous, err
 	}
 	current.ID = id
-	return c.options.Store.SaveComment(ctx, lease, subject, current)
+	return current, c.options.Store.SaveComment(ctx, lease, subject, current)
 }

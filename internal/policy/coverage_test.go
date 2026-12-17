@@ -23,7 +23,7 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 		tests = append(tests, content...)
 	}
 	declared := regexp.MustCompile(`(?m)^\t(\w+)\s+Code = "`).FindAllSubmatch(source, -1)
-	const verdictCodes = 11
+	const verdictCodes = 13
 	if len(declared) != len(compiledChecks)+verdictCodes {
 		t.Errorf("%d codes are declared, %d checks are compiled in", len(declared), len(compiledChecks))
 	}

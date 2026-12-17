@@ -11,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/merger"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
@@ -84,6 +85,13 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 		"offer": func(ctx context.Context) error {
 			_, err := old.SetOffered(ctx, lease, snapshot.Subject, true)
 			return err
+		},
+		"merge request": func(ctx context.Context) error {
+			_, err := old.AuthoriseMerge(ctx, lease, 1, "main", merger.Request{}, nil)
+			return err
+		},
+		"merge answer": func(ctx context.Context) error {
+			return old.SaveMergeAnswer(ctx, 1, merger.Answer{State: merger.Merged})
 		},
 		"snapshot":    func(ctx context.Context) error { _, err := old.SaveSnapshot(ctx, lease, snapshot); return err },
 		"lease":       func(ctx context.Context) error { _, _, err := old.Acquire(ctx, "x", "y", time.Hour); return err },

@@ -25,7 +25,8 @@ comments:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `version` | required | `1` |
-| `mode` | `shadow` | The only supported value. `approve` is refused. |
+| `mode` | `shadow` | `shadow` merges nothing. `approve` asks doorstep to merge and needs `merge.enabled` as well. |
+| `merge.*` | off | Where doorstep is and for which repositories it may be asked. See [merging](merging.md). |
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |

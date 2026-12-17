@@ -30,6 +30,24 @@ func TestFilesOfACommit(t *testing.T) {
 	}
 }
 
+func TestCommit(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, routes{
+		"/repos/acme/shop/git/commits/" + head: `{"sha":"` + head + `","message":"one\n\ntwo","parents":[{"sha":"first"},{"sha":"second"}]}`,
+		"/repos/acme/shop/git/commits/" + base: `{"sha":"another"}`,
+	})
+	if commit, err := client.Commit(t.Context(), repository, head); err != nil || commit.Message != "one\n\ntwo" || strings.Join(commit.Parents, " ") != "first second" {
+		t.Errorf("commit = %+v, %v", commit, err)
+	}
+	if _, err := client.Commit(t.Context(), repository, base); !errors.Is(err, github.ErrIncomplete) {
+		t.Errorf("another commit: %v", err)
+	}
+	if _, err := client.Commit(t.Context(), repository, "gone"); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("no commit: %v", err)
+	}
+}
+
 func TestIncompleteFilesAreRefused(t *testing.T) {
 	t.Parallel()
 

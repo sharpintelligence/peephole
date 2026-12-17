@@ -47,6 +47,34 @@ func (c *Client) MergeBase(ctx context.Context, repository, base, head string) (
 	return comparison.MergeBase.SHA, nil
 }
 
+// Commit is a commit with its message and what it was made on top of.
+type Commit struct {
+	Message string
+	Parents []string
+}
+
+// Commit reads one commit.
+func (c *Client) Commit(ctx context.Context, repository, sha string) (Commit, error) {
+	var found struct {
+		SHA     string `json:"sha"`
+		Message string `json:"message"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	if _, err := c.get(ctx, repository, c.endpoint(nil, repositoryEndpoint(repository, "git", "commits", sha)...), &found); err != nil {
+		return Commit{}, fmt.Errorf("read commit: %w", err)
+	}
+	if found.SHA != sha {
+		return Commit{}, fmt.Errorf("read commit: %w", ErrIncomplete)
+	}
+	commit := Commit{Message: found.Message}
+	for _, parent := range found.Parents {
+		commit.Parents = append(commit.Parents, parent.SHA)
+	}
+	return commit, nil
+}
+
 // Tree lists every file of a commit, without directories.
 func (c *Client) Tree(ctx context.Context, repository, commit string) ([]TreeEntry, error) {
 	return c.Upstream(repository).Tree(ctx, repository, commit)

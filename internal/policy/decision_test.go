@@ -557,6 +557,29 @@ func TestNoApprovalRightAfterAFailure(t *testing.T) {
 	}
 }
 
+func TestWhatComesOfAskingForAMerge(t *testing.T) {
+	t.Parallel()
+
+	approved := parse(t, policyText).Evaluate(goodSnapshot(), goodVerdict(), now)
+	waiting := parse(t, policyText).Evaluate(goodSnapshot(), nil, now)
+	for name, test := range map[string]struct {
+		after   policy.Decision
+		outcome policy.Outcome
+		code    policy.Code
+	}{
+		"refused for now":  {approved.WithRefusedMerge(true, "no"), policy.Hold, policy.MergeRefused},
+		"refused for good": {approved.WithRefusedMerge(false, "no"), policy.NeedsPerson, policy.MergeRefused},
+		"merged before":    {approved.WithMergeBefore("#3"), policy.NeedsPerson, policy.MergedBefore},
+	} {
+		if test.after.Outcome != test.outcome || test.after.ExpiresAt != nil || !slices.Equal(codes(test.after), []policy.Code{test.code}) {
+			t.Errorf("%s: %+v", name, test.after)
+		}
+	}
+	if after := waiting.WithRefusedMerge(false, "no"); !slices.Equal(codes(after), codes(waiting)) {
+		t.Errorf("a decision that is no approval became %+v", after)
+	}
+}
+
 func TestAMergeThatCannotBeForeseenHolds(t *testing.T) {
 	t.Parallel()
 

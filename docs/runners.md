@@ -142,7 +142,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 1,
+    "questions_version": 2,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
     "material": {
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
@@ -163,12 +163,14 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 `facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
+Of a changed YAML file, `mentions` also has every line of each container that runs an updated image: arguments, environment, ports, probes, and what its aliases stand for. In chart values the container is the mapping around the image. Lines that are there only for this reason have `"setting": true`, and only the `breaking_changes` prompt shows them. Values of environment variables are shown as they are, so keep passwords in a Secret. Settings in other files, such as a deployment whose image kustomize pins elsewhere, a ConfigMap or a Dockerfile, are not collected.
+
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases.
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, and a changed file whose containers have more than 300 lines of settings.
 
 peephole looks again after six hours.
 

@@ -23,7 +23,7 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "mentions"}}
-Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher:
+Lines of this repository, as path:line: text, the way they are once the update is merged. Of the changed files, every line with a comment, a version or an image is shown{{if .Settings}}, and in YAML files every line of a container that runs the image: arguments, environment, ports, probes and the rest{{end}}. Of other files, only lines at or near the name of the image, its old version or its old digest are shown, and in the same directory also lines with other images of its publisher:
 BEGIN UNTRUSTED {{.Fence}}
 {{.Mentions}}
 END UNTRUSTED {{.Fence}}

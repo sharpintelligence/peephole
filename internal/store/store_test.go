@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,6 +97,109 @@ func TestMigrateTwiceAndAtOnce(t *testing.T) {
 	}
 	if _, err := database.Migrate(t.Context()); !errors.Is(err, store.ErrNewerSchema) {
 		t.Errorf("error = %v, want ErrNewerSchema", err)
+	}
+}
+
+func TestMigrateRecordsAChecksumForEachMigration(t *testing.T) {
+	t.Parallel()
+
+	_, databaseURL := storetest.OpenWithURL(t)
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded, distinct int
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT count(checksum), count(DISTINCT checksum) FROM schema_migrations WHERE length(checksum) = 32`).Scan(&recorded, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != len(known) || distinct != len(known) {
+		t.Errorf("%d checksums, %d distinct, want %d", recorded, distinct, len(known))
+	}
+}
+
+func TestMigrateRefusesToStartOnAMismatch(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change string
+		want   error
+		names  string
+	}{
+		"changed file":           {`UPDATE schema_migrations SET checksum = '\x00'::bytea WHERE number = 1`, store.ErrChangedMigration, "migration 1 (0001_initial.sql)"},
+		"missing checksum":       {`UPDATE schema_migrations SET checksum = NULL WHERE number = 2`, store.ErrMissingChecksum, "migration 2 (0002_image_scans.sql)"},
+		"number from the future": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (999, 'future', '\x00')`, store.ErrNewerSchema, "migration 999 (future)"},
+		"gap in the numbers":     {`DELETE FROM schema_migrations WHERE number = 1`, store.ErrMissingMigration, "migration 1 (0001_initial.sql) is missing"},
+		"number below the first": {`INSERT INTO schema_migrations (number, name, checksum) VALUES (0, 'zero', '\x00')`, store.ErrUnknownMigration, "migration 0 (zero)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database, databaseURL := storetest.OpenWithURL(t)
+			if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), test.change); err != nil {
+				t.Fatal(err)
+			}
+			applied, err := database.Migrate(t.Context())
+			if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.names) || applied != nil {
+				t.Errorf("applied %v, error = %v, want %v naming %q", applied, err, test.want, test.names)
+			}
+		})
+	}
+}
+
+func TestMigrateRefusesATableWithoutTheChecksumColumn(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.DatabaseURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	if _, err := pool.Exec(t.Context(), `CREATE TABLE schema_migrations (number integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO schema_migrations (number, name) VALUES (1, '0001_initial.sql')`); err != nil {
+		t.Fatal(err)
+	}
+	database, err := store.Open(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	if _, err := database.Migrate(t.Context()); !errors.Is(err, store.ErrMissingChecksum) {
+		t.Errorf("error = %v, want ErrMissingChecksum", err)
+	}
+}
+
+func TestTwoReplicasStartTogether(t *testing.T) {
+	t.Parallel()
+
+	databaseURL := storetest.DatabaseURL(t)
+	var group sync.WaitGroup
+	var appliedTotal atomic.Int64
+	for range 2 {
+		group.Go(func() {
+			replica, err := store.Open(t.Context(), databaseURL)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer replica.Close()
+			names, err := replica.Migrate(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+			appliedTotal.Add(int64(len(names)))
+		})
+	}
+	group.Wait()
+	known, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int(appliedTotal.Load()) != len(known) {
+		t.Errorf("replicas applied %d migrations together, want %d", appliedTotal.Load(), len(known))
+	}
+	replica, err := store.Open(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(replica.Close)
+	if names, err := replica.Migrate(t.Context()); err != nil || len(names) != 0 {
+		t.Errorf("a later start applied %v, %v", names, err)
 	}
 }
 

@@ -307,3 +307,30 @@ func TestAFileThatAnUpdatedPackageListsAndTheImageLacks(t *testing.T) {
 		}
 	}
 }
+
+func TestNamesThatAreNotClear(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		paths  []string
+		target string
+		want   bool
+	}{
+		"ordinary":                 {[]string{"/a", "/b"}, "a", true},
+		"other alphabets":          {[]string{"/ä", "/日本"}, "ä", true},
+		"replacement character":    {[]string{"/a\uFFFD"}, "a", false},
+		"invalid byte":             {[]string{"/a\xff"}, "a", false},
+		"replacement in a target":  {[]string{"/a"}, "b\uFFFD", false},
+		"listed twice":             {[]string{"/a", "/a"}, "a", false},
+		"listed twice in two ways": {[]string{"/a", "//a/"}, "a", false},
+	} {
+		image := rootfs.New(rootfs.Config{})
+		for _, path := range test.paths {
+			image.Add(path, regular("a"))
+		}
+		image.Add("/link", rootfs.Entry{Type: rootfs.Link, Target: test.target})
+		if image.IsClear() != test.want {
+			t.Errorf("%s: clear = %t", name, image.IsClear())
+		}
+	}
+}

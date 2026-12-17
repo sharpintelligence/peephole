@@ -88,6 +88,10 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 	if proofs, err := d.provenRebuild(ctx, repository, source, known, update); len(proofs) > 0 || err != nil {
 		return proofs, err
 	}
+	if scan.Rebuild.Explained() && scan.Rebuild.Identical {
+		material.Rebuilt = append(material.Rebuilt, number)
+		return nil, nil
+	}
 	possible := *material
 	possible.Gaps = nil
 	if known {
@@ -253,6 +257,9 @@ func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapsh
 
 func plainRebuild(report *facts.AdvisoryReport, update facts.Update) bool {
 	scan, scanned := report.For(update)
+	if scan.Rebuild.Explained() && scan.Rebuild.Identical {
+		return true
+	}
 	return scanned && scan.Unscanned == "" && keepsSettings(scan.Rebuild) && !slices.ContainsFunc(scan.Changes, func(change facts.ImageChange) bool { return change.Kind.Disruptive() })
 }
 

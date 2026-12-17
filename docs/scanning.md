@@ -77,6 +77,10 @@ Other packages without a usable version are listed as not judged.
 
 When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no release notes say what changed. The difference between the two images can. If newer packages explain all of it, the update needs no release notes, and code [settles the questions about migrations and breaking changes](runners.md#verdict), saying what stays unknown. Otherwise it goes to a person with the reason `review-impossible`, which names every difference that is not explained. If release notes or git tags already settle what the new content is, they count as before. **It does not interpret a difference: what is not on a list of harmless ones counts, also what peephole does not know.**
 
+**If nothing differs at all**, there is nothing to explain. That happens when only a platform was built again that is not in `scan.platforms`. Every package, setting and file has to be known and the same, the date of the build too. Then it does not matter which distribution the image has, or whether peephole knows its settings. Platforms are judged each on its own. If the name of a file or the target of a link is not valid UTF-8, or two files arrive under one name, the files count as not known, because the scanner shows different names as the same.
+
+For everything else:
+
 | Part | Explained if |
 | --- | --- |
 | Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |

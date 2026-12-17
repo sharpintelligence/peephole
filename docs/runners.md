@@ -131,6 +131,8 @@ The finding has the answer `explained` instead of `no`. The decision in the log 
 
 The answer holds only for the comparison it rests on. `basis` in the finding identifies its result and the version of the rules. The images are compared again while the update waits, and before an approval counts the result has to be the same. If it is not, or the rules became stricter, the verdict ends with the reason `verdict-stale` and the update starts again.
 
+If [nothing differs at all](scanning.md#new-content-under-the-same-tag) between the old and the new image, the answer is `explained` as well, with that as what is established. What the container mounts is not collected then, because the image that reads it is the same.
+
 If another image or action of the same update needs its release notes read, all questions are asked, and the prompts say what code established about the rebuild.
 
 It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, no package has a new major version, and its configuration is the same. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.

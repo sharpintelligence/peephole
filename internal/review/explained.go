@@ -13,6 +13,9 @@ import (
 // the text cannot hide it.
 const RebuildExplained = "not known is what changed inside the newer or added packages, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed; established is that the distribution release is the same and every other difference is one that every build makes"
 
+// RebuildIdentical stands there when nothing differs between the two images.
+const RebuildIdentical = "not known is whether extended attributes such as capabilities changed, and what differs on platforms that are not scanned; established is that no file, program, package or setting differs between the old and the new image"
+
 // NotAsked says which questions nobody answered because code explained the
 // update, and what that does and does not establish. Packages that are new in
 // an image are named before.

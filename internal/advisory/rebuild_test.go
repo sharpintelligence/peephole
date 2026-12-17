@@ -36,7 +36,7 @@ func TestAPlainRebuildIsExplained(t *testing.T) {
 
 	got := advisory.JudgeRebuild([]advisory.Image{rebuilt()})
 	platform := []string{"linux/amd64"}
-	want := &facts.Rebuild{Rules: 1, Replaced: 9, Harmless: []facts.ImageChange{
+	want := &facts.Rebuild{Rules: 2, Replaced: 9, Harmless: []facts.ImageChange{
 		{Kind: facts.FilesDiffer, Platforms: platform, Names: []string{"/var/lib/dpkg/status (text)"}, Total: 1},
 		{Kind: facts.SettingsChanged, Platforms: platform, Names: []string{`created "2026-01-01".."2026-02-01"`}, Total: 1},
 	}}
@@ -230,5 +230,70 @@ func TestLongValuesAreCut(t *testing.T) {
 	got := advisory.JudgeRebuild([]advisory.Image{image})
 	if name := got.Against[0].Names[0]; len(name) > 450 || !strings.HasSuffix(name, "...") {
 		t.Errorf("name = %q", name)
+	}
+}
+
+func identical() advisory.Image {
+	image := rebuilt()
+	image.Old.System, image.Old.Packages = "busybox 1.37.0", append(packages("binary:busybox|1.37.0", "go:tool|"), image.Old.Packages...)
+	image.Old.Settings = append(image.Old.Settings, setting("1", "moby.buildkit.cache.v0"))
+	image.New = image.Old
+	image.New.Packages, image.New.Settings = slices.Clone(image.Old.Packages), slices.Clone(image.Old.Settings)
+	slices.Reverse(image.New.Packages)
+	image.Files = &advisory.ChangedFiles{Changed: []rootfs.FileChange{}}
+	return image
+}
+
+func TestNothingThatDiffersNeedsNoExplanation(t *testing.T) {
+	t.Parallel()
+
+	other := identical()
+	other.Platform = "linux/arm64"
+	if got := advisory.JudgeRebuild([]advisory.Image{identical(), other}); !got.Explained() || !got.Identical || len(got.Harmless) != 0 {
+		t.Errorf("rebuild = %+v", got)
+	}
+	if got := advisory.JudgeRebuild([]advisory.Image{identical(), rebuilt()}); !got.Explained() || got.Identical {
+		t.Errorf("one platform that differs: %+v", got)
+	}
+}
+
+func TestOneDifferenceEndsThat(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(*advisory.Image){
+		"file": func(image *advisory.Image) {
+			image.Files.Changed, image.Files.Total = []rootfs.FileChange{{Path: "/x", How: rootfs.OtherContent}}, 1
+		},
+		"harmless file": func(image *advisory.Image) {
+			image.Files.Changed, image.Files.Total = []rootfs.FileChange{{Path: "/var/log/dpkg.log", How: rootfs.OtherText}}, 1
+		},
+		"file that is not named": func(image *advisory.Image) { image.Files.Total = 1 },
+		"file of a package":      func(image *advisory.Image) { image.Files.Replaced = 1 },
+		"files are not known":    func(image *advisory.Image) { image.Files = nil },
+		"programs not known":     func(image *advisory.Image) { image.Programs = nil },
+		"program is gone":        func(image *advisory.Image) { image.Programs.Gone = []string{"x"} },
+		"program at start":       func(image *advisory.Image) { image.Programs.MissingAtStart = "x" },
+		"date of the build":      func(image *advisory.Image) { image.New.Settings[4].Value = `"2027-01-01"` },
+		"user":                   func(image *advisory.Image) { image.New.Settings[1].Value = `"root"` },
+		"one setting less":       func(image *advisory.Image) { image.New.Settings = image.New.Settings[1:] },
+		"one setting more": func(image *advisory.Image) {
+			image.New.Settings = append(image.New.Settings, setting(`""`, "config", "user"))
+		},
+		"settings not known": func(image *advisory.Image) { image.Old.Settings, image.New.Settings = nil, nil },
+		"setting listed twice": func(image *advisory.Image) {
+			image.Old.Settings = append(image.Old.Settings, image.Old.Settings[0])
+			image.New.Settings = append(image.New.Settings, image.New.Settings[0])
+		},
+		"version":          func(image *advisory.Image) { image.New.Packages[0].Version = "9" },
+		"one package less": func(image *advisory.Image) { image.New.Packages = image.New.Packages[1:] },
+		"one package more": func(image *advisory.Image) { image.New.Packages = append(image.New.Packages, packages("go:y|1")...) },
+		"distribution":     func(image *advisory.Image) { image.New.System = "busybox 1.37.1" },
+	} {
+		image := identical()
+		image.Programs, image.Files = &advisory.Programs{Gone: []string{}}, &advisory.ChangedFiles{Changed: []rootfs.FileChange{}}
+		change(&image)
+		if got := advisory.JudgeRebuild([]advisory.Image{image}); got.Explained() || got.Identical {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

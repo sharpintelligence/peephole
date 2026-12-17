@@ -29,7 +29,7 @@ const (
 
 // rebuildRules is the version of what this file and the worker's comparison
 // accept. Raising it ends every answer that rests on an earlier version.
-const rebuildRules = 1
+const rebuildRules = 2
 
 // harmlessSettings describe how and where an image was built, and nothing
 // that a container gets. Every other setting counts.
@@ -115,8 +115,11 @@ func JudgeRebuild(images []Image) *facts.Rebuild {
 	if len(images) == 0 {
 		return nil
 	}
-	result := &facts.Rebuild{Rules: rebuildRules}
+	result := &facts.Rebuild{Rules: rebuildRules, Identical: !slices.ContainsFunc(images, differs)}
 	for _, image := range images {
+		if !differs(image) {
+			continue
+		}
 		found := rebuildFindings{platform: image.Platform, against: map[facts.ImageChangeKind][]string{}, harmless: map[facts.ImageChangeKind][]string{}}
 		found.judgeSystem(image)
 		found.judgePackages(image)
@@ -134,6 +137,29 @@ func JudgeRebuild(images []Image) *facts.Rebuild {
 		}
 	}
 	return result
+}
+
+// differs is false only if everything the worker compares is known and the
+// same: every package, setting and file, also those peephole does not know or
+// cannot judge. Then it does not matter which distribution it is.
+func differs(image Image) bool {
+	before, oldKnown := allSettings(image.Old.Settings)
+	after, newKnown := allSettings(image.New.Settings)
+	same := oldKnown && newKnown && maps.Equal(before, after) &&
+		image.Old.System == image.New.System &&
+		maps.Equal(versionsOf(image.Old.Packages), versionsOf(image.New.Packages)) &&
+		image.Programs != nil && len(image.Programs.Gone) == 0 && image.Programs.MissingAtStart == "" &&
+		image.Files != nil && image.Files.Total == 0 && image.Files.Replaced == 0
+	return !same
+}
+
+// allSettings is not known without settings, or if one is listed twice.
+func allSettings(settings []rootfs.Setting) (values map[string]string, known bool) {
+	values = map[string]string{}
+	for _, setting := range settings {
+		values[settingKey(setting.Path...)] = setting.Value
+	}
+	return values, settings != nil && len(values) == len(settings)
 }
 
 func (r rebuildFindings) object(kind facts.ImageChangeKind, name string) {

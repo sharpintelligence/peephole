@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // Types of entry, as Syft names them. Others are devices and the like.
@@ -46,13 +47,15 @@ const (
 )
 
 // Kinds of change of files that are read, and only of ordinary files that are
-// no programs. The old and the new one are both text, an xz archive or what
-// ldconfig remembers of the libraries it saw. Or everything else in them is
+// no programs. The old and the new one are both text, an xz archive of text or
+// what ldconfig remembers of the libraries it saw. Or everything else in them is
 // the same, apart from the version of ldconfig in its cache, days of password
 // changes, or comments.
 const (
 	AddedText        ChangeKind = "added-text"
 	OtherText        ChangeKind = "text"
+	AddedArchive     ChangeKind = "added-archive"
+	GoneArchive      ChangeKind = "gone-archive"
 	OtherArchive     ChangeKind = "archive"
 	OtherLibraryScan ChangeKind = "library-scan"
 	OtherGenerator   ChangeKind = "generator"
@@ -60,10 +63,17 @@ const (
 	OtherComments    ChangeKind = "comments"
 )
 
+// Kinds of change of the one directory that may come and go. There is nothing
+// in it, and its mode and owner are those of Debian.
+const (
+	AddedEmpty ChangeKind = "added-empty"
+	GoneEmpty  ChangeKind = "gone-empty"
+)
+
 // ChangeKinds lists all of them.
 var ChangeKinds = []ChangeKind{
 	Added, Removed, OtherContent, OtherProperties, Unlisted, Claimed,
-	AddedText, OtherText, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments,
+	AddedText, OtherText, AddedArchive, GoneArchive, OtherArchive, OtherLibraryScan, OtherGenerator, OtherDates, OtherComments, AddedEmpty, GoneEmpty,
 }
 
 // FileChange is one path that differs.
@@ -144,9 +154,13 @@ func CompareFiles(before, after *Image, moved map[string]bool) (changed []FileCh
 		var how ChangeKind
 		switch {
 		case !existed:
-			how = place.added(current)
+			if how = place.added(current); how == Added {
+				how = after.comesAndGoes(name, AddedArchive, AddedEmpty, Added)
+			}
 		case !exists:
-			how = place.removed()
+			if how = place.removed(); how == Removed {
+				how = before.comesAndGoes(name, GoneArchive, GoneEmpty, Removed)
+			}
 		default:
 			how = place.changed(old, current)
 		}
@@ -157,6 +171,40 @@ func CompareFiles(before, after *Image, moved map[string]bool) (changed []FileCh
 		}
 	}
 	return changed, replaced
+}
+
+// Debian creates both of these in some builds and not in others.
+const (
+	solverLog        = "/var/log/apt/eipp.log.xz"
+	debconfDirectory = "/var/cache/debconf/tmp.ci"
+
+	// debconfMode is drwxrwxr-x as Syft writes it.
+	debconfMode = 20000000775
+)
+
+// comesAndGoes recognises the one archive and the one directory that may come and
+// go. Anything else with their names is other.
+func (i *Image) comesAndGoes(name string, archive, empty, other ChangeKind) ChangeKind {
+	entry := i.entries[name]
+	switch {
+	case entry.User != 0 || entry.Group != 0:
+		return other
+	case name == solverLog && entry.isPlain() && isArchive(entry.Content):
+		return archive
+	case name == debconfDirectory && entry.Type == Directory && entry.Mode == debconfMode && !i.hasBelow(name):
+		return empty
+	default:
+		return other
+	}
+}
+
+func (i *Image) hasBelow(directory string) bool {
+	for name := range i.entries {
+		if strings.HasPrefix(name, directory+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // byUpdate means that a path differs because its package was updated.
@@ -219,7 +267,7 @@ func (p comparedPath) changed(old, current Entry) ChangeKind {
 	case updated:
 		return byUpdate
 	}
-	if check, listed := checkOf(p.name); listed && current.isPlain() && check.fits(old.Content, current.Content) {
+	if check, listed := checkOf(p.name); listed && current.isPlain() && check.fits(old.Content, current.Content) && (check.how != OtherArchive || current.User == 0 && current.Group == 0) {
 		return check.how
 	}
 	return OtherContent

@@ -3,11 +3,14 @@ package rootfs
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ulikunitz/xz"
 )
 
 const (
@@ -25,13 +28,14 @@ const (
 	accountSplit       = ":"
 	commentStart       = "#"
 	scriptStart        = "#!"
+	maxArchive         = 1 << 20
+	maxUnpacked        = 16 << 20
+	maxDictionary      = 8 << 20
 )
 
 var (
 	cacheMagic     = []byte("glibc-ld.so.cache1.1")
 	scanMagic      = regexp.MustCompile(`^glibc-ld\.so\.auxcache-[12]\.0`)
-	archiveMagic   = []byte("\xfd7zXZ\x00")
-	archiveEnd     = []byte("YZ")
 	passwordDate   = regexp.MustCompile(`^[1-9][0-9]*$`)
 	generatorText  = regexp.MustCompile(`^ldconfig \([^()\x00]*\) (?:stable|development) release version [0-9.]+$`)
 	recordOfDebian = regexp.MustCompile(`^/var/lib/dpkg/(?:info/[^/]+\.(?:conffiles|list|md5sums|shlibs|symbols|templates|triggers)|status\.d/[^/]+)$`)
@@ -53,7 +57,7 @@ var (
 			"/var/lib/dpkg/available", "/var/lib/dpkg/status", "/var/lib/dpkg/status-old",
 			"/var/log/alternatives.log", "/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
 		}},
-		{contentCheck{OtherArchive, both(isArchive)}, []string{"/var/log/apt/eipp.log.xz"}},
+		{contentCheck{OtherArchive, both(isArchive)}, []string{solverLog}},
 		{contentCheck{OtherLibraryScan, both(scanMagic.Match)}, []string{"/var/cache/ldconfig/aux-cache"}},
 		{contentCheck{OtherGenerator, sameWithout(withoutGenerator)}, []string{"/etc/ld.so.cache"}},
 		{contentCheck{OtherDates, sameWithout(withoutPasswordDates)}, []string{"/etc/shadow", "/etc/shadow-"}},
@@ -114,8 +118,18 @@ func isText(content []byte) bool {
 		})
 }
 
+// isArchive unpacks an xz archive to its end. It holds one stream of text,
+// and nothing follows it.
 func isArchive(content []byte) bool {
-	return bytes.HasPrefix(content, archiveMagic) && bytes.HasSuffix(content, archiveEnd)
+	if len(content) > maxArchive {
+		return false
+	}
+	archive, err := xz.ReaderConfig{DictCap: maxDictionary, SingleStream: true}.NewReader(bytes.NewReader(content))
+	if err != nil {
+		return false
+	}
+	text, err := io.ReadAll(io.LimitReader(archive, maxUnpacked+1))
+	return err == nil && len(text) <= maxUnpacked && isText(text)
 }
 
 // withoutGenerator leaves out which version of ldconfig wrote a cache. All

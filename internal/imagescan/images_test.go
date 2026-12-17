@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ulikunitz/xz"
+
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
@@ -29,16 +31,19 @@ import (
 )
 
 const (
-	syftVariable = "PEEPHOLE_SYFT"
-	library      = "\x7fELF\x02\x01\x01 code"
-	cachePath    = "etc/ld.so.cache"
-	dpkgLog      = "var/log/dpkg.log"
+	syftVariable     = "PEEPHOLE_SYFT"
+	library          = "\x7fELF\x02\x01\x01 code"
+	cachePath        = "etc/ld.so.cache"
+	dpkgLog          = "var/log/dpkg.log"
+	solverLog        = "var/log/apt/eipp.log.xz"
+	debconfDirectory = "var/cache/debconf/tmp.ci"
 )
 
 type imageFile struct {
 	content string
 	mode    int64
 	link    string
+	owner   int
 }
 
 // debianImage is a small image like those of Debian, as files and a
@@ -131,13 +136,15 @@ func (d *debianImage) write(t *testing.T, directory string) {
 	archive := tar.NewWriter(&layer)
 	tree := d.tree()
 	for path := range maps.Clone(tree) {
-		for parent := filepath.Dir(path); parent != "."; parent = filepath.Dir(parent) {
-			tree[parent+"/"] = imageFile{mode: 0o755}
+		for parent := filepath.Dir(strings.TrimSuffix(path, "/")); parent != "."; parent = filepath.Dir(parent) {
+			if _, given := tree[parent+"/"]; !given {
+				tree[parent+"/"] = imageFile{mode: 0o755}
+			}
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(tree)) {
 		file := tree[path]
-		header := &tar.Header{Name: path, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg}
+		header := &tar.Header{Name: path, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg, Uid: file.owner}
 		if strings.HasSuffix(path, "/") {
 			header.Typeflag = tar.TypeDir
 		}
@@ -318,6 +325,88 @@ func TestChangesMadeToRealImages(t *testing.T) {
 			got := strings.Join(names, " ")
 			if rebuild.Explained() != (test.want == "") || !strings.Contains(got, test.want) {
 				t.Errorf("against = %q, want %q; harmless %+v", got, test.want, rebuild.Harmless)
+			}
+		})
+	}
+}
+
+func packed(t *testing.T, text string) string {
+	t.Helper()
+	var content bytes.Buffer
+	writer, err := xz.NewWriter(&content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return content.String()
+}
+
+// TestWhatDebianCreatesOnlySometimes covers the log of apt's solver and the
+// directory of debconf, which may come, go and change, and what could take
+// their names.
+func TestWhatDebianCreatesOnlySometimes(t *testing.T) {
+	t.Parallel()
+
+	type files = map[string]imageFile
+	const (
+		archive   = "/var/log/apt/eipp.log.xz"
+		directory = "/var/cache/debconf/tmp.ci"
+	)
+	log := packed(t, "Request: EDSP 0.5\n")
+	ordinary, empty := imageFile{content: log, mode: 0o644}, imageFile{mode: 0o775}
+	logged := func(content string) files { return files{solverLog: {content: content, mode: 0o644}} }
+	for name, test := range map[string]struct {
+		before, after files
+		want          string
+	}{
+		"both appear":                        {nil, files{solverLog: ordinary, debconfDirectory + "/": empty}, ""},
+		"both disappear":                     {files{solverLog: ordinary, debconfDirectory + "/": empty}, nil, ""},
+		"log changes, directory stays":       {files{solverLog: ordinary, debconfDirectory + "/": empty}, files{solverLog: {content: packed(t, "Install: sed\n"), mode: 0o644}, debconfDirectory + "/": empty}, ""},
+		"library":                            {nil, logged(library), archive + " (added)"},
+		"script":                             {nil, logged("#!/bin/sh\n"), archive + " (added)"},
+		"header, then something else":        {nil, logged(log[:12] + library), archive + " (added)"},
+		"archive, then something else":       {nil, logged(log + library), archive + " (added)"},
+		"damaged archive":                    {nil, logged(log[:30] + "!!" + log[32:]), archive + " (added)"},
+		"archive of a library":               {nil, logged(packed(t, library)), archive + " (added)"},
+		"archive that can be executed":       {nil, files{solverLog: {content: log, mode: 0o755}}, archive + " (added)"},
+		"archive of another user":            {nil, files{solverLog: {content: log, mode: 0o644, owner: 1000}}, archive + " (added)"},
+		"link as the log":                    {nil, files{solverLog: {link: "/usr/bin/bash"}}, archive + " (added)"},
+		"archive with another name":          {nil, files{"var/log/apt/other.log.xz": ordinary}, "/var/log/apt/other.log.xz (added)"},
+		"log becomes a library":              {logged(log), logged(library), archive + " (content)"},
+		"log becomes a link":                 {logged(log), files{solverLog: {link: "/usr/bin/bash"}}, archive + " (properties)"},
+		"log of another user changes":        {files{solverLog: {content: log, mode: 0o644, owner: 1}}, files{solverLog: {content: packed(t, "x\n"), mode: 0o644, owner: 1}}, archive + " (content)"},
+		"library that was there disappears":  {logged(library), nil, archive + " (gone)"},
+		"file in the new directory":          {nil, files{debconfDirectory + "/": empty, debconfDirectory + "/x": {content: library, mode: 0o644}}, directory + " (added) " + directory + "/x (added)"},
+		"file in the old directory":          {files{debconfDirectory + "/": empty}, files{debconfDirectory + "/": empty, debconfDirectory + "/x": {content: "x", mode: 0o644}}, directory + "/x (added)"},
+		"directory disappears with its file": {files{debconfDirectory + "/": empty, debconfDirectory + "/x": {content: "x", mode: 0o644}}, nil, directory + " (gone) " + directory + "/x (gone)"},
+		"link as the directory":              {nil, files{debconfDirectory: {link: "/usr/bin"}}, directory + " (added)"},
+		"library as the directory":           {nil, files{debconfDirectory: {content: library, mode: 0o644}}, directory + " (added)"},
+		"directory becomes a link":           {files{debconfDirectory + "/": empty}, files{debconfDirectory: {link: "/usr/bin"}}, directory + " (properties)"},
+		"directory with another mode":        {nil, files{debconfDirectory + "/": {mode: 0o777}}, directory + " (added)"},
+		"directory gets another mode":        {files{debconfDirectory + "/": empty}, files{debconfDirectory + "/": {mode: 0o777}}, directory + " (properties)"},
+		"directory of another user":          {nil, files{debconfDirectory + "/": {mode: 0o775, owner: 1000}}, directory + " (added)"},
+		"another empty directory":            {nil, files{"var/cache/debconf/tmp.cj/": empty}, "/var/cache/debconf/tmp.cj (added)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			old, current := smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")
+			for image, special := range map[*debianImage]files{old: test.before, current: test.after} {
+				image.files["var/log/apt/history.log"] = imageFile{content: "Start-Date\n", mode: 0o644}
+				image.files["var/cache/debconf/config.dat"] = imageFile{content: "Name: x\n", mode: 0o644}
+				maps.Copy(image.forged, special)
+			}
+			var names []string
+			for _, objection := range judged(t, old, current).Against {
+				names = append(names, objection.Names...)
+			}
+			if got := strings.Join(names, " "); got != test.want {
+				t.Errorf("against = %q, want %q", got, test.want)
 			}
 		})
 	}

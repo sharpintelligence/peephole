@@ -86,19 +86,20 @@ When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say
 | Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Mode and owner are the same as before. |
 | Other files | Every file is the same, or on the list below |
 
-Being on the list is not enough. The file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
+Being on the list is not enough. Apart from the two exceptions in it, the file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
 
 | File | Expected |
 | --- | --- |
 | Logs of `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
 | What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
 | `/etc/debian_version`, if `base-files` was updated | text |
-| `/var/log/apt/eipp.log.xz` | an xz archive |
+| `/var/log/apt/eipp.log.xz`, also if it comes or goes | a whole xz archive of at most 1 MiB that belongs to root, with text of at most 16 MiB in it and nothing behind it |
+| `/var/cache/debconf/tmp.ci`, only if it comes or goes | an empty directory of root with the mode `0775` |
 | `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. The rest is not read. |
 | `/etc/ld.so.cache` | every library, path and flag is the same, byte by byte. Only the version of `ldconfig` may differ. |
 | `/etc/shadow`, `/etc/shadow-`, `debian.sources` | the same, apart from days of password changes or comments |
 
-So an image needs a person if a package brings another installation script, or if a log comes or goes. That is stricter than necessary for honest images, and it is meant to be.
+So an image needs a person if a package brings another installation script, or if any other log comes or goes. That is stricter than necessary for honest images, and it is meant to be.
 
 **What nobody can see here:** the package database is part of the image, so whoever publishes it can forge the list of packages, their files and the checksums together. Nothing is compared with what the distribution published, and what changed inside updated packages is not known. Extended attributes, such as the capabilities of a program, are not compared either.
 
@@ -194,12 +195,13 @@ These fields serve the comparison of [new content under the same tag](#new-conte
   | `claimed` | Belonged to another package or to none before, and now to one that has another version |
   | `unlisted` | Belongs to a package that has another version, and does not have the checksum the package database lists |
   | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
-  | `archive` | An xz archive before and after |
+  | `archive`, `added-archive`, `gone-archive` | `/var/log/apt/eipp.log.xz` is an xz archive of text before and after, or where it exists |
+  | `added-empty`, `gone-empty` | `/var/cache/debconf/tmp.ci` comes or goes, as an empty directory with the owner and mode Debian gives it |
   | `library-scan` | The notes of `ldconfig` about the libraries it saw, before and after |
   | `generator` | The cache of `ldconfig`, and only the version of the program that wrote it differs |
   | `dates`, `comments` | Only days of password changes in `/etc/shadow`, or only comments in `debian.sources` |
 
-  The last five are given only for files nobody can execute, with the same mode and owner.
+  Those from `text` to `comments` are given only for files nobody can execute, and for files that stay only with the same mode and owner. An archive has to belong to root.
 
 A text that is too long or has characters nobody can see starts with `~` and is quoted, cut and followed by its hash.
 

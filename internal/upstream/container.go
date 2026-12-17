@@ -44,7 +44,7 @@ func (n imageName) host() string {
 	return n.registry
 }
 
-func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Release, error) {
+func (r *Resolver) container(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	image := parseImageName(update.Package)
 	release := facts.Release{Source: secureScheme + image.host() + "/v2/" + image.repository + "/manifests/" + update.NewVersion}
 	if update.NewVersion == "" {
@@ -65,7 +65,7 @@ func (r *Resolver) container(ctx context.Context, update facts.Update) (facts.Re
 	if err != nil {
 		return release, err
 	}
-	return release, manifests.addNewer(ctx, update.NewVersion, &release)
+	return release, manifests.addNewer(ctx, update.NewVersion, min(maxAge, listShared), &release)
 }
 
 func isStatus(err error, status int) bool {

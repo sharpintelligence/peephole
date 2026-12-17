@@ -54,11 +54,12 @@ type Resolver struct {
 	mutex   sync.Mutex
 	answers map[string]facts.Release
 	indexes map[string][]platformManifest
+	lists   map[imageName]tagList
 }
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
-	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}}
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}, lists: map[imageName]tagList{}}
 }
 
 // WithModules lets the resolver look up Go modules. Without it they are unsupported.
@@ -80,8 +81,10 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if asked.Sub(cached.CheckedAt) < maxAge {
 		return cached, nil
 	}
-	release, err := r.lookup(ctx, update)
-	release.CheckedAt = asked
+	release, err := r.lookup(ctx, update, maxAge)
+	if release.CheckedAt.IsZero() || asked.Before(release.CheckedAt) {
+		release.CheckedAt = asked
+	}
 	var unlisted *unlistedError
 	switch {
 	case err == nil:
@@ -114,9 +117,9 @@ func cacheKey(update facts.Update) string {
 	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
 }
 
-func (r *Resolver) lookup(ctx context.Context, update facts.Update) (facts.Release, error) {
+func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	if update.Datasource == facts.Container {
-		return r.container(ctx, update)
+		return r.container(ctx, update, maxAge)
 	}
 	if update.Datasource == facts.Helm {
 		return r.helm(ctx, update)

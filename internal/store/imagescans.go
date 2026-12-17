@@ -27,11 +27,13 @@ func (s *Store) WantScan(ctx context.Context, target imagescan.Target) (imagesca
 	var state imagescan.State
 	var report []byte
 	var scannedAt *time.Time
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO image_scans (image, old_digest, new_digest, platforms) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (image, old_digest, new_digest, platforms) DO UPDATE SET last_wanted_at = excluded.last_wanted_at
-		RETURNING report, scanned_at, coalesce(failure, '')`,
-		target.Image, target.OldDigest, target.NewDigest, target.Platforms).Scan(&report, &scannedAt, &state.Failure)
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		return transaction.QueryRow(ctx, `
+			INSERT INTO image_scans (image, old_digest, new_digest, platforms) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (image, old_digest, new_digest, platforms) DO UPDATE SET last_wanted_at = excluded.last_wanted_at
+			RETURNING report, scanned_at, coalesce(failure, '')`,
+			target.Image, target.OldDigest, target.NewDigest, target.Platforms).Scan(&report, &scannedAt, &state.Failure)
+	})
 	if err == nil && report != nil {
 		state.ScannedAt = *scannedAt
 		err = json.Unmarshal(report, &state.Report)
@@ -49,7 +51,7 @@ func (s *Store) ClaimScan(ctx context.Context, lifetime time.Duration) (imagesca
 	job := imagescan.Job{Claim: rand.Text()}
 	found := true
 	var newest *time.Time
-	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `DELETE FROM image_scans WHERE last_wanted_at < clock_timestamp() - $1::interval`, scanKeptFor); err != nil {
 			return err
 		}
@@ -89,7 +91,7 @@ func (s *Store) FinishScan(ctx context.Context, result imagescan.Result) (bool, 
 		}
 		report = encoded
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := s.writeOnce(ctx, `
 		WITH claimed AS (
 			SELECT id, $8::jsonb IS NOT NULL AND (report IS NULL
 				OR ($8::jsonb->>'database_built_at')::timestamptz >= (report->>'database_built_at')::timestamptz) AS better

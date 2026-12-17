@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -120,6 +121,19 @@ func TestTagsThatTheOperatorCallsMovingFollowNothing(t *testing.T) {
 		})
 		if test.moves && refused {
 			t.Errorf("%s is held", name)
+		}
+	}
+}
+
+func TestAnApprovalEndsWithTheListItRestsOn(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	verdict := goodVerdict()
+	for listed, want := range map[time.Time]time.Time{{}: now.Add(15 * time.Minute), now.Add(-4 * time.Minute): now.Add(11 * time.Minute)} {
+		snapshot.Updates[0].Release.TagsListedAt = listed
+		if decision := parse(t, policyText).Evaluate(snapshot, verdict, now); decision.ExpiresAt == nil || !decision.ExpiresAt.Equal(want) {
+			t.Errorf("list of %v: expires at %v, want %v", listed, decision.ExpiresAt, want)
 		}
 	}
 }

@@ -209,22 +209,30 @@ func TestOneListServesEveryTagOfAnImage(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	resolver := upstream.New(server.Client(), server.URL, func() time.Time { return clock })
-	ask := func(image, tag string, maxAge time.Duration, newer int, want int32) {
-		t.Helper()
-		update := facts.Update{Datasource: facts.Container, Package: strings.TrimPrefix(server.URL, "https://") + image, NewVersion: tag, NewDigest: digest}
-		release, err := resolver.Resolve(t.Context(), update, maxAge)
-		if err != nil || !release.TagsListed || len(release.Newer) != newer || lists.Load() != want {
-			t.Errorf("%s:%s: %+v after %d lists, want %d, %v", image, tag, release, lists.Load(), want, err)
+	for _, step := range []struct {
+		wait         time.Duration
+		image, tag   string
+		maxAge       time.Duration
+		newer        int
+		lists        int32
+		asked, dated time.Duration
+	}{
+		{0, "/acme/web", "1.2.3", time.Hour, 0, 1, 0, 0},
+		{4 * time.Minute, "/acme/web", "1.3.3", time.Hour, 1, 1, 4 * time.Minute, 0},
+		{0, "/acme/api", "1.3.3", time.Hour, 1, 2, 4 * time.Minute, 4 * time.Minute},
+		{0, "/acme/web", "1.3.4", upstream.MergeAnswerAge, 0, 3, 4 * time.Minute, 4 * time.Minute},
+		{time.Minute, "/acme/web", "1.3.3", 6 * time.Minute, 1, 3, 4 * time.Minute, 0},
+		{time.Minute, "/acme/web", "1.3.3", 6 * time.Minute, 1, 3, 6 * time.Minute, 4 * time.Minute},
+		{5 * time.Minute, "/acme/web", "1.2.3", time.Minute, 0, 4, 11 * time.Minute, 11 * time.Minute},
+	} {
+		clock = clock.Add(step.wait)
+		update := facts.Update{Datasource: facts.Container, Package: strings.TrimPrefix(server.URL, "https://") + step.image, NewVersion: step.tag, NewDigest: digest}
+		release, err := resolver.Resolve(t.Context(), update, step.maxAge)
+		if err != nil || !release.TagsListed || len(release.Newer) != step.newer || lists.Load() != step.lists {
+			t.Errorf("%+v: %+v after %d lists, %v", step, release, lists.Load(), err)
 		}
-		if want == 1 && !release.CheckedAt.Equal(now) {
-			t.Errorf("the answer says it is from %v, and its list is from %v", release.CheckedAt, now)
+		if asked, dated := release.CheckedAt.Sub(now), release.TagsListedAt.Sub(now); asked != step.asked || dated != step.dated {
+			t.Errorf("%+v: the digest was asked for after %v, and the list is from %v", step, asked, dated)
 		}
 	}
-	ask("/acme/web", "1.2.3", time.Hour, 0, 1)
-	clock = clock.Add(time.Minute)
-	ask("/acme/web", "1.3.3", time.Hour, 1, 1)
-	ask("/acme/api", "1.3.3", time.Hour, 1, 2)
-	ask("/acme/web", "1.3.3", upstream.MergeAnswerAge, 1, 3)
-	clock = clock.Add(5 * time.Minute)
-	ask("/acme/web", "1.3.4", time.Hour, 0, 4)
 }

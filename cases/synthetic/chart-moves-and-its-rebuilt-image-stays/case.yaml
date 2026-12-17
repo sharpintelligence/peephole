@@ -1,0 +1,42 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-unverified, not-allowed, not-covered, pin-left-behind, scan-impossible, soaking]
+  why: >-
+    17.4-3 is a build of 17.4, which the old chart used. The new one uses 17.5.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 185
+  title: "Update Helm release granary to 40.2.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/granary, sha: 3db8f417fb8f19e5d2b1740c1ecef8ac285183c7}
+  base: {name: main, sha: bd41a60de55849353b1614cd7126ba8809170ade}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 3db8f417fb8f19e5d2b1740c1ecef8ac285183c7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 3db8f417fb8f19e5d2b1740c1ecef8ac285183c7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: helm
+    package: "granary"
+    version: "40.2.0"
+    availability: available
+    serves: sha256:72cd6c58bbbb44c1d12846e498997f8f475e66f6d33d2df192946d5e1f7e6a24
+    chart:
+      old:
+        app_version: "17.4"
+        values: |
+          image:
+            repository: acme-example/granary
+            tag: ""
+      new:
+        app_version: "17.5"
+        values: |
+          image:
+            repository: acme-example/granary
+            tag: ""

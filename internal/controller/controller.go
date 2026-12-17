@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	leasePrefix       = "repository:"
 	leaseReserve      = 10 * time.Minute
 	pullRequestBudget = 5 * time.Minute
 	releaseTimeout    = 5 * time.Second
@@ -141,7 +140,7 @@ func (c *Controller) releaseAll(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	for _, repository := range c.options.Repositories {
-		lease := store.Lease{Name: leasePrefix + repository, Owner: c.options.Owner}
+		lease := store.Lease{Name: store.RepositoryLease + repository, Owner: c.options.Owner}
 		if err := c.options.Store.Release(ctx, lease); err != nil {
 			c.options.Logger.WarnContext(ctx, "lease not released", "error", err)
 		}
@@ -225,7 +224,7 @@ func pollOutcome(err error) string {
 }
 
 func (c *Controller) acquire(ctx context.Context, repository string) (store.Lease, bool, error) {
-	return c.options.Store.Acquire(ctx, leasePrefix+repository, c.options.Owner, c.options.Interval+leaseReserve)
+	return c.options.Store.Acquire(ctx, store.RepositoryLease+repository, c.options.Owner, c.options.Interval+leaseReserve)
 }
 
 func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {

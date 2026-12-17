@@ -23,9 +23,13 @@ const (
 
 	cleanupTimeout = 30 * time.Second
 	poolMaxConns   = "5"
+	readOnly       = "default_transaction_read_only"
 )
 
-// DatabaseURL creates an empty schema, removed after the test, and returns a URL that uses it.
+// DatabaseURL creates an empty schema, removed after the test, and returns a
+// URL that uses it. Postgres refuses to write over its connections unless the
+// transaction asks for it, as the one function of the store does that all
+// writes go through.
 func DatabaseURL(tb testing.TB) string {
 	tb.Helper()
 	base := os.Getenv(EnvDatabaseURL)
@@ -46,6 +50,7 @@ func DatabaseURL(tb testing.TB) string {
 
 	query := u.Query()
 	query.Set("search_path", schema)
+	query.Set(readOnly, "on")
 	if !query.Has("pool_max_conns") {
 		query.Set("pool_max_conns", poolMaxConns)
 	}
@@ -78,7 +83,12 @@ func OpenWithURL(tb testing.TB) (*store.Store, string) {
 // Pool returns a plain connection pool for checks the store does not offer.
 func Pool(tb testing.TB, databaseURL string) *pgxpool.Pool {
 	tb.Helper()
-	pool, err := pgxpool.New(tb.Context(), databaseURL)
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		tb.Fatalf("parse URL: %v", err)
+	}
+	delete(config.ConnConfig.RuntimeParams, readOnly)
+	pool, err := pgxpool.NewWithConfig(tb.Context(), config)
 	if err != nil {
 		tb.Fatalf("open pool: %v", err)
 	}

@@ -20,13 +20,19 @@ const (
 // ErrInvalidURL means the database URL could not be parsed. It does not repeat the URL, which holds a password.
 var ErrInvalidURL = errors.New("invalid database URL")
 
-// Store is a connection pool.
+// Store is a connection pool. Everything that writes goes through write.
 type Store struct {
-	pool *pgxpool.Pool
+	pool       *pgxpool.Pool
+	migrations []migration
+	newer      newerSchema
 }
 
 // Open connects to the database.
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
+	migrations, err := loadMigrations(migrationFiles)
+	if err != nil {
+		return nil, err
+	}
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, ErrInvalidURL
@@ -42,7 +48,7 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, migrations: migrations}, nil
 }
 
 // Close closes every connection.
@@ -50,7 +56,8 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Ping checks that the database answers.
+// Ping checks that the database answers and that its schema is not newer than
+// this build.
 func (s *Store) Ping(ctx context.Context) error {
-	return s.pool.Ping(ctx)
+	return s.checkSchema(ctx, s.pool)
 }

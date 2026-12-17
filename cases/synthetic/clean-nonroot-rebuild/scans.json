@@ -32,14 +32,48 @@
           ],
           "findings": [],
           "system": "debian 13.8",
-          "settings": {
-            "architecture": "\"amd64\"",
-            "os": "\"linux\"",
-            "config.User": "\"65532\"",
-            "config.WorkingDir": "\"/home/nonroot\"",
-            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
-            "created": "\"2026-04-02T00:00:00Z\""
-          }
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "User"
+              ],
+              "value": "\"65532\""
+            },
+            {
+              "path": [
+                "config",
+                "WorkingDir"
+              ],
+              "value": "\"/home/nonroot\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
         },
         "new": {
           "packages": [
@@ -62,14 +96,48 @@
           ],
           "findings": [],
           "system": "debian 13.8",
-          "settings": {
-            "architecture": "\"amd64\"",
-            "os": "\"linux\"",
-            "config.User": "\"65532\"",
-            "config.WorkingDir": "\"/home/nonroot\"",
-            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
-            "created": "\"2026-05-02T00:00:00Z\""
-          }
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "User"
+              ],
+              "value": "\"65532\""
+            },
+            {
+              "path": [
+                "config",
+                "WorkingDir"
+              ],
+              "value": "\"/home/nonroot\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-05-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
         },
         "programs": {
           "gone": []
@@ -78,15 +146,15 @@
           "changed": [
             {
               "path": "/etc/debian_version",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/lib/dpkg/status.d/base-files",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/lib/dpkg/status.d/tzdata.md5sums",
-              "how": "content"
+              "how": "text"
             }
           ],
           "total": 3,

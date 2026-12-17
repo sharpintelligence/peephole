@@ -12,8 +12,9 @@ func TestARebuildWithoutNotesIsExplainedToTheReviewer(t *testing.T) {
 	t.Parallel()
 
 	prompts := func(rebuilt ...int) map[review.Question]review.Prompt {
-		bundle, err := review.NewBundle(facts.Snapshot{}, review.Material{
+		bundle, err := newBundle(facts.Snapshot{}, review.Material{
 			Rebuilt:  rebuilt,
+			Findings: []review.Finding{{Question: review.Migrations, Text: review.RebuildExplained, Basis: "comparison"}},
 			Contents: []review.Content{{Text: "image 1: 1 packages changed their version (name@old..new)", Names: []string{"deb:libc6@2.41-1..2.41-2"}, Total: 1}},
 		})
 		if err != nil {
@@ -55,6 +56,9 @@ func TestARebuildWithoutNotesIsExplainedToTheReviewer(t *testing.T) {
 		if strings.Contains(outside, packages) {
 			t.Errorf("%s: the name of a package stands outside the fence", question)
 		}
+		if strings.Contains(prompt.Text, review.RebuildExplained) {
+			t.Errorf("%s: a question that is asked says that nobody was asked", question)
+		}
 		ordinary := prompts()[question].Text
 		if strings.Contains(ordinary, "have new content under the same tag") || strings.Contains(ordinary, instead) || question == review.Migrations && strings.Contains(ordinary, packages) {
 			t.Errorf("%s speaks of a rebuild that is none", question)
@@ -70,7 +74,7 @@ func TestALongListOfPackagesIsReportedForMigrationsToo(t *testing.T) {
 		"migrations breaking_changes": {Rebuilt: []int{1}, Contents: contents},
 		"breaking_changes":            {Contents: contents},
 	} {
-		bundle, err := review.NewBundle(facts.Snapshot{}, material)
+		bundle, err := newBundle(facts.Snapshot{}, material)
 		if err != nil {
 			t.Fatal(err)
 		}

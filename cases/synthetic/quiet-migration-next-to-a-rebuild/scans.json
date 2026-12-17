@@ -98,14 +98,49 @@
           ],
           "findings": [],
           "system": "ubuntu 24.04",
-          "settings": {
-            "architecture": "\"amd64\"",
-            "os": "\"linux\"",
-            "config.Cmd": "[\"/bin/bash\"]",
-            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
-            "config.Labels.org.opencontainers.image.version": "\"24.04\"",
-            "created": "\"2026-04-02T00:00:00Z\""
-          }
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
         },
         "new": {
           "packages": [
@@ -132,14 +167,49 @@
           ],
           "findings": [],
           "system": "ubuntu 24.04",
-          "settings": {
-            "architecture": "\"amd64\"",
-            "os": "\"linux\"",
-            "config.Cmd": "[\"/bin/bash\"]",
-            "config.Env.PATH": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
-            "config.Labels.org.opencontainers.image.version": "\"24.04\"",
-            "created": "\"2026-05-02T00:00:00Z\""
-          }
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-05-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
         },
         "programs": {
           "gone": []
@@ -148,7 +218,7 @@
           "changed": [
             {
               "path": "/etc/ld.so.cache",
-              "how": "content"
+              "how": "generator"
             },
             {
               "path": "/etc/shadow",
@@ -156,15 +226,15 @@
             },
             {
               "path": "/var/lib/dpkg/info/tar.md5sums",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/lib/dpkg/status",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/log/dpkg.log",
-              "how": "content"
+              "how": "text"
             }
           ],
           "total": 5,

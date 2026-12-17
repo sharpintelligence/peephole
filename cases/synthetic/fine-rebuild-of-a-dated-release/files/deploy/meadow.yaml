@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meadow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meadow
+  template:
+    metadata:
+      labels:
+        app: meadow
+    spec:
+      containers:
+        - name: meadow
+          image: ghcr.io/acme-example/meadow:22.04@sha256:c52a1d5c21a1b7d115540fab56262b0f6e24dad74f514630d091456a725859d3

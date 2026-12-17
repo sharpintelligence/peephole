@@ -24,7 +24,7 @@ func (v *Verdict) RollbackReasons() []facts.RollbackReason {
 	case NotHere:
 		raise(facts.MigrationUnclear, "the update has a migration that the reviewer says does not concern this repository")
 	case Explained:
-		raise(facts.MigrationUnclear, "newer packages explain the update, and what changed inside them is not known")
+		reasons = append(reasons, facts.RollbackReason{Code: facts.MigrationUnclear, Source: "code", Detail: "newer packages explain the update, no reviewer was asked, and what changed inside the packages is not known"})
 	case Unknown:
 		fallthrough
 	default:

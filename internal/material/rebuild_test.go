@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
@@ -88,6 +89,7 @@ func TestWhatDoesNotExplainARebuildIsNamed(t *testing.T) {
 		facts.ProgramsUnknown:     "it is not known which programs are gone",
 		facts.SettingsChanged:     "it is configured differently",
 		facts.SettingsUnknown:     "it is not known whether it is configured differently",
+		facts.SettingsUnfamiliar:  "its configuration has entries that peephole does not know",
 		facts.FilesDiffer:         "files differ that belong to no updated package",
 		facts.FilesUnknown:        "not every file could be compared",
 	} {
@@ -146,6 +148,7 @@ func TestARebuildWithOtherSettingsIsNotPlain(t *testing.T) {
 	}{
 		"same settings":      {&facts.Rebuild{Against: []facts.ImageChange{difference(facts.FilesDiffer, "/app")}}, ""},
 		"other user":         {&facts.Rebuild{Against: []facts.ImageChange{difference(facts.SettingsChanged, `config.User "a".."b"`)}}, `image 1: 1 entries of its configuration changed (name old..new): config.User "a".."b" on linux/amd64`},
+		"unfamiliar setting": {&facts.Rebuild{Against: []facts.ImageChange{difference(facts.SettingsUnfamiliar, `config.user nothing.."b"`)}}, `image 1: 1 entries of its configuration are not known to peephole (name old..new): config.user nothing.."b" on linux/amd64`},
 		"settings not known": {&facts.Rebuild{Against: []facts.ImageChange{difference(facts.SettingsUnknown, "unknown")}}, "image 1: it is not known whether its configuration changed: "},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -216,10 +219,10 @@ func TestCodeAnswersForARebuildOnlyIfItSettlesEveryUpdate(t *testing.T) {
 			if len(reviews.added) != 1 {
 				t.Fatalf("obstacles = %+v", reviews.obstacles)
 			}
-			if slices.ContainsFunc(reviews.added[0].Findings, func(finding review.Finding) bool {
-				return finding.Text == review.RebuildExplained && finding.Answer == ""
-			}) {
-				t.Error("a question that is asked has a finding that says it is not")
+			for _, finding := range reviews.added[0].Findings {
+				if (finding.Text == review.RebuildExplained) != (finding.Basis != "") {
+					t.Errorf("finding %+v does not say which comparison it rests on", finding)
+				}
 			}
 			var answeredNo []review.Question
 			for _, question := range review.Questions() {
@@ -231,5 +234,64 @@ func TestCodeAnswersForARebuildOnlyIfItSettlesEveryUpdate(t *testing.T) {
 				t.Errorf("explained = %v, answered with no = %v, want %v and %v", got, answeredNo, test.explained, test.answered)
 			}
 		})
+	}
+}
+
+func offered(t *testing.T, state store.ReviewState, decision policy.Decision, change func(*facts.UpdateAdvisories)) (*fakeStore, facts.UpdateAdvisories) {
+	t.Helper()
+	update := image("ubuntu", "24.04", "24.04")
+	scans := plainScan([]facts.Update{update})
+	scans.Updates[0].Rebuild = &facts.Rebuild{Rules: 1}
+	change(&scans.Updates[0])
+	reviews := &fakeStore{state: state}
+	if _, err := newDesk(t, &fakeGitHub{base: "b1"}, reviews).Offer(t.Context(), store.Lease{}, decision, facts.Snapshot{Updates: []facts.Update{update}, Advisories: scans}); err != nil {
+		t.Fatal(err)
+	}
+	return reviews, scans.Updates[0]
+}
+
+func TestAddedPackagesAreNamedWhereNobodyIsAsked(t *testing.T) {
+	t.Parallel()
+
+	reviews, scan := offered(t, missing, waiting, func(scan *facts.UpdateAdvisories) {
+		scan.Changes = []facts.ImageChange{difference(facts.PackagesAdded, "deb:openssh-server@1"), difference(facts.PackagesUpdated, "deb:libc6@1..2")}
+	})
+	if len(reviews.added) != 1 || len(reviews.added[0].Findings) != 2 {
+		t.Fatalf("obstacles = %+v", reviews.obstacles)
+	}
+	for _, finding := range reviews.added[0].Findings {
+		if !slices.Equal(finding.Added, []string{"deb:openssh-server@1 on linux/amd64"}) || finding.Basis == "" || finding.Basis != scan.RebuildBasis() {
+			t.Errorf("finding = %+v", finding)
+		}
+	}
+}
+
+func TestARebuildWithMoreChangesThanCanBeNamedNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
+	long := difference(facts.PackagesUpdated, "deb:a@1..2")
+	long.Total = 101
+	for name, change := range map[string]func(*facts.UpdateAdvisories){
+		"packages": func(scan *facts.UpdateAdvisories) { scan.Changes = []facts.ImageChange{long} },
+		"files":    func(scan *facts.UpdateAdvisories) { scan.Rebuild.Harmless = []facts.ImageChange{long} },
+	} {
+		reviews, _ := offered(t, missing, waiting, change)
+		if len(reviews.added) != 0 || len(reviews.obstacles) != 1 || !strings.Contains(reviews.obstacles[0].Detail, "what changed inside an image is cut") {
+			t.Errorf("%s: obstacles = %+v", name, reviews.obstacles)
+		}
+	}
+}
+
+func TestAReviewEndsWhenTheComparisonItRestsOnChanges(t *testing.T) {
+	t.Parallel()
+
+	_, scan := offered(t, missing, waiting, func(*facts.UpdateAdvisories) {})
+	decision := waiting
+	decision.Verdict = &review.Verdict{Findings: []review.Finding{{Question: review.Migrations, Answer: review.Explained, Basis: scan.RebuildBasis()}}}
+	for rules, voided := range map[int]int{1: 0, 2: 1} {
+		reviews, _ := offered(t, store.ReviewState{ReviewID: 5, BaseSHA: "b1"}, decision, func(scan *facts.UpdateAdvisories) { scan.Rebuild.Rules = rules })
+		if reviews.voided != voided {
+			t.Errorf("rules %d: %d voided", rules, reviews.voided)
+		}
 	}
 }

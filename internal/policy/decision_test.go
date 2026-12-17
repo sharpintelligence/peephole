@@ -156,6 +156,8 @@ func compiledRefusals() []refusal {
 		{"registry never asked", policy.RegistryUnreachable, policy.Hold, release(func(r *facts.Release) { r.Availability = "" })},
 		{"version deleted", policy.ReleaseMissing, policy.Hold, release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		{"version yanked", policy.ReleaseWithdrawn, policy.Hold, release(func(r *facts.Release) { r.Withdrawn = "yanked" })},
+		{"newer release of the line", policy.NewerRelease, policy.Hold, release(func(r *facts.Release) { r.Newer = []facts.NewerTag{{Version: "1.2.5"}} })},
+		{"no list of tags", policy.TagsUnlisted, policy.Hold, release(func(r *facts.Release) { r.TagsListed = false })},
 		{"quick follow-up release", policy.ReleaseSuperseded, policy.Hold, release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "1.2.5", now.Add(-day) })},
 		{"quick follow-up release after the soak", policy.QuicklyReplaced, policy.NeedsPerson, release(func(r *facts.Release) { r.SupersededBy = "1.2.5" })},
 		{"digest of something else", policy.ContentMismatch, policy.NeedsPerson, release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
@@ -236,10 +238,18 @@ func TestADecisionSaysWhatNoReviewerWasAsked(t *testing.T) {
 	t.Parallel()
 
 	verdict := goodVerdict()
-	verdict.Findings = []review.Finding{{Question: review.Migrations, Answer: review.Explained, Text: review.RebuildExplained, Detail: "ubuntu 24.04"}}
-	decision := parse(t, policyText).Evaluate(goodSnapshot(), verdict, now)
+	snapshot := goodSnapshot()
+	snapshot.Advisories.Updates[0].Rebuild = &facts.Rebuild{Rules: 1}
+	verdict.Findings = []review.Finding{{Question: review.Migrations, Answer: review.Explained, Text: review.RebuildExplained, Detail: "ubuntu 24.04", Basis: snapshot.Advisories.Updates[0].RebuildBasis()}}
+	decision := parse(t, policyText).Evaluate(snapshot, verdict, now)
 	if decision.Outcome != policy.Merge || !slices.Contains(decision.Notes, "no reviewer was asked about migrations: "+review.RebuildExplained+" (ubuntu 24.04)") {
 		t.Errorf("outcome %s, notes %q", decision.Outcome, decision.Notes)
+	}
+
+	snapshot.Advisories.Updates[0].Rebuild.Against = []facts.ImageChange{{Kind: facts.SettingsChanged, Names: []string{"config.User"}, Total: 1}}
+	decision = parse(t, policyText).Evaluate(snapshot, verdict, now)
+	if decision.Outcome != policy.Hold || !slices.Equal(codes(decision), []policy.Code{policy.VerdictStale}) || !strings.Contains(decision.Reasons[0].Detail, "ubuntu 24.04") || !decision.AwaitsReview() {
+		t.Errorf("the verdict outlived its comparison: %+v", decision)
 	}
 }
 

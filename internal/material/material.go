@@ -32,6 +32,7 @@ const (
 	searchFailed    = "the repository could not be searched again for what belongs together with this change"
 	searchUnknown   = "it is not known which state of the repository the reviewer saw"
 	searchDiffers   = "the base branch changed what the reviewer was shown, so the change is reviewed again"
+	comparisonEnded = "the images were compared again with another result, so the change is reviewed again"
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 )
 
@@ -103,6 +104,8 @@ func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Dec
 	switch {
 	case state.Missing:
 		return d.open(ctx, lease, decision, snapshot)
+	case reviewed && len(decision.Verdict.EndedComparisons(snapshot.Advisories)) > 0:
+		return decision.WithoutApproval(comparisonEnded), d.Store.VoidReview(ctx, lease, state.ReviewID)
 	case reviewed:
 		return d.searchAgain(ctx, lease, decision, snapshot, state)
 	case decision.Outcome == policy.Merge:
@@ -127,7 +130,8 @@ func (d *Desk) refuse(ctx context.Context, lease store.Lease, decision policy.De
 // Obstacles no reviewer is asked. Unknown says why it is not known what the
 // merge will contain, and then nothing else is set.
 type Preparation struct {
-	Bundle    review.Bundle
+	Material  review.Material
+	Bundles   []review.Bundle
 	Obstacles []review.Obstacle
 	Unknown   string
 
@@ -152,7 +156,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	}
 	material.Mentions, material.Mounted = found.Mentions, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
-	bundle, err := review.NewBundle(snapshot, material)
+	bundles, err := review.NewBundles(snapshot, material)
 	if err != nil {
 		return Preparation{}, err
 	}
@@ -160,7 +164,7 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	if err != nil {
 		return Preparation{}, err
 	}
-	return Preparation{Bundle: bundle, Obstacles: slices.Concat(found.LeftBehind, bundle.Obstacles()), proofs: proofs, search: digest, baseSHA: found.baseSHA}, nil
+	return Preparation{Material: material, Bundles: bundles, Obstacles: slices.Concat(found.LeftBehind, review.Obstacles(bundles)), proofs: proofs, search: digest, baseSHA: found.baseSHA}, nil
 }
 
 func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
@@ -179,7 +183,7 @@ func (d *Desk) open(ctx context.Context, lease store.Lease, decision policy.Deci
 	if obstacles := prepared.Obstacles; len(obstacles) > 0 {
 		return decision.WithObstacles(obstacles), d.Store.AddObstacles(ctx, lease, snapshot, obstacles, d.Sources)
 	}
-	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Bundle.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
+	return decision, d.Store.AddReview(ctx, lease, snapshot, store.Prepared{Material: prepared.Material, Sources: d.Sources, Search: prepared.search, BaseSHA: prepared.baseSHA})
 }
 
 // searchAgain compares what the repository says now with what the reviewer
@@ -233,7 +237,7 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
 			continue
 		}
-		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, rebuildOf(snapshot, update), index+1, &material)
+		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)
 		if err != nil {
 			return review.Material{}, nil, err
 		}

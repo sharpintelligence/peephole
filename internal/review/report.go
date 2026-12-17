@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -228,6 +229,56 @@ func (b Bundle) Receive(data []byte) (Report, error) {
 		return report, err
 	}
 	return report, report.CheckPlaces(b.Material.Mentions)
+}
+
+// Combine joins the verdicts on the parts of one change, of which there is at
+// least one. An objection in any of them is one in the result, and a question
+// has nothing against a merge only if no part has. Summaries and models are
+// shortened where they do not fit.
+func Combine(parts []Report) Report {
+	combined := parts[0]
+	combined.Answers = maps.Clone(combined.Answers)
+	combined.Unchecked = slices.Clone(combined.Unchecked)
+	models, summaries := []string{combined.Model}, []string{combined.Summary}
+	for _, part := range parts[1:] {
+		if part.Recommendation != Approve {
+			combined.Recommendation = part.Recommendation
+		}
+		combined.Risk = mostSevere(risksBySeverity, combined.Risk, part.Risk)
+		for question, answer := range part.Answers {
+			earlier, answered := combined.Answers[question]
+			if answered {
+				answer.Reply = mostSevere(question.repliesBySeverity(), earlier.Reply, answer.Reply)
+				answer.Claims = slices.Concat(earlier.Claims, answer.Claims)
+			}
+			combined.Answers[question] = answer
+		}
+		for _, entry := range part.Unchecked {
+			if !slices.Contains(combined.Unchecked, entry) {
+				combined.Unchecked = append(combined.Unchecked, entry)
+			}
+		}
+		if !slices.Contains(models, part.Model) {
+			models = append(models, part.Model)
+		}
+		summaries = append(summaries, part.Summary)
+	}
+	combined.Model = safetext.Line(strings.Join(models, ", "), maxModelLength)
+	combined.Summary = safetext.Line(strings.Join(summaries, " "), maxSummaryLength)
+	return combined
+}
+
+var risksBySeverity = []Risk{HighRisk, MediumRisk, LowRisk}
+
+func (q Question) repliesBySeverity() []Reply {
+	return []Reply{q.SpeaksAgainst(), Unknown, NotHere, q.AllowsMerge()}
+}
+
+func mostSevere[Value comparable](bySeverity []Value, first, second Value) Value {
+	if slices.Index(bySeverity, second) < slices.Index(bySeverity, first) {
+		return second
+	}
+	return first
 }
 
 // VerdictOn returns the verdict a report gives on a change.

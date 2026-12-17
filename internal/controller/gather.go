@@ -61,6 +61,7 @@ type Modules interface {
 type Ledger interface {
 	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
+	SeenWithout(ctx context.Context, update facts.Update, newer []string, age time.Duration) (map[string]time.Time, error)
 }
 
 // Enricher adds facts another component established, such as an advisory
@@ -330,6 +331,9 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 		if err := g.addSightings(ctx, update); err != nil {
 			return err
 		}
+		if err := g.dateNewer(ctx, update); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -347,8 +351,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if release.ServedDigest == "" && release.Availability != facts.Missing {
 		return nil
 	}
-	age := min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
-	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: age}); err != nil {
+	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(*release)}); err != nil {
 		return err
 	}
 	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
@@ -368,6 +371,31 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
 	}
 	return nil
+}
+
+// dateNewer records which newer tags the registry listed, and notes when it was last seen without them.
+func (g gatherer) dateNewer(ctx context.Context, update *facts.Update) error {
+	if !update.Release.TagsListed {
+		return nil
+	}
+	newer := slices.Clone(update.Release.Newer)
+	names := []string{}
+	for _, tag := range newer {
+		names = append(names, tag.Version)
+	}
+	absent, err := g.ledger.SeenWithout(ctx, *update, names, g.ageOf(update.Release))
+	if err != nil {
+		return err
+	}
+	for index := range newer {
+		newer[index].AbsentAt = absent[newer[index].Version]
+	}
+	update.Release.Newer = newer
+	return nil
+}
+
+func (g gatherer) ageOf(release facts.Release) time.Duration {
+	return min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
 }
 
 // identify remembers which repository the name of an action stands for. The

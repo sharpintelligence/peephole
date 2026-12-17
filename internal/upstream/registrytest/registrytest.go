@@ -3,6 +3,7 @@
 package registrytest
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +20,9 @@ import (
 
 // Host is the name under which Client reaches the registry. It can be written in any case.
 const Host = "example.com"
+
+// TagsPath is what Fail calls the list of tags. Requests leaves it out.
+const TagsPath = "/tags/list"
 
 // Registry serves one repository. Every other path is missing.
 type Registry struct {
@@ -116,10 +121,30 @@ func (r *Registry) Requests() []string {
 	return made
 }
 
+// listTags answers with one tag a page, and names the next page like GitHub's registry does.
+func (r *Registry) listTags(writer http.ResponseWriter, request *http.Request) {
+	if status := cmp.Or(r.failing[TagsPath], r.failing[""]); status != 0 {
+		writer.WriteHeader(status)
+		return
+	}
+	tags := slices.Sorted(maps.Keys(r.tags))
+	last := request.URL.Query().Get("last")
+	tags = slices.DeleteFunc(tags, func(tag string) bool { return tag <= last })
+	page := tags[:min(1, len(tags))]
+	if len(tags) > len(page) {
+		writer.Header().Set("Link", `<`+request.URL.Path+`?last=`+url.QueryEscape(page[0])+`&n=1>; rel="next"`)
+	}
+	_ = json.NewEncoder(writer).Encode(map[string]any{"name": r.repository, "tags": page})
+}
+
 // ServeHTTP implements http.Handler.
 func (r *Registry) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
+	if request.URL.Path == "/v2/"+r.repository+TagsPath {
+		r.listTags(writer, request)
+		return
+	}
 	reference, found := strings.CutPrefix(request.URL.Path, "/v2/"+r.repository+"/manifests/")
 	r.requests = append(r.requests, request.Method+" "+reference)
 	for failing, status := range maps.All(r.failing) {

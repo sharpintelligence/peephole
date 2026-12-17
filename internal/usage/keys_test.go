@@ -65,6 +65,7 @@ func TestOnlyKnownKeysOfAKustomizationAreTakenAsTheyRead(t *testing.T) {
 		"merge":              {"resources: [pod.yaml]\nconfigMapGenerator: [{name: conf, behavior: merge, files: [x.conf]}]", append(shownFile, keys("base/kustomization.yaml", "configMapGenerator conf, key behavior")...)},
 		"replace of another": {baseText[:len(baseText)-2] + ", {name: other, behavior: replace}]", append(shownFile, keys("base/kustomization.yaml", "configMapGenerator other, key behavior")...)},
 		"create":             {"resources: [pod.yaml]\nconfigMapGenerator: [{name: conf, behavior: create, files: [x.conf]}]", shownFile},
+		"labels with fields": {baseText + "labels: [{pairs: {a: b}, includeSelectors: true}, {pairs: {name: two}, fields: [{path: spec/volumes/configMap}]}]\n", append(shownFile, keys("base/kustomization.yaml", "labels, key fields")...)},
 		"unknown in a map":   {"resources: [pod.yaml]\nconfigMapGenerator: [{name: conf, later: 1, files: [x.conf]}]", append(shownFile, keys("base/kustomization.yaml", "configMapGenerator conf, key later")...)},
 		"cannot be read":     {"resources: [", []usage.Mount{{Path: "ConfigMap conf", Reason: usage.NotGenerated}, {Path: "base/kustomization.yaml", Reason: "not followed: it cannot be read"}}},
 		"two documents":      {baseText + "---\na: 1", []usage.Mount{{Path: "ConfigMap conf", Reason: usage.NotGenerated}, {Path: "base/kustomization.yaml", Reason: "not followed: it cannot be read"}}},
@@ -108,6 +109,7 @@ func TestKustomizeItselfAgreesWithTheKnownKeys(t *testing.T) {
 		"generatorOptions: {disableNameSuffixHash: true, immutable: true, labels: {a: b}, annotations: {c: d}}\n": true,
 		"sortOptions: {order: fifo}\nbuildMetadata: [originAnnotations]\n":                                        true,
 		"resources: [pod.yaml, second.yaml, scaled.yaml]\nreplicas: [{name: scaled, count: 3}]\n":                 true,
+		"labels: [{pairs: {name: two}, fields: [{path: spec/volumes/configMap, kind: Pod}]}]\n":                   false,
 		"components: [../extra]\n":    false,
 		"transformers: [move.yaml]\n": false,
 		"patches: [{target: {kind: Pod}, patch: '- {op: replace, path: /spec/containers/0/volumeMounts/0/mountPath, value: /elsewhere}'}]\n":                                       false,
@@ -115,7 +117,7 @@ func TestKustomizeItselfAgreesWithTheKnownKeys(t *testing.T) {
 		"patchesStrategicMerge: ['{apiVersion: v1, kind: Pod, metadata: {name: web}, spec: {volumes: [{name: c, configMap: null, emptyDir: {}}]}}']\n":                             false,
 		"replacements: [{source: {kind: Pod, name: web, fieldPath: metadata.name}, targets: [{select: {kind: Pod}, fieldPaths: [spec.containers.0.volumeMounts.0.mountPath]}]}]\n": false,
 	} {
-		t.Run(strings.SplitN(text, ":", 2)[0], func(t *testing.T) {
+		t.Run(strings.TrimSpace(text), func(t *testing.T) {
 			t.Parallel()
 
 			files := maps.Clone(others)

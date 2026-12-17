@@ -210,7 +210,8 @@ func TestNotesAreQuotedAndLimited(t *testing.T) {
 func TestTheCommentSaysWhenNewerPackagesExplainARebuild(t *testing.T) {
 	t.Parallel()
 
-	const line = "newer packages of the same distribution release explain every difference to the old image; what changed inside them is not known, nor whether the image lists its packages honestly"
+	const line = "newer or added packages of the same distribution release explain every difference to the old image; not known is what changed inside them, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed\n  - 12 packages were added: `deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1, deb:a@1` and 2 more\n"
+	changes := []facts.ImageChange{{Kind: facts.PackagesUpdated, Names: []string{"deb:b@1..2"}, Total: 1}, {Kind: facts.PackagesAdded, Names: slices.Repeat([]string{"deb:a@1"}, 12), Total: 12}}
 	for name, test := range map[string]struct {
 		rebuild *facts.Rebuild
 		want    bool
@@ -219,7 +220,7 @@ func TestTheCommentSaysWhenNewerPackagesExplainARebuild(t *testing.T) {
 		"not explained": {&facts.Rebuild{Against: []facts.ImageChange{{Kind: facts.FilesDiffer}}}, false},
 		"not a rebuild": {nil, false},
 	} {
-		snapshot := facts.Snapshot{Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.UpdateKey{Package: "ubuntu"}, Rebuild: test.rebuild}}}}
+		snapshot := facts.Snapshot{Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.UpdateKey{Package: "ubuntu"}, Rebuild: test.rebuild, Changes: changes}}}}
 		if text := comment.Render(policy.Decision{}, snapshot).Numbered(1); strings.Contains(text, line) != test.want {
 			t.Errorf("%s: %s", name, text)
 		}
@@ -236,8 +237,8 @@ func TestTheCommentSaysWhatNobodyWasAsked(t *testing.T) {
 	}}
 	text := comment.Render(policy.Decision{Notes: verdict.NotAsked()}, facts.Snapshot{}).Numbered(1)
 	for _, want := range []string{
-		"no reviewer was asked about migrations and breaking_changes: what changed inside the newer packages is not known, nor whether the image lists its packages honestly; ",
-		"established is that every difference between the two images comes from newer packages of the same distribution release",
+		"no reviewer was asked about migrations and breaking_changes: not known is what changed inside the newer or added packages, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed; ",
+		"established is that the distribution release is the same and every other difference is one that every build makes",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q is missing in\n%s", want, text)

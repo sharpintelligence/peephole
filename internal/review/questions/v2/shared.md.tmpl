@@ -13,6 +13,12 @@ BEGIN UNTRUSTED {{.Fence}}
 {{.Update}}
 END UNTRUSTED {{.Fence}}
 {{end}}
+{{define "newer"}}{{if .Newer}}
+Higher versions of the same line that the registry also lists, numbered as in the update:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Newer}}
+END UNTRUSTED {{.Fence}}
+{{end}}{{end}}
 {{define "diff"}}
 The diff:
 BEGIN UNTRUSTED {{.Fence}}
@@ -20,7 +26,8 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}
 {{define "notes"}}
-Release notes, each with its source:
+Release notes, each with its source:{{if gt .Parts 1}}
+All of them together do not fit here, so this question is asked {{.Parts}} times, each time with the notes of other releases, and code combines the answers. This is part {{.Part}} of {{.Parts}}. Judge the notes of this part only. That the other releases are not shown is no reason to answer "unknown".{{end}}
 BEGIN UNTRUSTED {{.Fence}}
 {{.Notes}}
 END UNTRUSTED {{.Fence}}
@@ -56,12 +63,13 @@ Other Compose files, and patches, components and overlays of kustomize, can add,
 {{define "rebuilt"}}{{if .Rebuilt}}
 These have new content under the same tag and no release notes: {{.Rebuilt}}. That is not a gap. Code compared the old and the new image for every platform that is scanned, and what it found stands in place of notes. It has established for each of them:
 - The release of the distribution is the same.
-- Every package is still there, and none has a lower version in the order of its distribution. None has another major or minor version, except for versions that are dates, and systemd.
+- Every package is still there, and none has a lower version in the order of its distribution. None has another epoch, major or minor version, except for versions that are dates, and systemd. Packages that are new are listed.
 - No program is gone.
 - The configuration (user, entrypoint, command, variables, ports, volumes and every other entry) is the same, apart from entries that only describe the build.
-- No file outside the updated packages differs, apart from those that every build of an image writes anew.
+- Every file of an updated or new package has the checksum that the package database of the image lists.
+- No other file differs, apart from those that every build of an image writes anew. Code has read them and found what is expected there.
 
-It has not established what changed inside the packages that have another version, or that their files are the ones the distribution published: the image itself says which files belong to a package. Extended attributes of files, such as the capabilities of a program, were not compared.
+It has not established what changed inside the packages that have another version, what a new package does, or that any of their files are the ones the distribution published: the package database is part of the image, and whoever publishes it can change both. Extended attributes of files, such as the capabilities of a program, were not compared.
 {{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:

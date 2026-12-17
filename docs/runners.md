@@ -122,10 +122,14 @@ peephole remembers what each of these git tags pointed to when it was first used
 
 | | |
 | --- | --- |
-| Established | Every difference between the two images comes from newer packages of the same distribution release, or is one that every build makes |
-| Not established | What changed inside those packages, and whether the image lists its packages honestly |
+| Established | The distribution release is the same. Every difference comes from newer or added packages, or is one that every build makes. |
+| Not established | What changed inside those packages, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed |
 
-The finding has the answer `explained` instead of `no`. The decision in the log and the comment repeat what is and what is not established, and a [rollback](rollback.md) counts as uncertain. If another image or action of the same update needs its release notes read, all questions are asked, and the prompts say what code established about the rebuild.
+The finding has the answer `explained` instead of `no`. The decision in the log and the comment repeat what is and what is not established and name the packages that were added, and a [rollback](rollback.md) counts as uncertain.
+
+The answer holds only for the comparison it rests on. `basis` in the finding identifies its result and the version of the rules. The images are compared again while the update waits, and before an approval counts the result has to be the same. If it is not, or the rules became stricter, the verdict ends with the reason `verdict-stale` and the update starts again.
+
+If another image or action of the same update needs its release notes read, all questions are asked, and the prompts say what code established about the rebuild.
 
 It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, no package has a new major version, and its configuration is the same. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
@@ -156,6 +160,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "bundle": {
     "bundle_version": 1,
     "questions_version": 2,
+    "part": 1,
+    "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
     "material": {
       "diff": [{"path": "deploy/web.yaml", "patch": "…"}],
@@ -172,10 +178,10 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 ```
 
 ```json
-{"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
+{"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z", "parts_left": 0}
 ```
 
-`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
@@ -186,26 +192,38 @@ For an action these are the steps that use it, the job of each without its other
 - In a Compose file: bind mounts, `configs` and environment files (`env_file`) of the service. Paths are read from the directory of the file.
 - In a workload: ConfigMaps that it mounts or takes variables from, if a kustomization in the same directory lists the workload and generates them from files.
 
-Each file is shown whole or not at all. A file encrypted with SOPS, age, git-crypt or Ansible Vault is never shown; each has its own mark. A file that a Compose file declares under `secrets`, or a kustomization under `secretGenerator`, is not shown either, whichever way the container gets it, unless the declared path has a variable or leads through a link. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
+Each file is shown whole or not at all. A file encrypted with SOPS, age, git-crypt or Ansible Vault is never shown; each has its own mark. A file that a Compose file declares under `secrets`, or a kustomization under `secretGenerator`, is not shown either, whichever way the container gets it, unless the declared path has a variable or leads through a link. The path counts from the directory of its own file and from that of every Compose file above it. **Every other file is shown as it is, also with a password in it.** peephole does not guess what is a secret.
 
 What was found and is not shown, or not followed, is listed with the reason in `withheld`:
 
 - a path that is outside the repository, depends on a variable, leads through a link or is not there,
 - a link, a file that is not text, a directory whose files do not fit together, and what a Compose file declares under `secrets`,
 - a service that takes settings or volumes from another one (`extends`, `volumes_from`) and has the image on either side, and `include`,
-- every key of the Compose file, of the service or of the kustomization beside the workload that is not on a list of keys known to leave alone what is mounted, such as `develop`, `patches` or `components`, or a ConfigMap generator with a `behavior` other than `create`. A key that peephole does not know is listed too,
+- every key of the Compose file, of the service or of the kustomization beside the workload that is not on a list of keys known to leave alone what is mounted, such as `develop`, `patches` or `components`, `labels` with `fields`, or a ConfigMap generator with a `behavior` other than `create`. A key that peephole does not know is listed too,
 - a kustomization elsewhere that builds on the directory or file with the image, and a Compose file that can be used together with this one: one that names it, or one above, beside or below it with the same service.
 
 These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
 
 **The reviewer and its model see the files as they are in the repository.** peephole hides no values in what it shows, so a secret written in plain text into a watched repository reaches both. Keep secrets in encrypted files or in a secret store.
 
+### Long release notes
+
+Release notes that do not fit one prompt (48 KiB) are divided into parts of whole releases. Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and the questions about release notes. `companion_pins` is asked only with the first part. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
+
+peephole combines the answers. A hold on any part is a hold on the update and ends the review. There is an approval only when every part has one, and it lasts from the first of them. It ends when the token of any runner that gave a part is revoked. If that happens before all parts are done, its parts are asked again. An approval of a part that is older than [`verdict_lifetime`](configuration.md) is asked again too, the others stay. So that lifetime must be longer than four reviews take. Different runners can review different parts.
+
+**A runner does not have to know about this.** One that claims what is listed and answers what the bundle asks, like `run-reviewer` with any command, reviews one part after the other. Only a runner that never claims a review twice leaves such an update unfinished.
+
+While you upgrade from a version without parts and a replica of it still runs, the database refuses its approvals of a part. If it hands out such a review itself, the notes are cut as before and the reviewer is told to answer `unknown`. That usually becomes a hold, which is final for the commit.
+
+An update that needs more than 4 parts, or has a release that does not fit by itself, goes to a person.
+
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.

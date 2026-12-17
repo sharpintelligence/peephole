@@ -72,7 +72,7 @@ func goodSnapshot() facts.Snapshot {
 		Updates: []facts.Update{{
 			Datasource: facts.Container, Package: "registry.example/acme/web", OldVersion: "1.2.3", NewVersion: "1.2.4", NewDigest: "sha256:new",
 			Kind: version.Patch, Files: []string{"deploy/web.yaml"},
-			Release: facts.Release{Availability: facts.Available, PublishedAt: &published, FirstSeenAt: now.Add(-20 * day), CheckedAt: now, Content: facts.ContentMatches},
+			Release: facts.Release{Availability: facts.Available, PublishedAt: &published, FirstSeenAt: now.Add(-20 * day), CheckedAt: now, Content: facts.ContentMatches, TagsListed: true},
 		}},
 		Checks: []facts.Check{{Name: "test", AppID: ciApp, State: facts.CheckPassed}, {Name: "docs", AppID: ciApp, State: facts.CheckSkipped}},
 	}

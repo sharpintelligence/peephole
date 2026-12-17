@@ -64,9 +64,12 @@ ADD --checksum=sha256:819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00
 
 FROM scanners-${TARGETARCH} AS scanner-archives
 
-FROM build AS scanners
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS scanners
 COPY --from=scanner-archives / /archives/
 RUN mkdir -p /out/scanners /out/work && tar -xzf /archives/syft.tar.gz -C /out/scanners syft && tar -xzf /archives/grype.tar.gz -C /out/scanners grype
+
+FROM scratch AS scan-tools
+COPY --from=scanners /out/scanners/ /
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS scan-worker
 COPY --from=scanners /out/scanners/ /usr/local/bin/

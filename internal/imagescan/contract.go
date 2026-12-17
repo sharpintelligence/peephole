@@ -26,6 +26,7 @@ const (
 	maxImages        = 8
 	maxPrograms      = 50_000
 	maxSettings      = 2000
+	maxSettingDepth  = 4
 	maxFiles         = 2000
 	maxAddressLength = 2000
 	maxScannerLength = 100
@@ -45,7 +46,6 @@ var (
 	identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,99}$`)
 	packagePattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:.`)
 	fixStates         = []facts.FixState{facts.FixAvailable, facts.NoFix, facts.WillNotFix, facts.FixUnknown}
-	fileChanges       = []rootfs.ChangeKind{rootfs.Added, rootfs.Removed, rootfs.OtherContent, rootfs.OtherProperties, rootfs.OtherDates, rootfs.OtherComments}
 	severities        = []facts.Severity{facts.Critical, facts.High, facts.Moderate, facts.Low, facts.Unrated}
 )
 
@@ -200,7 +200,7 @@ func validPrograms(programs advisory.Programs) bool {
 func validFiles(files advisory.ChangedFiles) bool {
 	return len(files.Changed) <= maxFiles && files.Total >= len(files.Changed) && files.Replaced >= 0 &&
 		!slices.ContainsFunc(files.Changed, func(change rootfs.FileChange) bool {
-			return !printable(change.Path, maxNameLength) || !slices.Contains(fileChanges, change.How)
+			return !printable(change.Path, maxNameLength) || !slices.Contains(rootfs.ChangeKinds, change.How)
 		})
 }
 
@@ -214,8 +214,8 @@ func validateContents(contents advisory.Contents) error {
 	if len(contents.Settings) > maxSettings {
 		return fmt.Errorf("%w: %d settings", ErrInvalid, len(contents.Settings))
 	}
-	for name, value := range contents.Settings {
-		if !printable(name, maxNameLength) || !printable(value, maxNameLength) {
+	for _, setting := range contents.Settings {
+		if !validPath(setting.Path) || !printable(setting.Value, maxNameLength) {
 			return fmt.Errorf("%w: setting", ErrInvalid)
 		}
 	}
@@ -232,6 +232,10 @@ func validateContents(contents advisory.Contents) error {
 		}
 	}
 	return nil
+}
+
+func validPath(path []string) bool {
+	return len(path) > 0 && len(path) <= maxSettingDepth && !slices.ContainsFunc(path, func(name string) bool { return !optional(name) })
 }
 
 func optional(text string) bool {

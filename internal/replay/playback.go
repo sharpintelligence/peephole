@@ -13,6 +13,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/upstream"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
@@ -174,8 +175,36 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
-		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy,
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release),
 	}, nil
+}
+
+// listsTags reports whether production looks at the tags next to a version.
+func listsTags(update facts.Update, availability facts.Availability) bool {
+	return update.Datasource == facts.Container && availability == facts.Available && version.HasLine(update.NewVersion)
+}
+
+func newerTags(release Release) []facts.NewerTag {
+	var names []string
+	absent := map[string]time.Time{}
+	for _, other := range release.Tags {
+		names, absent[other.Tag] = append(names, other.Tag), other.AbsentAt
+	}
+	var found []facts.NewerTag
+	for _, name := range version.NewerInLine(release.Version, names) {
+		found = append(found, facts.NewerTag{Version: name, AbsentAt: absent[name]})
+	}
+	return found
+}
+
+// SeenWithout implements controller.Ledger. The case says when each tag was missing.
+func (p *playback) SeenWithout(_ context.Context, update facts.Update, _ []string, _ time.Duration) (map[string]time.Time, error) {
+	release, err := p.find(update)
+	absent := map[string]time.Time{}
+	for _, other := range release.Tags {
+		absent[other.Tag] = other.AbsentAt
+	}
+	return absent, err
 }
 
 // Observe adds what the registry serves at the moment of the case to what

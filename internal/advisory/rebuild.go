@@ -20,28 +20,73 @@ const (
 	noEntry       = "nothing"
 	notKnown      = "unknown"
 	moreFiles     = "%d more files differ"
-	labelPrefix   = "config.Labels."
+	pathSeparator = "\x00"
+	noEpoch       = "0"
+
+	topLevel   = 1
+	belowStart = 2
 )
 
+// rebuildRules is the version of what this file and the worker's comparison
+// accept. Raising it ends every answer that rests on an earlier version.
+const rebuildRules = 1
+
 // harmlessSettings describe how and where an image was built, and nothing
-// that a container gets. Every other setting counts, also an unfamiliar one.
+// that a container gets. Every other setting counts.
 var harmlessSettings = []string{
-	"created", "container", "docker_version", "config.Hostname", "config.Image",
-	labelPrefix + "org.opencontainers.image.base.digest", labelPrefix + "org.opencontainers.image.created", labelPrefix + "org.opencontainers.image.revision",
+	settingKey("created"), settingKey("container"), settingKey("docker_version"),
+	settingKey(rootfs.ConfigurationKey, "Hostname"), settingKey(rootfs.ConfigurationKey, "Image"),
+	settingKey(rootfs.ConfigurationKey, rootfs.LabelsKey, "org.opencontainers.image.base.digest"),
+	settingKey(rootfs.ConfigurationKey, rootfs.LabelsKey, "org.opencontainers.image.created"),
+	settingKey(rootfs.ConfigurationKey, rootfs.LabelsKey, "org.opencontainers.image.revision"),
 }
 
-// harmlessFiles are written anew by every build of an image. What the
-// databases among them say about packages is compared as packages.
-var harmlessFiles = []string{
-	"/etc/cloud/build.info", "/etc/ld.so.cache", "/lib/apk/db/installed",
-	"/var/cache/debconf/config.dat-old", "/var/cache/debconf/templates.dat-old", "/var/cache/debconf/tmp.ci", "/var/cache/ldconfig/aux-cache",
-	"/var/lib/dpkg/available", "/var/lib/dpkg/status", "/var/lib/dpkg/status-old",
-	"/var/log/alternatives.log", "/var/log/apt/eipp.log.xz", "/var/log/apt/history.log", "/var/log/apt/term.log", "/var/log/bootstrap.log", "/var/log/dpkg.log",
+// familiarSettings are the entries an image can have, in exactly this
+// spelling. Some programs also read others, such as user for User.
+var familiarSettings = []string{
+	"architecture", "author", "container", "created", "docker_version", "os", "os.features", "os.version", "variant",
+}
+
+// familiarStart are those below config.
+var familiarStart = []string{
+	"ArgsEscaped", "AttachStderr", "AttachStdin", "AttachStdout", "Cmd", "Domainname", "Entrypoint", "ExposedPorts", "Healthcheck", "Hostname", "Image",
+	"MacAddress", "NetworkDisabled", "OnBuild", "OpenStdin", "Shell", "StdinOnce", "StopSignal", "StopTimeout", "Tty", "User", "Volumes", "WorkingDir",
+}
+
+// absentValues mean the same as no entry.
+var absentValues = []string{"null", `""`, "[]", "{}", "false"}
+
+// harmlessFiles are written anew by every build of an image, with what has to
+// be known about their content. What the databases among them say about
+// packages is compared as packages.
+var harmlessFiles = map[string]rootfs.ChangeKind{
+	"/etc/apt/sources.list.d/debian.sources": rootfs.OtherComments,
+	"/etc/cloud/build.info":                  rootfs.OtherText,
+	"/etc/ld.so.cache":                       rootfs.OtherGenerator,
+	"/etc/shadow":                            rootfs.OtherDates,
+	"/etc/shadow-":                           rootfs.OtherDates,
+	"/lib/apk/db/installed":                  rootfs.OtherText,
+	"/var/cache/debconf/config.dat-old":      rootfs.OtherText,
+	"/var/cache/debconf/templates.dat-old":   rootfs.OtherText,
+	"/var/cache/ldconfig/aux-cache":          rootfs.OtherLibraryScan,
+	"/var/lib/dpkg/available":                rootfs.OtherText,
+	"/var/lib/dpkg/status":                   rootfs.OtherText,
+	"/var/lib/dpkg/status-old":               rootfs.OtherText,
+	"/var/log/alternatives.log":              rootfs.OtherText,
+	"/var/log/apt/eipp.log.xz":               rootfs.OtherArchive,
+	"/var/log/apt/history.log":               rootfs.OtherText,
+	"/var/log/apt/term.log":                  rootfs.OtherText,
+	"/var/log/bootstrap.log":                 rootfs.OtherText,
+	"/var/log/dpkg.log":                      rootfs.OtherText,
 }
 
 // packageRecord matches what dpkg keeps about one package, and the files a
-// distroless image has in its place.
-var packageRecord = regexp.MustCompile(`^/var/lib/dpkg/(?:info/([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9]+)?\.(?:conffiles|config|list|md5sums|postinst|postrm|preinst|prerm|shlibs|symbols|templates|triggers)|status\.d/([a-z0-9][a-z0-9+.-]*?)(?:\.md5sums)?)$`)
+// distroless image has in its place. The scripts of a package are programs, so
+// they are not among them.
+var packageRecord = regexp.MustCompile(`^/var/lib/dpkg/(?:info/([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9]+)?\.(?:conffiles|list|md5sums|shlibs|symbols|templates|triggers)|status\.d/([a-z0-9][a-z0-9+.-]*?)(?:\.md5sums)?)$`)
+
+// plainName matches a name that needs no quotes next to others.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // fixesInSecondNumber are source packages whose minor version counts fixes, so
 // that a release of a distribution moves it: Debian 13 went from systemd 257.7
@@ -69,7 +114,7 @@ func JudgeRebuild(images []Image) *facts.Rebuild {
 	if len(images) == 0 {
 		return nil
 	}
-	result := &facts.Rebuild{}
+	result := &facts.Rebuild{Rules: rebuildRules}
 	for _, image := range images {
 		found := rebuildFindings{platform: image.Platform, against: map[facts.ImageChangeKind][]string{}, harmless: map[facts.ImageChangeKind][]string{}}
 		found.judgeSystem(image)
@@ -139,11 +184,14 @@ func (r rebuildFindings) judgePackages(image Image) {
 	}
 }
 
-// changesSeries reports whether the major or minor version is another one. A
+// changesSeries reports whether the epoch, the major or the minor version is another one. A
 // distribution keeps both within a release and only adds fixes, so such a
 // package probably comes from elsewhere, and its tag names no version of it. A
 // version that starts with a year is a date.
 func changesSeries(origin, old, current string) bool {
+	if epochOf(old) != epochOf(current) {
+		return true
+	}
 	before, after := versionNumber.FindStringSubmatch(withoutEpoch(old)), versionNumber.FindStringSubmatch(withoutEpoch(current))
 	if before == nil || after == nil {
 		return true
@@ -157,6 +205,14 @@ func changesSeries(origin, old, current string) bool {
 	return oldMajor != newMajor || before[2] != after[2] && !slices.Contains(fixesInSecondNumber, source)
 }
 
+func epochOf(version string) string {
+	epoch, _, _ := strings.Cut(version, epochSeparator)
+	if epoch == version {
+		return noEpoch
+	}
+	return cmp.Or(strings.TrimLeft(epoch, noEpoch), noEpoch)
+}
+
 func (r rebuildFindings) judgePrograms(programs *Programs) {
 	if programs == nil {
 		r.object(facts.ProgramsUnknown, notKnown)
@@ -167,24 +223,78 @@ func (r rebuildFindings) judgePrograms(programs *Programs) {
 	}
 }
 
-func (r rebuildFindings) judgeSettings(before, after map[string]string) {
-	if before == nil || after == nil {
+func settingKey(path ...string) string {
+	return strings.Join(path, pathSeparator)
+}
+
+// isFamiliar is true for every variable and label.
+func isFamiliar(path []string) bool {
+	switch {
+	case len(path) == topLevel:
+		return slices.Contains(familiarSettings, path[0])
+	case path[0] != rootfs.ConfigurationKey:
+		return false
+	case len(path) == belowStart:
+		return slices.Contains(familiarStart, path[1])
+	default:
+		return path[1] == rootfs.EnvironmentKey || path[1] == rootfs.LabelsKey
+	}
+}
+
+// settingsByKey leaves out familiar entries without a value. It reports false
+// if an entry has no name or is listed twice.
+func settingsByKey(settings []rootfs.Setting) (map[string]rootfs.Setting, bool) {
+	found := map[string]rootfs.Setting{}
+	for _, setting := range settings {
+		key := settingKey(setting.Path...)
+		if _, twice := found[key]; twice || len(setting.Path) == 0 {
+			return nil, false
+		}
+		found[key] = setting
+	}
+	maps.DeleteFunc(found, func(_ string, setting rootfs.Setting) bool {
+		return len(setting.Path) <= belowStart && isFamiliar(setting.Path) && slices.Contains(absentValues, setting.Value)
+	})
+	return found, settings != nil
+}
+
+// nameOf quotes a part of a path that could look like several.
+func nameOf(path []string) string {
+	var names []string
+	for _, name := range path {
+		if !plainName.MatchString(name) {
+			name = strconv.Quote(name)
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, ".")
+}
+
+func (r rebuildFindings) judgeSettings(oldSettings, newSettings []rootfs.Setting) {
+	before, oldKnown := settingsByKey(oldSettings)
+	after, newKnown := settingsByKey(newSettings)
+	if !oldKnown || !newKnown {
 		r.object(facts.SettingsUnknown, notKnown)
 		return
 	}
-	names := maps.Clone(before)
-	maps.Copy(names, after)
-	for name := range names {
-		old, existed := before[name]
-		current, exists := after[name]
-		if existed == exists && old == current {
+	settings := maps.Clone(before)
+	maps.Copy(settings, after)
+	for key, setting := range settings {
+		old, existed := before[key]
+		current, exists := after[key]
+		familiar := isFamiliar(setting.Path)
+		if familiar && existed == exists && old.Value == current.Value {
 			continue
 		}
-		list := r.against
-		if slices.Contains(harmlessSettings, name) {
-			list = r.harmless
+		text := nameOf(setting.Path) + " " + shownValue(old.Value, existed) + versionStep + shownValue(current.Value, exists)
+		switch {
+		case !familiar:
+			r.object(facts.SettingsUnfamiliar, text)
+		case slices.Contains(harmlessSettings, key):
+			r.harmless[facts.SettingsChanged] = append(r.harmless[facts.SettingsChanged], text)
+		default:
+			r.object(facts.SettingsChanged, text)
 		}
-		list[facts.SettingsChanged] = append(list[facts.SettingsChanged], name+" "+shownValue(old, existed)+versionStep+shownValue(current, exists))
 	}
 }
 
@@ -203,10 +313,10 @@ func (r rebuildFindings) judgeFiles(image Image) {
 		r.object(facts.FilesUnknown, notKnown)
 		return
 	}
-	moved := Moved(image.Old.Packages, image.New.Packages)
+	records := newPackageRecords(image)
 	for _, change := range image.Files.Changed {
 		list := r.against
-		if isHarmlessFile(change, moved) {
+		if records.allow(change) {
 			list = r.harmless
 		}
 		list[facts.FilesDiffer] = append(list[facts.FilesDiffer], change.Path+" ("+string(change.How)+")")
@@ -216,16 +326,24 @@ func (r rebuildFindings) judgeFiles(image Image) {
 	}
 }
 
-// isHarmlessFile never accepts another type, mode or owner.
-func isHarmlessFile(change rootfs.FileChange, moved map[string]bool) bool {
-	switch change.How {
-	case rootfs.OtherDates, rootfs.OtherComments:
-		return slices.Contains(rootfs.ReadPaths(), change.Path)
-	case rootfs.Added, rootfs.Removed, rootfs.OtherContent:
-		return slices.Contains(harmlessFiles, change.Path) || moved[packageversion.Debian+kindSeparator+recordedPackage(change.Path)]
-	case rootfs.OtherProperties:
+// packageRecords knows for which packages the package database has to change:
+// those that are new or have another version.
+type packageRecords struct {
+	moved map[string]bool
+	old   map[string]string
+}
+
+func newPackageRecords(image Image) packageRecords {
+	return packageRecords{moved: Moved(image.Old.Packages, image.New.Packages), old: versionsOf(image.Old.Packages)}
+}
+
+func (p packageRecords) allow(change rootfs.FileChange) bool {
+	if needed, listed := harmlessFiles[change.Path]; listed {
+		return change.How == needed
 	}
-	return false
+	name := packageversion.Debian + kindSeparator + recordedPackage(change.Path)
+	_, existed := p.old[name]
+	return p.moved[name] && (change.How == rootfs.OtherText || change.How == rootfs.AddedText && !existed)
 }
 
 // recordedPackage names the package a file is a record of.

@@ -104,7 +104,7 @@ func goodFinding() object {
 func goodImage(platform string) object {
 	packages := []object{{"name": "deb:openssl", "version": "3.0", "origin": "openssl"}, {"name": "go-module:a", "version": ""}}
 	return object{
-		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}, "settings": object{"config.User": `"root"`}},
+		"platform": platform, "old": object{"packages": packages, "findings": []object{goodFinding()}}, "new": object{"packages": packages, "findings": []object{}, "settings": []object{{"path": []string{"config", "User"}, "value": `"root"`}}},
 		"programs": object{"gone": []string{"curl"}},
 		"files":    object{"changed": []object{{"path": "/etc/ld.so.cache", "how": "content"}}, "total": 2, "replaced": 3},
 	}
@@ -237,14 +237,6 @@ func TestTokenIsRequired(t *testing.T) {
 	}
 }
 
-func manySettings() object {
-	settings := object{}
-	for index := range 2001 {
-		settings[fmt.Sprintf("config.Env.V%d", index)] = "1"
-	}
-	return settings
-}
-
 func withFiles(total, replaced int, changed ...object) func(object) {
 	return inFirstImage("files", object{"changed": changed, "total": total, "replaced": replaced})
 }
@@ -285,9 +277,12 @@ func TestResultIsRefused(t *testing.T) {
 		"program with control":         {withPrograms(object{"gone": []string{"a\nb"}}), http.StatusUnprocessableEntity},
 		"start with control":           {withPrograms(object{"gone": []string{}, "missing_at_start": "a\nb"}), http.StatusUnprocessableEntity},
 		"too many programs":            {withPrograms(object{"gone": slices.Repeat([]string{"a"}, 50_001)}), http.StatusUnprocessableEntity},
-		"setting with control":         {contents("settings", object{"config.User": "a\nb"}), http.StatusUnprocessableEntity},
-		"setting named with control":   {contents("settings", object{"a\u202eb": "a"}), http.StatusUnprocessableEntity},
-		"too many settings":            {contents("settings", manySettings()), http.StatusUnprocessableEntity},
+		"setting with control":         {contents("settings", []object{{"path": []string{"os"}, "value": "a\nb"}}), http.StatusUnprocessableEntity},
+		"setting named with control":   {contents("settings", []object{{"path": []string{"config", "a\u202eb"}, "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting without a path":       {contents("settings", []object{{"path": []string{}, "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting that is too deep":     {contents("settings", []object{{"path": slices.Repeat([]string{"a"}, 5), "value": "a"}}), http.StatusUnprocessableEntity},
+		"setting without a value":      {contents("settings", []object{{"path": []string{"os"}}}), http.StatusUnprocessableEntity},
+		"too many settings":            {contents("settings", slices.Repeat([]object{{"path": []string{"os"}, "value": "a"}}, 2001)), http.StatusUnprocessableEntity},
 		"file with control":            {withFiles(1, 0, object{"path": "/a\nb", "how": "added"}), http.StatusUnprocessableEntity},
 		"file that differs somehow":    {withFiles(1, 0, object{"path": "/a", "how": "harmless"}), http.StatusUnprocessableEntity},
 		"fewer files than listed":      {withFiles(0, 0, object{"path": "/a", "how": "added"}), http.StatusUnprocessableEntity},

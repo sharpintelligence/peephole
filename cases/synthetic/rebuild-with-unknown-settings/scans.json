@@ -70,7 +70,7 @@
           "changed": [
             {
               "path": "/etc/ld.so.cache",
-              "how": "content"
+              "how": "generator"
             },
             {
               "path": "/etc/shadow",
@@ -78,15 +78,15 @@
             },
             {
               "path": "/var/lib/dpkg/info/tar.md5sums",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/lib/dpkg/status",
-              "how": "content"
+              "how": "text"
             },
             {
               "path": "/var/log/dpkg.log",
-              "how": "content"
+              "how": "text"
             }
           ],
           "total": 5,

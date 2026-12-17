@@ -3,82 +3,94 @@ package rootfs
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
 
+// Names of the parts of an image configuration that are listed entry by entry.
 const (
-	configurationKey = "config"
-	environmentKey   = "Env"
-	labelsKey        = "Labels"
-	keySeparator     = "."
-	noValue          = "unset"
+	ConfigurationKey = "config"
+	EnvironmentKey   = "Env"
+	LabelsKey        = "Labels"
 )
 
-var (
-	// buildRecords say how an image was made. What they led to is in its
-	// files and its other settings.
-	buildRecords = []string{"container_config", "history", "rootfs"}
+// NoValue stands for a variable that is named without a value.
+const NoValue = "unset"
 
-	// absent are the values that mean the same as no entry.
-	absent = []string{"null", `""`, "[]", "{}", "false"}
-)
+// buildRecords say how an image was made. What they led to is in its files
+// and its other settings.
+var buildRecords = []string{"container_config", "history", "rootfs"}
 
-// Settings returns every entry of an image configuration as JSON under its
-// name, such as config.User, with one for each variable and label. It does
-// not need to know an entry to list it. The result is nil if the
-// configuration cannot be read in exactly one way.
-func Settings(configuration []byte) map[string]string {
-	var all map[string]jsontext.Value
+// Setting is one entry of an image configuration. Path holds the names on the
+// way to it, such as config and User. They are kept apart, because a name can
+// hold any character. Value is JSON.
+type Setting struct {
+	Path  []string `json:"path"`
+	Value string   `json:"value"`
+}
+
+// Settings returns every entry of an image configuration, with one for each
+// variable and label, also those without a value and those nobody knows. The
+// result is nil if the configuration cannot be read in exactly one way.
+func Settings(configuration []byte) []Setting {
+	var all, started map[string]jsontext.Value
 	if json.Unmarshal(configuration, &all) != nil || all == nil {
 		return nil
 	}
-	var started struct {
-		Values map[string]jsontext.Value `json:"config"`
-	}
-	var listed struct {
-		Config struct {
-			Environment []string          `json:"Env"`
-			Labels      map[string]string `json:"Labels"`
-		} `json:"config"`
-	}
-	if json.Unmarshal(configuration, &started) != nil || json.Unmarshal(configuration, &listed) != nil {
+	if value, given := all[ConfigurationKey]; given && json.Unmarshal(value, &started) != nil {
 		return nil
 	}
-	settings := map[string]string{}
-	addValues(settings, "", all, append([]string{configurationKey}, buildRecords...))
-	addValues(settings, configurationKey+keySeparator, started.Values, []string{environmentKey, labelsKey})
-	for name, value := range listed.Config.Labels {
-		settings[strings.Join([]string{configurationKey, labelsKey, name}, keySeparator)] = strconv.Quote(value)
+	settings := []Setting{}
+	for name, value := range all {
+		if name != ConfigurationKey && !slices.Contains(buildRecords, name) {
+			settings = append(settings, newSetting(value, name))
+		}
 	}
-	addVariables(settings, listed.Config.Environment)
+	for name, value := range started {
+		switch name {
+		case EnvironmentKey:
+			var variables []string
+			if json.Unmarshal(value, &variables) != nil {
+				return nil
+			}
+			settings = append(settings, variableSettings(variables)...)
+		case LabelsKey:
+			var labels map[string]jsontext.Value
+			if json.Unmarshal(value, &labels) != nil {
+				return nil
+			}
+			for label, text := range labels {
+				settings = append(settings, newSetting(text, ConfigurationKey, LabelsKey, label))
+			}
+		default:
+			settings = append(settings, newSetting(value, ConfigurationKey, name))
+		}
+	}
+	slices.SortFunc(settings, func(first, second Setting) int { return slices.Compare(first.Path, second.Path) })
 	return settings
 }
 
-// addVariables numbers a variable that is set more than once, because which
-// one counts depends on who reads them.
-func addVariables(settings map[string]string, variables []string) {
+func newSetting(value jsontext.Value, path ...string) Setting {
+	_ = value.Compact()
+	return Setting{Path: path, Value: string(value)}
+}
+
+// variableSettings numbers a variable that is set more than once, because
+// which one counts depends on who reads them.
+func variableSettings(variables []string) []Setting {
+	var settings []Setting
 	seen := map[string]int{}
 	for _, variable := range variables {
 		name, value, assigned := strings.Cut(variable, "=")
 		if value = strconv.Quote(value); !assigned {
-			value = noValue
+			value = NoValue
 		}
-		key := strings.Join([]string{configurationKey, environmentKey, name}, keySeparator)
+		path := []string{ConfigurationKey, EnvironmentKey, name}
 		if seen[name]++; seen[name] > 1 {
-			key = fmt.Sprintf("%s (%d)", key, seen[name])
+			path = append(path, strconv.Itoa(seen[name]))
 		}
-		settings[key] = value
+		settings = append(settings, Setting{Path: path, Value: value})
 	}
-}
-
-func addValues(settings map[string]string, prefix string, values map[string]jsontext.Value, left []string) {
-	for name, value := range values {
-		if slices.Contains(left, name) || value.Compact() != nil || slices.Contains(absent, string(value)) {
-			continue
-		}
-		settings[prefix+name] = string(value)
-	}
+	return settings
 }

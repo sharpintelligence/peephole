@@ -22,6 +22,21 @@ func renderAdvisories(report *facts.AdvisoryReport) string {
 	return renderImages(images) + renderModules(modules) + renderActionAdvisories(actions)
 }
 
+// writeAdded names the packages that are new in a rebuild.
+func writeAdded(text *strings.Builder, changes []facts.ImageChange) {
+	for _, change := range changes {
+		if change.Kind != facts.PackagesAdded {
+			continue
+		}
+		names := change.Names[:min(len(change.Names), advisoriesShown)]
+		_, _ = fmt.Fprintf(text, "  - %d packages were added: %s", change.Total, safetext.Code(strings.Join(names, ", "), detailLimit))
+		if hidden := change.Total - len(names); hidden > 0 {
+			_, _ = fmt.Fprintf(text, " and %d more", hidden)
+		}
+		text.WriteString("\n")
+	}
+}
+
 func renderModules(scans []facts.UpdateAdvisories) string {
 	if len(scans) == 0 {
 		return ""
@@ -69,7 +84,8 @@ func renderImages(scans []facts.UpdateAdvisories) string {
 		_, _ = fmt.Fprintf(&text, "- %s: %s\n", name, explain(scan.Balances))
 		_, _ = fmt.Fprintf(&text, "  - of any severity: %d no longer reported, %d unchanged, %s\n", len(scan.Fixed), len(scan.Unchanged), summarizeNew(scan.Introduced))
 		if scan.Rebuild.Explained() {
-			text.WriteString("  - newer packages of the same distribution release explain every difference to the old image; what changed inside them is not known, nor whether the image lists its packages honestly\n")
+			text.WriteString("  - newer or added packages of the same distribution release explain every difference to the old image; not known is what changed inside them, whether the image lists its packages honestly, and whether extended attributes such as capabilities changed\n")
+			writeAdded(&text, scan.Changes)
 		}
 		writeStatements(&text, "", scan.Lost)
 		writeStatements(&text, "not judged: ", scan.NotJudged)

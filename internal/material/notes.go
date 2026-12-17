@@ -80,7 +80,7 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 // old one did not. For a rebuild of the same version there are none, and it
 // returns the git tags of the source that prove that. If neither is possible,
 // a rebuild that newer packages explain needs no notes either.
-func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, rebuild *facts.Rebuild, number int, material *review.Material) (proofs []store.TagProof, err error) {
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, scan facts.UpdateAdvisories, number int, material *review.Material) (proofs []store.TagProof, err error) {
 	if !onlyDigest(update) {
 		return nil, d.addVersionNotes(ctx, repository, update, material)
 	}
@@ -98,12 +98,13 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 	switch {
 	case known && len(possible.Gaps) == 0:
 		material.ReleaseNotes = possible.ReleaseNotes
-	case rebuild.Explained():
+	case scan.Rebuild.Explained():
 		material.Rebuilt = append(material.Rebuilt, number)
+		missCutChanges(material, update, scan)
 	case !known && fullVersion.MatchString(update.NewVersion):
-		missRebuild(material, sourceUnknown, update, rebuild)
+		missRebuild(material, sourceUnknown, update, scan.Rebuild)
 	default:
-		missRebuild(material, tagNotFull, update, rebuild)
+		missRebuild(material, tagNotFull, update, scan.Rebuild)
 	}
 	return nil, nil
 }
@@ -236,12 +237,9 @@ func establishRebuilds(material *review.Material, rebuilt []facts.Update, snapsh
 		}
 	}
 	for _, number := range material.Rebuilt {
-		for _, finding := range []review.Finding{{Question: review.Migrations, Answer: answer(rebuilt)}, {Question: review.BreakingChanges, Answer: answer(unchanged)}} {
-			if finding.Answer == review.Explained {
-				finding.Text, finding.Detail = review.RebuildExplained, describe(snapshot.Updates[number-1])
-				material.Establish(finding)
-			}
-		}
+		scan := scanOf(snapshot, snapshot.Updates[number-1])
+		material.Establish(explainedFinding(review.Migrations, answer(rebuilt), snapshot.Updates[number-1], scan))
+		material.Establish(explainedFinding(review.BreakingChanges, answer(unchanged), snapshot.Updates[number-1], scan))
 	}
 	for _, update := range rebuilt {
 		material.Establish(review.Finding{Question: review.Migrations, Answer: answer(rebuilt), Text: sameVersion, Detail: describe(update)})

@@ -2,6 +2,8 @@ package imagescan_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -285,11 +288,13 @@ func TestWorkerReportsFilesAndSettings(t *testing.T) {
 		scanned.Findings = []advisory.Finding{}
 		version := fmt.Sprintf("3.%d", scans)
 		scanned.Packages = []advisory.Package{{Name: "deb:openssl", Version: version}}
-		scanned.Settings = map[string]string{"config.User": `"app"`, "config.Labels.long": long + version, "config.Labels.\u202e": "1"}
-		for _, path := range []string{"/usr/bin/openssl", "/srv/a\tb", "/srv/plain"} {
-			scanned.Files.Add(path, rootfs.Entry{Type: rootfs.Regular, Digest: version})
+		scanned.Settings = []rootfs.Setting{
+			{Path: []string{"config", "User"}, Value: `"app"`}, {Path: []string{"config", "Labels", "long"}, Value: long + version}, {Path: []string{"config", "Labels", "\u202e"}, Value: "1"},
 		}
-		scanned.Files.Own("/usr/bin/openssl", "deb:openssl")
+		for _, path := range []string{"/usr/bin/openssl", "/srv/a\tb", "/srv/plain"} {
+			scanned.Files.Add(path, rootfs.Entry{Type: rootfs.Regular, Digest: version, Checksums: []string{version}})
+		}
+		scanned.Files.Own("/usr/bin/openssl", "deb:openssl", version)
 		return scanned, nil
 	}
 	if worked, err := worker.Once(t.Context()); !worked || err != nil || len(server.finished) != 1 || server.finished[0].Failure != "" {
@@ -297,11 +302,11 @@ func TestWorkerReportsFilesAndSettings(t *testing.T) {
 	}
 	image := server.finished[0].Images[0]
 	files := image.Files
-	if files == nil || files.Total != 2 || files.Replaced != 1 || files.Changed[1].Path != "/srv/plain" || !strings.HasPrefix(files.Changed[0].Path, `"/srv/a\tb" sha256:`) {
+	if files == nil || files.Total != 2 || files.Replaced != 1 || files.Changed[1].Path != "/srv/plain" || !strings.HasPrefix(files.Changed[0].Path, `~"/srv/a\tb" sha256:`) {
 		t.Errorf("files = %+v", files)
 	}
 	old, current := image.Old.Settings, image.New.Settings
-	if len(old) != 3 || old["config.User"] != `"app"` || old["config.Labels.long"] == current["config.Labels.long"] || len(old["config.Labels.long"]) > 500 {
+	if len(old) != 3 || old[0].Value != `"app"` || old[1].Value == current[1].Value || len(old[1].Value) > 500 || !strings.HasPrefix(old[2].Path[2], `~"\u202e" sha256:`) {
 		t.Errorf("settings = %v and %v", old, current)
 	}
 }
@@ -316,9 +321,9 @@ func TestWorkerLeavesOutWhatNobodyCouldRead(t *testing.T) {
 		scans++
 		scanned := contents()
 		scanned.Findings = []advisory.Finding{}
-		scanned.Settings = map[string]string{}
+		scanned.Settings = []rootfs.Setting{}
 		for index := range 2001 {
-			scanned.Settings[fmt.Sprintf("config.Env.V%d", index)] = "1"
+			scanned.Settings = append(scanned.Settings, rootfs.Setting{Path: []string{"config", "Env", strconv.Itoa(index)}, Value: "1"})
 			scanned.Files.Add(fmt.Sprintf("/srv/%d-%d", scans, index), rootfs.Entry{Type: rootfs.Regular})
 		}
 		return scanned, nil
@@ -329,5 +334,31 @@ func TestWorkerLeavesOutWhatNobodyCouldRead(t *testing.T) {
 	image := server.finished[0].Images[0]
 	if image.New.Settings != nil || len(image.Files.Changed) != 2000 || image.Files.Total != 4002 {
 		t.Errorf("%d settings, %d files of %d", len(image.New.Settings), len(image.Files.Changed), image.Files.Total)
+	}
+}
+
+func TestDifferentTextsStayDifferentWhenTheyAreMadeLegible(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, images := newWorker(t, server)
+	images.old = []registry.Image{{Platform: "linux/amd64"}}
+	images.new = images.old
+	server.job.Platforms = []string{"linux/amd64"}
+	hidden := "a\u202e"
+	sum := sha256.Sum256([]byte(hidden))
+	values := []string{hidden, `~"a\u202e" sha256:` + hex.EncodeToString(sum[:])}
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) {
+		scanned := contents()
+		scanned.Findings = []advisory.Finding{}
+		scanned.Settings = []rootfs.Setting{{Path: []string{"config", "User"}, Value: values[0]}}
+		values = values[1:]
+		return scanned, nil
+	}
+	if _, err := worker.Once(t.Context()); err != nil || len(server.finished) != 1 || server.finished[0].Failure != "" {
+		t.Fatalf("error %v, finished %+v", err, server.finished)
+	}
+	if image := server.finished[0].Images[0]; image.Old.Settings[0].Value == image.New.Settings[0].Value {
+		t.Errorf("a text that imitates another is shown as it: %s", image.New.Settings[0].Value)
 	}
 }

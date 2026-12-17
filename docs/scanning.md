@@ -80,14 +80,29 @@ When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no
 | Part | Explained if |
 | --- | --- |
 | Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
-| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
+| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
 | Programs | None is gone |
-| Configuration | Every entry is the same. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
-| Files | Every file is the same, or belongs to a package of the distribution that is new or has another version. Harmless: the package database, the cache of the linker, logs of the installation, backups of debconf, the build number of Ubuntu in `/etc/cloud/build.info`, days of password changes, comments in `debian.sources`. Another type, mode or owner is never harmless. |
+| Configuration | Every entry is the same, and peephole knows all of them in exactly this spelling. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
+| Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Mode and owner are the same as before. |
+| Other files | Every file is the same, or on the list below |
+
+Being on the list is not enough. The file must have been there before, with the same mode and owner, nobody may be able to execute it, and its content must be what is expected:
+
+| File | Expected |
+| --- | --- |
+| Logs of `dpkg`, `apt`, `alternatives` and the bootstrap, backups of debconf, `/etc/cloud/build.info`, the package databases of `dpkg` and `apk` | text |
+| What `dpkg` keeps about an updated package, except its scripts. Also if it is new, for a package that is new. | text |
+| `/etc/debian_version`, if `base-files` was updated | text |
+| `/var/log/apt/eipp.log.xz` | an xz archive |
+| `/var/cache/ldconfig/aux-cache` | starts as `ldconfig` writes it. The rest is not read. |
+| `/etc/ld.so.cache` | every library, path and flag is the same, byte by byte. Only the version of `ldconfig` may differ. |
+| `/etc/shadow`, `/etc/shadow-`, `debian.sources` | the same, apart from days of password changes or comments |
+
+So an image needs a person if a package brings another installation script, or if a log comes or goes. That is stricter than necessary for honest images, and it is meant to be.
 
 The soak, the [vulnerability rule](#when-vulnerabilities-hold) and every other check apply as always, and so does the reviewer's verdict.
 
-**What nobody can see here:** which package a file belongs to is written in the image itself, so whoever publishes it could lie about that. The files of updated packages are not compared with what the distribution published, and what changed in them is not known. Extended attributes, such as the capabilities of a program, are not compared either.
+**What nobody can see here:** the package database is part of the image, so whoever publishes it can forge the list of packages, their files and the checksums together. Nothing is compared with what the distribution published, and what changed inside updated packages is not known. Extended attributes, such as the capabilities of a program, are not compared either.
 
 Images with a language runtime, such as `python:3.12-slim`, compile it again in every build. No package accounts for those files, so such a rebuild is not explained. With a [release source](configuration.md#release-sources) for such an image, a tag that names a full version needs no explanation.
 
@@ -127,7 +142,7 @@ The worker needs HTTPS to the internet, and access to peephole. It downloads ima
 
 ### What a stolen scan token can do
 
-Claim scans and answer them. A false answer can hide a new vulnerability. It cannot approve anything or shorten a soak: every other check and the reviewer's verdict are still required.
+Claim scans and answer them. A false answer can hide a new vulnerability. It can also make [new content under the same tag](#new-content-under-the-same-tag) look explained by newer packages. Then no person is asked, code settles what release notes would say, and a reviewer is told that the comparison is established. It cannot approve anything or shorten a soak: every other check and the reviewer's verdict are still required.
 
 ### Scan API
 
@@ -159,9 +174,9 @@ The result repeats `id`, `claim`, `image`, both digests and `platforms`, and add
       "packages": [{"name": "deb:libssl3", "version": "3.0.1", "origin": "openssl"}],
       "findings": [{"id": "CVE-2026-0001", "aliases": ["GHSA-..."], "severity": "high", "known_exploited": false, "fix": "available", "package": "deb:libssl3", "url": "https://..."}]
     },
-    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": [], "system": "debian 13.8", "settings": {"os": "\"linux\"", "config.User": "\"app\""}},
+    "new": {"packages": [{"name": "deb:libssl3", "version": "3.0.2", "origin": "openssl"}], "findings": [], "system": "debian 13.8", "settings": [{"path": ["config", "User"], "value": "\"app\""}]},
     "programs": {"gone": ["/usr/bin/curl", "curl"], "missing_at_start": ""},
-    "files": {"changed": [{"path": "/etc/ld.so.cache", "how": "content"}], "total": 1, "replaced": 12}
+    "files": {"changed": [{"path": "/etc/ld.so.cache", "how": "generator"}], "total": 1, "replaced": 12}
   }]
 }
 ```
@@ -171,10 +186,24 @@ There is one entry in `images` for each platform and variant, such as `linux/amd
 These fields serve the comparison of [new content under the same tag](#new-content-under-the-same-tag). A scanner may leave them out, and then the answer is not known:
 
 - `system`: the distribution and its version.
-- `settings`: every entry of the image configuration, with its value as JSON. Entries of `config` have the name `config.User` and so on, each variable is one (`config.Env.PATH`) and each label too (`config.Labels.maintainer`). Left out are empty values and `history`, `rootfs` and `container_config`, which record the build. At most 2000.
-- `files.changed`: every path that differs, at most 2000, with `total` for all. `how` is `added`, `gone`, `content`, `properties` (type, mode or owner), or `dates` and `comments` if nothing else in the file differs: the days of password changes in `/etc/shadow`, and comment lines in Debian's `debian.sources`. Files of a distribution's package that has another version are only counted, in `replaced`, unless such a file stays and has another mode or owner.
+- `settings`: every entry of the image configuration, with its value as JSON. `path` holds the names on the way to it, such as `["config", "User"]`, so that no name can look like another. Each variable (`["config", "Env", "PATH"]`) and each label is an entry. Entries without a value are listed too. Left out are only `history`, `rootfs` and `container_config`, which record the build. At most 2000.
+- `files.changed`: every path that differs, at most 2000, with `total` for all. `replaced` counts the files that the update of their package explains, see below. `how` is one of these:
 
-A text that is too long or has characters nobody can see is quoted, cut and followed by its hash.
+  | `how` | Meaning |
+  | --- | --- |
+  | `added`, `gone`, `content` | New, missing, or with other content |
+  | `properties` | Another type, mode or owner |
+  | `claimed` | Belonged to another package or to none before, and now to one that has another version |
+  | `unlisted` | Belongs to a package that has another version, and does not have the checksum the package database lists |
+  | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
+  | `archive` | An xz archive before and after |
+  | `library-scan` | The notes of `ldconfig` about the libraries it saw, before and after |
+  | `generator` | The cache of `ldconfig`, and only the version of the program that wrote it differs |
+  | `dates`, `comments` | Only days of password changes in `/etc/shadow`, or only comments in `debian.sources` |
+
+  The last five are given only for files nobody can execute, with the same mode and owner.
+
+A text that is too long or has characters nobody can see starts with `~` and is quoted, cut and followed by its hash.
 
 Update peephole before its workers: it refuses fields it does not know.
 

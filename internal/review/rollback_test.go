@@ -2,6 +2,7 @@ package review_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -47,6 +48,9 @@ func TestAVerdictOnlyRaisesTheRiskOfARollback(t *testing.T) {
 			var got []facts.RollbackCode
 			for _, reason := range report.Reasons[len(start):] {
 				got = append(got, reason.Code)
+				if byCode := strings.HasPrefix(name, "code explained"); (reason.Source == "code") != byCode {
+					t.Errorf("%s: source = %q", name, reason.Source)
+				}
 				if reason.Detail == "" || slices.Contains([]string{"@maintainer"}, reason.Detail) {
 					t.Errorf("%s: detail = %q", name, reason.Detail)
 				}

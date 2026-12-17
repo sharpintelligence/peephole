@@ -1,6 +1,9 @@
 package facts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -151,7 +154,9 @@ const (
 // Kinds of difference that only a rebuild under the same tag is checked for.
 // PackagesNotOrdered are those whose versions differ or cannot be read, and
 // no order of a distribution says which one is higher. PackagesOtherSeries have
-// another major or minor version, which a distribution release keeps.
+// another major or minor version or another epoch, which a distribution release
+// keeps. SettingsUnfamiliar are entries that peephole does not know, whether
+// they changed or not.
 const (
 	PackagesLower       ImageChangeKind = "packages-lower"
 	PackagesNotOrdered  ImageChangeKind = "packages-not-ordered"
@@ -159,6 +164,7 @@ const (
 	ProgramsUnknown     ImageChangeKind = "programs-unknown"
 	SettingsChanged     ImageChangeKind = "settings-changed"
 	SettingsUnknown     ImageChangeKind = "settings-unknown"
+	SettingsUnfamiliar  ImageChangeKind = "settings-unfamiliar"
 	FilesDiffer         ImageChangeKind = "files-differ"
 	FilesUnknown        ImageChangeKind = "files-unknown"
 )
@@ -183,7 +189,9 @@ type ImageChange struct {
 // that is not, and everything that is not known. Harmless lists the
 // differences that every build of an image makes. Replaced counts the files of
 // packages that have another version, on all platforms.
+// Rules is the version of the rules that decided.
 type Rebuild struct {
+	Rules    int           `json:"rules"`
 	Against  []ImageChange `json:"against,omitempty"`
 	Harmless []ImageChange `json:"harmless,omitempty"`
 	Replaced int           `json:"replaced"`
@@ -192,6 +200,25 @@ type Rebuild struct {
 // Explained reports whether nothing speaks against it. Without a comparison nothing is explained.
 func (r *Rebuild) Explained() bool {
 	return r != nil && len(r.Against) == 0
+}
+
+// RebuildBasis identifies what an explanation of this update rests on: its
+// digests, everything the comparison found and the rules that judged it. It is
+// empty if nothing is explained.
+func (u UpdateAdvisories) RebuildBasis() string {
+	if !u.Rebuild.Explained() {
+		return ""
+	}
+	encoded, err := json.Marshal(struct {
+		Update  UpdateKey
+		Changes []ImageChange
+		Rebuild *Rebuild
+	}{u.Update, u.Changes, u.Rebuild})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }
 
 // UpdateAdvisories compares what a scanner reports for the old and the new

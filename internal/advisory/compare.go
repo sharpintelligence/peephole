@@ -36,13 +36,13 @@ type Package struct {
 // Contents is what a scanner found in one image. System is the distribution
 // and its version, such as "debian 13". With SystemUnsupported the
 // database lacks vulnerabilities of its distribution. Settings are the entries
-// of the image configuration by name, as JSON, and nil if they are not known.
+// of the image configuration, and nil if they are not known.
 type Contents struct {
-	Packages          []Package         `json:"packages"`
-	Findings          []Finding         `json:"findings"`
-	SystemUnsupported bool              `json:"system_unsupported,omitempty"`
-	System            string            `json:"system,omitempty"`
-	Settings          map[string]string `json:"settings,omitempty"`
+	Packages          []Package        `json:"packages"`
+	Findings          []Finding        `json:"findings"`
+	SystemUnsupported bool             `json:"system_unsupported,omitempty"`
+	System            string           `json:"system,omitempty"`
+	Settings          []rootfs.Setting `json:"settings,omitzero"`
 }
 
 // Programs says what the old image can start and the new one cannot.

@@ -102,12 +102,18 @@ func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	database, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
 	storetest.Offer(t, database, storetest.Snapshot(7))
-	for _, statement := range []string{`DROP TABLE git_tag_proofs`, `ALTER TABLE reviews DROP COLUMN tags_remembered`, `DELETE FROM schema_migrations WHERE name LIKE '%git_tag_proofs%' OR name LIKE '%tags_remembered%'`} {
+	for _, statement := range []string{
+		`DROP TABLE git_tag_proofs, tag_listings, newer_tags`,
+		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
+		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
+		`ALTER TABLE verdicts DROP COLUMN token_ids`,
+		`DELETE FROM schema_migrations WHERE name LIKE '%git_tag_proofs%' OR name LIKE '%tags_remembered%' OR name LIKE '%newer_tags%' OR name LIKE '%review_parts%'`,
+	} {
 		if _, err := pool.Exec(t.Context(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 2 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 4 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {

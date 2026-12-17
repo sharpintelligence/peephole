@@ -15,7 +15,7 @@ import (
 
 func bundleText(t *testing.T, rehearsal *replay.Rehearsal) string {
 	t.Helper()
-	encoded, err := json.Marshal(rehearsal.Bundle)
+	encoded, err := json.Marshal(rehearsal.Bundles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestTheBundleGivesNothingAway(t *testing.T) {
 					t.Errorf("the bundle holds %q", secret)
 				}
 			}
-			facts := rehearsal.Bundle.Facts
+			facts := rehearsal.Bundles[0].Facts
 			if !facts.CollectedAt.Equal(rehearsal.Case.AsOf) || len(facts.Pushes) != len(rehearsal.Case.Pushes) {
 				t.Errorf("facts = %+v", facts)
 			}
@@ -64,7 +64,7 @@ func TestWhatIsCutOffIsShownOrSaid(t *testing.T) {
 
 			rehearsal := synthetic(t, name)[0]
 			shown := strings.Contains(bundleText(t, rehearsal), hidden)
-			if !shown && len(rehearsal.Bundle.IncompleteQuestions()) == 0 {
+			if !shown && len(rehearsal.Bundles[0].IncompleteQuestions()) == 0 {
 				t.Error("a line that matters is missing and nothing says so")
 			}
 		})
@@ -124,6 +124,11 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		"not there":              {replay.CaseName, "availability: available\n    serves: " + pinned + "\n" + sightings, "availability: missing\n", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
 		"withdrawn":              {replay.CaseName, "availability: available", "availability: available\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
 		"superseded":             {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.QuicklyReplaced}},
+		"newer release":          {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}]", []policy.Code{policy.NewerRelease}},
+		"newer, not for long":    {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
+		"newer, and an old one":  {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}, {tag: v1.8.5, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{policy.NewerRelease}},
+		"other lines":            {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.9.0}, {tag: v1.8.4-alpine}, {tag: latest}]", []policy.Code{}},
+		"tags not listed":        {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: there is none", []policy.Code{policy.TagsUnlisted}},
 		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
 		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
 		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},

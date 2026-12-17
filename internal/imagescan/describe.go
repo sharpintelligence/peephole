@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/rootfs"
@@ -12,6 +13,7 @@ import (
 const (
 	legibleLength = 400
 	hashSeparator = " sha256:"
+	notLegible    = "~"
 )
 
 // describe keeps an old image whose distribution has no complete data:
@@ -38,25 +40,30 @@ func compareFiles(old, current Scanned) *advisory.ChangedFiles {
 
 // legibleSettings returns nothing if there are more settings than anyone
 // could read, so that they count as not known.
-func legibleSettings(settings map[string]string) map[string]string {
+func legibleSettings(settings []rootfs.Setting) []rootfs.Setting {
 	if settings == nil || len(settings) > maxSettings {
 		return nil
 	}
-	shown := map[string]string{}
-	for name, value := range settings {
-		shown[legible(name)] = legible(value)
+	shown := []rootfs.Setting{}
+	for _, setting := range settings {
+		legibly := rootfs.Setting{Value: legible(setting.Value)}
+		for _, name := range setting.Path {
+			legibly.Path = append(legibly.Path, legible(name))
+		}
+		shown = append(shown, legibly)
 	}
 	return shown
 }
 
 // legible returns a text as it is if a result may hold it. Otherwise it is
-// quoted and cut, with the hash of the whole text, so that two different
-// texts stay different and none looks like an ordinary path.
+// marked, quoted and cut, with the hash of the whole text. A text that starts
+// with the mark is treated the same way, so that two different texts stay
+// different.
 func legible(text string) string {
-	if printable(text, maxNameLength) {
+	if text == "" || printable(text, maxNameLength) && !strings.HasPrefix(text, notLegible) {
 		return text
 	}
 	sum := sha256.Sum256([]byte(text))
 	quoted := strconv.QuoteToASCII(text)
-	return quoted[:min(len(quoted), legibleLength)] + hashSeparator + hex.EncodeToString(sum[:])
+	return notLegible + quoted[:min(len(quoted), legibleLength)] + hashSeparator + hex.EncodeToString(sum[:])
 }

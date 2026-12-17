@@ -59,13 +59,9 @@ type migration struct {
 // Migrate brings the schema up to date, one transaction for all pending
 // migrations, and returns the names it applied.
 func (s *Store) Migrate(ctx context.Context) ([]string, error) {
-	migrations, err := loadMigrations(migrationFiles)
-	if err != nil {
-		return nil, err
-	}
 	var applied []string
-	err = pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
-		applied, err = migrate(ctx, transaction, migrations)
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite}, func(transaction pgx.Tx) (err error) {
+		applied, err = migrate(ctx, transaction, s.migrations)
 		return err
 	})
 	if err != nil {

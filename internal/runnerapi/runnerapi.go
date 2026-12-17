@@ -323,6 +323,7 @@ var statuses = map[review.RefusalCode]int{
 	review.TooLarge:           http.StatusRequestEntityTooLarge,
 	review.Malformed:          http.StatusUnprocessableEntity,
 	review.UnsupportedMerge:   http.StatusUnprocessableEntity,
+	review.Outdated:           http.StatusServiceUnavailable,
 }
 
 // Problem is the body of every answer that is not a success.
@@ -344,7 +345,7 @@ func (s *service) refuse(writer http.ResponseWriter, request *http.Request, err 
 			refusal = review.Refuse(review.TooManyFailures, "too many requests with a wrong token")
 		}
 	}
-	if refusal.Code == review.Busy || refusal.Code == review.HeadUnknown {
+	if statuses[refusal.Code] == http.StatusServiceUnavailable {
 		retryAfter(writer, busyRetryAfter)
 	}
 	if refusal.Code != review.TooManyFailures {

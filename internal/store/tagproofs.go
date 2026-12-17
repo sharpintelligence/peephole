@@ -22,7 +22,7 @@ type TagProof struct {
 // RememberTag records what a git tag points to. What was recorded at its
 // first use stays.
 func (s *Store) RememberTag(ctx context.Context, proof TagProof) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO git_tag_proofs (repository, tag, object) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+	_, err := s.writeOnce(ctx, `INSERT INTO git_tag_proofs (repository, tag, object) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 		strings.ToLower(proof.Repository), proof.Tag, proof.Object)
 	if err != nil {
 		return fmt.Errorf("remember git tag: %w", err)

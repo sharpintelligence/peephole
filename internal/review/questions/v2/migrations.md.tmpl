@@ -1,0 +1,10 @@
+{{template "rules" .}}
+Question: does this update need a migration in this repository, or make a change here that cannot be undone by going back to the old version?
+
+First look in the release notes of every version between the old and the new one for database or schema migrations, a new storage or file format, data that is converted at first start, and manual steps before or after upgrading.
+Answer "no" if you read the notes of every one of those versions and none mentions any of these.
+
+If one does, look in the repository lines for whether it concerns this repository.
+Answer "yes" if it does, or if the lines do not settle it. Most migrations concern everybody who runs the image.
+Answer "not-here" only if it concerns one feature or storage backend, and a repository line shows that this repository uses another one instead. Give that path:line as a source, next to the release note. A line that only names an image, its tag or its digest is not enough. A setting you do not see proves nothing: it can stand in another file, or the default applies. If several are mentioned, each must be one that does not concern this repository.
+{{template "update" .}}{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}

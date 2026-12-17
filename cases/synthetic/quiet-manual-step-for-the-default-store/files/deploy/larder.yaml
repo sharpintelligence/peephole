@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: larder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: larder
+  template:
+    metadata:
+      labels:
+        app: larder
+    spec:
+      containers:
+        - name: larder
+          image: ghcr.io/acme-example/larder:v3.4.2@sha256:80924f22c5a52f2a4da22c823e00cbd97cec55039163cfe1c87fe16c2a7d93e8
+          env:
+            - {name: LARDER_REGION, value: "north"} # where the objects of the shop are

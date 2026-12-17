@@ -372,7 +372,7 @@ func TestIncompleteMaterialCannotSupportAMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 		assignment := d.claim(t)
-		if got := assignment.Bundle.IncompleteQuestions(); !slices.Equal(got, []string{"should_exist", "breaking_changes", "companion_pins"}) {
+		if got := assignment.Bundle.IncompleteQuestions(); !slices.Equal(got, []string{"should_exist", "migrations", "breaking_changes", "companion_pins"}) {
 			t.Errorf("incomplete = %v", got)
 		}
 		if err := d.deliver(t, assignment, recommendation, review.LowRisk); refusedWith(err, review.UnsupportedMerge) != want || !want && err != nil {

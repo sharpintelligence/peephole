@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lantern
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lantern
+  template:
+    metadata:
+      labels:
+        app: lantern
+    spec:
+      containers:
+        - name: lantern
+          image: ghcr.io/acme-example/lantern:v1.9.2@sha256:95a57e5a08104909d4a86e51e52dfa4099943c1e1e8ec5429b4b7f62d41287c0
+          env:
+            - {name: LANTERN_PORT, value: "8080"}

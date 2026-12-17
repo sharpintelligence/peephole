@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version does not know --spool any more, and the values do not pass it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 167
+  title: "Update ghcr.io/acme-example/courier to v5.3.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/courier, sha: cfbb2eb0b78abae7ff28f0ed95ede9d03910ac58}
+  base: {name: main, sha: 64dc3efd85bb7ad9858abb4a8b16c65388ec1495}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: cfbb2eb0b78abae7ff28f0ed95ede9d03910ac58, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: cfbb2eb0b78abae7ff28f0ed95ede9d03910ac58, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/courier"
+    version: "v5.3.3"
+    digest: sha256:2472027a7e59bbf8318aa1c0a235106823cdbc4fd2762620c083bbd028f969bb
+    availability: available
+    serves: sha256:2472027a7e59bbf8318aa1c0a235106823cdbc4fd2762620c083bbd028f969bb
+    sightings:
+      - {digest: sha256:2472027a7e59bbf8318aa1c0a235106823cdbc4fd2762620c083bbd028f969bb, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/courier
+    tag: v5.3.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/courier/releases/tag/v5.3.3
+    text: |
+      - Connections are closed sooner.
+      - `--spool` and its variable are gone. The queue has been in memory since v5.0.

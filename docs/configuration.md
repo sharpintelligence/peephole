@@ -133,6 +133,12 @@ rules:
     paths: ["**/go.mod", "**/go.sum"]
     kinds: [major]
     soak: 14d
+  - name: actions
+    datasources: [github-actions]
+    packages: ["actions/**", "docker/**", "jdx/mise-action"]
+    paths: [".github/workflows/*"]
+    kinds: [patch, minor]
+    soak: 7d
 ```
 
 | Field | Meaning |
@@ -145,11 +151,12 @@ rules:
 | `rules` | What may merge. The default is nothing. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
 
-A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image or module changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module or action changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-Rules can only allow updates of container images pinned by tag and digest, and of Go modules. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+Rules can only allow updates of container images pinned by tag and digest, of Go modules, and of GitHub Actions pinned by commit. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
-- `datasources`: `docker` for images and `go` for Go modules. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
+- `datasources`: `docker` for images, `go` for Go modules and `github-actions` for actions and reusable workflows. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
+- [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
 - For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built).
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.

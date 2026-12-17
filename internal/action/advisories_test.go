@@ -119,7 +119,7 @@ func TestMalwareIsNeverUnchanged(t *testing.T) {
 func TestVersionsWithoutAnOrderAreAffected(t *testing.T) {
 	t.Parallel()
 
-	for versions, newVersion := range map[string]string{"< 1": "main", "< 1.3.0": "v1.3.0-rc.1"} {
+	for versions, newVersion := range map[string]string{"= 2": "v2.0.0", ">= 5": "main", "< 1": "main", "< 1.3.0": "v1.3.0-rc.1"} {
 		changed := update("acme/tools")
 		changed.NewVersion = newVersion
 		found := lookUp(t, &fakeDatabase{entries: map[string]string{"reviewed": entry("acme/tools", versions)}}, changed)

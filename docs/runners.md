@@ -167,7 +167,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 
 Some updates are not offered at all and go to a person:
 
-- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
+- `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
 - `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
 
 peephole looks again after six hours.
@@ -184,7 +184,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
-`contents` is what the [image scan](scanning.md) found when it compared the old and the new image. `text` is written by peephole and holds only counts. `names` come from inside the image, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
+`contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and only inside the untrusted text.
 
 If GitHub does not answer, nothing is offered until it does.
 

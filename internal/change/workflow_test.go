@@ -98,6 +98,7 @@ func TestWorkflowChangesThatNeedAPerson(t *testing.T) {
 		"image in a service":             {both("jobs:\n  a:\n    services: {db: {image: 'db:%s@{db:%s}'}}\n"), "    services: {db: {image: 'db:1.2.4@{db:1.2.4}'}}"},
 		"anchor":                         {both(steps("- &a", "  uses: acme/tools@<acme/tools:v%s> # v%s")), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
 		"repeated key":                   {both(steps("- uses: acme/tools@<acme/tools:v%s> # v%s", "  uses: acme/x@v1")), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
+		"anchor only afterwards":         {[2]string{before, steps(uses("v1.2.4"), "  with: &a {}")}, "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
 		"two documents":                  {both("jobs: {}\n---\n" + steps("- uses: acme/tools@<acme/tools:v%s> # v%s")), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
 		"no jobs":                        {both("a: 1\n# %s %s\n"), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
 		"a list":                         {both("- 1\n# %s %s\n"), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
@@ -177,5 +178,25 @@ func TestIsWorkflow(t *testing.T) {
 		if got := change.IsWorkflow(path); got != want {
 			t.Errorf("%s: %t", path, got)
 		}
+	}
+}
+
+func TestOutputsBelongToTheirJob(t *testing.T) {
+	t.Parallel()
+
+	const job = "    steps:\n      - uses: acme/%s@<acme/%s:v1.2.3> # v1.2.3\n        id: same\n      - run: echo ${{ steps.same.outputs.%s }}\n"
+	before := "jobs:\n  one:\n" + fmt.Sprintf(job, "a", "a", "first") + "  two:\n" + fmt.Sprintf(job, "b", "b", "second")
+	_, result := judge(t, []change.File{edited(workflowPath, before, replace(before, "1.2.3", "1.2.4"))})
+	if len(result.Updates) != 2 || !slices.Equal(result.Updates[0].Uses[0].Outputs, []string{"first"}) || !slices.Equal(result.Updates[1].Uses[0].Outputs, []string{"second"}) {
+		t.Errorf("updates = %+v", result.Updates)
+	}
+}
+
+func TestLastLineThatOnlyYAMLCounts(t *testing.T) {
+	t.Parallel()
+
+	before := "a: 1\r" + strings.TrimSuffix(steps(uses("v1.2.3")), "\n")
+	if decision, result := judge(t, []change.File{edited(workflowPath, before, replace(before, "1.2.3", "1.2.4"))}); decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 {
+		t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 	}
 }

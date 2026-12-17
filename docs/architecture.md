@@ -22,7 +22,8 @@ In this version no code can merge, approve or push. Missing data is always a rea
 | `change` | Reads the changed files: image and chart updates, and everything else that changed |
 | `gomodule` | Works out which Go modules a change moves, and checks their hashes |
 | `govulndb` | Compares known vulnerabilities of Go modules |
-| `upstream` | Asks registries about an image, chart or Go module |
+| `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories |
+| `upstream` | Asks registries about an image, chart, Go module or action |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
@@ -53,7 +54,7 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Two kinds of updates: **Go modules**, if a rule names them, as described in [Go modules](#go-modules), and **container images pinned by tag and digest** in files known to deploy or build something:
+Three kinds of updates: **Go modules** and **GitHub Actions pinned by commit**, each only if a rule names them, as described in [Go modules](#go-modules) and [GitHub Actions](#github-actions), and **container images pinned by tag and digest** in files known to deploy or build something:
 
 - Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
 - `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
@@ -64,7 +65,7 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 
 - **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare.
-- CI workflows and encrypted secrets. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
+- Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
 Support for a lock file format can come back on its own, with its own threat analysis.
@@ -139,6 +140,54 @@ These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod
 
 peephole does not check that the result compiles. Your required checks do that.
 
+## GitHub Actions
+
+A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only one change of a workflow can be approved: in a `uses:` of a step or job, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
+
+```yaml
+- uses: acme/tools@138657d3802327733c2c415677eb495ff96a46ca # v1.2.4
+```
+
+The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`, and reusable workflows as well as actions. These need a person: local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step or job with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
+
+**The version must be a full one**, such as `v1.2.4`. Tags such as `v4` or `v4.1` are moved to each new release by design, so they say nothing about order.
+
+**What is asked about the commit.** Everything comes from the action's own repository, which must be public and still have the name the workflow uses.
+
+| Check | Otherwise |
+| --- | --- |
+| The tag in the comment points to the pinned commit, also through annotated tags | `content-mismatch`, a person |
+| The commit is on the default branch or a release branch (`releases/v1`, `release-1.2`, `v4`, `4.x` and the like; up to 30 are searched) | `commit-not-on-branch`, a person |
+| The old tag points to the commit that runs today. If the old comment is wrong, nobody knows which version is newer | `old-version-wrong`, a person |
+| peephole never saw the tag on another commit, before or after | `tag-moved`, a person |
+| The release is not marked as a pre-release | `release-withdrawn`, hold |
+
+The branch matters because **GitHub shows a commit that exists only in a fork as if it were in the original**: its page, its files and its tree are all served under the original's name, and a workflow can use it. Only the comparison with a branch tells them apart. A moved image tag is usually a rebuild. A moved tag of an action is how actions have been taken over, so here it is never accepted.
+
+The soak starts when peephole first saw the tag point to this commit, or at the date of the GitHub release if that is later. A release that was replaced within 72 hours by another patch release is treated as for every other update.
+
+**What changed in the action.** peephole reads its `action.yml`, or the reusable workflow, at both commits. It never runs any of it. Code decides this:
+
+| What it finds | Result |
+| --- | --- |
+| An input your workflow sets or an output it reads is gone, or an input is now required that you do not set | `action-use-broken`, a person |
+| It loads an action, an image or a Dockerfile that the old version did not, also if only the version inside changed | `action-reaches-further`, a person |
+| It takes the workflow's token or secrets by itself, for example as the default of an input, and the old version did not | `action-reaches-further`, a person |
+| The jobs of a reusable workflow have other permissions, or it declares other secrets | `action-reaches-further`, a person |
+| The definition is missing, a link or not readable | `action-unreadable`, a person |
+
+A composite or Docker action pulls in more code. All of it is listed in the comment and for the reviewer, with what is not pinned to its content and can change at any time.
+
+The rest is a question, so the reviewer gets it as facts: new and removed inputs, changed defaults of inputs you do not set, another runtime, changed steps, permissions the documentation did not name before, and the files that differ. Release notes come from the action's own repository.
+
+**Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so the database is not told which ones you use. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. Without an answer the update is held.
+
+**What peephole cannot see.** It does not read the program itself, and compiled code such as `dist/index.js` does not have to match its source. What an action downloads while it runs is unknown too. The soak, the branch, the advisories and the reviewer stand in for that.
+
+## Evidence for every kind
+
+Each kind of update has a compiled-in list of what must be known about it, for example an answer of its registry and a lookup of its vulnerabilities. If something on the list is missing, the update is held with `evidence-missing`. A check that found nothing to look at therefore never counts as a check that found nothing wrong. An update of a kind without a list is refused with `not-covered`.
+
 ## Is it newer
 
 A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
@@ -149,7 +198,7 @@ A compromised bot could pin a digest that has nothing to do with the tag next to
 
 Tags of base images are often rebuilt before a soak is over. peephole therefore records every answer a registry gives it: this image and tag served this digest at this time. If the tag serves something else today but peephole saw it serve the pinned digest before, the content is genuine. Only these observations count as proof, never the pull request, the bot, a label of the image or a date its publisher wrote. If peephole first looked after the tag had moved, there is no observation and a person is needed.
 
-The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. For Go modules see [above](#go-modules). A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time wait for a full soak.
+The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time peephole saw the registry serve exactly this content for this tag. Other registries report no time. For [Go modules](#go-modules) and [actions](#github-actions) see above. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time wait for a full soak.
 
 A version is also held when the registry no longer has it.
 
@@ -175,7 +224,7 @@ The bot can also replace the digest in the pull request while it soaks. See [how
 
 ## Known vulnerabilities
 
-Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead.
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, and actions with [GitHub's advisory database](#github-actions).
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

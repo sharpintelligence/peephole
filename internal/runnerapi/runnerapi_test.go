@@ -293,7 +293,9 @@ func TestVerdictIsRefusedWhenTheHeadIsUnknown(t *testing.T) {
 	f := newFixture(t, 7)
 	assignment := f.claim(t, f.offers(t, f.token)[0].ID)
 	f.gitHub.err = errors.New("down")
-	f.wantRefused(t, f.submit(t, assignment.ReviewID, assignment.VerdictToken, storetest.Report()), http.StatusServiceUnavailable, review.HeadUnknown)
+	for range 12 {
+		f.wantRefused(t, f.submit(t, assignment.ReviewID, assignment.VerdictToken, storetest.Report()), http.StatusServiceUnavailable, review.HeadUnknown)
+	}
 	f.gitHub.err = nil
 	if retried := f.submit(t, assignment.ReviewID, assignment.VerdictToken, storetest.Report()); retried.status != http.StatusCreated {
 		t.Errorf("retry: %d %s", retried.status, retried.body)
@@ -490,6 +492,7 @@ func TestOneTokenCannotTakeEveryPlace(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, 7)
+	held := f.claim(t, f.offers(t, f.token)[0].ID)
 	_, other := f.newToken(t, "other")
 	blocking := &blockingStore{Store: f.database, arrived: make(chan struct{}), release: make(chan struct{})}
 	handler := runnerapi.New(runnerapi.Options{
@@ -523,6 +526,14 @@ func TestOneTokenCannotTakeEveryPlace(t *testing.T) {
 	defer cancel()
 	if recorder := request(ctx, waiting); recorder.Code != http.StatusServiceUnavailable {
 		t.Errorf("answer = %d %s", recorder.Code, recorder.Body.String())
+	}
+	delivery, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer stop()
+	verdict := httptest.NewRequestWithContext(delivery, http.MethodPost, fmt.Sprintf("/runner/v1/reviews/%d/verdict", held.ReviewID), strings.NewReader("{}"))
+	verdict.Header.Set("Authorization", "Bearer "+held.VerdictToken)
+	recorder := httptest.NewRecorder()
+	if handler.ServeHTTP(recorder, verdict); recorder.Code != http.StatusServiceUnavailable || f.count(t, `SELECT submissions FROM review_claims`) != 0 {
+		t.Errorf("answer = %d %s, and the try was counted", recorder.Code, recorder.Body.String())
 	}
 	close(blocking.release)
 	group.Wait()

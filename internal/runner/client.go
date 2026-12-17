@@ -74,6 +74,8 @@ func reviewPath(id int64, action string) string {
 	return "reviews/" + strconv.FormatInt(id, 10) + "/" + action
 }
 
+// call returns a temporaryError unless peephole itself refused the request for
+// good. A proxy without a peephole behind it can give any other answer.
 func (c *Client) call(ctx context.Context, method, path, token string, payload []byte, out any) error {
 	request, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(payload))
 	if err != nil {
@@ -84,19 +86,28 @@ func (c *Client) call(ctx context.Context, method, path, token string, payload [
 	request.Header.Set("User-Agent", userAgent)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return err
+		return &temporaryError{cause: err}
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswerBytes))
 	if err != nil {
-		return err
+		return &temporaryError{cause: err}
 	}
 	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated {
-		return json.Unmarshal(body, out)
+		if err := json.Unmarshal(body, out); err != nil {
+			return &temporaryError{cause: fmt.Errorf("read the answer: %w", err)}
+		}
+		return nil
 	}
+	seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
+	after := time.Duration(min(seconds, int(longestPause/time.Second))) * time.Second
 	var problem runnerapi.Problem
-	if json.Unmarshal(body, &problem) == nil && problem.Error != nil {
+	switch {
+	case json.Unmarshal(body, &problem) != nil || problem.Error == nil:
+		return &temporaryError{cause: fmt.Errorf("peephole answered %d", response.StatusCode), after: after}
+	case response.StatusCode >= http.StatusInternalServerError:
+		return &temporaryError{cause: problem.Error, after: after}
+	default:
 		return problem.Error
 	}
-	return fmt.Errorf("peephole answered %d", response.StatusCode)
 }

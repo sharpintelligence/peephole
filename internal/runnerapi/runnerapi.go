@@ -238,6 +238,16 @@ func (s *service) submit(request exchange) (reply, error) {
 	return reply{http.StatusCreated, receipt}, err
 }
 
+func (e exchange) readReport(claim store.OpenClaim) (review.Report, error) {
+	body, err := e.readBody()
+	if err != nil {
+		return review.Report{}, unreadable(err)
+	}
+	return review.ParseReportOn(claim.Subject.HeadSHA, body, claim.Asked)
+}
+
+// record counts a try only when nothing temporary stands in its way any more,
+// so that a verdict can be delivered again for as long as its claim lasts.
 func (s *service) record(request exchange) (review.Receipt, error) {
 	ctx := request.Context()
 	id, err := reviewID(request)
@@ -254,30 +264,26 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 	}
 	defer release()
 	subject := claim.Subject
-	if err := s.Store.CountSubmission(ctx, request.secret); err != nil {
-		return review.Receipt{}, err
-	}
-	body, err := request.readBody()
-	if err != nil {
-		return review.Receipt{}, unreadable(err)
-	}
-	report, err := review.ParseReportOn(subject.HeadSHA, body, claim.Asked)
-	if err != nil {
-		return review.Receipt{}, err
-	}
+	report, unusable := request.readReport(claim)
 	done, err := take(ctx, s.slots)
 	if err != nil {
 		return review.Receipt{}, err
 	}
 	defer done()
 	var head store.LiveHead
-	if !report.Holds() && !claim.Void {
+	if unusable == nil && !report.Holds() && !claim.Void {
 		live, err := s.GitHub.PullRequest(ctx, subject.Repository, subject.Number)
 		if err != nil {
 			s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)
 			return review.Receipt{}, review.Refuse(review.HeadUnknown, "GitHub did not say what the head is, try again")
 		}
 		head = store.LiveHead{HeadSHA: live.HeadSHA, BaseBranch: live.BaseBranch, Open: live.Open}
+	}
+	if err := s.Store.CountSubmission(ctx, request.secret); err != nil {
+		return review.Receipt{}, err
+	}
+	if unusable != nil {
+		return review.Receipt{}, unusable
 	}
 	expiresAt, err := s.Store.SubmitVerdict(ctx, request.secret, id, report, head, s.VerdictLifetime)
 	if err != nil {

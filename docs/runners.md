@@ -46,6 +46,8 @@ The command starts in a temporary directory that is removed afterwards:
 
 Besides these it gets only `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` and what `--pass-env` names. A command with a relative path is looked up in the directory `run-reviewer` was started in. No token is in its environment, arguments or directory. If the command fails, is stopped or writes no file, nothing is submitted and the claim expires.
 
+If peephole does not answer within 30 seconds, cannot be reached or refuses for the moment, `run-reviewer` delivers the same verdict again until the claim ends, after a pause that grows from a second to a minute and is at least as long as `Retry-After`, up to a minute. A verdict that is still not delivered by then is lost, also a hold, and so is one that waits when `run-reviewer` is stopped.
+
 `run-reviewer` is not a sandbox. The command runs as the same user, so it could read the token file by its path. A process that starts its own session (`setsid`) survives both the timeout and the end of the command; only a container or a cgroup can guarantee that nothing is left running. If it runs an agent, let it start that agent in a container or another account without access to that file or to any credential worth stealing.
 
 ### A small review script
@@ -247,7 +249,37 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 500 | `internal` | See peephole's log |
 | 503 | `busy`, `head-unknown` | Too many requests, in all or with this token, or GitHub did not answer. Try again after `Retry-After`. |
 
-The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
+The verdict token stays valid after a refusal, so a malformed verdict can be corrected, up to ten tries in all. A try that ends with a 503 does not count. Once a verdict is recorded it is spent. An expired claim makes the review available again. After `max_attempts` claims without a verdict the review rests for a day.
+
+### Deliver a verdict until it arrives
+
+A verdict that does not arrive does not count. If it was a hold, the review is offered again, and the next reviewer may see no reason to hold. So keep the verdict and deliver it again until one of these happens:
+
+- `201`, or `token-used` on a later try: an earlier try arrived and only its answer was lost. Delivering twice is harmless, because a token records one verdict.
+- Any other 4xx answer with an `error` from peephole: it is final. When the claim has ended it is `token-expired`.
+
+Everything else is temporary: no connection, no answer in time, a 5xx, and any answer without an `error` in it, which comes from a proxy and not from peephole. Wait at least as long as `Retry-After` says and longer each time.
+
+```sh
+#!/bin/sh
+set -eu
+pause=6
+while :; do
+  rm -f answer.json
+  status=$(printf 'Authorization: Bearer %s' "$VERDICT_TOKEN" |
+    curl -s -m 30 -o answer.json -w '%{http_code}' -H @- --data-binary @verdict.json \
+      "$PEEPHOLE_URL/runner/v1/reviews/$REVIEW_ID/verdict") || status=none
+  code=$(jq -r '.error.code // empty' answer.json 2>/dev/null) || code=
+  case "$status $code" in
+    201*|*" token-used") exit 0 ;;
+    4*" "?*) echo "peephole refused the verdict: $code" >&2; exit 1 ;;
+  esac
+  sleep "$pause"
+  pause=$((pause < 30 ? pause * 2 : 60))
+done
+```
+
+The script waits longer than the five to six seconds that peephole asks for.
 
 ### Limits
 
@@ -280,6 +312,7 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.
    peephole also breaks up anything in untrusted text that could be a chat control token, because some model servers read such tokens inside a message (`<|im_end|>`, `<|turn>`, `<seed:bos>`, `[INST]`, `]~b]`, `[|endofturn|]` and many more). It puts a space after every opening `<` that is not followed by a space, another `<` or `=`, and after the square-bracket forms of the same templates, full-width look-alikes included. The prompt says so, and a source that a reviewer copies with such a space is accepted when it matches what was shown, so give sources without it. That does not replace your own defences: use your server's means against control tokens in user messages too, and a model with thinking off is the more exposed. The bundle's `material` and `facts` keep the original text, for people.
 5. Answer the questions in the bundle and no others, one at a time. Each prompt holds only what its question needs, which helps small models.
-6. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
+6. Deliver the verdict [until it arrives](#deliver-a-verdict-until-it-arrives).
+7. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
 
 `questions_version` changes when the prompts are reworded, and is stored with each verdict. `bundle_version` and `schema_version` change when a format does.

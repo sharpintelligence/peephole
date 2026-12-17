@@ -30,7 +30,9 @@ const (
 
 // Queue keeps the scans that are wanted and their results.
 type Queue interface {
-	// ClaimScan hands out the next scan that is due. It reports false when there is none.
+	// ClaimScan hands out the next scan that is due. It reports false when
+	// there is none. DatabaseNotBefore is the date of the database the stored
+	// report was made with, or zero.
 	ClaimScan(ctx context.Context, lifetime time.Duration) (Job, bool, error)
 	// FinishScan stores a result. It reports false, and stores nothing,
 	// unless the result names the job, the live claim and the exact target.
@@ -81,7 +83,9 @@ func (a *API) claim(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
-	job.DatabaseNotBefore = a.Now().Add(-a.MaxDatabaseAge)
+	if oldest := a.Now().Add(-a.MaxDatabaseAge); oldest.After(job.DatabaseNotBefore) {
+		job.DatabaseNotBefore = oldest
+	}
 	writer.Header().Set("Content-Type", jsonType)
 	_ = json.NewEncoder(writer).Encode(job)
 }

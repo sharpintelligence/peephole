@@ -17,10 +17,14 @@ import (
 )
 
 const (
-	imageKey     = "image"
-	scriptStart  = "#!"
-	scriptPlace  = "a script"
-	continuation = "\\\n"
+	imageKey    = "image"
+	scriptStart = "#!"
+	scriptPlace = "a script"
+	here        = "./"
+
+	changeDirectory  = "cd"
+	workingDirectory = "WORKDIR"
+	continuation     = "\\\n"
 )
 
 // Use is a program and the place that names it.
@@ -35,13 +39,17 @@ type Use struct {
 type Result struct {
 	Uses    []Use
 	Unclear []Use
-	Known   bool
+	// NotUnderstood lists starts whose program depends on a variable or on
+	// another directory.
+	NotUnderstood []Use
+	Known         bool
 }
 
 var (
 	startKeys = []string{
 		"command", "args", "entrypoint", "livenessProbe", "readinessProbe", "startupProbe", "lifecycle", "healthcheck", "post_start", "pre_stop",
 	}
+	directoryKeys     = []string{"workingDir", "working_dir"}
 	instruction       = regexp.MustCompile(`(?im)^\s*([a-z]+)\s+(.*)$`)
 	startInstructions = []string{"CMD", "ENTRYPOINT", "HEALTHCHECK", "SHELL"}
 	buildInstructions = []string{"RUN", "COPY", "ADD"}
@@ -60,9 +68,10 @@ func Find(file string, content []byte, image string, gone []string) Result {
 }
 
 type search struct {
-	image  string
-	gone   map[string]bool
-	result Result
+	image     string
+	directory string
+	gone      map[string]bool
+	result    Result
 }
 
 func findInYAML(file string, content []byte, image string, gone map[string]bool) Result {
@@ -83,6 +92,7 @@ func (s *search) walk(node *yaml.Node, deploys bool) {
 	}
 	if deploys && node.Kind == yaml.MappingNode && s.startsImage(node) {
 		s.result.Known = true
+		s.directory = directoryOf(node)
 		for key, value := range pairs(node) {
 			if slices.Contains(startKeys, key) {
 				s.collect(key, value)
@@ -110,11 +120,39 @@ func (s *search) collect(place string, node *yaml.Node) {
 }
 
 func (s *search) match(place string, arguments []string) {
-	for _, program := range rootfs.Started(arguments) {
-		if use := (Use{Program: program, Place: place}); s.gone[program] && !slices.Contains(s.result.Uses, use) {
-			s.result.Uses = append(s.result.Uses, use)
+	programs := rootfs.Started(arguments)
+	moves := slices.Contains(programs, changeDirectory)
+	for _, program := range programs {
+		inDirectory := strings.HasPrefix(program, here)
+		elsewhere := moves || strings.HasPrefix(program, here+"..") || s.directory != "" && (!path.IsAbs(s.directory) || strings.Contains(s.directory, "$"))
+		if strings.Contains(program, "$") || inDirectory && elsewhere {
+			s.result.NotUnderstood = add(s.result.NotUnderstood, Use{Program: program, Place: place})
+			continue
+		}
+		if inDirectory && s.directory != "" {
+			program = path.Join(s.directory, program)
+		}
+		if s.gone[program] {
+			s.result.Uses = add(s.result.Uses, Use{Program: program, Place: place})
 		}
 	}
+}
+
+func add(uses []Use, use Use) []Use {
+	if slices.Contains(uses, use) {
+		return uses
+	}
+	return append(uses, use)
+}
+
+// directoryOf returns the working directory a container sets itself.
+func directoryOf(container *yaml.Node) string {
+	for key, value := range pairs(container) {
+		if slices.Contains(directoryKeys, key) {
+			return value.Value
+		}
+	}
+	return ""
 }
 
 func pairs(node *yaml.Node) func(yield func(string, *yaml.Node) bool) {
@@ -158,13 +196,15 @@ func findInDockerfile(content string, gone map[string]bool) Result {
 	var built strings.Builder
 	for _, match := range instruction.FindAllStringSubmatch(strings.ReplaceAll(content, continuation, " "), -1) {
 		switch name := strings.ToUpper(match[1]); {
+		case name == workingDirectory:
+			found.directory = path.Join(found.directory, match[2])
 		case slices.Contains(startInstructions, name):
 			found.match(name, dockerArguments(match[2]))
 		case slices.Contains(buildInstructions, name):
 			built.WriteString(match[2] + "\n")
 		}
 	}
-	result := Result{Known: true}
+	result := Result{Known: true, NotUnderstood: found.result.NotUnderstood}
 	for _, use := range found.result.Uses {
 		if strings.Contains(built.String(), path.Base(use.Program)) {
 			result.Unclear = append(result.Unclear, use)

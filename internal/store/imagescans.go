@@ -48,6 +48,7 @@ func (s *Store) WantScan(ctx context.Context, target imagescan.Target) (imagesca
 func (s *Store) ClaimScan(ctx context.Context, lifetime time.Duration) (imagescan.Job, bool, error) {
 	job := imagescan.Job{Claim: rand.Text()}
 	found := true
+	var newest *time.Time
 	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `DELETE FROM image_scans WHERE last_wanted_at < clock_timestamp() - $1::interval`, scanKeptFor); err != nil {
 			return err
@@ -58,9 +59,9 @@ func (s *Store) ClaimScan(ctx context.Context, lifetime time.Duration) (imagesca
 			WHERE id = (
 				SELECT id FROM image_scans WHERE due_at <= clock_timestamp() AND last_wanted_at > clock_timestamp() - $5::interval
 				ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-			RETURNING id, image, old_digest, new_digest, platforms, claimed_until`,
+			RETURNING id, image, old_digest, new_digest, platforms, claimed_until, (report->>'database_built_at')::timestamptz`,
 			hashClaim(job.Claim), lifetime, scanFirstRetry, scanLongestRetry, scanWantedFor).
-			Scan(&job.ID, &job.Image, &job.OldDigest, &job.NewDigest, &job.Platforms, &job.ExpiresAt)
+			Scan(&job.ID, &job.Image, &job.OldDigest, &job.NewDigest, &job.Platforms, &job.ExpiresAt, &newest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			found = false
 			return nil
@@ -70,11 +71,15 @@ func (s *Store) ClaimScan(ctx context.Context, lifetime time.Duration) (imagesca
 	if err != nil || !found {
 		return imagescan.Job{}, false, wrap("claim image scan", err)
 	}
+	if newest != nil {
+		job.DatabaseNotBefore = *newest
+	}
 	return job, true, nil
 }
 
 // FinishScan stores a result if it names a live claim and the exact target of
-// its job, and ends the claim. A failure keeps the report of an earlier success.
+// its job, and ends the claim. A failure keeps the report of an earlier
+// success, and so does a report made with an older vulnerability database.
 func (s *Store) FinishScan(ctx context.Context, result imagescan.Result) (bool, error) {
 	var report []byte
 	if result.Report != nil {
@@ -85,16 +90,23 @@ func (s *Store) FinishScan(ctx context.Context, result imagescan.Result) (bool, 
 		report = encoded
 	}
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE image_scans SET claim_hash = NULL, claimed_until = NULL, failure = nullif($7, ''),
-			report = coalesce($8::jsonb, report),
-			scanned_at = CASE WHEN $8::jsonb IS NULL THEN scanned_at ELSE clock_timestamp() END,
-			attempts = CASE WHEN $8::jsonb IS NULL THEN attempts ELSE 0 END,
-			due_at = clock_timestamp() + CASE WHEN $8::jsonb IS NULL
-				THEN least($9::interval * power(2, least(attempts - 1, 20)), $10::interval) ELSE $11::interval END
-		WHERE id = $1 AND claim_hash = $2 AND claimed_until > clock_timestamp()
-			AND image = $3 AND old_digest = $4 AND new_digest = $5 AND platforms = $6`,
+		WITH claimed AS (
+			SELECT id, $8::jsonb IS NOT NULL AND (report IS NULL
+				OR ($8::jsonb->>'database_built_at')::timestamptz >= (report->>'database_built_at')::timestamptz) AS better
+			FROM image_scans
+			WHERE id = $1 AND claim_hash = $2 AND claimed_until > clock_timestamp()
+				AND image = $3 AND old_digest = $4 AND new_digest = $5 AND platforms = $6
+			FOR UPDATE)
+		UPDATE image_scans SET claim_hash = NULL, claimed_until = NULL,
+			failure = CASE WHEN better THEN NULL WHEN $8::jsonb IS NULL THEN $7 ELSE $12 END,
+			report = CASE WHEN better THEN $8::jsonb ELSE report END,
+			scanned_at = CASE WHEN better THEN clock_timestamp() ELSE scanned_at END,
+			attempts = CASE WHEN better THEN 0 ELSE attempts END,
+			due_at = clock_timestamp() + CASE WHEN better THEN $11::interval
+				ELSE least($9::interval * power(2, least(attempts - 1, 20)), $10::interval) END
+		FROM claimed WHERE image_scans.id = claimed.id`,
 		result.ID, hashClaim(result.Claim), result.Image, result.OldDigest, result.NewDigest, result.Platforms,
-		string(result.Failure), report, scanFirstRetry, scanLongestRetry, scanRefreshAfter)
+		string(result.Failure), report, scanFirstRetry, scanLongestRetry, scanRefreshAfter, string(imagescan.DatabaseOutdated))
 	if err != nil {
 		return false, fmt.Errorf("finish image scan: %w", err)
 	}

@@ -42,6 +42,26 @@ func TestGone(t *testing.T) {
 	}
 }
 
+func TestGoneInTheWorkingDirectory(t *testing.T) {
+	t.Parallel()
+
+	before := rootfs.New(rootfs.Config{WorkingDirectory: "/app"})
+	for _, program := range []string{"/app/server", "/app/bin/tool", "/app/kept", "/srv/other"} {
+		before.AddFile(program, true)
+	}
+	after := rootfs.New(rootfs.Config{WorkingDirectory: "/app"})
+	after.AddFile("/app/kept", true)
+	if got, want := rootfs.Gone(before, after), []string{"./bin/tool", "./server", "/app/bin/tool", "/app/server", "/srv/other"}; !slices.Equal(got, want) {
+		t.Errorf("gone = %v, want %v", got, want)
+	}
+	root := rootfs.New(rootfs.Config{})
+	root.AddFile("/server", true)
+	root.AddFile("/opt/tool", true)
+	if got, want := rootfs.Gone(root, after), []string{"./server", "/opt/tool", "/server"}; !slices.Equal(got, want) {
+		t.Errorf("gone = %v, want %v", got, want)
+	}
+}
+
 func TestMissingAtStart(t *testing.T) {
 	t.Parallel()
 
@@ -81,8 +101,13 @@ func TestStarted(t *testing.T) {
 		{[]string{"server", "--log-level", "info", "--tls=/etc/tls"}, []string{"/etc/tls", "server"}},
 		{[]string{"sh", "-c", "set -e; X=1 curl -f http://a/info | jq . && timeout 5 python3 x"}, []string{"-c", "curl", "jq", "python3", "set", "sh", "timeout"}},
 		{[]string{"CMD", "curl", "-f", "wget"}, []string{"CMD", "curl"}},
-		{[]string{"tini", "-g", "--", "app", "date"}, []string{"--", "-g", "app", "tini"}},
-		{[]string{"/bin/bash", "-ec", "if [ -f a ]; then exec '/opt/x' $(hostname); fi"}, []string{"-ec", "/bin/bash", "/opt/x", "[", "exec", "fi", "hostname", "if", "then"}},
+		{[]string{"tini", "-g", "--", "app", "date"}, []string{"--", "app", "tini"}},
+		{[]string{"gosu", "app", "server", "date"}, []string{"gosu", "server"}},
+		{[]string{"/sbin/su-exec", "1000:1000", "./server"}, []string{"./server", "/sbin/su-exec"}},
+		{[]string{"setpriv", "--reuid", "app", "--clear-groups", "--regid=app", "bin/server"}, []string{"./bin/server", "setpriv"}},
+		{[]string{"env", "-u", "HOME", "A=b", "server"}, []string{"env", "server"}},
+		{[]string{"sh", "-c", "exec gosu app ./server --x"}, []string{"-c", "./server", "exec", "gosu", "sh"}},
+		{[]string{"/bin/bash", "-ec", "if [ -f a ]; then exec '/opt/x' $(hostname); fi"}, []string{"/bin/bash", "/opt/x", "[", "exec", "fi", "hostname", "if", "then"}},
 	} {
 		if got := rootfs.Started(test.arguments); !slices.Equal(got, test.want) {
 			t.Errorf("%q starts %q, want %q", test.arguments, got, test.want)

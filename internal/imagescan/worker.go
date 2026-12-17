@@ -240,6 +240,11 @@ func (w *Worker) compare(ctx context.Context, job Job, directory string) (*Repor
 		}
 		report.Images = append(report.Images, describe(platform, old, current))
 	}
+	for _, wanted := range job.Platforms {
+		if !scans(report.Images, wanted) {
+			report.NotOffered = append(report.NotOffered, wanted)
+		}
+	}
 	return report, nil
 }
 

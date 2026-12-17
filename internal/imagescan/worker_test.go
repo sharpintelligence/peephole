@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -249,5 +250,20 @@ func TestWorkerSurvivesAServerThatFails(t *testing.T) {
 		ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		worker.Run(ctx)
 		stop()
+	}
+}
+
+func TestWorkerNamesPlatformsThatAreNotOffered(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	worker, scanner, images := newWorker(t, server)
+	scanner.scan = func(context.Context, string, string) (imagescan.Scanned, error) { return contents(found("CVE-1")), nil }
+	images.old, images.new = []registry.Image{{Platform: "linux/amd64/v3"}}, []registry.Image{{Platform: "linux/amd64/v3"}}
+	if _, err := worker.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if report := server.finished[0].Report; report == nil || !slices.Equal(report.NotOffered, []string{"linux/arm64"}) {
+		t.Errorf("report = %+v", report)
 	}
 }

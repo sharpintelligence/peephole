@@ -59,14 +59,12 @@ func (l packageList) has(name string) bool {
 	return listed
 }
 
-func (l packageList) countSystem() int {
-	count := 0
+func (l packageList) countKinds() map[string]int {
+	counts := map[string]int{}
 	for name := range l.origins {
-		if isSystem(name) {
-			count++
-		}
+		counts[Package{Name: name}.kind()]++
 	}
-	return count
+	return counts
 }
 
 func isSystem(name string) bool {
@@ -77,9 +75,9 @@ func isSystem(name string) bool {
 // Releases drop packages, but hardly ever most of them at once. If the new
 // list has less than a quarter of the old one, it is more likely that the
 // scanner does not find the packages any more. Short lists change by large
-// parts, so for them only an empty one counts.
+// parts, so they are not judged.
 func implausible(before, after int) bool {
-	return before > 0 && after == 0 || before >= longList && after*shrinkLimit < before
+	return before >= longList && after*shrinkLimit < before
 }
 
 type statements struct {
@@ -122,8 +120,13 @@ func comparePackages(images []Image) (lost, unreadable, notJudged []string) {
 		}
 		if implausible(len(old.origins), len(current.origins)) {
 			broken.add(image.Platform, "the new image lists %d packages, the old one %d", len(current.origins), len(old.origins))
-		} else if implausible(old.countSystem(), current.countSystem()) {
-			broken.add(image.Platform, "the new image lists %d packages of its distribution, the old one %d", current.countSystem(), old.countSystem())
+		}
+		after := current.countKinds()
+		for kind, before := range old.countKinds() {
+			vanished := slices.Contains(SystemKinds, kind) && after[kind] == 0
+			if vanished || implausible(before, after[kind]) {
+				broken.add(image.Platform, "the new image lists %d packages of kind %s, the old one %d", after[kind], kind, before)
+			}
 		}
 		if missing := old.missingFrom(current); len(missing) > 0 {
 			gone.add(image.Platform, "%d packages are gone: %s", len(missing), listNames(missing))

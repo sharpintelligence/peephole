@@ -28,6 +28,13 @@ func TestComparePackages(t *testing.T) {
 		}
 		return entries
 	}
+	kind := func(name string, count int) []string {
+		var entries []string
+		for index := range count {
+			entries = append(entries, fmt.Sprintf("%s:lib%d|1.0", name, index))
+		}
+		return entries
+	}
 	for _, test := range []struct {
 		name                        string
 		old, new                    []string
@@ -51,7 +58,11 @@ func TestComparePackages(t *testing.T) {
 		{name: "a quarter is left", old: many(20), new: many(5), lost: "15 packages are gone: deb:lib10, deb:lib11, deb:lib12, deb:lib13, deb:lib14 and 10 more"},
 		{name: "less than a quarter is left", old: many(20), new: many(4), lost: "16 packages are gone", unreadable: "the new image lists 4 packages, the old one 20"},
 		{name: "short lists change by large parts", old: many(19), new: many(1), lost: "18 packages are gone"},
-		{name: "distribution's list lost", old: append(many(5), "go-module:a|v1"), new: []string{"go-module:a|v1"}, lost: "5 packages are gone", unreadable: "lists 0 packages of its distribution, the old one 5"},
+		{name: "distribution's list lost", old: append(many(5), "go-module:a|v1"), new: []string{"go-module:a|v1"}, lost: "5 packages are gone", unreadable: "lists 0 packages of kind deb, the old one 5"},
+		{name: "every Go module vanishes behind the distribution", old: append(many(88), kind("go-module", 200)...), new: many(88), lost: "200 packages are gone", unreadable: "lists 0 packages of kind go-module, the old one 200"},
+		{name: "most npm packages vanish", old: append(many(88), kind("npm", 20)...), new: append(many(88), kind("npm", 4)...), lost: "16 packages are gone", unreadable: "lists 4 packages of kind npm, the old one 20"},
+		{name: "a quarter of a kind is left", old: append(many(88), kind("npm", 20)...), new: append(many(88), kind("npm", 5)...), lost: "15 packages are gone"},
+		{name: "a few of a kind vanish", old: append(many(88), kind("npm", 19)...), new: many(88), lost: "19 packages are gone"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

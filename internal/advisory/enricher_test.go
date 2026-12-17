@@ -25,7 +25,7 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 
 	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
 	image := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.1"}
-	scanned := advisory.Scan{Scanner: "test", ScannedAt: now, DataFrom: now, Images: []advisory.Image{{
+	scanned := advisory.Scan{NotOffered: []string{"linux/arm64"}, Scanner: "test", ScannedAt: now, DataFrom: now, Images: []advisory.Image{{
 		Old: advisory.Contents{Packages: packages("npm:a|1", "npm:b|"), Findings: []advisory.Finding{finding("npm:a", facts.High, "CVE-1")}},
 		New: advisory.Contents{Packages: packages("npm:b|")}, Programs: &advisory.Programs{},
 	}}}
@@ -51,7 +51,7 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 			if !found || entry.Unscanned != test.want || (entry.Scanner == "") != (test.want != "") {
 				t.Errorf("entry = %+v", entry)
 			}
-			if test.want == "" && (len(entry.Fixed) != 1 || len(entry.Lost) != 1 || len(entry.NotJudged) != 1 || !entry.DataFrom.Equal(now)) {
+			if test.want == "" && (len(entry.Fixed) != 1 || len(entry.Lost) != 1 || len(entry.NotJudged) != 2 || !entry.DataFrom.Equal(now)) {
 				t.Errorf("entry = %+v", entry)
 			}
 		})

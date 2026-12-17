@@ -38,6 +38,8 @@ type Scan struct {
 	ScannedAt time.Time
 	DataFrom  time.Time
 	Images    []Image
+	// NotOffered names wanted platforms that neither image has.
+	NotOffered []string
 }
 
 // Source returns the scan of the old and the new image of an update. Any
@@ -87,6 +89,9 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			entry.Balances = found.Balances
 			entry.Fixed, entry.Introduced, entry.Unchanged = found.Fixed, found.Introduced, found.Unchanged
 			entry.Lost, entry.Unreadable, entry.NotJudged = found.Lost, found.Unreadable, found.NotJudged
+			for _, platform := range scan.NotOffered {
+				entry.NotJudged = append(entry.NotJudged, platform+", because neither image is offered for it")
+			}
 			if err := e.findUses(ctx, snapshot.Subject, update, scan.Images, &entry); err != nil {
 				return err
 			}
@@ -136,6 +141,9 @@ func (e *Enricher) findUses(ctx context.Context, subject facts.Subject, update f
 		found := usage.Find(path, content, update.Package, slices.Collect(maps.Keys(gone)))
 		for _, use := range found.Uses {
 			entry.Broken = append(entry.Broken, fmt.Sprintf("the new image does not have %s any more, which %s names in %s", use.Program, path, use.Place))
+		}
+		for _, use := range found.NotUnderstood {
+			entry.NotJudged = append(entry.NotJudged, fmt.Sprintf("what %s starts with %s in %s", path, use.Program, use.Place))
 		}
 		for _, use := range found.Unclear {
 			entry.NotJudged = append(entry.NotJudged, fmt.Sprintf("whether %s installs %s, which it names in %s and the new image does not have any more", path, use.Program, use.Place))

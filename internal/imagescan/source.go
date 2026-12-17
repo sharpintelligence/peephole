@@ -48,7 +48,7 @@ func (s *Source) Scan(ctx context.Context, update facts.Update) (advisory.Scan, 
 	}
 	return advisory.Scan{
 		Scanner: state.Report.Scanner, ScannedAt: state.ScannedAt, DataFrom: state.Report.DatabaseBuiltAt,
-		Images: state.Report.Images,
+		Images: state.Report.Images, NotOffered: state.Report.NotOffered,
 	}, nil
 }
 

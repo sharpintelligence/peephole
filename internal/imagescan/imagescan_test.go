@@ -160,6 +160,38 @@ func TestClaimAndFinish(t *testing.T) {
 	}
 }
 
+func TestAPlatformMayBeMissingIfTheReportSaysSo(t *testing.T) {
+	t.Parallel()
+
+	server := newAPI()
+	body := goodResult()
+	body["images"], body["not_offered"] = []object{goodImage("linux/amd64")}, []string{"linux/arm64"}
+	if got := server.post(t, server.token, resultPath, encode(t, body)); got.Code != http.StatusNoContent || len(server.finished) != 1 {
+		t.Fatalf("status %d", got.Code)
+	}
+	source := &imagescan.Source{Scans: &wanted{state: imagescan.State{Report: server.finished[0].Report}}}
+	scan, err := source.Scan(t.Context(), facts.Update{OldDigest: target().OldDigest, NewDigest: target().NewDigest})
+	if err != nil || !slices.Equal(scan.NotOffered, []string{"linux/arm64"}) {
+		t.Errorf("scan = %+v, error = %v", scan, err)
+	}
+}
+
+func TestJobAsksForTheNewestDatabaseKnown(t *testing.T) {
+	t.Parallel()
+
+	for _, stored := range []time.Time{now.Add(-time.Hour), now.Add(-2 * maxAge)} {
+		server := newAPI()
+		server.job.DatabaseNotBefore = stored
+		var job imagescan.Job
+		if err := json.Unmarshal(server.post(t, server.token, claimPath, "").Body.Bytes(), &job); err != nil {
+			t.Fatal(err)
+		}
+		if want := slices.MaxFunc([]time.Time{stored, now.Add(-maxAge)}, time.Time.Compare); !job.DatabaseNotBefore.Equal(want) {
+			t.Errorf("not before %v, want %v", job.DatabaseNotBefore, want)
+		}
+	}
+}
+
 func TestEveryFailureIsStored(t *testing.T) {
 	t.Parallel()
 
@@ -230,6 +262,9 @@ func TestResultIsRefused(t *testing.T) {
 		"no images":                    {set("images", []object{}), http.StatusUnprocessableEntity},
 		"too many images":              {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 9)), http.StatusUnprocessableEntity},
 		"same platform twice":          {set("images", slices.Repeat([]object{goodImage("linux/amd64")}, 2)), http.StatusUnprocessableEntity},
+		"platform left out":            {set("images", []object{goodImage("linux/amd64")}), http.StatusUnprocessableEntity},
+		"platform scanned and missing": {set("not_offered", []string{"linux/arm64"}), http.StatusUnprocessableEntity},
+		"unknown platform missing":     {set("not_offered", []string{"linux/s390x"}), http.StatusUnprocessableEntity},
 		"platform nobody asked for":    {set("images", []object{goodImage("linux/s390x")}), http.StatusUnprocessableEntity},
 		"new image without data":       {contents("system_unsupported", true), http.StatusUnprocessableEntity},
 		"program with control":         {set("images", []object{withPrograms(object{"gone": []string{"a\nb"}})}), http.StatusUnprocessableEntity},

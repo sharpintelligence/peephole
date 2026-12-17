@@ -69,7 +69,7 @@ var failureTexts = map[Failure]string{
 	TimedOut:          "the image scan took too long",
 	TooLarge:          "the image is too large to scan",
 	UnknownFormat:     "the image is in a format that cannot be read, or it is unclear which image would run",
-	NoPackages:        "the scanner finds no package in the image, so there is nothing to look up; this does not end by itself",
+	NoPackages:        "the scanner finds no package in the old or the new image, so there is nothing to compare; this does not end by itself",
 	UnsupportedSystem: "there is no vulnerability data for the distribution in the new image; this does not end by itself",
 	ExpiredSystem:     "the distribution in the new image is out of support, so its vulnerability data is incomplete; this does not end by itself",
 	PlatformsDiffer:   "the old and the new image are not available for the same platforms",
@@ -107,11 +107,13 @@ type Result struct {
 }
 
 // Report is what a scanner found, with one database, in the old and the new
-// image for each platform they offer.
+// image for each platform they offer. NotOffered names the platforms asked
+// for that neither image has.
 type Report struct {
 	Scanner         string           `json:"scanner"`
 	DatabaseBuiltAt time.Time        `json:"database_built_at"`
 	Images          []advisory.Image `json:"images"`
+	NotOffered      []string         `json:"not_offered,omitempty"`
 }
 
 func (r Result) validate(now time.Time) error {
@@ -139,6 +141,9 @@ func (r *Report) validate(now time.Time, platforms []string) error {
 	case len(r.Images) == 0 || len(r.Images) > maxImages:
 		return fmt.Errorf("%w: %d images", ErrInvalid, len(r.Images))
 	}
+	if !r.covers(platforms) {
+		return fmt.Errorf("%w: each platform must be scanned or not offered", ErrInvalid)
+	}
 	seen := map[string]bool{}
 	for _, image := range r.Images {
 		match := platformPattern.FindStringSubmatch(image.Platform)
@@ -159,6 +164,20 @@ func (r *Report) validate(now time.Time, platforms []string) error {
 		}
 	}
 	return nil
+}
+
+func (r *Report) covers(platforms []string) bool {
+	if slices.ContainsFunc(r.NotOffered, func(missing string) bool { return !slices.Contains(platforms, missing) }) {
+		return false
+	}
+	return !slices.ContainsFunc(platforms, func(wanted string) bool { return scans(r.Images, wanted) == slices.Contains(r.NotOffered, wanted) })
+}
+
+// scans reports whether the images include a platform in any variant.
+func scans(images []advisory.Image, wanted string) bool {
+	return slices.ContainsFunc(images, func(image advisory.Image) bool {
+		return image.Platform == wanted || strings.HasPrefix(image.Platform, wanted+"/")
+	})
 }
 
 func validPrograms(programs advisory.Programs) bool {

@@ -212,3 +212,41 @@ func TestImageScanReportsDatabaseErrors(t *testing.T) {
 		t.Error("finish: no error")
 	}
 }
+
+func TestImageScanKeepsTheReportWithTheNewerDatabase(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	target := scanTarget("b")
+	want(t, database, target)
+	current := time.Now().UTC().Truncate(time.Second)
+	deliver := func(built time.Time, scanner string) imagescan.Job {
+		t.Helper()
+		change(t, pool, `UPDATE image_scans SET due_at = clock_timestamp()`)
+		job, found := claim(t, database)
+		report := scanReport()
+		report.Scanner, report.DatabaseBuiltAt = scanner, built
+		if !found || !finish(t, database, imagescan.Result{ID: job.ID, Claim: job.Claim, Target: job.Target, Report: report}) {
+			t.Fatalf("the report of %s was not taken", scanner)
+		}
+		return job
+	}
+	deliver(current, "current worker")
+	before := want(t, database, target)
+	if job := deliver(current.AddDate(0, 0, -4), "outdated worker"); !job.DatabaseNotBefore.Equal(current) {
+		t.Errorf("the job accepts a database from %v, want %v", job.DatabaseNotBefore, current)
+	}
+	if state := want(t, database, target); state.Report.Scanner != "current worker" || !state.ScannedAt.Equal(before.ScannedAt) || state.Failure != imagescan.DatabaseOutdated {
+		t.Errorf("state = %+v, want the report of the current worker", state)
+	}
+	var wait time.Duration
+	if err := pool.QueryRow(t.Context(), `SELECT due_at - clock_timestamp() FROM image_scans`).Scan(&wait); err != nil || wait > time.Hour {
+		t.Errorf("the next attempt is in %v, error %v; want it soon", wait, err)
+	}
+	deliver(current, "same database")
+	deliver(current.Add(time.Hour), "newer database")
+	if state := want(t, database, target); state.Report.Scanner != "newer database" || state.Failure != "" {
+		t.Errorf("state = %+v, want the newest report", state)
+	}
+}

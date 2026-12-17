@@ -104,12 +104,18 @@ func (i *Image) runs(program string) bool {
 }
 
 // programs returns everything the image can start: names found through PATH,
-// and paths, also those through a linked directory such as /bin.
+// and paths, also those through a linked directory such as /bin and those
+// relative to the working directory. In the root directory only its own files
+// are named that way.
 func (i *Image) programs() []string {
 	found := map[string]bool{}
 	names := map[string]bool{}
+	directory := path.Join("/", i.Config.WorkingDirectory)
 	for name := range i.executables {
 		found[name] = true
+		if below, inside := strings.CutPrefix(name, strings.TrimSuffix(directory, "/")+"/"); inside && (directory != "/" || !strings.Contains(below, "/")) {
+			found["./"+below] = true
+		}
 		names[path.Base(name)] = true
 	}
 	for name := range i.links {

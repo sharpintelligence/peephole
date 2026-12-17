@@ -73,7 +73,7 @@ func TestOpenAtReadsTheNewestDecisionBeforeTheInstant(t *testing.T) {
 	}
 	first := open[0]
 	if first.Outcome != policy.NeedsPerson || len(first.Scans) != 2 || !first.Scans[0].Scanned || len(first.Scans[0].Fixed) != 1 || first.Scans[0].Fixed[0].ID != "GHSA-1" || first.Scans[0].Lost != 2 || first.Scans[0].NotJudged != 1 || first.Scans[1].Scanned || first.Scans[1].Unscanned != "no data" ||
-		len(first.Reasons) != 1 || first.Reasons[0].Code != policy.Soaking || first.ClosedAt != nil || first.Title == "" {
+		len(first.Reasons) != 1 || first.Reasons[0].Code != policy.Soaking || first.ClosedAt != nil || first.Title == "" || first.HeadSHA != "aaaa" || first.BaseBranch != "main" {
 		t.Errorf("first = %+v", first)
 	}
 	if len(open[1].Scans) != 0 || open[1].ClosedAt == nil {

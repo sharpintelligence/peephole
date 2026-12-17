@@ -46,6 +46,7 @@ type Store interface {
 	SaveComment(ctx context.Context, lease store.Lease, subject facts.Subject, comment store.Comment) error
 	Comment(ctx context.Context, subject facts.Subject) (store.Comment, error)
 	LastFailed(ctx context.Context, subject facts.Subject) (bool, error)
+	Unanswered(ctx context.Context, subject facts.Subject, at time.Time) (review.Unanswered, error)
 	CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
@@ -70,6 +71,7 @@ type Options struct {
 	Enrichers    []Enricher
 	Repositories []string
 	Interval     time.Duration
+	MaxAttempts  int
 	Comment      bool
 	Owner        string
 	Build        string
@@ -94,6 +96,7 @@ type measurements struct {
 	outcomes  *metrics.Metric
 	recorded  *metrics.Metric
 	remaining *metrics.Metric
+	silent    *metrics.Metric
 }
 
 // New returns a Controller.
@@ -113,6 +116,7 @@ func New(options Options) *Controller {
 			outcomes:  registry.NewGauge("peephole_pull_requests", "Open pull requests of the update bot by outcome.", "repository", "outcome"),
 			recorded:  registry.NewCounter("peephole_decisions_recorded_total", "Decisions added to the log.", "outcome"),
 			remaining: registry.NewGauge("peephole_github_requests_remaining", "Requests left in the GitHub rate limit window."),
+			silent:    registry.NewGauge("peephole_reviews_without_verdict", "Updates that wait for a verdict although runners claimed their review again and again.", "repository"),
 		},
 	}
 }
@@ -229,6 +233,9 @@ func (c *Controller) acquire(ctx context.Context, repository string) (store.Leas
 
 func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {
 	lease, held, err := c.acquire(ctx, repository)
+	if err != nil || !held {
+		c.forget(repository)
+	}
 	if err != nil {
 		return resultFailed, err
 	}
@@ -250,14 +257,22 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 		return resultFailed, err
 	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
+	silent, isCounted := 0, true
 	var failures []error
 	for _, pull := range ours {
-		outcome, err := c.examine(ctx, lease, repository, pull)
+		made, err := c.examine(ctx, lease, repository, pull)
+		if made.silent {
+			silent++
+		}
+		isCounted = isCounted && !made.uncounted
 		if err == nil {
-			counts[outcome]++
+			counts[made.decision.Outcome]++
 			continue
 		}
 		failures = append(failures, fmt.Errorf("pull request %d: %w", pull.Number, err))
+		if errors.Is(err, store.ErrLeaseLost) {
+			c.forget(repository)
+		}
 		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
 			return resultFailed, errors.Join(failures...)
 		}
@@ -265,27 +280,43 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	for outcome, count := range counts {
 		c.measured.outcomes.Set(float64(count), repository, string(outcome))
 	}
+	if isCounted {
+		c.measured.silent.Set(float64(silent), repository)
+	}
 	if len(failures) > 0 {
 		return resultFailed, errors.Join(failures...)
 	}
 	return resultOK, nil
 }
 
-// conclusion is a recorded decision and what is left to do about it.
+// forget ends what this replica exports about a repository that it does not
+// know to be its own. Another one may have newer values.
+func (c *Controller) forget(repository string) {
+	c.measured.silent.Remove(repository)
+	for _, outcome := range []policy.Outcome{policy.Merge, policy.Hold, policy.NeedsPerson} {
+		c.measured.outcomes.Remove(repository, string(outcome))
+	}
+}
+
+// conclusion is a recorded decision and what is left to do about it. It is
+// silent if reviewers keep ending without a verdict. If it is uncounted,
+// nobody knows, and what was said about that before stays.
 type conclusion struct {
-	lease    store.Lease
-	decision policy.Decision
-	number   int64
-	recorded bool
-	previous store.Comment
-	text     comment.Text
+	lease     store.Lease
+	decision  policy.Decision
+	number    int64
+	recorded  bool
+	silent    bool
+	uncounted bool
+	previous  store.Comment
+	text      comment.Text
 }
 
 // examine decides on one pull request and then publishes the decision. If
 // deciding panics, the pull request is held, and an approval from before no
 // longer is the latest decision. If publishing fails, the decision stands and
 // the next poll publishes again.
-func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (policy.Outcome, error) {
+func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (conclusion, error) {
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 	known := describePull(repository, listed)
@@ -295,12 +326,12 @@ func (c *Controller) examine(ctx context.Context, lease store.Lease, repository 
 		return err
 	})
 	if errors.Is(err, guard.ErrPanic) {
-		return "", errors.Join(err, c.holdBroken(ctx, lease, known))
+		return conclusion{}, errors.Join(err, c.holdBroken(ctx, lease, known))
 	}
 	if made.number == 0 {
-		return "", err
+		return conclusion{}, err
 	}
-	return made.decision.Outcome, errors.Join(err, c.publish(budget, made))
+	return made, errors.Join(err, c.publish(budget, made))
 }
 
 func (c *Controller) guarded(ctx context.Context, step string, subject facts.Subject, work func() error) error {
@@ -392,6 +423,13 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclus
 		decision = decision.AfterFailure()
 	}
 	made := conclusion{lease: lease, decision: decision, previous: previous, text: comment.Render(decision, snapshot)}
+	if decision.AwaitsReview() {
+		claims, err := c.options.Store.Unanswered(ctx, snapshot.Subject, c.options.Now())
+		offering, made.uncounted = errors.Join(offering, err), err != nil
+		if claims.WorthTelling(c.options.MaxAttempts) {
+			made.silent, made.text = true, made.text.WithUnanswered(claims)
+		}
+	}
 	made.number, made.recorded, err = c.options.Store.Record(ctx, lease, decision, snapshot, c.options.Build)
 	if err != nil {
 		return conclusion{}, errors.Join(offering, err)
@@ -409,7 +447,7 @@ func (c *Controller) publish(ctx context.Context, made conclusion) error {
 			c.options.Logger.InfoContext(ctx, "decided", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
 				"outcome", made.decision.Outcome, "code_outcome", made.decision.CodeOutcome, "decision", made.number)
 		}
-		if !c.options.Comment {
+		if !c.options.Comment || made.uncounted {
 			return nil
 		}
 		return c.report(ctx, made.lease, subject, made.previous, made.text.Numbered(made.number))

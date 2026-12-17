@@ -13,6 +13,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/report"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -33,6 +34,7 @@ type fakeSource struct {
 	closed   []store.PullState
 	activity store.Activity
 	polls    map[string]store.PollHealth
+	claims   map[int]int
 	err      error
 }
 
@@ -57,6 +59,13 @@ func (f fakeSource) PollHealth(_ context.Context, repository string, _, _ time.T
 	return polls, f.err
 }
 
+func (f fakeSource) Unanswered(_ context.Context, subject facts.Subject, at time.Time) (review.Unanswered, error) {
+	if subject.HeadSHA != "head" || subject.BaseBranch != "main" || !at.Equal(weekFiftyOne.End) {
+		return review.Unanswered{}, errors.New("asked about something else")
+	}
+	return review.Unanswered{Claims: f.claims[subject.Number], Since: weekFiftyOne.Start}, f.err
+}
+
 type deliveries struct {
 	missing []string
 	err     error
@@ -73,7 +82,7 @@ func pullURL(number int) string {
 func state(number int, title string, outcome policy.Outcome, firstSeen time.Time, reasons ...policy.Reason) store.PullState {
 	return store.PullState{
 		Repository: shop, Number: number, Title: title, URL: pullURL(number), FirstSeenAt: firstSeen,
-		DecisionID: int64(100 + number), Outcome: outcome, Reasons: reasons,
+		DecisionID: int64(100 + number), HeadSHA: "head", BaseBranch: "main", Outcome: outcome, Reasons: reasons,
 	}
 }
 
@@ -93,7 +102,7 @@ func provenSource() fakeSource {
 func options(source report.Source, history report.DeploymentHistory) report.Options {
 	return report.Options{
 		Source: source, Deployments: history, Delivery: deliveries{}, Repositories: []string{shop},
-		PollInterval: pollEvery, Now: func() time.Time { return publishedAt },
+		PollInterval: pollEvery, MaxAttempts: 3, Now: func() time.Time { return publishedAt },
 	}
 }
 
@@ -169,6 +178,28 @@ func TestChangesAreOpenedClosedAndOutcomeChanged(t *testing.T) {
 	}
 }
 
+func TestReviewsThatEndWithoutAVerdictAreListed(t *testing.T) {
+	t.Parallel()
+
+	waits := policy.Reason{Code: policy.VerdictMissing, Outcome: policy.Hold}
+	first := at(2026, time.December, 1, 0)
+	source := provenSource()
+	source.claims = map[int]int{1: 3, 2: 2, 3: 7}
+	source.atEnd = []store.PullState{
+		state(1, hostileText, policy.Hold, first, waits), state(2, "Update cache", policy.Hold, first, waits),
+		state(3, "Update db", policy.Hold, first, waits, policy.Reason{Code: policy.NotAllowed, Outcome: policy.NeedsPerson}),
+	}
+	built := build(t, source, nil)
+	text := built.Markdown(report.IssueRendering)
+	if len(built.Silent) != 1 || built.Silent[0].Entry.Number != 1 || !strings.Contains(text, "## Reviews that end without a verdict (1)") ||
+		!strings.Contains(text, ": claims without a verdict: 3, the first on 2026-12-14 00:00 UTC (decision 101)") || !strings.Contains(text, "Check the runner first.") {
+		t.Errorf("silent = %+v in\n%s", built.Silent, text)
+	}
+	if quiet := build(t, provenSource(), nil).Markdown(report.IssueRendering); strings.Contains(quiet, "Check the runner") {
+		t.Errorf("a week without such reviews has advice:\n%s", quiet)
+	}
+}
+
 func TestPullRequestsOfOtherRepositoriesAreIgnored(t *testing.T) {
 	t.Parallel()
 
@@ -188,8 +219,10 @@ func TestBuildReportsFailures(t *testing.T) {
 	if _, err := report.Build(t.Context(), options(fakeSource{err: errors.New("database down")}, nil), weekFiftyOne); err == nil {
 		t.Error("a source that fails must fail the report")
 	}
-	for _, failAt := range []string{"start", "closed", "activity", "polls"} {
-		source := &failingSource{fakeSource: provenSource(), failAt: failAt}
+	waiting := provenSource()
+	waiting.atEnd = []store.PullState{state(1, "Update web", policy.Hold, at(2026, time.December, 1, 0), policy.Reason{Code: policy.VerdictMissing, Outcome: policy.Hold})}
+	for _, failAt := range []string{"start", "closed", "activity", "claims", "polls"} {
+		source := &failingSource{fakeSource: waiting, failAt: failAt}
 		if _, err := report.Build(t.Context(), options(source, nil), weekFiftyOne); err == nil {
 			t.Errorf("a source that fails at %s must fail the report", failAt)
 		}
@@ -220,6 +253,13 @@ func (f *failingSource) DecisionActivity(ctx context.Context, repositories []str
 		return store.Activity{}, errors.New("failed")
 	}
 	return f.fakeSource.DecisionActivity(ctx, repositories, from, to)
+}
+
+func (f *failingSource) Unanswered(ctx context.Context, subject facts.Subject, at time.Time) (review.Unanswered, error) {
+	if f.failAt == "claims" {
+		return review.Unanswered{}, errors.New("failed")
+	}
+	return f.fakeSource.Unanswered(ctx, subject, at)
 }
 
 func (f *failingSource) PollHealth(ctx context.Context, repository string, from, to time.Time) (store.PollHealth, error) {

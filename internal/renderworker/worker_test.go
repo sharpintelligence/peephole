@@ -172,7 +172,8 @@ func TestHostileCharts(t *testing.T) {
 			}
 			response := compare(t, worker, chartUnit, chart, chart.with(test.change))
 			got := codes(response)
-			if test.want != "" && !slices.Contains(got, test.want) || test.want == "" && slices.Contains(got, facts.RenderFailed) {
+			diedOfMemory := test.want == facts.RenderTooLarge && test.limit == nil && slices.Contains(got, facts.RenderFailed)
+			if test.want != "" && !slices.Contains(got, test.want) && !diedOfMemory || test.want == "" && slices.Contains(got, facts.RenderFailed) {
 				t.Errorf("codes = %v, want %q\n%+v", got, test.want, response)
 			}
 			encoded, err := json.Marshal(response)

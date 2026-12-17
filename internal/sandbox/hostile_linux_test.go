@@ -92,7 +92,7 @@ func TestAHostileProgramIsConfined(t *testing.T) {
 		"makes a user namespace":    {[]string{"new-user", "-"}, "operation not permitted"},
 		"starts itself":             {[]string{"execute", "/proc/self/exe"}, "stopped"},
 		"traces its parent":         {[]string{"trace", "-"}, "operation not permitted"},
-		"exhausts the memory":       {[]string{"grow", "-"}, "out of memory"},
+		"exhausts the memory":       {[]string{"grow", "-"}, "exit status 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

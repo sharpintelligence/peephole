@@ -484,7 +484,7 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)
 		release.Newer = nil
 	}
-	release.ClaimedAt = nil
+	release.ClaimedAt, release.TagsListedAt = nil, time.Time{}
 	recorded := Release{
 		TagsUnlisted: release.TagsUnlisted,
 		Datasource:   update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,

@@ -188,7 +188,8 @@ const (
 // for the version then. Gone says what can no longer be pulled of pinned
 // content that the version no longer serves. TagsListed says that the registry
 // listed its tags, TagsUnlisted why not, and Newer which of them follow the
-// version, the highest first. TagMoves says that the policy names the image as
+// version, the highest first. TagsListedAt is when the list was made, which can
+// be before CheckedAt. TagMoves says that the policy names the image as
 // one whose tags of two numbers move, so that nothing follows it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
@@ -208,6 +209,7 @@ type Release struct {
 	ServedDigest string       `json:"served_digest,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
 	TagsListed   bool         `json:"tags_listed,omitempty"`
+	TagsListedAt time.Time    `json:"tags_listed_at,omitzero"`
 	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
 	TagMoves     bool         `json:"tag_moves,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
@@ -248,6 +250,14 @@ type Observation struct {
 	Digest   string
 	PushedAt *time.Time
 	Age      time.Duration
+}
+
+// OldestAnswer is when the oldest of the registry's answers was given.
+func (r Release) OldestAnswer() time.Time {
+	if !r.TagsListedAt.IsZero() && r.TagsListedAt.Before(r.CheckedAt) {
+		return r.TagsListedAt
+	}
+	return r.CheckedAt
 }
 
 // SoakStart is when the soak began: the latest of the registry's publish dates,

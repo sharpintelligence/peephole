@@ -351,7 +351,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if release.ServedDigest == "" && release.Availability != facts.Missing {
 		return nil
 	}
-	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(*release)}); err != nil {
+	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
 		return err
 	}
 	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
@@ -383,7 +383,7 @@ func (g gatherer) dateNewer(ctx context.Context, update *facts.Update) error {
 	for _, tag := range newer {
 		names = append(names, tag.Version)
 	}
-	absent, err := g.ledger.SeenWithout(ctx, *update, names, g.ageOf(update.Release))
+	absent, err := g.ledger.SeenWithout(ctx, *update, names, g.ageOf(update.Release.TagsListedAt))
 	if err != nil {
 		return err
 	}
@@ -394,8 +394,8 @@ func (g gatherer) dateNewer(ctx context.Context, update *facts.Update) error {
 	return nil
 }
 
-func (g gatherer) ageOf(release facts.Release) time.Duration {
-	return min(max(g.now().Sub(release.CheckedAt), 0), upstream.PollAnswerAge)
+func (g gatherer) ageOf(moment time.Time) time.Duration {
+	return min(max(g.now().Sub(moment), 0), upstream.PollAnswerAge)
 }
 
 // identify remembers which repository the name of an action stands for. The

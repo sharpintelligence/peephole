@@ -168,36 +168,36 @@ func TestOnlyClaimsOnTheSameChangeCount(t *testing.T) {
 func TestAPastWeekIsCountedAsItWas(t *testing.T) {
 	t.Parallel()
 
-	for name, end := range map[string]func(*testing.T, desk){
-		"an approval": func(t *testing.T, d desk) {
-			t.Helper()
-			if err := d.submit(t, d.claim(t)); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"a revoked token": func(t *testing.T, d desk) {
-			t.Helper()
-			if err := d.database.RevokeToken(t.Context(), d.runner); err != nil {
-				t.Fatal(err)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			d := newDesk(t)
-			d.silent(t)
-			var before time.Time
-			if err := d.pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&before); err != nil {
-				t.Fatal(err)
-			}
-			end(t, d)
-			d.wantUnanswered(t, 0)
-			if found := d.unansweredAt(t, before); found.Claims != 1 {
-				t.Errorf("before = %+v", found)
-			}
-		})
+	d := newDesk(t)
+	d.silent(t)
+	var before time.Time
+	if err := d.pool.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&before); err != nil {
+		t.Fatal(err)
 	}
+	if err := d.submit(t, d.claim(t)); err != nil {
+		t.Fatal(err)
+	}
+	d.wantUnanswered(t, 0)
+	if found := d.unansweredAt(t, before); found.Claims != 1 {
+		t.Errorf("before = %+v", found)
+	}
+}
+
+func TestRevokingATokenEndsOnlyItsOpenClaim(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	d.silent(t)
+	tried := d.claim(t)
+	for range 11 {
+		_ = d.database.CountSubmission(t.Context(), tried.VerdictToken)
+	}
+	d.claim(t)
+	if err := d.database.RevokeToken(t.Context(), d.runner); err != nil {
+		t.Fatal(err)
+	}
+	storetest.ExpireClaims(t, d.pool)
+	d.wantUnanswered(t, 2)
 }
 
 func TestAnApprovedPartStartsTheCountAgain(t *testing.T) {

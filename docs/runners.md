@@ -318,7 +318,7 @@ A runner that breaks, or text in an update that stops the reviewer, leaves the u
 
 The decision stays the same. The notice goes away when there is a verdict or when the update no longer waits for one. An approval of one part of [long release notes](#long-release-notes) starts the count again.
 
-A claim counts once it has expired or used up its ten tries. It does not count if it was ended by something else: a new commit, another base branch, a change on the base branch, other release sources or an upgrade of peephole, or if its runner's token was revoked. peephole cannot tell why a runner went silent, so a runner that you restart during a review counts as well.
+A claim counts once it has expired or used up its ten tries. It does not count if it was ended by something else: a new commit, another base branch, a change on the base branch, other release sources, an upgrade of peephole or the revocation of its runner's token. Claims that had expired before still count. peephole cannot tell why a runner went silent, so a runner that you restart during a review counts as well.
 
 Check the runner first: is it running, and what does its log say? If other updates get their verdicts, look at the release notes and the diff of this one for text that stops the reviewer.
 

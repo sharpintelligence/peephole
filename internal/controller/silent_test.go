@@ -113,6 +113,86 @@ func TestADecisionStandsWhenClaimsCannotBeCounted(t *testing.T) {
 	}
 }
 
+func TestAReplicaWithoutTheLeaseExportsNothingAboutTheRepository(t *testing.T) {
+	t.Parallel()
+
+	const about = `{repository="` + repository + `"`
+	f := newFixture(t)
+	f.soaked(t)
+	f.registry = &metrics.Registry{}
+	f.options.Metrics, f.options.Store = f.registry, silentStore{Store: f.database}
+	first := controller.New(f.options)
+	other := f.options
+	other.Owner, other.Metrics, other.Store = "other", &metrics.Registry{}, f.database
+	second := controller.New(other)
+	exports := func(when string, want bool) {
+		t.Helper()
+		for _, name := range []string{"peephole_reviews_without_verdict", "peephole_pull_requests"} {
+			if strings.Contains(f.exported(t), name+about) != want {
+				t.Errorf("%s: want %s = %t in\n%s", when, name, want, f.exported(t))
+			}
+		}
+	}
+	poll := func(replica *controller.Controller) {
+		t.Helper()
+		if err := replica.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll(first)
+	exports("with the lease", true)
+	if err := f.database.Release(t.Context(), store.Lease{Name: store.RepositoryLease + repository, Owner: f.options.Owner}); err != nil {
+		t.Fatal(err)
+	}
+	poll(second)
+	poll(first)
+	exports("after another replica took over", false)
+	if err := f.database.Release(t.Context(), store.Lease{Name: store.RepositoryLease + repository, Owner: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	poll(first)
+	exports("with the lease again", true)
+	for failing, acquire := range map[string]int{"moved": 2, "down": 1} {
+		f.options.Store = &faultyStore{Store: silentStore{Store: f.database}, failing: failing, acquire: acquire, calls: map[string]int{}}
+		f.registry = &metrics.Registry{}
+		f.options.Metrics = f.registry
+		losing := controller.New(f.options)
+		f.options.Store.(*faultyStore).acquire = 0
+		poll(losing)
+		exports("before "+failing, true)
+		f.options.Store.(*faultyStore).acquire, f.options.Store.(*faultyStore).calls["acquire"] = acquire, 0
+		if err := losing.Poll(t.Context()); err == nil {
+			t.Error("want an error")
+		}
+		exports("after "+failing, false)
+	}
+}
+
+func TestTheNoticeStaysWhileClaimsCannotBeCounted(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	f.registry = &metrics.Registry{}
+	claims := &silentStore{Store: f.database}
+	f.options.Metrics, f.options.Store = f.registry, claims
+	watcher := controller.New(f.options)
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	told, updated := f.gitHub.comments[101], f.gitHub.updated
+	claims.err = errDown
+	if err := watcher.Poll(t.Context()); !errors.Is(err, errDown) {
+		t.Errorf("error = %v", err)
+	}
+	if !strings.Contains(told, "No verdict from a reviewer") || f.gitHub.comments[101] != told || f.gitHub.updated != updated {
+		t.Errorf("the comment changed to\n%s", f.gitHub.comments[101])
+	}
+	if metric := `peephole_reviews_without_verdict{repository="` + repository + `"} 1`; !strings.Contains(f.exported(t), metric) {
+		t.Errorf("want %s in\n%s", metric, f.exported(t))
+	}
+}
+
 type silentStore struct {
 	controller.Store
 

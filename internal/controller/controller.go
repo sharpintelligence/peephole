@@ -233,6 +233,9 @@ func (c *Controller) acquire(ctx context.Context, repository string) (store.Leas
 
 func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {
 	lease, held, err := c.acquire(ctx, repository)
+	if err != nil || !held {
+		c.forget(repository)
+	}
 	if err != nil {
 		return resultFailed, err
 	}
@@ -254,18 +257,22 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 		return resultFailed, err
 	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
-	silent := 0
+	silent, isCounted := 0, true
 	var failures []error
 	for _, pull := range ours {
 		made, err := c.examine(ctx, lease, repository, pull)
 		if made.silent {
 			silent++
 		}
+		isCounted = isCounted && !made.uncounted
 		if err == nil {
 			counts[made.decision.Outcome]++
 			continue
 		}
 		failures = append(failures, fmt.Errorf("pull request %d: %w", pull.Number, err))
+		if errors.Is(err, store.ErrLeaseLost) {
+			c.forget(repository)
+		}
 		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
 			return resultFailed, errors.Join(failures...)
 		}
@@ -273,23 +280,36 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	for outcome, count := range counts {
 		c.measured.outcomes.Set(float64(count), repository, string(outcome))
 	}
-	c.measured.silent.Set(float64(silent), repository)
+	if isCounted {
+		c.measured.silent.Set(float64(silent), repository)
+	}
 	if len(failures) > 0 {
 		return resultFailed, errors.Join(failures...)
 	}
 	return resultOK, nil
 }
 
+// forget ends what this replica exports about a repository that it does not
+// know to be its own. Another one may have newer values.
+func (c *Controller) forget(repository string) {
+	c.measured.silent.Remove(repository)
+	for _, outcome := range []policy.Outcome{policy.Merge, policy.Hold, policy.NeedsPerson} {
+		c.measured.outcomes.Remove(repository, string(outcome))
+	}
+}
+
 // conclusion is a recorded decision and what is left to do about it. It is
-// silent if reviewers keep ending without a verdict.
+// silent if reviewers keep ending without a verdict. If it is uncounted,
+// nobody knows, and what was said about that before stays.
 type conclusion struct {
-	lease    store.Lease
-	decision policy.Decision
-	number   int64
-	recorded bool
-	silent   bool
-	previous store.Comment
-	text     comment.Text
+	lease     store.Lease
+	decision  policy.Decision
+	number    int64
+	recorded  bool
+	silent    bool
+	uncounted bool
+	previous  store.Comment
+	text      comment.Text
 }
 
 // examine decides on one pull request and then publishes the decision. If
@@ -405,7 +425,7 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot) (conclus
 	made := conclusion{lease: lease, decision: decision, previous: previous, text: comment.Render(decision, snapshot)}
 	if decision.AwaitsReview() {
 		claims, err := c.options.Store.Unanswered(ctx, snapshot.Subject, c.options.Now())
-		offering = errors.Join(offering, err)
+		offering, made.uncounted = errors.Join(offering, err), err != nil
 		if claims.WorthTelling(c.options.MaxAttempts) {
 			made.silent, made.text = true, made.text.WithUnanswered(claims)
 		}
@@ -427,7 +447,7 @@ func (c *Controller) publish(ctx context.Context, made conclusion) error {
 			c.options.Logger.InfoContext(ctx, "decided", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
 				"outcome", made.decision.Outcome, "code_outcome", made.decision.CodeOutcome, "decision", made.number)
 		}
-		if !c.options.Comment {
+		if !c.options.Comment || made.uncounted {
 			return nil
 		}
 		return c.report(ctx, made.lease, subject, made.previous, made.text.Numbered(made.number))

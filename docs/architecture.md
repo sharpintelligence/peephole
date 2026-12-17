@@ -374,3 +374,5 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_image_scans_total` | Answers of scan workers by `result` |
 | `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |
+
+With several replicas, only the one that works on a repository exports `peephole_pull_requests` and `peephole_reviews_without_verdict` for it. When a repository moves to another replica, the series of the first one end, so an alert on them does not stay behind.

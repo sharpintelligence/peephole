@@ -130,8 +130,8 @@ func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 
 	pin, next := "image: "+image("web", "1.0.0")+"\n", "image: "+image("web", "1.0.1")+"\n"
 	for name, rest := range map[string]string{
-		"anchor": "x: &a 1\n", "alias": "x: &a 1\ny: *a\n", "merge": "x: {<<: {a: 1}}\n", "repeated key": "x: {a: 1, a: 2}\n", "list as a key": "? [a]\n: 1\n", "invalid": "x: [\n",
-		"anchor on a map": "x: &m {repository: web, tag: 1.0.0}\n",
+		"repeated key": "x: {a: 1, a: 2}\n", "list as a key": "? [a]\n: 1\n", "invalid": "x: [\n",
+		"anchor on a key": "&k x: 1\n", "alias as a key": "x: &k y\n*k : 1\n", "unknown anchor": "x: *a\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -179,13 +179,13 @@ func TestLineBreaksOnlyYAMLKnows(t *testing.T) {
 func TestExplanations(t *testing.T) {
 	t.Parallel()
 
-	const notRead = "the file is not YAML that peephole reads: it must be valid, without anchors, aliases, merge keys and repeated keys"
+	const notRead = "the file is not YAML that peephole reads: it must be valid, and every key must be written out and stand once in its mapping"
 	for name, test := range map[string]struct {
 		before, after string
 		want          []string
 	}{
-		"old text not read": {"a: &x 1", "a: 1", []string{notRead, "a: 1"}},
-		"new text not read": {"a: 1", "a: &x 1", []string{notRead, "a: &x 1"}},
+		"old text not read": {"&x a: 1", "a: 1", []string{notRead, "a: 1"}},
+		"new text not read": {"a: 1", "&x a: 1", []string{notRead, "&x a: 1"}},
 		"changed lines":     {"a: 1\nb: 2\nc: 3", "a: 1\nb: 3\nc: 4", []string{"b: 3", "c: 4"}},
 		"new line":          {"a: 1", "a: 1\nb: 2", []string{"lines were added or removed"}},
 	} {

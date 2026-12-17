@@ -192,10 +192,10 @@ func (c *Client) Compare(ctx context.Context, repository, base, head string) (Co
 }
 
 func signatureOrigin(committer, author int64) facts.Origin {
-	switch {
-	case committer == webFlowID:
+	switch committer {
+	case webFlowID:
 		return facts.OriginForge
-	case committer == author && committer != 0:
+	case author:
 		return facts.OriginAccount
 	default:
 		return facts.OriginNone

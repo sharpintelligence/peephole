@@ -50,6 +50,7 @@ type fakeGitHub struct {
 	created      int
 	updated      int
 	reads        int
+	lists        int
 	afterRead    func(reads int, pull *github.PullRequest)
 	failures     map[string]error
 	contents     map[string]string
@@ -85,6 +86,7 @@ func webImage(version, letter string) string {
 }
 
 func (f *fakeGitHub) OpenPullRequests(context.Context, string) ([]github.PullRequest, error) {
+	f.lists++
 	return f.pulls, f.failures["list"]
 }
 

@@ -67,6 +67,10 @@ func TestParseRefuses(t *testing.T) {
 		{"two credentials", fileLogin, "{token_file: /a, app: {app_id: \"1\", private_key_file: /b}}", "exactly one"},
 		{"incomplete app", fileLogin, "{app: {app_id: \"1\"}}", "github.app needs"},
 		{"incomplete endpoint", fileLogin, "{token_endpoint: {url: \"https://a.example\"}}", "token_endpoint needs"},
+		{"app without an identifier", fileLogin, "{app: {private_key_file: /k}}", "github.app needs"},
+		{"unparsable API URL", fileLogin, "{api_url: \"http://[\", token_file: /a}", "api_url"},
+		{"API URL of another scheme", fileLogin, "{api_url: \"ftp://api.example\", token_file: /a}", "api_url"},
+		{"API URL without a host", fileLogin, "{api_url: \"https:///path\", token_file: /a}", "api_url"},
 		{"password in a URL", fileLogin, "{token_endpoint: {url: \"https://user:hunter2@a.example\", bearer_file: /b}}", "token_endpoint needs"},
 		{"bad API URL", fileLogin, "{api_url: api.example, token_file: /a}", "api_url"},
 	} {
@@ -102,18 +106,22 @@ func TestLoad(t *testing.T) {
 	if err != nil || parsed.Repositories[0] != "acme/shop" || rules.UpdateBot.ID != 4242 {
 		t.Errorf("config = %+v, policy = %+v, %v", parsed, rules, err)
 	}
+	elsewhere := filepath.Join(filepath.Dir(write(t, configText, policyText)), "policy.yaml")
+	if _, _, err := config.Load(write(t, strings.Replace(configText, "policy.yaml", elsewhere, 1), "")); err != nil {
+		t.Errorf("absolute path: %v", err)
+	}
 	for name, test := range map[string]struct {
 		path string
 		want error
+		text string
 	}{
-		"no file":       {"/nonexistent/config.yaml", config.ErrInvalid},
-		"bad file":      {write(t, "version: 2", policyText), config.ErrInvalid},
-		"no policy":     {write(t, configText, ""), policy.ErrInvalid},
-		"bad policy":    {write(t, configText, "version: 2"), policy.ErrInvalid},
-		"absolute path": {write(t, strings.Replace(configText, "policy.yaml", "/nonexistent/policy.yaml", 1), policyText), policy.ErrInvalid},
+		"no file":    {"/nonexistent/config.yaml", config.ErrInvalid, "no such file"},
+		"bad file":   {write(t, "version: 2", policyText), config.ErrInvalid, "version must be 1"},
+		"no policy":  {write(t, configText, ""), policy.ErrInvalid, "no such file"},
+		"bad policy": {write(t, configText, "version: 2"), policy.ErrInvalid, "version must be 1"},
 	} {
-		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) {
-			t.Errorf("%s: error = %v, want %v", name, err, test.want)
+		if _, _, err := config.Load(test.path); !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
+			t.Errorf("%s: error = %v, want %v with %q", name, err, test.want, test.text)
 		}
 	}
 }

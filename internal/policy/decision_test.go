@@ -98,6 +98,7 @@ func compiledRefusals() []refusal {
 		{"unsigned commit with the bot's author field", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) {
 			s.Commits = append(s.Commits, facts.Commit{SHA: "forged", Author: botID, Origin: facts.OriginNone})
 		}},
+		{"the bot's commit without a verified signature", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Verified = false }},
 		{"verified commit by somebody else", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Author = strangerID }},
 		{"verified with an unrelated key", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits[0].Origin = facts.OriginNone }},
 		{"no commits", policy.UnverifiedCommit, policy.NeedsPerson, func(s *facts.Snapshot) { s.Commits = nil }},
@@ -135,6 +136,9 @@ func compiledRefusals() []refusal {
 		}},
 		{"no check at all", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
 			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
+		}},
+		{"nothing but skipped checks", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", []facts.Check{{Name: "docs", State: facts.CheckSkipped}}
 		}},
 		{"required check absent", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks = nil }},
 		{"required check skipped", policy.CheckMissing, policy.Hold, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckSkipped }},
@@ -313,6 +317,64 @@ func TestNobodyIsSpecial(t *testing.T) {
 		if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); decision.Outcome != policy.Merge {
 			t.Errorf("%s: %+v", name, decision.Reasons)
 		}
+	}
+}
+
+// TestExactReasons pins down cases in which several checks could answer, or none.
+func TestExactReasons(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*facts.Snapshot)
+		want   []string
+	}{
+		"nothing is applicable and no check ran": {func(s *facts.Snapshot) {
+			s.Subject.Repository, s.HeadRepository, s.Checks = "acme/paths", "acme/paths", nil
+		}, []string{
+			"not-allowed: no rule allows registry.example/acme/web 1.2.4 in deploy/web.yaml", "checks-unconfigured: the policy names no required check for what this change touches", "check-missing: no check has passed for this commit",
+		}},
+		"only skipped checks": {func(s *facts.Snapshot) { s.Checks = s.Checks[1:] }, []string{"check-missing: no check has passed for this commit", "check-missing: test has not passed, or was not reported by App 15368"}},
+		"required check failed while another passed": {func(s *facts.Snapshot) {
+			s.Checks = []facts.Check{{Name: "test", AppID: 15368, State: facts.CheckFailed}, {Name: "docs", AppID: 15368, State: facts.CheckPassed}}
+		}, []string{"check-missing: test has not passed, or was not reported by App 15368", "check-failed: test"}},
+		"forged digest": {func(s *facts.Snapshot) { s.Updates[0].Release.Content = facts.ContentDiffers }, []string{
+			"content-mismatch: registry.example/acme/web 1.2.4: the pinned content is not what the registry serves for this version", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"registry down": {func(s *facts.Snapshot) {
+			s.Updates[0].Release = facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified}
+		}, []string{
+			"registry-unreachable: registry.example/acme/web 1.2.4: the registry did not answer", "soaking: registry.example/acme/web 1.2.4: starts when the registry serves this content",
+		}},
+		"digest without a tag": {func(s *facts.Snapshot) {
+			s.Updates[0].OldVersion, s.Updates[0].NewVersion, s.Updates[0].Kind = "", "", version.Unknown
+		}, []string{"unknown-kind: registry.example/acme/web is not provably newer than \"\"", "not-allowed: no rule allows registry.example/acme/web in deploy/web.yaml"}},
+		"secret known by name and content": {func(s *facts.Snapshot) { s.Files, s.SecretFiles = []string{"a.sops.yaml"}, []string{"a.sops.yaml"} }, []string{"secret-change: a.sops.yaml: no check covers secrets yet"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			test.change(&snapshot)
+			verdict := goodVerdict()
+			verdict.Subject = snapshot.Subject
+			var got []string
+			for _, reason := range parse(t, policyText).Evaluate(snapshot, verdict, now).Reasons {
+				got = append(got, string(reason.Code)+": "+reason.Detail)
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestApprovalFromTheFutureStillExpires(t *testing.T) {
+	t.Parallel()
+
+	snapshot := goodSnapshot()
+	snapshot.CollectedAt, snapshot.Advisories.ScannedAt, snapshot.Updates[0].Release.CheckedAt = now.Add(time.Hour), now.Add(time.Hour), now.Add(time.Hour)
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !decision.ExpiresAt.Equal(now.Add(15 * time.Minute)) {
+		t.Errorf("expires at %v", decision.ExpiresAt)
 	}
 }
 

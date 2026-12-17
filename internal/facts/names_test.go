@@ -22,6 +22,8 @@ func TestCanonicalNames(t *testing.T) {
 		{facts.Container, "localhost/web", "localhost/web"},
 		{facts.Container, "registry:5000/web", "registry:5000/web"},
 		{facts.Container, "**", "**"},
+		{facts.Container, "*", "docker.io/library/*"},
+		{facts.Container, "my.image", "docker.io/library/my.image"},
 		{facts.Container, "**/web", "**/web"},
 		{facts.Container, "*/web", "*/web"},
 		{facts.Container, "acme/*", "docker.io/acme/*"},

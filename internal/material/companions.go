@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -37,7 +38,11 @@ func numbersOf(tag string) string {
 func oldPins(name string, content []byte, updates []facts.Update) []review.Obstacle {
 	var found []review.Obstacle
 	report := func(line int, update facts.Update) {
-		obstacle := review.Obstacle{Kind: review.PinLeftBehind, Detail: review.Visible(fmt.Sprintf(stillPinned, name, line, update.Package))}
+		place := name
+		if line > 0 {
+			place += ":" + strconv.Itoa(line)
+		}
+		obstacle := review.Obstacle{Kind: review.PinLeftBehind, Detail: review.Visible(fmt.Sprintf(stillPinned, place, update.Package))}
 		if !slices.Contains(found, obstacle) {
 			found = append(found, obstacle)
 		}

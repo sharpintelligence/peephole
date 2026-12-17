@@ -108,7 +108,7 @@ YAML must be valid, and every key must be written out and stand once in its mapp
 - name, tag and digest have keys of their own, and any value in that mapping is anchored or an alias,
 - `name`, `registry`, `repository`, `tag` or `digest` beside a whole `image` is an alias.
 
-That holds for the old and the new text, and also if nothing uses the anchor. peephole does not work out what an alias or a merge leads to. A value that YAML does not read as text, such as `tag: 1.10`, is not accepted.
+That holds for the old and the new text, and also if nothing uses the anchor. peephole does not work out what an alias or a merge leads to. A value that YAML does not read as text, such as `tag: 1.10`, is not accepted. Neither is a YAML file with U+2028, U+2029, U+0085 or a lone carriage return: only YAML takes them for line breaks, so its line numbers would point elsewhere.
 
 Each file is judged on its own. Several old versions of one new version are several updates.
 

@@ -153,7 +153,8 @@ func shared(first, second leaf) int {
 
 // TestShownLinesKeepTheirPlace generates workflows and shows any of their
 // lines. Read on its own, what is shown has every value under the same keys as
-// in the whole file, and values of different list items stay apart.
+// in the whole file, and values of different list items stay apart. In every
+// tenth one a comment has characters that only YAML takes for line breaks.
 func TestShownLinesKeepTheirPlace(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +166,16 @@ func TestShownLinesKeepTheirPlace(t *testing.T) {
 		whole, readable := leavesOf(t, strings.Join(g.lines, "\n"))
 		if !readable {
 			t.Fatalf("seed %d is not YAML:\n%s", seed, strings.Join(g.lines, "\n"))
+		}
+		if breaks := []string{"\r", "\u0085", "\u2028", "\u2029"}; seed%10 == 0 {
+			at := g.random.IntN(len(g.lines))
+			g.lines[at] += " # a" + strings.Repeat(breaks[g.random.IntN(len(breaks))], 1+g.random.IntN(20)) + "# b"
+			for line := range len(g.lines) + 2 {
+				if got := usage.Keys([]byte(strings.Join(g.lines, "\n")), []int{line}); len(got) != 0 {
+					t.Fatalf("seed %d: line %d of a file whose lines nobody can count has the keys %v", seed, line, got)
+				}
+			}
+			continue
 		}
 		var wanted []int
 		for range 1 + g.random.IntN(3) {

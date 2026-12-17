@@ -128,6 +128,10 @@ func Analyze(files []File) Result {
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(no difference) the file is listed as changed but its content is the same"})
 			continue
 		}
+		if IsYAML(file.Path) && (!LinesAgree(file.Before) || !LinesAgree(file.After)) {
+			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(line breaks) it has characters that only YAML counts as line breaks"})
+			continue
+		}
 		if file.Workflow {
 			result.Workflows = append(result.Workflows, file.Path)
 		}

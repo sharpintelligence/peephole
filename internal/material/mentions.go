@@ -33,6 +33,7 @@ const (
 	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
 	mentionsTooLarge  = "a file is too large to search"
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
+	mentionsLines     = "a file that mentions an update has characters that only YAML takes for line breaks, so it counts lines in another way"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
 	mentionsCut       = "a file mentions an update on more lines than are shown"
 	mentionsMerges    = "a file with the old version of an image merges YAML mappings in a way that is not searched"
@@ -42,7 +43,7 @@ const (
 	mentionsExcluded  = "the repository leaves files out of its archive"
 	mentionsSubmodule = "the files of a submodule were not searched"
 
-	stillPinned = "%s:%d still has the old version of %s"
+	stillPinned = "%s still has the old version of %s"
 )
 
 // relevance orders lines: what still names the old version or digest is most
@@ -225,6 +226,10 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
 		material.Miss(review.MentionsSection, mentionsBinary, name)
+		return found
+	}
+	if change.IsYAML(name) && !change.LinesAgree(content) {
+		material.Miss(review.MentionsSection, mentionsLines, name)
 		return found
 	}
 	found.relevance = level

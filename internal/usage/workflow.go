@@ -3,9 +3,12 @@ package usage
 import (
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sharpintelligence/peephole/internal/change"
 )
 
 const (
@@ -89,56 +92,73 @@ func valueOf(mapping *yaml.Node, key string) *yaml.Node {
 // over several lines come whole, and other text with its first line, which
 // sets the indentation of a block. A line that is added can need others in turn.
 func Keys(content []byte, lines []int) []int {
-	known := surroundings{layout: layoutOf(content), text: strings.Split(string(content), "\n"), found: map[int]bool{}}
-	for before := -1; before < len(known.found); {
-		before = len(known.found)
-		for _, document := range known.documents {
-			for _, line := range lines {
+	if !change.LinesAgree(content) {
+		return nil
+	}
+	known := surroundings{layout: layoutOf(content), text: strings.Split(string(content), "\n"), parts: map[*yaml.Node][]element{}, whole: map[*yaml.Node]bool{}, found: map[int]bool{}}
+	for done := map[int]bool{}; len(lines) > 0; {
+		for _, line := range lines {
+			done[line] = true
+			for _, document := range known.documents {
 				known.above(document.Content[0], line)
 			}
 		}
-		lines = slices.Sorted(maps.Keys(known.found))
+		lines = slices.DeleteFunc(slices.Collect(maps.Keys(known.found)), func(line int) bool { return done[line] })
 	}
-	return lines
+	return slices.Sorted(maps.Keys(known.found))
 }
 
+// surroundings remembers the parts of each value, so that the time grows with
+// the size of a file and not with its square.
 type surroundings struct {
 	layout
 	text  []string
+	parts map[*yaml.Node][]element
+	whole map[*yaml.Node]bool
 	found map[int]bool
 }
 
-func (s surroundings) above(node *yaml.Node, line int) {
-	entries := elements(node)
+func (s surroundings) partsOf(node *yaml.Node) []element {
+	parts, known := s.parts[node]
+	if known {
+		return parts
+	}
+	parts = elements(node)
 	if node.Kind == yaml.SequenceNode {
-		for index := range entries {
-			entries[index].line = s.dashOf(entries[index].value)
+		for index := range parts {
+			parts[index].line = s.dashOf(parts[index].value)
 		}
 	}
-	for index, entry := range entries {
-		start, value, last := entry.line, entry.value, s.last[entry.value]
-		if start > line || last < line || index+1 < len(entries) && entries[index+1].line <= line {
-			continue
+	s.parts[node] = parts
+	return parts
+}
+
+func (s surroundings) above(node *yaml.Node, line int) {
+	parts := s.partsOf(node)
+	after := sort.Search(len(parts), func(index int) bool { return parts[index].line > line })
+	if after == 0 || s.last[parts[after-1].value] < line {
+		return
+	}
+	start, value := parts[after-1].line, parts[after-1].value
+	s.found[start] = true
+	switch {
+	case value.Style&(yaml.FlowStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0:
+		for number := start; !s.whole[value] && number <= s.last[value]; number++ {
+			s.found[number] = true
 		}
-		s.found[start] = true
-		switch {
-		case value.Style&(yaml.FlowStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0:
-			for number := start; number <= last; number++ {
-				s.found[number] = true
-			}
-		case value.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
-			s.found[s.firstText(value.Line+1)] = true
-		case value.Kind == yaml.ScalarNode && line > value.Line:
-			s.found[value.Line] = true
-		default:
-			s.above(value, line)
-		}
+		s.whole[value] = true
+	case value.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		s.found[s.firstText(value.Line+1)] = true
+	case value.Kind == yaml.ScalarNode && line > value.Line:
+		s.found[value.Line] = true
+	default:
+		s.above(value, line)
 	}
 }
 
 // dashOf finds the dash of a list item, which can stand alone on a line before it.
 func (s surroundings) dashOf(item *yaml.Node) int {
-	line := item.Line
+	line := min(item.Line, len(s.text))
 	for line > 1 {
 		characters := []rune(s.text[line-1])
 		if strings.HasPrefix(strings.TrimSpace(string(characters[:min(len(characters), item.Column-1)])), "-") {

@@ -2,7 +2,6 @@ package usage
 
 import (
 	"bytes"
-	"path"
 	"slices"
 	"strings"
 
@@ -22,7 +21,7 @@ const imageKey = "image"
 // lines are for reading: nothing is concluded from them. For an action see
 // workflow.
 func Settings(file string, content []byte, update facts.Update) []int {
-	if !isYAML(file) {
+	if !change.IsYAML(file) || !change.LinesAgree(content) {
 		return nil
 	}
 	found := &settings{
@@ -60,11 +59,6 @@ func (s *settings) sorted() []int {
 	}
 	slices.Sort(lines)
 	return lines
-}
-
-func isYAML(file string) bool {
-	extension := path.Ext(file)
-	return extension == ".yaml" || extension == ".yml"
 }
 
 // layout knows the last line of each value of a file.

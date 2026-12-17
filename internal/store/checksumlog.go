@@ -27,7 +27,7 @@ func (s *Store) SaveLogHead(ctx context.Context, verifier string, old, next []by
 		statement = `INSERT INTO checksum_log_heads (verifier, head) SELECT $1, $3 WHERE length($2::bytea) = 0 ON CONFLICT DO NOTHING`
 		old = []byte{}
 	}
-	result, err := s.pool.Exec(ctx, statement, verifier, old, next)
+	result, err := s.writeOnce(ctx, statement, verifier, old, next)
 	if err != nil {
 		return false, fmt.Errorf("save checksum log head: %w", err)
 	}

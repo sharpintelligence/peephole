@@ -207,7 +207,7 @@ func (s *Store) insertReview(ctx context.Context, lease Lease, snapshot facts.Sn
 // VoidOtherSources ends every review whose material was collected with
 // another list of release sources, with its claims and its approval. Holds stay.
 func (s *Store) VoidOtherSources(ctx context.Context, sources string) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.writeOnce(ctx, `
 		WITH gone AS (
 			UPDATE reviews SET state = 'void', offered = false, material = NULL WHERE state <> 'void' AND sources <> $1 RETURNING id)
 		UPDATE review_claims SET voided_at = clock_timestamp() WHERE voided_at IS NULL AND review_id IN (SELECT id FROM gone)`, sources)
@@ -288,7 +288,7 @@ func (s *Store) Offers(ctx context.Context, limits ClaimLimits) ([]review.Offer,
 // runner and the review make parallel claims wait for each other.
 func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimLimits) (review.Assignment, error) {
 	var assignment review.Assignment
-	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if err := checkRunnerCanClaim(ctx, transaction, runner, limits); err != nil {
 			return err
 		}
@@ -426,9 +426,11 @@ func (s *Store) CheckVerdictToken(ctx context.Context, secret string, reviewID i
 // ends when it has used up its tries, and the review is offered again.
 func (s *Store) CountSubmission(ctx context.Context, secret string) error {
 	var tries int
-	err := s.pool.QueryRow(ctx, `
-		UPDATE review_claims SET submissions = submissions + 1, voided_at = CASE WHEN submissions >= $2 THEN clock_timestamp() ELSE voided_at END
-		WHERE digest = $1 RETURNING submissions`, digestOf(secret), maxSubmissions).Scan(&tries)
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		return transaction.QueryRow(ctx, `
+			UPDATE review_claims SET submissions = submissions + 1, voided_at = CASE WHEN submissions >= $2 THEN clock_timestamp() ELSE voided_at END
+			WHERE digest = $1 RETURNING submissions`, digestOf(secret), maxSubmissions).Scan(&tries)
+	})
 	if err != nil {
 		return fmt.Errorf("count submission: %w", err)
 	}
@@ -481,7 +483,7 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (Recorded, error) {
 	var recorded Recorded
 	var moved error
-	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if err := lockClaim(ctx, transaction, secret); err != nil {
 			return err
 		}

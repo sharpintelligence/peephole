@@ -87,7 +87,7 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 	if err != nil {
 		return err
 	}
-	release.CheckedAt = list.at
+	release.TagsListedAt = list.at
 	tags := list.tags
 	var failure *unlistedError
 	switch {

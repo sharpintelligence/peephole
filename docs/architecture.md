@@ -299,7 +299,7 @@ If peephole itself fails (a panic) while it examines a pull request, that one is
 
 - An approval is recorded last. Everything that can fail comes before it, also writing the text of the comment. Only publishing the comment comes after it. If that fails, the decision stands, and the next poll publishes again.
 - After a failure the hold is recorded first, with what the list of pull requests says. Then the review is withdrawn, then the stored facts are replaced, then the comment is published. Each step is tried even if another one failed, with one exception: the facts stay if the review could not be withdrawn, so that nobody reviews a change without its facts.
-- The poll after a failure approves nothing. An approval becomes a hold with the reason `recovering`, and the poll after that can approve. This also holds after a restart, because it is read from the decision log.
+- The poll after a failure approves nothing. An approval becomes a hold with the reason `recovering`, and the poll after that can approve. This also holds after a restart, because it is read from the decision log. The exception is a hold that could not be recorded, for example because the database was away: an earlier approval then lasts until it expires, at most 15 minutes, and after a restart or a change of replica the next complete examination can approve at once.
 
 The log has the message `panic` with the stack, and the cause cut to 300 characters. If the same commit fails again with the same cause, the log only says `panic again`. The comment does not name the cause, because it can hold text of the change. The poll counts as `failed` until it is repaired.
 

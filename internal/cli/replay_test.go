@@ -137,7 +137,7 @@ func TestReplayCaptureWritesACase(t *testing.T) {
 		"/repos/acme/shop/pulls/7":                         `{"number":7,"title":"Change a word","state":"open","user":{"id":5,"login":"bot"},"commits":1,"changed_files":1,"head":{"ref":"x","sha":"` + head + `","repo":{"full_name":"acme/shop"}},"base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"acme/shop","default_branch":"main"}}}`,
 		"/repos/acme/shop/activity":                        `[{"actor":{"id":5,"login":"bot"},"activity_type":"branch_creation","after":"` + head + `","timestamp":"2026-05-02T12:00:00Z"}]`,
 		"/repos/acme/shop/issues/7/events":                 `[]`,
-		"/repos/acme/shop/compare/" + base + "..." + head:  `{"total_commits":1,"merge_base_commit":{"sha":"` + base + `"},"commits":[{"sha":"` + head + `"}],"files":[{"filename":"a.txt","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`,
+		"/repos/acme/shop/compare/" + base + "..." + head:  `{"total_commits":1,"merge_base_commit":{"sha":"` + base + `"},"commits":[{"sha":"` + head + `","parents":[{"sha":"` + base + `"}]}],"files":[{"filename":"a.txt","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`,
 		"/repos/acme/shop/git/trees/" + head:               `{"tree":[{"path":"a.txt","mode":"100644","type":"blob","sha":"61780798228d17af2d34fce4cfbdf35556832472","size":2}]}`,
 		"/repos/acme/shop/tarball/" + head:                 shopArchive(t, "a.txt", "b\n"),
 		"/repos/acme/shop/commits/" + head + "/check-runs": `{"total_count":0}`,

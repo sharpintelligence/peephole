@@ -71,7 +71,7 @@ func blob(content string) object {
 }
 
 func commit(sha string) object {
-	return object{"sha": sha, "author": bot(), "committer": object{"id": webFlow}, "commit": object{"verification": object{"verified": true, "reason": "valid"}}}
+	return object{"sha": sha, "parents": list{object{"sha": mergeBase}}, "author": bot(), "committer": object{"id": webFlow}, "commit": object{"verification": object{"verified": true, "reason": "valid"}}}
 }
 
 func push(sha, action, at string) object {
@@ -457,8 +457,12 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 		}, nil, "creation of its branch"},
 		"no events":     {without("/repos/acme/shop/issues/7/events"), nil, "list events"},
 		"no comparison": {without("/repos/acme/shop/compare/" + baseTip + "..." + headCommit), nil, "compare commits"},
-		"no files":      {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
-		"no checks":     {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
+		"a merge on the branch": {func(r recordedGitHub) {
+			comparison := r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)
+			comparison["commits"].(list)[0].(object)["parents"] = list{object{"sha": mergeBase}, object{"sha": baseTip}}
+		}, nil, "contains a merge"},
+		"no files":  {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
+		"no checks": {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
 		"other commit": {func(r recordedGitHub) {
 			r["/repos/acme/shop/tarball/"+headCommit] = pack(t, laterCommit, map[string]string{values: valuesAfter})
 		}, nil, "archive is of commit " + laterCommit},

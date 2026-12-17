@@ -260,6 +260,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if err != nil {
 		return err
 	}
+	if !comparison.Linear {
+		return errors.New("its branch contains a merge, which a case cannot show and production always holds")
+	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")

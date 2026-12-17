@@ -323,6 +323,20 @@ while :; do
 done
 ```
 
+### Claims without a verdict
+
+A runner that breaks, or text in an update that stops the reviewer, leaves the update waiting. After three claims in a row without a verdict, or `max_attempts` if that is less, peephole says so:
+
+- in the comment on the pull request: how many claims, since when, and what to check,
+- in the [weekly report](report.md), which lists these updates,
+- in the metric [`peephole_reviews_without_verdict`](architecture.md#metrics).
+
+The decision stays the same. The notice goes away when there is a verdict or when the update no longer waits for one. An approval of one part of [long release notes](#long-release-notes) starts the count again.
+
+A claim counts once it has expired or used up its ten tries. It does not count if it was ended by something else: a new commit, another base branch, a change on the base branch, other release sources, an upgrade of peephole or the revocation of its runner's token. Claims that had expired before still count. peephole cannot tell why a runner went silent, so a runner that you restart during a review counts as well.
+
+Check the runner first: is it running, and what does its log say? If other updates get their verdicts, look at the release notes and the diff of this one for text that stops the reviewer.
+
 ### Limits
 
 | Limit | Value |

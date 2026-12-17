@@ -27,6 +27,8 @@ type PullState struct {
 	FirstSeenAt time.Time
 	ClosedAt    *time.Time
 	DecisionID  int64
+	HeadSHA     string
+	BaseBranch  string
 	Outcome     policy.Outcome
 	Reasons     []policy.Reason
 	Scans       []UpdateScan
@@ -49,10 +51,10 @@ type UpdateScan struct {
 
 const pullStateSelect = `
 	SELECT p.repository, p.number, left(p.title, 300), left(p.url, 500), p.first_seen_at, p.closed_at,
-		d.id, d.outcome, d.reasons, d.scans
+		d.id, d.head_sha, d.base_branch, d.outcome, d.reasons, d.scans
 	FROM pull_requests p
 	JOIN LATERAL (
-		SELECT id, outcome, reasons,
+		SELECT id, head_sha, base_branch, outcome, reasons,
 			coalesce((
 				SELECT jsonb_agg(jsonb_build_object(
 					'datasource', u->>'datasource', 'package', u->>'package',
@@ -94,7 +96,7 @@ func (s *Store) pullStates(ctx context.Context, query string, arguments ...any) 
 	states, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PullState, error) {
 		var state PullState
 		err := row.Scan(&state.Repository, &state.Number, &state.Title, &state.URL, &state.FirstSeenAt, &state.ClosedAt,
-			&state.DecisionID, &state.Outcome, &state.Reasons, &state.Scans)
+			&state.DecisionID, &state.HeadSHA, &state.BaseBranch, &state.Outcome, &state.Reasons, &state.Scans)
 		return state, err
 	})
 	if err != nil {

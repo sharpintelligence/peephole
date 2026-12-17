@@ -44,6 +44,8 @@ type imageFile struct {
 	mode    int64
 	link    string
 	owner   int
+	// special is the type of a device or a pipe.
+	special byte
 }
 
 // debianImage is a small image like those of Debian, as files and a
@@ -57,6 +59,8 @@ type debianImage struct {
 	glibc         string
 	// forged replaces files after the package database was made.
 	forged map[string]imageFile
+	// above is a second layer.
+	above map[string]imageFile
 }
 
 func smallDebian(glibc string) *debianImage {
@@ -129,12 +133,11 @@ func libraryCache(libraries [][2]string, generator string) string {
 	return string(cache) + string(extension) + generator
 }
 
-// write makes an image in the OCI layout from the files.
-func (d *debianImage) write(t *testing.T, directory string) {
+// layerOf packs files, each with the directories above it.
+func layerOf(t *testing.T, tree map[string]imageFile) []byte {
 	t.Helper()
 	var layer bytes.Buffer
 	archive := tar.NewWriter(&layer)
-	tree := d.tree()
 	for path := range maps.Clone(tree) {
 		for parent := filepath.Dir(strings.TrimSuffix(path, "/")); parent != "."; parent = filepath.Dir(parent) {
 			if _, given := tree[parent+"/"]; !given {
@@ -147,6 +150,9 @@ func (d *debianImage) write(t *testing.T, directory string) {
 		header := &tar.Header{Name: path, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg, Uid: file.owner}
 		if strings.HasSuffix(path, "/") {
 			header.Typeflag = tar.TypeDir
+		}
+		if file.special != 0 {
+			header.Typeflag = file.special
 		}
 		if file.link != "" {
 			header.Typeflag, header.Linkname, header.Size = tar.TypeSymlink, file.link, 0
@@ -161,6 +167,12 @@ func (d *debianImage) write(t *testing.T, directory string) {
 	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return layer.Bytes()
+}
+
+// write makes an image in the OCI layout from the files.
+func (d *debianImage) write(t *testing.T, directory string) {
+	t.Helper()
 	blobs := filepath.Join(directory, "blobs", "sha256")
 	if err := os.MkdirAll(blobs, 0o700); err != nil {
 		t.Fatal(err)
@@ -180,10 +192,16 @@ func (d *debianImage) write(t *testing.T, directory string) {
 		}
 		return encoded
 	}
-	stored := put("layer.v1.tar", layer.Bytes())
+	layers, digests := []any{}, []any{}
+	for _, files := range []map[string]imageFile{d.tree(), d.above} {
+		if files != nil {
+			stored := put("layer.v1.tar", layerOf(t, files))
+			layers, digests = append(layers, stored), append(digests, stored["digest"])
+		}
+	}
 	configuration := maps.Clone(d.configuration)
-	configuration["rootfs"] = map[string]any{"type": "layers", "diff_ids": []any{stored["digest"]}}
-	manifest := put("manifest.v1+json", asJSON(map[string]any{"schemaVersion": 2, "config": put("config.v1+json", asJSON(configuration)), "layers": []any{stored}}))
+	configuration["rootfs"] = map[string]any{"type": "layers", "diff_ids": digests}
+	manifest := put("manifest.v1+json", asJSON(map[string]any{"schemaVersion": 2, "config": put("config.v1+json", asJSON(configuration)), "layers": layers}))
 	for name, content := range map[string][]byte{"oci-layout": []byte(`{"imageLayoutVersion":"1.0.0"}`), "index.json": asJSON(map[string]any{"schemaVersion": 2, "manifests": []any{manifest}})} {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0o600); err != nil {
 			t.Fatal(err)
@@ -406,6 +424,87 @@ func TestWhatDebianCreatesOnlySometimes(t *testing.T) {
 				names = append(names, objection.Names...)
 			}
 			if got := strings.Join(names, " "); got != test.want {
+				t.Errorf("against = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// TestLinksAndFilesOfAnUpdatedPackage needs no forged package database: libc6
+// is updated in every case, and lists what Debian would list.
+func TestLinksAndFilesOfAnUpdatedPackage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		libraries = "usr/lib/x86_64-linux-gnu/"
+		first     = libraries + "libfoo.so.1.2.3"
+		second    = libraries + "libfoo.so.1.2.4"
+		link      = libraries + "libfoo.so.1"
+		checker   = "usr/bin/verify"
+		added     = libraries + "libfoo.so"
+	)
+	program := func(content string) imageFile { return imageFile{content: library + content, mode: 0o755} }
+	at := func(path string, file imageFile) func(*debianImage) {
+		return func(current *debianImage) { current.forged[path] = file }
+	}
+	for name, test := range map[string]struct {
+		change func(*debianImage)
+		want   string
+	}{
+		"library of the next version":   {func(*debianImage) {}, ""},
+		"link leads to a program":       {at(link, imageFile{link: "/usr/bin/true"}), "/" + link + " (redirected)"},
+		"link leads to another package": {at(link, imageFile{link: "../../bin/bash"}), "/" + link + " (redirected)"},
+		"link leads to nothing":         {at(link, imageFile{link: "libfoo.so.1.2.3"}), "/" + link + " (redirected)"},
+		"checker becomes a link":        {at(checker, imageFile{link: "true"}), "/" + checker + " (properties)"},
+		"link becomes a file":           {at(link, program("evil")), "/" + link + " (properties)"},
+		"checker becomes a directory": {func(current *debianImage) {
+			delete(current.files, checker)
+			current.forged[checker+"/"] = imageFile{mode: 0o755}
+		}, "/" + checker + " (properties)"},
+		"checker becomes a pipe":           {at(checker, imageFile{special: tar.TypeFifo, mode: 0o755}), "/" + checker + " (properties)"},
+		"checker becomes a device":         {at(checker, imageFile{special: tar.TypeChar, mode: 0o755}), "/" + checker + " (properties)"},
+		"checker becomes a block device":   {at(checker, imageFile{special: tar.TypeBlock, mode: 0o755}), "/" + checker + " (properties)"},
+		"checker is taken away in a layer": {func(current *debianImage) { current.above = map[string]imageFile{"usr/bin/.wh.verify": {mode: 0o644}} }, "/" + checker + " (gone)"},
+		"link is taken away in a layer": {func(current *debianImage) {
+			current.above = map[string]imageFile{libraries + ".wh.libfoo.so.1": {mode: 0o644}}
+		}, "/" + link + " (gone)"},
+		"directory is emptied in a layer": {func(current *debianImage) {
+			current.above = map[string]imageFile{"usr/bin/.wh..wh..opq": {mode: 0o644}}
+		}, "/" + checker + " (gone)"},
+		"new link to its own library": {func(current *debianImage) {
+			current.files[added], current.owned["libc6"] = imageFile{link: "libfoo.so.1.2.4"}, append(current.owned["libc6"], added)
+		}, ""},
+		"new link to a program": {func(current *debianImage) {
+			current.files[added], current.owned["libc6"] = imageFile{link: "/usr/bin/true"}, append(current.owned["libc6"], added)
+		}, "/" + added + " (redirected)"},
+		"new pipe": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], added)
+			current.forged[added] = imageFile{special: tar.TypeFifo, mode: 0o644}
+		}, "/" + added + " (added)"},
+		"new device": {func(current *debianImage) {
+			current.owned["libc6"] = append(current.owned["libc6"], added)
+			current.forged[added] = imageFile{special: tar.TypeChar, mode: 0o644}
+		}, "/" + added + " (added)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			images := []*debianImage{smallDebian("2.41-12+deb13u4"), smallDebian("2.41-12+deb13u5")}
+			for index, version := range []string{first, second} {
+				image := images[index]
+				image.owned["libc6"] = append(image.owned["libc6"], version, link, checker)
+				image.files[version], image.files[link], image.files[checker] = program(version), imageFile{link: filepath.Base(version)}, program(fmt.Sprint("verify", index))
+				image.packages["coreutils"], image.owned["coreutils"] = "9.7-3", []string{"usr/bin/true"}
+				image.files["usr/bin/true"] = program("true")
+			}
+			test.change(images[1])
+			var names []string
+			for _, objection := range judged(t, images[0], images[1]).Against {
+				if objection.Kind == facts.FilesDiffer {
+					names = append(names, objection.Names...)
+				}
+			}
+			if got := strings.Join(names, " "); !strings.Contains(got, test.want) || (got == "") != (test.want == "") {
 				t.Errorf("against = %q, want %q", got, test.want)
 			}
 		})

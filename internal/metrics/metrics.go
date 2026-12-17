@@ -69,6 +69,13 @@ func (m *Metric) Set(value float64, values ...string) {
 	m.values[m.series(values)] = value
 }
 
+// Remove ends the series of a value, so that it is no longer exported.
+func (m *Metric) Remove(values ...string) {
+	m.owner.mutex.Lock()
+	defer m.owner.mutex.Unlock()
+	delete(m.values, m.series(values))
+}
+
 func (m *Metric) series(values []string) string {
 	if len(m.labels) == 0 {
 		return m.name

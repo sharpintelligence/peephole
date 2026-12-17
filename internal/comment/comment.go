@@ -10,6 +10,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/safetext"
 )
 
@@ -20,6 +21,8 @@ const (
 	listLimit   = 25
 	quoteLimit  = 600
 	digestShown = 19
+
+	momentLayout = "2006-01-02 15:04"
 )
 
 var outcomeText = map[policy.Outcome]string{
@@ -31,12 +34,12 @@ var outcomeText = map[policy.Outcome]string{
 // Render returns Markdown in which every text that came from the pull
 // request, a registry or a reviewer sits in a code span.
 func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
-	var text strings.Builder
+	var top, text strings.Builder
 	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
 
-	write("### peephole: %s\n\n", outcomeText[decision.Outcome])
-	write("Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **%s**.\n\n", outcomeText[decision.CodeOutcome])
-	write("Commit %s into %s.\n", safetext.Code(decision.Subject.HeadSHA, nameLimit), safetext.Code(decision.Subject.BaseBranch, nameLimit))
+	_, _ = fmt.Fprintf(&top, "### peephole: %s\n\n", outcomeText[decision.Outcome])
+	_, _ = fmt.Fprintf(&top, "Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **%s**.\n\n", outcomeText[decision.CodeOutcome])
+	_, _ = fmt.Fprintf(&top, "Commit %s into %s.\n", safetext.Code(decision.Subject.HeadSHA, nameLimit), safetext.Code(decision.Subject.BaseBranch, nameLimit))
 
 	if len(decision.Reasons) > 0 {
 		write("\n**Why**\n\n")
@@ -77,16 +80,24 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
 	writeRollback(write, snapshot.Rollback)
-	return Text{body: text.String(), policy: shorten(decision.PolicyVersion)}
+	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion)}
 }
 
 // Text is a comment that lacks the number of its decision, so that it can be
 // written before the decision is recorded.
-type Text struct{ body, policy string }
+type Text struct{ top, body, policy string }
+
+// WithUnanswered also says that reviewers keep ending without a verdict.
+func (t Text) WithUnanswered(claims review.Unanswered) Text {
+	t.top += fmt.Sprintf("\n**No verdict from a reviewer**\n\nRunners claimed the review of this commit and gave no verdict. Claims in a row without one: %d, the first on %s UTC. The update waits until there is a verdict.\n\n"+
+		"Check the runner first: is it running, and what does its log say? If other updates get their verdicts, look for text in this update, such as in its release notes, that stops the reviewer.\n",
+		claims.Claims, claims.Since.UTC().Format(momentLayout))
+	return t
+}
 
 // Numbered returns the whole comment.
 func (t Text) Numbered(logNumber int64) string {
-	return fmt.Sprintf("%s\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", t.body, logNumber, t.policy)
+	return fmt.Sprintf("%s%s\n<sub>Decision %d, policy %s. Replies to this comment are not read.</sub>\n", t.top, t.body, logNumber, t.policy)
 }
 
 func writeRollback(write func(string, ...any), report *facts.RollbackReport) {

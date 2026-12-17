@@ -10,6 +10,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/comment"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -42,6 +43,25 @@ func TestRender(t *testing.T) {
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot).Numbered(12); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestClaimsWithoutAVerdictAreTold(t *testing.T) {
+	t.Parallel()
+
+	plain := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge}, facts.Snapshot{})
+	told := plain.WithUnanswered(review.Unanswered{Claims: 3, Since: seen}).Numbered(12)
+	want := "Commit `abc` into `main`.\n\n**No verdict from a reviewer**\n\nRunners claimed the review of this commit and gave no verdict. Claims in a row without one: 3, the first on 2026-05-01 00:00 UTC. The update waits until there is a verdict.\n\n"
+	if !strings.Contains(told, want) || !strings.HasSuffix(told, "are not read.</sub>\n") {
+		t.Errorf("got\n%s", told)
+	}
+	for _, check := range []string{"the runner", "text in this update"} {
+		if !strings.Contains(told, check) {
+			t.Errorf("%q is not named as something to check in\n%s", check, told)
+		}
+	}
+	if strings.Contains(plain.Numbered(12), "No verdict") {
+		t.Error("the first text was changed")
 	}
 }
 

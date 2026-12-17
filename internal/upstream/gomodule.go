@@ -33,6 +33,7 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 	if !claimed.IsZero() {
 		release.ClaimedAt = &claimed
 	}
+	release.TagsListedAt = r.now()
 	versions, err := r.modules.Versions(ctx, subject.Path)
 	if err != nil {
 		return release, moduleError(err)
@@ -49,6 +50,20 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 		later = append(later, candidate{version: other, at: at})
 	}
 	release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, claimed, later)
+	if update.NamesRelease() {
+		keepNewer(update.NewVersion, versions, &release)
+	}
+	var kept []facts.NewerTag
+	for _, newer := range release.Newer {
+		withdrawn, err := r.modules.Retraction(ctx, module.Version{Path: subject.Path, Version: newer.Version}, versions)
+		if err != nil {
+			return release, moduleError(err)
+		}
+		if withdrawn == "" {
+			kept = append(kept, newer)
+		}
+	}
+	release.Newer = kept
 	return release, nil
 }
 

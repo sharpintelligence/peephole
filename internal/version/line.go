@@ -53,6 +53,22 @@ func HasLine(text string) bool {
 	return found
 }
 
+// LinePrefix is how every version starts that is in the line of text, and also
+// every one that shows that a version of two numbers moves. It is empty for
+// what has no line.
+func LinePrefix(text string) string {
+	own, _, found := lineOf(text)
+	if !found {
+		return ""
+	}
+	numbers := strings.SplitN(strings.TrimPrefix(text, own.prefix), dot, own.count)
+	shared := majorComponent + 1
+	if own.count > fewestComponents {
+		shared = minorComponent + 1
+	}
+	return own.prefix + strings.Join(numbers[:shared], dot) + dot
+}
+
 // NewerInLine returns the tags that are a higher release than current in the
 // same line, written the same way and with exactly the same suffix, the highest
 // first. The line of 1.2.3 is 1.2. The line of 18.6 is 18, unless another tag

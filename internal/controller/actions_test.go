@@ -46,6 +46,16 @@ func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error)
 	return "", github.ErrNotFound
 }
 
+func (h *actionHost) Tags(_ context.Context, _, prefix string) ([]github.Tag, error) {
+	var found []github.Tag
+	for name, commit := range h.tags {
+		if strings.HasPrefix(name, prefix) {
+			found = append(found, github.Tag{Name: name, Object: commit})
+		}
+	}
+	return found, nil
+}
+
 func (h *actionHost) Branches(context.Context, string, string) ([]github.Branch, error) {
 	return []github.Branch{{Name: "main", Head: "head"}}, nil
 }

@@ -54,6 +54,9 @@ func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 		"two numbers":          {func(u *facts.Update) { u.NewVersion = "18.6" }, true},
 		"a date":               {func(u *facts.Update) { u.NewVersion = "22.04" }, false},
 		"a name":               {func(u *facts.Update) { u.NewVersion = "trixie" }, false},
+		"an action":            {func(u *facts.Update) { u.Datasource = facts.GitHubActions }, true},
+		"a module":             {func(u *facts.Update) { u.Datasource, u.NewVersion = facts.Go, "v1.2.4" }, true},
+		"a module, no tag":     {func(u *facts.Update) { u.Datasource, u.NewVersion = facts.Go, "v0.0.0-20260501000000-0123456789ab" }, false},
 		"a chart":              {func(u *facts.Update) { u.Datasource = facts.Helm }, false},
 		"it moves":             {func(u *facts.Update) { u.NewVersion, u.Release.TagMoves = "18.6", true }, false},
 		"registry unreachable": {func(u *facts.Update) { u.Release.Availability = facts.Unreachable }, false},
@@ -70,6 +73,37 @@ func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 	}
 }
 
+// TestModulesThatNobodyChoseHere has modules whose version says nothing about
+// whether the repository is behind.
+func TestModulesThatNobodyChoseHere(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		rules  string
+		change func(*facts.Update)
+		want   []policy.Code
+	}{
+		"required here":                 {moduleRules, func(*facts.Update) {}, []policy.Code{policy.NewerRelease}},
+		"required by others":            {moduleRules, func(u *facts.Update) { u.Indirect = true }, nil},
+		"required by others, no list":   {moduleRules, func(u *facts.Update) { u.Indirect, u.Release.TagsListed, u.Release.Newer = true, false, nil }, nil},
+		"not built":                     {unbuiltRules, func(u *facts.Update) { u.NotBuilt = true }, nil},
+		"not built, no list":            {unbuiltRules, func(u *facts.Update) { u.NotBuilt, u.Release.TagsListed, u.Release.Newer = true, false, nil }, nil},
+		"not built, and no such policy": {moduleRules, func(u *facts.Update) { u.NotBuilt = true }, []policy.Code{policy.NewerRelease}},
+	} {
+		snapshot := moduleSnapshot()
+		snapshot.Updates[0].Release.Newer = []facts.NewerTag{{Version: "1.2.5"}}
+		test.change(&snapshot.Updates[0])
+		decision := parse(t, test.rules).Evaluate(snapshot, goodVerdict(), now)
+		if !slices.Equal(codes(decision), test.want) {
+			t.Errorf("%s: %+v", name, decision.Reasons)
+		}
+		noted := slices.ContainsFunc(decision.Notes, func(note string) bool { return strings.Contains(note, "also lists") })
+		if named := len(snapshot.Updates[0].Release.Newer) > 0 && !snapshot.Updates[0].Indirect; noted != named {
+			t.Errorf("%s: notes = %q", name, decision.Notes)
+		}
+	}
+}
+
 func TestTheHoldSaysWhatWasSeen(t *testing.T) {
 	t.Parallel()
 
@@ -81,6 +115,11 @@ func TestTheHoldSaysWhatWasSeen(t *testing.T) {
 			t.Errorf("detail = %q", reason.Detail)
 		}
 	}
+	snapshot.Updates[0].Datasource = facts.GitHubActions
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !slices.ContainsFunc(decision.Notes, func(note string) bool { return strings.HasSuffix(note, "name the action in two_number_tags_move") }) {
+		t.Errorf("notes = %q", decision.Notes)
+	}
+	snapshot.Updates[0].Datasource = facts.Container
 	snapshot.Updates[0].Release.Newer, snapshot.Updates[0].Release.TagsListed = nil, false
 	for why, want := range map[string]string{"": "there is no list", "the list took too long": "the list took too long"} {
 		snapshot.Updates[0].Release.TagsUnlisted = why
@@ -105,6 +144,7 @@ func TestTagsThatTheOperatorCallsMovingFollowNothing(t *testing.T) {
 		"with a suffix":     {func(u *facts.Update) { u.NewVersion = "3.12-slim" }, true},
 		"three numbers":     {func(u *facts.Update) { u.NewVersion = "3.12.1" }, false},
 		"another image":     {func(u *facts.Update) { u.Package = "registry.example/other/web" }, false},
+		"an action":         {func(u *facts.Update) { u.Datasource, u.Package = facts.GitHubActions, "registry.example/acme/web" }, true},
 		"a chart of a name": {func(u *facts.Update) { u.Datasource = facts.Helm }, false},
 	} {
 		snapshot := goodSnapshot()

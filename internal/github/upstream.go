@@ -123,6 +123,11 @@ func (u Upstream) Branches(ctx context.Context, repository, prefix string) ([]Br
 	return branches, nil
 }
 
+// Tags lists the tags whose names start with prefix.
+func (u Upstream) Tags(ctx context.Context, repository, prefix string) ([]Tag, error) {
+	return u.client.Tags(ctx, u.credentialRepository, repository, prefix)
+}
+
 // Contains reports whether commit is part of the history that ends at head.
 //
 // GitHub answers requests for a commit that exists only in a fork as if the

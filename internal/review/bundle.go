@@ -21,7 +21,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 2
+	QuestionsVersion = 3
 
 	promptSectionLimit = 48 << 10
 	maxParts           = 4
@@ -31,10 +31,10 @@ const (
 	tooManyParts       = "they are too long to be asked about in parts"
 )
 
-//go:embed questions/v2/*.md.tmpl
+//go:embed questions/v3/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v2/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v3/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -440,26 +440,29 @@ func insideName(data promptData) string {
 	return "what is inside the actions"
 }
 
+func nounOf(update facts.Update) string {
+	if update.Datasource == facts.GitHubActions {
+		return "action"
+	}
+	return "image"
+}
+
 func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for index, update := range snapshot.Updates {
-		noun := "image"
-		if update.Datasource == facts.GitHubActions {
-			noun = "action"
-		}
-		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", noun, index+1, update.Datasource, update.Package,
+		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", nounOf(update), index+1, update.Datasource, update.Package,
 			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
 	}
 	return text.String()
 }
 
-// describeNewer names the newest release of the line of each image that is not at it.
+// describeNewer names the newest release of the line of each update that is not at it.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
 		if len(update.Release.Newer) > 0 {
-			_, _ = fmt.Fprintf(&text, "image %d: %s\n", index+1, update.Release.Newer[0].Version)
+			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
 		}
 	}
 	if text.Len() == 0 {

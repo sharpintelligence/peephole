@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 type Actions interface {
 	Repository(ctx context.Context, name string) (github.Repository, error)
 	TagCommit(ctx context.Context, repository, tag string) (string, error)
+	Tags(ctx context.Context, repository, prefix string) ([]github.Tag, error)
 	Releases(ctx context.Context, repository string) ([]github.Release, error)
 	Release(ctx context.Context, repository, tag string) (github.Release, error)
 }
@@ -52,6 +55,9 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 	if err != nil {
 		return release, err
 	}
+	if err := r.addNewerTags(ctx, name, update, newest, &release); err != nil {
+		return release, err
+	}
 	published, err := r.actions.Release(ctx, name, update.NewVersion)
 	if errors.Is(err, github.ErrNotFound) {
 		return release, nil
@@ -73,6 +79,32 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 	}
 	release.SupersededBy, release.SupersededAt = replacement(update.NewVersion, *release.PublishedAt, others)
 	return release, nil
+}
+
+// addNewerTags looks for newer releases among the tags of the repository,
+// because an action needs no release. What its publisher marks as a pre-release
+// is none.
+func (r *Resolver) addNewerTags(ctx context.Context, name string, update facts.Update, releases []github.Release, release *facts.Release) error {
+	if !update.NamesRelease() {
+		return nil
+	}
+	release.TagsListedAt = r.now()
+	tags, err := r.actions.Tags(ctx, name, version.LinePrefix(update.NewVersion))
+	if errors.Is(err, github.ErrIncomplete) {
+		release.TagsUnlisted = isUnusable
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var listed []string
+	for _, tag := range tags {
+		if tag.Name == update.NewVersion || !slices.ContainsFunc(releases, func(other github.Release) bool { return other.Tag == tag.Name && other.Prerelease }) {
+			listed = append(listed, tag.Name)
+		}
+	}
+	keepNewer(update.NewVersion, listed, release)
+	return nil
 }
 
 func actionError(err error) error {

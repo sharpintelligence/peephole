@@ -170,7 +170,12 @@ func (a analysis) run(ctx context.Context, change Change) (Result, error) {
 	if err := a.verifyChecksums(ctx, oldSums, newSums, after, newList); err != nil {
 		return Result{}, err
 	}
-	return a.compare(ctx, oldList, newList, oldSums, newSums)
+	result, err := a.compare(ctx, oldList, newList, oldSums, newSums)
+	for index := range result.Updates {
+		required, named := after.requires[result.Updates[index].Package]
+		result.Updates[index].Indirect = !named || required.indirect
+	}
+	return result, err
 }
 
 // stillUsed refuses to lose the requirement of a module that stays in the

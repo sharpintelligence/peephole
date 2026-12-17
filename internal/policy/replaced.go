@@ -49,8 +49,24 @@ func (e examination) describeSuccessor(update facts.Update) string {
 	if len(fixes) > 0 {
 		text += fmt.Sprintf("; according to the %s, %s fixes %s", scan.Scanner, release.SupersededBy, strings.Join(fixes, ", "))
 	}
+	if len(release.Newer) > 0 {
+		text += "; " + e.versionToTake(update, release.Newer[0])
+	}
 	if release.Withdrawn != "" {
 		text += "; it was " + release.Withdrawn
+	}
+	return text
+}
+
+// versionToTake names the highest release of the line, which makes the hold
+// useful when today's version is older than both: staying there is no better.
+func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) string {
+	text := "the version to take instead is " + highest.Version + ", the highest release of its line"
+	if update.Datasource == facts.Go {
+		text += fmt.Sprintf(" (go get %s@%s)", update.Package, highest.Version)
+	}
+	if !e.hasSoaked(update, highest) {
+		text += ", once it has soaked"
 	}
 	return text
 }

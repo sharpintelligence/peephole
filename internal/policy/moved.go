@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -48,8 +49,8 @@ func notesOn(updates []facts.Update) []string {
 	var notes []string
 	for _, update := range updates {
 		release := update.Release
-		if update.DefaultsUnknown != "" {
-			notes = append(notes, describe(update)+": peephole did not look for images that stayed at the old chart's default, because "+update.DefaultsUnknown)
+		if len(update.NotCompared) > 0 {
+			notes = append(notes, describe(update)+": nobody looked for images that stayed at the old chart's default: "+strings.Join(update.NotCompared, "; "))
 		}
 		if release.Content == facts.ContentMoved {
 			since := release.MovedAt

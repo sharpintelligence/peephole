@@ -21,8 +21,9 @@ const (
 
 var errUnreadable = errors.New("the packaged chart cannot be read")
 
-// Read takes the versions and the default values out of a packaged chart. The
-// charts inside it have values of their own and are not read.
+// Read takes the versions and the default values out of a packaged chart. No
+// other file is read. The charts inside it have values of their own. A file
+// counts by what is read of it, so a sparse one counts in full.
 func Read(archive []byte) (Chart, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
@@ -45,9 +46,14 @@ func Read(archive []byte) (Chart, error) {
 		if _, twice := files[name]; twice {
 			return Chart{}, fmt.Errorf("%w: it has %s twice", errUnreadable, name)
 		}
-		if files[name], err = io.ReadAll(reader); err != nil {
+		content, err := io.ReadAll(io.LimitReader(reader, maxFileBytes+1))
+		if err != nil {
 			return Chart{}, fmt.Errorf("%w: %w", errUnreadable, err)
 		}
+		if len(content) > maxFileBytes {
+			return Chart{}, fmt.Errorf("%w: %s: %w", errUnreadable, name, errTooLarge)
+		}
+		files[name] = content
 	}
 	return Chart{}, fmt.Errorf("%w: it has too many files", errUnreadable)
 }

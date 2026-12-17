@@ -32,11 +32,11 @@ releases:
         app_version: "17.4"
         values: |
           image:
-            repository: ghcr.io/acme-example/granary
+            repository: acme-example/granary
             tag: ""
       new:
         app_version: "17.5"
         values: |
           image:
-            repository: ghcr.io/acme-example/granary
+            repository: acme-example/granary
             tag: ""

@@ -1,4 +1,4 @@
 granary:
   image:
-    repository: registry.example.test/mirror/granary
+    repository: registry.example.test/acme-example/granary
     tag: 17.5-1@sha256:2579efb02569ed124d15471c2acdf4481c4d90d1d93c47c1478cae3650293d1b

@@ -18,10 +18,15 @@ const (
 	ociScheme       = "oci://"
 	schemeMark      = "://"
 	maxRemembered   = 500
+	maxCacheBytes   = 32 << 20
+	maxFiles        = 200
+	maxFilesBytes   = 8 << 20
 	failureLifetime = time.Hour
 
 	noRepository = "the change does not say where the chart comes from"
 	notRead      = "the chart could not be read"
+	tooManyBytes = "the YAML files in the directory are too large together"
+	tooManyFiles = "the directory has more than %d YAML files"
 )
 
 // Files reads the repository under review at exact commits.
@@ -47,8 +52,8 @@ func (e *Enricher) Name() string {
 	return "default images of charts"
 }
 
-// Enrich sets StaleImages of every updated chart, or DefaultsUnknown if its
-// defaults are not known.
+// Enrich sets StaleImages of every updated chart, or NotCompared if nothing
+// could be compared.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	var tree []github.TreeEntry
 	for index := range snapshot.Updates {
@@ -57,7 +62,8 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			continue
 		}
 		old, next, why := e.defaults(ctx, *update)
-		if update.DefaultsUnknown = why; why != "" {
+		if why != "" {
+			update.NotCompared = []string{why}
 			continue
 		}
 		if tree == nil {
@@ -65,22 +71,43 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			if tree, err = e.Files.Tree(ctx, snapshot.Subject.Repository, snapshot.Subject.HeadSHA); err != nil {
 				return err
 			}
+			slices.SortFunc(tree, func(first, second github.TreeEntry) int { return strings.Compare(first.Path, second.Path) })
 		}
-		for _, entry := range tree {
-			if !entry.Regular() || !Beside(entry.Path, update.Files) {
-				continue
-			}
-			content, err := e.Files.Blob(ctx, snapshot.Subject.Repository, entry.SHA)
-			if err != nil {
-				return err
-			}
-			for _, left := range LeftBehind(old, next, content) {
-				update.StaleImages = append(update.StaleImages, facts.StaleImage{Path: entry.Path, Line: left.Line, Tag: left.Tag, Default: left.New})
-			}
+		files, why, err := e.beside(ctx, snapshot.Subject.Repository, tree, update.Files)
+		if err != nil {
+			return err
 		}
-		slices.SortStableFunc(update.StaleImages, func(first, second facts.StaleImage) int { return strings.Compare(first.Path, second.Path) })
+		if why != "" {
+			update.NotCompared = []string{why}
+			continue
+		}
+		update.StaleImages, update.NotCompared = Compare(update.Package, old, next, files)
 	}
 	return nil
+}
+
+func (e *Enricher) beside(ctx context.Context, repository string, tree []github.TreeEntry, changed []string) (files []File, why string, err error) {
+	together := 0
+	for _, entry := range tree {
+		if !entry.Regular() || !Beside(entry.Path, changed) {
+			continue
+		}
+		if len(files) >= maxFiles {
+			return nil, fmt.Sprintf(tooManyFiles, maxFiles), nil
+		}
+		if entry.Size > maxFileBytes {
+			return nil, fmt.Sprintf(badFile, entry.Path, errTooLarge), nil
+		}
+		content, err := e.Files.Blob(ctx, repository, entry.SHA)
+		if err != nil {
+			return nil, "", err
+		}
+		if together += len(content); together > maxFilesBytes {
+			return nil, tooManyBytes, nil
+		}
+		files = append(files, File{Path: entry.Path, Content: content})
+	}
+	return files, "", nil
 }
 
 func (e *Enricher) defaults(ctx context.Context, update facts.Update) (old, next Chart, why string) {
@@ -118,6 +145,7 @@ type Published struct {
 
 	mutex sync.Mutex
 	known map[string]answer
+	bytes int
 }
 
 type answer struct {
@@ -149,9 +177,10 @@ func (p *Published) Chart(ctx context.Context, update facts.Update, version stri
 	if ctx.Err() != nil {
 		return Chart{}, err
 	}
-	if p.known == nil || len(p.known) >= maxRemembered {
-		p.known = map[string]answer{}
+	if p.known == nil || len(p.known) >= maxRemembered || p.bytes+len(chart.Values) > maxCacheBytes {
+		p.known, p.bytes = map[string]answer{}, 0
 	}
+	p.bytes += len(chart.Values)
 	p.known[key] = answer{chart: chart, err: err, until: p.Now().Add(failureLifetime)}
 	return chart, err
 }

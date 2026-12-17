@@ -51,7 +51,7 @@ func TestRead(t *testing.T) {
 	whole := pack(t, about, values)
 	for name, archive := range map[string][]byte{
 		"nothing": nil, "no archive": []byte("x"), "cut": whole[:len(whole)/2], "no version": pack(t, values), "twice": pack(t, about, about), "broken": pack(t, entry{"web/Chart.yaml", "a: ["}),
-		"too large": pack(t, about, entry{"web/other", strings.Repeat("x", 65<<20)}),
+		"too large": pack(t, about, entry{"web/other", strings.Repeat("x", 65<<20)}), "large values": pack(t, about, entry{"web/values.yaml", strings.Repeat("x", 513<<10)}),
 	} {
 		if _, err := chartimage.Read(archive); err == nil {
 			t.Errorf("%s: no error", name)
@@ -115,9 +115,30 @@ func TestChartsAreDownloadedOnce(t *testing.T) {
 	}
 }
 
+func TestTheCacheOfChartsHasALimit(t *testing.T) {
+	t.Parallel()
+
+	source := &downloads{charts: map[string][]byte{}}
+	for index := range 70 {
+		source.charts[fmt.Sprintf("https://charts.example web %d.0.0", index)] = pack(t, entry{"web/Chart.yaml", fmt.Sprintf("version: %d.0.0", index)}, entry{"web/values.yaml", strings.Repeat("# x\n", 125<<10)})
+	}
+	published := &chartimage.Published{Downloads: source, Now: time.Now}
+	for range 2 {
+		for index := range 70 {
+			if _, err := published.Chart(t.Context(), facts.Update{Package: "web", Registry: "https://charts.example"}, fmt.Sprintf("%d.0.0", index)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(source.asked) < 130 {
+		t.Errorf("%d downloads: 70 charts of 500 KB were all kept", len(source.asked))
+	}
+}
+
 type repository struct {
 	files   map[string]string
 	link    string
+	size    int64
 	failing string
 	trees   int
 }
@@ -133,7 +154,7 @@ func (r *repository) Tree(_ context.Context, _, commit string) ([]github.TreeEnt
 		if path == r.link {
 			mode = "120000"
 		}
-		entries = append(entries, github.TreeEntry{Path: path, Mode: mode, SHA: path})
+		entries = append(entries, github.TreeEntry{Path: path, Mode: mode, SHA: path, Size: r.size})
 	}
 	return entries, nil
 }
@@ -158,7 +179,7 @@ func (c charts) Chart(_ context.Context, _ facts.Update, version string) (charti
 func TestValuesBesideAChartAreCompared(t *testing.T) {
 	t.Parallel()
 
-	const own, stale = "image: {repository: a/b, tag: \"\"}", "image: {tag: 1.0.0}"
+	const own, stale = "image: {repository: a/b, tag: \"\"}", "image: {repository: a/b, tag: 1.0.0}"
 	known := charts{"1.0.0": chart("1.0.0", "1.0.0", own), "1.1.0": chart("1.1.0", "1.1.0", own)}
 	helm := facts.Update{Datasource: facts.Helm, Package: "web", Registry: "https://charts.example", OldVersion: "1.0.0", NewVersion: "1.1.0", Files: []string{"deploy/Chart.yaml"}}
 	files := map[string]string{"deploy/values.yaml": stale, "deploy/b.yml": stale, "deploy/notes.md": stale, "deploy/link.yaml": stale, "deploy/sub/values.yaml": stale, "values.yaml": stale}
@@ -168,8 +189,8 @@ func TestValuesBesideAChartAreCompared(t *testing.T) {
 		return snapshot.Updates[0], err
 	}
 	found, err := enrich(&repository{files: files, link: "deploy/link.yaml"}, helm)
-	want := []facts.StaleImage{{Path: "deploy/b.yml", Line: 1, Tag: "1.0.0", Default: "1.1.0"}, {Path: "deploy/values.yaml", Line: 1, Tag: "1.0.0", Default: "1.1.0"}}
-	if err != nil || fmt.Sprint(found.StaleImages) != fmt.Sprint(want) || found.DefaultsUnknown != "" {
+	want := []facts.StaleImage{{Path: "deploy/b.yml", Line: 1, Tag: "1.0.0", Of: facts.DefaultAppVersion, Old: "1.0.0", New: "1.1.0"}, {Path: "deploy/values.yaml", Line: 1, Tag: "1.0.0", Of: facts.DefaultAppVersion, Old: "1.0.0", New: "1.1.0"}}
+	if err != nil || fmt.Sprint(found.StaleImages) != fmt.Sprint(want) || len(found.NotCompared) != 0 {
 		t.Errorf("found %+v, %v", found, err)
 	}
 	for name, test := range map[string]struct {
@@ -183,8 +204,20 @@ func TestValuesBesideAChartAreCompared(t *testing.T) {
 	} {
 		update, source := helm, &repository{files: files}
 		test.change(&update)
-		if found, err := enrich(source, update); err != nil || len(found.StaleImages) != 0 || !strings.Contains(found.DefaultsUnknown, test.why) || (test.why == "") != (found.DefaultsUnknown == "") || source.trees != 0 {
+		if found, err := enrich(source, update); err != nil || len(found.StaleImages) != 0 || !strings.Contains(strings.Join(found.NotCompared, ""), test.why) || (test.why == "") != (len(found.NotCompared) == 0) || source.trees != 0 {
 			t.Errorf("%s: %+v, %v", name, found, err)
+		}
+	}
+	many, large := map[string]string{}, map[string]string{}
+	for index := range 201 {
+		many[fmt.Sprintf("deploy/%d.yaml", index)] = "a: 1"
+	}
+	for index := range 20 {
+		large[fmt.Sprintf("deploy/%d.yaml", index)] = "# " + strings.Repeat("x", 500<<10)
+	}
+	for want, source := range map[string]*repository{"more than 200 YAML files": {files: many}, "too large together": {files: large}, "cannot be used: it is too large": {files: files, size: 600 << 10, link: "deploy/b.yml"}} {
+		if found, err := enrich(source, helm); err != nil || len(found.StaleImages) != 0 || !strings.Contains(strings.Join(found.NotCompared, ""), want) {
+			t.Errorf("%s: %+v, %v", want, found, err)
 		}
 	}
 	for _, failing := range []string{"tree", "blob"} {

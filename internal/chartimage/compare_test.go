@@ -1,6 +1,7 @@
 package chartimage_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -13,54 +14,115 @@ func chart(version, app, values string) chartimage.Chart {
 	return chartimage.Chart{Version: version, AppVersion: app, Values: []byte(values)}
 }
 
+func compare(old, next chartimage.Chart, texts ...string) (stale, notCompared string) {
+	var files []chartimage.File
+	for index, text := range texts {
+		files = append(files, chartimage.File{Path: fmt.Sprintf("%d.yaml", index+1), Content: []byte(text)})
+	}
+	found, why := chartimage.Compare("lantern", old, next, files)
+	var lines []string
+	for _, one := range found {
+		lines = append(lines, fmt.Sprintf("%s:%d %s %s %s>%s", one.Path, one.Line, one.Tag, one.Of, one.Old, one.New))
+	}
+	return strings.Join(lines, ", "), strings.Join(why, "; ")
+}
+
+const (
+	own     = "image:\n  repository: acme/lantern\n  tag: \"\"\n"
+	wrapper = "dependencies: [{name: lantern, version: 3.2.0, repository: https://charts.example}]"
+)
+
 func TestImagesLeftAtTheOldDefault(t *testing.T) {
 	t.Parallel()
 
-	const own = "image:\n  repository: acme/lantern\n  tag: \"\"\n"
+	const app = "{repository: acme/lantern, tag: 3.1.0}"
+	old, next := chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own)
 	for name, test := range map[string]struct {
 		old, next chartimage.Chart
-		values    string
+		files     []string
 		want      string
 	}{
-		"tag of the chart version":    {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "image:\n  tag: 3.1.0" + digest, "2 3.1.0 3.2.0"},
-		"with a v":                    {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "image:\n  repository: acme/lantern\n  tag: v3.1.0" + digest, "3 v3.1.0 3.2.0"},
-		"the chart has the v":         {chart("3.1.0", "v1.8.2", own), chart("3.2.0", "v1.9.0", own), "image: {tag: 1.8.2}", "1 1.8.2 v1.9.0"},
-		"build suffix":                {chart("40.1.0", "17.4", own), chart("41.0.0", "17.5", own), "image:\n  tag: 17.4-3" + digest, "2 17.4-3 17.5"},
-		"default written in values":   {chart("1.0.0", "", "image: {repository: a/b, tag: 1.1}"), chart("1.0.1", "", "image: {repository: a/b, tag: 1.2}"), "image: {tag: '1.1'}", "1 1.1 1.2"},
-		"no tag among the defaults":   {chart("3.1.0", "", "image: {repository: a/b}"), chart("3.2.0", "", "image: {repository: a/b}"), "image: {tag: 3.1.0}", "1 3.1.0 3.2.0"},
-		"whole image":                 {chart("1.0.0", "", "image: ghcr.io/a/b:1.1"), chart("1.0.1", "", "image: ghcr.io/a/b:1.2"), "image: ghcr.io/a/b:1.1" + digest, "1 1.1 1.2"},
-		"below the chart's name":      {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "lantern:\n  image:\n    tag: 3.1.0\n", "3 3.1.0 3.2.0"},
-		"in an object":                {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "kind: HelmRelease\nspec:\n  values:\n    image:\n      tag: 3.1.0\n", "5 3.1.0 3.2.0"},
-		"in a text of an object":      {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "spec:\n  helm:\n    values: |\n      a: 1\n      image:\n        tag: 3.1.0\n", "6 3.1.0 3.2.0"},
-		"second document":             {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "a: 1\n---\nimage: {tag: 3.1.0}\n", "3 3.1.0 3.2.0"},
-		"by name, elsewhere":          {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "custom: {registry: docker.io, repository: acme/lantern, tag: 3.1.0}", "1 3.1.0 3.2.0"},
-		"several images":              {chart("1.0.0", "", "a: {image: {repository: x/a, tag: 1}}\nb: {image: {repository: x/b, tag: 5}}"), chart("1.1.0", "", "a: {image: {repository: x/a, tag: 2}}\nb: {image: {repository: x/b, tag: 5}}"), "a: {image: {tag: '1'}}\nb: {image: {tag: '5'}}", "1 1 2"},
-		"moved with the chart":        {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "image: {tag: 3.2.0" + digest + "}", ""},
-		"held at another version":     {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "image: {tag: 3.0.9}", ""},
-		"longer number":               {chart("3.1.0", "3.1", own), chart("3.2.0", "3.2", own), "image: {tag: 3.1.5}", ""},
-		"default did not move":        {chart("3.1.0", "17.5", "image: {repository: a/b, tag: '17.5'}"), chart("3.2.0", "17.5", "image: {repository: a/b, tag: '17.5'}"), "image: {tag: '17.5'}", ""},
-		"a rebuild of the old one":    {chart("3.1.0", "1.2", own), chart("3.1.1", "1.2-r1", own), "image: {tag: 1.2-r1}", ""},
-		"a rebuild of both":           {chart("3.1.0", "1.2", own), chart("3.1.1", "1.2-r1", own), "image: {tag: 1.2-r1-3}", ""},
-		"no new version known":        {chart("3.1.0", "3.1.0", own), chart("", "", own), "image: {tag: 3.1.0}", ""},
-		"the old one was the rebuild": {chart("3.1.0", "1.2-r1", own), chart("3.1.1", "1.2", own), "image: {tag: 1.2-r1}", "1 1.2-r1 1.2"},
-		"another image's tag":         {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "sidecar: {repository: acme/other, tag: 3.1.0}", ""},
-		"defaults at the root":        {chart("1.0.0", "", "repository: a/b\ntag: 1"), chart("1.1.0", "", "repository: a/b\ntag: 2"), "other: {repository: c/d, tag: 1}", ""},
-		"image gone from the chart":   {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", "a: 1"), "image: {tag: 3.1.0}", ""},
-		"a comment":                   {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "# image: {tag: 3.1.0}\na: 1", ""},
-		"alias":                       {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "v: &v 3.1.0\nimage: {tag: *v}", "2 3.1.0 3.2.0"},
-		"not YAML after a document":   {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "image: {tag: 3.1.0}\n---\na: [", "1 3.1.0 3.2.0"},
-		"an anchor that has itself":   {chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own), "a: &a {b: *a}\nimage: {tag: 3.1.0}", "2 3.1.0 3.2.0"},
-		"no version known for either": {chart("", "", own), chart("", "", own), "image: {tag: 3.1.0}", ""},
+		"same name":                 {old, next, []string{"image:\n  repository: acme/lantern\n  tag: v3.1.0" + digest}, "1.yaml:3 v3.1.0 appVersion 3.1.0>3.2.0"},
+		"same name, other keys":     {old, next, []string{"custom: " + app}, "1.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"},
+		"mirror":                    {old, next, []string{"a: {registry: mirror.example, repository: acme/lantern, tag: 3.1.0}"}, "1.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"},
+		"whole image":               {chart("1.0.0", "", "image: ghcr.io/a/b:1.1"), chart("1.0.1", "", "image: ghcr.io/a/b:1.2"), []string{"image: ghcr.io/a/b:1.1" + digest}, "1.yaml:1 1.1 tag 1.1>1.2"},
+		"build suffix":              {chart("40.1.0", "17.4", own), chart("41.0.0", "17.5", own), []string{"a: {repository: acme/lantern, tag: 17.4-3}"}, "1.yaml:1 17.4-3 appVersion 17.4>17.5"},
+		"the old one was rebuilt":   {chart("3.1.0", "1.2-r1", own), chart("3.1.1", "1.2", own), []string{"a: {repository: acme/lantern, tag: 1.2-r1}"}, "1.yaml:1 1.2-r1 appVersion 1.2-r1>1.2"},
+		"default in the values":     {chart("1.0.0", "9", "image: {repository: a/b, tag: 1.1}"), chart("1.0.1", "9", "image: {repository: a/b, tag: 1.2}"), []string{"image: {repository: a/b, tag: '1.1'}"}, "1.yaml:1 1.1 tag 1.1>1.2"},
+		"no appVersion":             {chart("3.1.0", "", own), chart("3.2.0", "", own), []string{"a: " + app}, "1.yaml:1 3.1.0 version 3.1.0>3.2.0"},
+		"no name, wrapper chart":    {old, next, []string{wrapper, "lantern:\n  image:\n    tag: 3.1.0\n"}, "2.yaml:3 3.1.0 appVersion 3.1.0>3.2.0"},
+		"no name, values file":      {old, next, []string{wrapper, "image: {tag: 3.1.0}"}, "2.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"},
+		"no name, in the object":    {old, next, []string{"kind: HelmRelease\nspec:\n  chart: {spec: {chart: lantern, version: 3.2.0}}\n  values:\n    image:\n      tag: 3.1.0\n"}, "1.yaml:6 3.1.0 appVersion 3.1.0>3.2.0"},
+		"no name, in a text of it":  {old, next, []string{"kind: Application\nspec:\n  source:\n    chart: lantern\n    targetRevision: 3.2.0\n    helm:\n      values: |\n        a: 1\n        image:\n          tag: 3.1.0\n"}, "1.yaml:10 3.1.0 appVersion 3.1.0>3.2.0"},
+		"named item of a list":      {chart("1.0.0", "", "images: [a/a:1, a/b:5]"), chart("1.1.0", "", "images: [a/a:2, a/b:5]"), []string{"images: [a/a:1, a/b:5]"}, "1.yaml:1 1 tag 1>2"},
+		"another chart, by name":    {old, next, []string{wrapper, "kind: Application\nspec: {source: {chart: other, targetRevision: 1.0.0}}", "a: " + app}, "3.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"},
+		"alias":                     {old, next, []string{"v: &v 3.1.0\nimage: {repository: acme/lantern, tag: *v}"}, "1.yaml:2 3.1.0 appVersion 3.1.0>3.2.0"},
+		"an anchor that has itself": {old, next, []string{"a: &a {b: *a}\nimage: " + app}, "1.yaml:2 3.1.0 appVersion 3.1.0>3.2.0"},
+
+		"moved with the chart":       {old, next, []string{"image: {repository: acme/lantern, tag: 3.2.0}"}, ""},
+		"another version":            {old, next, []string{"image: {repository: acme/lantern, tag: 3.0.9}"}, ""},
+		"longer number":              {chart("3.1.0", "3.1", own), chart("3.2.0", "3.2", own), []string{"image: {repository: acme/lantern, tag: 3.1.5}"}, ""},
+		"default did not move":       {chart("3.1.0", "1.8", own), chart("3.2.0", "1.8", own), []string{"image: {repository: acme/lantern, tag: '1.8'}", "image: " + app}, ""},
+		"only the chart moved":       {chart("3.1.0", "1.8.2", own), chart("3.2.0", "1.8.2", own), []string{"image: " + app}, ""},
+		"a rebuild of both":          {chart("3.1.0", "1.2", own), chart("3.1.1", "1.2-r1", own), []string{"image: {repository: acme/lantern, tag: 1.2-r1-3}"}, ""},
+		"another image, same keys":   {old, next, []string{wrapper, "image: {repository: acme/other, tag: 3.1.0}"}, ""},
+		"another registry":           {chart("1", "3.1.0", "image: {repository: quay.io/acme/lantern}"), chart("2", "3.2.0", "image: {repository: quay.io/acme/lantern}"), []string{"image: {repository: ghcr.io/acme/lantern, tag: 3.1.0}"}, ""},
+		"registry of its own":        {chart("1", "3.1.0", "image: {registry: quay.io, repository: acme/lantern}"), chart("2", "3.2.0", "image: {registry: quay.io, repository: acme/lantern}"), []string{"image: " + app}, ""},
+		"no name, sidecar":           {old, next, []string{wrapper, "sidecar: {image: {tag: 3.1.0}}"}, ""},
+		"no name, item of a list":    {chart("1", "3.1.0", "images: [{tag: ''}]\n"+own), chart("2", "3.2.0", "images: [{tag: ''}]\n"+own), []string{wrapper, "images: [{tag: 3.1.0}]"}, ""},
+		"no name, second chart":      {old, next, []string{wrapper, "image: {tag: 3.1.0}", "helmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]"}, ""},
+		"no name, second object":     {old, next, []string{"kind: Application\nspec: {source: {chart: lantern, targetRevision: 3.2.0}}", "kind: Application\nspec: {source: {path: x}}", "image: {tag: 3.1.0}"}, ""},
+		"no name, set of objects":    {old, next, []string{"kind: ApplicationSet\nspec: {source: {chart: lantern, targetRevision: 3.2.0}}", "image: {tag: 3.1.0}"}, ""},
+		"no name, no chart":          {old, next, []string{"image: {tag: 3.1.0}"}, ""},
+		"renamed image":              {old, chart("3.2.0", "3.2.0", "image: {repository: acme/new}"), []string{"image: " + app}, ""},
+		"a tag where there was none": {old, chart("3.2.0", "3.2.0", "image: {repository: acme/lantern, tag: 3.2.0}"), []string{"image: " + app}, ""},
+		"digest of its own":          {chart("1", "", "image: {repository: a/b, tag: 1, digest: sha256:"+strings.Repeat("a", 64)+"}"), chart("2", "", "image: {repository: a/b, tag: 1, digest: sha256:"+strings.Repeat("b", 64)+"}"), []string{"image: {repository: a/b, tag: 1, digest: sha256:" + strings.Repeat("a", 64) + "}"}, ""},
+		"an address":                 {chart("1", "", own+"host: redis:6379"), chart("2", "", own+"host: redis:6380"), []string{"host: redis:6379"}, ""},
+		"a comment":                  {old, next, []string{"# image: " + app + "\na: 1"}, ""},
+		"text in a text in a text":   {old, next, []string{"a: |\n  b: |\n    image: " + app + "\n"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			var found []string
-			for _, left := range chartimage.LeftBehind(test.old, test.next, []byte(test.values)) {
-				found = append(found, left.String())
+			if stale, why := compare(test.old, test.next, test.files...); stale != test.want || why != "" {
+				t.Errorf("stale = %q, want %q, not compared: %q", stale, test.want, why)
 			}
-			if got := strings.Join(found, ", "); got != test.want {
-				t.Errorf("left behind = %q, want %q", got, test.want)
+		})
+	}
+}
+
+func TestNothingIsReportedWhenSomethingWasNotRead(t *testing.T) {
+	t.Parallel()
+
+	const stale = "image: {repository: acme/lantern, tag: 3.1.0}"
+	old, next := chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own)
+	application := func(version string) string {
+		return "kind: Application\nspec: {source: {chart: lantern, targetRevision: " + version + ", helm: {valuesObject: {image: {repository: acme/lantern, tag: " + version + "}}}}}"
+	}
+	manyImages := strings.Repeat("- {repository: a/b, tag: 1}\n", 1800)
+	for name, test := range map[string]struct {
+		old, next chartimage.Chart
+		files     []string
+		want      string
+	}{
+		"staging beside production": {old, next, []string{application("3.2.0"), application("3.1.0")}, "more than one application in the directory installs lantern"},
+		"a file is not YAML":        {old, next, []string{stale, "a: ["}, "2.yaml cannot be used: it is not valid YAML"},
+		"not YAML later":            {old, next, []string{stale + "\n---\na: ["}, "1.yaml cannot be used: it is not valid YAML"},
+		"two files":                 {old, next, []string{"a: [", "b: ["}, "1.yaml cannot be used: it is not valid YAML; 2.yaml"},
+		"old values broken":         {chart("3.1.0", "", "a: ["), next, []string{stale}, "the values of lantern 3.1.0 cannot be used"},
+		"new values broken":         {old, chart("3.2.0", "", "a: ["), []string{stale}, "the values of lantern 3.2.0 cannot be used"},
+		"no image in the chart":     {chart("3.1.0", "3.1.0", "a: 1"), next, []string{stale}, "no image is recognised among the values of lantern 3.1.0"},
+		"too deep":                  {old, next, []string{strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
+		"too deep in a text":        {old, next, []string{"a: |\n  " + strings.Repeat("{a: ", 60) + "1" + strings.Repeat("}", 60)}, "nested too deep"},
+		"too large":                 {old, next, []string{"# " + strings.Repeat("x", 600<<10)}, "too large"},
+		"too many images":           {old, next, []string{strings.Repeat("- {repository: a/b, tag: 1}\n", 2001)}, "too many images"},
+		"too many images together":  {old, next, []string{manyImages, manyImages, manyImages}, "more than 5000 images"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if found, why := compare(test.old, test.next, test.files...); found != "" || !strings.Contains(why, test.want) {
+				t.Errorf("stale = %q, not compared: %q, want %q", found, why, test.want)
 			}
 		})
 	}

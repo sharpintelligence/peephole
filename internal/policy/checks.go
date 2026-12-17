@@ -68,6 +68,8 @@ const (
 )
 
 // Codes of the checks on a reviewer's verdict, or on whether one is needed.
+// InternalError stands for a decision that could not be worked out at all, and
+// Recovering for an approval right after one.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
@@ -78,6 +80,8 @@ const (
 	ReviewImpossible Code = "review-impossible"
 	BaseChanged      Code = "base-changed"
 	SourceTagMoved   Code = "source-tag-moved"
+	InternalError    Code = "internal-error"
+	Recovering       Code = "recovering"
 )
 
 type examination struct {

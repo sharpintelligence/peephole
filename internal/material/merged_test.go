@@ -70,18 +70,20 @@ func TestWhatAMergeContains(t *testing.T) {
 		unknown   string
 		obstacles string
 	}{
-		"base did not move, files added": {with(bumped, "new.yaml", oldOperator), before, func(g *fakeGitHub) { g.base = "start" }, "", "new.yaml:1 still has the old version of ghcr.io/acme/operator"},
-		"old pin arrived on the base":    {bumped, with(before, "c.yaml", oldOperator), nil, "", "c.yaml:1 still has the old version of ghcr.io/acme/operator"},
-		"old pin left the base":          {with(bumped, "b.yaml", "b: 1"), repositoryFiles{"a.yaml": oldOperator}, nil, "", ""},
-		"same file, another line":        {bumped, with(before, "a.yaml", oldOperator+"\nx: 1"), nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
-		"same file, same change":         {bumped, bumped, nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
-		"same file, gone":                {bumped, repositoryFiles{"b.yaml": "b: 1"}, nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
-		"same file, another mode":        {bumped, with(before, "a.yaml", github.ModeExecutable+"|"+oldOperator), nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
-		"only the mode changed here":     {with(before, "b.yaml", github.ModeExecutable+"|b: 1"), with(before, "b.yaml", "b: 2"), nil, "b.yaml changed on the base branch since this branch started" + ends, ""},
-		"a file was added":               {with(bumped, "new.yaml", ""), with(before, "c", ""), nil, "this branch adds or removes files and the base branch has moved" + ends, ""},
-		"a file was removed":             {repositoryFiles{"a.yaml": newOperator}, with(before, "c", ""), nil, "this branch adds or removes files and the base branch has moved" + ends, ""},
-		"a merge on the branch":          {bumped, with(before, "c", ""), func(g *fakeGitHub) { g.merges = true }, "this branch contains a merge, so what merging it will contain is not known; it ends when the bot rebases the branch", ""},
-		"a merge, but nothing to join":   {bumped, before, func(g *fakeGitHub) { g.merges, g.base = true, "start" }, "", ""},
+		"base did not move, files added":  {with(bumped, "new.yaml", oldOperator), before, func(g *fakeGitHub) { g.base = "start" }, "", "new.yaml:1 still has the old version of ghcr.io/acme/operator"},
+		"old pin arrived on the base":     {bumped, with(before, "c.yaml", oldOperator), nil, "", "c.yaml:1 still has the old version of ghcr.io/acme/operator"},
+		"old pin left the base":           {with(bumped, "b.yaml", "b: 1"), repositoryFiles{"a.yaml": oldOperator}, nil, "", ""},
+		"same file, another line":         {bumped, with(before, "a.yaml", oldOperator+"\nx: 1"), nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
+		"same file, same change":          {bumped, bumped, nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
+		"same file, gone":                 {bumped, repositoryFiles{"b.yaml": "b: 1"}, nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
+		"same file, another mode":         {bumped, with(before, "a.yaml", github.ModeExecutable+"|"+oldOperator), nil, "a.yaml changed on the base branch since this branch started" + ends, ""},
+		"only the mode changed here":      {with(before, "b.yaml", github.ModeExecutable+"|b: 1"), with(before, "b.yaml", "b: 2"), nil, "b.yaml changed on the base branch since this branch started" + ends, ""},
+		"a file was added":                {with(bumped, "new.yaml", ""), with(before, "c", ""), nil, "this branch adds or removes files and the base branch has moved" + ends, ""},
+		"a file was removed":              {repositoryFiles{"a.yaml": newOperator}, with(before, "c", ""), nil, "this branch adds or removes files and the base branch has moved" + ends, ""},
+		"a merge on the branch":           {bumped, with(before, "c", ""), func(g *fakeGitHub) { g.merges = true }, "this branch contains a merge, so what merging it will contain is not known; it ends when the bot rebases the branch", ""},
+		"a merge, base inside the branch": {bumped, before, func(g *fakeGitHub) { g.merges, g.base = true, "start" }, "this branch contains a merge, so what merging it will contain is not known; it ends when the bot rebases the branch", ""},
+		"two commits":                     {bumped, with(before, "c", ""), func(g *fakeGitHub) { g.length = 2 }, "this branch has several commits and the base branch has moved" + ends, ""},
+		"two commits, base did not move":  {bumped, before, func(g *fakeGitHub) { g.length, g.base = 2, "start" }, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -130,7 +132,7 @@ type comparing struct {
 }
 
 func (c comparing) Compare(_ context.Context, _, base, _ string) (github.Comparison, error) {
-	return github.Comparison{MergeBase: c.starts[base], Linear: true}, nil
+	return github.Comparison{MergeBase: c.starts[base], Linear: true, Commits: make([]facts.Commit, 1)}, nil
 }
 
 // sized has files of the given sizes, whose content is short.
@@ -143,13 +145,22 @@ type sized struct {
 func (s sized) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
 	var entries []github.TreeEntry
 	for index, size := range s.sizes {
-		entries = append(entries, github.TreeEntry{Path: strconv.Itoa(index), Mode: github.ModeFile, SHA: strconv.Itoa(index), Size: size})
+		entries = append(entries, github.TreeEntry{Path: strconv.Itoa(index), Mode: github.ModeFile, SHA: objectOf(s.content(index)), Size: size})
 	}
 	return entries, nil
 }
 
-func (s sized) Blob(context.Context, string, string) ([]byte, error) {
-	return make([]byte, s.fetched), nil
+func (s sized) content(index int) string {
+	return strings.Repeat("x", s.fetched) + strconv.Itoa(index)
+}
+
+func (s sized) Blob(_ context.Context, _, object string) ([]byte, error) {
+	for index := range s.sizes {
+		if content := s.content(index); objectOf(content) == object {
+			return []byte(content), nil
+		}
+	}
+	return nil, github.ErrNotFound
 }
 
 func TestPartsOfTheBranchThatAreAlreadyInTheBase(t *testing.T) {
@@ -209,14 +220,14 @@ func TestFilesAreDownloadedOnlyOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for number, step := range []struct{ added, archives, blobs int }{{0, 1, 1}, {0, 1, 1}, {20, 1, 21}, {29, 1, 50}, {1, 2, 51}, {51, 3, 52}} {
+	for number, step := range []struct{ added, archives, blobs int }{{0, 1, 1}, {0, 1, 1}, {20, 1, 21}, {29, 1, 50}, {1, 1, 51}, {51, 2, 51}} {
 		move(number, step.added)
 		if gitHub.archives != step.archives || gitHub.blobs != step.blobs {
 			t.Errorf("step %d: %d archives and %d files, want %d and %d", number, gitHub.archives, gitHub.blobs, step.archives, step.blobs)
 		}
 	}
 	snapshot.Subject.Repository = "acme/other"
-	if _, err := desk.Prepare(t.Context(), snapshot); err != nil || gitHub.archives != 4 {
+	if _, err := desk.Prepare(t.Context(), snapshot); err != nil || gitHub.archives != 3 {
 		t.Errorf("another repository: %d archives, %v", gitHub.archives, err)
 	}
 }
@@ -338,5 +349,139 @@ func TestEveryFileIsReportedOnceAndInOrder(t *testing.T) {
 	}
 	if err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\n%v", strings.Join(got, "\n"), err)
+	}
+}
+
+// TestAFileThatIsNotWhatItsHashSaysIsAGap has GitHub answer with nothing for a
+// file that holds an old pin.
+func TestAFileThatIsNotWhatItsHashSaysIsAGap(t *testing.T) {
+	t.Parallel()
+
+	gitHub, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, repositoryFiles{})
+	gitHub.commits["now"] = repositoryFiles{"a.yaml": oldOperator, "c.yaml": oldOperator + "\n"}
+	gitHub.wrong = true
+	if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 1 || !strings.Contains(prepared.Obstacles[0].Detail, "could not be read") {
+		t.Errorf("obstacles = %+v, %v", prepared.Obstacles, err)
+	}
+	gitHub.wrong = false
+	if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 1 || !strings.Contains(prepared.Obstacles[0].Detail, "c.yaml:1 still has the old version") {
+		t.Errorf("the wrong content was kept: %+v, %v", prepared.Obstacles, err)
+	}
+}
+
+// listed has a tree as JSON leaves it when git has names that are not UTF-8.
+type listed struct {
+	*fakeGitHub
+	paths []string
+}
+
+func (l listed) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
+	var entries []github.TreeEntry
+	for index, path := range l.paths {
+		content := strings.Repeat("x", index+1)
+		entries = append(entries, github.TreeEntry{Path: path, Mode: github.ModeFile, SHA: objectOf(content), Size: int64(index + 1)})
+	}
+	return entries, nil
+}
+
+func (l listed) Blob(_ context.Context, _, object string) ([]byte, error) {
+	for index := range l.paths {
+		if content := strings.Repeat("x", index+1); objectOf(content) == object {
+			return []byte(content), nil
+		}
+	}
+	return nil, github.ErrNotFound
+}
+
+func TestNamesThatAreNotClear(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		paths []string
+		gap   bool
+	}{
+		"ordinary": {[]string{"a", "ä"}, false}, "not valid UTF-8": {[]string{"a", "b\uFFFD"}, true}, "raw bytes": {[]string{"a", "b\xff"}, true}, "the same twice": {[]string{"a", "b", "b"}, true},
+	} {
+		gitHub, desk, snapshot := merging(t, repositoryFiles{}, repositoryFiles{})
+		gitHub.base, gitHub.start, snapshot.BaseSHA, snapshot.Files = "now", "now", "now", nil
+		desk.GitHub = listed{gitHub, test.paths}
+		prepared, err := desk.Prepare(t.Context(), snapshot)
+		if gap := len(prepared.Obstacles) == 1 && strings.Contains(prepared.Obstacles[0].Detail, "a name of a file is not clear"); err != nil || gap != test.gap || !gap && len(prepared.Obstacles) != 0 {
+			t.Errorf("%s: %+v, %v", name, prepared.Obstacles, err)
+		}
+	}
+}
+
+// TestFilesAnArchiveNeverHasAreReadOnce has line ends converted in 60 files.
+func TestFilesAnArchiveNeverHasAreReadOnce(t *testing.T) {
+	t.Parallel()
+
+	gitHub, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, repositoryFiles{"b.yaml": "b: 1"})
+	for number, want := range []struct{ added, archives, blobs int }{{0, 1, 61}, {1, 1, 62}, {60, 2, 121}, {0, 2, 121}} {
+		files := repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1"}
+		for index := range 60 {
+			files[fmt.Sprintf("converted%d", index)] = fmt.Sprintf("%d\r\n", index)
+		}
+		for index := range want.added {
+			files[fmt.Sprintf("new%d", index)] = fmt.Sprintf("new %d", index)
+		}
+		gitHub.base = fmt.Sprintf("now%d", number)
+		gitHub.commits[gitHub.base] = files
+		if _, err := desk.Prepare(t.Context(), snapshot); err != nil || gitHub.archives != want.archives || gitHub.blobs != want.blobs {
+			t.Errorf("step %d: %d archives and %d files, want %d and %d, %v", number, gitHub.archives, gitHub.blobs, want.archives, want.blobs, err)
+		}
+	}
+}
+
+// TestFilesThatPileUpAreReplacedByAnArchive changes 40 files at every move.
+func TestFilesThatPileUpAreReplacedByAnArchive(t *testing.T) {
+	t.Parallel()
+
+	gitHub, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, repositoryFiles{})
+	files := repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1"}
+	for number := range 9 {
+		for index := range 40 {
+			files[fmt.Sprintf("%d/%d", number, index)] = fmt.Sprintf("%d of %d", index, number)
+		}
+		gitHub.base = fmt.Sprintf("now%d", number)
+		gitHub.commits[gitHub.base] = repositoryFiles{}
+		for path, content := range files {
+			gitHub.commits[gitHub.base][path] = content
+		}
+		gitHub.archive = pack(t, files)
+		if prepared, err := desk.Prepare(t.Context(), snapshot); err != nil || len(prepared.Obstacles) != 0 {
+			t.Fatalf("move %d: %+v, %v", number, prepared.Obstacles, err)
+		}
+	}
+	if gitHub.archives != 2 {
+		t.Errorf("%d archives", gitHub.archives)
+	}
+}
+
+func TestAnApprovalNamesTheBaseThatWasSearched(t *testing.T) {
+	t.Parallel()
+
+	gitHub, desk, snapshot := merging(t, repositoryFiles{"a.yaml": newOperator, "b.yaml": "b: 1"}, repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1"})
+	desk.Store = &fakeStore{state: missing}
+	offer := func(decision policy.Decision) string {
+		t.Helper()
+		decision, err := desk.Offer(t.Context(), store.Lease{}, decision, snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision.SearchedBase
+	}
+	for range 2 {
+		if got := offer(waiting); got != "" {
+			t.Errorf("a change that waits names %q", got)
+		}
+	}
+	approved := policy.Decision{Outcome: policy.Merge}
+	if got := offer(approved); got != "now" {
+		t.Errorf("searched %q", got)
+	}
+	gitHub.base, gitHub.commits["next"] = "next", repositoryFiles{"a.yaml": oldOperator, "b.yaml": "b: 1", "c": ""}
+	if got := offer(approved); got != "next" {
+		t.Errorf("searched %q after the base moved", got)
 	}
 }

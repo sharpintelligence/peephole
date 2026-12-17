@@ -19,6 +19,7 @@ const (
 	sameFileChanged   = "%s changed on the base branch since this branch started, so what the merge will contain is not known; it ends when the bot rebases the branch"
 	filesCameOrWent   = "this branch adds or removes files and the base branch has moved, so what the merge will contain is not known; it ends when the bot rebases the branch"
 	historyNotSimple  = "this branch contains a merge, so what merging it will contain is not known; it ends when the bot rebases the branch"
+	severalCommits    = "this branch has several commits and the base branch has moved, so what the merge will contain is not known; it ends when the bot rebases the branch"
 	judgedAnotherDiff = "parts of this branch are already in the base branch, so the merge will not contain the change that was judged; it ends when the bot rebases the branch"
 )
 
@@ -33,9 +34,11 @@ type merged struct {
 // base, the head, and the commit both started from. GitHub's own trial merge
 // is not used, because GitHub keeps an old one after the base branch moved.
 //
-// A file that only one side changed is taken from that side, as every way of
-// merging does. If both sides changed the same file, lines of both would be
-// joined, and nobody has judged the result.
+// A file that only one side changed is taken from that side. Merging, squashing
+// and rebasing all do that for a branch of one ordinary commit. With more
+// commits a rebase can differ: it repeats each of them, also what a later one
+// takes back, and it leaves merges out. If both sides changed the same file,
+// lines of both would be joined, and nobody has judged the result.
 func (d *Desk) merge(ctx context.Context, snapshot facts.Snapshot, base string) (merged, error) {
 	repository, head := snapshot.Subject.Repository, snapshot.Subject.HeadSHA
 	judged, err := d.compare(ctx, repository, snapshot.BaseSHA, head)
@@ -49,12 +52,16 @@ func (d *Desk) merge(ctx context.Context, snapshot facts.Snapshot, base string) 
 	if judged.MergeBase != current.MergeBase {
 		return merged{unknown: judgedAnotherDiff}, nil
 	}
-	after, err := d.tree(ctx, repository, head)
-	if err != nil || current.MergeBase == base {
-		return merged{files: after}, err
-	}
 	if !current.Linear {
 		return merged{unknown: historyNotSimple}, nil
+	}
+	moved := current.MergeBase != base
+	if moved && len(current.Commits) != 1 {
+		return merged{unknown: severalCommits}, nil
+	}
+	after, err := d.tree(ctx, repository, head)
+	if err != nil || !moved {
+		return merged{files: after}, err
 	}
 	before, err := d.tree(ctx, repository, current.MergeBase)
 	if err != nil {
@@ -128,7 +135,7 @@ func (d *Desk) compare(ctx context.Context, repository, base, head string) (gith
 	if d.merges == nil || len(d.merges) >= maxRememberedMerges {
 		d.merges = map[string]github.Comparison{}
 	}
-	comparison.Files, comparison.Commits = nil, nil
+	comparison.Files = nil
 	d.merges[key] = comparison
 	return comparison, nil
 }

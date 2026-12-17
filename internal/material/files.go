@@ -25,8 +25,10 @@ const (
 )
 
 var (
-	errTooManyFiles = errors.New("too many files of the repository cannot be taken from its archive")
-	errTooLarge     = errors.New("the files of the repository are too large in total")
+	errTooManyFiles  = errors.New("too many files of the repository cannot be taken from its archive")
+	errBrokenArchive = errors.New("the archive of the repository cannot be read")
+	errWrongContent  = errors.New("a file is not what its hash says")
+	errTooLarge      = errors.New("the files of the repository are too large in total")
 )
 
 // kept is what is at hand of one repository: the archive of some commit, and
@@ -70,7 +72,8 @@ func (k *kept) lacks(objects map[string]bool) []string {
 }
 
 // provide makes the content of every object available. The whole repository is
-// downloaded only the first time, and when too many files are new.
+// downloaded only the first time, and when too many files are new. What an
+// archive lacks or changes is read one by one and kept for the next archive.
 func (d *Desk) provide(ctx context.Context, repository, base string, objects map[string]bool) (*kept, error) {
 	store := d.kept[repository]
 	if store == nil {
@@ -80,8 +83,11 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 		store = &kept{}
 	}
 	missing := store.lacks(objects)
-	allowed := maxFetchedFiles - len(store.extra)
-	if store.archive == nil || len(missing) > allowed && store.commit != base {
+	if len(store.extra)+len(missing) > maxFetchedAfter {
+		store.forget(objects)
+	}
+	tooMany := len(missing) > maxFetchedFiles || len(store.extra)+len(missing) > maxFetchedAfter
+	if store.archive == nil || tooMany && store.commit != base {
 		archive, err := d.GitHub.Archive(ctx, repository, base)
 		if errors.Is(err, github.ErrIncomplete) {
 			return nil, fmt.Errorf("%w: %w", errTooLarge, err)
@@ -89,9 +95,15 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 		if err != nil {
 			return nil, err
 		}
-		store = &kept{archive: archive, commit: base, held: map[string]bool{}}
+		earlier := store.extra
+		store = &kept{archive: archive, commit: base, held: map[string]bool{}, extra: map[string][]byte{}}
 		if err := store.each(func(object string, _ []byte) { store.held[object] = true }); err != nil {
 			return nil, fmt.Errorf("%w: %w", errBrokenArchive, err)
+		}
+		for _, object := range store.lacks(objects) {
+			if content, read := earlier[object]; read {
+				store.extra[object] = content
+			}
 		}
 		missing = store.lacks(objects)
 	}
@@ -100,13 +112,7 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 	}
 	d.kept[repository] = store
 	if len(store.extra)+len(missing) > maxFetchedAfter {
-		store.forget(objects)
-	}
-	if len(store.extra)+len(missing) > maxFetchedAfter {
 		return nil, errTooManyFiles
-	}
-	if store.extra == nil {
-		store.extra = map[string][]byte{}
 	}
 	size := 0
 	for _, content := range store.extra {
@@ -116,6 +122,9 @@ func (d *Desk) provide(ctx context.Context, repository, base string, objects map
 		content, err := d.GitHub.Blob(ctx, repository, object)
 		if err != nil {
 			return nil, err
+		}
+		if objectName(content) != object {
+			return nil, fmt.Errorf("%w: %s", errWrongContent, object)
 		}
 		if size += len(content); size > maxFetchedBytes {
 			delete(d.kept, repository)
@@ -134,8 +143,6 @@ func (k *kept) forget(objects map[string]bool) {
 		}
 	}
 }
-
-var errBrokenArchive = errors.New("the archive of the repository cannot be read")
 
 // each reads the content of every file of the archive with the name of its
 // object. An archive can change a file on the way, and then has another name

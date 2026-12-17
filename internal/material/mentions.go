@@ -28,6 +28,7 @@ const (
 	modulesFile        = ".gitmodules"
 	leftOutOfArchive   = "export-ignore"
 
+	nameNotClear      = "a name of a file is not clear, so another file can stand behind it"
 	mentionsTooLarge  = "a file is too large to search"
 	mentionsSecret    = "a file that mentions an update may hold secrets and is not shown"
 	mentionsBinary    = "a file that mentions an update is not text and is not shown"
@@ -110,6 +111,11 @@ type fileMentions struct {
 // was read from.
 func (d *Desk) addMentions(ctx context.Context, material *review.Material, files []github.TreeEntry, base string, snapshot facts.Snapshot) ([]review.Obstacle, error) {
 	files = slices.SortedFunc(slices.Values(files), func(first, second github.TreeEntry) int { return strings.Compare(first.Path, second.Path) })
+	for index, entry := range files {
+		if strings.ContainsRune(entry.Path, utf8.RuneError) || index > 0 && files[index-1].Path == entry.Path {
+			material.Miss(review.MentionsSection, nameNotClear, entry.Path)
+		}
+	}
 	objects, err := needed(files)
 	if err != nil {
 		return nil, err

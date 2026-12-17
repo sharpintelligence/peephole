@@ -40,6 +40,8 @@ type fakeGitHub struct {
 	commits  map[string]map[string]string
 	start    string
 	merges   bool
+	length   int
+	wrong    bool
 }
 
 func (f *fakeGitHub) BranchHead(context.Context, string, string) (string, error) {
@@ -91,6 +93,9 @@ func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
 	for _, commit := range append(slices.Collect(maps.Keys(f.commits)), f.base) {
 		for _, content := range f.filesAt(commit) {
 			if objectOf(content) == object {
+				if f.wrong {
+					content = ""
+				}
 				return []byte(content), f.failures["blob"]
 			}
 		}
@@ -104,7 +109,7 @@ func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {
 	f.calls++
-	return github.Comparison{Files: f.files, MergeBase: f.start, Linear: !f.merges}, f.failures["compare"]
+	return github.Comparison{Files: f.files, MergeBase: f.start, Linear: !f.merges, Commits: make([]facts.Commit, max(1, f.length))}, f.failures["compare"]
 }
 
 func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error) {

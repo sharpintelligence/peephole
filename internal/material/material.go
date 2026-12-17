@@ -190,7 +190,7 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 		return decision.WithoutApproval(searchFailed), fmt.Errorf("search the repository: %w", err)
 	}
 	if found.unchanged {
-		return decision, nil
+		return searchedAt(decision, found.baseSHA), nil
 	}
 	if found.unknown != "" {
 		return decision.WithChangedBase(found.unknown), d.Store.VoidReview(ctx, lease, state.ReviewID)
@@ -205,7 +205,16 @@ func (d *Desk) searchAgain(ctx context.Context, lease store.Lease, decision poli
 	if err := d.Store.ConfirmSearch(ctx, lease, state.ReviewID, found.baseSHA); err != nil {
 		return decision.WithoutApproval(searchFailed), err
 	}
-	return decision, nil
+	return searchedAt(decision, found.baseSHA), nil
+}
+
+// searchedAt names the commit of the base branch that an approval rests on.
+// Other decisions do not change with it.
+func searchedAt(decision policy.Decision, base string) policy.Decision {
+	if decision.Outcome == policy.Merge {
+		decision.SearchedBase = base
+	}
+	return decision
 }
 
 // collect fails when something may work next time, such as GitHub not
@@ -279,7 +288,7 @@ func (d *Desk) search(ctx context.Context, snapshot facts.Snapshot, knownBase st
 		leftBehind, err = d.addMentions(ctx, &found, result.files, base, snapshot)
 	}
 	switch {
-	case errors.Is(err, errBrokenArchive), errors.Is(err, errTooManyFiles):
+	case errors.Is(err, errBrokenArchive), errors.Is(err, errTooManyFiles), errors.Is(err, errWrongContent):
 		found.Miss(review.MentionsSection, archiveBroken, "")
 	case errors.Is(err, errTooLarge):
 		found.Miss(review.MentionsSection, archiveTooLarge, "")

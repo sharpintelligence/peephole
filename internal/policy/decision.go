@@ -33,7 +33,8 @@ type Reason struct {
 
 // Decision is the result for one subject. CodeOutcome is what the code checks
 // alone concluded; Outcome also needs a reviewer's verdict. Notes say what a
-// reader should know although it does not refuse anything.
+// reader should know although it does not refuse anything. SearchedBase is the
+// commit of the base branch whose merge was searched, and set only for an approval.
 type Decision struct {
 	Subject       facts.Subject   `json:"subject"`
 	Outcome       Outcome         `json:"outcome"`
@@ -44,6 +45,7 @@ type Decision struct {
 	PolicyVersion string          `json:"policy_version"`
 	DecidedAt     time.Time       `json:"decided_at"`
 	ExpiresAt     *time.Time      `json:"expires_at,omitempty"`
+	SearchedBase  string          `json:"searched_base,omitempty"`
 }
 
 // Evaluate applies every compiled check and the policy's rules to a snapshot.

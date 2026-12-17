@@ -177,9 +177,9 @@ type Release struct {
 
 // SoakStart is when the soak began: the later of the registry's publish date
 // and the first time it was seen to serve this content. It reports false
-// until both the registry and the content are confirmed.
+// until the content is confirmed, which only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Availability != Available || r.Content != ContentMatches {
+	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches {
 		return time.Time{}, false
 	}
 	if r.PublishedAt != nil && r.PublishedAt.After(r.FirstSeenAt) {

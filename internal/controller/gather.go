@@ -210,7 +210,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 		}
-		if release.Availability == facts.Available && release.Content == facts.ContentMatches {
+		if release.Content == facts.ContentMatches {
 			release.FirstSeenAt, err = g.ledger.FirstSeen(ctx, *update)
 			if err != nil {
 				return err

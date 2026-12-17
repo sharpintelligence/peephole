@@ -343,6 +343,40 @@ func TestSoakLedgerRestartsForNewContent(t *testing.T) {
 	}
 }
 
+// TestMissingTablesAreReported makes every statement fail in turn and checks
+// that the first failure is the one reported.
+func TestMissingTablesAreReported(t *testing.T) {
+	t.Parallel()
+
+	for table, act := range map[string]func(*store.Store, store.Lease) error{
+		"leases": func(database *store.Store, lease store.Lease) error {
+			return database.CloseMissing(t.Context(), lease, repository, nil)
+		},
+		"pull_requests": func(database *store.Store, lease store.Lease) error {
+			_, err := database.SaveSnapshot(t.Context(), lease, snapshot(7, "a"))
+			return err
+		},
+		"decisions": func(database *store.Store, lease store.Lease) error {
+			_, _, err := database.Record(t.Context(), lease, decision("a"), snapshot(7, "a"), build)
+			return err
+		},
+		"soak_ledger": func(database *store.Store, _ store.Lease) error {
+			_, err := database.FirstSeen(t.Context(), facts.Update{})
+			return err
+		},
+	} {
+		database, databaseURL := storetest.OpenWithURL(t)
+		lease := acquire(t, database)
+		if _, err := storetest.Pool(t, databaseURL).Exec(t.Context(), "DROP TABLE "+table+" CASCADE"); err != nil {
+			t.Fatal(err)
+		}
+		var missing *pgconn.PgError
+		if err := act(database, lease); !errors.As(err, &missing) || missing.Code != "42P01" || !strings.Contains(missing.Message, table) {
+			t.Errorf("without %s: %v", table, err)
+		}
+	}
+}
+
 func TestFailuresAreReported(t *testing.T) {
 	t.Parallel()
 

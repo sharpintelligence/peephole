@@ -105,6 +105,18 @@ func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 	}
 }
 
+func TestAnApprovalHasNoReasons(t *testing.T) {
+	t.Parallel()
+
+	text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Merge, CodeOutcome: policy.Merge}, facts.Snapshot{Updates: []facts.Update{{Package: "web"}}}, 1)
+	if strings.Contains(text, "**Why**") || !strings.Contains(text, "**Updates**") || strings.Contains(text, "not verified**") {
+		t.Errorf("text = %s", text)
+	}
+	if text := comment.Render(policy.Decision{Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Hold}, facts.Snapshot{}, 1); strings.Contains(text, "**Updates**") {
+		t.Errorf("text = %s", text)
+	}
+}
+
 func TestDigest(t *testing.T) {
 	t.Parallel()
 

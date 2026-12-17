@@ -169,7 +169,7 @@ func (e examination) conflict() []string {
 }
 
 func (e examination) isBot(id int64) bool {
-	return id != 0 && id == e.policy.UpdateBot.ID
+	return id == e.policy.UpdateBot.ID
 }
 
 func (e examination) foreignAuthor() []string {
@@ -182,7 +182,7 @@ func (e examination) foreignRepository() []string {
 
 func (e examination) unexpectedBase() []string {
 	base := e.snapshot.Subject.BaseBranch
-	return one(base == "" || base != e.snapshot.DefaultBranch, "merges into %s, not into %s", base, e.snapshot.DefaultBranch)
+	return one(base != e.snapshot.DefaultBranch, "merges into %s, not into %s", base, e.snapshot.DefaultBranch)
 }
 
 func (e examination) foreignPush() []string {
@@ -267,8 +267,8 @@ func (e examination) titleMismatch() []string {
 func (e examination) unknownKind() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Kind == version.Unknown || update.Kind == "" {
-			found = append(found, fmt.Sprintf("%s is not provably newer than %s", describe(update), orNone(update.OldVersion)))
+		if update.Kind == version.Unknown {
+			found = append(found, fmt.Sprintf("%s is not provably newer than %q", describe(update), update.OldVersion))
 		}
 	}
 	return found
@@ -404,20 +404,6 @@ func (e examination) advisoryIntroduced() []string {
 	return found
 }
 
-func orNone(text string) string {
-	if text == "" {
-		return "nothing"
-	}
-	return text
-}
-
 func describe(update facts.Update) string {
-	text := update.Package
-	if update.NewVersion != "" {
-		text += " " + update.NewVersion
-	}
-	if update.NewDigest != "" && update.Kind == version.Digest {
-		text += "@" + update.NewDigest
-	}
-	return text
+	return strings.TrimSpace(update.Package + " " + update.NewVersion)
 }

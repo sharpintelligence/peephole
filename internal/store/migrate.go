@@ -85,8 +85,8 @@ func loadMigrations(files fs.FS) ([]migration, error) {
 	for index, path := range names {
 		name := strings.TrimPrefix(path, "migrations/")
 		prefix, _, _ := strings.Cut(name, "_")
-		number, err := strconv.Atoi(prefix)
-		if err != nil || number != index+1 {
+		number, _ := strconv.Atoi(prefix)
+		if number != index+1 {
 			return nil, fmt.Errorf("migration %s is out of sequence", name)
 		}
 		script, err := fs.ReadFile(files, path)

@@ -62,10 +62,10 @@ func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver 
 func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	key := cacheKey(update)
 	r.mutex.Lock()
-	cached, found := r.answers[key]
+	cached := r.answers[key]
 	r.mutex.Unlock()
 	asked := r.now()
-	if found && asked.Sub(cached.CheckedAt) < maxAge {
+	if asked.Sub(cached.CheckedAt) < maxAge {
 		return cached, nil
 	}
 	release, err := r.lookup(ctx, update)
@@ -171,14 +171,11 @@ type candidate struct {
 // replacement returns the newest patch release that followed quickly after
 // the given version, which usually means that version was broken.
 func replacement(current string, published time.Time, candidates []candidate) string {
-	base, valid := version.Parse(current)
-	if !valid {
-		return ""
-	}
+	base, _ := version.Parse(current)
 	best, name := base, ""
 	for _, other := range candidates {
-		parsed, ok := version.Parse(other.version)
-		if !ok || parsed.Prerelease() || !parsed.SameMinor(base) || !parsed.SameFlavour(base) || parsed.Compare(best) <= 0 {
+		parsed, _ := version.Parse(other.version)
+		if !parsed.SameMinor(base) || !parsed.SameFlavour(base) || parsed.Compare(best) <= 0 {
 			continue
 		}
 		if gap := other.at.Sub(published); gap <= quickReplacement {

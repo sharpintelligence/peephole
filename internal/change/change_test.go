@@ -37,6 +37,10 @@ func TestUpdates(t *testing.T) {
 		{"tag only under another key", edited("a.yaml", "server: web:1.0.0", "server: web:1.0.1"), policy.NeedsPerson, nil},
 		{"tag only in a list", edited("a.yaml", "- web:1.0.0", "- web:1.0.1"), policy.NeedsPerson, nil},
 		{"image in an argument", edited("a.yaml", "- --image="+image("web", "1.0.0"), "- --image="+image("web", "1.0.1")), policy.NeedsPerson, nil},
+		{"digest only under another key", edited("a.yaml", "server: web@{web:1}", "server: web@{web:2}"), policy.NeedsPerson, nil},
+		{"unchanged images around the changed one", edited("a.yaml", "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.0")+"\n- image: "+image("api", "1.0.0"), "- "+image("api", "1.0.0")+"\n- "+image("web", "1.0.1")+"\n- image: "+image("api", "1.0.0")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml"}},
+		{"image beside a chart version", edited("a.yaml", "chart: c\nversion: 1.0.0\nimage: "+image("web", "1.0.0"), "chart: c\nversion: 1.0.1\nimage: "+image("web", "1.0.1")), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in a.yaml", "helm c 1.0.0->1.0.1 patch in a.yaml"}},
+		{"text becomes an image", edited("a.yaml", "a: b", "a: "+image("b", "1.0.0")), policy.NeedsPerson, []string{"docker b ->1.0.0 unknown digest in a.yaml"}},
 		{"address", edited("a.yaml", "server: 10.0.0.1", "server: 10.0.0.2"), policy.NeedsPerson, nil},
 		{"number", edited("a.yaml", "replicas: 1", "replicas: 2"), policy.NeedsPerson, nil},
 		{"tag that YAML reads as a number", edited("a.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.2\ndigest: {web:1.2}"), policy.NeedsPerson, nil},
@@ -58,6 +62,8 @@ func TestUpdates(t *testing.T) {
 		{"chart release", bumped("release.yaml", helmRelease).file(), policy.NeedsPerson, []string{"helm ingress 1.2.3->1.2.4 patch in release.yaml"}},
 		{"the chart's own version", edited("Chart.yaml", chartFile, replace(chartFile, "0.1.0", "0.1.1")), policy.NeedsPerson, nil},
 		{"chart and something else", edited("app.yaml", application, replace(application, "1.2.3", "1.2.4", "ingress", "egress")), policy.NeedsPerson, nil},
+		{"chart renamed", edited("app.yaml", application, replace(application, "ingress", "egress")), policy.NeedsPerson, nil},
+		{"text tag replaces a number", edited("a.yaml", "repository: web\ntag: 1.1\ndigest: {web:1.1}", "repository: web\ntag: 1.1.1\ndigest: {web:1.1.1}"), policy.NeedsPerson, []string{"docker web 1.1->1.1.1 unknown digest in a.yaml"}},
 		{"git revision", edited("app.yaml", "repoURL: https://git.example/a\ntargetRevision: v1.0.0", "repoURL: https://git.example/a\ntargetRevision: v1.0.1"), policy.NeedsPerson, nil},
 
 		{"lower-case FROM", edited("Dockerfile", "from "+image("web", "1.0.0"), "from "+image("web", "1.0.1")), policy.NeedsPerson, nil},
@@ -65,9 +71,10 @@ func TestUpdates(t *testing.T) {
 		{"FROM another image", edited("Dockerfile", "FROM "+image("web", "1.0.0"), "FROM "+image("evil", "1.0.1")), policy.NeedsPerson, nil},
 		{"FROM with another platform", edited("Dockerfile", "FROM --platform=a "+image("web", "1.0.0"), "FROM --platform=b "+image("web", "1.0.1")), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in Dockerfile"}},
 		{"FROM with a variable", edited("Dockerfile", "FROM web:$A", "FROM web:$B"), policy.NeedsPerson, nil},
+		{"unchanged FROM beside a changed one", edited("Dockerfile", "FROM "+image("api", "1.0.0")+"\nFROM "+image("web", "1.0.0"), "FROM "+image("api", "1.0.0")+"\nFROM "+image("web", "1.0.1")), policy.Merge, []string{"docker web 1.0.0->1.0.1 patch digest in Dockerfile"}},
 		{"COPY from an image", edited("web.Dockerfile", "COPY --from="+image("web", "1.0.0")+" /a /a", "COPY --from="+image("web", "1.0.1")+" /a /a"), policy.NeedsPerson, nil},
 		{"ARG", edited("Containerfile", "ARG VERSION=1.0.0", "ARG VERSION=1.0.1"), policy.NeedsPerson, nil},
-		{"Dockerfile with a new line", edited("Dockerfile", "FROM "+image("web", "1.0.0"), "FROM "+image("web", "1.0.1")+"\nRUN evil"), policy.NeedsPerson, nil},
+		{"Dockerfile with a new line", edited("Dockerfile", "FROM "+image("web", "1.0.0"), "FROM "+image("web", "1.0.1")+"\nRUN evil"), policy.NeedsPerson, []string{"docker web 1.0.0->1.0.1 patch digest in Dockerfile"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -104,6 +111,7 @@ func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 	for name, texts := range map[string][2]string{
 		"block text":           {"a: |\n  image: " + image("web", "1.0.0") + "\n", "a: |\n  image: " + image("web", "1.0.1") + "\n"},
 		"escaped character":    {"image: \"\\u0077eb:1.0.0@{web:1.0.0}\"\n", "image: \"\\u0077eb:1.0.1@{web:1.0.1}\"\n"},
+		"document removed":     {pin + "---\na: 1\n", next},
 		"document added":       {pin, next + "---\na: 1\n"},
 		"quotes added":         {pin, "image: '" + image("web", "1.0.1") + "'\n"},
 		"type named":           {pin, "image: !!str " + image("web", "1.0.1") + "\n"},
@@ -117,6 +125,44 @@ func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 				t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
 			}
 		})
+	}
+}
+
+func TestLineBreaksOnlyYAMLKnows(t *testing.T) {
+	t.Parallel()
+
+	for name, around := range map[string][2]string{
+		"past the last line":     {"a: 1\r", "\r"},
+		"past the end of a line": {"a: 1\r", "\nb: 2\n"},
+		"inside another line":    {"a: 1\r", "\nccccccccccccccccccccccccccc: 2\n"},
+	} {
+		before, after := around[0]+"image: "+image("web", "1.0.0")+around[1], around[0]+"image: "+image("web", "1.0.1")+around[1]
+		if decision, result := judge(t, []change.File{edited("a.yaml", before, after)}); decision.CodeOutcome != policy.NeedsPerson || len(result.Unexpected) == 0 {
+			t.Errorf("%s: outcome = %s\n%s", name, decision.CodeOutcome, explain(result))
+		}
+	}
+}
+
+func TestExplanations(t *testing.T) {
+	t.Parallel()
+
+	const notRead = "the file is not YAML that peephole reads: it must be valid, without anchors, aliases, merge keys and repeated keys"
+	for name, test := range map[string]struct {
+		before, after string
+		want          []string
+	}{
+		"old text not read": {"a: &x 1", "a: 1", []string{notRead, "a: 1"}},
+		"new text not read": {"a: 1", "a: &x 1", []string{notRead, "a: &x 1"}},
+		"changed lines":     {"a: 1\nb: 2\nc: 3", "a: 1\nb: 3\nc: 4", []string{"b: 3", "c: 4"}},
+		"new line":          {"a: 1", "a: 1\nb: 2", []string{"lines were added or removed"}},
+	} {
+		var got []string
+		for _, line := range change.Analyze([]change.File{edited("a.yaml", test.before, test.after)}).Unexpected {
+			got = append(got, line.Text)
+		}
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%s: got %q, want %q", name, got, test.want)
+		}
 	}
 }
 

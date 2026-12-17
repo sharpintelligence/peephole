@@ -9,6 +9,11 @@ func TestCacheForgetsWhatIsNotUsed(t *testing.T) {
 	t.Parallel()
 
 	cache := newConditionalCache()
+	for range 2 {
+		if _, found := cache.load("never stored"); found {
+			t.Error("the cache invented an entry")
+		}
+	}
 	cache.store("used", cachedResponse{etag: "1"})
 	cache.store("unused", cachedResponse{etag: "1"})
 	for round := range 3 {

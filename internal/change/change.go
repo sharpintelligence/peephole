@@ -41,7 +41,8 @@ type Result struct {
 	Incomplete  []string
 }
 
-type reader func(before, after []byte) (pins []pin, problem string)
+// reader finds pins that moved. Problems explain to people why it found none.
+type reader func(before, after []byte) (pins []pin, problems []string)
 
 // pin is one image or chart going from one version to another, with the
 // places in the old text that change for it.
@@ -111,11 +112,8 @@ func Analyze(files []File) Result {
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: "(file mode) the file changed but its content did not"})
 			continue
 		}
-		pins, problem := read(file.Before, file.After)
-		if problem != "" {
-			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: problem})
-		}
-		for _, text := range unexplained(file, pins) {
+		pins, problems := read(file.Before, file.After)
+		for _, text := range append(problems, unexplained(file, pins)...) {
 			result.Unexpected = append(result.Unexpected, facts.Line{Path: file.Path, Text: text})
 		}
 		for _, found := range pins {
@@ -126,16 +124,11 @@ func Analyze(files []File) Result {
 	return result
 }
 
-// unexplained puts the pins into the old text and returns every line that still differs from the new one.
+// unexplained puts the pins into the old text and returns every line that
+// still differs from the new one. This comparison alone decides whether a
+// file is explained; the readers only have to find what they can.
 func unexplained(file File, pins []pin) []string {
-	expected, possible := substitute(string(file.Before), pins)
-	if possible && expected == string(file.After) {
-		return nil
-	}
-	if !possible {
-		return []string{"a pin is not written plainly in the file"}
-	}
-	want, got := strings.Split(expected, lineBreak), strings.Split(string(file.After), lineBreak)
+	want, got := strings.Split(substitute(string(file.Before), pins), lineBreak), strings.Split(string(file.After), lineBreak)
 	if len(want) != len(got) {
 		return []string{"lines were added or removed"}
 	}
@@ -148,7 +141,9 @@ func unexplained(file File, pins []pin) []string {
 	return lines
 }
 
-func substitute(text string, pins []pin) (result string, possible bool) {
+// substitute applies the edits. Where the old text does not stand where an
+// edit expects it, the result is not the new text, which is all that matters.
+func substitute(text string, pins []pin) string {
 	lines := strings.Split(text, lineBreak)
 	var edits []edit
 	for _, found := range pins {
@@ -157,20 +152,13 @@ func substitute(text string, pins []pin) (result string, possible bool) {
 	slices.SortFunc(edits, func(first, second edit) int { return second.column - first.column })
 	for _, change := range edits {
 		if change.line >= len(lines) {
-			return "", false
+			continue
 		}
 		characters := []rune(lines[change.line])
-		if change.column > len(characters) {
-			return "", false
-		}
-		head, tail := string(characters[:change.column]), string(characters[change.column:])
-		rest, found := strings.CutPrefix(tail, change.before)
-		if !found {
-			return "", false
-		}
-		lines[change.line] = head + change.after + rest
+		column := min(change.column, len(characters))
+		lines[change.line] = string(characters[:column]) + change.after + strings.TrimPrefix(string(characters[column:]), change.before)
 	}
-	return strings.Join(lines, lineBreak), true
+	return strings.Join(lines, lineBreak)
 }
 
 func (p pin) update(filePath string) facts.Update {
@@ -194,8 +182,4 @@ func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
 
 func sortKey(update facts.Update) string {
 	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}, "\x00")
-}
-
-func sameLineCount(before, after []byte) bool {
-	return bytes.Count(before, []byte(lineBreak)) == bytes.Count(after, []byte(lineBreak))
 }

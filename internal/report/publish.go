@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -39,6 +40,8 @@ const (
 	issueTarget        = "issue"
 	webhookTarget      = "webhook"
 )
+
+var webhookTransport = privatehttp.NewTransport()
 
 // Claims is the part of the database that makes a week publish once. A claim
 // is a lease: Acquire takes it unless another owner holds it, and Held says
@@ -354,7 +357,7 @@ func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := http.Client{}
+	client := http.Client{Transport: webhookTransport}
 	if w.Client != nil {
 		client = *w.Client
 	}

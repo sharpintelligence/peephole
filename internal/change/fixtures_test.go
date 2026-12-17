@@ -165,6 +165,39 @@ spec:
 `
 )
 
+const workflow = `
+name: CI
+"on": {pull_request: {}}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: acme/checkout@<acme/checkout:v7.0.1> # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up tools
+        id: tools
+        uses: "acme/tools/setup@<acme/tools/setup:v1.2.3>"  #  v1.2.3
+        with:
+          Version: 5
+          install: go
+      - run: make CACHE=${{ steps.tools.outputs.cache-hit }} && echo ${{ steps.tools.outputs.Cache-Hit }}
+      - uses: ./local/action
+  publish:
+    needs: test
+    permissions: {contents: write}
+    uses: acme/flows/.github/workflows/publish.yml@<acme/flows/.github/workflows/publish.yml:3.0.0> # 3.0.0
+    with: {target: prod}
+    secrets: inherit
+  report:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ needs.publish.outputs.address }}
+`
+
 type source struct {
 	path   string
 	before string
@@ -188,6 +221,7 @@ func genuineChanges() map[string]source {
 		"flux release":                         bumped("deploy/web.yaml", fluxRelease),
 		"shared settings":                      bumped("deploy/web.yaml", sharedSettings),
 		"docker":                               bumped("images/web/Dockerfile", dockerfile),
+		"workflow":                             bumped(".github/workflows/ci.yml", workflow),
 	}
 }
 

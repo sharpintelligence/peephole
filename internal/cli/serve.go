@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/buildinfo"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
@@ -23,6 +24,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/metrics"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/render"
 	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/report"
@@ -65,6 +67,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	actions := gitHub.Upstream(settings.Repositories[0])
 	public := guardedhttp.NewClient()
 	modules := gomodule.NewClient(gomodule.Options{
 		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
@@ -81,12 +84,15 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			return err
 		}
 	}
-	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules)
+	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions)
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk,
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
-			[]controller.Enricher{&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now}},
+			[]controller.Enricher{
+				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
+				&action.Enricher{GitHub: actions}, &action.Advisories{Database: actions, Now: time.Now},
+			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
 		),
 		Repositories: settings.Repositories, Interval: settings.Interval(), Comment: settings.Comments.Enabled,
@@ -132,7 +138,7 @@ func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases
 		return nil
 	}
 	return []controller.Enricher{rendering.New(rendering.Options{
-		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{}},
+		Repository: gitHub, Sources: releases, Renderer: render.Client{URL: settings.Rendering.WorkerURL, HTTP: &http.Client{Transport: privatehttp.NewTransport()}},
 		Rules: settings.Rendering.Repositories, Label: settings.Rendering.NotReversibleLabel, Logger: logger,
 	})}
 }
@@ -159,7 +165,7 @@ func reporter(settings *config.Config, database *store.Store, gitHub *github.Cli
 }
 
 func credentials(settings *config.Config) github.Credentials {
-	client := &http.Client{Timeout: gitHubTimeout}
+	client := &http.Client{Timeout: gitHubTimeout, Transport: privatehttp.NewTransport()}
 	switch {
 	case settings.GitHub.App != nil:
 		return &github.App{

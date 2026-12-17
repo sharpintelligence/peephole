@@ -91,7 +91,8 @@ func (e examination) statements(from func(facts.UpdateAdvisories) []string) []st
 
 // advisoryIntroduced refuses what no number of fixes makes up for. Nobody
 // rates the entries of the Go vulnerability database, so each of them counts
-// as critical.
+// as critical. An action is a single program that runs with a token, so for it
+// every new one counts.
 func (e examination) advisoryIntroduced() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
@@ -100,7 +101,7 @@ func (e examination) advisoryIntroduced() []string {
 			switch {
 			case advisory.Exploited:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s, known to be exploited) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
-			case advisory.Severity == facts.Critical, update.Datasource == facts.Go && advisory.Severity == facts.Unrated:
+			case advisory.Severity == facts.Critical, update.Datasource == facts.GitHubActions, update.Datasource == facts.Go && advisory.Severity == facts.Unrated:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
 			}
 		}

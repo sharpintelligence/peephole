@@ -56,6 +56,14 @@ const (
 	MoreVulnerable      Code = "more-vulnerable"
 	PackagesUnjudged    Code = "packages-unjudged"
 	ProgramMissing      Code = "program-missing"
+	NotCovered          Code = "not-covered"
+	EvidenceMissing     Code = "evidence-missing"
+	TagMoved            Code = "tag-moved"
+	CommitNotOnBranch   Code = "commit-not-on-branch"
+	OldVersionWrong     Code = "old-version-wrong"
+	ActionUnreadable    Code = "action-unreadable"
+	ActionDiffers       Code = "action-differs"
+	RepositoryReplaced  Code = "repository-replaced"
 )
 
 // Codes of the checks on a reviewer's verdict, or on whether one is needed.
@@ -127,6 +135,14 @@ var compiledChecks = []compiledCheck{
 	{MoreVulnerable, Hold, examination.moreVulnerable},
 	{PackagesUnjudged, Hold, examination.packagesUnjudged},
 	{ProgramMissing, Hold, examination.programMissing},
+	{NotCovered, NeedsPerson, examination.notCovered},
+	{EvidenceMissing, Hold, examination.evidenceMissing},
+	{TagMoved, NeedsPerson, examination.tagMoved},
+	{CommitNotOnBranch, NeedsPerson, actionsThat(notOnBranch)},
+	{OldVersionWrong, NeedsPerson, actionsThat(oldVersionWrong)},
+	{ActionUnreadable, NeedsPerson, actionsThat(actionUnreadable)},
+	{ActionDiffers, NeedsPerson, actionsThat(actionDiffers)},
+	{RepositoryReplaced, NeedsPerson, releasesThat(repositoryReplaced)},
 }
 
 var (
@@ -245,7 +261,8 @@ func uncovered(files []string, what string) []string {
 }
 
 func (e examination) workflowChange() []string {
-	return uncovered(matchingPaths(e.snapshot.Files, workflowPaths), "CI workflows")
+	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.WorkflowFiles, file) })
+	return uncovered(matchingPaths(unread, workflowPaths), "CI workflows")
 }
 
 func (e examination) secretChange() []string {
@@ -281,7 +298,7 @@ func (e examination) unexpectedChange() []string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart or module update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module or action update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
@@ -378,7 +395,11 @@ func withdrawn(release facts.Release) (string, bool) {
 }
 
 func contentDiffers(release facts.Release) (string, bool) {
-	return "the pinned content is not what the registry serves for this version, and peephole never saw it there", release.Content == facts.ContentDiffers
+	text := "the pinned content is not what the registry serves for this version"
+	if !release.OtherContent {
+		text += ", and peephole never saw it there"
+	}
+	return text, release.Content == facts.ContentDiffers
 }
 
 func contentUnverified(release facts.Release) (string, bool) {

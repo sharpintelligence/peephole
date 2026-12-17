@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
+	theRepository      = "(repository)"
 )
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
@@ -193,6 +195,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	}
 	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
+	snapshot.WorkflowFiles = found.Workflows
 	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
 	}
@@ -212,6 +215,11 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
+	if g.policy != nil && g.policy.Names(subject.Repository, facts.GitHubActions) {
+		for index := range files {
+			files[index].Workflow = change.IsWorkflow(files[index].Path)
+		}
+	}
 	var moduleFiles []change.File
 	var result reading
 	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
@@ -333,6 +341,9 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // that somebody is lying.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
+	if err := g.identify(ctx, update); err != nil {
+		return err
+	}
 	if release.ServedDigest == "" && release.Availability != facts.Missing {
 		return nil
 	}
@@ -350,12 +361,31 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	switch {
 	case seen.FirstSeenAt.IsZero():
 	case release.Content == facts.ContentDiffers && update.Datasource != facts.Container:
+		release.OtherContent = seen.OtherContent
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
 	}
 	return nil
+}
+
+// identify remembers which repository the name of an action stands for. The
+// ledger keeps it next to the versions, under a name no version can have.
+func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
+	if update.Release.RepositoryID == 0 {
+		return nil
+	}
+	repository := facts.Update{
+		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: theRepository,
+		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
+	}
+	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {
+		return err
+	}
+	seen, err := g.ledger.Sightings(ctx, repository)
+	update.Release.AnotherRepository = seen.OtherContent
+	return err
 }
 
 // shorten keeps the beginning of a text.

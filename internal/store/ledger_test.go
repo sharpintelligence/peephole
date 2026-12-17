@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,6 +98,10 @@ func TestSightings(t *testing.T) {
 				if !happened(pair.at, pair.want) {
 					t.Errorf("%s at %v, want %v ago", field, pair.at, pair.want)
 				}
+			}
+			others := test.first != 0 && slices.ContainsFunc(test.served, func(seen observation) bool { return seen.content != "" && seen.content != "pinned" })
+			if got.OtherContent != others {
+				t.Errorf("other content was seen = %t", got.OtherContent)
 			}
 			if got.WentBack != test.wentBack || got.ReplacedUnseen != (test.first != 0 && !test.oldSeen) {
 				t.Errorf("went back = %t, replaced content unseen = %t", got.WentBack, got.ReplacedUnseen)

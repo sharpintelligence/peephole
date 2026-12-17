@@ -196,8 +196,11 @@ func TestScanListsPackages(t *testing.T) {
 	]}`})
 	contents, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
 	want := []advisory.Package{
-		{Name: "deb:libssl3", Version: "3.0", Origin: "openssl"}, {Name: "deb:bash", Origin: "bash"}, {Name: "apk:libcrypto3", Version: "3.0", Origin: "openssl"},
-		{Name: "rpm:libcurl-minimal", Version: "8", Origin: "curl"}, {Name: "python:py-yaml"},
+		{Name: "deb:libssl3", Version: "3.0", Origin: "openssl"},
+		{Name: "deb:bash", Origin: "bash"},
+		{Name: "apk:libcrypto3", Version: "3.0", Origin: "openssl"},
+		{Name: "rpm:libcurl-minimal", Version: "8", Origin: "curl"},
+		{Name: "python:py-yaml"},
 	}
 	if err != nil || !slices.Equal(contents.Packages, want) {
 		t.Errorf("packages = %+v, error = %v, want %+v", contents.Packages, err, want)

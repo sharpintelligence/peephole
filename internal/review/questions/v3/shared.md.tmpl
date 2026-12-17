@@ -58,9 +58,9 @@ END UNTRUSTED {{.Fence}}
 If something you read depends on one of them, answer "unknown", unless what you read already speaks against the update.
 {{end}}{{end}}
 {{define "others"}}{{if .OtherLines}}
-Paragraphs of this repository in which {{if .Images}}the image{{else}}the action{{end}} or a word of its name stands, the way they are once the update is merged. Each begins with its file, and every line with its number. Give a line as a source with both, as path:line. Up to ten lines before and after the name are shown. Where a paragraph goes on, a text in brackets says so. This part and the other parts of this kind have every such paragraph. Most of them are about something else.
+Paragraphs of this repository in which {{if .Images}}the image{{else}}the action{{end}} or a word of its name stands, the way they are once the update is merged. Each begins with its file, and every line with its number. Give a line as a source with both, as path:line. Up to forty lines before and after the name are shown, and the last line before the paragraph. Where a paragraph goes on, a text in brackets says so. This part and the other parts of this kind have every such paragraph. Most of them are about something else.
 
-Does anything here speak against this update now, or ask for something to be done before, with or after it? For example: the version is held back or must not change, the update has to wait for something, something has to be kept in step with it, or data has to be dumped or converted first. A rule of an update bot that only groups, schedules, labels or assigns updates is no reason against this one. A rule that turns them off or limits the version is.
+Does anything here speak against this update now, or ask for something to be done before, with or after it? For example: the version is held back or must not change, the update has to wait for something, something has to be kept in step with it, or data has to be dumped or converted first. A rule of an update bot that only groups, schedules, labels or assigns updates is no reason against this one. A rule that turns this update off is one. A rule that limits the version is one only if it excludes the new version.
 
 BEGIN UNTRUSTED {{.Fence}}
 {{.OtherLines}}
@@ -77,6 +77,17 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 
 Other Compose files, and patches, components and overlays of kustomize, can add, replace or remove any of this, so a file shown here may not be the one in use. They are not followed. Neither shown nor listed: named and temporary volumes, Kubernetes Secrets and other kinds of volumes of a workload.
+{{end}}{{end}}
+{{define "rebuilt"}}{{if .Rebuilt}}
+These have new content under the same tag and no release notes: {{.Rebuilt}}. That is not a gap. Code compared the old and the new image for every platform that is scanned, and what it found stands in place of notes. It has established for each of them:
+- The release of the distribution is the same.
+- Every package is still there, and none has a lower version in the order of its distribution. None has another epoch, major or minor version, except for versions that are dates, and systemd. Packages that are new are listed.
+- No program is gone.
+- The configuration (user, entrypoint, command, variables, ports, volumes and every other entry) is the same, apart from entries that only describe the build.
+- Every file of an updated or new package has the checksum that the package database of the image lists, and every link of one that changed or is new leads straight to such a file of the same package, in its own directory and with a name that begins with that of the link. No file that the database lists for one is missing, apart from documentation, manuals and translations, and from what was missing before.
+- No other file differs, apart from those that every build of an image writes anew. Code has read them and found what is expected there.
+
+It has not established what changed inside the packages that have another version, what a new package does, or that any of their files are the ones the distribution published: the package database is part of the image, and whoever publishes it can change both. Extended attributes of files, such as the capabilities of a program, were not compared.
 {{end}}{{end}}
 {{define "contents"}}{{if .Contents}}
 What code found when it compared the old and the new {{if .Images}}images{{if .Actions}} and actions{{end}}{{else}}version of each action{{end}}, numbered as in the update:
@@ -99,7 +110,8 @@ Details of what is missing:
 BEGIN UNTRUSTED {{.Fence}}
 {{.Missing}}
 END UNTRUSTED {{.Fence}}
-{{else if not (or .Withheld .NotShown)}}Nothing is known to be missing from the text above.
+{{else if not (or .Withheld .NotShown .Cut)}}Nothing is known to be missing from the text above.
+{{end}}{{if .Cut}}Some paragraphs or lines of the repository go on beyond what is shown, where a text in brackets or a "…" says so. That alone is no reason to answer "unknown". Answer "unknown" if a line that is shown refers to something that is cut.
 {{end}}{{if .Withheld}}Files and settings of this repository are missing from the text above, because they are not shown or not followed. Each stands here with the reason:
 BEGIN UNTRUSTED {{.Fence}}
 {{.Withheld}}

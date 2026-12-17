@@ -26,6 +26,8 @@ Tests of the render worker need Linux with Landlock and the pinned helm and kust
 just render-tools    # prints the export line to run next
 ```
 
+Tests that send image files through the real Syft are skipped unless `PEEPHOLE_SYFT` is set (`just scan-tools` on Linux, or any Syft of the version in the `Dockerfile`).
+
 CI also runs `just vuln`, a 95% coverage gate and an image build.
 
 ## Conventions

@@ -181,14 +181,18 @@ func TestALineOfAnotherWorkflowStandsUnderItsJobToo(t *testing.T) {
 func TestAParagraphOfAWorkflowStandsUnderItsJob(t *testing.T) {
 	t.Parallel()
 
-	gitHub := publisher(t, crowded("setup", map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n" + strings.Repeat("      X: 1\n", 14) + "    steps:\n      - uses: acme/tools/setup@v1\n"}))
+	gitHub := publisher(t, crowded("setup", map[string]string{".github/workflows/other.yml": "on: push\njobs:\n  a:\n    env:\n" + strings.Repeat("      X: 1\n", 44) + "    steps:\n      - uses: acme/tools/setup@v1\n"}))
 	var lines []int
 	for _, line := range collect(t, gitHub, tools()).OtherLines {
 		if line.Path != "docs/many.md" {
 			lines = append(lines, line.Line)
 		}
 	}
-	if !slices.Equal(lines, []int{2, 3, 4, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}) {
+	want := []int{2, 3, 4}
+	for line := 10; line <= 50; line++ {
+		want = append(want, line)
+	}
+	if !slices.Equal(lines, want) {
 		t.Errorf("lines = %v", lines)
 	}
 }

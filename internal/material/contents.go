@@ -50,12 +50,9 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 			add(fmt.Sprintf(contentsSame, number), nil, 0)
 		}
 		for _, change := range scan.Changes {
-			names := slices.Clone(change.Names)
-			for position, name := range names {
-				names[position] = name + " on " + strings.Join(change.Platforms, " and ")
-			}
-			add(fmt.Sprintf(changeTexts[change.Kind], number, change.Total), names, change.Total)
+			add(fmt.Sprintf(changeTexts[change.Kind], number, change.Total), placedNames(change), change.Total)
 		}
+		material.Contents = append(material.Contents, rebuildContents(number, scan.Rebuild, slices.Contains(material.Rebuilt, number))...)
 		for _, balance := range scan.Balances {
 			add(fmt.Sprintf(contentsBalance, number, balance.Sentence()), []string{balance.Platform}, 1)
 		}

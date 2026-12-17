@@ -234,6 +234,25 @@ func TestCompiledRuleRefuses(t *testing.T) {
 	}
 }
 
+func TestADecisionSaysWhatNoReviewerWasAsked(t *testing.T) {
+	t.Parallel()
+
+	verdict := goodVerdict()
+	snapshot := goodSnapshot()
+	snapshot.Advisories.Updates[0].Rebuild = &facts.Rebuild{Rules: 1}
+	verdict.Findings = []review.Finding{{Question: review.Migrations, Answer: review.Explained, Text: review.RebuildExplained, Detail: "ubuntu 24.04", Basis: snapshot.Advisories.Updates[0].RebuildBasis()}}
+	decision := parse(t, policyText).Evaluate(snapshot, verdict, now)
+	if decision.Outcome != policy.Merge || !slices.Contains(decision.Notes, "no reviewer was asked about migrations: "+review.RebuildExplained+" (ubuntu 24.04)") {
+		t.Errorf("outcome %s, notes %q", decision.Outcome, decision.Notes)
+	}
+
+	snapshot.Advisories.Updates[0].Rebuild.Against = []facts.ImageChange{{Kind: facts.SettingsChanged, Names: []string{"config.User"}, Total: 1}}
+	decision = parse(t, policyText).Evaluate(snapshot, verdict, now)
+	if decision.Outcome != policy.Hold || !slices.Equal(codes(decision), []policy.Code{policy.VerdictStale}) || !strings.Contains(decision.Reasons[0].Detail, "ubuntu 24.04") || !decision.AwaitsReview() {
+		t.Errorf("the verdict outlived its comparison: %+v", decision)
+	}
+}
+
 func TestVerdictRefuses(t *testing.T) {
 	t.Parallel()
 

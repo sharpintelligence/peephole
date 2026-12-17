@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    One package is gone from the image. Something built on it may need it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 208
+  title: "Update docker.io/acmeexample/plainos:24.04 Docker digest to 1cb8ca6"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: c3b6f119d6a1e83034cefcbfb28c1c6981ced3cf}
+  base: {name: main, sha: d25ffef5bd144d4b839979850c5fa9ef52cb0d3c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: c3b6f119d6a1e83034cefcbfb28c1c6981ced3cf, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: c3b6f119d6a1e83034cefcbfb28c1c6981ced3cf, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:1cb8ca641d5a62d57022663e22baabf2369f328eef09c313aa442111656f8633
+    availability: available
+    serves: sha256:1cb8ca641d5a62d57022663e22baabf2369f328eef09c313aa442111656f8633
+    sightings:
+      - {digest: sha256:1cb8ca641d5a62d57022663e22baabf2369f328eef09c313aa442111656f8633, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

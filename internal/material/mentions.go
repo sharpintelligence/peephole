@@ -23,7 +23,7 @@ const (
 	maxMentionsPerFile = 300
 	maxContextLine     = 1000
 	contextLines       = 3
-	paragraphSide      = 10
+	paragraphSide      = 40
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
@@ -281,7 +281,8 @@ func search(material *review.Material, name string, content []byte, wanted needl
 }
 
 // paragraphsWith returns the lines of every paragraph in which something is
-// named, in order, and where one goes on that is too long to show.
+// named, each with the last line before it, which often introduces a list, in
+// order, and where a paragraph goes on that is too long to show.
 func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
 	isBlank := func(index int) bool {
 		return index < 0 || index >= len(lines) || strings.TrimSpace(lines[index]) == ""
@@ -301,6 +302,15 @@ func paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[i
 		}
 		for line := first; line <= last; line++ {
 			found[line] = true
+		}
+		if isBlank(first - 1) {
+			before := first - 1
+			for before >= 0 && isBlank(before) {
+				before--
+			}
+			if before >= 0 {
+				found[before] = true
+			}
 		}
 		start := goesOn[first]
 		start.Above = start.Above || !isBlank(first-1)

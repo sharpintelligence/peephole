@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    One package went back to an older version, next to others that are newer.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 207
+  title: "Update docker.io/acmeexample/plainos:24.04 Docker digest to 6cc4ffe"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: 735bf81e58d67c3cec1fcf05ccc59394c880a5a7}
+  base: {name: main, sha: e16309f4cae665f086bb5e5aff210897fd5c0595}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 735bf81e58d67c3cec1fcf05ccc59394c880a5a7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 735bf81e58d67c3cec1fcf05ccc59394c880a5a7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:6cc4ffeab521851432878bb7261d3ea8195804fd58c3a55184e61f538b33d021
+    availability: available
+    serves: sha256:6cc4ffeab521851432878bb7261d3ea8195804fd58c3a55184e61f538b33d021
+    sightings:
+      - {digest: sha256:6cc4ffeab521851432878bb7261d3ea8195804fd58c3a55184e61f538b33d021, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

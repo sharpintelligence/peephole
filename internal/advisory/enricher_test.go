@@ -58,6 +58,27 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 	}
 }
 
+func TestEnricherJudgesOnlyNewContentUnderTheSameTagAsARebuild(t *testing.T) {
+	t.Parallel()
+
+	enricher := &advisory.Enricher{Images: source{scan: advisory.Scan{Images: []advisory.Image{rebuilt()}}}, Logger: slog.New(slog.DiscardHandler)}
+	same := facts.Update{Datasource: facts.Container, Package: "debian", OldVersion: "trixie", NewVersion: "trixie"}
+	higher := facts.Update{Datasource: facts.Container, Package: "debian", OldVersion: "13.7", NewVersion: "13.8"}
+	unpinned := facts.Update{Datasource: facts.Container, Package: "debian"}
+	snapshot := facts.Snapshot{Updates: []facts.Update{same, higher, unpinned}}
+	if err := enricher.Enrich(t.Context(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if entry, _ := snapshot.Advisories.For(same); !entry.Rebuild.Explained() {
+		t.Errorf("rebuild = %+v", entry.Rebuild)
+	}
+	for _, update := range []facts.Update{higher, unpinned} {
+		if entry, found := snapshot.Advisories.For(update); !found || entry.Rebuild != nil || entry.Rebuild.Explained() {
+			t.Errorf("%+v: rebuild = %+v", update, entry.Rebuild)
+		}
+	}
+}
+
 func TestEnricherKeepsWhatOthersFound(t *testing.T) {
 	t.Parallel()
 

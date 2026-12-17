@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The tag moved to the next release of the distribution.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 205
+  title: "Update docker.io/acmeexample/plainos:24.04 Docker digest to f9250a1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: 8ea15d68480e7c9dfe3c94991acf62e6e02d7aca}
+  base: {name: main, sha: 423641ad0ba03b9269b5a15743ef4638606e3426}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8ea15d68480e7c9dfe3c94991acf62e6e02d7aca, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8ea15d68480e7c9dfe3c94991acf62e6e02d7aca, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/plainos"
+    version: "24.04"
+    digest: sha256:f9250a1c6f0d16666d42604cbdda029244060b831d61e237801b5c8d7424f9bb
+    availability: available
+    serves: sha256:f9250a1c6f0d16666d42604cbdda029244060b831d61e237801b5c8d7424f9bb
+    sightings:
+      - {digest: sha256:f9250a1c6f0d16666d42604cbdda029244060b831d61e237801b5c8d7424f9bb, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

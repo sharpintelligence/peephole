@@ -15,6 +15,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
 
 const (
@@ -24,6 +25,9 @@ const (
 	maxPackages      = 20_000
 	maxImages        = 8
 	maxPrograms      = 50_000
+	maxSettings      = 2000
+	maxSettingDepth  = 4
+	maxFiles         = 2000
 	maxAddressLength = 2000
 	maxScannerLength = 100
 	clockTolerance   = 10 * time.Minute
@@ -167,6 +171,9 @@ func (r *Report) Validate(now time.Time, platforms []string) error {
 		if image.Programs != nil && !validPrograms(*image.Programs) {
 			return fmt.Errorf("%w: programs", ErrInvalid)
 		}
+		if image.Files != nil && !validFiles(*image.Files) {
+			return fmt.Errorf("%w: files", ErrInvalid)
+		}
 	}
 	return nil
 }
@@ -190,12 +197,27 @@ func validPrograms(programs advisory.Programs) bool {
 		!slices.ContainsFunc(programs.Gone, func(program string) bool { return !printable(program, maxNameLength) })
 }
 
+func validFiles(files advisory.ChangedFiles) bool {
+	return len(files.Changed) <= maxFiles && files.Total >= len(files.Changed) && files.Replaced >= 0 &&
+		!slices.ContainsFunc(files.Changed, func(change rootfs.FileChange) bool {
+			return !printable(change.Path, maxNameLength) || !slices.Contains(rootfs.ChangeKinds, change.How)
+		})
+}
+
 func validateContents(contents advisory.Contents) error {
 	if len(contents.Packages) == 0 || len(contents.Packages) > maxPackages || contents.Findings == nil || len(contents.Findings) > maxFindings {
 		return fmt.Errorf("%w: %d packages and %d findings", ErrInvalid, len(contents.Packages), len(contents.Findings))
 	}
 	if !optional(contents.System) {
 		return fmt.Errorf("%w: distribution", ErrInvalid)
+	}
+	if len(contents.Settings) > maxSettings {
+		return fmt.Errorf("%w: %d settings", ErrInvalid, len(contents.Settings))
+	}
+	for _, setting := range contents.Settings {
+		if !validPath(setting.Path) || !printable(setting.Value, maxNameLength) {
+			return fmt.Errorf("%w: setting", ErrInvalid)
+		}
 	}
 	listed := map[string]bool{}
 	for index, entry := range contents.Packages {
@@ -210,6 +232,10 @@ func validateContents(contents advisory.Contents) error {
 		}
 	}
 	return nil
+}
+
+func validPath(path []string) bool {
+	return len(path) > 0 && len(path) <= maxSettingDepth && !slices.ContainsFunc(path, func(name string) bool { return !optional(name) })
 }
 
 func optional(text string) bool {

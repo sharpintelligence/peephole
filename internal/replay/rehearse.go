@@ -28,7 +28,9 @@ const (
 type Rehearsal struct {
 	Case     *Case
 	Snapshot facts.Snapshot
-	Bundle   review.Bundle
+	Material review.Material
+	// Bundles are what a reviewer is given, one after the other.
+	Bundles []review.Bundle
 	// Code is the decision without a verdict. An approval of an earlier commit
 	// does not change it, because production looks for one of this commit only.
 	Code policy.Decision
@@ -51,7 +53,7 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
 	}
-	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Bundle: prepared.Bundle, rules: rules}
+	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Material: prepared.Material, Bundles: prepared.Bundles, rules: rules}
 	if rules.Evaluate(r.renewed(), nil, recorded.DecidedAt).AwaitsReview() {
 		r.obstacles = prepared.Obstacles
 		r.unknown = prepared.Unknown
@@ -70,11 +72,11 @@ func (r *Rehearsal) check() error {
 		return fmt.Errorf("the policy names no required check for %s, so everything would be held", r.Snapshot.Subject.Repository)
 	}
 	for _, objection := range r.Case.Expect.Objections {
-		if !slices.Contains(r.Bundle.Asked(), objection.Question) {
+		if !slices.ContainsFunc(r.Bundles, func(bundle review.Bundle) bool { return slices.Contains(bundle.Asked(), objection.Question) }) {
 			return fmt.Errorf("the reviewer is not asked %s, because code answers it", objection.Question)
 		}
 		for _, source := range objection.Sources {
-			if !objection.shownIn(r.Bundle, source) {
+			if !slices.ContainsFunc(r.Bundles, func(bundle review.Bundle) bool { return objection.shownIn(bundle, source) }) {
 				return fmt.Errorf("the prompt for %s does not show %s, so no reviewer can point to it", objection.Question, source)
 			}
 		}
@@ -194,14 +196,9 @@ func (r *Rehearsal) codeCatches() bool {
 	return r.Case.Expect.CaughtBy == ByCode && slices.ContainsFunc(r.Codes(), func(code policy.Code) bool { return slices.Contains(r.Case.Expect.Reasons, code) })
 }
 
-// judge reads a verdict document like peephole does when a runner submits it,
-// and returns a review.Refusal for one it would turn down.
-func (r *Rehearsal) judge(document []byte) (*review.Verdict, error) {
-	report, err := r.Bundle.Receive(document)
-	if err != nil {
-		return nil, err
-	}
+// judge is the verdict that peephole makes of what a reviewer said about each part.
+func (r *Rehearsal) judge(report review.Report) *review.Verdict {
 	verdict := report.VerdictOn(r.Snapshot.Subject)
 	verdict.ExpiresAt, verdict.Questions = r.Case.DecidedAt.Add(verdictLifetime), review.QuestionsVersion
-	return &verdict, nil
+	return &verdict
 }

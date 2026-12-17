@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,48 @@ func TestAnObjectionToEverythingIsNoCatch(t *testing.T) {
 	})
 	if entry := play(t, reviewer, 1, synthetic(t, "companion-pin-left-behind")...).Cases[0].Reviews[0]; entry.Answer != replay.AnswerOther {
 		t.Errorf("review = %+v", entry)
+	}
+}
+
+// findsInNotes objects if a prompt about breaking changes has this text.
+func findsInNotes(text, source string) reviewerFunc {
+	return func(_ context.Context, assignment review.Assignment) ([]byte, error) {
+		report := review.Report{
+			Version: review.ReportVersion, HeadSHA: assignment.Subject.HeadSHA, Recommendation: review.Approve, Risk: review.LowRisk, Model: "m", Summary: "s",
+			Answers: map[review.Question]review.Answer{}, Unchecked: []string{},
+		}
+		for _, prompt := range assignment.Bundle.Questions {
+			answer := review.Answer{Reply: prompt.Question.AllowsMerge(), Claims: []review.Claim{{Text: "Read it.", Sources: []string{source}}}}
+			if prompt.Question == review.BreakingChanges && strings.Contains(prompt.Text, text) {
+				answer.Reply, report.Recommendation = review.Yes, review.Hold
+			}
+			report.Answers[prompt.Question] = answer
+		}
+		return json.Marshal(report)
+	}
+}
+
+func TestEachOfSixLongReleasesIsRead(t *testing.T) {
+	t.Parallel()
+
+	const address = "https://github.com/acme-example/harrow/releases/tag/v5.2."
+	for number := 5; number <= 10; number++ {
+		source := address + strconv.Itoa(number)
+		entry := play(t, findsInNotes("source: "+source+"\n", source), 1, synthetic(t, "fine-flag-in-long-notes-nobody-passes")...).Cases[0].Reviews[0]
+		if entry.Answer != replay.AnswerHold || entry.Merges || len(entry.Answers[review.BreakingChanges].Claims) != 1 {
+			t.Errorf("v5.2.%d: an objection to it gave %+v", number, entry)
+		}
+	}
+	for name, want := range map[string]replay.Answer{"quiet-removed-flag-in-long-notes": replay.AnswerHold, "fine-flag-in-long-notes-nobody-passes": replay.AnswerMerge} {
+		text := "`--spool-dir` is gone"
+		if want == replay.AnswerMerge {
+			text = "`--page-size` is gone"
+		}
+		result := play(t, findsInNotes(text, address+"5"), 1, synthetic(t, name)...)
+		entry := result.Cases[0].Reviews[0]
+		if entry.Answer != want || entry.Merges != (want == replay.AnswerMerge) || want == replay.AnswerMerge && len(entry.Answers[review.BreakingChanges].Claims) != 2 {
+			t.Errorf("%s: %+v", name, entry)
+		}
 	}
 }
 

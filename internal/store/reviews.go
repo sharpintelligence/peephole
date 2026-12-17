@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,11 +26,14 @@ const (
 	maxSubmissions = 10
 )
 
-// ClaimLimits bound what runners can hold.
+// ClaimLimits bound what runners can hold. VerdictLifetime is how long an
+// approval of one part of the release notes counts.
 type ClaimLimits struct {
 	Lifetime    time.Duration
 	MaxAttempts int
 	PerRunner   int
+
+	VerdictLifetime time.Duration
 }
 
 // LiveHead is what GitHub says about a pull request right now.
@@ -238,7 +242,8 @@ func readVerdict(ctx context.Context, from querier, subject facts.Subject) (foun
 		SELECT v.review_id, v.report, v.expires_at, t.name, c.questions_version, c.findings, v.holds OR v.expires_at > clock_timestamp()
 		FROM verdicts v JOIN reviews r ON r.id = v.review_id JOIN pull_requests p ON p.id = r.pull_request_id
 			JOIN review_claims c ON c.id = v.claim_id JOIN api_tokens t ON t.id = c.token_id
-		WHERE v.repository = $1 AND v.head_sha = $3 AND (v.holds OR p.number = $2 AND `+currentSubject+` AND r.state = 'reviewed' AND t.revoked_at IS NULL)
+		WHERE v.repository = $1 AND v.head_sha = $3 AND (v.holds OR p.number = $2 AND `+currentSubject+` AND r.state = 'reviewed' AND t.revoked_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM api_tokens earlier WHERE earlier.id = ANY (v.token_ids) AND earlier.revoked_at IS NOT NULL))
 		ORDER BY v.holds DESC, v.id DESC LIMIT 1`, subject.Repository, subject.Number, subject.HeadSHA, subject.BaseBranch).
 		Scan(&verdict.ReviewID, &document, &verdict.ExpiresAt, &verdict.Runner, &verdict.Questions, &verdict.Findings, &usable)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -278,7 +283,8 @@ func (s *Store) Offers(ctx context.Context, limits ClaimLimits) ([]review.Offer,
 	return offers, nil
 }
 
-// Claim hands a review to a runner and issues its verdict token. Locks on the
+// Claim hands a review to a runner and issues its verdict token. With release
+// notes in several parts it is the first that has no verdict yet. Locks on the
 // runner and the review make parallel claims wait for each other.
 func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimLimits) (review.Assignment, error) {
 	var assignment review.Assignment
@@ -294,10 +300,20 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		if err != nil {
 			return err
 		}
-		bundle, err := review.NewBundle(snapshot, material)
+		bundles, err := review.NewBundles(snapshot, material)
 		if err != nil {
 			return err
 		}
+		keys, err := partKeys(bundles)
+		if err != nil {
+			return err
+		}
+		approved, err := approvedParts(ctx, transaction, reviewID, limits.VerdictLifetime)
+		if err != nil {
+			return err
+		}
+		next := max(0, slices.IndexFunc(keys, func(key string) bool { return !approved.has(key) }))
+		bundle := bundles[next]
 		findings, err := encode(append([]review.Finding{}, material.Findings...))
 		if err != nil {
 			return err
@@ -305,9 +321,9 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		secret, digest := newSecret(verdictTokenPrefix)
 		assignment = review.Assignment{ReviewID: reviewID, Subject: subject, VerdictToken: secret, Bundle: bundle}
 		return transaction.QueryRow(ctx, `
-			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp() + $10::interval) RETURNING expires_at`,
-			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), limits.Lifetime).Scan(&assignment.ExpiresAt)
+			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, part, parts, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp() + $12::interval) RETURNING expires_at`,
+			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), keys[next], keys, limits.Lifetime).Scan(&assignment.ExpiresAt)
 	})
 	if err != nil {
 		return review.Assignment{}, fmt.Errorf("claim review: %w", err)
@@ -374,6 +390,8 @@ type heldClaim struct {
 	subject    facts.Subject
 	asked      []review.Question
 	incomplete []string
+	part       string
+	parts      []string
 	void       bool
 }
 
@@ -427,13 +445,13 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 	var claim heldClaim
 	var revoked, used, expired bool
 	err := from.QueryRow(ctx, `
-		SELECT c.id, c.review_id, c.asked, c.incomplete_questions, p.repository, p.number, c.head_sha, c.base_branch,
+		SELECT c.id, c.review_id, c.asked, c.incomplete_questions, c.part, c.parts, p.repository, p.number, c.head_sha, c.base_branch,
 			t.revoked_at IS NOT NULL, c.used_at IS NOT NULL,
 			c.voided_at IS NOT NULL OR r.state = 'void' OR NOT p.open OR r.head_sha <> c.head_sha OR r.base_branch <> c.base_branch,
 			c.expires_at <= clock_timestamp()
 		FROM review_claims c JOIN reviews r ON r.id = c.review_id JOIN pull_requests p ON p.id = r.pull_request_id JOIN api_tokens t ON t.id = c.token_id
 		WHERE c.digest = $1`, digestOf(secret)).
-		Scan(&claim.id, &claim.reviewID, &claim.asked, &claim.incomplete, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &claim.void, &expired)
+		Scan(&claim.id, &claim.reviewID, &claim.asked, &claim.incomplete, &claim.part, &claim.parts, &claim.subject.Repository, &claim.subject.Number, &claim.subject.HeadSHA, &claim.subject.BaseBranch, &revoked, &used, &claim.void, &expired)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return heldClaim{}, err
 	}
@@ -457,14 +475,13 @@ func findClaim(ctx context.Context, from querier, secret string, reviewID int64)
 // just before; when it names another head or base, the review becomes void. A
 // hold needs none of this: it is kept for its commit even when the review has
 // ended, and counts as soon as that commit is the head again.
-func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (time.Time, error) {
-	encoded, err := encode(report)
-	if err != nil {
-		return time.Time{}, err
-	}
-	var expiresAt time.Time
+//
+// An approval of one part of the release notes is kept until every part has
+// one. Only then is there a verdict, which lasts from the first of them.
+func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live LiveHead, lifetime time.Duration) (Recorded, error) {
+	var recorded Recorded
 	var moved error
-	err = pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(transaction pgx.Tx) error {
 		if err := lockClaim(ctx, transaction, secret); err != nil {
 			return err
 		}
@@ -476,7 +493,8 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 			return review.Refuse(review.WrongCommit, "the verdict is for "+report.HeadSHA+", the review for "+claim.subject.HeadSHA)
 		}
 		if report.Holds() {
-			return recordVerdict(ctx, transaction, claim, true, encoded, lifetime, &expiresAt)
+			recorded.ExpiresAt, err = recordVerdict(ctx, transaction, claim, partApprovals{}, report, lifetime)
+			return err
 		}
 		if claim.void {
 			return errVoid()
@@ -488,12 +506,13 @@ func (s *Store) SubmitVerdict(ctx context.Context, secret string, reviewID int64
 		if err := checkCanApprove(ctx, transaction, claim, report); err != nil {
 			return err
 		}
-		return recordVerdict(ctx, transaction, claim, false, encoded, lifetime, &expiresAt)
+		recorded, err = approve(ctx, transaction, claim, report, lifetime)
+		return err
 	})
 	if err = errors.Join(err, moved); err != nil {
-		return time.Time{}, fmt.Errorf("submit verdict: %w", err)
+		return Recorded{}, fmt.Errorf("submit verdict: %w", err)
 	}
-	return expiresAt, nil
+	return recorded, nil
 }
 
 func checkCanApprove(ctx context.Context, transaction pgx.Tx, claim heldClaim, report review.Report) error {
@@ -539,15 +558,20 @@ func voidReview(ctx context.Context, transaction pgx.Tx, reviewID int64) error {
 	return err
 }
 
-func recordVerdict(ctx context.Context, transaction pgx.Tx, claim heldClaim, holds bool, report []byte, lifetime time.Duration, expiresAt *time.Time) error {
+func recordVerdict(ctx context.Context, transaction pgx.Tx, claim heldClaim, earlier partApprovals, report review.Report, lifetime time.Duration) (expiresAt time.Time, err error) {
+	encoded, err := encode(report)
+	if err != nil {
+		return time.Time{}, err
+	}
 	if _, err := transaction.Exec(ctx, `UPDATE review_claims SET used_at = clock_timestamp() WHERE id = $1`, claim.id); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if _, err := transaction.Exec(ctx, `UPDATE reviews SET state = 'reviewed', offered = false, material = NULL WHERE id = $1 AND state = 'pending'`, claim.reviewID); err != nil {
-		return err
+		return time.Time{}, err
 	}
-	return transaction.QueryRow(ctx, `
-		INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval) RETURNING expires_at`,
-		claim.reviewID, claim.id, claim.subject.Repository, claim.subject.HeadSHA, holds, report, lifetime).Scan(expiresAt)
+	err = transaction.QueryRow(ctx, `
+		INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, token_ids, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, clock_timestamp()) + $9::interval) RETURNING expires_at`,
+		claim.reviewID, claim.id, claim.subject.Repository, claim.subject.HeadSHA, report.Holds(), encoded, earlier.tokens(), earlier.first(), lifetime).Scan(&expiresAt)
+	return expiresAt, err
 }

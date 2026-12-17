@@ -14,7 +14,7 @@ peephole replay report small.json large.json
 
 The command is the one you would give to [`run-reviewer`](runners.md#run-reviewer): it gets the same files and variables and writes the same verdict. Without a command only the code checks and the baselines run. The exit code is 1 if the code checks do not do exactly what each case says, also with a reviewer. This repository's tests check the same with `cases/synthetic`. If the policy names no required check for a repository, the run stops, because everything would be held.
 
-The reviewer is asked only about the updates it has to judge: those that code cannot catch, and the good ones.
+The reviewer is asked only about the updates it has to judge: those that code cannot catch, and the good ones. With [long release notes](runners.md#long-release-notes) the command runs once for each part, until one is held, and all of that counts as one review.
 
 Every review stands alone. In production a hold is final for its commit, so one wrong hold there cannot be repeated or corrected.
 

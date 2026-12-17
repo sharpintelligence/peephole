@@ -14,7 +14,7 @@ const noteAddress = "https://github.com/acme/web/releases/tag/1.2.4"
 
 func usesPostgres(t *testing.T) review.Bundle {
 	t.Helper()
-	bundle, err := review.NewBundle(facts.Snapshot{Subject: facts.Subject{HeadSHA: head}}, review.Material{
+	bundle, err := newBundle(facts.Snapshot{Subject: facts.Subject{HeadSHA: head}}, review.Material{
 		ReleaseNotes: []review.ReleaseNote{{Package: "web", Version: "1.2.4", URL: noteAddress, Text: "The SQLite file is converted."}},
 		Mentions: []review.Mention{
 			{Path: "deploy/web.yaml", Line: 20, Text: "- {name: STORE, value: postgres} # no SQLite here"},
@@ -112,7 +112,7 @@ func TestTheMigrationsQuestionShowsHowTheImageIsUsed(t *testing.T) {
 	}
 	material := review.Material{}
 	material.Miss(review.MentionsSection, "a file is too large to search", "x")
-	bundle, err := review.NewBundle(facts.Snapshot{}, material)
+	bundle, err := newBundle(facts.Snapshot{}, material)
 	if err != nil || !strings.Contains(strings.Join(bundle.IncompleteQuestions(), " "), "migrations") {
 		t.Errorf("incomplete = %v, %v", bundle.IncompleteQuestions(), err)
 	}

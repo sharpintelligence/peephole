@@ -152,7 +152,7 @@ func (r *Runner) review(ctx context.Context, assignment review.Assignment) error
 	if err != nil {
 		return fmt.Errorf("submit verdict for review %d: %w", assignment.ReviewID, err)
 	}
-	logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked)
+	logger.InfoContext(ctx, "verdict recorded", "recommendation", receipt.Recommendation, "risk", receipt.Risk, "unchecked", receipt.Unchecked, "parts_left", receipt.PartsLeft)
 	return nil
 }
 

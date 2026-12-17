@@ -279,7 +279,7 @@ func checkRoutes() routes {
 	return routes{
 		prefix + "/check-runs":          `2|{"total_count":6,"check_runs":[{"name":"test","status":"completed","conclusion":"success","app":{"id":15368}},{"name":"old","status":"completed","conclusion":"cancelled"},{"name":"run","status":"in_progress"}]}`,
 		prefix + "/check-runs#2":        `{"total_count":6,"check_runs":[{"name":"skip","status":"completed","conclusion":"skipped"},{"name":"info","status":"completed","conclusion":"neutral"},{"name":"odd","status":"completed","conclusion":"stale"}]}`,
-		prefix + "/status":              `{"total_count":4,"statuses":[{"context":"s1","state":"success"},{"context":"s2","state":"pending"},{"context":"s3","state":"error"},{"context":"s4","state":"failure"}]}`,
+		prefix + "/status":              `{"total_count":4,"statuses":[{"id":8,"context":"s1","state":"success"},{"id":9,"context":"s2","state":"pending"},{"context":"s3","state":"error"},{"context":"s4","state":"failure"}]}`,
 		prefix + "/statuses":            `[{"id":9,"context":"s2","state":"pending","creator":{"id":29139614,"login":"renovate[bot]","type":"Bot"}}]`,
 		"/repos/acme/shop/actions/runs": `{"total_count":2,"workflow_runs":[{"name":"images","status":"completed","conclusion":"action_required"},{"name":"late","status":"queued"}]}`,
 	}
@@ -646,14 +646,15 @@ func TestPendingStatusesCarryTheAccountThatSetThem(t *testing.T) {
 	answers := routes{
 		prefix + "/check-runs":          `{"total_count":0,"check_runs":[]}`,
 		"/repos/acme/shop/actions/runs": `{"total_count":0,"workflow_runs":[]}`,
-		prefix + "/status": `{"total_count":5,"statuses":[{"context":"a","state":"pending"},{"context":"b","state":"pending"},{"context":"c","state":"pending"},` +
-			`{"context":"d","state":"pending"},{"context":"e","state":"success"}]}`,
+		prefix + "/status": `{"total_count":6,"statuses":[{"id":30,"context":"a","state":"pending"},{"id":21,"context":"b","state":"pending"},{"id":22,"context":"c","state":"pending"},` +
+			`{"id":5,"context":"d","state":"pending"},{"id":23,"context":"e","state":"success"},{"id":40,"context":"f","state":"pending"}]}`,
 		prefix + "/statuses": `[` +
+			`{"id":41,"context":"f","state":"pending","creator":{"id":888,"login":"newer","type":"User"}},` +
+			`{"id":40,"context":"f","state":"pending","creator":{"id":29139614,"login":"renovate[bot]","type":"Bot"}},` +
 			`{"id":30,"context":"a","state":"pending","creator":{"id":29139614,"login":"renovate[bot]","type":"Bot"}},` +
 			`{"id":10,"context":"a","state":"success","creator":{"id":777,"login":"someone","type":"User"}},` +
-			`{"id":11,"context":"a","state":"pending","creator":{"id":888,"login":"older","type":"User"}},` +
 			`{"id":21,"context":"b","state":"pending","creator":null},` +
-			`{"id":22,"context":"c","state":"success","creator":{"id":29139614,"login":"renovate[bot]","type":"Bot"}},` +
+			`{"id":24,"context":"c","state":"success","creator":{"id":29139614,"login":"renovate[bot]","type":"Bot"}},` +
 			`{"id":23,"context":"e","state":"success","creator":{"id":5,"login":"x","type":"User"}}]`,
 	}
 	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -670,7 +671,7 @@ func TestPendingStatusesCarryTheAccountThatSetThem(t *testing.T) {
 	for _, check := range checks {
 		creators[check.Name] = check.CreatorID
 	}
-	want := map[string]int64{"a": 29139614, "b": 0, "c": 0, "d": 0, "e": 0}
+	want := map[string]int64{"a": 29139614, "b": 0, "c": 0, "d": 0, "e": 0, "f": 29139614}
 	for name, creator := range want {
 		if creators[name] != creator {
 			t.Errorf("status %s was set by %d, want %d", name, creators[name], creator)

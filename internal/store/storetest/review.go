@@ -1,8 +1,11 @@
 package storetest
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -54,6 +57,23 @@ func Offer(tb testing.TB, database *store.Store, snapshot facts.Snapshot) {
 		Gaps:         []review.Gap{}, Findings: []review.Finding{},
 	}
 	if err := database.AddReview(tb.Context(), lease, snapshot, store.Prepared{Material: material, Sources: Sources, Search: "shown", BaseSHA: "base"}); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// bytesInALongRelease is so much that no two such releases fit one prompt.
+const bytesInALongRelease = 40 << 10
+
+// LongNotes replaces the release notes of every review with long ones of these
+// versions, so that each needs a part of its own.
+func LongNotes(tb testing.TB, pool *pgxpool.Pool, versions ...string) {
+	tb.Helper()
+	const word = "word "
+	notes := make([]review.ReleaseNote, len(versions))
+	for index, version := range versions {
+		notes[index] = review.ReleaseNote{Package: "web", Version: version, URL: "https://github.com/acme/web/releases/tag/" + version, Text: strings.Repeat(word, bytesInALongRelease/len(word))}
+	}
+	if _, err := pool.Exec(tb.Context(), `UPDATE reviews SET material = jsonb_set(material, '{release_notes}', $1)`, notes); err != nil {
 		tb.Fatal(err)
 	}
 }

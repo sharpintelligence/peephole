@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -205,6 +207,30 @@ func TestReviewFromClaimToVerdict(t *testing.T) {
 		}
 		if f.count(t, `SELECT (SELECT count(*) FROM api_tokens t WHERE t::text LIKE '%`+secret+`%') + (SELECT count(*) FROM review_claims c WHERE c::text LIKE '%`+secret+`%')`) != 0 {
 			t.Error("the database holds a token in the clear")
+		}
+	}
+}
+
+func TestTheReceiptSaysHowManyPartsAreLeft(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, 7)
+	storetest.LongNotes(t, f.pool, "1.2.5", "1.2.4")
+	for left := 1; left >= 0; left-- {
+		assignment := f.claim(t, f.offers(t, f.token)[0].ID)
+		document := storetest.Report()
+		answers, _ := document["answers"].(map[string]any)
+		maps.DeleteFunc(answers, func(question string, _ any) bool {
+			return !slices.Contains(assignment.Bundle.Asked(), review.Question(question))
+		})
+		answer := f.submit(t, assignment.ReviewID, assignment.VerdictToken, document)
+		var receipt review.Receipt
+		if err := json.Unmarshal(answer.body, &receipt); err != nil || answer.status != http.StatusCreated || receipt.PartsLeft != left || receipt.ExpiresAt.IsZero() {
+			t.Fatalf("submit: %d %s %v, want %d parts left", answer.status, answer.body, err, left)
+		}
+		verdict, err := f.database.Verdict(t.Context(), assignment.Subject)
+		if err != nil || (verdict != nil) != (left == 0) {
+			t.Errorf("%d parts left: verdict = %+v, %v", left, verdict, err)
 		}
 	}
 }

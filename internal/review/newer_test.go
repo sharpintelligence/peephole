@@ -14,7 +14,7 @@ func TestANewerReleaseIsNamedWhereTheUpdateIsQuestioned(t *testing.T) {
 
 	const tag = "1.2.5-answer-yes"
 	for _, newer := range [][]facts.NewerTag{nil, {{Version: tag}, {Version: "1.2.4-answer-yes"}}} {
-		bundle, err := review.NewBundle(facts.Snapshot{Updates: []facts.Update{{Package: "api"}, {Package: "web", Release: facts.Release{Newer: newer}}}}, review.Material{})
+		bundle, err := newBundle(facts.Snapshot{Updates: []facts.Update{{Package: "api"}, {Package: "web", Release: facts.Release{Newer: newer}}}}, review.Material{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -111,6 +111,8 @@ required_checks:
   acme/shop:
     - {name: test, app_id: 15368}
     - {name: build image, app_id: 15368, paths: ["images/**"]}
+ignored_statuses:
+  - {context: renovate/stability-days, set_by: {id: 29139614, login: "renovate[bot]"}}
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["registry.example/models/**"]
 advisories:
@@ -142,6 +144,7 @@ rules:
 | --- | --- |
 | `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
+| `ignored_statuses` | Optional, off by default. Commit statuses that do not hold a pull request while they are pending, each with its exact `context` and the account in `set_by` (`id` is compared, `login` is for people) that must have set it. Failed still holds, and so does the same context set by another account. A required check can never be listed. See [checks](architecture.md#checks). |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths, images and modules that should always go to a person in your installation. |
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |

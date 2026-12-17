@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -332,7 +333,52 @@ func (c *Client) statuses(ctx context.Context, repository, sha string) ([]facts.
 	if err != nil {
 		return nil, err
 	}
-	return checks, complete(checks, total)
+	if err := complete(checks, total); err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(checks, func(check facts.Check) bool { return check.State == facts.CheckPending }) {
+		if err := c.creators(ctx, repository, sha, checks); err != nil {
+			return nil, err
+		}
+	}
+	return checks, nil
+}
+
+type statusListEntry struct {
+	ID      int64  `json:"id"`
+	Context string `json:"context"`
+	State   string `json:"state"`
+	Creator *struct {
+		ID int64 `json:"id"`
+	} `json:"creator"`
+}
+
+// creators finds out who set the newest status of every context. The combined
+// status of a commit does not say; the list of its statuses does, as the
+// account that created each one, where an App appears as its bot account.
+// Where the newest status in the list is not the one the combined status
+// reported, the account stays unknown, which holds a pull request.
+func (c *Client) creators(ctx context.Context, repository, sha string, checks []facts.Check) error {
+	newest := map[string]statusListEntry{}
+	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "statuses")...)
+	err := eachPage(ctx, c, repository, address, func(page []statusListEntry) bool {
+		for _, status := range page {
+			if status.ID > newest[status.Context].ID {
+				newest[status.Context] = status
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	for index, check := range checks {
+		status, found := newest[check.Name]
+		if check.State == facts.CheckPending && found && status.Creator != nil && statusState(status.State) == check.State {
+			checks[index].CreatorID = status.Creator.ID
+		}
+	}
+	return nil
 }
 
 func (c *Client) workflowRuns(ctx context.Context, repository, sha string) ([]facts.Check, error) {

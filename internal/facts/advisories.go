@@ -150,15 +150,17 @@ const (
 
 // Kinds of difference that only a rebuild under the same tag is checked for.
 // PackagesNotOrdered are those whose versions differ or cannot be read, and
-// no order of a distribution says which one is higher.
+// no order of a distribution says which one is higher. PackagesOtherSeries have
+// another major or minor version, which a distribution release keeps.
 const (
-	PackagesLower      ImageChangeKind = "packages-lower"
-	PackagesNotOrdered ImageChangeKind = "packages-not-ordered"
-	ProgramsUnknown    ImageChangeKind = "programs-unknown"
-	SettingsChanged    ImageChangeKind = "settings-changed"
-	SettingsUnknown    ImageChangeKind = "settings-unknown"
-	FilesDiffer        ImageChangeKind = "files-differ"
-	FilesUnknown       ImageChangeKind = "files-unknown"
+	PackagesLower       ImageChangeKind = "packages-lower"
+	PackagesNotOrdered  ImageChangeKind = "packages-not-ordered"
+	PackagesOtherSeries ImageChangeKind = "packages-other-series"
+	ProgramsUnknown     ImageChangeKind = "programs-unknown"
+	SettingsChanged     ImageChangeKind = "settings-changed"
+	SettingsUnknown     ImageChangeKind = "settings-unknown"
+	FilesDiffer         ImageChangeKind = "files-differ"
+	FilesUnknown        ImageChangeKind = "files-unknown"
 )
 
 // Disruptive reports whether a change can break what runs in the image or

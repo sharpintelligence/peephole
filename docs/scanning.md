@@ -80,7 +80,7 @@ When a tag such as `ubuntu:24.04` gets new content, its release notes cannot say
 | Part | Explained if |
 | --- | --- |
 | Distribution | It is Debian, Ubuntu or Alpine, and the release is the same: `13` for Debian 13.8, `24.04`, `3.22` |
-| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
+| Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
 | Programs | None is gone |
 | Configuration | Every entry is the same. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
 | Files | Every file is the same, or belongs to a package of the distribution that is new or has another version. Harmless: the package database, the cache of the linker, logs of the installation, backups of debconf, the build number of Ubuntu in `/etc/cloud/build.info`, days of password changes, comments in `debian.sources`. Another type, mode or owner is never harmless. |

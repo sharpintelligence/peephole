@@ -74,8 +74,15 @@ func TestWhatKeepsARebuildFromBeingExplained(t *testing.T) {
 		"unfamiliar distribution":        {systems("busybox 1.37.0", "busybox 1.37.0"), facts.SystemUnknown, "busybox 1.37.0"},
 		"package is gone":                {replace("deb:libc6|2.41-12+deb13u5", "python:pip|25.0"), facts.PackagesRemoved, "deb:bash@5.2.37-2"},
 		"package went back":              {replace("deb:libc6|2.41-12+deb13u3", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesLower, "deb:libc6@2.41-12+deb13u4..2.41-12+deb13u3"},
-		"package of another kind moved":  {replace("deb:libc6|2.41-12+deb13u4", "deb:bash|5.2.37-2", "python:pip|25.1"), facts.PackagesNotOrdered, "python:pip@25.0..25.1"},
-		"package became unreadable":      {replace("deb:libc6|", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesNotOrdered, "deb:libc6@2.41-12+deb13u4.."},
+		"package of another series":      {replace("deb:libc6|2.42-1", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesOtherSeries, "deb:libc6@2.41-12+deb13u4..2.42-1"},
+		"package of another major":       {replace("deb:libc6|3.41-1", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesOtherSeries, "deb:libc6@2.41-12+deb13u4..3.41-1"},
+		"package with a new epoch":       {replace("deb:libc6|1:2.40-1", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesOtherSeries, "deb:libc6@2.41-12+deb13u4..1:2.40-1"},
+		"systemd of another major": {func(image *advisory.Image) {
+			image.Old.Packages = append(image.Old.Packages, packages("deb:libudev1|257.13-1|systemd")...)
+			image.New.Packages = append(image.New.Packages, packages("deb:libudev1|258.1-1|systemd")...)
+		}, facts.PackagesOtherSeries, "deb:libudev1@257.13-1..258.1-1"},
+		"package of another kind moved": {replace("deb:libc6|2.41-12+deb13u4", "deb:bash|5.2.37-2", "python:pip|25.1"), facts.PackagesNotOrdered, "python:pip@25.0..25.1"},
+		"package became unreadable":     {replace("deb:libc6|", "deb:bash|5.2.37-2", "python:pip|25.0"), facts.PackagesNotOrdered, "deb:libc6@2.41-12+deb13u4.."},
 		"package stays unreadable": {func(image *advisory.Image) {
 			image.Old.Packages = append(image.Old.Packages, packages("go:x|")...)
 			image.New.Packages = append(image.New.Packages, packages("go:x|")...)
@@ -160,8 +167,10 @@ func TestOrdinaryRebuildsOfOtherDistributions(t *testing.T) {
 		systems  [2]string
 		packages [2]string
 	}{
-		"alpine": {[2]string{"alpine 3.22.7", "alpine 3.22.8"}, [2]string{"apk:apk-tools|2.14.9-r0", "apk:apk-tools|2.14.13-r0"}},
-		"ubuntu": {[2]string{"ubuntu 22.04", "ubuntu 22.04"}, [2]string{"deb:apt|2.4.14", "deb:apt|2.4.15ubuntu0.1"}},
+		"alpine":  {[2]string{"alpine 3.22.7", "alpine 3.22.8"}, [2]string{"apk:apk-tools|2.14.9-r0", "apk:apk-tools|2.14.13-r0"}},
+		"systemd": {[2]string{"debian 13.1", "debian 13.2"}, [2]string{"deb:libudev1|257.8-1~deb13u2|systemd", "deb:libudev1|257.13-1~deb13u1|systemd"}},
+		"dates":   {[2]string{"debian 12.13", "debian 12.14"}, [2]string{"deb:tzdata|2025b-0+deb12u2", "deb:tzdata|2026b-0+deb12u1"}},
+		"ubuntu":  {[2]string{"ubuntu 22.04", "ubuntu 22.04"}, [2]string{"deb:apt|2.4.14", "deb:apt|2.4.15ubuntu0.1"}},
 	} {
 		image := rebuilt()
 		image.Old.System, image.New.System = test.systems[0], test.systems[1]

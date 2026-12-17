@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -41,6 +42,11 @@ var harmlessFiles = []string{
 // packageRecord matches what dpkg keeps about one package, and the files a
 // distroless image has in its place.
 var packageRecord = regexp.MustCompile(`^/var/lib/dpkg/(?:info/([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9]+)?\.(?:conffiles|config|list|md5sums|postinst|postrm|preinst|prerm|shlibs|symbols|templates|triggers)|status\.d/([a-z0-9][a-z0-9+.-]*?)(?:\.md5sums)?)$`)
+
+// fixesInSecondNumber are source packages whose minor version counts fixes, so
+// that a release of a distribution moves it: Debian 13 went from systemd 257.7
+// to 257.13.
+var fixesInSecondNumber = []string{"systemd"}
 
 // releaseFile holds the version of the distribution. Distroless images do not
 // say that it belongs to the package it comes from.
@@ -107,6 +113,7 @@ func (r rebuildFindings) judgePackages(image Image) {
 			r.object(facts.PackagesRemoved, name+versionSeparator+version)
 		}
 	}
+	origins := newPackageList(image.New.Packages).origins
 	for name, version := range after {
 		old, known := before[name]
 		readable := Package{Name: name, Version: version}.Readable()
@@ -126,8 +133,28 @@ func (r rebuildFindings) judgePackages(image Image) {
 			r.object(facts.PackagesNotOrdered, step)
 		case order > 0:
 			r.object(facts.PackagesLower, step)
+		case changesSeries(origins[name], old, version):
+			r.object(facts.PackagesOtherSeries, step)
 		}
 	}
+}
+
+// changesSeries reports whether the major or minor version is another one. A
+// distribution keeps both within a release and only adds fixes, so such a
+// package probably comes from elsewhere, and its tag names no version of it. A
+// version that starts with a year is a date.
+func changesSeries(origin, old, current string) bool {
+	before, after := versionNumber.FindStringSubmatch(withoutEpoch(old)), versionNumber.FindStringSubmatch(withoutEpoch(current))
+	if before == nil || after == nil {
+		return true
+	}
+	oldMajor, _ := strconv.Atoi(before[1])
+	newMajor, _ := strconv.Atoi(after[1])
+	if oldMajor >= earliestYear && newMajor >= earliestYear {
+		return false
+	}
+	_, source, _ := strings.Cut(origin, kindSeparator)
+	return oldMajor != newMajor || before[2] != after[2] && !slices.Contains(fixesInSecondNumber, source)
 }
 
 func (r rebuildFindings) judgePrograms(programs *Programs) {

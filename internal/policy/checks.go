@@ -68,6 +68,7 @@ const (
 	VerdictHighRisk  Code = "verdict-high-risk"
 	ReviewImpossible Code = "review-impossible"
 	PinLeftBehind    Code = "pin-left-behind"
+	SourceTagMoved   Code = "source-tag-moved"
 )
 
 type examination struct {
@@ -104,7 +105,7 @@ var compiledChecks = []compiledCheck{
 	{NotAllowed, NeedsPerson, examination.notAllowed},
 	{ChecksUnconfigured, Hold, examination.checksUnconfigured},
 	{CheckMissing, Hold, examination.checkMissing},
-	{CheckPending, Hold, checksIn(facts.CheckPending)},
+	{CheckPending, Hold, examination.pendingChecks},
 	{CheckFailed, Hold, checksIn(facts.CheckFailed)},
 	{RegistryUnreachable, Hold, releasesThat(unreachable)},
 	{ReleaseMissing, Hold, releasesThat(missing)},
@@ -332,6 +333,16 @@ func (e examination) checkMissing() []string {
 		})
 		if !passed {
 			found = append(found, fmt.Sprintf("%s has not passed, or was not reported by App %d", required.Name, required.AppID))
+		}
+	}
+	return found
+}
+
+func (e examination) pendingChecks() []string {
+	var found []string
+	for _, check := range e.snapshot.Checks {
+		if _, ignored := e.policy.ignoredWhilePending(check); check.State == facts.CheckPending && !ignored {
+			found = append(found, check.Name)
 		}
 	}
 	return found

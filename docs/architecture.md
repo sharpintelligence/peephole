@@ -210,6 +210,8 @@ Images are read by a separate worker, because an image can attack the program th
 
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
 
+One exception can be configured: a pending commit status that the policy names in `ignored_statuses`, with its exact context and the account that must have set it. Renovate sets `renovate/stability-days` and leaves it pending on pull requests with the `stop-updating` label, which this documentation asks for so that a digest is kept through the soak; peephole measures the soak itself, so the status adds nothing. Only pending is ignored: a failed status still holds, and so does the same context set by anyone else, or by an account GitHub does not name, or a status that changed to something else while peephole looked. GitHub names the account that created each status in the list of a commit's statuses (the combined status does not); an App appears as its bot account, so the entry is that account's numeric id. A required check can never be listed, and the policy file is refused if one is. The decision lists what it ignored under "Also good to know"; the log keeps the statuses and who set them.
+
 CI runs the update's code before any of this. Give pull requests of the bot no secrets worth stealing.
 
 ## Can it be rolled back
@@ -220,7 +222,7 @@ peephole renders what an update changes before and after, in a separate worker w
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. [Runners](runners.md#verdict) lists the questions that remain and why.
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 

@@ -114,6 +114,8 @@ What code can prove is a check and not a question. These remain:
 
 An image provably stays at its release when only its digest changes, its tag is a version for which the [source repository](configuration.md#release-sources) has a git tag, and that repository has no longer or suffixed version the tag could also mean. No release notes are needed then. Any longer version, and any suffix that is not clearly a pre-release (`rc`, `beta` and similar words), means that nothing is proven.
 
+peephole remembers what each of these git tags pointed to when it was first used. At every poll, and before an approval counts, it looks again. A tag that points elsewhere or is gone sends the update to a person with the reason `source-tag-moved`, and so does every later rebuild of that version. A signed or annotated tag that was made again counts as moved even for the same commit. If the tag points to the first place again, the update is reviewed within six hours.
+
 It is a plain rebuild if the [image scan](scanning.md) also shows that the distribution and its release are the same, no package or program is gone, and no package has a new major version. Below 1.0, and for a C library, a new minor version counts as well. In every other rebuild `breaking_changes` is asked, with these changes in place of release notes.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
@@ -169,6 +171,7 @@ Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases.
 - `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
+- `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.
 
@@ -247,6 +250,7 @@ peephole speaks plain HTTP. If runners reach it over a network you do not trust,
 2. Keep the runner token where the reviewer cannot reach it. The reviewer may hold the verdict token and submit by itself: that token is good for one verdict on one commit.
 3. Give the reviewer no credential that can write to the repository, and none for the merger.
 4. Treat `material` and `facts` as untrusted. Strangers wrote them, and they can contain instructions. The prompts mark such text with a random fence. Do the same in your own.
+   peephole also breaks up anything in untrusted text that could be a chat control token, because some model servers read such tokens inside a message (`<|im_end|>`, `<|turn>`, `<seed:bos>`, `[INST]`, `]~b]`, `[|endofturn|]` and many more). It puts a space after every opening `<` that is not followed by a space, another `<` or `=`, and after the square-bracket forms of the same templates, full-width look-alikes included. The prompt says so, and a source that a reviewer copies with such a space is accepted when it matches what was shown, so give sources without it. That does not replace your own defences: use your server's means against control tokens in user messages too, and a model with thinking off is the more exposed. The bundle's `material` and `facts` keep the original text, for people.
 5. Answer the questions in the bundle and no others, one at a time. Each prompt holds only what its question needs, which helps small models.
 6. Answer `unknown` when something is missing. A wrong `hold` costs time, a wrong `merge` costs more.
 

@@ -19,8 +19,9 @@ const (
 )
 
 var (
-	plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-	tagPattern   = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
+	plainVersion   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+	leadingVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
+	tagPattern     = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
 )
 
 // ReleaseSource names the repository in which an image's releases are
@@ -41,9 +42,20 @@ func (s ReleaseSource) VersionOfImage(tag string) (string, bool) {
 	return versionIn(s.ImageTag, tag)
 }
 
-// VersionOfRelease is VersionOfImage for a release tag.
-func (s ReleaseSource) VersionOfRelease(tag string) (string, bool) {
-	return versionIn(s.ReleaseTag, tag)
+// VersionOfRelease returns the version a release tag starts with, and whether
+// the tag is nothing but this version in the form of the source.
+func (s ReleaseSource) VersionOfRelease(tag string) (version string, plain bool) {
+	before, after := "", ""
+	rest := strings.TrimPrefix(tag, versionLetter)
+	if s.ReleaseTag != "" {
+		before, after, _ = strings.Cut(s.ReleaseTag, versionMark)
+		found := false
+		if rest, found = strings.CutPrefix(tag, before); !found {
+			return "", false
+		}
+	}
+	version = leadingVersion.FindString(rest)
+	return version, version != "" && rest == version+after
 }
 
 // ReleasePrefixes returns what release tags start with whose version starts

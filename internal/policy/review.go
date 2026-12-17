@@ -44,6 +44,18 @@ func (d Decision) WithObstacles(obstacles []review.Obstacle) Decision {
 	return d
 }
 
+// WithoutApproval returns the decision without the effect of a reviewer's
+// approval, which may no longer fit the repository. Other decisions stay as
+// they are.
+func (d Decision) WithoutApproval(why string) Decision {
+	if d.Outcome != Merge {
+		return d
+	}
+	d.Reasons = append(slices.Clone(d.Reasons), Reason{Code: VerdictStale, Outcome: Hold, Detail: why})
+	d.Outcome, d.ExpiresAt = worst(d.Reasons), nil
+	return d
+}
+
 // HoldsSecrets reports whether a path looks like one that secrets are kept in.
 func HoldsSecrets(path string) bool {
 	return len(matchingPaths([]string{path}, secretPaths)) > 0

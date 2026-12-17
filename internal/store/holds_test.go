@@ -41,7 +41,7 @@ func TestAHoldDeliveredDuringAPollOpensNoSecondReview(t *testing.T) {
 	if err != nil || state.Missing {
 		t.Errorf("state = %+v, %v; the poll decided before the hold arrived", state, err)
 	}
-	if err := d.database.AddReview(t.Context(), lease, snapshot, review.Material{}, storetest.Sources); err != nil {
+	if err := d.database.AddReview(t.Context(), lease, snapshot, store.Prepared{}); err != nil {
 		t.Errorf("error = %v", err)
 	}
 	if offers := d.offers(t); len(offers) != 0 {
@@ -252,5 +252,58 @@ func TestObstaclesAreRememberedForAWhile(t *testing.T) {
 	database.Close()
 	if err := database.VoidOtherSources(t.Context(), "x"); err == nil {
 		t.Error("no error without a database")
+	}
+}
+
+func TestAHoldIsStoredWhileThePullRequestLooksMoved(t *testing.T) {
+	t.Parallel()
+
+	other := store.LiveHead{HeadSHA: storetest.Head, BaseBranch: "release", Open: true}
+	hold := review.Report{HeadSHA: storetest.Head, Recommendation: review.Hold, Model: "test"}
+	for name, prepare := range map[string]func(*testing.T, desk){
+		"base differs at GitHub": func(t *testing.T, _ desk) { t.Helper() },
+		"review already void": func(t *testing.T, d desk) {
+			t.Helper()
+			d.save(t, func(s *facts.Snapshot) { s.Subject.BaseBranch = "release" })
+		},
+		"closed": func(t *testing.T, d desk) {
+			t.Helper()
+			if err := d.database.CloseMissing(t.Context(), storetest.Lease(t, d.database), repository, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d := newDesk(t)
+			assignment := d.claim(t)
+			prepare(t, d)
+			if _, err := d.database.SubmitVerdict(t.Context(), assignment.VerdictToken, assignment.ReviewID, hold, other, time.Hour); err != nil {
+				t.Fatalf("the hold was refused: %v", err)
+			}
+			d.save(t, func(*facts.Snapshot) {})
+			d.wantHeld(t, storetest.Snapshot(7).Subject)
+		})
+	}
+}
+
+func TestAHoldCountsForTheCommitInEveryPullRequest(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	storetest.Offer(t, d.database, storetest.Snapshot(8))
+	first, second := d.claim(t), d.claim(t)
+	if err := d.deliver(t, first, review.Hold, review.LowRisk); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.deliver(t, second, review.Approve, review.LowRisk); !refusedWith(err, review.CommitHeld) {
+		t.Errorf("error = %v, want held", err)
+	}
+	d.wantHeld(t, second.Subject)
+	elsewhere := second.Subject
+	elsewhere.Repository = "acme/other"
+	if verdict, err := d.database.Verdict(t.Context(), elsewhere); err != nil || verdict != nil {
+		t.Errorf("verdict in another repository = %+v, %v", verdict, err)
 	}
 }

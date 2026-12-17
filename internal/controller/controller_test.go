@@ -824,7 +824,7 @@ func TestARestoredCommitLosesItsVerdictBeforeItIsDecided(t *testing.T) {
 	f.soaked(t)
 	lease := store.Lease{Name: "repository:" + repository, Owner: f.options.Owner}
 	subject := facts.Subject{Repository: repository, Number: 7, HeadSHA: head, BaseBranch: "main"}
-	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, review.Material{}, storetest.Sources); err != nil {
+	if err := database.AddReview(t.Context(), lease, facts.Snapshot{Subject: subject, Pushes: f.gitHub.pushes}, store.Prepared{}); err != nil {
 		t.Fatal(err)
 	}
 	runner, _, err := database.CreateRunnerToken(t.Context(), "runner")

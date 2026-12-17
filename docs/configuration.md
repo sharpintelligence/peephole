@@ -153,13 +153,13 @@ Without the patterns both tags must be the version itself, with or without a lea
 
 The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
-peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. The update goes to a person, without a review, when
+peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
 - no source is known, or it has no release for the new version,
-- a version in between has a tag and no release,
-- an image tag does not fit the pattern, or could follow later releases, such as `1.3` when there is a `1.3.1`,
+- a version in between has a tag and no release, or exists only with a suffix that is not a pre-release,
+- an image tag does not fit the pattern, such as `latest` or a nightly build,
 - there are more than 12 releases in between, or notes are empty or too long.
 
-A new digest for the same full version, such as `3.14.2-slim`, has no new release. No source is needed, and the reviewer is not asked about release notes. With a tag such as `latest` or `13` the version is not known, and a person is needed.
+A new digest under the same tag needs a source as well. Only then can peephole tell whether the tag still means the same release.
 
 The policy version in the log and in comments is the SHA-256 of the file.

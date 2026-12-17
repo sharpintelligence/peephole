@@ -104,13 +104,13 @@ CI runs the update's code before any of this. Give pull requests of the bot no s
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-Whatever code can establish is never asked. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. [Runners](runners.md#verdict) lists the questions that remain and why.
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. [Runners](runners.md#verdict) lists the questions that remain and why.
 
 If something a reviewer needs can never be complete, such as release notes nobody publishes, the change goes to a person with the reason `review-impossible` instead. A hold is final, so it should come from what a reviewer found and not from what was missing.
 
 The offer is withdrawn when another reason appears and returns when it is gone. A push, a new base branch or closing the pull request voids the review, its token and its approval. That includes a push that puts an earlier commit back. An approval that expired leads to a new review.
 
-A hold is different: it is final for its commit. The database refuses to open a review or record an approval for a commit that a reviewer has held, and a hold is always read before any approval.
+A hold is different: it is final for its commit, in every pull request of the repository. The database refuses to open a review or record an approval for a commit that a reviewer has held, and a hold is always read before any approval.
 
 A verdict can only add a reason to refuse: `verdict-holds`, or `verdict-high-risk` when the reviewer recommends a merge and still calls the risk high, which needs a person. The approvals of a runner whose token was revoked no longer count; its holds do. [Runners](runners.md) describes the interface.
 

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -24,18 +23,16 @@ const (
 	sourceUnknown  = "no repository is known that publishes the releases of an image"
 	sourcePrivate  = "the repository that publishes the releases of an image is not public"
 	tagUnreadable  = "the version cannot be read from an image tag"
-	tagMoves       = "an image tag may follow later releases, so its version is not known"
 	releaseAbsent  = "the source repository has no release for the new version"
+	onlySuffixed   = "a version between the old and the new one exists only with a suffix"
 	releaseSkipped = "a version between the old and the new one has a tag and no release"
 	notesTooMany   = "there are too many releases between the two versions"
 	tagsTooMany    = "the source repository has too many tags to find every release"
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
 
-	sameVersion = "an image changes only its digest and stays at the same version, so it has no new release and no release notes"
+	sameVersion = "an image changes only its digest, its tag is a full release of the source repository, and no longer version there could be meant by it"
 )
-
-var fullVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+`)
 
 // sourceOf returns the operator's mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
@@ -57,53 +54,69 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
 }
 
-func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
+// addNotes adds the notes of every release the new image can contain and the
+// old one did not. It reports whether the image provably stays at one release.
+func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) (same bool, err error) {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
-	if onlyDigest(update) && fullVersion.MatchString(update.NewVersion) {
-		return nil
-	}
 	source, known := d.sourceOf(update)
 	if !known {
 		miss(sourceUnknown)
-		return nil
+		return false, nil
 	}
 	public, err := d.GitHub.Public(ctx, repository, source.Repository)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
 		miss(sourcePrivate)
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
 	after, afterKnown := source.VersionOfImage(update.NewVersion)
 	if !beforeKnown || !afterKnown {
-		miss(tagUnreadable)
-		return nil
+		return false, d.addNamedRelease(ctx, repository, source, update, material)
 	}
-	tags, moves, err := d.tagsBetween(ctx, repository, source, before, after)
+	upstream, err := d.releasesBetween(ctx, repository, source, before, after)
 	if errors.Is(err, github.ErrIncomplete) {
 		miss(tagsTooMany)
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	if moves {
-		miss(tagMoves)
-		return nil
+	for _, version := range upstream.onlySuffixed {
+		material.Miss(review.NotesSection, onlySuffixed, update.Package+" "+version)
 	}
-	if len(tags) > maxNotesPerUpdate {
+	if len(upstream.releases) > maxNotesPerUpdate {
 		miss(notesTooMany)
-		return nil
+		return false, nil
 	}
-	found, err := d.addReleases(ctx, repository, source, update, tags, after, material)
+	newest, err := d.addReleases(ctx, repository, source, update, upstream.releases, after, material)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !found {
+	if !newest {
 		miss(releaseAbsent)
 	}
+	return onlyDigest(update) && newest && len(upstream.releases) == 1 && upstream.releases[0].name == after, nil
+}
+
+// addNamedRelease handles a tag that is not a plain version, such as a
+// release candidate. New content under it can only be judged when upstream
+// has a release of exactly this name.
+func (d *Desk) addNamedRelease(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, material *review.Material) error {
+	if onlyDigest(update) && source.ReleaseTag == "" {
+		name := strings.TrimPrefix(update.NewVersion, "v")
+		published, err := d.releaseOf(ctx, repository, source.Repository, []string{name, "v" + name})
+		if err != nil {
+			return err
+		}
+		if published != nil {
+			addNote(material, update, *published)
+			return nil
+		}
+	}
+	material.Miss(review.NotesSection, tagUnreadable, describe(update))
 	return nil
 }
 
@@ -111,13 +124,11 @@ func onlyDigest(update facts.Update) bool {
 	return update.OldVersion != "" && update.OldVersion == update.NewVersion
 }
 
-// establishSameVersions answers what only release notes could say when no
-// image changes its version. A version that is not known for certain has
-// already left a gap.
-func establishSameVersions(material *review.Material, updates []facts.Update) {
-	same := slices.DeleteFunc(slices.Clone(updates), func(update facts.Update) bool { return !onlyDigest(update) })
+// establishSameVersions answers what only release notes could say when every
+// image provably stays at its release, and otherwise names those that do.
+func establishSameVersions(material *review.Material, same []facts.Update, all int) {
 	var answer review.Reply
-	if len(same) == len(updates) {
+	if len(same) == all {
 		answer = review.No
 	}
 	for _, update := range same {
@@ -129,41 +140,90 @@ func establishSameVersions(material *review.Material, updates []facts.Update) {
 
 // release is one version of an upstream repository and the tags it has.
 type release struct {
-	version string
-	parsed  version.Version
-	tags    []string
+	name   string
+	parsed version.Version
+	tags   []string
 }
 
-// tagsBetween lists the versions after before, up to and including after,
-// newest first. Tags show which releases there should be. An image tag such as
-// 1.3 moves when there is also a 1.3.1.
-func (d *Desk) tagsBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string) (found []release, moves bool, err error) {
-	first, _ := version.Parse(before)
-	last, _ := version.Parse(after)
+// upstreamRange is what an upstream repository has between two versions.
+type upstreamRange struct {
+	releases     []release
+	onlySuffixed []string
+}
+
+// releasesBetween lists what the new image can contain, newest first: every
+// version after before up to after, and longer versions of after, because an
+// image tag such as 1.3 moves when there is a 1.3.1. When the version stays the
+// same, tags that add a suffix to it count as well. Tags show which releases
+// there should be.
+func (d *Desk) releasesBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string) (upstreamRange, error) {
+	var found upstreamRange
+	var suffixed []release
+	plainVersions := map[string]bool{}
 	for _, prefix := range source.ReleasePrefixes(commonStart(before, after)) {
 		tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
 		if err != nil {
-			return nil, false, err
+			return upstreamRange{}, err
 		}
 		for _, tag := range tags {
 			name, plain := source.VersionOfRelease(tag)
-			moves = moves || plain && strings.HasPrefix(name, after+".")
 			parsed, valid := version.Parse(name)
-			if !plain || !valid || name != after && (parsed.Compare(first) <= 0 || parsed.Compare(last) > 0) {
+			if !valid {
 				continue
 			}
-			index := slices.IndexFunc(found, func(known release) bool { return known.version == name })
-			if index < 0 {
-				found = append(found, release{version: name, parsed: parsed, tags: []string{tag}})
-			} else if !slices.Contains(found[index].tags, tag) {
-				found[index].tags = append(found[index].tags, tag)
+			if plain {
+				plainVersions[padded(name)] = true
+			}
+			switch rebuilt := before == after && name == after; {
+			case !within(name, parsed, before, after), !plain && isPrerelease(tag):
+			case plain:
+				found.releases = addTag(found.releases, name, parsed, tag)
+			case rebuilt:
+				found.releases = addTag(found.releases, tag, parsed, tag)
+			default:
+				suffixed = append(suffixed, release{name: name})
 			}
 		}
 	}
-	slices.SortFunc(found, func(a, b release) int {
-		return cmp.Or(b.parsed.Compare(a.parsed), strings.Compare(b.version, a.version))
-	})
-	return found, moves, nil
+	for _, candidate := range suffixed {
+		if !plainVersions[padded(candidate.name)] && !slices.Contains(found.onlySuffixed, candidate.name) {
+			found.onlySuffixed = append(found.onlySuffixed, candidate.name)
+		}
+	}
+	slices.SortFunc(found.releases, func(a, b release) int { return cmp.Or(b.parsed.Compare(a.parsed), strings.Compare(b.name, a.name)) })
+	return found, nil
+}
+
+func within(name string, parsed version.Version, before, after string) bool {
+	first, _ := version.Parse(before)
+	last, _ := version.Parse(after)
+	return name == after || strings.HasPrefix(name, after+".") || parsed.Compare(first) > 0 && parsed.Compare(last) <= 0
+}
+
+func addTag(releases []release, name string, parsed version.Version, tag string) []release {
+	index := slices.IndexFunc(releases, func(known release) bool { return known.name == name })
+	if index < 0 {
+		return append(releases, release{name: name, parsed: parsed, tags: []string{tag}})
+	}
+	if !slices.Contains(releases[index].tags, tag) {
+		releases[index].tags = append(releases[index].tags, tag)
+	}
+	return releases
+}
+
+// isPrerelease looks at what follows the version, whatever stands in front of it.
+func isPrerelease(tag string) bool {
+	start := strings.IndexAny(tag, "0123456789")
+	parsed, valid := version.Parse(tag[start:])
+	return valid && parsed.Prerelease()
+}
+
+// padded makes 1.8 and 1.8.0 the same version.
+func padded(name string) string {
+	for strings.HasSuffix(name, ".0") {
+		name = strings.TrimSuffix(name, ".0")
+	}
+	return name
 }
 
 // commonStart returns the leading numbers two versions share.
@@ -179,22 +239,27 @@ func commonStart(first, second string) string {
 	return strings.Join(shared, ".")
 }
 
-func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, versions []release, wanted string, material *review.Material) (foundWanted bool, err error) {
-	for _, candidate := range versions {
+// addReleases adds the notes of each release. It reports whether the newest
+// content the image can have is a release: the wanted version itself or, for a
+// tag that moves, one of its longer versions.
+func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, wanted string, material *review.Material) (newest bool, err error) {
+	longer := slices.ContainsFunc(releases, func(candidate release) bool { return strings.HasPrefix(candidate.name, wanted+".") })
+	for _, candidate := range releases {
 		published, err := d.releaseOf(ctx, repository, source.Repository, candidate.tags)
 		if err != nil {
 			return false, err
 		}
+		isWanted := candidate.name == wanted
 		if published == nil {
-			if candidate.version != wanted {
-				material.Miss(review.NotesSection, releaseSkipped, update.Package+" "+candidate.version)
+			if !isWanted || longer {
+				material.Miss(review.NotesSection, releaseSkipped, update.Package+" "+candidate.name)
 			}
 			continue
 		}
-		foundWanted = foundWanted || candidate.version == wanted
+		newest = newest || isWanted || strings.HasPrefix(candidate.name, wanted+".")
 		addNote(material, update, *published)
 	}
-	return foundWanted, nil
+	return newest, nil
 }
 
 func (d *Desk) releaseOf(ctx context.Context, repository, source string, tags []string) (*github.Release, error) {

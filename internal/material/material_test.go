@@ -30,6 +30,20 @@ type fakeGitHub struct {
 	private  map[string]bool
 	failures map[string]error
 	calls    int
+	base     string
+	merged   *github.MergeCommit
+	archives int
+}
+
+func (f *fakeGitHub) BranchHead(context.Context, string, string) (string, error) {
+	return f.base, f.failures["branch"]
+}
+
+func (f *fakeGitHub) MergeCommit(context.Context, string, int) (github.MergeCommit, error) {
+	if f.merged != nil {
+		return *f.merged, nil
+	}
+	return github.MergeCommit{SHA: "merged", Base: f.base}, f.failures["merge"]
 }
 
 func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
@@ -41,7 +55,11 @@ func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Co
 	return github.Comparison{Files: f.files}, f.failures["compare"]
 }
 
-func (f *fakeGitHub) Archive(context.Context, string, string) ([]byte, error) {
+func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error) {
+	if commit != "merged" {
+		return nil, errors.New("the files are not those of the merge")
+	}
+	f.archives++
 	return f.archive, f.failures["archive"]
 }
 
@@ -72,21 +90,36 @@ type fakeStore struct {
 	added     []review.Material
 	obstacles []review.Obstacle
 	err       error
+
+	voided     int
+	confirmErr error
 }
 
 func (f *fakeStore) SetOffered(_ context.Context, _ store.Lease, _ facts.Subject, offered bool) (store.ReviewState, error) {
 	f.offered = append(f.offered, offered)
-	if !offered {
+	if f.state.ReviewID == 0 && !offered {
 		return store.ReviewState{}, f.err
 	}
 	return f.state, f.err
 }
 
-func (f *fakeStore) AddReview(_ context.Context, _ store.Lease, _ facts.Snapshot, collected review.Material, sources string) error {
-	if sources != "digest" {
+func (f *fakeStore) AddReview(_ context.Context, _ store.Lease, _ facts.Snapshot, prepared store.Prepared) error {
+	if prepared.Sources != "digest" {
 		return errors.New("the sources are not recorded")
 	}
-	f.added = append(f.added, collected)
+	f.added = append(f.added, prepared.Material)
+	f.state = store.ReviewState{ReviewID: 1, Search: prepared.Search, BaseSHA: prepared.BaseSHA}
+	return nil
+}
+
+func (f *fakeStore) ConfirmSearch(_ context.Context, _ store.Lease, _ int64, baseSHA string) error {
+	f.state.BaseSHA = baseSHA
+	return f.confirmErr
+}
+
+func (f *fakeStore) VoidReview(context.Context, store.Lease, int64) error {
+	f.state = missing
+	f.voided++
 	return nil
 }
 
@@ -155,7 +188,11 @@ type result struct {
 func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	t.Helper()
 	reviews := &fakeStore{state: missing}
-	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates})
+	var files []string
+	for _, file := range gitHub.files {
+		files = append(files, file.Path)
+	}
+	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Files: files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,9 +277,7 @@ func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 		"old version unknown":   {web("", "1.2.5"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
 		"repository private":    {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, private: map[string]bool{"acme/web": true}}, "not public"},
 		"repository hidden":     {web("1.2.4", "1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"public": github.ErrNotFound}}, "not public"},
-		"moving tag":            {web("1.1", "1.2"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2": "x", "acme/web@v1.2.5": "five"}}, "may follow later releases"},
 		"digest of latest":      {web("latest", "latest"), &fakeGitHub{releases: good}, "cannot be read from an image tag"},
-		"digest of moving tag":  {web("1.2", "1.2"), &fakeGitHub{releases: map[string]string{"acme/web@v1.2": "x", "acme/web@v1.2.5": "five"}}, "may follow later releases"},
 		"digest, no such tag":   {web("1.2", "1.2"), &fakeGitHub{}, "no release for the new version"},
 		"digest without source": {image("docker.io/library/debian", "13", "13"), &fakeGitHub{}, "no repository is known"},
 	} {
@@ -264,24 +299,6 @@ func answered(collected review.Material, question review.Question) bool {
 	return slices.ContainsFunc(collected.Findings, func(finding review.Finding) bool { return finding.Question == question && finding.Answer == review.No })
 }
 
-func TestADigestOfTheSameVersionHasNoNewRelease(t *testing.T) {
-	t.Parallel()
-
-	for _, test := range []struct {
-		update facts.Update
-		notes  int
-	}{
-		{image("docker.io/library/python", "3.14.2-slim", "3.14.2-slim"), 0},
-		{image("quay.io/acme/web", "v1.2.5", "v1.2.5"), 0},
-		{image("quay.io/acme/web", "1.7", "1.7"), 1},
-	} {
-		found := collect(t, &fakeGitHub{releases: map[string]string{"acme/web@v1.7": "seven"}}, test.update)
-		if found.obstacles != "" || len(found.Gaps) != 0 || len(found.ReleaseNotes) != test.notes || !answered(found.Material, review.Migrations) || !answered(found.Material, review.BreakingChanges) {
-			t.Errorf("%s: findings %+v, obstacles %q", test.update.Package, found.Findings, found.obstacles)
-		}
-	}
-}
-
 func TestImagesOnGitHubNeedNoMapping(t *testing.T) {
 	t.Parallel()
 
@@ -299,7 +316,7 @@ func TestLimitsAreReported(t *testing.T) {
 		updates = append(updates, image(fmt.Sprintf("quay.io/acme/web-%d", index), "1.2.4", "1.2.5"))
 	}
 	updates = append(updates, image("ghcr.io/acme/web", "1.2.4", "1.2.5"))
-	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 150), "long": "acme/web" + strings.Repeat("x", 400)}
+	files := map[string]string{".gitattributes": "docs export-ignore", ".gitmodules": "[submodule]", "big.yaml": strings.Repeat("image: acme/web\n", 400), "long": "acme/web" + strings.Repeat("x", 1200)}
 	for index := range 70 {
 		files[fmt.Sprintf("deploy/%02d.yaml", index)] = strings.Repeat("image: acme/web "+strings.Repeat("y", 200)+"\n", 20)
 	}
@@ -310,7 +327,7 @@ func TestLimitsAreReported(t *testing.T) {
 	found := collect(t, gitHub, updates...)
 	for _, want := range []string{
 		"the diff: a file's diff is cut (big)", "the diff: a file's diff is cut (late)", "a file has no diff (image.png)", "too many updates to fetch release notes for all of them (quay.io/acme/web-20",
-		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that mentions an update is cut (long)", "leaves files out of its archive", "submodule",
+		"a file mentions an update on more lines than are shown (big.yaml)", "more files that mention an update", "a line that has to be read is cut (long)", "leaves files out of its archive", "submodule",
 	} {
 		if !strings.Contains(found.obstacles, want) {
 			t.Errorf("%q is not reported in\n%s", want, found.obstacles)
@@ -346,7 +363,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 
 	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{
 		"deploy/operator.yaml": "one\ntwo\n# moves together with the chart\nthree\n  image: ghcr.io/acme/operator:1.2.5\nfour\nfive\nsix\nseven",
-		"charts/values.yaml":   "tag: 1.2.4\r\n" + strings.Repeat("é", 400),
+		"charts/values.yaml":   "tag: 1.2.4\r\n" + strings.Repeat("é", 800),
 		"tests/digest_test.go": "sha256:OLD",
 		"unrelated.md":         "nothing",
 		"unrelated":            "\x00",
@@ -366,7 +383,7 @@ func TestMentionsShowWhereAPackageIsUsed(t *testing.T) {
 	if perFile["deploy/operator.yaml"] != 7 || perFile["repeated.txt"] != 50 || !slices.Contains(found.Mentions, review.Mention{Path: "deploy/operator.yaml", Line: 2, Text: "two"}) {
 		t.Errorf("mentions = %v", perFile)
 	}
-	if clipped := found.Mentions[1].Text; !strings.HasSuffix(clipped, "é…") || len(clipped) > 310 {
+	if clipped := found.Mentions[1].Text; !strings.HasSuffix(clipped, "é…") || len(clipped) > 1010 {
 		t.Errorf("long line = %q", clipped)
 	}
 }
@@ -410,7 +427,7 @@ func TestAFailureIsTriedAgainLater(t *testing.T) {
 	t.Parallel()
 
 	down := errors.New("down")
-	for _, step := range []string{"compare", "public", "tags", "release", "archive"} {
+	for _, step := range []string{"compare", "public", "tags", "release", "branch", "merge", "archive"} {
 		reviews := &fakeStore{state: missing}
 		gitHub, update := operator(&fakeGitHub{failures: map[string]error{step: down}})
 		gitHub.extra = []string{"acme/operator@v1.2.5"}
@@ -424,71 +441,92 @@ func TestAFailureIsTriedAgainLater(t *testing.T) {
 	}
 }
 
-func TestCodeLooksForWhatWasLeftBehind(t *testing.T) {
+func TestOldDigestsAreFoundAnywhere(t *testing.T) {
 	t.Parallel()
 
-	update := image("ghcr.io/acme/operator", "1.2.4", "1.2.5")
+	gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{"lock.txt": "x\nsha256:aaaa"})})
 	update.OldDigest, update.NewDigest = "sha256:aaaa", "sha256:bbbb"
-	digestOnly := update
-	digestOnly.NewVersion = "1.2.4"
-	retagged := update
-	retagged.OldDigest = retagged.NewDigest
-	const pin = "image: ghcr.io/acme/operator:1.2.5@sha256:bbbb"
-	diff := []change.File{{Path: "deploy.yaml", Patch: "@@ -1,3 +1,3 @@\n kind: Pod\n-image: ghcr.io/acme/operator:1.2.4@sha256:aaaa\n+" + pin + "\n name: x"}}
-	for name, test := range map[string]struct {
-		update   facts.Update
-		pinned   string
-		files    map[string]string
-		obstacle string
-		asked    bool
-	}{
-		"nothing else":             {update, pin, nil, "", false},
-		"old digest":               {update, pin, map[string]string{"old.yaml": "x\ndigest: sha256:aaaa"}, "old.yaml:2 still has the old content of ghcr.io/acme/operator", true},
-		"old tag":                  {update, pin, map[string]string{"old.yaml": "ghcr.io/acme/operator:1.2.4"}, "old.yaml:1 still has", true},
-		"longer tag":               {update, pin, map[string]string{"other.yaml": "ghcr.io/acme/operator:1.2.4-debug"}, "", true},
-		"other image":              {update, pin, map[string]string{"other.yaml": "my-ghcr.io/acme/operator:1.2.4"}, "", true},
-		"chart of the project":     {update, pin, map[string]string{"chart.yaml": "chart: operator\nversion: 0.9.0"}, "", true},
-		"old version in a test":    {update, pin, map[string]string{"test.py": "assert version == '1.2.4'"}, "", true},
-		"comment in the same file": {update, pin + "\nname: x\n\n\n\n\n\n# keep in step with the chart", nil, "", true},
-		"new digest of a version":  {digestOnly, strings.ReplaceAll(pin, "1.2.5", "1.2.4"), nil, "", false},
-		"same digest, new tag":     {retagged, pin, nil, "", false},
-		"short name":               {image("ghcr.io/acme/web", "1.2.4", "1.2.5"), pin, nil, "", true},
-		"short version":            {image("ghcr.io/acme/operator", "1.4", "1.5"), pin, nil, "", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			files := map[string]string{"deploy.yaml": "kind: Pod\n" + test.pinned, "README.md": "# unrelated"}
-			maps.Copy(files, test.files)
-			gitHub := &fakeGitHub{archive: pack(t, files), files: slices.Clone(diff), releases: map[string]string{
-				"acme/operator@v1.2.5": "five", "acme/operator@v1.5": "five", "acme/web@v1.2.5": "five",
-			}}
-			if test.pinned != pin {
-				gitHub.files[0].Patch = strings.ReplaceAll(diff[0].Patch, "1.2.5", "1.2.4")
-			}
-			found := collect(t, gitHub, test.update)
-			if !strings.Contains(found.obstacles, test.obstacle) || (test.obstacle == "") != (found.obstacles == "") {
-				t.Fatalf("obstacles = %q, want %q", found.obstacles, test.obstacle)
-			}
-			if test.obstacle != "" {
-				if last := found.decision.Reasons[len(found.decision.Reasons)-1]; last.Code != policy.PinLeftBehind {
-					t.Errorf("reason = %+v", last)
-				}
-				return
-			}
-			if asked := !answered(found.Material, review.CompanionPins); asked != test.asked {
-				t.Errorf("asked = %t, want %t; mentions %+v", asked, test.asked, found.Mentions)
-			}
-		})
+	found := collect(t, gitHub, update)
+	if last := found.decision.Reasons[len(found.decision.Reasons)-1]; last.Code != policy.PinLeftBehind || found.obstacles != "lock.txt:2 still has the old version of ghcr.io/acme/operator" {
+		t.Errorf("reason = %+v, obstacles %q", last, found.obstacles)
+	}
+	gitHub, update = operator(&fakeGitHub{archive: pack(t, map[string]string{"lock.txt": "x\nsha256:aaaa"})})
+	update.OldDigest, update.NewDigest = "sha256:aaaa", "sha256:aaaa"
+	if found := collect(t, gitHub, update); found.obstacles != "" {
+		t.Errorf("obstacles = %q for a digest that did not change", found.obstacles)
 	}
 }
 
 func TestMixedUpdatesAreStillAskedAbout(t *testing.T) {
 	t.Parallel()
 
-	gitHub := &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": "five"}}
-	found := collect(t, gitHub, image("quay.io/acme/web", "1.2.4", "1.2.5"), image("docker.io/library/python", "3.14.2", "3.14.2"))
-	if found.obstacles != "" || len(found.Findings) != 2 || answered(found.Material, review.Migrations) || found.Findings[0].Detail != "docker.io/library/python 3.14.2" {
+	gitHub := &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": "five", "acme/api@v3.1.0": "api"}}
+	found := collect(t, gitHub, image("quay.io/acme/web", "1.2.4", "1.2.5"), image("ghcr.io/acme/api", "3.1.0", "3.1.0"))
+	if found.obstacles != "" || len(found.Findings) != 2 || answered(found.Material, review.Migrations) || found.Findings[0].Detail != "ghcr.io/acme/api 3.1.0" {
 		t.Errorf("findings = %+v, obstacles %q", found.Findings, found.obstacles)
+	}
+}
+
+func TestTheRepositoryIsSearchedAgainWhenTheBaseMoves(t *testing.T) {
+	t.Parallel()
+
+	approved := policy.Decision{Outcome: policy.Merge}
+	const pin = "image: ghcr.io/acme/operator:1.2.5"
+	for name, test := range map[string]struct {
+		decision policy.Decision
+		change   func(*fakeGitHub, *fakeStore)
+		outcome  policy.Outcome
+		voided   int
+		archives int
+		failed   bool
+	}{
+		"base did not move":    {approved, func(*fakeGitHub, *fakeStore) {}, policy.Merge, 0, 1, false},
+		"base moved elsewhere": {approved, func(g *fakeGitHub, _ *fakeStore) { g.base = "b2" }, policy.Merge, 0, 2, false},
+		"old pin arrived": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.archive = "b2", pack(t, map[string]string{"a.yaml": pin, "b.yaml": "image: ghcr.io/acme/operator:1.2.4"})
+		}, policy.Hold, 1, 2, false},
+		"comment arrived": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.archive = "b2", pack(t, map[string]string{"a.yaml": "# hold operator back\n" + pin})
+		}, policy.Hold, 1, 2, false},
+		"still waiting, changed": {waiting, func(g *fakeGitHub, _ *fakeStore) { g.base, g.archive = "b2", pack(t, nil) }, "", 1, 2, false},
+		"trial merge is behind": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.merged = "b2", &github.MergeCommit{SHA: "merged", Base: "b1"}
+		}, policy.Hold, 0, 1, true},
+		"trial merge of old head": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.merged = "b2", &github.MergeCommit{SHA: "merged", Base: "b2", Head: "old"}
+		}, policy.Hold, 0, 1, true},
+		"no trial merge": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.failures = "b2", map[string]error{"merge": errors.New("none")}
+		}, policy.Hold, 0, 1, true},
+		"branch unknown": {approved, func(g *fakeGitHub, _ *fakeStore) { g.failures = map[string]error{"branch": errors.New("down")} }, policy.Hold, 0, 1, true},
+		"files unreadable": {approved, func(g *fakeGitHub, _ *fakeStore) {
+			g.base, g.failures = "b2", map[string]error{"archive": errors.New("down")}
+		}, policy.Hold, 0, 2, true},
+		"not confirmed":  {approved, func(g *fakeGitHub, s *fakeStore) { g.base, s.confirmErr = "b2", errors.New("down") }, policy.Hold, 0, 2, true},
+		"review unknown": {approved, func(_ *fakeGitHub, s *fakeStore) { s.state = store.ReviewState{} }, policy.Hold, 0, 1, false},
+		"store down":     {approved, func(_ *fakeGitHub, s *fakeStore) { s.err = errors.New("down") }, policy.Hold, 0, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub, update := operator(&fakeGitHub{base: "b1", archive: pack(t, map[string]string{"a.yaml": pin})})
+			reviews := &fakeStore{state: missing}
+			desk := newDesk(t, gitHub, reviews)
+			snapshot := facts.Snapshot{Updates: []facts.Update{update}}
+			if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+				t.Fatalf("%d reviews, %v", len(reviews.added), err)
+			}
+			test.change(gitHub, reviews)
+			decision, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot)
+			if decision.Outcome != test.outcome || (err != nil) != test.failed || reviews.voided != test.voided || gitHub.archives != test.archives {
+				t.Errorf("outcome %q, error %v, %d voided, %d searches", decision.Outcome, err, reviews.voided, gitHub.archives)
+			}
+			if test.failed || test.voided > 0 {
+				return
+			}
+			if _, err := desk.Offer(t.Context(), store.Lease{}, test.decision, snapshot); err != nil || gitHub.archives != test.archives {
+				t.Errorf("searched again without a reason: %d, %v", gitHub.archives, err)
+			}
+		})
 	}
 }

@@ -93,3 +93,29 @@ func TestReleaseSourcesDigestFollowsTheList(t *testing.T) {
 		t.Error("the digest does not follow the list")
 	}
 }
+
+func TestVersionsInReleaseTags(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		pattern, tag, version string
+		plain                 bool
+	}{
+		{"", "v1.2.3", "1.2.3", true},
+		{"", "1.2.3", "1.2.3", true},
+		{"", "v1.2.3-hotfix1", "1.2.3", false},
+		{"", "nightly", "", false},
+		{"release-{version}", "release-1.2", "1.2", true},
+		{"release-{version}", "v1.2", "", false},
+		{"{version}-ce", "1.2-ce", "1.2", true},
+		{"{version}-ce", "1.2-ee", "1.2", false},
+	} {
+		source := policy.ReleaseSource{ReleaseTag: test.pattern}
+		if found, plain := source.VersionOfRelease(test.tag); found != test.version || plain != test.plain {
+			t.Errorf("%q in %q = %q, %t", test.pattern, test.tag, found, plain)
+		}
+	}
+	if prefixes := (policy.ReleaseSource{ReleaseTag: "release-{version}"}).ReleasePrefixes("1.2"); len(prefixes) != 1 || prefixes[0] != "release-1.2" {
+		t.Errorf("prefixes = %v", prefixes)
+	}
+}

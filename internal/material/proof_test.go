@@ -1,0 +1,138 @@
+package material_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+func TestADigestIsTheSameVersionOnlyWhenProven(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		update   facts.Update
+		upstream []string
+		obstacle string
+		asked    bool
+		notes    int
+	}{
+		"full release":               {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"v1.2.3", "v1.2.4"}, "", false, 1},
+		"longer versions exist":      {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"1.2.3", "1.2.3.10", "1.2.3.11"}, "", true, 3},
+		"moving tag, no release":     {image("quay.io/acme/web", "1.2", "1.2"), []string{"v1.2.0", "v1.2.1", "v1.3.0"}, "", true, 2},
+		"security rebuild exists":    {image("quay.io/acme/web", "1.2.3", "1.2.3"), []string{"v1.2.3", "v1.2.3-hotfix1"}, "", true, 2},
+		"release candidate":          {image("quay.io/acme/web", "1.2.3-rc.1", "1.2.3-rc.1"), []string{"v1.2.3-rc.1"}, "", true, 1},
+		"nightly":                    {image("quay.io/acme/web", "1.2.3-nightly", "1.2.3-nightly"), []string{"v1.2.3"}, "cannot be read from an image tag", false, 0},
+		"development":                {image("quay.io/acme/web", "0.0.0-dev", "0.0.0-dev"), nil, "cannot be read from an image tag", false, 0},
+		"no such release":            {image("quay.io/acme/web", "1.2.3", "1.2.3"), nil, "no release for the new version", false, 0},
+		"no source":                  {image("docker.io/acme/web", "1.2.3", "1.2.3"), nil, "no repository is known", false, 0},
+		"version changes to a short": {image("quay.io/acme/web", "1.2", "1.3"), []string{"v1.2.9", "v1.3.0", "v1.3.1"}, "", true, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			releases := map[string]string{}
+			for _, tag := range test.upstream {
+				releases["acme/web@"+tag] = "notes of " + tag
+			}
+			found := collect(t, &fakeGitHub{releases: releases}, test.update)
+			if !strings.Contains(found.obstacles, test.obstacle) || (test.obstacle == "") != (found.obstacles == "") {
+				t.Fatalf("obstacles = %q, want %q", found.obstacles, test.obstacle)
+			}
+			if test.obstacle != "" {
+				return
+			}
+			if asked := !answered(found.Material, review.Migrations); asked != test.asked || len(found.ReleaseNotes) != test.notes {
+				t.Errorf("asked = %t with %d notes, want %t with %d", asked, len(found.ReleaseNotes), test.asked, test.notes)
+			}
+		})
+	}
+}
+
+func TestVersionsThatExistOnlyWithASuffixAreAGap(t *testing.T) {
+	t.Parallel()
+
+	for tag, gap := range map[string]bool{"v1.2.4-hotfix1": true, "v1.2.4+build7": true, "v1.2.4-rc.1": false, "v1.2.5-hotfix1": false, "v1.2.3-hotfix1": false, "v1.2.6-hotfix1": false, "nightly": false} {
+		gitHub := &fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": "five"}, extra: []string{"acme/web@v1.2.3", "acme/web@" + tag}}
+		found := collect(t, gitHub, image("quay.io/acme/web", "1.2.3", "1.2.5"))
+		if got := strings.Contains(found.obstacles, "only with a suffix"); got != gap || !gap && found.obstacles != "" {
+			t.Errorf("%s: obstacles = %q", tag, found.obstacles)
+		}
+	}
+}
+
+func TestLeftoversAreFoundInEverySpelling(t *testing.T) {
+	t.Parallel()
+
+	update := image("docker.io/library/nginx", "1.29.1-alpine", "1.29.2-alpine")
+	for name, test := range map[string]struct {
+		path, text string
+		left       bool
+	}{
+		"short name":         {"a/pod.txt", "run nginx:1.29.1-alpine now", true},
+		"alias":              {"a/x.yaml", "image: index.docker.io/library/nginx:1.29.1-alpine", true},
+		"split":              {"a/values.yaml", "web:\n  image:\n    repository: nginx\n    tag: 1.29.1-alpine", true},
+		"split, registry":    {"a/values.yaml", "image: {registry: docker.io, repository: library/nginx, tag: 1.29.1-alpine}", true},
+		"kustomize":          {"a/kustomization.yaml", "images:\n  - name: web\n    newName: nginx\n    newTag: 1.29.1-alpine", true},
+		"quoted":             {"a/x.json", `{"image": "nginx:1.29.1-alpine"}`, true},
+		"new tag":            {"a/x.yaml", "image: nginx:1.29.2-alpine", false},
+		"other flavour":      {"a/x.yaml", "image: nginx:1.29.1", false},
+		"another image":      {"a/x.yaml", "image: acme/nginx:1.29.1-alpine", false},
+		"part of a name":     {"a/x.yaml", "image: my-nginx:1.29.1-alpine", false},
+		"split, other image": {"a/values.yaml", "image: {repository: acme/nginx, tag: 1.29.1-alpine}", false},
+	} {
+		gitHub := &fakeGitHub{archive: pack(t, map[string]string{test.path: test.text}), releases: map[string]string{"nginx/nginx@release-1.29.2": "two"}}
+		found := collect(t, gitHub, update)
+		if left := strings.Contains(found.obstacles, "still"); left != test.left || !left && found.obstacles != "" {
+			t.Errorf("%s: obstacles = %q", name, found.obstacles)
+		}
+	}
+}
+
+func TestTheReviewerSeesWhatMayBelongTogether(t *testing.T) {
+	t.Parallel()
+
+	const pin = "image: ghcr.io/acme/controller:1.2.4@sha256:bbbb"
+	for name, test := range map[string]struct{ text, want string }{
+		"sibling image":      {"a: {" + pin + "}\n\n\n\n\n\nwebhook: ghcr.io/acme/webhook:0.9.0", "ghcr.io/acme/webhook:0.9.0"},
+		"chart":              {pin + "\n\n\n\n\n\nchart: acme-stack\nchartVersion: 0.22.1", "chartVersion: 0.22.1"},
+		"rest of the line":   {`- {version: 1.2.3, ` + pin + `}`, "version: 1.2.3"},
+		"comment far away":   {pin + strings.Repeat("\n", 60) + "# keep in step with the chart", "keep in step"},
+		"comment at the end": {pin + "\nargs: " + strings.Repeat("x", 600) + " # keep in step", "keep in step"},
+	} {
+		gitHub := &fakeGitHub{
+			archive: pack(t, map[string]string{"deploy.yaml": test.text}), files: []change.File{{Path: "deploy.yaml", Patch: "@@ -1 +1 @@\n-x\n+y"}},
+			releases: map[string]string{"acme/controller@v1.2.4": "four"},
+		}
+		found := collect(t, gitHub, image("ghcr.io/acme/controller", "1.2.3", "1.2.4"))
+		var shown strings.Builder
+		for _, mention := range found.Mentions {
+			shown.WriteString(mention.Text + "\n")
+		}
+		if found.obstacles != "" || answered(found.Material, review.CompanionPins) || !strings.Contains(shown.String(), test.want) {
+			t.Errorf("%s: answered by code %t, obstacles %q, shown\n%s", name, answered(found.Material, review.CompanionPins), found.obstacles, shown.String())
+		}
+	}
+}
+
+func TestOtherImagesOfThePublisherAreShownNearby(t *testing.T) {
+	t.Parallel()
+
+	gitHub := &fakeGitHub{
+		archive: pack(t, map[string]string{
+			"stack/controller.yaml": "image: ghcr.io/acme/controller:1.2.4", "stack/webhook.yaml": "image: ghcr.io/acme/webhook:0.9.0", "other/app.yaml": "image: ghcr.io/acme/app:3.0.0",
+		}),
+		files: []change.File{{Path: "stack/controller.yaml", Patch: "+x"}}, releases: map[string]string{"acme/controller@v1.2.4": "four"},
+	}
+	found := collect(t, gitHub, image("ghcr.io/acme/controller", "1.2.3", "1.2.4"))
+	var shown []string
+	for _, mention := range found.Mentions {
+		shown = append(shown, mention.Path)
+	}
+	if want := []string{"stack/controller.yaml", "stack/webhook.yaml"}; !slices.Equal(shown, want) {
+		t.Errorf("shown = %v, want %v", shown, want)
+	}
+}

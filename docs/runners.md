@@ -4,7 +4,7 @@ A runner lets something outside peephole review an update: a model, an agent in 
 
 A verdict cannot merge anything. It can hold an update or stop objecting to one that the code checks already accept.
 
-A hold is final for its commit, and so is a verdict with `risk: high`. No later review, expiry, revoked token or restored branch undoes it. Only a new commit is reviewed again. If a person disagrees with a hold, they merge the update themselves or have the bot push a new commit.
+A hold is final for its commit in that repository, whichever pull request carries it, and so is a verdict with `risk: high`. No later review, expiry, revoked token or restored branch undoes it. A hold that arrives after the pull request moved or closed is kept, and counts when that commit is the head again. Only a new commit is reviewed again. If a person disagrees with a hold, they merge the update themselves or have the bot push a new commit.
 
 ## Quick start
 
@@ -103,14 +103,16 @@ printf '%s' "$answers" | jq --arg head "$PEEPHOLE_HEAD_SHA" '
 | `claims` | `text`, up to 600 characters, and up to 10 `sources` |
 | `unchecked` | What could not be checked: up to 50 entries. May be empty, must be present. |
 
-Everything code can establish is a check and not a question. These remain:
+What code can prove is a check and not a question. These remain:
 
 | Question | Asked | Allows a merge | Why code cannot answer it |
 | --- | --- | --- | --- |
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
-| `migrations`: does it need a migration or another step that cannot be undone? | if a version changes | `no` | Only release notes say so |
-| `breaking_changes`: does a breaking change touch this repository's configuration? | if a version changes | `no` | It takes release notes and this repository's configuration together |
-| `companion_pins`: must something else move with it and was left behind? | if anything else names the image or its old version, or a file with a changed pin has a comment | `no` | Which things belong together is said in words or known from their names |
+| `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
+| `migrations`: does it need a migration or another step that cannot be undone? | unless every image provably stays at its release | `no` | Only release notes say so |
+| `breaking_changes`: does a breaking change touch this repository's configuration? | unless every image provably stays at its release | `no` | It takes release notes and this repository's configuration together |
+
+An image provably stays at its release when only its digest changes, its tag is the version of a release of the [source repository](configuration.md#release-sources), and that repository has no longer or suffixed version the tag could also mean.
 
 The format is strict: an unknown, missing, misspelled or repeated field is refused. The [JSON Schema](../internal/review/verdict.schema.json) is part of the bundle directory.
 
@@ -145,7 +147,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
       "release_notes": [{"package": "ghcr.io/acme/web", "version": "v1.2.4", "url": "https://…", "text": "…"}],
       "mentions": [{"path": "deploy/web.yaml", "line": 12, "text": "image: …"}],
       "gaps": [],
-      "findings": [{"question": "companion_pins", "answer": "no", "text": "apart from the changed pins no line names …"}]
+      "findings": []
     },
     "questions": [{"question": "should_exist", "prompt": "…", "incomplete": []}]
   }
@@ -156,16 +158,18 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 {"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z"}
 ```
 
-`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository near the package's name, its old version or its old digest. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. `material` is text to read: the diff, the GitHub release notes of every version in between, and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
 
 ### When something is missing
 
 Some updates are not offered at all and go to a person:
 
-- `pin-left-behind`: something in the repository still pins the old digest or the old tag of an updated image. Code finds that by itself.
+- `pin-left-behind`: the old digest still stands somewhere, or an image is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping.
 - `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing or cut [release notes](configuration.md#release-sources), a diff that is cut, and files that mention the update but may hold secrets, are not text or are too long, as well as submodules.
 
 peephole looks again after six hours.
+
+When the base branch moves, the repository is searched again: at the next poll for a review that waits, and always before an approval counts. If the result differs from what the reviewer was shown, the review and its approval are void and the update is reviewed again.
 
 `gaps` lists what is missing, and each question names what concerns it in `incomplete`. Both are empty in a review that is offered, unless something changed since. A question with an entry in `incomplete` cannot support `merge`, and its prompt says so outside the untrusted text.
 
@@ -175,7 +179,7 @@ peephole looks again after six hours.
 | `migrations` | `release_notes` |
 | `companion_pins` | `diff`, `mentions` |
 
-`findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. An image that changes only its digest, for example, has no release notes, so `migrations` and `breaking_changes` are answered.
+`findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release.
 
 If GitHub does not answer, nothing is offered until it does.
 
@@ -198,8 +202,8 @@ A refusal changes nothing, except that `head-moved` also voids the review:
 | 409 | `too-many-claims` | The runner holds as many reviews as it may |
 | 409 | `token-used` | A verdict was already recorded with this token |
 | 409 | `wrong-commit` | `head_sha` is not the commit under review |
-| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed, or the claim was ended |
-| 409 | `commit-held` | Another review already holds this commit |
+| 409 | `head-moved`, `review-void` | The pull request was pushed to, got another base or was closed, or the claim was ended. A hold is still accepted. |
+| 409 | `commit-held` | A reviewer already holds this commit |
 | 413 | `too-large` | More than 256 KiB |
 | 422 | `malformed` | The verdict does not fit the schema |
 | 422 | `unsupported-merge` | `merge` without a checked answer that allows it, or with incomplete material |

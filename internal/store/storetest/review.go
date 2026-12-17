@@ -53,7 +53,7 @@ func Offer(tb testing.TB, database *store.Store, snapshot facts.Snapshot) {
 		Mentions:     []review.Mention{{Path: "deploy/web.yaml", Line: 1, Text: "image: web:1.2.4"}},
 		Gaps:         []review.Gap{}, Findings: []review.Finding{},
 	}
-	if err := database.AddReview(tb.Context(), lease, snapshot, material, Sources); err != nil {
+	if err := database.AddReview(tb.Context(), lease, snapshot, store.Prepared{Material: material, Sources: Sources, Search: "shown", BaseSHA: "base"}); err != nil {
 		tb.Fatal(err)
 	}
 }

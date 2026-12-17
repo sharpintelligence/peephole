@@ -20,6 +20,8 @@ CREATE TABLE reviews (
     material jsonb,
     obstacles jsonb NOT NULL DEFAULT '[]',
     sources text NOT NULL DEFAULT '',
+    base_sha text NOT NULL DEFAULT '',
+    search text NOT NULL DEFAULT '',
     attempts integer NOT NULL DEFAULT 0,
     last_claimed_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -54,7 +56,7 @@ CREATE TABLE verdicts (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     review_id bigint NOT NULL REFERENCES reviews (id),
     claim_id bigint NOT NULL UNIQUE REFERENCES review_claims (id),
-    pull_request_id bigint NOT NULL REFERENCES pull_requests (id),
+    repository text NOT NULL,
     head_sha text NOT NULL,
     holds boolean NOT NULL,
     report jsonb NOT NULL,
@@ -63,27 +65,47 @@ CREATE TABLE verdicts (
     CHECK (holds = (report->>'recommendation' IS DISTINCT FROM 'merge' OR report->>'risk' IS NOT DISTINCT FROM 'high'))
 );
 
-CREATE INDEX verdicts_by_commit ON verdicts (pull_request_id, head_sha, holds DESC, id DESC);
+CREATE INDEX verdicts_by_review ON verdicts (review_id);
+CREATE INDEX verdicts_by_commit ON verdicts (repository, head_sha, holds DESC, id DESC);
 
-CREATE FUNCTION refuse_merge_of_held_commit() RETURNS trigger
+CREATE FUNCTION refuse_held_commit(of_repository text, commit text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM 1 FROM pull_requests WHERE id = NEW.pull_request_id FOR UPDATE;
-    IF EXISTS (SELECT 1 FROM verdicts WHERE pull_request_id = NEW.pull_request_id AND head_sha = NEW.head_sha AND holds) THEN
-        RAISE EXCEPTION 'a reviewer holds commit %, which is final', NEW.head_sha
+    PERFORM pg_advisory_xact_lock(hashtextextended(of_repository || ' ' || commit, 0));
+    IF EXISTS (SELECT 1 FROM verdicts WHERE repository = of_repository AND head_sha = commit AND holds) THEN
+        RAISE EXCEPTION 'a reviewer holds commit %, which is final', commit
             USING ERRCODE = 'restrict_violation';
     END IF;
+END;
+$$;
+
+CREATE FUNCTION check_new_verdict() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.holds THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended(NEW.repository || ' ' || NEW.head_sha, 0));
+    ELSE
+        PERFORM refuse_held_commit(NEW.repository, NEW.head_sha);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION check_new_review() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM refuse_held_commit(repository, NEW.head_sha) FROM pull_requests WHERE id = NEW.pull_request_id;
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER verdicts_after_a_hold
     BEFORE INSERT ON verdicts
-    FOR EACH ROW WHEN (NOT NEW.holds) EXECUTE FUNCTION refuse_merge_of_held_commit();
+    FOR EACH ROW EXECUTE FUNCTION check_new_verdict();
 
 CREATE TRIGGER reviews_after_a_hold
     BEFORE INSERT ON reviews
-    FOR EACH ROW EXECUTE FUNCTION refuse_merge_of_held_commit();
+    FOR EACH ROW EXECUTE FUNCTION check_new_review();
 
 CREATE FUNCTION refuse_verdict_change() RETURNS trigger
 LANGUAGE plpgsql AS $$

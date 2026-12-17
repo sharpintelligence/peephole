@@ -191,7 +191,7 @@ func TestReviewsNeedTheLease(t *testing.T) {
 	if _, err := d.database.SetOffered(t.Context(), lost, storetest.Snapshot(7).Subject, true); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("error = %v", err)
 	}
-	if err := d.database.AddReview(t.Context(), lost, storetest.Snapshot(7), review.Material{}, storetest.Sources); !errors.Is(err, store.ErrLeaseLost) {
+	if err := d.database.AddReview(t.Context(), lost, storetest.Snapshot(7), store.Prepared{}); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -353,7 +353,7 @@ func TestVerdictsCannotBeRewritten(t *testing.T) {
 	}
 	for _, statement := range []string{
 		`UPDATE verdicts SET holds = false, report = '{"recommendation": "merge"}'`, `DELETE FROM verdicts`, `TRUNCATE verdicts`,
-		`INSERT INTO verdicts (review_id, claim_id, pull_request_id, head_sha, holds, report, expires_at) SELECT review_id, claim_id + 1, pull_request_id, head_sha, false, '{"recommendation": "merge"}', expires_at FROM verdicts`,
+		`INSERT INTO verdicts (review_id, claim_id, repository, head_sha, holds, report, expires_at) SELECT review_id, claim_id + 1, repository, head_sha, false, '{"recommendation": "merge"}', expires_at FROM verdicts`,
 		`INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, material) SELECT pull_request_id, head_sha, base_branch, pushed_at, '{}' FROM reviews`,
 	} {
 		var failure *pgconn.PgError
@@ -378,5 +378,48 @@ func TestIncompleteMaterialCannotSupportAMerge(t *testing.T) {
 		if err := d.deliver(t, assignment, recommendation, review.LowRisk); refusedWith(err, review.UnsupportedMerge) != want || !want && err != nil {
 			t.Errorf("%s: error = %v", recommendation, err)
 		}
+	}
+}
+
+func TestTheStateOfAReviewIsKnown(t *testing.T) {
+	t.Parallel()
+
+	d := newDesk(t)
+	lease, subject := storetest.Lease(t, d.database), storetest.Snapshot(7).Subject
+	state := func(offered bool) store.ReviewState {
+		t.Helper()
+		found, err := d.database.SetOffered(t.Context(), lease, subject, offered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if got := state(true); got.ReviewID != 1 || got.Search != "shown" || got.BaseSHA != "base" || got.Missing {
+		t.Errorf("pending: state = %+v", got)
+	}
+	if err := d.submit(t, d.claim(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.database.ConfirmSearch(t.Context(), lease, 1, "newer"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(false); got.ReviewID != 1 || got.BaseSHA != "newer" || got.Missing {
+		t.Errorf("approved: state = %+v", got)
+	}
+	if err := d.database.VoidReview(t.Context(), lease, 1); err != nil {
+		t.Fatal(err)
+	}
+	if verdict, err := d.database.Verdict(t.Context(), subject); err != nil || verdict != nil {
+		t.Errorf("verdict = %+v, %v after its review was voided", verdict, err)
+	}
+	if got := state(true); !got.Missing || got.ReviewID != 0 {
+		t.Errorf("void: state = %+v", got)
+	}
+	lost := store.Lease{Name: lease.Name, Owner: "other"}
+	if err := d.database.ConfirmSearch(t.Context(), lost, 1, "x"); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("error = %v", err)
+	}
+	if err := d.database.VoidReview(t.Context(), lost, 1); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("error = %v", err)
 	}
 }

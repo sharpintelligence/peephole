@@ -266,12 +266,15 @@ func (s *service) record(request exchange) (review.Receipt, error) {
 		return review.Receipt{}, err
 	}
 	defer done()
-	live, err := s.GitHub.PullRequest(ctx, subject.Repository, subject.Number)
-	if err != nil {
-		s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)
-		return review.Receipt{}, review.Refuse(review.HeadUnknown, "GitHub did not say what the head is, try again")
+	var head store.LiveHead
+	if !report.Holds() && !claim.Void {
+		live, err := s.GitHub.PullRequest(ctx, subject.Repository, subject.Number)
+		if err != nil {
+			s.Logger.WarnContext(ctx, "head not read before recording a verdict", "review", id, "error", err)
+			return review.Receipt{}, review.Refuse(review.HeadUnknown, "GitHub did not say what the head is, try again")
+		}
+		head = store.LiveHead{HeadSHA: live.HeadSHA, BaseBranch: live.BaseBranch, Open: live.Open}
 	}
-	head := store.LiveHead{HeadSHA: live.HeadSHA, BaseBranch: live.BaseBranch, Open: live.Open}
 	expiresAt, err := s.Store.SubmitVerdict(ctx, request.secret, id, report, head, s.VerdictLifetime)
 	if err != nil {
 		return review.Receipt{}, err

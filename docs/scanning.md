@@ -83,8 +83,8 @@ When a tag such as `ubuntu:24.04` or a distroless `nonroot` gets new content, no
 | Packages | Each one is still there, with the same or a higher version in the order of `dpkg` or `apk`, the same epoch and the same first two numbers. A distribution keeps those within a release, so a package that moves further probably comes from elsewhere. Exceptions are versions that are dates, and systemd, whose second number counts fixes. Other kinds, such as pip or npm packages and single programs, have no such order, so their version must be the same. New packages are fine and are named. |
 | Programs | None is gone |
 | Configuration | Every entry is the same, and peephole knows all of them in exactly this spelling. Harmless: `created`, `container`, `docker_version`, `config.Hostname`, `config.Image`, and the labels `org.opencontainers.image.created`, `.revision` and `.base.digest` |
-| Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Type, mode and owner are the same as before. A file that is gone is not in the package database any more. |
-| Links of updated packages | A new target is an ordinary file that the same package lists with its checksum, in the directory of the old target, which was a file of that package too. This is how `libz.so.1` moves from `libz.so.1.3.1` to `libz.so.1.3.2`. A new link leads to such a file in its own directory. |
+| Files of updated packages | Each has the checksum its package database lists. The same package owned it before, or it is new and stands below `/usr`, `/bin`, `/sbin` or `/lib` without setuid or setgid. Type, mode and owner are the same as before. A file that is gone is not in the package database any more. Every file it lists is there, unless the same package already listed it without its being there, or it stands below `/usr/share/doc`, `man`, `info`, `locale` or `lintian`, which small images leave out. |
+| Links of updated packages | A new target is an ordinary file that the same package lists with its checksum, in the directory of the old target, which was a file of that package too. Its name begins with that of the link. This is how `libz.so.1` moves from `libz.so.1.3.1` to `libz.so.1.3.2`. A new link leads to such a file in its own directory. |
 | Links | None leads nowhere that led somewhere before |
 | Devices, pipes and sockets | There are none. Nobody knows what is behind them. |
 | Other files | Every file is the same, or on the list below |
@@ -199,7 +199,8 @@ These fields serve the comparison of [new content under the same tag](#new-conte
   | `properties` | Another type, mode or owner |
   | `claimed` | Belonged to another package or to none before, and now to one that has another version |
   | `unlisted` | Belongs to a package that has another version, and does not have the checksum the package database lists |
-  | `redirected` | A link of an updated package that leads to anything but a file of the same package, or any link that leads nowhere now |
+  | `redirected` | A link of an updated package that leads to anything but a file of the same package whose name begins with its own, or any link that leads nowhere now |
+  | `missing` | An updated package lists it, and neither image has it |
   | `text`, `added-text` | Text before and after, or new and text: no control characters, no `#!` |
   | `archive`, `added-archive`, `gone-archive` | `/var/log/apt/eipp.log.xz` is an xz archive of text before and after, or where it exists |
   | `added-empty`, `gone-empty` | `/var/cache/debconf/tmp.ci` comes or goes, as an empty directory with the owner and mode Debian gives it |

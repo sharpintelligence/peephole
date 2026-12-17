@@ -39,6 +39,7 @@ comments:
 | `reviews.verdict_lifetime` | `14d` | How long an approval counts, `1h` to `60d`. It should outlast your longest soak. A hold never expires. |
 | `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
+| `report.*` | off | The weekly report: an issue and a webhook. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
 ### GitHub credentials
@@ -76,6 +77,8 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Contents | read | Commits, changed files, who pushed to the branch; with `reviews.enabled` all files of the head commit |
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
+
+The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions-and-privacy).
 
 Never give peephole write access to contents. It has no use for it.
 

@@ -66,7 +66,7 @@ func newEntry(decision policy.Decision, snapshot facts.Snapshot, build string) (
 	if encoded.reasons, err = encode(decision.Reasons); err != nil {
 		return entry{}, err
 	}
-	if encoded.facts, err = encode(snapshot); err != nil {
+	if encoded.facts, err = encode(withLists(snapshot)); err != nil {
 		return entry{}, err
 	}
 	if decision.Verdict != nil {

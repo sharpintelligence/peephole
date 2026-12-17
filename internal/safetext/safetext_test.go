@@ -47,3 +47,28 @@ func ExampleCode() {
 	// `merge me ' @octocat`
 	// `(empty)`
 }
+
+func TestLinkOnlyPointsAtWebAddresses(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ text, address, want string }{
+		{"a#1", "https://github.example/a/pull/1", "[`a#1`](https://github.example/a/pull/1)"},
+		{"a", "http://github.example/a", "[`a`](http://github.example/a)"},
+		{"a", "https://x.example/a(b)", "[`a`](https://x.example/a%28b%29)"},
+		{"a", "https://x.example/a?q=[1]&r=<2>", "[`a`](https://x.example/a?q=%5B1%5D&r=%3C2%3E)"},
+		{"a", "https://x.example/a`b", "[`a`](https://x.example/a%60b)"},
+		{"a", "javascript:alert(1)", "`a`"},
+		{"a", "https://user:pass@x.example/", "`a`"},
+		{"a", "https://x.example/a b", "`a`"},
+		{"a", "https://x.example/a\nb", "`a`"},
+		{"a", "/relative", "`a`"},
+		{"a", "", "`a`"},
+		{"a", "https://x.example/" + strings.Repeat("a", 600), "`a`"},
+		{"a", "https://%zz", "`a`"},
+		{"`](http://evil.example) @all", "https://x.example/", "[`'](http://evil.example) @all`](https://x.example/)"},
+	} {
+		if got := safetext.Link(test.text, test.address, 40); got != test.want {
+			t.Errorf("Link(%q, %q) = %q, want %q", test.text, test.address, got, test.want)
+		}
+	}
+}

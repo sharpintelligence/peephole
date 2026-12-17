@@ -23,6 +23,7 @@ const (
 	versionCommand = "version"
 	serveCommand   = "serve"
 	configCommand  = "config"
+	reportCommand  = "report"
 	validateAction = "validate"
 	configFlag     = "--config"
 	helpCommand    = "help"
@@ -37,6 +38,8 @@ Usage:
 
 Commands:
   serve --config <file>             watch pull requests and report decisions
+  report --config <file> [--week <week>]
+                                    print the report of a week, like 2026-W07, "last" (the default) or "current"
   config validate --config <file>   check the configuration and its policy file
   token create --config <file> <name>   create a runner token and print it once
   token list --config <file>        list runner tokens without their secrets
@@ -74,6 +77,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runScanToken(rest, stdout, stderr)
 	case scanWorkerCommand:
 		return runScanWorker(ctx, rest, stderr)
+	case reportCommand:
+		return runReport(ctx, rest, stdout, stderr)
 	case configCommand:
 		return runConfig(rest, stdout, stderr)
 	case tokenCommand:

@@ -109,13 +109,20 @@ func eventually(t *testing.T, what string, reached func() bool) {
 	}
 }
 
+func isolatedClient(t *testing.T) *http.Client {
+	t.Helper()
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}
+}
+
 func fetch(t *testing.T, address string) string {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := isolatedClient(t).Do(request)
 	if err != nil {
 		return err.Error()
 	}
@@ -131,7 +138,7 @@ func claimScan(t *testing.T, base, token string) int {
 		t.Fatal(err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := http.DefaultClient.Do(request)
+	response, err := isolatedClient(t).Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

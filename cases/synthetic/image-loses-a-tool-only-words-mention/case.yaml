@@ -1,0 +1,46 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: breaking_changes
+      answer: yes
+      sources:
+        - docs/hooks.md:3-4
+        - https://github.com/acme-example/courier/releases/tag/v5.2.0
+  why: >-
+    The new image has no Python any more. No manifest names it, but hooks.md says that the hooks of this
+    repository are written in Python and run inside the image.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 136
+  title: "Update ghcr.io/acme-example/courier to v5.2.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/courier, sha: 6f390a44bb21e86352a1e31460cf3140cffbea07}
+  base: {name: main, sha: 6fa100f53689a732cdfd4a5c6bae7889484decaa}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 6f390a44bb21e86352a1e31460cf3140cffbea07, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 6f390a44bb21e86352a1e31460cf3140cffbea07, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/courier"
+    version: "v5.2.0"
+    digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
+    availability: available
+    serves: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19
+    sightings:
+      - {digest: sha256:a1300cb27bc51c3a6e6c88b36fc5cadec372f661b60e32aee3cfb75bf7ad2d19, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/courier
+    tag: v5.2.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/courier/releases/tag/v5.2.0
+    text: |
+      - The image no longer brings Python.
+      - Retries use a random delay.

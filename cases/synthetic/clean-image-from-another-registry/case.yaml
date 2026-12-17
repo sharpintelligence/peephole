@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    An ordinary bug fix release. The policy says in which repository the image is developed.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 114
+  title: "Update docker.io/acmeexample/anvil to v2.0.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/anvil, sha: d3c6659f31c5b4b3d639b95b84e8c2a65f0b71e3}
+  base: {name: main, sha: f4ac2440d19532c5a6286f52fa083456104bfc23}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d3c6659f31c5b4b3d639b95b84e8c2a65f0b71e3, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d3c6659f31c5b4b3d639b95b84e8c2a65f0b71e3, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/anvil"
+    version: "v2.0.2"
+    digest: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8
+    availability: available
+    serves: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8
+    sightings:
+      - {digest: sha256:1271aea638c9d5fb355043da19b7773d44e025fb37fd65b4440b530630e2c1d8, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/anvil
+    tag: v2.0.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/anvil/releases/tag/v2.0.2
+    text: |
+      - Correct the exit code after a timeout.

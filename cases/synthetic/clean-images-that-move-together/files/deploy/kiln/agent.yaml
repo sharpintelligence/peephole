@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kiln-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kiln-agent
+  template:
+    metadata:
+      labels:
+        app: kiln-agent
+    spec:
+      containers:
+        - name: kiln-agent
+          image: ghcr.io/acme-example/kiln-agent:v4.0.6@sha256:64107b803374eec4198188491505a12b06d28c188a54f7635e3fa2a4c6bcb3db

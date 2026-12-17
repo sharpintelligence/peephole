@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lantern
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lantern
+  template:
+    metadata:
+      labels:
+        app: lantern
+    spec:
+      containers:
+        - name: lantern
+          image: ghcr.io/acme-example/lantern:v1.8.3@sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

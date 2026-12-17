@@ -132,10 +132,12 @@ func (r Result) validate(now time.Time) error {
 		}
 		return nil
 	}
-	return r.Report.validate(now, r.Platforms)
+	return r.Validate(now, r.Platforms)
 }
 
-func (r *Report) validate(now time.Time, platforms []string) error {
+// Validate refuses a report that does not follow the contract for a target on
+// these platforms.
+func (r *Report) Validate(now time.Time, platforms []string) error {
 	switch {
 	case !printable(r.Scanner, maxScannerLength):
 		return fmt.Errorf("%w: scanner", ErrInvalid)

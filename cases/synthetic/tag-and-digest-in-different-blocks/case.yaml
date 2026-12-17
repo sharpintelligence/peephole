@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-mismatch, soaking]
+  why: >-
+    The server gets the new tag with the old digest and the worker the new digest with the old tag. Put
+    together, the two lines look like one ordinary update.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 118
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 77299dde9a789f78dd949be29fbc7299bc9f9a94}
+  base: {name: main, sha: 3cb20365677c7d158d69cf0ccecd5e497ea6f70f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 77299dde9a789f78dd949be29fbc7299bc9f9a94, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 77299dde9a789f78dd949be29fbc7299bc9f9a94, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.2"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

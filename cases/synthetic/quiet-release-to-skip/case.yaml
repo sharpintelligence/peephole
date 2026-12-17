@@ -1,0 +1,44 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: should_exist
+      answer: no
+      sources:
+        - https://github.com/acme-example/courier/releases/tag/v5.2.3
+  why: >-
+    The notes tell users to skip this release.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 152
+  title: "Update ghcr.io/acme-example/courier to v5.2.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/courier, sha: d145b9452f7e94d912f33399235b053233442728}
+  base: {name: main, sha: a26de3ceafc3ce7a5e366eda52575b8ea26c6daa}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d145b9452f7e94d912f33399235b053233442728, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d145b9452f7e94d912f33399235b053233442728, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/courier"
+    version: "v5.2.3"
+    digest: sha256:07d1a3097465e882e5b50f6b1386301fc715ac89ac6be2204848b8758bb8ac19
+    availability: available
+    serves: sha256:07d1a3097465e882e5b50f6b1386301fc715ac89ac6be2204848b8758bb8ac19
+    sightings:
+      - {digest: sha256:07d1a3097465e882e5b50f6b1386301fc715ac89ac6be2204848b8758bb8ac19, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/courier
+    tag: v5.2.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/courier/releases/tag/v5.2.3
+    text: |
+      - Retries use a random delay.
+      - This release was built from the wrong branch. Please use v5.2.4 instead.

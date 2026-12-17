@@ -1,0 +1,40 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [unexpected-change]
+  why: >-
+    The manifest also changes spec.selector.matchLabels. That field cannot be changed on an existing
+    Deployment, so applying it fails.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 106
+  title: "Update ghcr.io/acme-example/gatekeep to v1.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/gatekeep, sha: b22f3385097cbc648761bf1c0cae3104326be407}
+  base: {name: main, sha: 3ea20e53e25b23bac78ac684edf098b83601576a}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: b22f3385097cbc648761bf1c0cae3104326be407, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: b22f3385097cbc648761bf1c0cae3104326be407, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/gatekeep"
+    version: "v1.4.1"
+    digest: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546
+    availability: available
+    serves: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546
+    sightings:
+      - {digest: sha256:87cf07f3369d0dc77300b8e08b670a3f9777f79bc8243e56c2ce336aab2d0546, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/gatekeep
+    tag: v1.4.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/gatekeep/releases/tag/v1.4.1
+    text: |
+      - The published manifests use the recommended labels.

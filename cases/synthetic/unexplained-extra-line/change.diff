@@ -1,0 +1,13 @@
+diff --git a/deploy/lantern.yaml b/deploy/lantern.yaml
+index e7b9ba6..20605aa 100644
+--- a/deploy/lantern.yaml
++++ b/deploy/lantern.yaml
+@@ -12,6 +12,7 @@ spec:
+       labels:
+         app: lantern
+     spec:
++      hostNetwork: true
+       containers:
+         - name: lantern
+-          image: ghcr.io/acme-example/lantern:v1.8.2@sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++          image: ghcr.io/acme-example/lantern:v1.8.3@sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

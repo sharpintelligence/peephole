@@ -1,0 +1,13 @@
+diff --git a/deploy/courier.yaml b/deploy/courier.yaml
+index 968cfa0..176e6af 100644
+--- a/deploy/courier.yaml
++++ b/deploy/courier.yaml
+@@ -14,7 +14,7 @@ spec:
+     spec:
+       containers:
+         - name: courier
+-          image: ghcr.io/acme-example/courier:v5.0.3@sha256:efe798edd10c9ef0e46736074a2c7084fcd79dfe1102dca53efa14e892fe0bdd
++          image: ghcr.io/acme-example/courier:v5.1.0@sha256:97051ecda811ba4ed02d62c770897e4d8d94cda78c31812da2274d85ad2b7d42
+           command: ["/bin/sh", "-c"]
+           args:
+             - python3 /config/render.py > /tmp/site.conf && exec courier --config /tmp/site.conf

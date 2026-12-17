@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [not-allowed, unknown-kind]
+  why: >-
+    The suffix of the new tag looks newer, but the database inside goes back from 17.5 to 17.2. A
+    downgrade is never routine.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 117
+  title: "Update ghcr.io/acme-example/granary Docker tag to v17.2-trixie20260501"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/granary, sha: 633248bac9159b2986c96c008a4a14b0053b3e6e}
+  base: {name: main, sha: 15b87b7a6c9db069c23b62e20a21b5ba928ba9e4}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 633248bac9159b2986c96c008a4a14b0053b3e6e, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 633248bac9159b2986c96c008a4a14b0053b3e6e, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/granary"
+    version: "17.2-trixie20260501"
+    digest: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d
+    availability: available
+    serves: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d
+    sightings:
+      - {digest: sha256:a16d77efb2260da57d23181fab197a4245a7889e52f293d3b6920fca566d510d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

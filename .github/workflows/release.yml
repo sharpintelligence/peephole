@@ -172,7 +172,7 @@ jobs:
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE_PREFIX }}/${{ matrix.name }}@${{ steps.platform.outputs.digest }}
-          syft-version: v1.57.2
+          syft-version: v1.58.0
           format: spdx-json
           output-file: sbom-${{ matrix.name }}-${{ matrix.arch }}.spdx.json
           upload-artifact: false

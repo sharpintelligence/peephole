@@ -1,7 +1,7 @@
 ARG TARGETARCH
 ARG HELM_VERSION=4.3.3
 ARG KUSTOMIZE_VERSION=5.8.3
-ARG SYFT_VERSION=1.57.2
+ARG SYFT_VERSION=1.58.0
 ARG GRYPE_VERSION=0.124.0
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 ARG TARGETOS
@@ -53,13 +53,13 @@ ENTRYPOINT ["/usr/local/bin/peephole", "render-worker"]
 FROM scratch AS scanners-amd64
 ARG SYFT_VERSION
 ARG GRYPE_VERSION
-ADD --checksum=sha256:ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8 https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz /syft.tar.gz
 ADD --checksum=sha256:eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz /grype.tar.gz
 
 FROM scratch AS scanners-arm64
 ARG SYFT_VERSION
 ARG GRYPE_VERSION
-ADD --checksum=sha256:8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6 https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_arm64.tar.gz /syft.tar.gz
+ADD --checksum=sha256:3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2 https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_arm64.tar.gz /syft.tar.gz
 ADD --checksum=sha256:aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145 https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_arm64.tar.gz /grype.tar.gz
 
 FROM scanners-${TARGETARCH} AS scanner-archives

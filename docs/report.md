@@ -46,6 +46,7 @@ report:
   hour: 7
   issue:
     repository: acme/reports
+    in_place: true
   webhook:
     url: https://chat.example/hooks/peephole
     token_file: /run/secrets/report-webhook-token
@@ -55,7 +56,8 @@ report:
 | --- | --- | --- |
 | `report.enabled` | `false` | Publish the report of each finished week. Needs an issue repository, a webhook, or both. |
 | `report.hour` | `7` | Hour of Monday, UTC, from which the report of the week that just ended is published |
-| `report.issue.repository` | none | `owner/name`: one issue per week is opened there. Without it no issue is created. |
+| `report.issue.repository` | none | `owner/name`: the report becomes an issue there, one per week unless `in_place` is set. Without it no issue is created. |
+| `report.issue.in_place` | `false` | Keep one open issue there, titled `peephole weekly report`, and replace its body with each week's report instead of opening an issue per week. |
 | `report.webhook.url` | none | An `https` URL that accepts a JSON `POST` |
 | `report.webhook.token_file` | none | File with a token, sent as `Authorization: Bearer <token>`. It is read again for every request. |
 
@@ -69,7 +71,7 @@ The summary and the issue are separate outputs with their own record. The summar
 
 ## Permissions and privacy
 
-Opening an issue needs **Issues: write**, which peephole does not need for anything else. It is requested only when `report.enabled` is set with an issue repository, and with a GitHub App only for the token of that repository. With `token_file` or `token_endpoint`, grant it yourself, preferably to a credential that is limited to the issue repository. Without an issue repository peephole needs no extra permission, and the webhook needs none at all.
+Opening or rewriting an issue needs **Issues: write**, which peephole does not need for anything else. It is requested only when `report.enabled` is set with an issue repository, and with a GitHub App only for the token of that repository. With `token_file`, one token serves every repository, so grant it yourself, preferably to a credential that is limited to the issue repository. With `token_endpoint`, peephole asks for a token per repository (`?repo=owner/name`), so the endpoint can give the issue repository a token of its own, with Issues: write and Metadata: read and nothing else, while the watched repositories keep theirs without Issues: write. This needs an issue repository that peephole does not also watch, because a repository gets one token. peephole uses only the issue endpoints with that token. Without an issue repository peephole needs no extra permission, and the webhook needs none at all.
 
 The issue shows repository names and the titles of pull requests, so the issue repository should be at least as private as the repositories it watches.
 
@@ -82,6 +84,8 @@ Each output of a week is delivered at most once, after a restart and with severa
 3. A replica that finds the week done sends nothing. One that finds an earlier start without a done record, because the process died between creating the issue and noting it, first looks through the repository's issues for the week's title and marker, and does not create another if it finds one.
 4. Creating the issue is safe to repeat, because an earlier one is found by its title and marker. After a failure it is retried every hour for as long as the week is within the catch-up window, whatever the cause: an outage, a rate limit, a missing permission that gets fixed. After six real failures the summary goes out without waiting, and says that the issue could not be published.
 5. A webhook send can be a duplicate, so it is limited: thirty minutes between attempts and six attempts at most, counted only when a request is really about to be sent. A report that could not be built, a failed read of the database or a stopping process never use up an attempt.
+
+With `in_place`, there is one open issue for all weeks instead. peephole looks through the open issues of the repository, oldest first, for one titled `peephole weekly report` whose body starts with a report marker, and replaces its title and body. If there is none, it opens one, which you can pin. One lock per repository keeps replicas that publish different weeks from writing the issue at the same time. Replacing a body is safe to repeat, so a crash before the done record only rewrites the same text. A week older than the one the issue shows does not replace it: a late catch-up leaves the newer report standing, and its summary links to it. A marker that names a week that has not ended yet, or no week at all, is not trusted and is replaced. Closing the issue makes peephole open a new one the next week. The history of earlier weeks is in the issue's edit history and from `peephole report --week`.
 
 A week that was missed, because peephole was down or an output failed, is caught up at the next start or tick, oldest first, for up to three earlier weeks. No week is reported that ended before the first recorded poll, so a new installation does not open an issue for a week in which it was not running. A week that could not be delivered is named in the next report's health. A webhook cannot be asked whether it received a message, so a crash between its answer and the done record can send that summary once more.
 

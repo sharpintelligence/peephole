@@ -27,6 +27,7 @@ func TestReportAcceptsEveryOutput(t *testing.T) {
 		"report: {enabled: true, hour: 23, webhook: {url: \"https://chat.example/hook\", token_file: /run/secrets/hook}}",
 		"report: {enabled: true, issue: {repository: acme/reports}, webhook: {url: \"https://chat.example/hook\"}}",
 		"report: {issue: {repository: acme/reports}}",
+		"report: {enabled: true, issue: {repository: acme/reports, in_place: true}}",
 	} {
 		if _, err := config.Parse([]byte(configText + report + "\n")); err != nil {
 			t.Errorf("%s: %v", report, err)
@@ -39,6 +40,7 @@ func TestReportRefuses(t *testing.T) {
 
 	for _, test := range []struct{ report, want string }{
 		{"report: {enabled: true}", "needs report.issue.repository or report.webhook.url"},
+		{"report: {enabled: true, issue: {in_place: true}, webhook: {url: \"https://chat.example/hook\"}}", "report.issue.in_place needs report.issue.repository"},
 		{"report: {hour: 24}", "report.hour"},
 		{"report: {hour: -1}", "report.hour"},
 		{"report: {issue: {repository: reports}}", "report.issue.repository"},

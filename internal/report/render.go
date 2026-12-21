@@ -37,14 +37,15 @@ type RenderOptions struct {
 // IssueRendering is what fits in a GitHub issue. The command prints without limits.
 var IssueRendering = RenderOptions{SectionLines: issueSectionSize, Size: issueSizeLimit}
 
-// Title is the title of the issue for a week. A week has exactly one.
+// Title is the heading of the report of a week, and the title of its issue
+// when every week has its own.
 func (r Report) Title() string {
-	return "peephole weekly report " + r.Period.Key()
+	return StandingTitle + " " + r.Period.Key()
 }
 
 // Marker starts the body of the issue, so that the issue of a week can be recognised.
 func (r Report) Marker() string {
-	return "<!-- peephole-report:" + r.Period.Key() + " -->"
+	return markerPrefix + r.Period.Key() + markerSuffix
 }
 
 func (r Report) mode() string {

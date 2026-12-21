@@ -1,0 +1,81 @@
+# 0002: Fixes go on peephole's own branches, with a credential of their own
+
+- Status: Accepted
+- Date: 2026-12-20
+
+## Context
+
+Many updates need more than the version bump the update bot makes: a checksum next to a version stays at the old release, so the build fails until a person computes the new one. In this repository every Renovate pull request for Syft and Grype failed that way, and a person fixed each by hand from the project's signed checksum file. The work is mechanical, and a check can establish the right answer by comparing sources rather than by judging anything.
+
+Until now peephole could not write code. [ADR 0001](0001-two-key-approval.md) keeps merging out of its reach, and only the update bot's own work can qualify for a merge. A fix needs some write access, and where it goes decides what a mistake or a stolen credential can do:
+
+- The bot's branch carries the bot's identity, and peephole trusts a pull request because every commit and push on it is the bot's. A commit by anyone else there ends that, and many bots stop updating a branch that someone else pushed to.
+- CI often runs pull requests of the bot with more trust than others, for example with secrets for an image build or a plan of infrastructure.
+- peephole's credential for reading must stay read-only, because it is used for every repository and every poll.
+
+## Decision
+
+When fixes are switched on, peephole pushes the fix to a branch of its own, under a configured prefix (`agent/peephole/` by default), as one commit on top of the bot's unchanged head, and opens a new pull request from it that links the original. It never writes to the bot's branch.
+
+- Writing uses a second GitHub credential, configured separately from the one that reads. Only the code that writes fixes holds it, and that code refuses every branch outside the prefix before it sends a request.
+- A fix is proposed only for a pull request that peephole has established as the bot's own work: open, mergeable, every fact gathered, every commit and push verifiably the bot's.
+- A fix is never approved or merged by peephole: its pull request does not come from the update bot, so the checks of ADR 0001 refuse it like any other. A person merges it.
+- A fix that a person closed is left alone. A fix whose bot pull request moved to a new commit is rebuilt on top of it.
+- Fixes are off by default and need their own switch, repository list and credential.
+
+## Options considered
+
+### A. A branch of peephole's own and a new pull request (chosen)
+
+Pros:
+- The bot's branch keeps only the bot's commits, so the bot's pull request is still judged as before and the bot keeps updating it.
+- CI runs the fix as a pull request from another branch, so a repository can give that prefix no secrets.
+- Write access can be limited to a branch prefix by whoever issues the credential, and peephole refuses other branches as well.
+- A person sees the bot's change and the fix side by side, with the evidence in the description.
+- Nothing about it is ever merged automatically, so a wrong fix costs a person's review, not a deployment.
+
+Cons:
+- Two pull requests for one update; the person closes the bot's after merging the fix.
+- The credential can write contents, which peephole never needed before. A stolen one can push to branches under the prefix and open pull requests.
+- GitHub only lets a credential limit writes by branch through rulesets or a token issuer that checks the ref; on its own a token for contents can write every branch.
+- A bot pull request that changes a workflow needs the workflows permission as well, or GitHub refuses the branch.
+
+### B. Push the fix to the bot's branch
+
+Pros:
+- One pull request, as a person fixing it by hand would do.
+- No new branch or pull request to clean up.
+
+Cons:
+- The branch is no longer only the bot's work, so its pull request can never be approved again, and many bots stop updating it.
+- The fix runs in CI with the trust given to the bot's pull requests, often with secrets.
+- The credential needs write access to the bot's branches, which is what a compromised peephole should never have.
+
+### C. Comment with the fix and let a person apply it
+
+Pros:
+- No write access at all.
+- The person stays in full control.
+
+Cons:
+- The person still has to make the commit, so most of the work stays.
+- CI never shows that the fix works before a person spends time on it.
+
+### D. A job in the update bot, such as a Renovate post-upgrade task
+
+Pros:
+- The bot's pull request is green from the start, with no second pull request.
+- No credential for peephole.
+
+Cons:
+- The code that downloads and verifies runs inside the bot, with the bot's credential, for every update.
+- Post-upgrade tasks need a self-hosted bot and an allowed list of commands; the hosted bot does not run them.
+- Each repository needs its own scripts for its own shapes of pins.
+
+Option A was chosen: it is the only one that fixes the update, lets CI prove the fix, and keeps both the bot's branch and peephole's reading credential as they were. Its costs are a second pull request and a narrow write credential, and the credential can be limited to the prefix where it is issued.
+
+## Consequences
+
+- The kinds of fixes can grow one at a time, each a comparison with its own tests, without any change to how updates are approved.
+- An operator who switches fixes on configures a second credential and should restrict it to the prefix, and keeps secrets and deployment jobs away from branches under it.
+- peephole holds a credential that can write when fixes are on. Its reach is the prefix and pull requests, never a merge.

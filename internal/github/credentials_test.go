@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -324,5 +325,36 @@ func TestAppAsksForIssuesOnlyForTheReportRepository(t *testing.T) {
 	}
 	if _, found := asked["shop"]["issues"]; found || len(asked["shop"]) != 6 {
 		t.Errorf("other repository: %v", asked["shop"])
+	}
+}
+
+func TestAppForFixesAsksToWriteContentsAndPullRequestsOnly(t *testing.T) {
+	t.Parallel()
+
+	key := newKey(t, 2048)
+	var asked map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/installation") {
+			_, _ = io.WriteString(writer, `{"id":5}`)
+			return
+		}
+		var payload struct {
+			Permissions map[string]string `json:"permissions"`
+		}
+		_ = json.NewDecoder(request.Body).Decode(&payload)
+		asked = payload.Permissions
+		writer.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"token": "issued", "expires_at": now.Add(time.Hour)})
+	}))
+	t.Cleanup(server.Close)
+	app := &github.App{
+		ID: "12", PrivateKeyFile: writeFile(t, encodeKey(t, "PRIVATE KEY", key)), APIURL: server.URL + "/", ProposesFixes: true, CanComment: true,
+		ReportRepository: "acme/shop", HTTPClient: server.Client(), Now: clock,
+	}
+	if _, err := app.Token(t.Context(), "acme/shop"); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"metadata": "read", "contents": "write", "pull_requests": "write"}; !maps.Equal(asked, want) {
+		t.Errorf("asked for %v", asked)
 	}
 }

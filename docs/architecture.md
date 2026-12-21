@@ -11,7 +11,7 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 
 There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
-peephole cannot merge or push. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse.
+peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse. It never writes to the update bot's branches. If you [switch fixes on](fixes.md), it pushes fixes to branches of its own and opens pull requests from them, which only a person merges.
 
 ## Packages
 
@@ -39,6 +39,7 @@ peephole cannot merge or push. If you [switch it on](merging.md), it asks doorst
 | `material` | Collects the diff, release notes and mentions for that bundle |
 | `runnerapi` | HTTP interface for runners |
 | `merger` | Asks doorstep to [merge](merging.md) and sorts its answers |
+| `pinfix` | Finds checksums an update left behind, works out the new ones from the release's signed checksum file, and proposes the [fix](fixes.md) |
 | `runner` | Reference runner behind `peephole run-reviewer` |
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts. All writes go through one function, which refuses when a newer build has [migrated the database](configuration.md#database) |

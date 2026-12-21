@@ -58,6 +58,7 @@ type Config struct {
 	GitHub       GitHub               `yaml:"github"`
 	Reviews      Reviews              `yaml:"reviews"`
 	Merge        Merge                `yaml:"merge"`
+	Fixes        Fixes                `yaml:"fixes"`
 	Scan         *Scan                `yaml:"scan"`
 	Go           Go                   `yaml:"go"`
 	Rendering    *Rendering           `yaml:"rendering"`
@@ -204,6 +205,7 @@ func (c *Config) applyDefaults() {
 	}
 	c.Reviews.applyDefaults()
 	c.Scan.applyDefaults()
+	c.Fixes.applyDefaults()
 }
 
 func (c *Config) problems() []string {
@@ -229,7 +231,7 @@ func (c *Config) problems() []string {
 		err := gomodule.ValidatePattern(pattern)
 		require(err == nil, "go.private_modules: %v", err)
 	}
-	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.mergeProblems(seen), c.Scan.problems(), c.Rendering.problems(seen))
+	return slices.Concat(found, c.Report.problems(), c.GitHub.problems(), c.Reviews.problems(), c.mergeProblems(seen), c.Fixes.problems(seen), c.Scan.problems(), c.Rendering.problems(seen))
 }
 
 func (r *Rendering) problems(watched map[string]bool) []string {

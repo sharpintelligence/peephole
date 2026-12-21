@@ -1,0 +1,136 @@
+package pinfix
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/github"
+)
+
+// RetryAfter is how long a pull request's commit is left alone after no fix
+// could be worked out for it, so that its downloads are not fetched every poll.
+const RetryAfter = 6 * time.Hour
+
+// Branches writes peephole's own branches and opens pull requests from them.
+type Branches interface {
+	Head(ctx context.Context, repository, branch string) (github.BranchHead, bool, error)
+	Pulls(ctx context.Context, repository, branch string) ([]github.ProposedPull, error)
+	Push(ctx context.Context, repository, branch, parent string, files []github.NewFile, message string, replace bool) (string, error)
+	Open(ctx context.Context, repository, branch, base, title, body string) (github.ProposedPull, error)
+}
+
+// Outcome says what Propose did. Pull is the fix's pull request, if there is one.
+type Outcome struct {
+	Pull   github.ProposedPull
+	Pushed string
+	Opened bool
+}
+
+// Proposer opens a pull request with the fix for an update, on a branch of
+// its own that carries the bot's commits unchanged. It never writes to the
+// bot's branch, and it leaves a fix alone that a person closed.
+type Proposer struct {
+	Planner  Planner
+	Branches Branches
+	Now      func() time.Time
+
+	mutex sync.Mutex
+	tried map[string]time.Time
+}
+
+// Propose works out and opens the fix for pull, or brings an open fix up to
+// the pull request's commit. It does nothing for a pull request that needs
+// no fix, or that comes from one of peephole's own branches.
+func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
+	if strings.HasPrefix(pull.HeadBranch, p.Planner.Prefix) {
+		return Outcome{}, nil
+	}
+	key := fmt.Sprintf("%s#%d@%s", pull.Repository, pull.Number, pull.HeadSHA)
+	if p.recentlyTried(key) {
+		return Outcome{}, nil
+	}
+	branch := Branch(p.Planner.Prefix, pull.Number)
+	pulls, err := p.Branches.Pulls(ctx, pull.Repository, branch)
+	if err != nil {
+		return Outcome{}, err
+	}
+	outcome, settled := current(pulls)
+	if settled {
+		return outcome, nil
+	}
+	head, exists, err := p.Branches.Head(ctx, pull.Repository, branch)
+	if err != nil {
+		return Outcome{}, err
+	}
+	upToDate := exists && len(head.Parents) == 1 && head.Parents[0] == pull.HeadSHA
+	if upToDate && outcome.Pull.Open {
+		return outcome, nil
+	}
+	outcome, err = p.write(ctx, pull, outcome, exists, upToDate)
+	if err != nil || outcome == (Outcome{}) {
+		p.remember(key)
+	}
+	return outcome, err
+}
+
+// write plans the fix and writes what is missing of it. Its downloads are
+// large, so a commit for which it fails is not tried again at once.
+func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists, upToDate bool) (Outcome, error) {
+	proposal, needed, err := p.Planner.Plan(ctx, pull)
+	if err != nil || !needed {
+		return Outcome{}, err
+	}
+	if !upToDate {
+		if outcome.Pushed, err = p.Branches.Push(ctx, pull.Repository, proposal.Branch, pull.HeadSHA, proposal.Files(), proposal.Message(), exists); err != nil {
+			return outcome, err
+		}
+	}
+	if outcome.Pull.Open {
+		return outcome, nil
+	}
+	return p.open(ctx, outcome, proposal)
+}
+
+func (p *Proposer) open(ctx context.Context, outcome Outcome, proposal Proposal) (Outcome, error) {
+	opened, err := p.Branches.Open(ctx, proposal.Pull.Repository, proposal.Branch, proposal.Pull.BaseBranch, proposal.Title(), proposal.Body())
+	if err != nil {
+		return outcome, err
+	}
+	outcome.Pull, outcome.Opened = opened, true
+	return outcome, nil
+}
+
+func current(pulls []github.ProposedPull) (Outcome, bool) {
+	var outcome Outcome
+	for _, pull := range pulls {
+		if pull.Open {
+			return Outcome{Pull: pull}, false
+		}
+		outcome.Pull = pull
+	}
+	return outcome, len(pulls) > 0
+}
+
+func (p *Proposer) recentlyTried(key string) bool {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	at, tried := p.tried[key]
+	return tried && p.Now().Sub(at) < RetryAfter
+}
+
+func (p *Proposer) remember(key string) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if p.tried == nil {
+		p.tried = map[string]time.Time{}
+	}
+	for known, at := range p.tried {
+		if p.Now().Sub(at) >= RetryAfter {
+			delete(p.tried, known)
+		}
+	}
+	p.tried[key] = p.Now()
+}

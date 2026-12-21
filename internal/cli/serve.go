@@ -26,6 +26,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/merger"
 	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/render"
@@ -37,7 +38,10 @@ import (
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
-const gitHubTimeout = 30 * time.Second
+const (
+	gitHubTimeout      = 30 * time.Second
+	fixDownloadTimeout = 5 * time.Minute
+)
 
 func runServe(ctx context.Context, args []string, stderr io.Writer, build buildinfo.Info) int {
 	path, ok := configPath(args)
@@ -94,8 +98,13 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		}
 	}
 	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions)
+	fixes, err := fixer(settings, gitHub)
+	if err != nil {
+		return err
+	}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
+		Fixes: fixes, FixRepositories: settings.FixingRepositories(),
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
@@ -112,6 +121,12 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		logger.WarnContext(ctx, "merging is on: peephole asks doorstep to merge what it approves", "doorstep", settings.Merge.URL, "repositories", settings.Merge.Repositories)
 		if strings.HasPrefix(strings.ToLower(settings.Merge.URL), "http:") {
 			logger.WarnContext(ctx, "the token for doorstep is sent without encryption, because merge.url is http; whoever can read it can have doorstep merge")
+		}
+	}
+	if settings.Fixes.Enabled {
+		logger.WarnContext(ctx, "fixes are on: peephole opens pull requests from its own branches", "branch_prefix", settings.Fixes.BranchPrefix, "repositories", settings.Fixes.Repositories)
+		if strings.HasPrefix(strings.ToLower(settings.FixAPIURL()), "http:") {
+			logger.WarnContext(ctx, "the credential for fixes is sent without encryption, because fixes.api_url is http; whoever can read it can write branches under the prefix")
 		}
 	}
 	var listeners []net.Listener
@@ -152,6 +167,45 @@ func merging(settings *config.Config, gitHub *github.Client, database *store.Sto
 	}
 	return &controller.Merging{
 		Merger: merger.NewClient(settings.Merge.URL, settings.Merge.TokenFile), Log: database, Commits: gitHub, Repositories: settings.Merge.Repositories,
+	}
+}
+
+// fixer returns nil unless the configuration switches fixes on. Only its
+// branches get the credential that can write.
+func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, error) {
+	if !settings.Fixes.Enabled {
+		return nil, nil
+	}
+	writer, err := github.New(github.Options{APIURL: settings.FixAPIURL(), Credentials: fixCredentials(settings)})
+	if err != nil {
+		return nil, err
+	}
+	branches, err := writer.Branches(settings.Fixes.BranchPrefix)
+	if err != nil {
+		return nil, err
+	}
+	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix), Branches: branches, Now: time.Now}, nil
+}
+
+func planner(gitHub *github.Client, prefix string) pinfix.Planner {
+	downloads := guardedhttp.NewClient()
+	downloads.Timeout = fixDownloadTimeout
+	return pinfix.Planner{
+		Files: gitHub, Prefix: prefix,
+		Resolver: pinfix.Resolver{Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads}, Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}},
+	}
+}
+
+func fixCredentials(settings *config.Config) github.Credentials {
+	client := &http.Client{Timeout: gitHubTimeout, Transport: privatehttp.NewTransport()}
+	fixing := settings.Fixes.GitHub
+	switch {
+	case fixing.App != nil:
+		return &github.App{ID: fixing.App.ID, PrivateKeyFile: fixing.App.PrivateKeyFile, APIURL: settings.GitHub.APIURL, ProposesFixes: true, HTTPClient: client, Now: time.Now}
+	case fixing.TokenEndpoint != nil:
+		return &github.TokenEndpoint{URL: fixing.TokenEndpoint.URL, BearerFile: fixing.TokenEndpoint.BearerFile, HTTPClient: client, Now: time.Now}
+	default:
+		return github.TokenFile(fixing.TokenFile)
 	}
 }
 

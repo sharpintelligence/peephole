@@ -1,0 +1,86 @@
+package config
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/github"
+)
+
+// DefaultBranchPrefix begins the branches of peephole's fixes unless fixes.branch_prefix is set.
+const DefaultBranchPrefix = "agent/peephole/"
+
+var botBranchPrefixes = []string{"renovate/", "dependabot/"}
+
+// Fixes says in which repositories peephole opens pull requests that fix an
+// update, on which branches, and with which credential. It does nothing
+// unless Enabled is set.
+type Fixes struct {
+	Enabled      bool           `yaml:"enabled"`
+	Repositories []string       `yaml:"repositories"`
+	BranchPrefix string         `yaml:"branch_prefix"`
+	APIURL       string         `yaml:"api_url"`
+	GitHub       FixCredentials `yaml:"github"`
+}
+
+// FixCredentials are a second GitHub credential, which can write. They are
+// used for nothing but the branches and pull requests of fixes.
+type FixCredentials struct {
+	TokenFile     string         `yaml:"token_file"`
+	App           *App           `yaml:"app"`
+	TokenEndpoint *TokenEndpoint `yaml:"token_endpoint"`
+}
+
+// FixAPIURL is where fixes are written: fixes.api_url, or else github.api_url.
+func (c *Config) FixAPIURL() string {
+	if c.Fixes.APIURL != "" {
+		return c.Fixes.APIURL
+	}
+	return c.GitHub.APIURL
+}
+
+// FixingRepositories lists where peephole opens fixes, and nothing if it does not.
+func (c *Config) FixingRepositories() []string {
+	if !c.Fixes.Enabled {
+		return nil
+	}
+	return c.Fixes.Repositories
+}
+
+func (f *Fixes) applyDefaults() {
+	if f.BranchPrefix == "" {
+		f.BranchPrefix = DefaultBranchPrefix
+	}
+}
+
+func (f Fixes) problems(watched map[string]bool) []string {
+	var found []string
+	require := func(valid bool, format string, values ...any) {
+		if !valid {
+			found = append(found, fmt.Sprintf(format, values...))
+		}
+	}
+	require(github.ValidBranchPrefix(f.BranchPrefix), "fixes.branch_prefix %q must be letters, digits, dots, dashes and underscores, ending in /", f.BranchPrefix)
+	require(!slices.ContainsFunc(botBranchPrefixes, func(bot string) bool {
+		return strings.HasPrefix(strings.ToLower(f.BranchPrefix), bot) || strings.HasPrefix(bot, strings.ToLower(f.BranchPrefix))
+	}), "fixes.branch_prefix %q overlaps the branches of an update bot", f.BranchPrefix)
+	require(f.APIURL == "" || validURL(f.APIURL), "fixes.api_url must be an http or https URL")
+	seen := map[string]bool{}
+	for _, repository := range f.Repositories {
+		name := strings.ToLower(repository)
+		require(watched[name], "fixes.repositories: %q is not listed in repositories", repository)
+		require(!seen[name], "fixes.repositories: %q is listed twice", repository)
+		seen[name] = true
+	}
+	credentials := f.GitHub
+	configured := len(slices.DeleteFunc([]bool{credentials.TokenFile != "", credentials.App != nil, credentials.TokenEndpoint != nil}, func(set bool) bool { return !set }))
+	require(configured <= 1, "fixes.github needs at most one of token_file, app and token_endpoint")
+	require(credentials.App == nil || credentials.App.ID != "" && credentials.App.PrivateKeyFile != "", "fixes.github.app needs app_id and private_key_file")
+	require(credentials.TokenEndpoint == nil || validURL(credentials.TokenEndpoint.URL) && credentials.TokenEndpoint.BearerFile != "", "fixes.github.token_endpoint needs url and bearer_file")
+	if f.Enabled {
+		require(len(f.Repositories) > 0, "fixes.enabled needs fixes.repositories")
+		require(configured == 1, "fixes.enabled needs fixes.github, a credential of its own that can write")
+	}
+	return found
+}

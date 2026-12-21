@@ -8,7 +8,7 @@ Reviews dependency update pull requests and decides which are safe to merge.
 
 ## Status
 
-Early, and in shadow mode by default. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing unless you [switch merging on](docs/merging.md), and then it asks doorstep to do it.
+Early, and in shadow mode by default. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing unless you [switch merging on](docs/merging.md), and then it asks doorstep to do it. If you [switch fixes on](docs/fixes.md), it opens pull requests from branches of its own for updates that left a checksum behind, for a person to merge.
 
 Container images pinned by tag and digest in deployment manifests, Compose files and Dockerfiles can be approved, and Go modules and GitHub Actions pinned by commit if a rule names them. Changes to other package manifests and lock files, chart versions, anything else in CI workflows, secrets and everything else go to a person, because no check covers them yet.
 

@@ -146,11 +146,13 @@ func requestToken(ctx context.Context, client *http.Client, method, address, bea
 }
 
 // App authenticates as a GitHub App and narrows every token to one repository
-// and to the permissions peephole needs.
+// and to the permissions peephole needs. With ProposesFixes the token can
+// write contents and pull requests, and do nothing else.
 type App struct {
 	ID               string
 	PrivateKeyFile   string
 	APIURL           string
+	ProposesFixes    bool
 	CanComment       bool
 	ReportRepository string
 	HTTPClient       *http.Client
@@ -181,6 +183,9 @@ func (a *App) Token(ctx context.Context, repository string) (string, error) {
 }
 
 func (a *App) permissions(repository string) map[string]string {
+	if a.ProposesFixes {
+		return map[string]string{"metadata": readAccess, "contents": writeAccess, "pull_requests": writeAccess}
+	}
 	permissions := map[string]string{
 		"metadata": readAccess, "contents": readAccess, "pull_requests": readAccess,
 		"checks": readAccess, "statuses": readAccess, "actions": readAccess,

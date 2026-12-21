@@ -6,7 +6,9 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-16 |
+| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-20 |
+| [0002](0002-fixes-on-own-branches.md) | Fixes go on peephole's own branches, with a credential of their own | Accepted | 2026-12-20 |
+| [0003](0003-sigstore-for-checksum-files.md) | Checksum files are trusted through Sigstore bundles, verified with sigstore-go | Accepted | 2026-12-20 |
 
 ## When to write one
 

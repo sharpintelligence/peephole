@@ -1,7 +1,7 @@
 # 0001: Two independent keys approve a merge
 
 - Status: Accepted
-- Date: 2026-12-16
+- Date: 2026-12-20
 
 ## Context
 
@@ -57,7 +57,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 **Pros**
 
 - A flaw or a stolen credential on one side does not give a free merge.
-- peephole needs no permission to write code.
+- peephole needs no permission to merge or to write to the branches it reviews. Fixes it proposes go on branches of its own, with a separate credential ([ADR 0002](0002-fixes-on-own-branches.md)).
 - Merging, deploying and rolling back stay in one system, with one queue.
 - The merger can cut peephole off without its cooperation.
 
@@ -86,7 +86,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 **Pros**
 
 - No second system: branch protection and the forge's auto-merge do the rest.
-- peephole needs no permission to write code.
+- peephole needs no permission to merge.
 - Familiar to every maintainer.
 
 **Cons**

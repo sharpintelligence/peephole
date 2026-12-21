@@ -20,6 +20,16 @@ type Release struct {
 	UpdatedAt   *time.Time `json:"updated_at"`
 	URL         string     `json:"html_url"`
 	Body        string     `json:"body"`
+	Assets      []Asset    `json:"assets"`
+}
+
+// Asset is a file attached to a release. Digest is GitHub's own SHA-256 of it,
+// as "sha256:<hex>", and empty for files uploaded before GitHub kept one.
+type Asset struct {
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
 }
 
 // Release returns the release for a tag.
@@ -29,6 +39,18 @@ func (c *Client) Release(ctx context.Context, credentialRepository, upstream, ta
 		return Release{}, fmt.Errorf("read release: %w", err)
 	}
 	return release, nil
+}
+
+// DefaultBranch returns the default branch of an upstream repository.
+func (c *Client) DefaultBranch(ctx context.Context, credentialRepository, upstream string) (string, error) {
+	repository, err := c.Upstream(credentialRepository).Repository(ctx, upstream)
+	if err != nil {
+		return "", err
+	}
+	if repository.DefaultBranch == "" {
+		return "", fmt.Errorf("read repository: %w: no default branch", ErrIncomplete)
+	}
+	return repository.DefaultBranch, nil
 }
 
 // Tag is a git tag. Object is what it points to: a commit, or the tag object of

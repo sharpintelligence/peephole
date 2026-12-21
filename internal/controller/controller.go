@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/guard"
 	"github.com/sharpintelligence/peephole/internal/metrics"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -58,29 +61,37 @@ type Reviews interface {
 	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
 }
 
+// Fixes opens pull requests that fix an update, beside the update bot's own.
+type Fixes interface {
+	Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error)
+}
+
 // Options configure a Controller. Enrichers may be empty and Reviews may be
 // nil. Without Modules, changes of Go modules go to a person. Without Merging
-// nothing is ever merged.
+// nothing is ever merged. Without Fixes, or for repositories not in
+// FixRepositories, no fix is proposed.
 type Options struct {
-	GitHub       GitHub
-	Releases     Releases
-	Modules      Modules
-	Store        Store
-	Polls        PollRecorder
-	Policy       *policy.Policy
-	Verdicts     review.Source
-	Reviews      Reviews
-	Merging      *Merging
-	Enrichers    []Enricher
-	Repositories []string
-	Interval     time.Duration
-	MaxAttempts  int
-	Comment      bool
-	Owner        string
-	Build        string
-	Logger       *slog.Logger
-	Metrics      *metrics.Registry
-	Now          func() time.Time
+	GitHub          GitHub
+	Releases        Releases
+	Modules         Modules
+	Store           Store
+	Polls           PollRecorder
+	Policy          *policy.Policy
+	Verdicts        review.Source
+	Reviews         Reviews
+	Merging         *Merging
+	Fixes           Fixes
+	FixRepositories []string
+	Enrichers       []Enricher
+	Repositories    []string
+	Interval        time.Duration
+	MaxAttempts     int
+	Comment         bool
+	Owner           string
+	Build           string
+	Logger          *slog.Logger
+	Metrics         *metrics.Registry
+	Now             func() time.Time
 }
 
 // Controller runs the polling loop. It remembers which pull requests are
@@ -338,10 +349,38 @@ func (c *Controller) examine(ctx context.Context, lease store.Lease, repository 
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 	made, err := c.examineOnce(budget, lease, describePull(repository, listed), upstream.PollAnswerAge)
+	if err == nil {
+		c.propose(ctx, made)
+	}
 	if err != nil || made.decision.Outcome != policy.Merge || !c.merges(repository) {
 		return made, err
 	}
 	return c.merge(ctx, lease, made, listed)
+}
+
+// propose asks for a fix of a change that only the update bot made. A fix
+// that fails is logged and stops nothing else.
+func (c *Controller) propose(ctx context.Context, made conclusion) {
+	subject := made.decision.Subject
+	if c.options.Fixes == nil || !made.decision.Carriable() || !slices.ContainsFunc(c.options.FixRepositories, func(name string) bool { return strings.EqualFold(name, subject.Repository) }) {
+		return
+	}
+	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
+	defer cancel()
+	err := c.guarded(budget, "propose a fix for", subject, func() error {
+		outcome, err := c.options.Fixes.Propose(budget, pinfix.Pull{
+			Repository: subject.Repository, Number: subject.Number, URL: made.snapshot.URL, Title: made.snapshot.Title, HeadSHA: subject.HeadSHA,
+			HeadBranch: made.snapshot.HeadBranch, BaseSHA: made.snapshot.BaseSHA, BaseBranch: subject.BaseBranch,
+		})
+		if outcome.Pushed != "" || outcome.Opened {
+			c.options.Logger.InfoContext(budget, "proposed a fix", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
+				"fix", outcome.Pull.URL, "commit", outcome.Pushed, "opened", outcome.Opened)
+		}
+		return err
+	})
+	if err != nil {
+		c.options.Logger.WarnContext(ctx, "no fix proposed", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA, "error", err)
+	}
 }
 
 func (c *Controller) examineOnce(ctx context.Context, lease store.Lease, known facts.Snapshot, maxAge time.Duration) (conclusion, error) {

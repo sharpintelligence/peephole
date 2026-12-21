@@ -1,0 +1,249 @@
+package pinfix
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/safetext"
+)
+
+const (
+	modifiedStatus = "modified"
+	branchTopic    = "pins-"
+	titleLimit     = 200
+	valueLimit     = 200
+	titleSuffix    = ", with its checksums"
+	maxMessageLine = 1000
+)
+
+// Pull is the update bot's pull request that a fix would carry.
+type Pull struct {
+	Repository string
+	Number     int
+	URL        string
+	Title      string
+	HeadSHA    string
+	HeadBranch string
+	BaseSHA    string
+	BaseBranch string
+}
+
+// Files reads the files of a change.
+type Files interface {
+	Compare(ctx context.Context, repository, base, head string) (github.Comparison, error)
+	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
+	Blob(ctx context.Context, repository, sha string) ([]byte, error)
+}
+
+// Planner works out the fix for a pull request without writing anything.
+type Planner struct {
+	Files    Files
+	Resolver Resolver
+	Prefix   string
+}
+
+// Change is one file the fix rewrites.
+type Change struct {
+	Path   string
+	Mode   string
+	Before []byte
+	After  []byte
+}
+
+// Proposal is a fix: the bot's commits, and one more on a branch of its own.
+type Proposal struct {
+	Pull        Pull
+	Branch      string
+	Changes     []Change
+	Resolutions []Resolution
+}
+
+// Branch names the branch of the fix for a pull request.
+func Branch(prefix string, number int) string {
+	return prefix + branchTopic + strconv.Itoa(number)
+}
+
+// Plan finds the checksums the pull request left behind and resolves them.
+// It reports false if there are none. A pin that cannot be resolved is an
+// error, because a partial fix would fail as well.
+func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
+	comparison, err := p.Files.Compare(ctx, pull.Repository, pull.BaseSHA, pull.HeadSHA)
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	proposal := Proposal{Pull: pull, Branch: Branch(p.Prefix, pull.Number)}
+	var base []github.TreeEntry
+	for _, file := range comparison.Files {
+		if file.Status != modifiedStatus || !Dockerfile(file.Path) {
+			continue
+		}
+		if base == nil {
+			if base, err = p.Files.Tree(ctx, pull.Repository, comparison.MergeBase); err != nil {
+				return Proposal{}, false, err
+			}
+		}
+		change, resolutions, err := p.planFile(ctx, pull, file.Path, file.SHA, base)
+		if err != nil {
+			return Proposal{}, false, err
+		}
+		if len(resolutions) > 0 {
+			proposal.Changes, proposal.Resolutions = append(proposal.Changes, change), append(proposal.Resolutions, resolutions...)
+		}
+	}
+	return proposal, len(proposal.Changes) > 0, nil
+}
+
+func (p Planner) planFile(ctx context.Context, pull Pull, path, headBlob string, base []github.TreeEntry) (Change, []Resolution, error) {
+	entry, found := entryAt(base, path)
+	if !found || !entry.Regular() {
+		return Change{}, nil, nil
+	}
+	before, err := p.Files.Blob(ctx, pull.Repository, entry.SHA)
+	if err != nil {
+		return Change{}, nil, err
+	}
+	after, err := p.Files.Blob(ctx, pull.Repository, headBlob)
+	if err != nil {
+		return Change{}, nil, err
+	}
+	stale, err := Find(path, before, after)
+	if err != nil || len(stale) == 0 {
+		return Change{}, nil, err
+	}
+	sums := map[int]string{}
+	var resolutions []Resolution
+	for _, moved := range stale {
+		resolution, err := p.Resolver.Resolve(ctx, pull.Repository, moved)
+		if err != nil {
+			return Change{}, nil, err
+		}
+		for line, sum := range resolution.Sums() {
+			sums[line] = sum
+		}
+		resolutions = append(resolutions, resolution)
+	}
+	fixed, err := Rewrite(after, sums)
+	if err != nil {
+		return Change{}, nil, err
+	}
+	return Change{Path: path, Mode: entry.Mode, Before: after, After: fixed}, resolutions, nil
+}
+
+func entryAt(entries []github.TreeEntry, path string) (github.TreeEntry, bool) {
+	for _, entry := range entries {
+		if entry.Path == path {
+			return entry, true
+		}
+	}
+	return github.TreeEntry{}, false
+}
+
+// Title is the title of the fix's pull request.
+func (p Proposal) Title() string {
+	return safetext.Line(p.Pull.Title, titleLimit) + titleSuffix
+}
+
+// Message is the message of the commit that writes the checksums.
+func (p Proposal) Message() string {
+	var subjects, sources []string
+	for _, resolution := range p.Resolutions {
+		stale := resolution.Stale
+		subjects = append(subjects, safetext.Line(stale.Variable+" "+stale.To, valueLimit))
+		sources = append(sources, plainSource(resolution))
+	}
+	return fmt.Sprintf("Pin the checksums of %s\n\n%s\n", strings.Join(subjects, " and "), strings.Join(sources, "\n\n"))
+}
+
+func plainSource(resolution Resolution) string {
+	stale, first := resolution.Stale, resolution.Evidence[0]
+	text := fmt.Sprintf("The update moved %s from %s to %s in %s and left its SHA-256 pins behind. The new ones come from %s of %s %s",
+		stale.Variable, stale.From, stale.To, stale.Path, first.Checksums.Name, first.Download.Repository, first.Download.Tag)
+	if first.Signer != nil {
+		text += ", whose Sigstore bundle verifies against " + first.Signer.Workflow
+	} else {
+		text += ", which is not signed"
+	}
+	return safetext.Line(text+", and match the downloaded files.", maxMessageLine)
+}
+
+// Body is the description of the fix's pull request.
+func (p Proposal) Body() string {
+	var body strings.Builder
+	fmt.Fprintf(&body, "This pull request carries #%d unchanged and adds one commit that writes the SHA-256 checksums the update left at the old version.\n\n", p.Pull.Number)
+	body.WriteString("| File | Line | Download | Old SHA-256 | New SHA-256 |\n| --- | --- | --- | --- | --- |\n")
+	for _, resolution := range p.Resolutions {
+		for _, evidence := range resolution.Evidence {
+			fmt.Fprintf(&body, "| %s | %d | %s | %s | %s |\n", code(resolution.Stale.Path), evidence.Pin.Line,
+				safetext.Link(evidence.Download.Asset, evidence.Pin.URL, valueLimit), code(evidence.Pin.Sum), code(evidence.New))
+		}
+	}
+	body.WriteString("\n## Where the checksums come from\n\n")
+	for _, resolution := range p.Resolutions {
+		for _, evidence := range resolution.Evidence {
+			body.WriteString(describeEvidence(evidence))
+		}
+	}
+	unsigned := false
+	for _, resolution := range p.Resolutions {
+		for _, evidence := range resolution.Evidence {
+			unsigned = unsigned || evidence.Signer == nil
+		}
+	}
+	if unsigned {
+		body.WriteString("\n**A checksum file is not signed.** Its project publishes no signature for it, so the new checksums rest on the checksum file and the downloaded file agreeing, both from the same release.\n")
+	}
+	fmt.Fprintf(&body, "\npeephole wrote this fix and never approves or merges it. A person reviews and merges it, and then closes #%d.\n", p.Pull.Number)
+	return body.String()
+}
+
+func describeEvidence(evidence Evidence) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "- %s of release %s of %s matches\n", code(evidence.Download.Asset), code(evidence.Download.Tag), code(evidence.Download.Repository))
+	signature := "not signed"
+	if evidence.Signer != nil {
+		signature = "its Sigstore bundle verifies against " + code(evidence.Signer.Workflow)
+	}
+	fmt.Fprintf(&text, "  - the checksum file %s, %s\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit), signature)
+	if evidence.GitHubDigest {
+		text.WriteString("  - GitHub's digest of the file\n")
+	}
+	text.WriteString("  - the SHA-256 of the downloaded file\n")
+	return text.String()
+}
+
+func code(text string) string {
+	return safetext.Code(text, valueLimit)
+}
+
+// Diff shows each changed line before and after.
+func (p Proposal) Diff() string {
+	var diff strings.Builder
+	for _, change := range p.Changes {
+		before, after := strings.Split(string(change.Before), lineBreak), strings.Split(string(change.After), lineBreak)
+		fmt.Fprintf(&diff, "--- %s\n+++ %s\n", change.Path, change.Path)
+		for index := range after {
+			if before[index] != after[index] {
+				fmt.Fprintf(&diff, "@@ line %d @@\n-%s\n+%s\n", index+1, before[index], after[index])
+			}
+		}
+	}
+	return diff.String()
+}
+
+// Preview describes everything the fix would write, for a person to read.
+func (p Proposal) Preview() string {
+	return fmt.Sprintf("Nothing was written. peephole would push one commit on top of %s to %s and open this pull request into %s:\n\nTitle: %s\n\n%s\nCommit message:\n\n%s\n%s",
+		p.Pull.HeadSHA, p.Branch, p.Pull.BaseBranch, p.Title(), p.Body(), p.Message(), p.Diff())
+}
+
+// Files are the rewritten files, ready for a commit.
+func (p Proposal) Files() []github.NewFile {
+	files := make([]github.NewFile, len(p.Changes))
+	for index, change := range p.Changes {
+		files[index] = github.NewFile{Path: change.Path, Mode: change.Mode, Content: change.After}
+	}
+	return files
+}

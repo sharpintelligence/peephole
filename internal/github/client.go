@@ -1,6 +1,6 @@
 // Package github reads pull requests, checks and releases from the GitHub API
-// and writes peephole's own comments. It has no call that can merge, approve
-// or push.
+// and writes peephole's own comments. It has no call that can merge or
+// approve. Only Branches pushes, and only to branches under its prefix.
 package github
 
 import (

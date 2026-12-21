@@ -27,6 +27,7 @@ comments:
 | `version` | required | `1` |
 | `mode` | `shadow` | `shadow` merges nothing. `approve` asks doorstep to merge and needs `merge.enabled` as well. |
 | `merge.*` | off | Where doorstep is and for which repositories it may be asked. See [merging](merging.md). |
+| `fixes.*` | off | Pull requests that fix an update, from peephole's own branches, with a credential of their own. See [fixes](fixes.md). |
 | `policy_file` | required | Relative to `config.yaml`, or absolute |
 | `repositories` | required | `owner/name` of each repository to watch |
 | `database.url_file` | required | File with a `postgres://` URL |
@@ -82,7 +83,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 
 The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions-and-privacy).
 
-Never give peephole write access to contents. It has no use for it.
+Never give this credential write access to contents. Only [fixes](fixes.md) write, with a credential of their own.
 
 ### Scan worker
 
@@ -236,7 +237,7 @@ unbuilt_modules_need_no_rule: [acme/shop]
 
 ## Keep the digest through the soak
 
-A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and no branches.
+A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and none of the bot's branches.
 
 Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict`, `tag-went-back` or `newer-release`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
 

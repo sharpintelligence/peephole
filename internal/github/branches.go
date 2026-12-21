@@ -1,0 +1,228 @@
+package github
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+const (
+	blobType = "blob"
+	stateAll = "all"
+)
+
+var (
+	// ErrNotOwnBranch means that a write was asked for on a branch that does not start with the prefix.
+	ErrNotOwnBranch = errors.New("not one of peephole's own branches")
+
+	branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
+)
+
+// ValidBranchPrefix reports whether prefix can begin branch names: segments
+// of letters, digits, dots, dashes and underscores, each followed by a slash.
+func ValidBranchPrefix(prefix string) bool {
+	trimmed, found := strings.CutSuffix(prefix, "/")
+	return found && branchName.MatchString(trimmed) && !strings.Contains(prefix, "..") && !strings.HasSuffix(trimmed, ".lock")
+}
+
+// Branches writes peephole's own branches and opens pull requests from them.
+// Every call refuses a branch that does not start with its prefix, so it can
+// never write to a branch of the update bot or of anybody else. It has no call
+// that merges or approves.
+type Branches struct {
+	client *Client
+	prefix string
+}
+
+// Branches returns a writer for the branches that start with prefix. The
+// client's credentials need write access to contents and pull requests.
+func (c *Client) Branches(prefix string) (Branches, error) {
+	if !ValidBranchPrefix(prefix) {
+		return Branches{}, fmt.Errorf("invalid branch prefix %q", prefix)
+	}
+	return Branches{client: c, prefix: prefix}, nil
+}
+
+// BranchHead is the commit a branch points to and that commit's parents.
+type BranchHead struct {
+	SHA     string
+	Parents []string
+}
+
+// ProposedPull is a pull request from one of peephole's own branches.
+type ProposedPull struct {
+	Number int
+	URL    string
+	Open   bool
+	Merged bool
+}
+
+// NewFile is the content of a file in a new commit.
+type NewFile struct {
+	Path    string
+	Mode    string
+	Content []byte
+}
+
+func (b Branches) own(branch string) error {
+	rest, found := strings.CutPrefix(branch, b.prefix)
+	if !found || !branchName.MatchString(rest) || strings.Contains(rest, "..") {
+		return fmt.Errorf("%w: %q", ErrNotOwnBranch, branch)
+	}
+	return nil
+}
+
+func (b Branches) refAddress(repository, kind, branch string) string {
+	return b.client.endpoint(nil, repositoryEndpoint(repository, append([]string{"git", kind, "heads"}, strings.Split(branch, "/")...)...)...)
+}
+
+// Head returns the commit of a branch, and false if the branch does not exist.
+func (b Branches) Head(ctx context.Context, repository, branch string) (BranchHead, bool, error) {
+	if err := b.own(branch); err != nil {
+		return BranchHead{}, false, err
+	}
+	var ref struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	_, err := b.client.get(ctx, repository, b.refAddress(repository, "ref", branch), &ref)
+	if errors.Is(err, ErrNotFound) {
+		return BranchHead{}, false, nil
+	}
+	if err != nil {
+		return BranchHead{}, false, fmt.Errorf("read branch: %w", err)
+	}
+	if ref.Ref != branchReference+branch || ref.Object.SHA == "" {
+		return BranchHead{}, false, fmt.Errorf("read branch: %w: GitHub answered with %q", ErrIncomplete, ref.Ref)
+	}
+	commit, err := b.gitCommit(ctx, repository, ref.Object.SHA)
+	if err != nil {
+		return BranchHead{}, false, err
+	}
+	head := BranchHead{SHA: ref.Object.SHA}
+	for _, parent := range commit.Parents {
+		head.Parents = append(head.Parents, parent.SHA)
+	}
+	return head, true, nil
+}
+
+type gitCommitResponse struct {
+	SHA  string `json:"sha"`
+	Tree struct {
+		SHA string `json:"sha"`
+	} `json:"tree"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
+func (b Branches) gitCommit(ctx context.Context, repository, sha string) (gitCommitResponse, error) {
+	var commit gitCommitResponse
+	if _, err := b.client.get(ctx, repository, b.client.endpoint(nil, repositoryEndpoint(repository, "git", "commits", sha)...), &commit); err != nil {
+		return gitCommitResponse{}, fmt.Errorf("read commit: %w", err)
+	}
+	if commit.Tree.SHA == "" {
+		return gitCommitResponse{}, fmt.Errorf("read commit: %w: no tree", ErrIncomplete)
+	}
+	return commit, nil
+}
+
+// Push makes one commit on top of parent that changes files, and points the
+// branch at it. With replace an existing branch is moved, otherwise it is
+// created. It returns the new commit.
+func (b Branches) Push(ctx context.Context, repository, branch, parent string, files []NewFile, message string, replace bool) (string, error) {
+	if err := b.own(branch); err != nil {
+		return "", err
+	}
+	base, err := b.gitCommit(ctx, repository, parent)
+	if err != nil {
+		return "", err
+	}
+	type treeEntry struct {
+		Path string `json:"path"`
+		Mode string `json:"mode"`
+		Type string `json:"type"`
+		SHA  string `json:"sha"`
+	}
+	var entries []treeEntry
+	for _, file := range files {
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		payload := map[string]string{"content": base64.StdEncoding.EncodeToString(file.Content), "encoding": base64Encoding}
+		if err := b.post(ctx, repository, &blob, payload, "git", "blobs"); err != nil {
+			return "", fmt.Errorf("write file: %w", err)
+		}
+		entries = append(entries, treeEntry{Path: file.Path, Mode: file.Mode, Type: blobType, SHA: blob.SHA})
+	}
+	var tree, commit struct {
+		SHA string `json:"sha"`
+	}
+	if err := b.post(ctx, repository, &tree, map[string]any{"base_tree": base.Tree.SHA, "tree": entries}, "git", "trees"); err != nil {
+		return "", fmt.Errorf("write tree: %w", err)
+	}
+	if err := b.post(ctx, repository, &commit, map[string]any{"message": message, "tree": tree.SHA, "parents": []string{parent}}, "git", "commits"); err != nil {
+		return "", fmt.Errorf("write commit: %w", err)
+	}
+	var moved struct {
+		Ref string `json:"ref"`
+	}
+	if replace {
+		err = b.client.write(ctx, repository, http.MethodPatch, b.refAddress(repository, "refs", branch), map[string]any{"sha": commit.SHA, "force": true}, &moved)
+	} else {
+		err = b.post(ctx, repository, &moved, map[string]string{"ref": branchReference + branch, "sha": commit.SHA}, "git", "refs")
+	}
+	if err != nil {
+		return "", fmt.Errorf("write branch: %w", err)
+	}
+	return commit.SHA, nil
+}
+
+func (b Branches) post(ctx context.Context, repository string, out, payload any, segments ...string) error {
+	return b.client.write(ctx, repository, http.MethodPost, b.client.endpoint(nil, repositoryEndpoint(repository, segments...)...), payload, out)
+}
+
+// Pulls lists the pull requests from a branch of the repository itself, in every state.
+func (b Branches) Pulls(ctx context.Context, repository, branch string) ([]ProposedPull, error) {
+	if err := b.own(branch); err != nil {
+		return nil, err
+	}
+	owner, _, _ := strings.Cut(repository, "/")
+	var found []ProposedPull
+	address := b.client.endpoint(paged(url.Values{"head": {owner + ":" + branch}, "state": {stateAll}}), repositoryEndpoint(repository, "pulls")...)
+	err := eachPage(ctx, b.client, repository, address, func(page []pullResponse) bool {
+		for _, pull := range page {
+			if pull.Head.Ref == branch && strings.EqualFold(pull.Head.Repo.FullName, repository) {
+				found = append(found, ProposedPull{Number: pull.Number, URL: pull.URL, Open: pull.State == stateOpen, Merged: pull.MergedAt != nil})
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list pull requests: %w", err)
+	}
+	return found, nil
+}
+
+// Open opens a pull request from branch into base.
+func (b Branches) Open(ctx context.Context, repository, branch, base, title, body string) (ProposedPull, error) {
+	if err := b.own(branch); err != nil {
+		return ProposedPull{}, err
+	}
+	var opened pullResponse
+	payload := map[string]any{"title": title, "head": branch, "base": base, "body": body, "maintainer_can_modify": false}
+	if err := b.post(ctx, repository, &opened, payload, "pulls"); err != nil {
+		return ProposedPull{}, fmt.Errorf("open pull request: %w", err)
+	}
+	if opened.Number == 0 {
+		return ProposedPull{}, fmt.Errorf("open pull request: %w: no number", ErrIncomplete)
+	}
+	return ProposedPull{Number: opened.Number, URL: opened.URL, Open: true}, nil
+}

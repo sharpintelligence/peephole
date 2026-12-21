@@ -31,6 +31,7 @@ type fakeIssues struct {
 	bodies   []string
 	attempts int
 	finds    int
+	updates  int
 	failing  bool
 	hidden   bool
 }
@@ -60,6 +61,33 @@ func (f *fakeIssues) FindIssue(_ context.Context, _, title, marker string, _ tim
 		}
 	}
 	return github.Issue{}, false, nil
+}
+
+func (f *fakeIssues) FindOpenIssue(_ context.Context, _, title, prefix string) (github.Issue, bool, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.finds++
+	if f.hidden {
+		return github.Issue{}, false, errors.New("search failed")
+	}
+	for index, created := range f.created {
+		if created == title && strings.HasPrefix(f.bodies[index], prefix) {
+			return github.Issue{Number: index + 1, URL: "https://github.example/acme/reports/issues/" + strconv.Itoa(index+1), Body: f.bodies[index]}, true, nil
+		}
+	}
+	return github.Issue{}, false, nil
+}
+
+func (f *fakeIssues) UpdateIssue(_ context.Context, _ string, number int, title, body string) (github.Issue, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.attempts++
+	if f.failing {
+		return github.Issue{}, errors.New("forbidden")
+	}
+	f.updates++
+	f.created[number-1], f.bodies[number-1] = title, body
+	return github.Issue{Number: number, URL: "https://github.example/acme/reports/issues/" + strconv.Itoa(number)}, nil
 }
 
 func (f *fakeIssues) count() int {
@@ -717,5 +745,97 @@ func TestEveryFailureOfTheClaimsIsReportedAndNeverCountsAsDone(t *testing.T) {
 				t.Errorf("a failed publish must not leave the week done: %v", err)
 			}
 		})
+	}
+}
+
+func reportOf(period report.Period) func(context.Context) (report.Report, error) {
+	return func(context.Context) (report.Report, error) {
+		made := quietReport()
+		made.Period = period
+		return made, nil
+	}
+}
+
+func inPlacePublisher(database *store.Store, owner string, issues *fakeIssues, webhook *report.Webhook) *report.Publisher {
+	publisher := newPublisher(database, owner, issues, webhook)
+	publisher.IssueInPlace = true
+	return publisher
+}
+
+func TestInPlaceRewritesOneIssueEveryWeek(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues, hook := &fakeIssues{}, newHook(t)
+	publisher := inPlacePublisher(database, "only", issues, hook.webhook())
+	for _, period := range []report.Period{weekFiftyOne.Previous(), weekFiftyOne} {
+		if err := publisher.Publish(t.Context(), period, reportOf(period)); err != nil {
+			t.Fatal(err)
+		}
+		if sent := hook.next(t); sent.URL != "https://github.example/acme/reports/issues/1" || sent.Week != period.Key() {
+			t.Errorf("payload = %+v", sent)
+		}
+	}
+	if issues.count() != 1 || issues.updates != 1 || issues.created[0] != report.StandingTitle {
+		t.Fatalf("issues = %v, updates = %d", issues.created, issues.updates)
+	}
+	if !strings.HasPrefix(issues.bodies[0], "<!-- peephole-report:2026-W51 -->\n# peephole weekly report 2026-W51\n") {
+		t.Errorf("body = %.80q", issues.bodies[0])
+	}
+}
+
+func TestInPlaceLeavesANewerWeekAlone(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues, hook := &fakeIssues{}, newHook(t)
+	publisher := inPlacePublisher(database, "only", issues, hook.webhook())
+	for _, period := range []report.Period{weekFiftyOne, weekFiftyOne.Previous()} {
+		if err := publisher.Publish(t.Context(), period, reportOf(period)); err != nil {
+			t.Fatal(err)
+		}
+		if sent := hook.next(t); sent.URL != "https://github.example/acme/reports/issues/1" {
+			t.Errorf("payload = %+v", sent)
+		}
+	}
+	if issues.count() != 1 || issues.updates != 0 || !strings.HasPrefix(issues.bodies[0], "<!-- peephole-report:2026-W51 -->") {
+		t.Errorf("issues = %d, updates = %d, body = %.40q", issues.count(), issues.updates, issues.bodies[0])
+	}
+	if missing, err := publisher.Missing(t.Context(), weekFiftyOne.Previous()); err != nil || len(missing) != 0 {
+		t.Errorf("missing = %v, %v", missing, err)
+	}
+}
+
+func TestInPlaceACrashAfterCreatingTheIssueDoesNotCreateAnother(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{}
+	crashing := inPlacePublisher(database, "crashes", issues, nil)
+	crashing.Claims = failingClaims{Store: database, failOn: ":done"}
+	if err := crashing.Publish(t.Context(), weekFiftyOne, reportOf(weekFiftyOne)); err == nil {
+		t.Fatal("the crash must be reported")
+	}
+	if err := inPlacePublisher(database, "recovers", issues, nil).Publish(t.Context(), weekFiftyOne, reportOf(weekFiftyOne)); err != nil {
+		t.Fatal(err)
+	}
+	if issues.count() != 1 || issues.updates != 1 {
+		t.Errorf("issues = %d, updates = %d", issues.count(), issues.updates)
+	}
+}
+
+func TestInPlaceASummaryWaitsForTheIssueAndThenLinksIt(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues, hook := &fakeIssues{}, newHook(t)
+	if err := inPlacePublisher(database, "issue", issues, nil).Publish(t.Context(), weekFiftyOne, reportOf(weekFiftyOne)); err != nil {
+		t.Fatal(err)
+	}
+	if err := inPlacePublisher(database, "summary", issues, hook.webhook()).Publish(t.Context(), weekFiftyOne, reportOf(weekFiftyOne)); err != nil {
+		t.Fatal(err)
+	}
+	if sent := hook.next(t); sent.URL != "https://github.example/acme/reports/issues/1" {
+		t.Errorf("payload = %+v", sent)
 	}
 }

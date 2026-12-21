@@ -126,6 +126,8 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, p
 		if evidence.Signer, err = r.verify(ctx, credentialRepository, download, file, *sources.Bundle); err != nil {
 			return Evidence{}, err
 		}
+	} else if err := r.unsignedBefore(ctx, credentialRepository, previous, releases); err != nil {
+		return Evidence{}, err
 	}
 	if evidence.New, err = SumFor(file, download.Asset, sources.Own); err != nil {
 		return Evidence{}, err
@@ -147,6 +149,20 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, p
 		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the checksum file has %s", ErrMismatch, download.Asset, actual, evidence.New)
 	}
 	return evidence, nil
+}
+
+// unsignedBefore refuses an unsigned checksum file if the release of the old
+// version signed its own, so that removing a bundle cannot pass for a project
+// that never signs.
+func (r Resolver) unsignedBefore(ctx context.Context, credentialRepository string, previous Download, releases map[Download]github.Release) error {
+	release, err := r.release(ctx, credentialRepository, previous, releases)
+	if err != nil {
+		return fmt.Errorf("the checksum file is not signed, and the release of the old version cannot be compared: %w", err)
+	}
+	if before, err := FindSources(release.Assets, previous.Asset); err != nil || before.Bundle != nil {
+		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s is signed or has no single checksum file", ErrSignature, previous.Tag)
+	}
+	return nil
 }
 
 func (r Resolver) release(ctx context.Context, credentialRepository string, download Download, releases map[Download]github.Release) (github.Release, error) {

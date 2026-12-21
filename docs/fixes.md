@@ -24,7 +24,7 @@ The fix replaces each such SHA-256 with the one the project published for the ne
 - If the checksum file has a Sigstore bundle (`<checksum file>.sigstore.json`), it verifies: signed by a GitHub Actions workflow of the same repository, for the release's tag or on its default branch, recorded in Sigstore's transparency log ([ADR 0003](decisions/0003-sigstore-for-checksum-files.md)). A checksum file with another kind of signature, such as GPG, gets no fix.
 - The sum in the checksum file, GitHub's digest of the file where GitHub has one, and the SHA-256 of the downloaded file are the same, and differ from the old sum.
 
-A checksum file without any signature is used. The pull request then says so in bold: the new sum rests on the checksum file and the download agreeing, both from the same release.
+A checksum file without any signature is used, unless the release of the old version signed its checksum file. The pull request then says so in bold: the new sum rests on the checksum file and the download agreeing, both from the same release.
 
 Downloads from anywhere else, such as `get.helm.sh`, get no fix.
 
@@ -34,7 +34,8 @@ peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pi
 
 - When the bot's pull request gets a new commit, the fix is rebuilt on top of it and its branch is moved.
 - A fix that a person closed is left alone, and so is one that was merged.
-- If no fix can be worked out for a commit, for example because a signature does not verify, peephole logs why and tries that commit again after six hours.
+- Push nothing to a fix's branch: when the bot's pull request moves, peephole moves the branch to a new commit, and a commit pushed there by hand is lost. To change a fix, close it and open your own pull request.
+- If no fix can be worked out or written for a commit, for example because a signature does not verify or GitHub refuses the branch, peephole logs why and tries that commit again after six hours.
 
 The fix's pull request is not the bot's, so peephole does not examine it and never asks for its merge. Review it, merge it, and close the bot's.
 

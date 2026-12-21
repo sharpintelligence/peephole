@@ -170,12 +170,18 @@ func TestProposeWaitsBeforeTryingTheSameCommitAgain(t *testing.T) {
 
 func TestProposeReportsFailures(t *testing.T) {
 	t.Parallel()
-	for _, step := range []string{"pulls", "head", "push", "open"} {
+	for step, remembered := range map[string]bool{"pulls": false, "head": false, "push": true, "open": true} {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 			branches := &fakeBranches{failing: step}
-			if _, err := grypeProposer(t, branches).Propose(t.Context(), grypePull()); err == nil {
+			proposer := grypeProposer(t, branches)
+			if _, err := proposer.Propose(t.Context(), grypePull()); err == nil {
 				t.Fatal("no error")
+			}
+			branches.failing = ""
+			outcome, err := proposer.Propose(t.Context(), grypePull())
+			if err != nil || outcome.Opened == remembered {
+				t.Fatalf("after a failed %s: %+v, %v", step, outcome, err)
 			}
 		})
 	}

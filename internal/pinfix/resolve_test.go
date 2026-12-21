@@ -209,7 +209,10 @@ func TestPlanRefusesWhatItCannotResolve(t *testing.T) {
 
 func syntheticRelease(assets ...github.Asset) Resolver {
 	return Resolver{
-		Releases:   recordedReleases{releases: map[string]github.Release{"o/r@v2": {Tag: "v2", Assets: assets}}, branch: "main"},
+		Releases: recordedReleases{releases: map[string]github.Release{
+			"o/r@v2": {Tag: "v2", Assets: assets},
+			"o/r@v1": {Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt"}}},
+		}, branch: "main"},
 		Downloads:  recordedDownloads{files: map[string][]byte{"https://x.example/sums": []byte(newAMD64 + "  r.tgz\n")}, digests: map[string]string{"https://github.com/o/r/releases/download/v2/r.tgz": newAMD64}},
 		Signatures: Sigstore{},
 	}
@@ -257,6 +260,16 @@ func TestResolveRefuses(t *testing.T) {
 		"a draft": {func() Resolver {
 			resolver := syntheticRelease()
 			resolver.Releases = recordedReleases{releases: map[string]github.Release{"o/r@v2": {Tag: "v2", Draft: true}}}
+			return resolver
+		}(), original, nil},
+		"a bundle removed": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt"}, {Name: "checksums.txt.sigstore.json"}}}
+			return resolver
+		}(), original, ErrSignature},
+		"no old release": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			delete(resolver.Releases.(recordedReleases).releases, "o/r@v1")
 			return resolver
 		}(), original, nil},
 		"an unreadable bundle": {syntheticRelease(github.Asset{Name: "r.tgz"}, sums, github.Asset{Name: "checksums.txt.sigstore.json", URL: "https://x.example/missing"}), original, nil},

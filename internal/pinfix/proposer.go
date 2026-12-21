@@ -69,13 +69,22 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 	if upToDate && outcome.Pull.Open {
 		return outcome, nil
 	}
+	outcome, err = p.write(ctx, pull, outcome, exists, upToDate)
+	if err != nil || outcome == (Outcome{}) {
+		p.remember(key)
+	}
+	return outcome, err
+}
+
+// write plans the fix and writes what is missing of it. Its downloads are
+// large, so a commit for which it fails is not tried again at once.
+func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists, upToDate bool) (Outcome, error) {
 	proposal, needed, err := p.Planner.Plan(ctx, pull)
 	if err != nil || !needed {
-		p.remember(key)
-		return outcome, err
+		return Outcome{}, err
 	}
 	if !upToDate {
-		if outcome.Pushed, err = p.Branches.Push(ctx, pull.Repository, branch, pull.HeadSHA, proposal.Files(), proposal.Message(), exists); err != nil {
+		if outcome.Pushed, err = p.Branches.Push(ctx, pull.Repository, proposal.Branch, pull.HeadSHA, proposal.Files(), proposal.Message(), exists); err != nil {
 			return outcome, err
 		}
 	}

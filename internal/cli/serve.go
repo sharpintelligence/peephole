@@ -125,6 +125,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	if settings.Fixes.Enabled {
 		logger.WarnContext(ctx, "fixes are on: peephole opens pull requests from its own branches", "branch_prefix", settings.Fixes.BranchPrefix, "repositories", settings.Fixes.Repositories)
+		if strings.HasPrefix(strings.ToLower(settings.FixAPIURL()), "http:") {
+			logger.WarnContext(ctx, "the credential for fixes is sent without encryption, because fixes.api_url is http; whoever can read it can write branches under the prefix")
+		}
 	}
 	var listeners []net.Listener
 	var addresses []string

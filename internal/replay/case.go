@@ -316,7 +316,7 @@ func (c *Case) problems() []string {
 		release.problems(&found)
 		found.require(release.PublishedAt == nil || !release.PublishedAt.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
 		for _, other := range release.Tags {
-			found.require(!other.AbsentAt.After(c.AsOf), "releases: %s of %s has a date after as_of", other.Tag, release.Package)
+			found.require(!other.AbsentAt.After(c.AsOf) && (other.UploadedAt == nil || !other.UploadedAt.After(c.AsOf)), "releases: %s of %s has a date after as_of", other.Tag, release.Package)
 		}
 		for _, seen := range release.Sightings {
 			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))

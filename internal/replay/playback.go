@@ -200,13 +200,13 @@ func listsTags(update facts.Update, availability facts.Availability) bool {
 
 func newerTags(release Release) []facts.NewerTag {
 	var names []string
-	absent := map[string]time.Time{}
+	others := map[string]OtherTag{}
 	for _, other := range release.Tags {
-		names, absent[other.Tag] = append(names, other.Tag), other.AbsentAt
+		names, others[other.Tag] = append(names, other.Tag), other
 	}
 	var found []facts.NewerTag
 	for _, name := range version.NewerInLine(release.Version, names) {
-		found = append(found, facts.NewerTag{Version: name, TagDates: facts.TagDates{AbsentAt: absent[name]}})
+		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
 	}
 	return found
 }

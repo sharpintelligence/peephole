@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -63,12 +65,14 @@ func (e *unlistedError) Unwrap() error {
 	return e.cause
 }
 
-// tagList is a list as it was at a time, or why there is none.
+// tagList is a list as it was at a time, or why there is none. Uploaded is
+// when the registry received the content of a tag, for registries that say so.
 type tagList struct {
-	tags  []string
-	err   error
-	at    time.Time
-	bytes int
+	tags     []string
+	uploaded map[string]time.Time
+	err      error
+	at       time.Time
+	bytes    int
 }
 
 // addNewer lists the tags of the image and keeps the higher releases in the
@@ -98,7 +102,22 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 		return failure
 	}
 	keepNewer(current, list.tags, release)
+	if !datesUploads(m.image.registry) {
+		return nil
+	}
+	for index, newer := range release.Newer {
+		if at, found := list.uploaded[newer.Version]; found {
+			release.Newer[index].UploadedAt = &at
+		}
+	}
 	return nil
+}
+
+// datesUploads reports whether the registry is one of Google's, whose list
+// says by its own clock when it received each content. Any other registry can
+// send the same field with times its operator chose.
+func datesUploads(registry string) bool {
+	return registry == "gcr.io" || registry == "registry.k8s.io" || strings.HasSuffix(registry, ".gcr.io") || strings.HasSuffix(registry, "-docker.pkg.dev")
 }
 
 // keepNewer keeps what is newer than a version that the registry has just
@@ -133,7 +152,7 @@ func (m *manifestReader) list(ctx context.Context, maxAge time.Duration) (tagLis
 	limited, cancel := context.WithTimeout(ctx, timeForList(ctx))
 	defer cancel()
 	asked := tagList{at: now}
-	asked.tags, asked.err = m.tags(limited)
+	asked.tags, asked.uploaded, asked.err = m.tags(limited)
 	var failure *unlistedError
 	switch {
 	case ctx.Err() != nil:
@@ -145,6 +164,9 @@ func (m *manifestReader) list(ctx context.Context, maxAge time.Duration) (tagLis
 		asked.err = &unlistedError{isUnusable, asked.err}
 	}
 	for _, tag := range asked.tags {
+		asked.bytes += len(tag)
+	}
+	for tag := range asked.uploaded {
 		asked.bytes += len(tag)
 	}
 	resolver.mutex.Lock()
@@ -172,41 +194,94 @@ func timeForList(ctx context.Context) time.Duration {
 	return min(listTime, time.Until(end)/listShare)
 }
 
-func (m *manifestReader) tags(ctx context.Context) ([]string, error) {
+func (m *manifestReader) tags(ctx context.Context) ([]string, map[string]time.Time, error) {
 	query := url.Values{"n": {tagsPerPage}}.Encode()
 	var found []string
+	uploads := uploadTimes{}
 	left := maxListBytes
 	for range maxTagPages {
 		header, body, err := m.ask(ctx, http.MethodGet, tagsPath+"?"+query, jsonFormat, left)
 		if errors.Is(err, errTooLarge) {
-			return nil, &unlistedError{isTooLong, err}
+			return nil, nil, &unlistedError{isTooLong, err}
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		left -= len(body)
 		var page struct {
-			Tags   *[]string         `json:"tags"`
-			Errors []json.RawMessage `json:"errors"`
+			Tags     *[]string         `json:"tags"`
+			Manifest json.RawMessage   `json:"manifest"`
+			Errors   []json.RawMessage `json:"errors"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("malformed list: %w", err)
+			return nil, nil, fmt.Errorf("malformed list: %w", err)
 		}
 		if page.Tags == nil || len(page.Errors) > 0 {
-			return nil, errors.New("the answer has errors or no list")
+			return nil, nil, errors.New("the answer has errors or no list")
 		}
 		if found = append(found, *page.Tags...); len(found) > maxTags {
-			return nil, &unlistedError{isTooLong, fmt.Errorf("more than %d tags", maxTags)}
+			return nil, nil, &unlistedError{isTooLong, fmt.Errorf("more than %d tags", maxTags)}
 		}
+		uploads.read(page.Manifest)
 		next := nextPage.FindStringSubmatch(header.Get(nextPageLink))
 		if next == nil {
-			return found, nil
+			return found, uploads.known(), nil
 		}
 		address, err := url.Parse(next[1])
 		if err != nil {
-			return nil, fmt.Errorf("the next page has no address: %w", err)
+			return nil, nil, fmt.Errorf("the next page has no address: %w", err)
 		}
 		query = address.RawQuery
 	}
-	return nil, &unlistedError{isTooLong, fmt.Errorf("more than %d pages", maxTagPages)}
+	return nil, nil, &unlistedError{isTooLong, fmt.Errorf("more than %d pages", maxTagPages)}
+}
+
+// uploadedEntry is what Google's registries add to a list about one content:
+// its tags and when the registry received it, by the registry's own clock.
+type uploadedEntry struct {
+	Tags     []string `json:"tag"`
+	Uploaded string   `json:"timeUploadedMs"`
+}
+
+// uploadTimes are the contents of the tags and when they were received. A
+// tag that two contents claim, or whose time cannot be read, has no time.
+type uploadTimes map[string]upload
+
+type upload struct {
+	content string
+	at      *time.Time
+}
+
+// read takes the times from a page. A list without them, or with them in
+// another form, dates nothing. A page may name a content again.
+func (u uploadTimes) read(manifest json.RawMessage) {
+	var entries map[string]uploadedEntry
+	if json.Unmarshal(manifest, &entries) != nil {
+		return
+	}
+	for content, entry := range entries {
+		milliseconds, err := strconv.ParseInt(entry.Uploaded, 10, 64)
+		received := upload{content: content}
+		if err == nil && milliseconds > 0 {
+			moment := time.UnixMilli(milliseconds).UTC()
+			received.at = &moment
+		}
+		for _, tag := range entry.Tags {
+			if known, claimed := u[tag]; claimed && known.content != content {
+				u[tag] = upload{}
+				continue
+			}
+			u[tag] = received
+		}
+	}
+}
+
+func (u uploadTimes) known() map[string]time.Time {
+	found := map[string]time.Time{}
+	for tag, received := range u {
+		if received.at != nil {
+			found[tag] = *received.at
+		}
+	}
+	return found
 }

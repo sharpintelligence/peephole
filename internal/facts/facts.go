@@ -277,10 +277,13 @@ type Release struct {
 
 // NewerTag is a higher release in the same line as the version of an update,
 // the same major and minor version with the same suffix. PublishedAt is the
-// date that its publisher or GitHub gives, if there is one.
+// date that its publisher or GitHub gives, if there is one. UploadedAt is when
+// the registry received the content the tag has now, by its own clock, for the
+// registries whose list of tags says so.
 type NewerTag struct {
 	Version     string     `json:"version"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
+	UploadedAt  *time.Time `json:"uploaded_at,omitempty"`
 	TagDates
 }
 
@@ -292,13 +295,16 @@ type TagDates struct {
 }
 
 // Since returns since when the tag counts as being there. It is zero if
-// nobody knows. The date of a publisher is only a claim, so what peephole saw
-// limits it on both sides: the tag was not there before the last list without
-// it, and it was there when peephole first saw it.
+// nobody knows. The date of a publisher is only a claim, and the content of a
+// tag can be older than the tag, so what peephole saw limits both on both
+// sides: the tag was not there before the last list without it, and it was
+// there when peephole first saw it.
 func (n NewerTag) Since() time.Time {
 	since := n.AbsentAt
-	if n.PublishedAt != nil && n.PublishedAt.After(since) {
-		since = *n.PublishedAt
+	for _, date := range []*time.Time{n.PublishedAt, n.UploadedAt} {
+		if date != nil && date.After(since) {
+			since = *date
+		}
 	}
 	if !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
 		since = n.FirstSeenAt

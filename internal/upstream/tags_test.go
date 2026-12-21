@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -234,5 +236,72 @@ func TestOneListServesEveryTagOfAnImage(t *testing.T) {
 		if asked, dated := release.CheckedAt.Sub(now), release.TagsListedAt.Sub(now); asked != step.asked || dated != step.dated {
 			t.Errorf("%+v: the digest was asked for after %v, and the list is from %v", step, asked, dated)
 		}
+	}
+}
+
+func TestTheUploadOfANewerReleaseDatesIt(t *testing.T) {
+	t.Parallel()
+
+	recorded, err := os.ReadFile(filepath.Join("testdata", "tags-with-upload-times.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := time.Date(2026, 12, 17, 17, 27, 4, 48_000_000, time.UTC)
+	for registry, dated := range map[string]bool{"registry.k8s.io": true, "gcr.io": true, "eu.gcr.io": true, "us-central1-docker.pkg.dev": true, "registry.example": false, "pkg.dev.example": false} {
+		t.Run(registry, func(t *testing.T) {
+			t.Parallel()
+
+			var pages atomic.Int32
+			client := &http.Client{Transport: transport(func(request *http.Request) *http.Response {
+				answer := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Docker-Content-Digest": {digest}}, Body: io.NopCloser(strings.NewReader(""))}
+				if strings.HasSuffix(request.URL.Path, "/tags/list") {
+					if pages.Add(1) == 1 {
+						answer.Header.Set("Link", `</v2/acme/controller/tags/list?last=v1.0.9>; rel="next"`)
+					}
+					answer.Body = io.NopCloser(strings.NewReader(string(recorded)))
+				}
+				return answer
+			})}
+			update := facts.Update{Datasource: facts.Container, Package: registry + "/acme/controller", NewVersion: "v1.0.14", NewDigest: digest}
+			release, err := upstream.New(client, upstream.DockerHub, time.Now).Resolve(t.Context(), update, 0)
+			if err != nil || len(release.Newer) != 1 || release.Newer[0].Version != "v1.0.15" {
+				t.Fatalf("%+v, %v", release, err)
+			}
+			if since := release.Newer[0].Since(); since.Equal(received) != dated || !dated && !since.IsZero() {
+				t.Errorf("dated %v", since)
+			}
+		})
+	}
+}
+
+func TestAnUploadThatIsNotClearDatesNothing(t *testing.T) {
+	t.Parallel()
+
+	for name, manifest := range map[string]string{
+		"no time":          `{"sha256:a": {"tag": ["1.2.4"]}}`,
+		"before 1970":      `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "-62135596800000"}}`,
+		"not a number":     `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "soon"}}`,
+		"two contents":     `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}, "sha256:b": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}}`,
+		"another tag only": `{"sha256:a": {"tag": ["1.2.5"], "timeUploadedMs": "1797528424048"}}`,
+		"another form":     `[{"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}]`,
+		"three contents":   `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}, "sha256:b": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}, "sha256:c": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}}`,
+		"a number":         `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": 1797528424048}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &http.Client{Transport: transport(func(request *http.Request) *http.Response {
+				body := ""
+				if strings.HasSuffix(request.URL.Path, "/tags/list") {
+					body = `{"tags": ["1.2.3", "1.2.4"], "manifest": ` + manifest + `}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Docker-Content-Digest": {digest}}, Body: io.NopCloser(strings.NewReader(body))}
+			})}
+			update := facts.Update{Datasource: facts.Container, Package: "gcr.io/acme/web", NewVersion: "1.2.3", NewDigest: digest}
+			release, err := upstream.New(client, upstream.DockerHub, time.Now).Resolve(t.Context(), update, 0)
+			if err != nil || !release.TagsListed || len(release.Newer) != 1 || !release.Newer[0].Since().IsZero() {
+				t.Errorf("%+v, %v", release, err)
+			}
+		})
 	}
 }

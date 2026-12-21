@@ -32,6 +32,7 @@ type fakeIssues struct {
 	attempts int
 	finds    int
 	updates  int
+	pause    time.Duration
 	failing  bool
 	hidden   bool
 }
@@ -63,7 +64,13 @@ func (f *fakeIssues) FindIssue(_ context.Context, _, title, marker string, _ tim
 	return github.Issue{}, false, nil
 }
 
-func (f *fakeIssues) FindOpenIssue(_ context.Context, _, title, prefix string) (github.Issue, bool, error) {
+func (f *fakeIssues) FindOpenIssue(ctx context.Context, repository, title, prefix string) (github.Issue, bool, error) {
+	found, exists, err := f.findOpen(ctx, repository, title, prefix)
+	time.Sleep(f.pause)
+	return found, exists, err
+}
+
+func (f *fakeIssues) findOpen(_ context.Context, _, title, prefix string) (github.Issue, bool, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 	f.finds++
@@ -837,5 +844,57 @@ func TestInPlaceASummaryWaitsForTheIssueAndThenLinksIt(t *testing.T) {
 	}
 	if sent := hook.next(t); sent.URL != "https://github.example/acme/reports/issues/1" {
 		t.Errorf("payload = %+v", sent)
+	}
+}
+
+func TestInPlaceReplicasOnDifferentWeeksShareOneIssue(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	issues := &fakeIssues{pause: 20 * time.Millisecond}
+	weeks := []report.Period{weekFiftyOne, weekFiftyOne.Previous(), weekFiftyOne.Previous().Previous()}
+	var group sync.WaitGroup
+	for index := range 8 {
+		group.Go(func() {
+			publisher := inPlacePublisher(database, "replica "+strconv.Itoa(index), issues, nil)
+			for _, period := range weeks {
+				if err := publisher.Publish(t.Context(), period, reportOf(period)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	group.Wait()
+	for _, period := range weeks {
+		if err := inPlacePublisher(database, "after", issues, nil).Publish(t.Context(), period, reportOf(period)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if issues.count() != 1 || !strings.HasPrefix(issues.bodies[0], "<!-- peephole-report:2026-W51 -->") {
+		t.Errorf("issues = %d, body = %.40q", issues.count(), issues.bodies)
+	}
+}
+
+func TestInPlaceReplacesAMarkerItCannotTrust(t *testing.T) {
+	t.Parallel()
+
+	for _, planted := range []string{
+		"<!-- peephole-report:2099-W01 -->",
+		"<!-- peephole-report:2026-W52 -->",
+		"<!-- peephole-report:2027-W51\nno end",
+		"<!-- peephole-report:someday -->",
+	} {
+		t.Run(planted, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			issues := &fakeIssues{created: []string{report.StandingTitle}, bodies: []string{planted}}
+			if err := inPlacePublisher(database, "only", issues, nil).Publish(t.Context(), weekFiftyOne, reportOf(weekFiftyOne)); err != nil {
+				t.Fatal(err)
+			}
+			if issues.count() != 1 || issues.updates != 1 || !strings.HasPrefix(issues.bodies[0], "<!-- peephole-report:2026-W51 -->") {
+				t.Errorf("issues = %d, updates = %d, body = %.40q", issues.count(), issues.updates, issues.bodies[0])
+			}
+		})
 	}
 }

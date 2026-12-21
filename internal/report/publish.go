@@ -175,6 +175,13 @@ func (p *Publisher) name(period Period, target, suffix string) string {
 	return claimPrefix + period.Key() + ":" + scope + suffix
 }
 
+func (p *Publisher) lockName(period Period, target string) string {
+	if target == issueTarget && p.IssueInPlace {
+		return claimPrefix + issueTarget + ":" + p.IssueRepository + lockSuffix
+	}
+	return p.name(period, target, lockSuffix)
+}
+
 func (p *Publisher) issueGaveUp(ctx context.Context, period Period) bool {
 	gaveUp, err := p.Claims.Held(ctx, p.name(period, issueTarget, failureSuffix+strconv.Itoa(failuresBeforeNote)))
 	return err == nil && gaveUp
@@ -233,7 +240,7 @@ func (p *Publisher) publishWebhook(ctx context.Context, period Period, note Issu
 func (p *Publisher) issueOfWeek(ctx context.Context, made Report) (string, error) {
 	if p.IssueInPlace {
 		found, exists, err := p.Issues.FindOpenIssue(ctx, p.IssueRepository, StandingTitle, markerPrefix)
-		if err != nil || !exists || markedWeek(found.Body) < made.Period.Key() {
+		if err != nil || !exists || !showsAtLeast(found.Body, made) {
 			return "", err
 		}
 		return found.URL, nil
@@ -258,7 +265,7 @@ func (p *Publisher) rewriteIssue(ctx context.Context, made Report) (string, erro
 		}
 		return created.URL, nil
 	}
-	if markedWeek(found.Body) > made.Period.Key() {
+	if showsNewer(found.Body, made) {
 		return found.URL, nil
 	}
 	updated, err := p.Issues.UpdateIssue(ctx, p.IssueRepository, found.Number, StandingTitle, body)
@@ -268,10 +275,27 @@ func (p *Publisher) rewriteIssue(ctx context.Context, made Report) (string, erro
 	return updated.URL, nil
 }
 
-func markedWeek(body string) string {
+func markedWeek(body string, made Report) (Period, bool) {
 	rest, _ := strings.CutPrefix(body, markerPrefix)
-	week, _, _ := strings.Cut(rest, markerSuffix)
-	return week
+	key, _, closed := strings.Cut(rest, markerSuffix)
+	if !closed {
+		return Period{}, false
+	}
+	week, err := ParseWeek(key)
+	if err != nil || !week.End.Before(WeekContaining(made.GeneratedAt).End) {
+		return Period{}, false
+	}
+	return week, true
+}
+
+func showsNewer(body string, made Report) bool {
+	week, known := markedWeek(body, made)
+	return known && week.Start.After(made.Period.Start)
+}
+
+func showsAtLeast(body string, made Report) bool {
+	week, known := markedWeek(body, made)
+	return known && !week.Start.Before(made.Period.Start)
 }
 
 var errGivenUp = errors.New("the output was given up on")
@@ -281,7 +305,7 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
 		return "", doneOrUnknown(err), err
 	}
-	lock, locked, err := p.Claims.Acquire(ctx, p.name(period, target, lockSuffix), p.Owner, lockWindow)
+	lock, locked, err := p.Claims.Acquire(ctx, p.lockName(period, target), p.Owner, lockWindow)
 	if err != nil {
 		return "", stepBusy, err
 	}

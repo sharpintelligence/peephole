@@ -2,10 +2,12 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,5 +93,54 @@ func TestPreviewFixNeedsAPullRequest(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"preview-fix", "--repository", "acme/shop", "--number", "1", "--token-file", token, "--api-url", "ftp://x"}, io.Discard, &stderr, testBuild); code != cli.ExitFailure {
 		t.Errorf("an invalid address: exit %d, %s", code, stderr.String())
+	}
+}
+
+func previewWorkflow(t *testing.T) *httptest.Server {
+	t.Helper()
+	const sum = "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538"
+	blobs := map[string]string{"old": "env:\n  GRYPE_VERSION: 0.122.1\n  GRYPE_SHA256: " + sum + "\n", "new": "env:\n  GRYPE_VERSION: 0.124.0\n  GRYPE_SHA256: " + sum + "\n"}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/repos/acme/shop/pulls/47":
+			_, _ = io.WriteString(writer, `{"number":47,"title":"Update grype","state":"open","user":{"id":1},
+				"head":{"ref":"renovate/grype","sha":"`+previewHead+`","repo":{"full_name":"acme/shop"}},
+				"base":{"ref":"main","sha":"base","repo":{"full_name":"acme/shop","default_branch":"main"}}}`)
+		case "/repos/acme/shop/compare/base..." + previewHead:
+			_, _ = io.WriteString(writer, `{"total_commits":1,"merge_base_commit":{"sha":"fork"},"commits":[{"sha":"`+previewHead+`","parents":[{"sha":"fork"}]}],"files":[{"filename":".github/workflows/scan.yml","sha":"new","status":"modified","patch":"@@ -2 +2 @@\n-  GRYPE_VERSION: 0.122.1\n+  GRYPE_VERSION: 0.124.0"}]}`)
+		case "/repos/acme/shop/git/trees/fork":
+			_, _ = io.WriteString(writer, `{"tree":[{"path":".github/workflows/scan.yml","mode":"100644","type":"blob","sha":"old"}]}`)
+		case "/repos/acme/shop/git/blobs/old", "/repos/acme/shop/git/blobs/new":
+			_, _ = io.WriteString(writer, `{"encoding":"base64","content":"`+base64.StdEncoding.EncodeToString([]byte(blobs[path.Base(request.URL.Path)]))+`"}`)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestPreviewFixReadsTheRulesOfAConfiguration(t *testing.T) {
+	t.Parallel()
+
+	token := writeTokenFile(t)
+	server := previewWorkflow(t)
+	rule := "fixes:\n  repositories: [acme/shop]\n  pins:\n    acme/shop:\n      - file: .github/workflows/scan.yml\n        version: env.GRYPE_VERSION\n        checksums:\n          env.GRYPE_SHA256: https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_amd64.tar.gz\n"
+	directory := writeFiles(t, map[string]string{"peephole.yaml": configText(":0", server.URL, "/db", "token_file: /token") + rule, "bad.yaml": "version: 3"})
+	args := []string{"preview-fix", "--repository", "acme/shop", "--number", "47", "--token-file", token, "--api-url", server.URL}
+
+	var stdout, stderr bytes.Buffer
+	if code := cli.Run(t.Context(), args, &stdout, &stderr, testBuild); code != cli.ExitSuccess || !strings.Contains(stdout.String(), "leaves no checksum behind") {
+		t.Fatalf("without the rule: exit %d: %s%s", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, "peephole.yaml")), &stdout, &stderr, testBuild); code != cli.ExitFailure || !strings.Contains(stderr.String(), "scan.yml line 3: the release of the old version cannot be compared: read release") {
+		t.Fatalf("with the rule, the release is looked up: exit %d: %s%s", code, stdout.String(), stderr.String())
+	}
+	for _, name := range []string{"bad.yaml", "missing.yaml"} {
+		stderr.Reset()
+		if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, name)), &stdout, &stderr, testBuild); code != cli.ExitFailure {
+			t.Errorf("%s: exit %d: %s", name, code, stderr.String())
+		}
 	}
 }

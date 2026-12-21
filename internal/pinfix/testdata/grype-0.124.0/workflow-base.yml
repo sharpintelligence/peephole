@@ -1,0 +1,21 @@
+name: scan
+on:
+  pull_request:
+env:
+  # renovate: datasource=github-releases depName=anchore/grype
+  GRYPE_VERSION: 0.122.1
+  GRYPE_SHA256_AMD64: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+  GRYPE_SHA256_ARM64: 819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install grype
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=amd64 sum="$GRYPE_SHA256_AMD64" ;;
+            aarch64) arch=arm64 sum="$GRYPE_SHA256_ARM64" ;;
+          esac
+          file="grype_${GRYPE_VERSION}_linux_${arch}.tar.gz"
+          curl -fsSLO "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/${file}"
+          echo "${sum}  ${file}" | sha256sum -c -

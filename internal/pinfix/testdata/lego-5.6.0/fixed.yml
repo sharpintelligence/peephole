@@ -1,0 +1,17 @@
+---
+lego_install_path: /usr/local/bin/lego
+lego_config_path: /etc/lego
+
+# renovate: datasource=github-releases depName=go-acme/lego extractVersion=^v(?<version>.+)$
+lego_version: "5.6.0"
+lego_url: "https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_amd64.tar.gz"
+lego_sha256: "f02fc11b6f56b97e387fa7caa0268f86f5a336953b22458e6430e4651fea439a"
+lego_arm64_url: >-
+  https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_arm64.tar.gz
+lego_arm64_sha256: 34d87a6552d69390c4a4560237045c47713a8e148d899e16db0e97040894ed1f
+
+lego_run_args: >-
+  run
+  --dns cloudflare
+  --accept-tos
+  --path {{ lego_config_path }}

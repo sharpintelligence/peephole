@@ -78,7 +78,8 @@ func (r Resolution) Sums() map[int]string {
 // a release of the same repository as the old one. Its sum must be the same in
 // the release's checksum file, in GitHub's digest of the file where GitHub
 // has one, and in the SHA-256 of the downloaded file itself. A signed checksum
-// file must verify. credentialRepository is the watched repository whose
+// file must verify, and the pinned sum must be the old release's for the old
+// download. credentialRepository is the watched repository whose
 // credential reads the release.
 func (r Resolver) Resolve(ctx context.Context, credentialRepository string, stale Stale) (Resolution, error) {
 	resolution := Resolution{Stale: stale}
@@ -104,6 +105,9 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, p
 	}
 	if !strings.EqualFold(previous.Repository, download.Repository) {
 		return Evidence{}, fmt.Errorf("the download moved from %s to %s", previous.Repository, download.Repository)
+	}
+	if err := r.oldSumBelongs(ctx, credentialRepository, pin.Sum, previous, releases); err != nil {
+		return Evidence{}, err
 	}
 	release, err := r.release(ctx, credentialRepository, download, releases)
 	if err != nil {
@@ -149,6 +153,38 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, p
 		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the checksum file has %s", ErrMismatch, download.Asset, actual, evidence.New)
 	}
 	return evidence, nil
+}
+
+// oldSumBelongs checks that the pinned sum is the one the old release has for
+// the old download, by GitHub's digest or else by its checksum file, so that
+// a checksum paired with the wrong download is never replaced.
+func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum string, previous Download, releases map[Download]github.Release) error {
+	release, err := r.release(ctx, credentialRepository, previous, releases)
+	if err != nil {
+		return fmt.Errorf("the release of the old version cannot be compared: %w", err)
+	}
+	asset, found := findAsset(release.Assets, previous.Asset)
+	if !found {
+		return fmt.Errorf("release %s of %s has no file %s", previous.Tag, previous.Repository, previous.Asset)
+	}
+	if asset.Digest != "" {
+		if asset.Digest != digestPrefix+sum {
+			return fmt.Errorf("%w: the pinned sum is not GitHub's digest of %s", ErrMismatch, previous.Asset)
+		}
+		return nil
+	}
+	sources, err := FindSources(release.Assets, previous.Asset)
+	if err != nil {
+		return err
+	}
+	file, err := r.Downloads.Fetch(ctx, sources.Checksums.URL, maxChecksumFileBytes)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", sources.Checksums.Name, err)
+	}
+	if listed, err := SumFor(file, previous.Asset, sources.Own); err != nil || listed != sum {
+		return fmt.Errorf("%w: the pinned sum is not the one %s lists for %s", ErrMismatch, sources.Checksums.Name, previous.Asset)
+	}
+	return nil
 }
 
 // unsignedBefore refuses an unsigned checksum file if the release of the old

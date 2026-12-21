@@ -1,0 +1,2 @@
+f02fc11b6f56b97e387fa7caa0268f86f5a336953b22458e6430e4651fea439a  https://github.com/go-acme/lego/releases/download/v5.6.0/lego_v5.6.0_linux_amd64.tar.gz
+34d87a6552d69390c4a4560237045c47713a8e148d899e16db0e97040894ed1f  https://github.com/go-acme/lego/releases/download/v5.6.0/lego_v5.6.0_linux_arm64.tar.gz

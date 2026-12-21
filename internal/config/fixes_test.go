@@ -70,3 +70,40 @@ func TestFixesAreOffUnlessAskedFor(t *testing.T) {
 		}
 	}
 }
+
+const pinRule = `  pins:
+    acme/shop:
+      - file: .github/workflows/scan.yml
+        version: env.GRYPE_VERSION
+        checksums:
+          env.GRYPE_SHA256: https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_amd64.tar.gz
+`
+
+func TestFixesPairVersionsWithChecksumsByRule(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(fixing + pinRule))
+	if err != nil || len(parsed.Fixes.Pins["acme/shop"]) != 1 || parsed.Fixes.Pins["acme/shop"][0].Version != "env.GRYPE_VERSION" {
+		t.Fatalf("pins = %+v, %v", parsed, err)
+	}
+	for name, test := range map[string]struct{ old, new, want string }{
+		"a repository not fixed": {"    acme/shop:", "    acme/other:", "is not listed in fixes.repositories"},
+		"no checksums":           {"        checksums:\n          env.GRYPE_SHA256: https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_amd64.tar.gz\n", "", "needs checksums"},
+		"another variable":       {"_linux_amd64", "_linux_{arch}", "other than {version}"},
+		"the version twice": {
+			"_linux_amd64.tar.gz\n", "_linux_amd64.tar.gz\n      - file: .github/workflows/scan.yml\n        version: env.GRYPE_VERSION\n        checksums: {env.OTHER: \"https://github.com/o/r/releases/download/{version}/r\"}\n", "env.GRYPE_VERSION is named twice",
+		},
+		"a repository twice in other case": {
+			"_linux_amd64.tar.gz\n", "_linux_amd64.tar.gz\n    Acme/Shop:\n      - file: .github/workflows/scan.yml\n        version: env.GRYPE_VERSION\n        checksums: {env.OTHER: \"https://github.com/o/r/releases/download/{version}/r\"}\n", "env.GRYPE_VERSION is named twice",
+		},
+		"an unknown field": {"        version:", "        arch: amd64\n        version:", "arch"},
+	} {
+		changed := strings.Replace(fixing+pinRule, test.old, test.new, 1)
+		if changed == fixing+pinRule {
+			t.Fatalf("%s changes nothing", name)
+		}
+		if _, err := config.Parse([]byte(changed)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}

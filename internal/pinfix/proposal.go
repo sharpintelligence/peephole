@@ -39,10 +39,39 @@ type Files interface {
 }
 
 // Planner works out the fix for a pull request without writing anything.
+// Rules lists, by repository, the pairings of versions and checksums that a
+// file cannot show by itself.
 type Planner struct {
 	Files    Files
 	Resolver Resolver
 	Prefix   string
+	Rules    map[string][]Rule
+}
+
+type format struct {
+	find    func(before, after []byte) ([]Stale, error)
+	rewrite func(content []byte, sums map[int]string) ([]byte, error)
+}
+
+func (p Planner) format(repository, name string) (format, bool) {
+	switch {
+	case Dockerfile(name):
+		return format{find: func(before, after []byte) ([]Stale, error) { return Find(name, before, after) }, rewrite: Rewrite}, true
+	case YAMLFile(name):
+		var rules []Rule
+		for configured, listed := range p.Rules {
+			if !strings.EqualFold(configured, repository) {
+				continue
+			}
+			for _, rule := range listed {
+				if rule.File == name {
+					rules = append(rules, rule)
+				}
+			}
+		}
+		return format{find: func(before, after []byte) ([]Stale, error) { return FindYAML(name, before, after, rules) }, rewrite: RewriteYAML}, true
+	}
+	return format{}, false
 }
 
 // Change is one file the fix rewrites.
@@ -77,7 +106,8 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	proposal := Proposal{Pull: pull, Branch: Branch(p.Prefix, pull.Number)}
 	var base []github.TreeEntry
 	for _, file := range comparison.Files {
-		if file.Status != modifiedStatus || !Dockerfile(file.Path) {
+		kind, known := p.format(pull.Repository, file.Path)
+		if file.Status != modifiedStatus || !known {
 			continue
 		}
 		if base == nil {
@@ -85,7 +115,7 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 				return Proposal{}, false, err
 			}
 		}
-		change, resolutions, err := p.planFile(ctx, pull, file.Path, file.SHA, base)
+		change, resolutions, err := p.planFile(ctx, pull, kind, file.Path, file.SHA, base)
 		if err != nil {
 			return Proposal{}, false, err
 		}
@@ -96,7 +126,7 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	return proposal, len(proposal.Changes) > 0, nil
 }
 
-func (p Planner) planFile(ctx context.Context, pull Pull, path, headBlob string, base []github.TreeEntry) (Change, []Resolution, error) {
+func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, headBlob string, base []github.TreeEntry) (Change, []Resolution, error) {
 	entry, found := entryAt(base, path)
 	if !found || !entry.Regular() {
 		return Change{}, nil, nil
@@ -109,7 +139,7 @@ func (p Planner) planFile(ctx context.Context, pull Pull, path, headBlob string,
 	if err != nil {
 		return Change{}, nil, err
 	}
-	stale, err := Find(path, before, after)
+	stale, err := kind.find(before, after)
 	if err != nil || len(stale) == 0 {
 		return Change{}, nil, err
 	}
@@ -125,7 +155,7 @@ func (p Planner) planFile(ctx context.Context, pull Pull, path, headBlob string,
 		}
 		resolutions = append(resolutions, resolution)
 	}
-	fixed, err := Rewrite(after, sums)
+	fixed, err := kind.rewrite(after, sums)
 	if err != nil {
 		return Change{}, nil, err
 	}

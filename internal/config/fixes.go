@@ -2,10 +2,12 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 )
 
 // DefaultBranchPrefix begins the branches of peephole's fixes unless fixes.branch_prefix is set.
@@ -17,11 +19,12 @@ var botBranchPrefixes = []string{"renovate/", "dependabot/"}
 // update, on which branches, and with which credential. It does nothing
 // unless Enabled is set.
 type Fixes struct {
-	Enabled      bool           `yaml:"enabled"`
-	Repositories []string       `yaml:"repositories"`
-	BranchPrefix string         `yaml:"branch_prefix"`
-	APIURL       string         `yaml:"api_url"`
-	GitHub       FixCredentials `yaml:"github"`
+	Enabled      bool                     `yaml:"enabled"`
+	Repositories []string                 `yaml:"repositories"`
+	BranchPrefix string                   `yaml:"branch_prefix"`
+	APIURL       string                   `yaml:"api_url"`
+	GitHub       FixCredentials           `yaml:"github"`
+	Pins         map[string][]pinfix.Rule `yaml:"pins"`
 }
 
 // FixCredentials are a second GitHub credential, which can write. They are
@@ -73,6 +76,7 @@ func (f Fixes) problems(watched map[string]bool) []string {
 		require(!seen[name], "fixes.repositories: %q is listed twice", repository)
 		seen[name] = true
 	}
+	found = append(found, f.pinProblems(seen)...)
 	credentials := f.GitHub
 	configured := len(slices.DeleteFunc([]bool{credentials.TokenFile != "", credentials.App != nil, credentials.TokenEndpoint != nil}, func(set bool) bool { return !set }))
 	require(configured <= 1, "fixes.github needs at most one of token_file, app and token_endpoint")
@@ -81,6 +85,29 @@ func (f Fixes) problems(watched map[string]bool) []string {
 	if f.Enabled {
 		require(len(f.Repositories) > 0, "fixes.enabled needs fixes.repositories")
 		require(configured == 1, "fixes.enabled needs fixes.github, a credential of its own that can write")
+	}
+	return found
+}
+
+func (f Fixes) pinProblems(fixing map[string]bool) []string {
+	var found []string
+	for _, repository := range slices.Sorted(maps.Keys(f.Pins)) {
+		if !fixing[strings.ToLower(repository)] {
+			found = append(found, fmt.Sprintf("fixes.pins: %q is not listed in fixes.repositories", repository))
+		}
+		claimed := map[string]bool{}
+		for index, rule := range f.Pins[repository] {
+			if err := rule.Validate(); err != nil {
+				found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %v", repository, index+1, err))
+				continue
+			}
+			for _, key := range append([]string{rule.Version}, slices.Collect(maps.Keys(rule.Checksums))...) {
+				if claimed[rule.File+" "+key] {
+					found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %s %s is named twice", repository, index+1, rule.File, key))
+				}
+				claimed[rule.File+" "+key] = true
+			}
+		}
 	}
 	return found
 }

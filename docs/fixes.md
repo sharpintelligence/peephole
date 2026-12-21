@@ -6,7 +6,9 @@ Fixes are off by default.
 
 ## What it fixes
 
-**A checksum left behind.** The bot moved a version in a Dockerfile and the SHA-256 next to the download stayed at the old release:
+**A checksum left behind.** The bot moved a version and the SHA-256 of the download stayed at the old release. peephole finds this in two kinds of files.
+
+In a Dockerfile, an `ARG` and an `ADD --checksum` line:
 
 ```dockerfile
 ARG GRYPE_VERSION=0.124.0
@@ -14,17 +16,41 @@ ARG GRYPE_VERSION=0.124.0
 ADD --checksum=sha256:f1ba7e29... https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz /grype.tar.gz
 ```
 
+In a YAML file, such as the defaults of an Ansible role, a version key and a `<name>_url` and `<name>_sha256` beside it in the same mapping:
+
+```yaml
+lego_version: "5.6.0"
+lego_url: "https://github.com/go-acme/lego/releases/download/v{{ lego_version }}/lego_v{{ lego_version }}_linux_amd64.tar.gz"
+lego_sha256: "77cb4e0c..."
+grype_url:
+  amd64: https://github.com/anchore/grype/releases/download/v{{ grype_version }}/grype_{{ grype_version }}_linux_amd64.tar.gz
+  arm64: https://github.com/anchore/grype/releases/download/v{{ grype_version }}/grype_{{ grype_version }}_linux_arm64.tar.gz
+grype_sha256:
+  amd64: sha256:f1ba7e29...
+  arm64: sha256:819e5be3...
+```
+
+A file that does not show the pairing itself, such as the `env` block of a workflow whose download address is in a script, needs a [rule](#pair-versions-and-checksums-by-rule).
+
 The fix replaces each such SHA-256 with the one the project published for the new version, and changes nothing else. peephole proposes it only when all of this holds:
 
 - The pull request is the bot's own work, as for an approval: open, mergeable, every fact gathered, the pull request and every commit and push verifiably the bot's.
-- In the Dockerfile, only the values of `ARG` lines changed. Any other change, or a line added or removed, means no fix.
-- Each `ADD --checksum=sha256:` line whose address names a moved argument is stale. Every argument in the address needs one value in the file.
+- Only version values changed in the file. Any other change, or a line added or removed, means no fix.
+  - In a Dockerfile, only the values of `ARG` lines.
+  - In a YAML file, only one-line values of keys whose name ends in `_version` (or `_VERSION`), or of the version a rule names, on the same line as their key, with the same quotes. A key that appears twice in its mapping, a mapping with a merge key (`<<`), an anchor on the value or a line inside a block of text means no fix.
+- The checksums that belong to the version are found by the structure of the file, never by similar names elsewhere ([ADR 0005](decisions/0005-yaml-checksums-paired-by-structure-or-rule.md)):
+  - In a Dockerfile, each `ADD --checksum=sha256:` line whose address names a moved argument. Every argument in the address needs one value in the file.
+  - In a YAML file without a rule, each `<name>_url` in the version's own mapping whose address names the version as `{{ <version key> }}`, together with the `<name>_sha256` in the same mapping. The address names no other variable and no filter; both are single values, or mappings with the same keys whose values are single values, for example one per architecture. A `<name>_url` without a `<name>_sha256`, such as one for a checksum file that Ansible reads at run time, is left alone.
+  - In a YAML file with a rule, only the checksums the rule names.
+- The SHA-256 is a value of its own, with or without `sha256:` before it, on the line of its key.
 - The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository.
-- The release has exactly one checksum file for the download: one for all files, such as `checksums.txt` or `SHA256SUMS`, or else one for this file alone, such as `<file>.sha256`.
+- The release has exactly one checksum file for the download: one for all files, such as `checksums.txt` or `SHA256SUMS`, or else one for this file alone, such as `<file>.sha256`. A release that publishes only the downloads gets no fix, even where GitHub shows a digest for each.
 - If the checksum file has a Sigstore bundle (`<checksum file>.sigstore.json`), it verifies: signed by a GitHub Actions workflow of the same repository, for the release's tag or on its default branch, recorded in Sigstore's transparency log ([ADR 0003](decisions/0003-sigstore-for-checksum-files.md)). A checksum file with another kind of signature, such as GPG, gets no fix.
 - The sum in the checksum file, GitHub's digest of the file where GitHub has one, and the SHA-256 of the downloaded file are the same, and differ from the old sum.
 
 A checksum file without any signature is used, unless the release of the old version signed its checksum file. The pull request then says so in bold: the new sum rests on the checksum file and the download agreeing, both from the same release.
+
+A version that a role sets in one file and a checksum in another, or an address built from other variables, such as `{{ tool_arch }}` or a file name in a key of its own, gets no fix unless a rule pairs them. The values in an inventory can override a role's defaults; peephole fixes the file the bot changed and knows nothing of the inventory.
 
 Downloads from anywhere else, such as `get.helm.sh`, get no fix.
 
@@ -46,6 +72,7 @@ The fix's pull request is not the bot's, so peephole does not examine it and nev
 ```sh
 peephole preview-fix --repository acme/shop --number 47
 peephole preview-fix --repository acme/shop --number 47 --commit <sha>   # another commit of the pull request
+peephole preview-fix --repository acme/shop --number 47 --config peephole.yaml   # with the rules in fixes.pins
 ```
 
 It downloads the checksum files and the files they describe, so it can take a minute.
@@ -70,6 +97,7 @@ fixes:
 | `fixes.branch_prefix` | `agent/peephole/` | Where the branches of fixes go. Letters, digits, dots, dashes and underscores, in segments that each end in `/`. It must not overlap `renovate/` or `dependabot/`. |
 | `fixes.api_url` | `github.api_url` | Where the branches and pull requests of fixes are written, for a proxy that holds the credential and enforces the prefix itself |
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
+| `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. |
 
 The credential is used for nothing but the branches and pull requests of fixes. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
 
@@ -83,3 +111,26 @@ Keep it narrow:
 `serve` warns at every start that fixes are on. **Switch it off** with `fixes.enabled: false` and a restart, or by revoking the credential, which works at once.
 
 peephole fetches Sigstore's trust root from `tuf-repo-cdn.sigstore.dev` when it first verifies a bundle, and again each day.
+
+## Pair versions and checksums by rule
+
+Some files do not show which checksum belongs to which version and download, for example a workflow that sets the version and the checksums in `env` and downloads in a script. A rule says it for one file:
+
+```yaml
+fixes:
+  pins:
+    acme/shop:
+      - file: .github/workflows/scan.yml
+        version: env.GRYPE_VERSION
+        checksums:
+          env.GRYPE_SHA256_AMD64: https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_amd64.tar.gz
+          env.GRYPE_SHA256_ARM64: https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_arm64.tar.gz
+```
+
+| Field | Meaning |
+| --- | --- |
+| `file` | The YAML file, by its path in the repository |
+| `version` | The key that holds the version: keys from the top of the file joined with dots, and the position in a list as a number, such as `jobs.scan.steps.0.env.GRYPE_VERSION` |
+| `checksums` | Each key that holds a SHA-256, written the same way, with the address of its download. `{version}` is the only variable, and the address must be a file of a GitHub release. |
+
+Every condition above still holds: only the version named in a rule may change, the file must have one YAML document, and each checksum is a value of its own on the line of its key. With a rule for a file, peephole pairs nothing else in it by itself. A version that changed in that file but is named in no rule means no fix.

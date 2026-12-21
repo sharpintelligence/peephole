@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -14,16 +16,17 @@ import (
 
 const (
 	previewFixCommand = "preview-fix"
-	previewFixNeeds   = previewFixCommand + " needs --repository <owner/name> --number <n>, and optionally --commit <sha>, --branch-prefix <prefix>, --token-file <file> and --api-url <address>"
+	previewFixNeeds   = previewFixCommand + " needs --repository <owner/name> --number <n>, and optionally --commit <sha>, --config <file>, --branch-prefix <prefix>, --token-file <file> and --api-url <address>"
 )
 
 func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var repository, commit, prefix, tokenFile, address string
+	var repository, commit, configFile, prefix, tokenFile, address string
 	var number int
 	flags := newFlags(previewFixCommand)
 	flags.StringVar(&repository, "repository", "", "")
 	flags.IntVar(&number, "number", 0, "")
 	flags.StringVar(&commit, "commit", "", "")
+	flags.StringVar(&configFile, "config", "", "")
 	flags.StringVar(&prefix, "branch-prefix", config.DefaultBranchPrefix, "")
 	flags.StringVar(&tokenFile, "token-file", "", "")
 	flags.StringVar(&address, "api-url", publicGitHub, "")
@@ -32,6 +35,10 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	}
 	if flags.NArg() > 0 || !github.ValidRepository(repository) || number < 1 || !github.ValidBranchPrefix(prefix) {
 		return usageError(stderr, previewFixNeeds)
+	}
+	rules, err := pinRules(configFile)
+	if err != nil {
+		return failure(stderr, err)
 	}
 	credentials, err := readerCredentials(tokenFile)
 	if err != nil {
@@ -49,7 +56,7 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if commit != "" {
 		head = commit
 	}
-	proposal, needed, err := planner(client, prefix).Plan(ctx, pinfix.Pull{
+	proposal, needed, err := planner(client, prefix, rules).Plan(ctx, pinfix.Pull{
 		Repository: repository, Number: pull.Number, URL: pull.URL, Title: pull.Title, HeadSHA: head, HeadBranch: pull.HeadBranch, BaseSHA: pull.BaseSHA, BaseBranch: pull.BaseBranch,
 	})
 	if err != nil {
@@ -59,4 +66,19 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return write(stdout, stderr, fmt.Sprintf("%s#%d leaves no checksum behind at %s\n", repository, number, head))
 	}
 	return write(stdout, stderr, proposal.Preview())
+}
+
+func pinRules(configFile string) (map[string][]pinfix.Rule, error) {
+	if configFile == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Clean(configFile))
+	if err != nil {
+		return nil, err
+	}
+	settings, err := config.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", configFile, err)
+	}
+	return settings.Fixes.Pins, nil
 }

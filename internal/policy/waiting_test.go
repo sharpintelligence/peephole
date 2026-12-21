@@ -34,6 +34,10 @@ func TestHowLongANewerReleaseIsThere(t *testing.T) {
 		"no date, missing until two soaks ago": {facts.NewerTag{TagDates: facts.TagDates{AbsentAt: ago(14), FirstSeenAt: ago(13)}}, true, "which appeared after 20"},
 		"no date, missing since":               {facts.NewerTag{TagDates: facts.TagDates{AbsentAt: ago(13), FirstSeenAt: ago(1)}}, false, "which appeared after 20"},
 		"no date, always there":                {facts.NewerTag{TagDates: facts.TagDates{FirstSeenAt: ago(0)}}, true, "which was there when peephole first looked"},
+		"received since, always there":         {facts.NewerTag{UploadedAt: claimed(13), TagDates: facts.TagDates{FirstSeenAt: ago(0)}}, false, "1.2.5, which it received at 20"},
+		"received two soaks ago, always there": {facts.NewerTag{UploadedAt: claimed(14), TagDates: facts.TagDates{FirstSeenAt: ago(0)}}, true, "1.2.5, which it received at 20"},
+		"received after it was seen":           {facts.NewerTag{UploadedAt: claimed(2), TagDates: facts.TagDates{FirstSeenAt: ago(14)}}, true, "which peephole first saw at 20"},
+		"received before the last list":        {facts.NewerTag{UploadedAt: claimed(30), TagDates: facts.TagDates{AbsentAt: ago(3), FirstSeenAt: ago(2)}}, false, "which appeared after 20"},
 	} {
 		snapshot := goodSnapshot()
 		test.newer.Version = "1.2.5"

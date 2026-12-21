@@ -1,0 +1,195 @@
+{
+ "child": [],
+ "manifest": {
+  "sha256:00635288d3198a54a1081cb6d73dfc95d01717f1d7037fc5af8ea2c4d3072378": {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "tag": [],
+   "timeUploadedMs": "1782890035017",
+   "timeCreatedMs": "-62135596800000",
+   "imageSizeBytes": "1940"
+  },
+  "sha256:14c479c9e89ca87d05dfcf597840473c0196d6e6eec622a7959e72108d75b24e": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.6"
+   ],
+   "timeUploadedMs": "1791480996831",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:28496b7eae1e878f19e66e268906da2b1d029701ef684ac3bd6514f124a3715d": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.13"
+   ],
+   "timeUploadedMs": "1796323561261",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:28a9cbdbfd6ac0a4e5c7e9261ace1aa30ee2da681cb640dccdfed98e8dd9d98b": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.5"
+   ],
+   "timeUploadedMs": "1790924824696",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:31481ec7aaa0f41dfa051be08dd1229c33b2e81eb2c5cc6229ede91bd1f3a6f0": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.15"
+   ],
+   "timeUploadedMs": "1797528424048",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:31d7b52e203f7ee833e7d0050e2ba3a97be88c980387f7128c831798eb0a38d3": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.14"
+   ],
+   "timeUploadedMs": "1796929000511",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:594f4853913bca2b336d0267fe0978445f1aaa5837ed23797e48e745c8d6b610": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.10"
+   ],
+   "timeUploadedMs": "1793990248170",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:73cb162407cddf73f4cd063b02bdee2dac86aa342bbc40bd99a9f023e69b31ed": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.11"
+   ],
+   "timeUploadedMs": "1794505520169",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:87e851d585999f87b6053d39d7026825cbfa6aa5eb98317c930e3418e6ca2003": {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "tag": [
+    "sha256-0d7862ea2907cd29ab49a036f488357a359fc16438a15084575e2869993bd9ad.sig"
+   ],
+   "timeUploadedMs": "1783408772060",
+   "timeCreatedMs": "-62135596800000",
+   "imageSizeBytes": "3756"
+  },
+  "sha256:8c8f5814c16bd68631af0496a5fa4eb9bedce4d032de88b956130a041d9f438e": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.3"
+   ],
+   "timeUploadedMs": "1789669141703",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.12"
+   ],
+   "timeUploadedMs": "1795202730744",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:bdde1a3150bd385f7318c974c1516e880b4f826b6b51a3e7f127c2f8c95b55cd": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.0"
+   ],
+   "timeUploadedMs": "1787943058809",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:c241245d7ff0068784ec0423f35efeb77c70ab08592533ca5b0cd7c36f8b2020": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.4"
+   ],
+   "timeUploadedMs": "1790273671861",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:dc700a37ecf4e680a146098a30996f420507e76e83a27dbd293f2b8114b14daa": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.2"
+   ],
+   "timeUploadedMs": "1789061746472",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:e1787f95cda406e2d81322e8637b6dfa2d77514fbbd0536a872b8e5d409b7154": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.1"
+   ],
+   "timeUploadedMs": "1788456709311",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:e1d96312487eba7d8f001e848a9d4e644b7deea8c2a4564ccc318abb729be731": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.8"
+   ],
+   "timeUploadedMs": "1792700665035",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:ef1a1a3076afc996e711c44b388fbb7ffb7cd6858953d7e685166b299d77bd38": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.9"
+   ],
+   "timeUploadedMs": "1793300348700",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:f254384c24605436ce35d7077427559e24bda8f5691cff5a54a4c2e030d81083": {
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "tag": [
+    "v1.0.7"
+   ],
+   "timeUploadedMs": "1792094959406",
+   "timeCreatedMs": "0",
+   "imageSizeBytes": "0"
+  },
+  "sha256:f4b645bacfa2a5b51d57db96b5b68aba5d515fa6f3f61858d7f62a63d2434c42": {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "tag": [
+    "sha256-027a33ae4a4608ea26761978b8d14a0e1b03804b625f2d0a92b0cbddcb1536ef.sig"
+   ],
+   "timeUploadedMs": "1775520452589",
+   "timeCreatedMs": "-62135596800000",
+   "imageSizeBytes": "578"
+  }
+ },
+ "name": "acme/controller",
+ "tags": [
+  "sha256-027a33ae4a4608ea26761978b8d14a0e1b03804b625f2d0a92b0cbddcb1536ef.sig",
+  "sha256-0d7862ea2907cd29ab49a036f488357a359fc16438a15084575e2869993bd9ad.sig",
+  "v1.0.0",
+  "v1.0.1",
+  "v1.0.10",
+  "v1.0.11",
+  "v1.0.12",
+  "v1.0.13",
+  "v1.0.14",
+  "v1.0.15",
+  "v1.0.2",
+  "v1.0.3",
+  "v1.0.4",
+  "v1.0.5",
+  "v1.0.6",
+  "v1.0.7",
+  "v1.0.8",
+  "v1.0.9"
+ ]
+}

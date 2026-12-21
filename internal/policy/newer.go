@@ -65,6 +65,8 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	case at.IsZero():
 	case newer.PublishedAt != nil && at.Equal(*newer.PublishedAt):
 		since = ", and its publisher dates it " + timestamp(at)
+	case newer.UploadedAt != nil && at.Equal(*newer.UploadedAt):
+		since = ", which it received at " + timestamp(at)
 	case at.Equal(newer.AbsentAt):
 		since = ", which appeared after " + timestamp(at)
 	default:

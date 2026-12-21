@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -234,5 +236,47 @@ func TestOneListServesEveryTagOfAnImage(t *testing.T) {
 		if asked, dated := release.CheckedAt.Sub(now), release.TagsListedAt.Sub(now); asked != step.asked || dated != step.dated {
 			t.Errorf("%+v: the digest was asked for after %v, and the list is from %v", step, asked, dated)
 		}
+	}
+}
+
+func TestTheUploadOfANewerReleaseDatesIt(t *testing.T) {
+	t.Parallel()
+
+	recorded, err := os.ReadFile(filepath.Join("testdata", "tags-with-upload-times.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, update := lister(t, func(writer http.ResponseWriter, _ *http.Request) { _, _ = writer.Write(recorded) })
+	update.NewVersion = "v1.0.14"
+	release, err := resolver.Resolve(t.Context(), update, 0)
+	received := time.Date(2026, 12, 17, 17, 27, 4, 48_000_000, time.UTC)
+	if err != nil || len(release.Newer) != 1 || release.Newer[0].Version != "v1.0.15" || !release.Newer[0].Since().Equal(received) {
+		t.Errorf("%+v, %v", release, err)
+	}
+}
+
+func TestAnUploadThatIsNotClearDatesNothing(t *testing.T) {
+	t.Parallel()
+
+	for name, manifest := range map[string]string{
+		"no time":          `{"sha256:a": {"tag": ["1.2.4"]}}`,
+		"before 1970":      `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "-62135596800000"}}`,
+		"not a number":     `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "soon"}}`,
+		"two contents":     `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}, "sha256:b": {"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}}`,
+		"another tag only": `{"sha256:a": {"tag": ["1.2.5"], "timeUploadedMs": "1797528424048"}}`,
+		"another form":     `[{"tag": ["1.2.4"], "timeUploadedMs": "1797528424048"}]`,
+		"a number":         `{"sha256:a": {"tag": ["1.2.4"], "timeUploadedMs": 1797528424048}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resolver, update := lister(t, func(writer http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(writer, `{"tags": ["1.2.3", "1.2.4"], "manifest": `+manifest+`}`)
+			})
+			release, err := resolver.Resolve(t.Context(), update, 0)
+			if err != nil || !release.TagsListed || len(release.Newer) != 1 || !release.Newer[0].Since().IsZero() {
+				t.Errorf("%+v, %v", release, err)
+			}
+		})
 	}
 }

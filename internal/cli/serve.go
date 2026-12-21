@@ -173,7 +173,7 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if !settings.Fixes.Enabled {
 		return nil, nil
 	}
-	writer, err := github.New(github.Options{APIURL: settings.GitHub.APIURL, Credentials: fixCredentials(settings)})
+	writer, err := github.New(github.Options{APIURL: settings.FixAPIURL(), Credentials: fixCredentials(settings)})
 	if err != nil {
 		return nil, err
 	}

@@ -19,7 +19,7 @@ func TestServeSaysThatFixesAreOn(t *testing.T) {
 		"off":          {"", false},
 		"a token file": {"fixes: {enabled: true, repositories: [acme/shop], github: {token_file: /fix-token}}\n", true},
 		"an App":       {"fixes: {enabled: true, repositories: [acme/shop], github: {app: {app_id: \"1\", private_key_file: /key.pem}}}\n", true},
-		"an endpoint":  {"fixes: {enabled: true, repositories: [acme/shop], branch_prefix: fixes/, github: {token_endpoint: {url: \"https://tokens.example\", bearer_file: /b}}}\n", true},
+		"an endpoint":  {"fixes: {enabled: true, repositories: [acme/shop], branch_prefix: fixes/, api_url: \"http://127.0.0.1:1/github-api\", github: {token_endpoint: {url: \"https://tokens.example\", bearer_file: /b}}}\n", true},
 	} {
 		path := tokenConfig(t, storetest.DatabaseURL(t))
 		text, err := os.ReadFile(filepath.Clean(path))

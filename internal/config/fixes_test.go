@@ -19,7 +19,7 @@ func TestFixesNeedTheirOwnCredential(t *testing.T) {
 	t.Parallel()
 
 	parsed, err := config.Parse([]byte(fixing))
-	if err != nil || !slices.Equal(parsed.FixingRepositories(), []string{"Acme/Shop"}) || parsed.Fixes.BranchPrefix != config.DefaultBranchPrefix {
+	if err != nil || !slices.Equal(parsed.FixingRepositories(), []string{"Acme/Shop"}) || parsed.Fixes.BranchPrefix != config.DefaultBranchPrefix || parsed.FixAPIURL() != "https://api.github.com" {
 		t.Fatalf("fixes are off: %+v, %v", parsed, err)
 	}
 	for name, test := range map[string]struct{ old, new, want string }{
@@ -35,6 +35,7 @@ func TestFixesNeedTheirOwnCredential(t *testing.T) {
 		"a prefix without slash":   {"  enabled: true\n", "  enabled: true\n  branch_prefix: agent\n", "must be letters"},
 		"a prefix with dots":       {"  enabled: true\n", "  enabled: true\n  branch_prefix: a/../b/\n", "must be letters"},
 		"a switch nobody knows":    {"  enabled: true\n", "  enabled: true\n  approve: true\n", "approve"},
+		"an address that is not":   {"  enabled: true\n", "  enabled: true\n  api_url: broker\n", "fixes.api_url must be"},
 	} {
 		changed := strings.Replace(fixing, test.old, test.new, 1)
 		if changed == fixing {
@@ -43,6 +44,15 @@ func TestFixesNeedTheirOwnCredential(t *testing.T) {
 		if _, err := config.Parse([]byte(changed)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v, want %q", name, err, test.want)
 		}
+	}
+}
+
+func TestFixesCanBeWrittenElsewhere(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(strings.Replace(fixing, "  enabled: true\n", "  enabled: true\n  api_url: http://broker.example/github-api\n", 1)))
+	if err != nil || parsed.FixAPIURL() != "http://broker.example/github-api" {
+		t.Fatalf("api_url ignored: %+v, %v", parsed, err)
 	}
 }
 

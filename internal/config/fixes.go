@@ -20,6 +20,7 @@ type Fixes struct {
 	Enabled      bool           `yaml:"enabled"`
 	Repositories []string       `yaml:"repositories"`
 	BranchPrefix string         `yaml:"branch_prefix"`
+	APIURL       string         `yaml:"api_url"`
 	GitHub       FixCredentials `yaml:"github"`
 }
 
@@ -29,6 +30,14 @@ type FixCredentials struct {
 	TokenFile     string         `yaml:"token_file"`
 	App           *App           `yaml:"app"`
 	TokenEndpoint *TokenEndpoint `yaml:"token_endpoint"`
+}
+
+// FixAPIURL is where fixes are written: fixes.api_url, or else github.api_url.
+func (c *Config) FixAPIURL() string {
+	if c.Fixes.APIURL != "" {
+		return c.Fixes.APIURL
+	}
+	return c.GitHub.APIURL
 }
 
 // FixingRepositories lists where peephole opens fixes, and nothing if it does not.
@@ -56,6 +65,7 @@ func (f Fixes) problems(watched map[string]bool) []string {
 	require(!slices.ContainsFunc(botBranchPrefixes, func(bot string) bool {
 		return strings.HasPrefix(strings.ToLower(f.BranchPrefix), bot) || strings.HasPrefix(bot, strings.ToLower(f.BranchPrefix))
 	}), "fixes.branch_prefix %q overlaps the branches of an update bot", f.BranchPrefix)
+	require(f.APIURL == "" || validURL(f.APIURL), "fixes.api_url must be an http or https URL")
 	seen := map[string]bool{}
 	for _, repository := range f.Repositories {
 		name := strings.ToLower(repository)

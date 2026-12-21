@@ -309,8 +309,8 @@ func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapsh
 	return err
 }
 
-// addPinDates dates the pinned content of each update by the first push of
-// the head commit by the author of the pull request. Only GitHub's record of
+// addPinDates dates the pinned image digest of each update by the first push
+// of the head commit by the author of the pull request. Only GitHub's record of
 // the push counts, never a date in a commit. A commit pushed before a rebase
 // counts for nothing, because it is not the head.
 func addPinDates(snapshot *facts.Snapshot, now time.Time) {
@@ -321,7 +321,7 @@ func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 		}
 	}
 	for index := range snapshot.Updates {
-		if snapshot.Updates[index].NewDigest != "" {
+		if update := snapshot.Updates[index]; update.Datasource == facts.Container && update.NewDigest != "" {
 			snapshot.Updates[index].Release.PinnedAt = pinnedAt
 		}
 	}

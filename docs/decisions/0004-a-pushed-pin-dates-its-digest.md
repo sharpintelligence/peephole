@@ -13,6 +13,8 @@ A digest is a SHA-256 of the content, so nobody can write it before the content 
 
 The soak of a pinned digest starts at the earlier of two moments, and never before a date the registry reports: the first time peephole saw the registry serve the content, and the first push of the pull request's head commit that GitHub recorded for the account that opened the pull request.
 
+- Only image digests are dated this way. The commit of an action, or the version of a Go module, can exist long before its release.
+- The account is the one that opened the pull request. A pull request that the update bot did not open needs a person anyway (`foreign-author`), and the date only tells that person how long the content has been out.
 - Only a push of exactly the head commit counts. A commit that a rebase replaced, a push by another account and a push that GitHub dates after the time of the check date nothing.
 - The content must still be confirmed by the registry: without a sighting the soak has not started, whatever the push says.
 - Dates written into a commit, the pull request or the release are never used.

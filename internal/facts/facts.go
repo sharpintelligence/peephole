@@ -250,8 +250,8 @@ const (
 // one whose tags of two numbers move, so that nothing follows it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
-// PinnedAt is when GitHub recorded the first push, by the author of the pull
-// request, of a commit whose files of the update are those of the head commit.
+// PinnedAt is set for an image digest only: when GitHub recorded the first
+// push of exactly the head commit by the author of the pull request.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`

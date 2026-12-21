@@ -161,10 +161,12 @@ type Defaults struct {
 }
 
 // OtherTag is another tag the registry had. AbsentAt is when peephole last saw
-// the registry without it, if it ever did.
+// the registry without it, if it ever did, and UploadedAt when the registry
+// says it received the tag's content.
 type OtherTag struct {
-	Tag      string    `yaml:"tag"`
-	AbsentAt time.Time `yaml:"absent_at,omitempty"`
+	Tag        string     `yaml:"tag"`
+	AbsentAt   time.Time  `yaml:"absent_at,omitempty"`
+	UploadedAt *time.Time `yaml:"uploaded_at,omitempty"`
 }
 
 // Sighting is something peephole saw the registry serve for the version before

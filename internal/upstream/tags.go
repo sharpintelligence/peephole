@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -101,12 +102,22 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 		return failure
 	}
 	keepNewer(current, list.tags, release)
+	if !datesUploads(m.image.registry) {
+		return nil
+	}
 	for index, newer := range release.Newer {
 		if at, found := list.uploaded[newer.Version]; found {
 			release.Newer[index].UploadedAt = &at
 		}
 	}
 	return nil
+}
+
+// datesUploads reports whether the registry is one of Google's, whose list
+// says by its own clock when it received each content. Any other registry can
+// send the same field with times its operator chose.
+func datesUploads(registry string) bool {
+	return registry == "gcr.io" || registry == "registry.k8s.io" || strings.HasSuffix(registry, ".gcr.io") || strings.HasSuffix(registry, "-docker.pkg.dev")
 }
 
 // keepNewer keeps what is newer than a version that the registry has just
@@ -232,43 +243,44 @@ type uploadedEntry struct {
 	Uploaded string   `json:"timeUploadedMs"`
 }
 
-// uploadTimes are the times of the tags, and nil for a tag that more than one
-// content claims or whose time cannot be read.
-type uploadTimes map[string]*time.Time
+// uploadTimes are the contents of the tags and when they were received. A
+// tag that two contents claim, or whose time cannot be read, has no time.
+type uploadTimes map[string]upload
+
+type upload struct {
+	content string
+	at      *time.Time
+}
 
 // read takes the times from a page. A list without them, or with them in
-// another form, dates nothing.
+// another form, dates nothing. A page may name a content again.
 func (u uploadTimes) read(manifest json.RawMessage) {
 	var entries map[string]uploadedEntry
 	if json.Unmarshal(manifest, &entries) != nil {
 		return
 	}
-	for _, entry := range entries {
-		u.add(entry)
-	}
-}
-
-func (u uploadTimes) add(entry uploadedEntry) {
-	milliseconds, err := strconv.ParseInt(entry.Uploaded, 10, 64)
-	var at *time.Time
-	if err == nil && milliseconds > 0 {
-		moment := time.UnixMilli(milliseconds).UTC()
-		at = &moment
-	}
-	for _, tag := range entry.Tags {
-		if _, claimed := u[tag]; claimed {
-			u[tag] = nil
-			continue
+	for content, entry := range entries {
+		milliseconds, err := strconv.ParseInt(entry.Uploaded, 10, 64)
+		received := upload{content: content}
+		if err == nil && milliseconds > 0 {
+			moment := time.UnixMilli(milliseconds).UTC()
+			received.at = &moment
 		}
-		u[tag] = at
+		for _, tag := range entry.Tags {
+			if known, claimed := u[tag]; claimed && known.content != content {
+				u[tag] = upload{}
+				continue
+			}
+			u[tag] = received
+		}
 	}
 }
 
 func (u uploadTimes) known() map[string]time.Time {
 	found := map[string]time.Time{}
-	for tag, at := range u {
-		if at != nil {
-			found[tag] = *at
+	for tag, received := range u {
+		if received.at != nil {
+			found[tag] = *received.at
 		}
 	}
 	return found

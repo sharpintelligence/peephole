@@ -39,7 +39,13 @@ const (
 	failureSuffix      = ":failure-"
 	issueTarget        = "issue"
 	webhookTarget      = "webhook"
+	markerPrefix       = "<!-- peephole-report:"
+	markerSuffix       = " -->"
 )
+
+// StandingTitle is the title of the one issue that a Publisher with
+// IssueInPlace rewrites every week. The title of a weekly issue adds the week.
+const StandingTitle = "peephole weekly report"
 
 var webhookTransport = privatehttp.NewTransport()
 
@@ -52,10 +58,12 @@ type Claims interface {
 	Held(ctx context.Context, name string) (bool, error)
 }
 
-// Issues creates and finds the issue of a week.
+// Issues creates, finds and rewrites the issue of the report.
 type Issues interface {
 	CreateIssue(ctx context.Context, repository, title, body string) (github.Issue, error)
 	FindIssue(ctx context.Context, repository, title, marker string, since time.Time) (github.Issue, bool, error)
+	FindOpenIssue(ctx context.Context, repository, title, prefix string) (github.Issue, bool, error)
+	UpdateIssue(ctx context.Context, repository string, number int, title, body string) (github.Issue, error)
 }
 
 // Webhook is where a short summary goes: a JSON POST with the token as a bearer.
@@ -68,11 +76,13 @@ type Webhook struct {
 // Publisher sends the report of a week to its outputs, each at most once. An
 // output is configured by its fields: IssueRepository, with Issues to publish
 // it, and Webhook. Without Issues and Webhook transports it can still say
-// what is missing.
+// what is missing. With IssueInPlace there is one open issue, titled
+// StandingTitle, whose body each week replaces, instead of an issue per week.
 type Publisher struct {
 	Claims          Claims
 	Issues          Issues
 	IssueRepository string
+	IssueInPlace    bool
 	Webhook         *Webhook
 	Owner           string
 	Logger          *slog.Logger
@@ -165,6 +175,13 @@ func (p *Publisher) name(period Period, target, suffix string) string {
 	return claimPrefix + period.Key() + ":" + scope + suffix
 }
 
+func (p *Publisher) lockName(period Period, target string) string {
+	if target == issueTarget && p.IssueInPlace {
+		return claimPrefix + issueTarget + ":" + p.IssueRepository + lockSuffix
+	}
+	return p.name(period, target, lockSuffix)
+}
+
 func (p *Publisher) issueGaveUp(ctx context.Context, period Period) bool {
 	gaveUp, err := p.Claims.Held(ctx, p.name(period, issueTarget, failureSuffix+strconv.Itoa(failuresBeforeNote)))
 	return err == nil && gaveUp
@@ -178,6 +195,9 @@ func (p *Publisher) publishIssue(ctx context.Context, period Period, report func
 		}
 		if err := begin(); err != nil {
 			return "", err
+		}
+		if p.IssueInPlace {
+			return p.rewriteIssue(ctx, made)
 		}
 		if started {
 			found, exists, err := p.Issues.FindIssue(ctx, p.IssueRepository, made.Title(), made.Marker(), period.End)
@@ -203,13 +223,11 @@ func (p *Publisher) publishWebhook(ctx context.Context, period Period, note Issu
 			return "", err
 		}
 		if note.URL == "" && !note.Failed && p.issueConfigured() {
-			found, exists, err := p.Issues.FindIssue(ctx, p.IssueRepository, made.Title(), made.Marker(), period.End)
+			url, err := p.issueOfWeek(ctx, made)
 			if err != nil {
 				return "", err
 			}
-			if exists {
-				note.URL = found.URL
-			}
+			note.URL = url
 		}
 		if err := begin(); err != nil {
 			return "", err
@@ -219,6 +237,67 @@ func (p *Publisher) publishWebhook(ctx context.Context, period Period, note Issu
 	return err
 }
 
+func (p *Publisher) issueOfWeek(ctx context.Context, made Report) (string, error) {
+	if p.IssueInPlace {
+		found, exists, err := p.Issues.FindOpenIssue(ctx, p.IssueRepository, StandingTitle, markerPrefix)
+		if err != nil || !exists || !showsAtLeast(found.Body, made) {
+			return "", err
+		}
+		return found.URL, nil
+	}
+	found, exists, err := p.Issues.FindIssue(ctx, p.IssueRepository, made.Title(), made.Marker(), made.Period.End)
+	if err != nil || !exists {
+		return "", err
+	}
+	return found.URL, nil
+}
+
+func (p *Publisher) rewriteIssue(ctx context.Context, made Report) (string, error) {
+	body := made.Markdown(IssueRendering)
+	found, exists, err := p.Issues.FindOpenIssue(ctx, p.IssueRepository, StandingTitle, markerPrefix)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		created, err := p.Issues.CreateIssue(ctx, p.IssueRepository, StandingTitle, body)
+		if err != nil {
+			return "", err
+		}
+		return created.URL, nil
+	}
+	if showsNewer(found.Body, made) {
+		return found.URL, nil
+	}
+	updated, err := p.Issues.UpdateIssue(ctx, p.IssueRepository, found.Number, StandingTitle, body)
+	if err != nil {
+		return "", err
+	}
+	return updated.URL, nil
+}
+
+func markedWeek(body string, made Report) (Period, bool) {
+	rest, _ := strings.CutPrefix(body, markerPrefix)
+	key, _, closed := strings.Cut(rest, markerSuffix)
+	if !closed {
+		return Period{}, false
+	}
+	week, err := ParseWeek(key)
+	if err != nil || !week.End.Before(WeekContaining(made.GeneratedAt).End) {
+		return Period{}, false
+	}
+	return week, true
+}
+
+func showsNewer(body string, made Report) bool {
+	week, known := markedWeek(body, made)
+	return known && week.Start.After(made.Period.Start)
+}
+
+func showsAtLeast(body string, made Report) bool {
+	week, known := markedWeek(body, made)
+	return known && !week.Start.Before(made.Period.Start)
+}
+
 var errGivenUp = errors.New("the output was given up on")
 
 func (p *Publisher) once(ctx context.Context, period Period, target string, send func(started bool, begin func() error) (string, error)) (string, step, error) {
@@ -226,7 +305,7 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
 		return "", doneOrUnknown(err), err
 	}
-	lock, locked, err := p.Claims.Acquire(ctx, p.name(period, target, lockSuffix), p.Owner, lockWindow)
+	lock, locked, err := p.Claims.Acquire(ctx, p.lockName(period, target), p.Owner, lockWindow)
 	if err != nil {
 		return "", stepBusy, err
 	}

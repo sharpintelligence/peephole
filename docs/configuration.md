@@ -81,7 +81,7 @@ peephole sends `GET <url>?repo=owner/name` with `Authorization: Bearer <content 
 | Pull requests | read; write with `comments.enabled` | Pull requests; its own comment |
 | Checks, Commit statuses, Actions | read | Check runs, statuses, workflow runs |
 
-The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. See [the weekly report](report.md#permissions-and-privacy).
+The weekly report needs **Issues: write** in its issue repository, and only if `report.issue.repository` is set. A token endpoint can issue that repository a token of its own, with Issues: write and Metadata: read only. See [the weekly report](report.md#permissions-and-privacy).
 
 Never give this credential write access to contents. Only [fixes](fixes.md) write, with a credential of their own.
 

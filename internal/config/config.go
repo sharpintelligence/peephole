@@ -90,9 +90,11 @@ type Report struct {
 	Webhook ReportWebhook `yaml:"webhook"`
 }
 
-// ReportIssue names the repository in which each week's report becomes an issue.
+// ReportIssue names the repository in which each week's report becomes an
+// issue. With InPlace one open issue is rewritten every week instead.
 type ReportIssue struct {
 	Repository string `yaml:"repository"`
+	InPlace    bool   `yaml:"in_place"`
 }
 
 // ReportWebhook is a URL that accepts a JSON POST, and the file with the token sent to it.
@@ -260,6 +262,9 @@ func (r Report) problems() []string {
 	}
 	if r.Issue.Repository != "" && !github.ValidRepository(r.Issue.Repository) {
 		found = append(found, fmt.Sprintf("report.issue.repository: %q is not owner/name", r.Issue.Repository))
+	}
+	if r.Issue.InPlace && r.Issue.Repository == "" {
+		found = append(found, "report.issue.in_place needs report.issue.repository")
 	}
 	if r.Webhook.URL != "" && !validWebhook(r.Webhook.URL) {
 		found = append(found, "report.webhook.url must be an https URL without credentials")

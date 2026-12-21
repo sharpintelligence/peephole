@@ -225,7 +225,7 @@ func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases
 }
 
 func publisherFor(settings *config.Config, claims report.Claims, owner string, logger *slog.Logger) *report.Publisher {
-	publisher := &report.Publisher{Claims: claims, Owner: owner, Logger: logger, IssueRepository: settings.Report.Issue.Repository}
+	publisher := &report.Publisher{Claims: claims, Owner: owner, Logger: logger, IssueRepository: settings.Report.Issue.Repository, IssueInPlace: settings.Report.Issue.InPlace}
 	if settings.Report.Webhook.URL != "" {
 		publisher.Webhook = &report.Webhook{URL: settings.Report.Webhook.URL, TokenFile: settings.Report.Webhook.TokenFile}
 	}

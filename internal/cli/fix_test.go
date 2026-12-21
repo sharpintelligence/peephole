@@ -107,7 +107,7 @@ func previewWorkflow(t *testing.T) *httptest.Server {
 				"head":{"ref":"renovate/grype","sha":"`+previewHead+`","repo":{"full_name":"acme/shop"}},
 				"base":{"ref":"main","sha":"base","repo":{"full_name":"acme/shop","default_branch":"main"}}}`)
 		case "/repos/acme/shop/compare/base..." + previewHead:
-			_, _ = io.WriteString(writer, `{"total_commits":1,"merge_base_commit":{"sha":"fork"},"commits":[{"sha":"`+previewHead+`","parents":[{"sha":"fork"}]}],"files":[{"filename":".github/workflows/scan.yml","sha":"new","status":"modified"}]}`)
+			_, _ = io.WriteString(writer, `{"total_commits":1,"merge_base_commit":{"sha":"fork"},"commits":[{"sha":"`+previewHead+`","parents":[{"sha":"fork"}]}],"files":[{"filename":".github/workflows/scan.yml","sha":"new","status":"modified","patch":"@@ -2 +2 @@\n-  GRYPE_VERSION: 0.122.1\n+  GRYPE_VERSION: 0.124.0"}]}`)
 		case "/repos/acme/shop/git/trees/fork":
 			_, _ = io.WriteString(writer, `{"tree":[{"path":".github/workflows/scan.yml","mode":"100644","type":"blob","sha":"old"}]}`)
 		case "/repos/acme/shop/git/blobs/old", "/repos/acme/shop/git/blobs/new":
@@ -134,7 +134,7 @@ func TestPreviewFixReadsTheRulesOfAConfiguration(t *testing.T) {
 		t.Fatalf("without the rule: exit %d: %s%s", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
-	if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, "peephole.yaml")), &stdout, &stderr, testBuild); code != cli.ExitFailure || !strings.Contains(stderr.String(), "scan.yml line 3: read release") {
+	if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, "peephole.yaml")), &stdout, &stderr, testBuild); code != cli.ExitFailure || !strings.Contains(stderr.String(), "scan.yml line 3: the release of the old version cannot be compared: read release") {
 		t.Fatalf("with the rule, the release is looked up: exit %d: %s%s", code, stdout.String(), stderr.String())
 	}
 	for _, name := range []string{"bad.yaml", "missing.yaml"} {

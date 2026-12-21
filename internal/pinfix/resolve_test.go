@@ -64,14 +64,24 @@ func (d recordedDownloads) Digest(_ context.Context, address string, _ int64) (s
 
 func grypeRelease(t *testing.T) github.Release {
 	t.Helper()
+	return recordedRelease(t, "grype-0.124.0/release.json")
+}
+
+func recordedRelease(t *testing.T, name string) github.Release {
+	t.Helper()
 	var release struct {
 		Tag    string         `json:"tag_name"`
 		Assets []github.Asset `json:"assets"`
 	}
-	if err := json.Unmarshal(recorded(t, "grype-0.124.0/release.json"), &release); err != nil {
+	if err := json.Unmarshal(recorded(t, name), &release); err != nil {
 		t.Fatal(err)
 	}
 	return github.Release{Tag: release.Tag, Assets: release.Assets}
+}
+
+func grypeReleases(t *testing.T) map[string]github.Release {
+	t.Helper()
+	return map[string]github.Release{"anchore/grype@v0.124.0": grypeRelease(t), "anchore/grype@v0.122.1": recordedRelease(t, "grype-0.124.0/release-v0.122.1.json")}
 }
 
 func grypeDownloads(t *testing.T) recordedDownloads {
@@ -90,7 +100,7 @@ func grypeDownloads(t *testing.T) recordedDownloads {
 func grypeResolver(t *testing.T) Resolver {
 	t.Helper()
 	return Resolver{
-		Releases:   recordedReleases{releases: map[string]github.Release{"anchore/grype@v0.124.0": grypeRelease(t)}, branch: "main"},
+		Releases:   recordedReleases{releases: grypeReleases(t), branch: "main"},
 		Downloads:  grypeDownloads(t),
 		Signatures: Sigstore{Trust: recordedTrust(t)},
 	}
@@ -178,10 +188,10 @@ func TestPlanRefusesWhatItCannotResolve(t *testing.T) {
 		"no head file": func(_ *Resolver, files *recordedFiles) { delete(files.files, "bot") },
 		"no release":   func(resolver *Resolver, _ *recordedFiles) { resolver.Releases = recordedReleases{} },
 		"no default": func(resolver *Resolver, _ *recordedFiles) {
-			resolver.Releases = recordedReleases{releases: map[string]github.Release{"anchore/grype@v0.124.0": grypeRelease(t)}, err: errors.New("x")}
+			resolver.Releases = recordedReleases{releases: grypeReleases(t), err: errors.New("x")}
 		},
 		"another workflow": func(resolver *Resolver, _ *recordedFiles) {
-			resolver.Releases = recordedReleases{releases: map[string]github.Release{"anchore/grype@v0.124.0": grypeRelease(t)}, branch: "dev"}
+			resolver.Releases = recordedReleases{releases: grypeReleases(t), branch: "dev"}
 		},
 		"no checksum file": func(resolver *Resolver, _ *recordedFiles) {
 			delete(resolver.Downloads.(recordedDownloads).files, "https://github.com/anchore/grype/releases/download/v0.124.0/"+grypeChecksums)
@@ -211,7 +221,7 @@ func syntheticRelease(assets ...github.Asset) Resolver {
 	return Resolver{
 		Releases: recordedReleases{releases: map[string]github.Release{
 			"o/r@v2": {Tag: "v2", Assets: assets},
-			"o/r@v1": {Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt"}}},
+			"o/r@v1": {Tag: "v1", Assets: []github.Asset{{Name: "r.tgz", Digest: "sha256:" + oldAMD64}, {Name: "checksums.txt"}}},
 		}, branch: "main"},
 		Downloads:  recordedDownloads{files: map[string][]byte{"https://x.example/sums": []byte(newAMD64 + "  r.tgz\n")}, digests: map[string]string{"https://github.com/o/r/releases/download/v2/r.tgz": newAMD64}},
 		Signatures: Sigstore{},
@@ -227,6 +237,16 @@ func TestResolveAnUnsignedChecksumFile(t *testing.T) {
 	resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, github.Asset{Name: "checksums.txt", URL: "https://x.example/sums"})
 	resolution, err := resolver.Resolve(t.Context(), "acme/shop", syntheticStale("https://github.com/o/r/releases/download/v1/r.tgz"))
 	if err != nil || len(resolution.Evidence) != 1 || resolution.Evidence[0].Signer != nil || resolution.Evidence[0].GitHubDigest || resolution.Sums()[2] != newAMD64 {
+		t.Fatalf("resolution = %+v, %v", resolution, err)
+	}
+}
+
+func TestResolveAnOldSumByTheOldChecksumFile(t *testing.T) {
+	t.Parallel()
+	resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, github.Asset{Name: "checksums.txt", URL: "https://x.example/sums"})
+	resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt", URL: "https://x.example/old"}}}
+	resolver.Downloads.(recordedDownloads).files["https://x.example/old"] = []byte(oldAMD64 + "  r.tgz\n")
+	if resolution, err := resolver.Resolve(t.Context(), "acme/shop", syntheticStale("https://github.com/o/r/releases/download/v1/r.tgz")); err != nil || resolution.Sums()[2] != newAMD64 {
 		t.Fatalf("resolution = %+v, %v", resolution, err)
 	}
 }
@@ -264,7 +284,7 @@ func TestResolveRefuses(t *testing.T) {
 		}(), original, nil},
 		"a bundle removed": {func() Resolver {
 			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
-			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt"}, {Name: "checksums.txt.sigstore.json"}}}
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz", Digest: "sha256:" + oldAMD64}, {Name: "checksums.txt"}, {Name: "checksums.txt.sigstore.json"}}}
 			return resolver
 		}(), original, ErrSignature},
 		"no old release": {func() Resolver {
@@ -272,6 +292,32 @@ func TestResolveRefuses(t *testing.T) {
 			delete(resolver.Releases.(recordedReleases).releases, "o/r@v1")
 			return resolver
 		}(), original, nil},
+		"an old sum of another file": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz", Digest: "sha256:" + oldARM64}, {Name: "checksums.txt"}}}
+			return resolver
+		}(), original, ErrMismatch},
+		"an old sum the old checksum file does not list": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt", URL: "https://x.example/old"}}}
+			resolver.Downloads.(recordedDownloads).files["https://x.example/old"] = []byte(oldARM64 + "  r.tgz\n")
+			return resolver
+		}(), original, ErrMismatch},
+		"no old checksum file": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}, {Name: "checksums.txt", URL: "https://x.example/gone"}}}
+			return resolver
+		}(), original, nil},
+		"no old file": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "checksums.txt"}}}
+			return resolver
+		}(), original, nil},
+		"no old digest or checksum file": {func() Resolver {
+			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
+			resolver.Releases.(recordedReleases).releases["o/r@v1"] = github.Release{Tag: "v1", Assets: []github.Asset{{Name: "r.tgz"}}}
+			return resolver
+		}(), original, ErrNoChecksums},
 		"an unreadable bundle": {syntheticRelease(github.Asset{Name: "r.tgz"}, sums, github.Asset{Name: "checksums.txt.sigstore.json", URL: "https://x.example/missing"}), original, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

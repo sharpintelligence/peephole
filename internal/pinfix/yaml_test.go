@@ -112,26 +112,28 @@ func TestFindYAMLOnlyWhenNothingButVersionsChanged(t *testing.T) {
 		before, after string
 		pins          int
 	}{
-		"only the version":        {before, after, 1},
-		"the checksum too":        {before, strings.ReplaceAll(after, oldAMD64, newAMD64), 0},
-		"another value":           {before, strings.ReplaceAll(after, "other: 1", "other: 2"), 0},
-		"a line added":            {before, after + "more: 1\n", 0},
-		"nothing":                 {before, before, 0},
-		"a key renamed":           {before, strings.ReplaceAll(before, "other: 1", "another: 1"), 0},
-		"a version nobody uses":   {"a_version: 1\nb: 2\n", "a_version: 2\nb: 2\n", 0},
-		"a quote added":           {before, strings.ReplaceAll(after, "tool_version: 1.1.0", `tool_version: "1.1.0"`), 0},
-		"a comment changed":       {before + "# a\n", after + "# b\n", 0},
-		"a value that is no key":  {"tool_version: 1\nlist:\n  - 1\n", "tool_version: 1\nlist:\n  - 2\n", 0},
-		"a script line":           {"run: |\n  tool_version: 1\n", "run: |\n  tool_version: 2\n", 0},
-		"a value on another line": {"tool_version:\n  1\n", "tool_version:\n  2\n", 0},
-		"not YAML":                {"a_version: 1\n\tb: [\n", "a_version: 2\n\tb: [\n", 0},
-		"a flow mapping":          {"x: {tool_version: 1, y: 1}\n", "x: {tool_version: 2, y: 1}\n", 0},
-		"a URL with no checksum":  {strings.ReplaceAll(before, "tool_sha256", "tool_checksum"), strings.ReplaceAll(after, "tool_sha256", "tool_checksum"), 0},
-		"another mapping":         {"tool_version: 1\nnested:\n  tool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n  tool_sha256: " + oldAMD64 + "\n", "tool_version: 2\nnested:\n  tool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n  tool_sha256: " + oldAMD64 + "\n", 0},
-		"another document":        {"a: 1\n---\n" + before, "a: 1\n---\n" + after, 1},
-		"a merge key":             {"base: &b {x: 1}\nm:\n  <<: *b\n  tool_version: 1\n", "base: &b {x: 1}\nm:\n  <<: *b\n  tool_version: 2\n", 0},
-		"the version twice":       {before + "tool_version: 1.0.0\n", after + "tool_version: 1.0.0\n", 0},
-		"an anchored version":     {strings.ReplaceAll(before, "tool_version: 1.0.0", "tool_version: &v 1.0.0"), strings.ReplaceAll(after, "tool_version: 1.1.0", "tool_version: &v 1.1.0"), 0},
+		"only the version":                       {before, after, 1},
+		"the checksum too":                       {before, strings.ReplaceAll(after, oldAMD64, newAMD64), 0},
+		"another value":                          {before, strings.ReplaceAll(after, "other: 1", "other: 2"), 0},
+		"a line added":                           {before, after + "more: 1\n", 0},
+		"nothing":                                {before, before, 0},
+		"a key renamed":                          {before, strings.ReplaceAll(before, "other: 1", "another: 1"), 0},
+		"a version nobody uses":                  {"a_version: 1\nb: 2\n", "a_version: 2\nb: 2\n", 0},
+		"a number that YAML reads as a fraction": {"tool_version: 1.9\ntool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n" + "tool_sha256: " + oldAMD64 + "\n", "tool_version: 1.10\ntool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n" + "tool_sha256: " + oldAMD64 + "\n", 0},
+		"a whole number":                         {"tool_version: 9\ntool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n" + "tool_sha256: " + oldAMD64 + "\n", "tool_version: 10\ntool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n" + "tool_sha256: " + oldAMD64 + "\n", 1},
+		"a quote added":                          {before, strings.ReplaceAll(after, "tool_version: 1.1.0", `tool_version: "1.1.0"`), 0},
+		"a comment changed":                      {before + "# a\n", after + "# b\n", 0},
+		"a value that is no key":                 {"tool_version: 1\nlist:\n  - 1\n", "tool_version: 1\nlist:\n  - 2\n", 0},
+		"a script line":                          {"run: |\n  tool_version: 1\n", "run: |\n  tool_version: 2\n", 0},
+		"a value on another line":                {"tool_version:\n  1\n", "tool_version:\n  2\n", 0},
+		"not YAML":                               {"a_version: 1\n\tb: [\n", "a_version: 2\n\tb: [\n", 0},
+		"a flow mapping":                         {"x: {tool_version: 1, y: 1}\n", "x: {tool_version: 2, y: 1}\n", 0},
+		"a URL with no checksum":                 {strings.ReplaceAll(before, "tool_sha256", "tool_checksum"), strings.ReplaceAll(after, "tool_sha256", "tool_checksum"), 0},
+		"another mapping":                        {"tool_version: 1\nnested:\n  tool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n  tool_sha256: " + oldAMD64 + "\n", "tool_version: 2\nnested:\n  tool_url: https://github.com/o/t/releases/download/{{ tool_version }}/t\n  tool_sha256: " + oldAMD64 + "\n", 0},
+		"another document":                       {"a: 1\n---\n" + before, "a: 1\n---\n" + after, 1},
+		"a merge key":                            {"base: &b {x: 1}\nm:\n  <<: *b\n  tool_version: 1\n", "base: &b {x: 1}\nm:\n  <<: *b\n  tool_version: 2\n", 0},
+		"the version twice":                      {before + "tool_version: 1.0.0\n", after + "tool_version: 1.0.0\n", 0},
+		"an anchored version":                    {strings.ReplaceAll(before, "tool_version: 1.0.0", "tool_version: &v 1.0.0"), strings.ReplaceAll(after, "tool_version: 1.1.0", "tool_version: &v 1.1.0"), 0},
 		"a URL in upper case": {
 			"TOOL_VERSION: 1\nTOOL_URL: https://github.com/o/t/releases/download/{{ TOOL_VERSION }}/t\nTOOL_SHA256: " + oldAMD64 + "\n",
 			"TOOL_VERSION: 2\nTOOL_URL: https://github.com/o/t/releases/download/{{ TOOL_VERSION }}/t\nTOOL_SHA256: " + oldAMD64 + "\n", 1,
@@ -229,11 +231,11 @@ func TestValidateRules(t *testing.T) {
 }
 
 type yamlFiles struct {
-	path, base, bot string
+	path, base, bot, patch string
 }
 
 func (f yamlFiles) Compare(context.Context, string, string, string) (github.Comparison, error) {
-	return github.Comparison{MergeBase: pullBase, Files: []change.File{{Path: f.path, SHA: "bot", Status: "modified"}}}, nil
+	return github.Comparison{MergeBase: pullBase, Files: []change.File{{Path: f.path, SHA: "bot", Status: "modified", Patch: f.patch}}}, nil
 }
 
 func (f yamlFiles) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
@@ -272,7 +274,7 @@ func legoResolver(t *testing.T) Resolver {
 
 func TestPlanTheLegoFixOfAnAnsibleRole(t *testing.T) {
 	t.Parallel()
-	files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml"))}
+	files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml")), patch: legoPatch}
 	proposal, needed, err := (Planner{Files: files, Resolver: legoResolver(t), Prefix: "agent/peephole/"}).Plan(t.Context(), grypePull())
 	if err != nil || !needed {
 		t.Fatalf("needed %v, %v", needed, err)
@@ -292,13 +294,25 @@ func TestPlanTheLegoFixOfAnAnsibleRole(t *testing.T) {
 	}
 }
 
+const legoPatch = "@@ -3,7 +3,7 @@\n # renovate: datasource=github-releases\n-lego_version: \"5.5.0\"\n+lego_version: \"5.6.0\""
+
+func TestPlanNoYAMLWhosePatchAddsNoVersion(t *testing.T) {
+	t.Parallel()
+	for _, patch := range []string{"", "@@ -1 +1 @@\n-lego_version: 1\n+lego_port: 2", "@@ -1 +1 @@\n-lego_version: 1\n lego_version: 1"} {
+		files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml")), patch: patch}
+		if _, needed, err := (Planner{Files: files, Resolver: legoResolver(t)}).Plan(t.Context(), grypePull()); needed || err != nil {
+			t.Errorf("patch %q: needed %v, %v", patch, needed, err)
+		}
+	}
+}
+
 func TestPlanRefusesALegoReleaseThatWasSignedBefore(t *testing.T) {
 	t.Parallel()
 	resolver := legoResolver(t)
 	old := resolver.Releases.(recordedReleases).releases["go-acme/lego@v5.5.0"]
 	old.Assets = append(old.Assets, github.Asset{Name: "lego_5.5.0_checksums.txt.sigstore.json"})
 	resolver.Releases.(recordedReleases).releases["go-acme/lego@v5.5.0"] = old
-	files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml"))}
+	files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml")), patch: legoPatch}
 	if _, _, err := (Planner{Files: files, Resolver: resolver}).Plan(t.Context(), grypePull()); !errors.Is(err, ErrSignature) {
 		t.Fatalf("err = %v", err)
 	}
@@ -306,7 +320,7 @@ func TestPlanRefusesALegoReleaseThatWasSignedBefore(t *testing.T) {
 
 func TestPlanTheGrypeFixOfAWorkflowByItsRule(t *testing.T) {
 	t.Parallel()
-	files := yamlFiles{path: scanWorkflow, base: string(recorded(t, "grype-0.124.0/workflow-base.yml")), bot: string(recorded(t, "grype-0.124.0/workflow-bot.yml"))}
+	files := yamlFiles{path: scanWorkflow, base: string(recorded(t, "grype-0.124.0/workflow-base.yml")), bot: string(recorded(t, "grype-0.124.0/workflow-bot.yml")), patch: "@@ -6 +6 @@\n-  GRYPE_VERSION: 0.122.1\n+  GRYPE_VERSION: 0.124.0"}
 	if _, needed, err := (Planner{Files: files, Resolver: grypeResolver(t)}).Plan(t.Context(), grypePull()); needed || err != nil {
 		t.Fatalf("without a rule: needed %v, %v", needed, err)
 	}
@@ -328,5 +342,15 @@ func TestPlanTheGrypeFixOfAWorkflowByItsRule(t *testing.T) {
 	}
 	if evidence := proposal.Resolutions[0].Evidence; len(evidence) != 2 || evidence[0].Signer == nil || evidence[0].New != newAMD64 {
 		t.Fatalf("evidence = %+v", evidence)
+	}
+}
+
+func TestPlanRefusesTwoDownloadsForOneChecksum(t *testing.T) {
+	t.Parallel()
+	files := yamlFiles{path: scanWorkflow, base: string(recorded(t, "grype-0.124.0/workflow-base.yml")), bot: string(recorded(t, "grype-0.124.0/workflow-bot.yml")), patch: "+  GRYPE_VERSION: 0.124.0"}
+	crossed := Rule{File: scanWorkflow, Version: "env.GRYPE_VERSION", Checksums: map[string]string{"env.GRYPE_SHA256_AMD64": grypeTemplate + "arm64.tar.gz"}}
+	planner := Planner{Files: files, Resolver: grypeResolver(t), Rules: map[string][]Rule{"acme/shop": {grypeRule()}, "Acme/Shop": {crossed}}}
+	if proposal, _, err := planner.Plan(t.Context(), grypePull()); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("planned %+v, %v", proposal, err)
 	}
 }

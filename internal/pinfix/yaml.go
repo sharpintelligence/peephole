@@ -24,6 +24,7 @@ const (
 
 var (
 	versionValue     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]*$`)
+	wholeNumber      = regexp.MustCompile(`^(?:0|[1-9][0-9]*)$`)
 	checksumValue    = regexp.MustCompile(`^(?:sha256:)?([0-9a-f]{64})$`)
 	checksumYAMLLine = regexp.MustCompile(`^(\s*(?:- )?[A-Za-z0-9_-]+:[ \t]+["']?(?:sha256:)?)([0-9a-f]{64})(["']?(?:[ \t]+#.*)?)$`)
 	jinjaReference   = regexp.MustCompile(`\{\{-?[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*-?\}\}`)
@@ -168,7 +169,7 @@ func movedValue(was, is *entry, oldLine, newLine string) (move, bool) {
 	if was == nil || is == nil || was.document != is.document || was.value.Style != is.value.Style || was.path != is.path || !plainKey(was.key) || !plainKey(is.key) {
 		return move{}, false
 	}
-	if !versionValue.MatchString(was.value.Value) || !versionValue.MatchString(is.value.Value) || !ascii(oldLine) || !ascii(newLine) {
+	if !versionText(was.value) || !versionText(is.value) || !ascii(oldLine) || !ascii(newLine) {
 		return move{}, false
 	}
 	oldBefore, oldAfter, oldFound := splitAtValue(oldLine, was.value)
@@ -177,6 +178,16 @@ func movedValue(was, is *entry, oldLine, newLine string) (move, bool) {
 		return move{}, false
 	}
 	return move{entry: *is, from: was.value.Value, to: is.value.Value}, true
+}
+
+func versionText(value *yaml.Node) bool {
+	switch value.ShortTag() {
+	case "!!str":
+		return versionValue.MatchString(value.Value)
+	case "!!int":
+		return wholeNumber.MatchString(value.Value)
+	}
+	return false
 }
 
 func plainKey(key *yaml.Node) bool {

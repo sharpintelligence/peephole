@@ -107,7 +107,7 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	var base []github.TreeEntry
 	for _, file := range comparison.Files {
 		kind, known := p.format(pull.Repository, file.Path)
-		if file.Status != modifiedStatus || !known {
+		if file.Status != modifiedStatus || !known || YAMLFile(file.Path) && !addsVersion(file.Patch) {
 			continue
 		}
 		if base == nil {
@@ -150,8 +150,12 @@ func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, hea
 		if err != nil {
 			return Change{}, nil, err
 		}
-		for line, sum := range resolution.Sums() {
-			sums[line] = sum
+		for _, evidence := range resolution.Evidence {
+			line := evidence.Pin.Line
+			if known, seen := sums[line]; seen && known != evidence.New {
+				return Change{}, nil, fmt.Errorf("%s line %d: %w: two downloads claim its checksum", path, line, ErrMismatch)
+			}
+			sums[line] = evidence.New
 		}
 		resolutions = append(resolutions, resolution)
 	}
@@ -160,6 +164,15 @@ func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, hea
 		return Change{}, nil, err
 	}
 	return Change{Path: path, Mode: entry.Mode, Before: after, After: fixed}, resolutions, nil
+}
+
+func addsVersion(patch string) bool {
+	for line := range strings.SplitSeq(patch, lineBreak) {
+		if strings.HasPrefix(line, "+") && strings.Contains(strings.ToLower(line), "version") {
+			return true
+		}
+	}
+	return false
 }
 
 func entryAt(entries []github.TreeEntry, path string) (github.TreeEntry, bool) {

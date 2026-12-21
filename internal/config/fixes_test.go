@@ -93,6 +93,9 @@ func TestFixesPairVersionsWithChecksumsByRule(t *testing.T) {
 		"the version twice": {
 			"_linux_amd64.tar.gz\n", "_linux_amd64.tar.gz\n      - file: .github/workflows/scan.yml\n        version: env.GRYPE_VERSION\n        checksums: {env.OTHER: \"https://github.com/o/r/releases/download/{version}/r\"}\n", "env.GRYPE_VERSION is named twice",
 		},
+		"a repository twice in other case": {
+			"_linux_amd64.tar.gz\n", "_linux_amd64.tar.gz\n    Acme/Shop:\n      - file: .github/workflows/scan.yml\n        version: env.GRYPE_VERSION\n        checksums: {env.OTHER: \"https://github.com/o/r/releases/download/{version}/r\"}\n", "env.GRYPE_VERSION is named twice",
+		},
 		"an unknown field": {"        version:", "        arch: amd64\n        version:", "arch"},
 	} {
 		changed := strings.Replace(fixing+pinRule, test.old, test.new, 1)

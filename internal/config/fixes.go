@@ -91,21 +91,22 @@ func (f Fixes) problems(watched map[string]bool) []string {
 
 func (f Fixes) pinProblems(fixing map[string]bool) []string {
 	var found []string
+	claimed := map[string]bool{}
 	for _, repository := range slices.Sorted(maps.Keys(f.Pins)) {
 		if !fixing[strings.ToLower(repository)] {
 			found = append(found, fmt.Sprintf("fixes.pins: %q is not listed in fixes.repositories", repository))
 		}
-		claimed := map[string]bool{}
 		for index, rule := range f.Pins[repository] {
 			if err := rule.Validate(); err != nil {
 				found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %v", repository, index+1, err))
 				continue
 			}
 			for _, key := range append([]string{rule.Version}, slices.Collect(maps.Keys(rule.Checksums))...) {
-				if claimed[rule.File+" "+key] {
+				name := strings.ToLower(repository) + " " + rule.File + " " + key
+				if claimed[name] {
 					found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %s %s is named twice", repository, index+1, rule.File, key))
 				}
-				claimed[rule.File+" "+key] = true
+				claimed[name] = true
 			}
 		}
 	}

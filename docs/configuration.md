@@ -237,7 +237,7 @@ unbuilt_modules_need_no_rule: [acme/shop]
 
 ## Keep the digest through the soak
 
-A digest soaks from the first time peephole saw its tag serve it. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and none of the bot's branches.
+A digest soaks from the first time peephole saw its tag serve it, or from the bot's push of the pull request's head if that was earlier. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and none of the bot's branches.
 
 Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict`, `tag-went-back` or `newer-release`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
 

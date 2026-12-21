@@ -145,6 +145,9 @@ func describe(update facts.Update) string {
 	if !update.Release.FirstSeenAt.IsZero() {
 		dated = "first seen " + update.Release.FirstSeenAt.UTC().Format(time.DateOnly)
 	}
+	if pinned := update.Release.PinnedAt; !update.Release.FirstSeenAt.IsZero() && !pinned.IsZero() && pinned.Before(update.Release.FirstSeenAt) {
+		dated = "pinned " + pinned.UTC().Format(time.DateOnly) + ", " + dated
+	}
 	if update.Release.PublishedAt != nil {
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}

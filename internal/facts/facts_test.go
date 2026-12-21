@@ -28,6 +28,11 @@ func TestSoakStart(t *testing.T) {
 		"never seen":                   {confirmed(facts.Release{PublishedAt: &before}), time.Time{}},
 		"missing":                      {facts.Release{Availability: facts.Missing, Content: facts.ContentUnverified, FirstSeenAt: seen}, time.Time{}},
 		"other content":                {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen}, time.Time{}},
+		"pinned before it was seen":    {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before}), before},
+		"pinned after it was seen":     {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: after}), seen},
+		"pinned before it was pushed":  {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), PushedAt: &before}), before},
+		"pinned, never seen":           {confirmed(facts.Release{PinnedAt: before}), time.Time{}},
+		"pinned, other content":        {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen, PinnedAt: before}, time.Time{}},
 	} {
 		if got, started := test.release.SoakStart(); !got.Equal(test.want) || started == test.want.IsZero() {
 			t.Errorf("%s: soak starts at %v (%t), want %v", name, got, started, test.want)

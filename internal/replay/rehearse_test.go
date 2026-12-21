@@ -141,6 +141,7 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, plainCase)
+			pushedWhenFirstSeen(t, directory)
 			path := filepath.Join(directory, test.file)
 			if test.old == "" {
 				scans, err := replay.ReadScans(path, time.Now())
@@ -187,6 +188,7 @@ func TestCodeMustDoExactlyWhatTheCaseSays(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, test.from)
+			pushedWhenFirstSeen(t, directory)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
 			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
 			if rehearsal.CodeAsExpected() != test.expected {
@@ -280,4 +282,11 @@ func TestWhatUpstreamLacksSendsTheUpdateToAPerson(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pushedWhenFirstSeen moves the bot's push of a case to the day a sighting is
+// moved to, so that the pin does not start the soak earlier.
+func pushedWhenFirstSeen(t *testing.T, directory string) {
+	t.Helper()
+	edit(t, filepath.Join(directory, replay.CaseName), "at: 2026-05-10T09:00:00Z, action: branch_creation", "at: 2026-05-19T08:00:00Z, action: branch_creation")
 }

@@ -250,6 +250,8 @@ const (
 // one whose tags of two numbers move, so that nothing follows it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
+// PinnedAt is when GitHub recorded the first push, by the author of the pull
+// request, of a commit whose files of the update are those of the head commit.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -257,6 +259,7 @@ type Release struct {
 	Source            string       `json:"source,omitempty"`
 	PublishedAt       *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt         *time.Time   `json:"claimed_at,omitempty"`
+	PinnedAt          time.Time    `json:"pinned_at,omitzero"`
 	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
@@ -350,14 +353,19 @@ func (r Release) OldestAnswer() time.Time {
 }
 
 // SoakStart is when the soak began: the latest of the registry's publish dates,
-// the date the publisher claims and the first time it was seen to serve this content. It keeps running
-// when the version moves on to other content. It reports false until the
-// content is confirmed, which only a registry that has it can do.
+// the date the publisher claims and the first time the content was known,
+// which is when it was seen to serve it or, if that was earlier, when it was
+// pinned. It keeps running when the version moves on to other content. It
+// reports false until the content is confirmed, which only a registry that has
+// it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
 	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
 	start = r.FirstSeenAt
+	if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
+		start = r.PinnedAt
+	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
 			start = *date

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -331,18 +332,20 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 		return "", stepBusy, err
 	}
 	reached := false
+	var attempt int
 	begin := func() error {
 		reached = true
 		if target != webhookTarget {
 			return nil
 		}
-		attempt, err := p.claimNext(ctx, period, target, attemptSuffix, maxWebhookAttempts)
+		number, err := p.claimNext(ctx, period, target, attemptSuffix, maxWebhookAttempts)
 		if err != nil {
 			return err
 		}
-		if attempt == 0 {
+		if number == 0 {
 			return errGivenUp
 		}
+		attempt = number
 		return nil
 	}
 	url, err := send(started, begin)
@@ -351,6 +354,13 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 		return "", stepFailed, nil
 	}
 	if err != nil {
+		if reached && ctx.Err() == nil {
+			attrs := []any{"week", period.Key(), "target", target, "error", err}
+			if attempt > 0 {
+				attrs = append(attrs, "attempt", attempt)
+			}
+			p.Logger.WarnContext(ctx, "report attempt failed", attrs...)
+		}
 		if ctx.Err() == nil {
 			p.failed(ctx, period, target, reached)
 		}
@@ -444,7 +454,11 @@ func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.New("the webhook could not be reached")
+		var failure *neturl.Error
+		if errors.As(err, &failure) {
+			err = failure.Err
+		}
+		return fmt.Errorf("the webhook could not be reached: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxWebhookAnswer))

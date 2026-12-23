@@ -1,6 +1,7 @@
 package report_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -896,5 +897,28 @@ func TestInPlaceReplacesAMarkerItCannotTrust(t *testing.T) {
 				t.Errorf("issues = %d, updates = %d, body = %.40q", issues.count(), issues.updates, issues.bodies[0])
 			}
 		})
+	}
+}
+
+func TestAFailedAttemptIsLoggedWithoutTheQueryOrToken(t *testing.T) {
+	t.Parallel()
+
+	secret := "s3cr3t-query-token"
+	closed := httptest.NewTLSServer(http.NotFoundHandler())
+	closed.Close()
+	var output bytes.Buffer
+	publisher := newPublisher(storetest.Open(t), "me", nil, &report.Webhook{URL: closed.URL + "/hook?auth=" + secret, Client: closed.Client()})
+	publisher.Logger = slog.New(slog.NewTextHandler(&output, nil))
+	if err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err == nil {
+		t.Fatal("nothing listens there")
+	}
+	logged := output.String()
+	for _, want := range []string{"report attempt failed", "week=2026-W51", "target=webhook", "attempt=1", "could not be reached", "connection refused"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("the log lacks %q: %s", want, logged)
+		}
+	}
+	if strings.Contains(logged, secret) || strings.Contains(logged, "auth=") {
+		t.Errorf("the log leaks the query: %s", logged)
 	}
 }

@@ -49,13 +49,13 @@ func TestClusterAddresses(t *testing.T) {
 
 	for _, address := range []string{
 		"127.0.0.1", "127.1.2.3", "::1", "169.254.169.254", "169.254.170.2", "fe80::1", "0.0.0.0", "0.1.2.3", "::",
-		"224.0.0.1", "ff02::1", "255.255.255.255", "fd00:ec2::254", "100.100.100.200", "168.63.129.16", "::ffff:127.0.0.1", "::ffff:169.254.169.254",
+		"224.0.0.1", "ff02::1", "255.255.255.255", "fd00:ec2::254", "100.100.100.200", "100.64.0.1", "168.63.129.16", "140.82.112.3", "2001:db8::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254",
 	} {
 		if clusterAddress(netip.MustParseAddr(address).Unmap()) {
 			t.Errorf("%s is allowed", address)
 		}
 	}
-	for _, address := range []string{"10.43.0.10", "172.16.0.1", "192.168.1.1", "100.64.0.1", "fd00::1", "2001:db8::1", "140.82.112.3"} {
+	for _, address := range []string{"10.43.0.10", "172.16.0.1", "192.168.1.1", "fd00::1", "::ffff:10.43.0.10"} {
 		if !clusterAddress(netip.MustParseAddr(address).Unmap()) {
 			t.Errorf("%s is refused", address)
 		}
@@ -70,7 +70,10 @@ type clusterNetwork struct {
 }
 
 func (n *clusterNetwork) lookup(_ context.Context, _, host string) ([]netip.Addr, error) {
-	addresses, found := n.answers[host]
+	addresses, found := n.answers[strings.TrimSuffix(host, ".")]
+	if !strings.HasSuffix(host, ".") {
+		return nil, &net.DNSError{Err: "looked up without the root", Name: host}
+	}
 	if !found {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}

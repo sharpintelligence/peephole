@@ -22,9 +22,6 @@ const (
 var ErrRefused = errors.New("address refused")
 
 var refusedClusterRanges = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.100.100.200/32"),
-	netip.MustParsePrefix("168.63.129.16/32"),
 	netip.MustParsePrefix("fd00:ec2::254/128"),
 }
 
@@ -45,10 +42,10 @@ func ClusterService(host string) bool {
 }
 
 // NewClusterTransport returns a transport for plain HTTP to a ClusterService
-// host. It ignores proxy settings, dials no other host, and refuses the
-// connection when the name resolves to any loopback, link-local, multicast,
-// unspecified or cloud metadata address; private addresses, such as a
-// Service's cluster IP, are dialled.
+// host. It ignores proxy settings and search domains, dials no other host,
+// and connects only when every address the name resolves to is private, such
+// as a Service's cluster IP, and not a cloud metadata address. Public,
+// loopback, link-local, multicast and unspecified addresses are refused.
 func NewClusterTransport() *http.Transport {
 	dialer := &net.Dialer{Timeout: clusterDialTimeout}
 	return newClusterTransport(net.DefaultResolver.LookupNetIP, dialer.DialContext)
@@ -74,7 +71,7 @@ func (d clusterDialer) DialContext(ctx context.Context, network, address string)
 	if !ClusterService(host) {
 		return nil, fmt.Errorf("%w: %s is not a cluster Service", ErrRefused, host)
 	}
-	addresses, err := d.lookup(ctx, "ip", host)
+	addresses, err := d.lookup(ctx, "ip", host+".")
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +95,7 @@ func (d clusterDialer) DialContext(ctx context.Context, network, address string)
 }
 
 func clusterAddress(address netip.Addr) bool {
-	if !address.IsGlobalUnicast() {
+	if !address.IsPrivate() {
 		return false
 	}
 	for _, refused := range refusedClusterRanges {

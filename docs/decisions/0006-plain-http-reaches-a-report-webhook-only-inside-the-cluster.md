@@ -15,7 +15,7 @@ peephole has no setting for the cluster domain.
 
 `report.webhook.url` is either `https` to any host, as before, or `http` to a host of the form `<service>.<namespace>.svc.cluster.local` (one or more labels before `<namespace>.svc.cluster.local`, case ignored, any port and path). `http` to any other host, to an IP address, to a short Service name or to another cluster domain is refused when the configuration is loaded, and again before a request is sent.
 
-An `http` request to such a host uses its own transport: it ignores proxy settings, resolves the name itself, and connects only if every address returned is a global unicast address outside `0.0.0.0/8` and a short list of cloud metadata addresses (`fd00:ec2::254`, `100.100.100.200`, `168.63.129.16`). Private addresses, such as a cluster IP in `10.43.0.0/16`, are allowed; loopback, link-local (which includes `169.254.169.254`), multicast and unspecified addresses are not. Redirects are not followed, as for `https`. The token is sent the same way for both schemes; over `http` it crosses the cluster network unencrypted, which the operator accepts by choosing an `http` URL.
+An `http` request to such a host uses its own transport: it ignores proxy settings, resolves the name itself as a fully qualified name (so no DNS search domain is tried), and connects only if every address returned is private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and not the metadata address `fd00:ec2::254`. A cluster IP such as one in `10.43.0.0/16` is allowed; public, loopback, link-local (which includes `169.254.169.254`), multicast and unspecified addresses are not, so an `ExternalName` Service pointing outside the cluster cannot carry the token over `http`. Redirects are not followed, as for `https`. The token is sent the same way for both schemes; over `http` it crosses the cluster network unencrypted, which the operator accepts by choosing an `http` URL.
 
 ## Options considered
 
@@ -45,7 +45,7 @@ Cons:
 Pros:
 - Matches how other controllers in a cluster already address an in-cluster receiver.
 - The host form shows on its face that the traffic stays in the cluster network; anything else still needs `https`.
-- The address check keeps a name that resolves to loopback, link-local or a metadata endpoint from reaching the node or the cloud provider, and skipping the proxy keeps the token off a proxy outside the cluster.
+- The address check keeps a name that resolves to a public, loopback, link-local or metadata address from carrying the token out of the cluster, to the node or to the cloud provider, and skipping the proxy keeps the token off a proxy outside the cluster.
 - Narrow, so a wider rule can be added later without breaking any configuration.
 
 Cons:
@@ -53,6 +53,7 @@ Cons:
 - Short names (`ntfy.notify`) and receivers on a trusted network outside the cluster are not covered.
 - The token travels unencrypted inside the cluster network, readable by anything that can watch it.
 - Whether a name is a Service is decided by its suffix; the cluster's DNS is trusted to answer for it.
+- A cluster whose Service range is not a private range cannot use `http`.
 
 ### D. Allow http for any host that resolves to a private address
 
@@ -67,4 +68,4 @@ Option C was chosen: an in-cluster receiver is reached the way the rest of the c
 
 ## Consequences
 
-An operator can point the report at an in-cluster notification server by its Service name. Clusters with another domain, and receivers outside the cluster, still need `https`. Anyone able to watch the cluster network can read the token and the summary when `http` is used, so the receiver's token should allow nothing beyond posting to its topic. The list of metadata addresses is fixed in code; a provider endpoint at another global unicast address is not covered by it.
+An operator can point the report at an in-cluster notification server by its Service name. Clusters with another domain, and receivers outside the cluster, still need `https`. Anyone able to watch the cluster network can read the token and the summary when `http` is used, so the receiver's token should allow nothing beyond posting to its topic. A metadata endpoint at a private address other than `fd00:ec2::254` is not covered by the check; the name has to be a cluster Service name to resolve to one.

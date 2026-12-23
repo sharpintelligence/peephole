@@ -28,6 +28,8 @@ func TestReportAcceptsEveryOutput(t *testing.T) {
 		"report: {enabled: true, issue: {repository: acme/reports}, webhook: {url: \"https://chat.example/hook\"}}",
 		"report: {issue: {repository: acme/reports}}",
 		"report: {enabled: true, issue: {repository: acme/reports, in_place: true}}",
+		"report: {enabled: true, webhook: {url: \"http://ntfy.notify.svc.cluster.local/peephole\", token_file: /run/secrets/hook}}",
+		"report: {enabled: true, webhook: {url: \"http://ntfy.notify.svc.cluster.local:8080/peephole\"}}",
 	} {
 		if _, err := config.Parse([]byte(configText + report + "\n")); err != nil {
 			t.Errorf("%s: %v", report, err)
@@ -44,7 +46,12 @@ func TestReportRefuses(t *testing.T) {
 		{"report: {hour: 24}", "report.hour"},
 		{"report: {hour: -1}", "report.hour"},
 		{"report: {issue: {repository: reports}}", "report.issue.repository"},
-		{"report: {webhook: {url: \"http://chat.example/hook\"}}", "https URL"},
+		{"report: {webhook: {url: \"http://chat.example/hook\"}}", `http is only allowed to a cluster Service (<service>.<namespace>.svc.cluster.local), not to "chat.example"`},
+		{"report: {webhook: {url: \"http://10.43.0.10/hook\"}}", "only allowed to a cluster Service"},
+		{"report: {webhook: {url: \"http://notify.svc.cluster.local/hook\"}}", "only allowed to a cluster Service"},
+		{"report: {webhook: {url: \"http://ntfy.notify.svc.cluster.local.example/hook\"}}", "only allowed to a cluster Service"},
+		{"report: {webhook: {url: \"http://user:pass@ntfy.notify.svc.cluster.local/hook\"}}", "https URL"},
+		{"report: {webhook: {url: \"ftp://ntfy.notify.svc.cluster.local/hook\"}}", "https URL"},
 		{"report: {webhook: {url: \"https://user:pass@chat.example/hook\"}}", "https URL"},
 		{"report: {webhook: {token_file: /token}}", "needs report.webhook.url"},
 		{"report: {webhook: {url: \"https://chat.example\", token: abc}}", "token"},

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -573,6 +574,33 @@ func TestWebhookSendsTheTokenFromItsFile(t *testing.T) {
 	}
 }
 
+func TestWebhookSendsPlainHTTPToAClusterService(t *testing.T) {
+	t.Parallel()
+
+	var host, authorization string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		host, authorization = request.Host, request.Header.Get("Authorization")
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("s3cret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toServer := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	t.Cleanup(toServer.CloseIdleConnections)
+	webhook := &report.Webhook{URL: "http://ntfy.notify.svc.cluster.local/peephole", TokenFile: tokenFile, Client: &http.Client{Transport: toServer}}
+	if err := webhook.Send(t.Context(), quietReport(), report.IssueNote{}); err != nil {
+		t.Fatal(err)
+	}
+	if host != "ntfy.notify.svc.cluster.local" || authorization != "Bearer s3cret" {
+		t.Errorf("host %q, authorization %q", host, authorization)
+	}
+}
+
 func TestWebhookRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -597,6 +625,9 @@ func TestWebhookRefuses(t *testing.T) {
 		{"bad address", &report.Webhook{URL: "https://[::1", Client: http.DefaultClient}, "invalid"},
 		{"missing token", &report.Webhook{URL: target.URL, TokenFile: filepath.Join(t.TempDir(), "none"), Client: target.Client()}, "read the webhook token"},
 		{"empty token", &report.Webhook{URL: target.URL, TokenFile: empty, Client: target.Client()}, "empty"},
+		{"plain http elsewhere", &report.Webhook{URL: strings.Replace(target.URL, "https:", "http:", 1), Client: target.Client()}, "must be https, or http to a cluster Service"},
+		{"plain http to a name", &report.Webhook{URL: "http://chat.example/hook", Client: target.Client()}, "must be https, or http to a cluster Service"},
+		{"another scheme", &report.Webhook{URL: "ftp://ntfy.notify.svc.cluster.local/hook", Client: target.Client()}, "must be https, or http to a cluster Service"},
 	} {
 		err := test.webhook.Send(t.Context(), quietReport(), report.IssueNote{})
 		if err == nil || !strings.Contains(err.Error(), test.want) {

@@ -48,7 +48,10 @@ const (
 // IssueInPlace rewrites every week. The title of a weekly issue adds the week.
 const StandingTitle = "peephole weekly report"
 
-var webhookTransport = privatehttp.NewTransport()
+var (
+	webhookTransport = privatehttp.NewTransport()
+	clusterTransport = privatehttp.NewClusterTransport()
+)
 
 // Claims is the part of the database that makes a week publish once. A claim
 // is a lease: Acquire takes it unless another owner holds it, and Held says
@@ -67,7 +70,9 @@ type Issues interface {
 	UpdateIssue(ctx context.Context, repository string, number int, title, body string) (github.Issue, error)
 }
 
-// Webhook is where a short summary goes: a JSON POST with the token as a bearer.
+// Webhook is where a short summary goes: a JSON POST with the token as a
+// bearer. URL is https, or plain http to a privatehttp.ClusterService host,
+// which is then reached without a proxy and only on a cluster address.
 type Webhook struct {
 	URL       string
 	TokenFile string
@@ -434,6 +439,10 @@ func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error
 	if err != nil {
 		return errors.New("the webhook URL is invalid")
 	}
+	plain := request.URL.Scheme == "http"
+	if !plain && request.URL.Scheme != "https" || plain && !privatehttp.ClusterService(request.URL.Hostname()) {
+		return errors.New("the webhook URL must be https, or http to a cluster Service")
+	}
 	request.Header.Set("Content-Type", "application/json")
 	if w.TokenFile != "" {
 		content, err := os.ReadFile(filepath.Clean(w.TokenFile))
@@ -447,6 +456,9 @@ func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := http.Client{Transport: webhookTransport}
+	if plain {
+		client.Transport = clusterTransport
+	}
 	if w.Client != nil {
 		client = *w.Client
 	}

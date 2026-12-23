@@ -58,10 +58,12 @@ report:
 | `report.hour` | `7` | Hour of Monday, UTC, from which the report of the week that just ended is published |
 | `report.issue.repository` | none | `owner/name`: the report becomes an issue there, one per week unless `in_place` is set. Without it no issue is created. |
 | `report.issue.in_place` | `false` | Keep one open issue there, titled `peephole weekly report`, and replace its body with each week's report instead of opening an issue per week. |
-| `report.webhook.url` | none | An `https` URL that accepts a JSON `POST` |
+| `report.webhook.url` | none | A URL that accepts a JSON `POST`: `https`, or `http` to a Kubernetes Service by its cluster name (see below) |
 | `report.webhook.token_file` | none | File with a token, sent as `Authorization: Bearer <token>`. It is read again for every request. |
 
 The webhook receives a short summary. Redirects are not followed, so the token only goes to the URL you configured.
+
+Plain `http` is accepted only for a Service in the same cluster, named in full in the default cluster domain: `<service>.<namespace>.svc.cluster.local`, with an optional port and path, such as `http://ntfy.notify.svc.cluster.local/peephole`. Any other host, an IP address, a short name such as `ntfy.notify` and a cluster domain other than `cluster.local` need `https`; the configuration is refused otherwise. Such a request ignores `HTTP_PROXY` and the pod's DNS search domains, and peephole connects only if every address the name resolves to is private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), such as the Service's cluster IP, and not the metadata address `fd00:ec2::254`. Public, loopback, link-local, multicast and unspecified addresses are refused, so an `ExternalName` Service that points outside the cluster does not work over `http`. Over `http` the token and the summary travel unencrypted across the cluster network, so anyone who can watch that network can read them; choose it only for a network you trust, or put the receiver behind `https`.
 
 ```json
 {"text": "peephole 2026-W51: Health: healthy. At the end of the week: 1 would have merged, 1 held, 1 need a person. During the week: 3 pull requests had 4 decisions that differed from the one before, and 3 pull requests were opened, closed or changed outcome. Full report: https://github.com/acme/reports/issues/17", "week": "2026-W51", "health": "healthy", "url": "https://github.com/acme/reports/issues/17"}

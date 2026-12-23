@@ -16,6 +16,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/privatehttp"
 	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -266,8 +267,8 @@ func (r Report) problems() []string {
 	if r.Issue.InPlace && r.Issue.Repository == "" {
 		found = append(found, "report.issue.in_place needs report.issue.repository")
 	}
-	if r.Webhook.URL != "" && !validWebhook(r.Webhook.URL) {
-		found = append(found, "report.webhook.url must be an https URL without credentials")
+	if r.Webhook.URL != "" {
+		found = append(found, webhookProblems(r.Webhook.URL)...)
 	}
 	if r.Webhook.URL == "" && r.Webhook.TokenFile != "" {
 		found = append(found, "report.webhook.token_file needs report.webhook.url")
@@ -278,9 +279,15 @@ func (r Report) problems() []string {
 	return found
 }
 
-func validWebhook(raw string) bool {
+func webhookProblems(raw string) []string {
 	parsed, err := url.Parse(raw)
-	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return []string{"report.webhook.url must be an https URL, or http to a cluster Service, without credentials"}
+	}
+	if parsed.Scheme == "http" && !privatehttp.ClusterService(parsed.Hostname()) {
+		return []string{fmt.Sprintf("report.webhook.url: http is only allowed to a cluster Service (<service>.<namespace>.svc.cluster.local), not to %q; use https", parsed.Hostname())}
+	}
+	return nil
 }
 
 func (g GitHub) problems() []string {

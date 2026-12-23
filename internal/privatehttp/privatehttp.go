@@ -1,4 +1,5 @@
-// Package privatehttp gives each HTTP client its own connection pool.
+// Package privatehttp gives each HTTP client its own connection pool, and
+// gives plain HTTP to a cluster Service a transport that dials nothing else.
 package privatehttp
 
 import "net/http"

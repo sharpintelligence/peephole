@@ -11,6 +11,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0003](0003-sigstore-for-checksum-files.md) | Checksum files are trusted through Sigstore bundles, verified with sigstore-go | Accepted | 2026-12-20 |
 | [0004](0004-a-pushed-pin-dates-its-digest.md) | The first push of a pinned digest can start its soak | Accepted | 2026-12-21 |
 | [0005](0005-yaml-checksums-paired-by-structure-or-rule.md) | A checksum in YAML belongs to a version by its mapping or by a rule in configuration | Accepted | 2026-12-21 |
+| [0006](0006-plain-http-reaches-a-report-webhook-only-inside-the-cluster.md) | Plain http reaches a report webhook only inside the cluster | Accepted | 2026-12-23 |
 
 ## When to write one
 

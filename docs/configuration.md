@@ -42,7 +42,7 @@ comments:
 | `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
 | `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
-| `report.*` | off | The weekly report: an issue and a webhook. See [the weekly report](report.md). |
+| `report.*` | off | The weekly report: an issue and a webhook, `https` or `http` to a cluster Service. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
 
 ### GitHub credentials

@@ -354,7 +354,7 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 		return "", stepFailed, nil
 	}
 	if err != nil {
-		if reached && ctx.Err() == nil {
+		if reached && (target != webhookTarget || attempt > 0) && ctx.Err() == nil {
 			attrs := []any{"week", period.Key(), "target", target, "error", err}
 			if attempt > 0 {
 				attrs = append(attrs, "attempt", attempt)

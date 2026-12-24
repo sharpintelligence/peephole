@@ -134,6 +134,15 @@ func (h *hook) webhook() *report.Webhook {
 	return &report.Webhook{URL: h.server.URL, Client: h.server.Client()}
 }
 
+func sendSummary(t *testing.T, webhook *report.Webhook) error {
+	t.Helper()
+	request, err := webhook.Prepare(t.Context(), quietReport(), report.IssueNote{})
+	if err != nil {
+		return err
+	}
+	return webhook.Send(request)
+}
+
 type payload struct {
 	Text   string
 	Week   string
@@ -418,18 +427,113 @@ func TestAFailingWebhookIsGivenUpOnAfterSixAttempts(t *testing.T) {
 	database := storetest.Open(t)
 	hook := newHook(t)
 	hook.status.Store(http.StatusBadGateway)
+	var output bytes.Buffer
 	publisher := newPublisher(database, "me", nil, hook.webhook())
-	for range 9 {
-		if err := database.Release(t.Context(), store.Lease{Name: "report:2026-W51:webhook:backoff", Owner: "me"}); err != nil {
-			t.Fatal(err)
+	publisher.Logger = slog.New(slog.NewTextHandler(&output, nil))
+	counter := &buildCounter{}
+	for attempt := range 9 {
+		endWebhookDelay(t, database)
+		if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); (err != nil) != (attempt < 6) {
+			t.Errorf("publish %d: %v", attempt+1, err)
 		}
-		_ = publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build)
 	}
-	if hook.received.Load() != 6 {
-		t.Errorf("the webhook was sent %d times, want the limit of 6", hook.received.Load())
+	if hook.received.Load() != 6 || counter.calls.Load() != 6 {
+		t.Errorf("sent %d times and built %d times, want the limit of 6", hook.received.Load(), counter.calls.Load())
+	}
+	if logged := strings.Count(output.String(), "report given up on"); logged != 1 {
+		t.Errorf("giving up was logged %d times: %s", logged, output.String())
 	}
 	if missing, _ := publisher.Missing(t.Context(), weekFiftyOne); len(missing) != 1 {
 		t.Errorf("missing = %v", missing)
+	}
+}
+
+func endWebhookDelay(t *testing.T, database *store.Store) {
+	t.Helper()
+	if err := database.Release(t.Context(), store.Lease{Name: "report:2026-W51:webhook:backoff", Owner: "me"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAWebhookWhoseLastAttemptWasInterruptedIsGivenUpOnWithoutAReport(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	for attempt := range 6 {
+		claim(t, database, "report:2026-W51:webhook:attempt-"+strconv.Itoa(attempt+1))
+	}
+	hook, counter := newHook(t), &buildCounter{}
+	var output bytes.Buffer
+	publisher := newPublisher(database, "me", nil, hook.webhook())
+	publisher.Logger = slog.New(slog.NewTextHandler(&output, nil))
+	for range 3 {
+		if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hook.received.Load() != 0 || counter.calls.Load() != 0 {
+		t.Errorf("sent %d times and built %d times", hook.received.Load(), counter.calls.Load())
+	}
+	if logged := strings.Count(output.String(), "report given up on"); logged != 1 {
+		t.Errorf("giving up was logged %d times: %s", logged, output.String())
+	}
+}
+
+func TestAttemptsUsedUpWhileTheReportIsBuiltAreNotExceeded(t *testing.T) {
+	t.Parallel()
+
+	database, hook := storetest.Open(t), newHook(t)
+	publisher := newPublisher(database, "me", nil, hook.webhook())
+	err := publisher.Publish(t.Context(), weekFiftyOne, func(ctx context.Context) (report.Report, error) {
+		for attempt := range 6 {
+			if _, _, err := database.Acquire(ctx, "report:2026-W51:webhook:attempt-"+strconv.Itoa(attempt+1), "someone else", time.Hour); err != nil {
+				return report.Report{}, err
+			}
+		}
+		return quietReport(), nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "no attempt is left") || hook.received.Load() != 0 {
+		t.Errorf("sent %d times, %v", hook.received.Load(), err)
+	}
+}
+
+func TestATokenFileWithoutATokenUsesUpNoAttempt(t *testing.T) {
+	t.Parallel()
+
+	for name, prepare := range map[string]func(path string) error{
+		"missing": func(string) error { return nil },
+		"empty":   func(path string) error { return os.WriteFile(path, []byte("\n"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database, hook := storetest.Open(t), newHook(t)
+			webhook := hook.webhook()
+			webhook.TokenFile = filepath.Join(t.TempDir(), "token")
+			if err := prepare(webhook.TokenFile); err != nil {
+				t.Fatal(err)
+			}
+			publisher, counter := newPublisher(database, "me", nil, webhook), &buildCounter{}
+			for range 8 {
+				endWebhookDelay(t, database)
+				if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err == nil || !strings.Contains(err.Error(), "token") {
+					t.Fatalf("the unusable token file must be reported: %v", err)
+				}
+			}
+			if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil || counter.calls.Load() != 8 {
+				t.Errorf("the retry delay must hold: %d builds, %v", counter.calls.Load(), err)
+			}
+			if used, err := database.Held(t.Context(), "report:2026-W51:webhook:attempt-1"); err != nil || used {
+				t.Errorf("attempt used = %v, %v", used, err)
+			}
+			if err := os.WriteFile(webhook.TokenFile, []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			endWebhookDelay(t, database)
+			if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil || hook.received.Load() != 1 {
+				t.Errorf("sent %d times once the token was there, %v", hook.received.Load(), err)
+			}
+		})
 	}
 }
 
@@ -562,14 +666,14 @@ func TestWebhookSendsTheTokenFromItsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	webhook := &report.Webhook{URL: server.URL, TokenFile: tokenFile, Client: server.Client()}
-	if err := webhook.Send(t.Context(), quietReport(), report.IssueNote{}); err != nil {
+	if err := sendSummary(t, webhook); err != nil {
 		t.Fatal(err)
 	}
 	if header.Get("Authorization") != "Bearer s3cret" || header.Get("Content-Type") != "application/json" {
 		t.Errorf("headers = %v", header)
 	}
 	withoutToken := &report.Webhook{URL: server.URL, Client: server.Client()}
-	if err := withoutToken.Send(t.Context(), quietReport(), report.IssueNote{}); err != nil || header.Get("Authorization") != "" {
+	if err := sendSummary(t, withoutToken); err != nil || header.Get("Authorization") != "" {
 		t.Errorf("without a token file: %v, %q", err, header.Get("Authorization"))
 	}
 }
@@ -593,7 +697,7 @@ func TestWebhookSendsPlainHTTPToAClusterService(t *testing.T) {
 	}}
 	t.Cleanup(toServer.CloseIdleConnections)
 	webhook := &report.Webhook{URL: "http://ntfy.notify.svc.cluster.local/peephole", TokenFile: tokenFile, Client: &http.Client{Transport: toServer}}
-	if err := webhook.Send(t.Context(), quietReport(), report.IssueNote{}); err != nil {
+	if err := sendSummary(t, webhook); err != nil {
 		t.Fatal(err)
 	}
 	if host != "ntfy.notify.svc.cluster.local" || authorization != "Bearer s3cret" {
@@ -629,7 +733,7 @@ func TestWebhookRefuses(t *testing.T) {
 		{"plain http to a name", &report.Webhook{URL: "http://chat.example/hook", Client: target.Client()}, "must be https, or http to a cluster Service"},
 		{"another scheme", &report.Webhook{URL: "ftp://ntfy.notify.svc.cluster.local/hook", Client: target.Client()}, "must be https, or http to a cluster Service"},
 	} {
-		err := test.webhook.Send(t.Context(), quietReport(), report.IssueNote{})
+		err := sendSummary(t, test.webhook)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v", test.name, err)
 		}
@@ -638,7 +742,7 @@ func TestWebhookRefuses(t *testing.T) {
 		t.Error("a redirect was followed with the token")
 	}
 	defaultClient := &report.Webhook{URL: "https://127.0.0.1:1"}
-	if err := defaultClient.Send(t.Context(), quietReport(), report.IssueNote{}); err == nil {
+	if err := sendSummary(t, defaultClient); err == nil {
 		t.Error("nothing listens there")
 	}
 }
@@ -683,6 +787,24 @@ func TestAnOutageDoesNotUseUpTheAttemptsToPublish(t *testing.T) {
 	}
 	if issues.count() != 1 || hook.received.Load() != 1 {
 		t.Errorf("issues = %d, webhooks = %d after the outage ended", issues.count(), hook.received.Load())
+	}
+}
+
+func TestAFailureToRecordGivingUpIsOnlyLogged(t *testing.T) {
+	t.Parallel()
+
+	database, hook, counter := storetest.Open(t), newHook(t), &buildCounter{}
+	claim(t, database, "report:2026-W51:webhook:attempt-6")
+	var output bytes.Buffer
+	publisher := newPublisher(failingClaims{Store: database, failOn: ":given-up"}, "me", nil, hook.webhook())
+	publisher.Logger = slog.New(slog.NewTextHandler(&output, nil))
+	if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil || counter.calls.Load() != 0 || hook.received.Load() != 0 {
+		t.Errorf("%d builds, sent %d times, %v", counter.calls.Load(), hook.received.Load(), err)
+	}
+	for _, want := range []string{"report giving up not recorded", "report given up on"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("the log lacks %q: %s", want, output.String())
+		}
 	}
 }
 
@@ -760,6 +882,8 @@ func TestEveryFailureOfTheClaimsIsReportedAndNeverCountsAsDone(t *testing.T) {
 		"webhook lock":            {claims: acquireFails(":lock"), webhookOnly: true},
 		"webhook started":         {claims: acquireFails(":started"), webhookOnly: true},
 		"webhook delay read":      {claims: heldFails(":backoff"), webhookOnly: true},
+		"webhook given up read":   {claims: heldFails(":given-up"), webhookOnly: true},
+		"webhook last read":       {claims: heldFails(":attempt-6"), webhookOnly: true},
 		"webhook started read":    {claims: heldFails(":started"), webhookOnly: true},
 		"webhook failure details": {claims: acquireFails(":attempt-2"), webhookOnly: true, webhookFailing: true},
 	} {

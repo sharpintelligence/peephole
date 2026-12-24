@@ -35,6 +35,7 @@ const (
 	lockSuffix         = ":lock"
 	startedSuffix      = ":started"
 	doneSuffix         = ":done"
+	givenUpSuffix      = ":given-up"
 	backoffSuffix      = ":backoff"
 	attemptSuffix      = ":attempt-"
 	failureSuffix      = ":failure-"
@@ -138,7 +139,9 @@ func (p *Publisher) targets() []string {
 // issue is safe to repeat, because an earlier one is found by its title and
 // marker, so it is retried with a delay for as long as the caller asks for the
 // week. The summary waits for the issue until the issue has really failed
-// several times, and then says so. A failing output does not stop the other.
+// several times, and then says so. A webhook that used up its attempts is
+// given up on, which is logged once, and the report is not built for it again.
+// A failing output does not stop the other.
 func (p *Publisher) Publish(ctx context.Context, period Period, build func(context.Context) (Report, error)) error {
 	var built *Report
 	report := func() (Report, error) {
@@ -235,10 +238,14 @@ func (p *Publisher) publishWebhook(ctx context.Context, period Period, note Issu
 			}
 			note.URL = url
 		}
+		request, err := p.Webhook.Prepare(ctx, made, note)
+		if err != nil {
+			return "", err
+		}
 		if err := begin(); err != nil {
 			return "", err
 		}
-		return "", p.Webhook.Send(ctx, made, note)
+		return "", p.Webhook.Send(request)
 	})
 	return err
 }
@@ -304,12 +311,11 @@ func showsAtLeast(body string, made Report) bool {
 	return known && !week.Start.Before(made.Period.Start)
 }
 
-var errGivenUp = errors.New("the output was given up on")
+var errNoAttemptLeft = errors.New("no attempt is left")
 
 func (p *Publisher) once(ctx context.Context, period Period, target string, send func(started bool, begin func() error) (string, error)) (string, step, error) {
-	done := p.name(period, target, doneSuffix)
-	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
-		return "", doneOrUnknown(err), err
+	if result, err := p.settled(ctx, period, target); err != nil || result != stepBusy {
+		return "", result, err
 	}
 	lock, locked, err := p.Claims.Acquire(ctx, p.lockName(period, target), p.Owner, lockWindow)
 	if err != nil {
@@ -323,8 +329,14 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 			p.Logger.WarnContext(ctx, "report lock not released", "week", period.Key(), "error", err)
 		}
 	}()
-	if finished, err := p.Claims.Held(ctx, done); err != nil || finished {
-		return "", doneOrUnknown(err), err
+	if result, err := p.settled(ctx, period, target); err != nil || result != stepBusy {
+		return "", result, err
+	}
+	if exhausted, err := p.exhausted(ctx, period, target); err != nil {
+		return "", stepBusy, err
+	} else if exhausted {
+		p.giveUp(ctx, period, target)
+		return "", stepFailed, nil
 	}
 	if waiting, err := p.Claims.Held(ctx, p.name(period, target, backoffSuffix)); err != nil || waiting {
 		return "", stepBusy, err
@@ -348,16 +360,12 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 			return err
 		}
 		if number == 0 {
-			return errGivenUp
+			return errNoAttemptLeft
 		}
 		attempt = number
 		return nil
 	}
 	url, err := send(started, begin)
-	if errors.Is(err, errGivenUp) {
-		p.Logger.ErrorContext(ctx, "report given up on", "week", period.Key(), "target", target, "attempts", maxWebhookAttempts)
-		return "", stepFailed, nil
-	}
 	if err != nil {
 		if reached && (target != webhookTarget || attempt > 0) && ctx.Err() == nil {
 			attrs := []any{"week", period.Key(), "target", target, "error", err}
@@ -366,6 +374,10 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 			}
 			p.Logger.WarnContext(ctx, "report attempt failed", attrs...)
 		}
+		if attempt == maxWebhookAttempts {
+			p.giveUp(ctx, period, target)
+			return "", stepFailed, err
+		}
 		if ctx.Err() == nil {
 			p.failed(ctx, period, target, reached)
 		}
@@ -373,18 +385,41 @@ func (p *Publisher) once(ctx context.Context, period Period, target string, send
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if _, _, err := p.Claims.Acquire(recordCtx, done, p.Owner, sentRetention); err != nil {
+	if _, _, err := p.Claims.Acquire(recordCtx, p.name(period, target, doneSuffix), p.Owner, sentRetention); err != nil {
 		return url, stepSent, err
 	}
 	p.Logger.InfoContext(ctx, "report published", "week", period.Key(), "target", target)
 	return url, stepSent, nil
 }
 
-func doneOrUnknown(err error) step {
-	if err != nil {
-		return stepBusy
+func (p *Publisher) settled(ctx context.Context, period Period, target string) (step, error) {
+	if done, err := p.Claims.Held(ctx, p.name(period, target, doneSuffix)); err != nil {
+		return stepBusy, err
+	} else if done {
+		return stepAlready, nil
 	}
-	return stepAlready
+	if givenUp, err := p.Claims.Held(ctx, p.name(period, target, givenUpSuffix)); err != nil {
+		return stepBusy, err
+	} else if givenUp {
+		return stepFailed, nil
+	}
+	return stepBusy, nil
+}
+
+func (p *Publisher) exhausted(ctx context.Context, period Period, target string) (bool, error) {
+	if target != webhookTarget {
+		return false, nil
+	}
+	return p.Claims.Held(ctx, p.name(period, target, attemptSuffix+strconv.Itoa(maxWebhookAttempts)))
+}
+
+func (p *Publisher) giveUp(ctx context.Context, period Period, target string) {
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if _, _, err := p.Claims.Acquire(record, p.name(period, target, givenUpSuffix), p.Owner, sentRetention); err != nil {
+		p.Logger.WarnContext(ctx, "report giving up not recorded", "week", period.Key(), "target", target, "error", err)
+	}
+	p.Logger.ErrorContext(ctx, "report given up on", "week", period.Key(), "target", target, "attempts", maxWebhookAttempts)
 }
 
 func (p *Publisher) claimNext(ctx context.Context, period Period, target, suffix string, limit int) (int, error) {
@@ -428,35 +463,41 @@ type webhookPayload struct {
 	URL    string `json:"url,omitempty"`
 }
 
-// Send posts the summary of a report. Redirects are not followed, so the
-// token goes only where it was configured to go.
-func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error {
+// Prepare makes the request that posts the summary of a report, with the token
+// as its file has it now. It fails without sending anything, so a failure is
+// not an attempt to deliver.
+func (w *Webhook) Prepare(ctx context.Context, report Report, note IssueNote) (*http.Request, error) {
 	payload, err := json.Marshal(webhookPayload{Text: report.Summary(note), Week: report.Period.Key(), Health: string(report.Health.Status), URL: note.URL})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(payload))
 	if err != nil {
-		return errors.New("the webhook URL is invalid")
+		return nil, errors.New("the webhook URL is invalid")
 	}
-	plain := request.URL.Scheme == "http"
-	if !plain && request.URL.Scheme != "https" || plain && !privatehttp.ClusterService(request.URL.Hostname()) {
-		return errors.New("the webhook URL must be https, or http to a cluster Service")
+	if request.URL.Scheme != "https" && !plainHTTP(request) || plainHTTP(request) && !privatehttp.ClusterService(request.URL.Hostname()) {
+		return nil, errors.New("the webhook URL must be https, or http to a cluster Service")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if w.TokenFile != "" {
 		content, err := os.ReadFile(filepath.Clean(w.TokenFile))
 		if err != nil {
-			return fmt.Errorf("read the webhook token: %w", err)
+			return nil, fmt.Errorf("read the webhook token: %w", err)
 		}
 		token := strings.TrimSpace(string(content))
 		if token == "" {
-			return errors.New("the webhook token file is empty")
+			return nil, errors.New("the webhook token file is empty")
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
+	return request, nil
+}
+
+// Send sends a prepared request. Redirects are not followed, so the token goes
+// only where it was configured to go.
+func (w *Webhook) Send(request *http.Request) error {
 	client := http.Client{Transport: webhookTransport}
-	if plain {
+	if plainHTTP(request) {
 		client.Transport = clusterTransport
 	}
 	if w.Client != nil {
@@ -478,4 +519,8 @@ func (w *Webhook) Send(ctx context.Context, report Report, note IssueNote) error
 		return fmt.Errorf("the webhook answered %d", response.StatusCode)
 	}
 	return nil
+}
+
+func plainHTTP(request *http.Request) bool {
+	return request.URL.Scheme == "http"
 }

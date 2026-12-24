@@ -5,8 +5,8 @@ First look in the release notes {{if gt .Parts 1}}of this part{{else}}of every v
 Answer "no" if you read {{if gt .Parts 1}}all notes of this part{{else}}the notes of every one of those versions{{end}} and none mentions any of these.
 
 If one does, look in the repository lines for whether it concerns this repository.
-Answer "yes" if it does, or if the lines do not settle it. Most migrations concern everybody who runs the {{if .Images}}image{{else}}action{{end}}.
-Answer "not-here" only if it concerns one feature or storage backend, and a repository line shows that this repository uses another one instead. Give that path:line as a source, next to the release note. A line that only names {{if .Images}}an image, its tag or its digest{{else}}an action and its commit{{end}} is not enough. A setting you do not see proves nothing: it can stand in another file, or the default applies. If several are mentioned, each must be one that does not concern this repository.
+Answer "yes" if it does, or if the lines do not settle it. Most migrations concern everybody who {{.Runs}}.
+Answer "not-here" only if it concerns one feature or storage backend, and a repository line shows that this repository uses another one instead. Give that path:line as a source, next to the release note. A line that only names {{.OnlyNames}} is not enough. A setting you do not see proves nothing: it can stand in another file, or the default applies. If several are mentioned, each must be one that does not concern this repository.
 {{if .Rebuilt}}
 An image listed below with new content under the same tag has no notes to read. Look at its packages that changed instead. Answer "no" for it unless one of them is a database or another store that the repository lines show in use. The path:line of the image is a good source for that.
-{{end}}{{template "update" .}}{{template "rebuilt" .}}{{if .Rebuilt}}{{template "contents" .}}{{end}}{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}
+{{end}}{{template "update" .}}{{template "rebuilt" .}}{{template "unbuilt" .}}{{if .Rebuilt}}{{template "contents" .}}{{end}}{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}

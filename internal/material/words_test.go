@@ -383,7 +383,7 @@ func TestAShortNameIsFoundInItsPlaces(t *testing.T) {
 func TestTheSearchLooksAtNothingAgainAndAgain(t *testing.T) {
 	t.Parallel()
 
-	const size, times = 40 << 10, 12
+	const size, times = 40 << 10, 13
 	for name, text := range map[string]string{
 		"one line":                "postgres ",
 		"one line with a version": "postgres 17.2 ",
@@ -393,6 +393,8 @@ func TestTheSearchLooksAtNothingAgainAndAgain(t *testing.T) {
 		"many paragraphs":         "the postgres here\n\n",
 		"images":                  "image: postgres:17.2\n",
 		"other lines":             "nothing\n",
+		"headings":                "# a title\n\nthe postgres here\n\n",
+		"code without an end":     "```sh\n# postgres\n\n",
 	} {
 		text = strings.Repeat(text, size/len(text))
 		if looked := material.LookedAt(text+"postgres", image("docker.io/library/postgres", "18.6.1", "18.7.0")); looked > times*len(text) || looked < len(text) {

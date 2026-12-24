@@ -69,7 +69,8 @@ type Fixes interface {
 // Options configure a Controller. Enrichers may be empty and Reviews may be
 // nil. Without Modules, changes of Go modules go to a person. Without Merging
 // nothing is ever merged. Without Fixes, or for repositories not in
-// FixRepositories, no fix is proposed.
+// FixRepositories, no fix is proposed. PinRules only word the reason for a
+// version whose checksums stayed, also when no fix is proposed.
 type Options struct {
 	GitHub          GitHub
 	Releases        Releases
@@ -82,6 +83,7 @@ type Options struct {
 	Merging         *Merging
 	Fixes           Fixes
 	FixRepositories []string
+	PinRules        map[string][]pinfix.Rule
 	Enrichers       []Enricher
 	Repositories    []string
 	Interval        time.Duration
@@ -123,7 +125,7 @@ func New(options Options) *Controller {
 		broken:  map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
+			enrichers: options.Enrichers, pinRules: options.PinRules, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),

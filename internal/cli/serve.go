@@ -104,7 +104,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
-		Fixes: fixes, FixRepositories: settings.FixingRepositories(),
+		Fixes: fixes, FixRepositories: settings.FixingRepositories(), PinRules: settings.Fixes.Pins,
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{

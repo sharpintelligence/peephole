@@ -3,12 +3,19 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/pathglob"
+	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/version"
+)
+
+const (
+	leftBehindValueLimit = 80
+	maxLeftBehindLines   = 10
 )
 
 // Code names a compiled reason to refuse. Codes are stable: the decision log and reports use them.
@@ -306,7 +313,29 @@ func (e examination) unexpectedChange() []string {
 	for _, changed := range e.snapshot.Unexpected {
 		found = append(found, changed.Path+": no check covers this change yet: "+changed.Text)
 	}
+	for _, left := range e.snapshot.LeftBehind {
+		unexpected := slices.ContainsFunc(e.snapshot.Unexpected, func(changed facts.Line) bool { return changed.Path == left.Path })
+		if unexpected && len(left.Lines) > 0 {
+			found = append(found, fmt.Sprintf("%s: %s went from %s to %s, and the SHA-256 paired with it on %s did not change",
+				left.Path, safetext.Line(left.Variable, leftBehindValueLimit), safetext.Line(left.From, leftBehindValueLimit), safetext.Line(left.To, leftBehindValueLimit), lineNumbers(left.Lines)))
+		}
+	}
 	return found
+}
+
+func lineNumbers(lines []int) string {
+	listed := make([]string, min(len(lines), maxLeftBehindLines))
+	for index := range listed {
+		listed[index] = strconv.Itoa(lines[index])
+	}
+	switch more := len(lines) - len(listed); {
+	case more > 0:
+		return fmt.Sprintf("lines %s and %d more", strings.Join(listed, ", "), more)
+	case len(listed) == 1:
+		return "line " + listed[0]
+	default:
+		return "lines " + strings.Join(listed[:len(listed)-1], ", ") + " and " + listed[len(listed)-1]
+	}
 }
 
 func (e examination) noUpdate() []string {

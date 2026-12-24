@@ -1,8 +1,6 @@
 package change
 
 import (
-	"bytes"
-	"path"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
@@ -13,18 +11,12 @@ import (
 // something else than a mapping, or the merge key is repeated or written by its
 // type. Pins can miss an image there whose name and tag come from two places.
 func HasUnfollowedMerge(filePath string, content []byte) bool {
-	if extension := path.Ext(filePath); extension != ".yaml" && extension != ".yml" {
-		return false
-	}
-	for decoder := yaml.NewDecoder(bytes.NewReader(content)); ; {
-		var document yaml.Node
-		if decoder.Decode(&document) != nil {
-			return false
-		}
-		if mergesFurther(&document) {
+	for document := range readable(filePath, content) {
+		if mergesFurther(document) {
 			return true
 		}
 	}
+	return false
 }
 
 func mergesFurther(node *yaml.Node) bool {

@@ -1,7 +1,6 @@
 package material
 
 import (
-	"bytes"
 	"fmt"
 	"path"
 	"regexp"
@@ -76,12 +75,20 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 }
 
 // canHideOldPin reports whether a file has both the last part of an image's
-// name and its old version, and merges that the search for pins does not
-// follow. A digest is found wherever it stands.
+// name and its old version, as written or as a YAML parser reads them, and
+// merges that the search for pins does not follow. Updates that only change a
+// digest do not count.
 func canHideOldPin(name string, content []byte, updates []facts.Update) bool {
+	if !change.HasUnfollowedMerge(name, content) {
+		return false
+	}
+	texts := append(change.Scalars(name, content), string(content))
+	has := func(wanted string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, wanted) })
+	}
 	return slices.ContainsFunc(updates, func(update facts.Update) bool {
-		return update.OldVersion != "" && !onlyDigest(update) && bytes.Contains(content, []byte(update.OldVersion)) && bytes.Contains(content, []byte(path.Base(update.Package)))
-	}) && change.HasUnfollowedMerge(name, content)
+		return update.OldVersion != "" && !onlyDigest(update) && has(update.OldVersion) && has(path.Base(update.Package))
+	})
 }
 
 // hexOf returns a digest the way some files write it, without its algorithm.

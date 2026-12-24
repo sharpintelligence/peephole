@@ -112,7 +112,9 @@ What code can prove is a check and not a question. These remain:
 | `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
 | `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
 | `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release, or is a rebuild that newer packages explain | `no`, `not-here` | Only release notes or the names of changed packages say so, and only the configuration shows whether it concerns this repository |
-| `breaking_changes`: can this update break how this repository uses the image? | unless every image is a plain rebuild, or one that newer packages explain | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+| `breaking_changes`: can this update break how this repository uses the image, action or module? | unless every image is a plain rebuild, or one that newer packages explain | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+
+The prompts speak of images, actions or Go modules, whichever the update has. For [a Go module](architecture.md#go-modules) they say that code compared `go.mod` and `go.sum` and the checksum database, that the required checks say whether the repository still compiles, and that `breaking_changes` is about behaviour that no test looks at. All four questions are always asked about modules.
 
 `not-here` means that the release notes have a migration and a line of the repository shows that it does not concern it, for example because another storage backend is used. It allows a merge only if a source of one of its claims is a line the reviewer was shown in `mentions`, alone or in a range of at most 10 lines. A line that says nothing but which image is used, by its name, registry, tag or digest, does not count, and neither does an empty one or a comment with only a version or a Renovate marker. Apart from that, peephole checks that the line was shown, not what it says. If no line settles it, the answer is `yes`. [A rollback](rollback.md) still counts as uncertain.
 
@@ -187,7 +189,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 {"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z", "parts_left": 0}
 ```
 
-`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. For a Go module these are the lines at or near its path, which are mostly imports, its old version or its old hash. `go.sum` is searched like a file that did not change, because every line of it has a version. Release notes are read only from public repositories.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
@@ -210,7 +212,7 @@ What was found and is not shown, or not followed, is listed with the reason in `
 
 These files can add, replace or remove what is shown. The prompt says so, repeats the list at its end as what is missing, and asks for `unknown` if the release notes could concern something on it. None of this keeps an update from review. Only a file that is named itself and does not fit into 40 KiB with the others does: then the update goes to a person.
 
-`mentions` has every line outside the change that names an updated image or action in full, or its old digest, or its old version if that has three numbers. The last part of a name can be an everyday word, such as `postgres` or `checkout`. A line with only that part counts if the word
+`mentions` has every line outside the change that names an updated image, action or Go module in full, or its old digest, or its old version if that has three numbers. The last part of a name can be an everyday word, such as `postgres` or `checkout`. A line with only that part counts if the word
 
 - stands before a tag or a digest (`postgres:18`, `postgres@sha256:…`) or at the end of a path (`library/postgres`),
 - is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
@@ -250,7 +252,7 @@ An update that needs more than 4 parts for its release notes or 10 in all, or ha
 Some updates are not offered at all and go to a person:
 
 - `pin-left-behind`: the old digest or commit still stands somewhere, or an image or action is still at its old tag. Code finds tags written with the image in one piece, under every spelling of its name, and in YAML also name and tag as separate keys of one mapping, in [every form an update is read from](architecture.md#what-changed), in every way such a mapping can be read, and through aliases and merge keys (`<<`).
-- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), a diff that is cut, and files that name the update in such a place but are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
+- `review-impossible`: the material can never be complete, so a reviewer could only hold it. This covers missing, cut or [too long](#long-release-notes) [release notes](configuration.md#release-sources), [a Go module](architecture.md#go-modules) that is not on `github.com`, whose version is no plain release or whose repository has another name today, a diff that is cut, and files that name the update in such a place but are not text or are too long, as well as submodules, a changed file with more than 300 such lines of settings, a mounted configuration file that is too long, YAML files with characters that only YAML takes for line breaks (U+2028, U+2029, U+0085 or a lone carriage return), and YAML files that have the name and the old version of an image and merge mappings that have a merge key themselves: an old pin could be put together there unseen.
 - `source-tag-moved`: a git tag that proved that an image [stays at its release](#verdict) has moved or is gone.
 
 peephole looks again after six hours.
@@ -272,6 +274,8 @@ When the base branch moves, the repository is searched again: at the next poll f
 `contents` is what code found when it compared the old and the new version: the [image scan](scanning.md) for images, the [definition](architecture.md#github-actions) for actions. `text` is written by peephole and holds only counts. `names` come from inside the image or action, so whoever publishes it can choose them. Only the `breaking_changes` prompt shows them, and `migrations` if `rebuilt` is set, and only inside the untrusted text.
 
 `rebuilt` is there if images have `contents` in place of release notes. It lists their numbers, counted from 1 in the order of `facts.updates`.
+
+`unbuilt` is there if Go modules need no release notes because they are [never built](configuration.md#modules-that-are-not-built). It lists their numbers in the same way. The prompts about release notes name them and say that this is no gap. Code answers no question because of it.
 
 If GitHub does not answer, nothing is offered until it does.
 

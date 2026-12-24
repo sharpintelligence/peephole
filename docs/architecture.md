@@ -181,7 +181,18 @@ If another patch release followed within 72 hours by the publisher's dates, the 
 
 **Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
 
-**A reviewer** is not asked about Go modules yet, because peephole does not collect their release notes. With `reviews.enabled`, such a pull request needs a person for that reason, whatever the code checks say.
+**A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every module that moves. It reads them for a module whose path begins with `github.com/owner/name`, from the GitHub releases of that repository. That is where the go command itself fetches such a module, so nothing is looked up or guessed. A module in a directory of the repository, such as `github.com/acme/lib/sub`, has its own tags, `sub/v1.2.3`, and only releases on those tags count. A major version at the end of the path (`/v2`) belongs to neither the repository nor the directory.
+
+The pull request needs a person, with the reason `review-impossible`, whatever the code checks say, when one of its modules
+
+- is on any other host, such as `golang.org/x/…`, `google.golang.org/…` or `gopkg.in/…`. peephole asks no host where a module lives and has no list of its own;
+- moves from or to a version that is not a plain release: a pre-release, a version without a tag, or one that ends in `+incompatible`;
+- has a tag without a GitHub release between the two versions, a release without notes, or anything else on the [list for release notes](configuration.md#release-sources);
+- is in a repository that is private or gone, or that has another name today. After a rename or a move somebody else can take the old name, so GitHub must still call the repository what the path calls it.
+
+A module that is [never built](configuration.md#modules-that-are-not-built) needs no release notes. The reviewer is told which modules these are and is still asked every question.
+
+Most pull requests of an update bot move at least one module of another host, so most of them still need a person.
 
 **Private modules.** Nobody is asked about a module that
 

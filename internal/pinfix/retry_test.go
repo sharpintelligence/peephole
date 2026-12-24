@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -105,13 +104,16 @@ func (r rerouted) Digest(ctx context.Context, address string, limit int64) (stri
 func TestTransientJudgesWhatRealClientsReturn(t *testing.T) {
 	t.Parallel()
 	const release = "/anchore/grype/releases/download/v0.124.0/"
+	files := map[string][]byte{}
+	for _, name := range []string{grypeChecksums, grypeChecksums + ".sigstore.json"} {
+		files[release+name] = recorded(t, "grype-0.124.0/"+name)
+	}
 	recordedFile := func(writer http.ResponseWriter, request *http.Request) bool {
-		name, isRecorded := strings.CutPrefix(request.URL.Path, release)
-		if !isRecorded || !strings.HasPrefix(name, grypeChecksums) {
-			return false
+		content, isRecorded := files[request.URL.Path]
+		if isRecorded {
+			_, _ = writer.Write(content)
 		}
-		_, _ = writer.Write(recorded(t, "grype-0.124.0/"+name))
-		return true
+		return isRecorded
 	}
 	answering := func(status int) http.HandlerFunc {
 		return func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(status) }

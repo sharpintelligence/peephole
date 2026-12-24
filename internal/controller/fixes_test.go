@@ -286,11 +286,13 @@ func TestAFixThatIsNoLongerWantedLeavesTheQueue(t *testing.T) {
 			f.gitHub.pushes = append([]facts.Push{{Actor: facts.Account{ID: 777, Login: "person"}, After: head}}, f.gitHub.pushes...)
 		},
 		"another replica has the repository": func(t *testing.T, f *fixture) {
+			t.Helper()
 			if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"the lease is lost during the poll": func(t *testing.T, f *fixture) {
+			t.Helper()
 			reads := f.gitHub.reads
 			f.gitHub.afterRead = func(read int, _ *github.PullRequest) {
 				if read == reads+1 {

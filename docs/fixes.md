@@ -62,7 +62,9 @@ peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pi
 - When the bot's pull request gets a new commit, the fix is rebuilt on top of it and its branch is moved.
 - A fix that a person closed is left alone, and so is one that was merged.
 - Push nothing to a fix's branch: when the bot's pull request moves, peephole moves the branch to a new commit, and a commit pushed there by hand is lost. To change a fix, close it and open your own pull request.
-- If no fix can be worked out or written for a commit, for example because a signature does not verify or GitHub refuses the branch, peephole logs why and tries that commit again after six hours.
+- If no fix can be worked out or written for a commit, peephole logs why and tries that commit again later. After a refusal it waits six hours: a signature that does not verify, sources that disagree, GitHub refusing the branch, a release whose files are not there yet, or any failure it does not know. After a failure that can pass by itself it waits ten minutes, then twice as long each time, up to six hours: a timeout, a connection that is refused, reset or cut off in the middle of a file, an answer of 408, 429 or 500 and above, or GitHub's rate limit, where it waits for the reset.
+
+Fixes are worked out one at a time, beside the polls, so a large download delays neither a decision nor a merge.
 
 The fix's pull request is not the bot's, so peephole does not examine it and never asks for its merge. Review it, merge it, and close the bot's.
 

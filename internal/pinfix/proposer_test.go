@@ -3,6 +3,8 @@ package pinfix
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ type fakeBranches struct {
 	exists  bool
 	pulls   []github.ProposedPull
 	failing string
+	err     error
 
 	pushed  []string
 	replace bool
@@ -25,10 +28,13 @@ type fakeBranches struct {
 }
 
 func (b *fakeBranches) fail(step string) error {
-	if b.failing == step {
-		return errors.New(step + " failed")
+	if b.failing != step {
+		return nil
 	}
-	return nil
+	if b.err != nil {
+		return b.err
+	}
+	return errors.New(step + " failed")
 }
 
 func (b *fakeBranches) Head(context.Context, string, string) (github.BranchHead, bool, error) {
@@ -184,6 +190,162 @@ func TestProposeReportsFailures(t *testing.T) {
 				t.Fatalf("after a failed %s: %+v, %v", step, outcome, err)
 			}
 		})
+	}
+}
+
+// failingDownloads fails every download with err while it is set.
+type failingDownloads struct {
+	Downloads
+	err *error
+}
+
+func (d failingDownloads) Fetch(ctx context.Context, address string, limit int64) ([]byte, error) {
+	if *d.err != nil {
+		return nil, *d.err
+	}
+	return d.Downloads.Fetch(ctx, address, limit)
+}
+
+func TestProposeTriesAgainByTheKindOfFailure(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	badGateway := &DownloadStatusError{Status: http.StatusBadGateway}
+	refusal := fmt.Errorf("%w: invented", ErrMismatch)
+	type step struct {
+		at       time.Duration
+		download error
+		push     error
+		other    bool
+		tried    bool
+		opened   bool
+	}
+	for name, steps := range map[string][]step{
+		"a refusal waits six hours": {
+			{download: refusal, tried: true},
+			{at: RetryAfter - time.Second},
+			{at: RetryAfter, tried: true, opened: true},
+		},
+		"an error nobody listed waits six hours": {
+			{download: errors.New("invented"), tried: true},
+			{at: RetryAfter - time.Second},
+			{at: RetryAfter, tried: true, opened: true},
+		},
+		"a bad gateway is tried again after ten minutes, then after twenty": {
+			{download: badGateway, tried: true},
+			{at: 10*time.Minute - time.Second},
+			{at: 10 * time.Minute, download: badGateway, tried: true},
+			{at: 30*time.Minute - time.Second},
+			{at: 30 * time.Minute, tried: true, opened: true},
+		},
+		"the wait grows to six hours and stays there": {
+			{download: badGateway, tried: true},
+			{at: 10 * time.Minute, download: badGateway, tried: true},
+			{at: 30 * time.Minute, download: badGateway, tried: true},
+			{at: 70 * time.Minute, download: badGateway, tried: true},
+			{at: 150 * time.Minute, download: badGateway, tried: true},
+			{at: 310 * time.Minute, download: badGateway, tried: true},
+			{at: 630 * time.Minute, download: badGateway, tried: true},
+			{at: 990*time.Minute - time.Second, download: badGateway},
+			{at: 990 * time.Minute, download: badGateway, other: true, tried: true},
+			{at: 1000 * time.Minute, download: badGateway},
+			{at: 1350*time.Minute - time.Second, download: badGateway},
+			{at: 1350 * time.Minute, download: badGateway, other: true, tried: true},
+			{at: 1710*time.Minute - time.Second, download: badGateway},
+			{at: 1710 * time.Minute, tried: true, opened: true},
+		},
+		"failures of different steps share one schedule": {
+			{download: badGateway, tried: true},
+			{at: 10 * time.Minute, download: badGateway, tried: true},
+			{at: 30 * time.Minute, push: &github.StatusError{Status: http.StatusBadGateway}, tried: true},
+			{at: 70*time.Minute - time.Second},
+			{at: 70 * time.Minute, tried: true, opened: true},
+		},
+		"a transient failure of the push follows the same schedule": {
+			{push: &github.StatusError{Status: http.StatusServiceUnavailable}, tried: true},
+			{at: 10*time.Minute - time.Second},
+			{at: 10 * time.Minute, push: &github.StatusError{Status: http.StatusServiceUnavailable}, tried: true},
+			{at: 30*time.Minute - time.Second},
+			{at: 30 * time.Minute, tried: true, opened: true},
+		},
+		"a push that GitHub refuses waits six hours": {
+			{push: &github.StatusError{Status: http.StatusUnprocessableEntity}, tried: true},
+			{at: RetryAfter - time.Second},
+			{at: RetryAfter, tried: true, opened: true},
+		},
+		"the rate limit waits until its reset": {
+			{download: &github.RateLimitError{Until: start.Add(45 * time.Minute)}, tried: true},
+			{at: 45*time.Minute - time.Second},
+			{at: 45 * time.Minute, tried: true, opened: true},
+		},
+		"a rate limit that is over waits ten minutes": {
+			{download: &github.RateLimitError{Until: start.Add(-time.Hour)}, tried: true},
+			{at: 10*time.Minute - time.Second},
+			{at: 10 * time.Minute, tried: true, opened: true},
+		},
+		"a rate limit waits six hours at most": {
+			{download: &github.RateLimitError{Until: start.Add(24 * time.Hour)}, tried: true},
+			{at: RetryAfter - time.Second},
+			{at: RetryAfter, tried: true, opened: true},
+		},
+		"a rate limit does not shorten the wait that follows it": {
+			{download: badGateway, tried: true},
+			{at: 10 * time.Minute, download: &github.RateLimitError{Until: start.Add(25 * time.Minute)}, tried: true},
+			{at: 25*time.Minute - time.Second},
+			{at: 25 * time.Minute, download: badGateway, tried: true},
+			{at: 45*time.Minute - time.Second},
+			{at: 45 * time.Minute, tried: true, opened: true},
+		},
+		"a cancellation is not remembered": {
+			{download: context.Canceled, tried: true},
+			{tried: true, opened: true},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			branches := &fakeBranches{}
+			proposer := grypeProposer(t, branches)
+			var moment time.Time
+			var failure error
+			proposer.Now = func() time.Time { return moment }
+			proposer.Planner.Resolver.Downloads = failingDownloads{Downloads: proposer.Planner.Resolver.Downloads, err: &failure}
+			for index, step := range steps {
+				moment, failure, branches.err = start.Add(step.at), step.download, step.push
+				if branches.failing = ""; step.push != nil {
+					branches.failing = "push"
+				}
+				if step.other {
+					other := grypePull()
+					other.Number = 50 + index
+					if _, err := proposer.Propose(t.Context(), other); err == nil {
+						t.Fatalf("step %d: the other pull request did not fail", index)
+					}
+				}
+				outcome, err := proposer.Propose(t.Context(), grypePull())
+				if tried := err != nil || outcome.Opened; tried != step.tried || outcome.Opened != step.opened {
+					t.Fatalf("step %d at %s: tried %v, outcome %+v, %v", index, step.at, tried, outcome, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProposeForgetsAttemptsInTime(t *testing.T) {
+	t.Parallel()
+	proposer := grypeProposer(t, &fakeBranches{})
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	moment := start
+	failure := error(&DownloadStatusError{Status: http.StatusBadGateway})
+	proposer.Now = func() time.Time { return moment }
+	proposer.Planner.Resolver.Downloads = failingDownloads{Downloads: proposer.Planner.Resolver.Downloads, err: &failure}
+	for index, at := range []time.Duration{0, RetryTransient + RetryAfter - time.Second, RetryTransient + RetryAfter} {
+		pull := grypePull()
+		pull.Number, moment = pull.Number+index, start.Add(at)
+		if _, err := proposer.Propose(t.Context(), pull); err == nil {
+			t.Fatalf("pull request %d did not fail", pull.Number)
+		}
+		if _, kept := proposer.tried["acme/shop#47@"+pullHead]; kept != (index < 2) {
+			t.Fatalf("after pull request %d at %s: remembered %v", pull.Number, at, proposer.tried)
+		}
 	}
 }
 

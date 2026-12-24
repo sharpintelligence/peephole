@@ -229,7 +229,7 @@ release_sources:
 
 A new version of these images still goes to a person, because there are no release notes for it.
 
-For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
+For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

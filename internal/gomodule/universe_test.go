@@ -250,9 +250,14 @@ func (u *universe) publish(version module.Version, goVersion string, requires []
 	if err != nil {
 		return err
 	}
-	fileHash, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil })
+	fileHash, err := hashOf(content)
 	u.sums[version] = gomodule.Hashes{Content: contentHash, ModuleFile: fileHash}
 	return err
+}
+
+// hashOf returns the hash go.sum has for a go.mod file with this content.
+func hashOf(moduleFile string) (string, error) {
+	return dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(moduleFile)), nil })
 }
 
 // sumLines returns what the checksum database says about a version.
@@ -306,6 +311,40 @@ func (i *internet) restartDatabase() {
 	i.mutex.Lock()
 	defer i.mutex.Unlock()
 	i.database = i.start()
+}
+
+// record begins a new log that has the go.mod files served at these paths of
+// the proxy, also for versions the universe does not have.
+func (i *internet) record(t *testing.T, served map[string]string) {
+	t.Helper()
+	recorded := map[module.Version]string{}
+	for path, content := range served {
+		name, version, isVersion := strings.Cut(strings.TrimPrefix(path, "/"), "/@v/")
+		version, isModuleFile := strings.CutSuffix(version, ".mod")
+		if !isVersion || !isModuleFile {
+			continue
+		}
+		hash, err := hashOf(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded[module.Version{Path: name, Version: version}] = hash
+	}
+	published := i.sumLines
+	i.sumLines = func(path, version string) ([]byte, error) {
+		hash, found := recorded[module.Version{Path: path, Version: version}]
+		if !found {
+			return published(path, version)
+		}
+		return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, hash, path, version, hash), nil
+	}
+	i.restartDatabase()
+}
+
+func (i *internet) requests() int {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return len(i.asked)
 }
 
 func newInternet(t *testing.T, override func(http.ResponseWriter, string) bool) *internet {

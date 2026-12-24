@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
-
-	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 )
@@ -329,7 +326,8 @@ func TestModuleThatMayBePrivate(t *testing.T) {
 func TestHostsThatMayBePrivate(t *testing.T) {
 	t.Parallel()
 
-	client := newInternet(t, nil).client("git.example.com/team", "*.corp.example.com", "github.com/acme-*", "forge.example.com/**", "code.example.com/a/")
+	world := newInternet(t, nil)
+	client := world.client("git.example.com/team", "*.corp.example.com", "github.com/acme-*", "forge.example.com/**", "code.example.com/a/")
 	for path, want := range map[string]bool{
 		"git.corp.example.com/team/secret": true, "corp.example.com/team/secret": false, "github.com/Acme-Labs/secret": true, "github.com/acme-labs": true,
 		"github.com/acme/public": false, "forge.example.com/a/b/c": true, "code.example.com/a/b": true, "code.example.com/b": false,
@@ -343,10 +341,18 @@ func TestHostsThatMayBePrivate(t *testing.T) {
 	for name, ask := range map[string]func() error{
 		"hashes":   func() error { _, err := client.Hashes(t.Context(), parseVersion("server/lib v1.0.0")); return err },
 		"versions": func() error { _, err := client.Versions(t.Context(), "server/lib"); return err },
+		"name":     func() error { _, err := client.Name(t.Context(), parseVersion("server/lib v1.0.0")); return err },
+		"retraction": func() error {
+			_, err := client.Retraction(t.Context(), parseVersion("server/lib v1.0.0"), []string{"v1.0.0", "v1.1.0", "v2.0.0+incompatible"})
+			return err
+		},
 	} {
-		if err := ask(); err == nil || !strings.Contains(err.Error(), "may be private") {
+		if err := ask(); !errors.Is(err, gomodule.ErrPrivate) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if world.requests() != 0 {
+		t.Errorf("a public service was asked about a module that may be private: %q", world.asked)
 	}
 }
 
@@ -386,7 +392,8 @@ func TestServicesThatFailOrLie(t *testing.T) {
 				test.answer(writer)
 				return true
 			})
-			result, err := world.client().Analyze(t.Context(), before.change(after))
+			client := world.client()
+			result, err := client.Analyze(t.Context(), before.change(after))
 			if (err != nil) != (test.problem == "") {
 				t.Fatalf("error = %v, problems = %q", err, result.Problems)
 			}
@@ -397,10 +404,8 @@ func TestServicesThatFailOrLie(t *testing.T) {
 				t.Errorf("problems = %q, want %q", result.Problems, test.problem)
 			}
 			world.override = nil
-			if err != nil {
-				if again, err := world.client().Analyze(t.Context(), before.change(after)); err != nil || !approvable(again) {
-					t.Errorf("not accepted once the service answers: %q %v", again.Problems, err)
-				}
+			if again, err := client.Analyze(t.Context(), before.change(after)); err != nil || !approvable(again) {
+				t.Errorf("not accepted once the service answers: %q %v", again.Problems, err)
 			}
 		})
 	}
@@ -512,7 +517,7 @@ func TestProxyAndPullRequestAgreeOnALie(t *testing.T) {
 	t.Parallel()
 
 	const lie = "module example.com/tool\n\ngo 1.21\n"
-	hash, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(lie)), nil })
+	hash, err := hashOf(lie)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,9 +530,21 @@ func TestProxyAndPullRequestAgreeOnALie(t *testing.T) {
 		_, _ = fmt.Fprint(writer, lie)
 		return true
 	})
-	result, err := world.client().Analyze(t.Context(), before.change(after))
+	client := world.client()
+	result, err := client.Analyze(t.Context(), before.change(after))
 	if err != nil || !strings.Contains(strings.Join(result.Problems, "\n"), "another hash for example.com/tool@v1.3.0 than the checksum database") {
 		t.Errorf("problems = %q, error %v", result.Problems, err)
+	}
+	subject, versions := parseVersion("example.com/tool v1.2.0"), []string{"v1.2.0", "v1.3.0"}
+	if withdrawn, err := client.Retraction(t.Context(), subject, versions); err == nil || !strings.Contains(err.Error(), "go.mod file of example.com/tool@v1.3.0 is not the one in the checksum database") {
+		t.Errorf("the file the pull request vouched for says what is withdrawn: %q, %v", withdrawn, err)
+	}
+	world.override = nil
+	if withdrawn, err := client.Retraction(t.Context(), subject, versions); err != nil || withdrawn != "" {
+		t.Errorf("withdrawn = %q, %v once the proxy is honest", withdrawn, err)
+	}
+	if honest, err := client.Analyze(t.Context(), before.change(before.settle(t, "example.com/tool v1.3.0"))); err != nil || !approvable(honest) {
+		t.Errorf("not accepted once the proxy is honest: %q %v", honest.Problems, err)
 	}
 }
 
@@ -551,7 +568,7 @@ func TestModuleThatNamesTooMany(t *testing.T) {
 			lines = append(lines, fmt.Sprintf("require example.com/unknown%d v1.0.0\n", index))
 		}
 		content := strings.Join(lines, "\n")
-		hash, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil })
+		hash, err := hashOf(content)
 		if err != nil {
 			t.Fatal(err)
 		}

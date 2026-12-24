@@ -1,6 +1,8 @@
 package gomodule_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,13 +35,16 @@ func TestRetraction(t *testing.T) {
 		"/example.com/unreadable/@v/v1.1.0.info":  "nonsense",
 		"/example.com/unreadable/@v/list":         "v1.0.0\nnonsense\nv1.1.0\n",
 	}
-	client := newInternet(t, func(writer http.ResponseWriter, path string) bool {
+	world := newInternet(t, func(writer http.ResponseWriter, path string) bool {
 		answer, found := answers[path]
 		if found {
 			_, _ = fmt.Fprint(writer, answer)
 		}
 		return found
-	}).client()
+	})
+	world.record(t, answers)
+	world.record(t, map[string]string{"/example.com/unreadable/@v/v1.2.0.mod": "module example.com/unreadable\n"})
+	client := world.client()
 	tests := []struct {
 		version  string
 		versions []string
@@ -54,7 +59,8 @@ func TestRetraction(t *testing.T) {
 		{"example.com/unreadable v1.0.0", nil, "", "malformed answer"},
 		{"example.com/unreadable v1.0.0", []string{"v1.0.0"}, "", "read go.mod of"},
 		{"example.com/unreadable v1.0.0", []string{"v1.1.0"}, "", "too much data"},
-		{"example.com/unreadable v1.0.0", []string{"v3.0.0"}, "", "not a public module version"},
+		{"example.com/unreadable v1.0.0", []string{"v1.2.0"}, "", "not a public module version"},
+		{"example.com/unreadable v1.0.0", []string{"v3.0.0"}, "", "the checksum database does not have example.com/unreadable@v3.0.0"},
 	}
 	for _, test := range tests {
 		got, err := client.Retraction(t.Context(), parseVersion(test.version), test.versions)
@@ -72,6 +78,101 @@ func TestRetraction(t *testing.T) {
 	}
 	if _, err := client.Versions(t.Context(), "example.com/not a path"); err == nil {
 		t.Error("a path that is none was asked about")
+	}
+}
+
+// TestProxyThatServesAnotherModuleFile has a proxy that changes a go.mod file
+// no go.sum names. Only the checksum database can show that.
+func TestProxyThatServesAnotherModuleFile(t *testing.T) {
+	t.Parallel()
+
+	retraction := func(version string, versions ...string) func(context.Context, *gomodule.Client) (string, error) {
+		return func(ctx context.Context, client *gomodule.Client) (string, error) {
+			return client.Retraction(ctx, parseVersion(version), versions)
+		}
+	}
+	name := func(version string) func(context.Context, *gomodule.Client) (string, error) {
+		return func(ctx context.Context, client *gomodule.Client) (string, error) {
+			return client.Name(ctx, parseVersion(version))
+		}
+	}
+	mixed := []string{"v1.5.0", "v1.6.0", "v2.0.0+incompatible"}
+	const withdrawn = "retracted by its author:"
+	for _, test := range []struct {
+		name    string
+		ask     func(context.Context, *gomodule.Client) (string, error)
+		path    string
+		served  string
+		problem string
+		honest  string
+		stays   bool
+	}{
+		{
+			"without the retraction", retraction("example.com/mixed v1.5.0", mixed...),
+			"/example.com/mixed/@v/v1.6.0.mod", "module example.com/mixed\n\ngo 1.21\n",
+			"the proxy's go.mod file of example.com/mixed@v1.6.0 is not the one in the checksum database", withdrawn, false,
+		},
+		{
+			"as if the module had no go.mod file, so that a version without retractions is the latest", retraction("example.com/mixed v1.5.0", mixed...),
+			"/example.com/mixed/@v/v1.6.0.mod", "module example.com/mixed\n",
+			"the proxy's go.mod file of example.com/mixed@v1.6.0 is not the one in the checksum database", withdrawn, false,
+		},
+		{
+			"with a retraction nobody made", retraction("example.com/web v1.2.3", "v1.2.3", "v1.3.0"),
+			"/example.com/web/@v/v1.3.0.mod", "module example.com/web\n\ngo 1.21\n\nretract v1.2.3\n",
+			"the proxy's go.mod file of example.com/web@v1.3.0 is not the one in the checksum database", "", false,
+		},
+		{
+			"with the old name of a module that was renamed", name("example.com/renamed v1.1.0"),
+			"/example.com/renamed/@v/v1.1.0.mod", "module example.com/renamed\n\ngo 1.21\n",
+			"the proxy's go.mod file of example.com/renamed@v1.1.0 is not the one in the checksum database", "example.com/elsewhere", false,
+		},
+		{
+			"of a latest version the checksum database does not have", retraction("example.com/web v1.2.3", "v1.2.3", "v1.3.0", "v1.9.0"),
+			"/example.com/web/@v/v1.9.0.mod", "module example.com/web\n\ngo 1.21\n",
+			"the checksum database does not have example.com/web@v1.9.0, so its go.mod file cannot be compared", "", true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			world := newInternet(t, func(writer http.ResponseWriter, path string) bool {
+				if path != test.path {
+					return false
+				}
+				_, _ = fmt.Fprint(writer, test.served)
+				return true
+			})
+			client := world.client()
+			for range 2 {
+				if got, err := test.ask(t.Context(), client); got != "" || err == nil || err.Error() != test.problem || errors.Is(err, gomodule.ErrMissing) {
+					t.Fatalf("%q, %v", got, err)
+				}
+			}
+			world.override = nil
+			if got, err := test.ask(t.Context(), client); got != test.honest || (err != nil) != test.stays {
+				t.Errorf("%q, %v once the proxy is honest, want %q", got, err, test.honest)
+			}
+		})
+	}
+}
+
+// TestRepeatedRetraction asks about a module a second time, as every poll does.
+func TestRepeatedRetraction(t *testing.T) {
+	t.Parallel()
+
+	world := newInternet(t, nil)
+	client := world.client()
+	ask := func() {
+		if withdrawn, err := client.Retraction(t.Context(), parseVersion("example.com/mixed v1.5.0"), []string{"v1.5.0", "v1.6.0", "v2.0.0+incompatible"}); err != nil || withdrawn == "" {
+			t.Fatalf("%q, %v", withdrawn, err)
+		}
+	}
+	ask()
+	first := world.requests()
+	ask()
+	if again := world.requests(); first == 0 || again != first {
+		t.Errorf("%d requests for the first answer and %d more for the second: %q", first, again-first, world.asked)
 	}
 }
 

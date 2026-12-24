@@ -39,7 +39,10 @@ var (
 	ErrPrivate = errors.New("the module may be private, so no public service was asked about it")
 )
 
-var errTooLarge = errors.New("a service answered with too much data")
+var (
+	errTooLarge        = errors.New("a service answered with too much data")
+	errOtherModuleFile = errors.New("the proxy served another go.mod file")
+)
 
 var internalDomains = []string{"corp", "home", "internal", "intranet", "lan", "local", "localdomain", "localhost", "private"}
 
@@ -84,18 +87,41 @@ func (c *Client) MayBePrivate(path string) bool {
 	return len(labels) == 1 || notAddress == nil || slices.Contains(internalDomains, labels[len(labels)-1]) || module.MatchPrefixPatterns(c.private, path)
 }
 
-// ModuleFile returns the go.mod file the proxy has for a version. The caller
-// must compare it with a trusted hash.
-func (c *Client) ModuleFile(ctx context.Context, version module.Version) ([]byte, error) {
-	if known, found := c.files.get(version); found {
+// moduleFile returns the go.mod file of a version that has the hash want. An
+// answer of the proxy is remembered only if it has that hash, and what is
+// remembered is compared again on every use, because want can come from a
+// pull request.
+func (c *Client) moduleFile(ctx context.Context, version module.Version, want string) ([]byte, error) {
+	if known, found := c.files.get(version); found && hasHash(known, want) {
 		return known, nil
 	}
 	content, err := c.ask(ctx, version.Path, "/@v/", version.Version, ".mod", maxModuleFileBytes)
 	if err != nil {
 		return nil, err
 	}
+	if !hasHash(content, want) {
+		return nil, fmt.Errorf("%w of %s", errOtherModuleFile, version)
+	}
 	c.files.put(version, content)
 	return content, nil
+}
+
+// publishedModuleFile returns the go.mod file of a version that no go.sum
+// names, compared with the checksum database. A version the database does not
+// have cannot be compared, which says nothing about the update that asks.
+func (c *Client) publishedModuleFile(ctx context.Context, version module.Version) ([]byte, error) {
+	hashes, err := c.Hashes(ctx, version)
+	if errors.Is(err, ErrMissing) {
+		return nil, fmt.Errorf("the checksum database does not have %s, so its go.mod file cannot be compared", version)
+	}
+	if err != nil {
+		return nil, err
+	}
+	content, err := c.moduleFile(ctx, version, hashes.ModuleFile)
+	if errors.Is(err, errOtherModuleFile) {
+		return nil, fmt.Errorf("the proxy's go.mod file of %s is not the one in the checksum database", version)
+	}
+	return content, err
 }
 
 // ClaimedTime returns the date of a version. Its publisher can choose it.
@@ -112,9 +138,10 @@ func (c *Client) ClaimedTime(ctx context.Context, version module.Version) (time.
 
 // Name returns the path that a version gives itself in its go.mod file. It is
 // another one than that of the module if the module was renamed, and the go
-// command then refuses the version.
+// command then refuses the version. The file must be the one in the checksum
+// database.
 func (c *Client) Name(ctx context.Context, version module.Version) (string, error) {
-	content, err := c.ModuleFile(ctx, version)
+	content, err := c.publishedModuleFile(ctx, version)
 	if err != nil {
 		return "", err
 	}
@@ -132,13 +159,15 @@ func (c *Client) Versions(ctx context.Context, path string) ([]string, error) {
 
 // Retraction returns why the author of a module withdrew a version, according
 // to the go.mod file of the version the go command takes as the latest. It is
-// empty if the version was not withdrawn.
+// empty if the version was not withdrawn. Every go.mod file it reads must be
+// the one in the checksum database, so the proxy cannot hide a retraction by
+// serving another file.
 func (c *Client) Retraction(ctx context.Context, version module.Version, versions []string) (string, error) {
 	latest, err := c.latest(ctx, version.Path, versions)
 	if err != nil {
 		return "", err
 	}
-	content, err := c.ModuleFile(ctx, latest)
+	content, err := c.publishedModuleFile(ctx, latest)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +190,7 @@ func (c *Client) latest(ctx context.Context, path string, versions []string) (mo
 	isIncompatible := func(version string) bool { return strings.HasSuffix(version, incompatibleSuffix) }
 	compatible := slices.DeleteFunc(slices.Clone(versions), isIncompatible)
 	if len(compatible) > 0 && len(compatible) < len(versions) {
-		content, err := c.ModuleFile(ctx, module.Version{Path: path, Version: slices.MaxFunc(compatible, semver.Compare)})
+		content, err := c.publishedModuleFile(ctx, module.Version{Path: path, Version: slices.MaxFunc(compatible, semver.Compare)})
 		if err != nil {
 			return module.Version{}, err
 		}

@@ -132,6 +132,7 @@ If the new chart has another image under the same keys, for example from another
 
 - The same image is named with it: the same registry and repository, or only the same repository if the chart names no registry, so a mirror counts.
 - Or no image is named with it, as in `image: {tag: 1.2.3}`. Then it has to stand where the chart has it, also below the chart's name or the values of an object, and the directory may have only one chart and one `Application` or `HelmRelease`.
+- If a wrapper chart has several dependencies, such as a chart and the chart of its CRDs, a tag without an image name counts only below the chart's own name at the top level of a file, as in `lantern: {image: {tag: 1.2.3}}`. All charts in the directory have to be dependencies in that one `Chart.yaml`, no other dependency may have that name as its `alias`, and there may be at most one `Application` or `HelmRelease`.
 
 Not reported:
 

@@ -32,6 +32,8 @@ type fakeGitHub struct {
 	objects  map[string]string
 	archive  []byte
 	private  map[string]bool
+	renamed  map[string]string
+	asked    []string
 	failures map[string]error
 	calls    int
 	base     string
@@ -103,8 +105,9 @@ func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
 	return nil, errors.Join(f.failures["blob"], github.ErrNotFound)
 }
 
-func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
-	return !f.private[name], f.failures["public"]
+func (f *fakeGitHub) Repository(_ context.Context, _, name string) (github.Repository, error) {
+	f.asked = append(f.asked, name)
+	return github.Repository{FullName: cmp.Or(f.renamed[name], name), Public: !f.private[name]}, f.failures["public"]
 }
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {

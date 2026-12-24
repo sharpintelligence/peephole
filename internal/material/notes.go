@@ -51,7 +51,18 @@ var (
 	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
 )
 
-// sourceOf returns the repository of an action, or for an image the operator's
+// gapWording is how the gaps of one kind of update are worded.
+type gapWording struct{ unknown, private, unreadable string }
+
+func wordingOf(update facts.Update) gapWording {
+	if update.Datasource == facts.Go {
+		return gapWording{unknown: moduleElsewhere, private: modulePrivate, unreadable: moduleNotReleased}
+	}
+	return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
+}
+
+// sourceOf returns the repository of an action, or for a Go module the one its
+// path names on github.com, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
 // never used: whoever publishes the image writes them.
@@ -59,6 +70,9 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
 		return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
+	}
+	if update.Datasource == facts.Go {
+		return moduleSource(update.Package)
 	}
 	if update.Datasource != facts.Container {
 		return policy.ReleaseSource{}, false
@@ -121,11 +135,7 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 	if !known || !plain || unfinished.MatchString(update.NewVersion) {
 		return nil, nil
 	}
-	public, err := d.GitHub.Public(ctx, repository, source.Repository)
-	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
-		return nil, nil
-	}
-	if err != nil {
+	if gap, err := d.sourceGap(ctx, repository, update, source); gap != "" || err != nil {
 		return nil, err
 	}
 	var proofs []store.TagProof
@@ -153,20 +163,38 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 	return proofs, nil
 }
 
+// sourceGap says why the releases of a source must not be read, or nothing. A
+// module's repository must still have the name its path gives it: after a
+// rename or a move, somebody else can have taken the old name.
+func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Update, source policy.ReleaseSource) (string, error) {
+	found, err := d.GitHub.Repository(ctx, repository, source.Repository)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return wordingOf(update).private, nil
+	case err != nil:
+		return "", err
+	case update.Datasource == facts.Go && !strings.EqualFold(found.FullName, source.Repository):
+		return moduleMoved, nil
+	case !found.Public:
+		return wordingOf(update).private, nil
+	}
+	return "", nil
+}
+
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
 	source, known := d.sourceOf(update)
 	if !known {
-		miss(sourceUnknown)
+		miss(wordingOf(update).unknown)
 		return nil
 	}
-	public, err := d.GitHub.Public(ctx, repository, source.Repository)
-	if errors.Is(err, github.ErrNotFound) || err == nil && !public {
-		miss(sourcePrivate)
-		return nil
-	}
+	gap, err := d.sourceGap(ctx, repository, update, source)
 	if err != nil {
 		return err
+	}
+	if gap != "" {
+		miss(gap)
+		return nil
 	}
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
 	after, afterKnown := source.VersionOfImage(update.NewVersion)
@@ -213,7 +241,7 @@ func (d *Desk) addNamedRelease(ctx context.Context, repository string, source po
 			return nil
 		}
 	}
-	material.Miss(review.NotesSection, tagUnreadable, describe(update))
+	material.Miss(review.NotesSection, wordingOf(update).unreadable, describe(update))
 	return nil
 }
 

@@ -32,9 +32,9 @@ func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Cl
 // left to the moment the source is used.
 func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, rules *policy.Policy, repository string, logger *slog.Logger) (*material.Desk, error) {
 	for _, source := range rules.ReleaseSources {
-		public, err := gitHub.Public(ctx, repository, source.Repository)
+		found, err := gitHub.Repository(ctx, repository, source.Repository)
 		switch {
-		case err == nil && public:
+		case err == nil && found.Public:
 		case err == nil, errors.Is(err, github.ErrNotFound):
 			return nil, fmt.Errorf("%w: release_sources of %s: %s is not a public repository", policy.ErrInvalid, source.Image, source.Repository)
 		default:

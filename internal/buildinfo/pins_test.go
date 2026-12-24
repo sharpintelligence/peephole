@@ -2,6 +2,7 @@ package buildinfo_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,28 @@ const root = "../../"
 // pinnedTool finds the version of a tool where the repository pins one, as in
 // ARG HELM_VERSION=4.3.3 and syft-version: v1.57.2.
 var pinnedTool = regexp.MustCompile(`(?i)\b([a-z0-9]+)[-_]version\s*[:=]\s*["']?v?([0-9][0-9a-z.-]*)`)
+
+// pinnedByAction finds the version of the tool an action installs, as in
+// uses: jdx/mise-action@... with version: 2026.10.10.
+var pinnedByAction = regexp.MustCompile(`uses: [\w.-]+/([\w.-]+?)(?:-action)?@.*\n +with:\n(?: +[^ -].*\n)*? +version: ["']?v?([0-9][0-9a-z.-]*)`)
+
+var (
+	miseTools = regexp.MustCompile(`(?m)^\[tools\]\n((?:[^\[\n].*\n|\n)*)`)
+	miseTool  = regexp.MustCompile(`(?m)^([\w-]+) = "([0-9][0-9a-z.-]*)"$`)
+)
+
+type pin struct {
+	tool, version string
+	at            int
+}
+
+func pinsIn(text string, expression *regexp.Regexp) []pin {
+	var pins []pin
+	for _, place := range expression.FindAllStringSubmatchIndex(text, -1) {
+		pins = append(pins, pin{tool: strings.ToLower(text[place[2]:place[3]]), version: text[place[4]:place[5]], at: place[4]})
+	}
+	return pins
+}
 
 type manager struct {
 	Files    []string `json:"managerFilePatterns"`
@@ -43,19 +66,22 @@ func (m manager) versionsIn(text string) map[int]bool {
 	return found
 }
 
-func managers(t *testing.T) []manager {
+type settings struct {
+	Enabled  []string  `json:"enabledManagers"`
+	Managers []manager `json:"customManagers"`
+}
+
+func renovate(t *testing.T) settings {
 	t.Helper()
 	text, err := os.ReadFile(root + "renovate.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var settings struct {
-		Managers []manager `json:"customManagers"`
-	}
-	if err := json.Unmarshal(text, &settings); err != nil {
+	var known settings
+	if err := json.Unmarshal(text, &known); err != nil {
 		t.Fatal(err)
 	}
-	return settings.Managers
+	return known
 }
 
 func filesWithTools(t *testing.T) map[string]string {
@@ -77,29 +103,77 @@ func filesWithTools(t *testing.T) map[string]string {
 	return files
 }
 
+func toolsOfMise(t *testing.T, text string) []pin {
+	t.Helper()
+	section := miseTools.FindStringSubmatch(text)
+	if section == nil {
+		t.Fatal("mise.toml has no [tools]")
+	}
+	tools := pinsIn(section[1], miseTool)
+	if lines := len(strings.Fields(strings.ReplaceAll(section[1], " ", ""))); lines != len(tools) {
+		t.Fatalf("%d of %d lines in [tools] of mise.toml pin a version:\n%s", len(tools), lines, section[1])
+	}
+	return tools
+}
+
 func TestRenovateFindsEveryPinnedTool(t *testing.T) {
 	t.Parallel()
 
-	known, versions, pinned := managers(t), map[string]string{}, 0
-	for path, text := range filesWithTools(t) {
-		for _, place := range pinnedTool.FindAllStringSubmatchIndex(text, -1) {
-			pinned++
-			tool, version := strings.ToLower(text[place[2]:place[3]]), text[place[4]:place[5]]
-			by := slices.IndexFunc(known, func(candidate manager) bool { return candidate.manages(path) && candidate.versionsIn(text)[place[4]] })
-			switch {
-			case by < 0:
-				t.Errorf("%s: no pattern in renovate.json finds %s %s", path, tool, version)
-			case filepath.Base(known[by].Tool) != tool:
-				t.Errorf("%s: renovate.json takes %s for %s", path, tool, known[by].Tool)
+	known, files := renovate(t), filesWithTools(t)
+	versions, names := map[string]string{}, map[string]string{}
+	agree := func(path string, found pin, name string) {
+		if earlier, isKnown := versions[found.tool]; isKnown && earlier != found.version {
+			t.Errorf("%s has %s %s, another file has %s", path, found.tool, found.version, earlier)
+		}
+		if earlier, isKnown := names[found.tool]; isKnown && earlier != name {
+			t.Errorf("%s: Renovate updates %s as %s here and as %s in another file, in separate pull requests", path, found.tool, name, earlier)
+		}
+		versions[found.tool], names[found.tool] = found.version, name
+	}
+
+	if !slices.Contains(known.Enabled, "mise") {
+		t.Error("renovate.json does not enable the manager for mise.toml")
+	}
+	for _, found := range toolsOfMise(t, files["mise.toml"]) {
+		agree("mise.toml", found, found.tool)
+	}
+
+	for _, expression := range []*regexp.Regexp{pinnedTool, pinnedByAction} {
+		pinned := 0
+		for path, text := range files {
+			for _, found := range pinsIn(text, expression) {
+				pinned++
+				by := slices.IndexFunc(known.Managers, func(candidate manager) bool {
+					return candidate.manages(path) && candidate.versionsIn(text)[found.at]
+				})
+				if by < 0 {
+					t.Errorf("%s: no pattern in renovate.json finds %s %s", path, found.tool, found.version)
+					continue
+				}
+				name := known.Managers[by].Tool
+				if filepath.Base(name) != found.tool {
+					t.Errorf("%s: renovate.json takes %s for %s", path, found.tool, name)
+				}
+				agree(path, found, name)
 			}
-			if earlier, isKnown := versions[tool]; isKnown && earlier != version {
-				t.Errorf("%s has %s %s, another file has %s", path, tool, version, earlier)
-			}
-			versions[tool] = version
+		}
+		if pinned == 0 {
+			t.Errorf("no pinned tool was found with %s", expression)
 		}
 	}
-	if pinned == 0 {
-		t.Error("no pinned tool was found")
+}
+
+func TestMiseLockHasThePinnedVersions(t *testing.T) {
+	t.Parallel()
+
+	lock, err := os.ReadFile(root + "mise.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, found := range toolsOfMise(t, filesWithTools(t)["mise.toml"]) {
+		if entry := fmt.Sprintf("[[tools.%s]]\nversion = %q\n", found.tool, found.version); !strings.Contains(string(lock), entry) {
+			t.Errorf("mise.lock does not have %s %s: run mise lock", found.tool, found.version)
+		}
 	}
 }
 
@@ -107,7 +181,7 @@ func TestEveryRenovatePatternFindsSomething(t *testing.T) {
 	t.Parallel()
 
 	files := filesWithTools(t)
-	for _, known := range managers(t) {
+	for _, known := range renovate(t).Managers {
 		for _, pattern := range known.Versions {
 			one, found := manager{Files: known.Files, Versions: []string{pattern}}, 0
 			for path, text := range files {

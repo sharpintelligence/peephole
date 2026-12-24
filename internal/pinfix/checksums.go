@@ -1,6 +1,7 @@
 package pinfix
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -24,10 +25,19 @@ var (
 	bundleSuffixes   = []string{".sigstore.json", ".sigstore"}
 	unverifiable     = []string{".sig", ".asc", ".gpg", ".pem", ".minisig"}
 
+	hostName     = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
+	hostedPath   = regexp.MustCompile(`^(?:/[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*)+$`)
+	plainVersion = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	hexRun       = regexp.MustCompile(`[0-9a-fA-F]+`)
+
 	// ErrNoChecksums means that the release has no single checksum file for the download.
 	ErrNoChecksums = errors.New("no checksum file")
 	// ErrUnverifiable means that the checksum file is signed in a way peephole cannot check.
 	ErrUnverifiable = errors.New("the checksum file has a signature peephole cannot verify")
+	// ErrHost means that a configured download host cannot be used.
+	ErrHost = errors.New("invalid download host")
+	// ErrNotes means that release notes do not state one SHA-256 for a download.
+	ErrNotes = errors.New("the release notes do not state the checksum")
 )
 
 // Download is a file attached to a GitHub release.
@@ -142,4 +152,101 @@ func SumFor(file []byte, asset string, own bool) (string, error) {
 		return "", fmt.Errorf("the checksum file has no sum for %s", asset)
 	}
 	return found, nil
+}
+
+// Host says which GitHub repository publishes its downloads on a host of its
+// own, and how the tag of a release is written for a version: Tag names
+// {version} and nothing else that varies.
+type Host struct {
+	Repository string `yaml:"repository"`
+	Tag        string `yaml:"tag"`
+}
+
+// Validate refuses a host without a GitHub repository or without a tag that
+// names {version} as its only variable.
+func (h Host) Validate() error {
+	switch {
+	case !github.ValidRepository(h.Repository):
+		return fmt.Errorf("%w: repository %q must be <owner>/<name>", ErrHost, h.Repository)
+	case !strings.Contains(h.Tag, versionPlaceholder):
+		return fmt.Errorf("%w: tag %q does not name {version}", ErrHost, h.Tag)
+	case !plainVersion.MatchString(strings.ReplaceAll(h.Tag, versionPlaceholder, "0")):
+		return fmt.Errorf("%w: tag %q must be {version} with letters, digits, dots, dashes, underscores and plus signs around it", ErrHost, h.Tag)
+	}
+	return nil
+}
+
+func (h Host) tagFor(version string) (string, error) {
+	if !plainVersion.MatchString(version) {
+		return "", fmt.Errorf("version %q cannot name a release of %s", version, h.Repository)
+	}
+	return strings.ReplaceAll(h.Tag, versionPlaceholder, version), nil
+}
+
+// ValidHost reports whether name is a lowercase DNS name that a download
+// outside GitHub may come from: no address in numbers, no port, no dot at the
+// end, and not github.com, whose releases are read directly.
+func ValidHost(name string) bool {
+	return name != gitHubHost && hostName.MatchString(name)
+}
+
+// ParseHosted reads the address of a download outside GitHub,
+// https://<host>/<path>/<file>, and returns its host and file name. Only the
+// plainest form is read: no user, port, query, fragment or escape, and a path
+// of letters, digits, dots, dashes, underscores, plus signs and tildes in
+// which no segment begins with a dot.
+func ParseHosted(address string) (host, file string, err error) {
+	parsed, err := url.Parse(address)
+	if err != nil || !ValidHost(parsed.Host) || !hostedPath.MatchString(parsed.Path) || address != "https://"+parsed.Host+parsed.Path {
+		return "", "", fmt.Errorf("%s is not a plain https address of a file", address)
+	}
+	return parsed.Host, parsed.Path[strings.LastIndex(parsed.Path, "/")+1:], nil
+}
+
+// NotesSum finds the SHA-256 that release notes state for a download. A line
+// names the download when it holds the exact address with nothing before or
+// after that could belong to an address. Every such line must hold one
+// SHA-256 in lowercase hex, and all must hold the same.
+func NotesSum(body, address string) (string, error) {
+	found := ""
+	for line := range strings.SplitSeq(strings.NewReplacer("\r\n", lineBreak, "\r", lineBreak).Replace(body), lineBreak) {
+		if !namesAddress(line, address) {
+			continue
+		}
+		sums := map[string]bool{}
+		for _, run := range hexRun.FindAllString(line, -1) {
+			if len(run) == sha256.Size*2 {
+				sums[run] = true
+			}
+		}
+		if len(sums) != 1 {
+			return "", fmt.Errorf("%w: a line names %s with %d sums", ErrNotes, address, len(sums))
+		}
+		for sum := range sums {
+			if !sha256Hex.MatchString(sum) || found != "" && found != sum {
+				return "", fmt.Errorf("%w: the lines that name %s do not hold one sum in lowercase", ErrNotes, address)
+			}
+			found = sum
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("%w: no line names %s", ErrNotes, address)
+	}
+	return found, nil
+}
+
+func namesAddress(line, address string) bool {
+	const before, after = "(<\" \t", ")>\" \t"
+	for offset := 0; ; {
+		index := strings.Index(line[offset:], address)
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		end := start + len(address)
+		if (start == 0 || strings.IndexByte(before, line[start-1]) >= 0) && (end == len(line) || strings.IndexByte(after, line[end]) >= 0) {
+			return true
+		}
+		offset = start + 1
+	}
 }

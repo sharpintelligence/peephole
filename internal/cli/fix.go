@@ -36,7 +36,7 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if flags.NArg() > 0 || !github.ValidRepository(repository) || number < 1 || !github.ValidBranchPrefix(prefix) {
 		return usageError(stderr, previewFixNeeds)
 	}
-	rules, err := pinRules(configFile)
+	fixes, err := configuredFixes(configFile)
 	if err != nil {
 		return failure(stderr, err)
 	}
@@ -56,7 +56,7 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if commit != "" {
 		head = commit
 	}
-	proposal, needed, err := planner(client, prefix, rules).Plan(ctx, pinfix.Pull{
+	proposal, needed, err := planner(client, prefix, fixes).Plan(ctx, pinfix.Pull{
 		Repository: repository, Number: pull.Number, URL: pull.URL, Title: pull.Title, HeadSHA: head, HeadBranch: pull.HeadBranch, BaseSHA: pull.BaseSHA, BaseBranch: pull.BaseBranch,
 	})
 	if err != nil {
@@ -68,17 +68,17 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	return write(stdout, stderr, proposal.Preview())
 }
 
-func pinRules(configFile string) (map[string][]pinfix.Rule, error) {
+func configuredFixes(configFile string) (config.Fixes, error) {
 	if configFile == "" {
-		return nil, nil
+		return config.Fixes{}, nil
 	}
 	data, err := os.ReadFile(filepath.Clean(configFile))
 	if err != nil {
-		return nil, err
+		return config.Fixes{}, err
 	}
 	settings, err := config.Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", configFile, err)
+		return config.Fixes{}, fmt.Errorf("%s: %w", configFile, err)
 	}
-	return settings.Fixes.Pins, nil
+	return settings.Fixes, nil
 }

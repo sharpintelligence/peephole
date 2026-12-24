@@ -179,7 +179,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 ### Release sources
 
-A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository:
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes GitHub releases, as these do:
 
 ```yaml
 release_sources:
@@ -193,14 +193,6 @@ release_sources:
     repository: redis/redis
     image_tag: "{version}-alpine"
     release_tag: "{version}"
-  - image: docker.io/library/golang
-    repository: golang/go
-    image_tag: "{version}-alpine*"
-    release_tag: "go{version}"
-  - image: docker.io/library/postgres
-    repository: postgres/postgres
-    image_tag: "{version}-alpine"
-    release_tag: "REL_{version_}"
 ```
 
 | Field | Meaning |
@@ -221,7 +213,23 @@ peephole looks for a release for every tag with a plain version in the range. Pr
 - there are more than 12 releases in between, or notes are empty,
 - the notes are too long: more than 32 KiB for one release, 128 KiB for all, or [4 parts](runners.md#long-release-notes).
 
-A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So `golang` and `postgres` work although they publish no GitHub releases, but only for rebuilds. For a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
+A new digest under the same tag is a rebuild and has no release notes. For that, git tags are enough: the source needs a tag for exactly this version, and none for a longer one or with a suffix other than a pre-release. So a repository that publishes no GitHub releases, such as `golang/go` or `postgres/postgres`, can still be a source for rebuilds. Such entries go in the same list:
+
+```yaml
+release_sources:
+  - image: docker.io/library/golang
+    repository: golang/go
+    image_tag: "{version}-alpine*"
+    release_tag: "go{version}"
+  - image: docker.io/library/postgres
+    repository: postgres/postgres
+    image_tag: "{version}-alpine"
+    release_tag: "REL_{version_}"
+```
+
+A new version of these images still goes to a person, because there are no release notes for it.
+
+For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

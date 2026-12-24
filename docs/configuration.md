@@ -105,6 +105,34 @@ A process that runs while a newer build migrates the database stops working with
 
 Builds from before this check do not have it and cannot learn it: upgrading from one of them, stop all its replicas before the first new one starts.
 
+#### When the checksum database contradicts itself
+
+For [Go modules](architecture.md#go-modules), the table `checksum_log_heads` holds the newest signed state of the checksum database that peephole has seen, one row for each of the two keys. Everything the database says later must continue it. If it does not, every Go update is held, and the log says why in one of two ways:
+
+- A running peephole that notices it logs one record at level `ERROR` with the message `the checksum database contradicts itself`. It has the fields `verifier` (the key), `database`, `kind` and `proof`. The warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`.
+- After a restart, peephole has the saved state but not the hashes it had downloaded. The same warnings then end in `checking tree#<number>: downloaded inconsistent tile`, and there is no proof in the log.
+
+The hold lasts until you act, because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
+
+1. Keep the log record with the proof, and export the rows:
+
+   ```sql
+   SELECT verifier, encode(head, 'escape') AS head, saved_at FROM checksum_log_heads;
+   ```
+
+2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine.
+3. Compare with a go command you trust on another machine and network. `go mod download` of any module makes it check the log, and `$(go env GOPATH)/pkg/sumdb/sum.golang.org/latest` then holds the signed state it accepted. If the go command reports a security error as well, the public log has forked.
+4. If the public log has forked, report the proof to the [Go security team](https://go.dev/doc/security/policy) and leave Go updates held. Merge what you need yourself, after checking it by other means.
+5. Only when the cause is explained and the saved state is known to be the wrong one, stop every replica and set the rows aside under another name. Do not delete them:
+
+   ```sql
+   UPDATE checksum_log_heads SET verifier = verifier || ' set aside 2026-01-31' WHERE verifier NOT LIKE '% set aside %';
+   ```
+
+   Then start peephole again. Both rows are set aside, because the keys are checked one after the other and the log names only the first.
+
+Setting the rows aside makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
+
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
 ## policy.yaml

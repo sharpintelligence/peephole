@@ -387,10 +387,34 @@ func newInternet(t *testing.T, override func(http.ResponseWriter, string) bool) 
 	return world
 }
 
+func (i *internet) options(private ...string) gomodule.Options {
+	return gomodule.Options{HTTP: i.server.Client(), Proxy: i.server.URL, ChecksumDatabase: i.server.URL + "/sums", Keys: i.keys, Private: private}
+}
+
 func (i *internet) client(private ...string) *gomodule.Client {
-	return gomodule.NewClient(gomodule.Options{
-		HTTP: i.server.Client(), Proxy: i.server.URL, ChecksumDatabase: i.server.URL + "/sums", Keys: i.keys, Private: private,
-	})
+	return gomodule.NewClient(i.options(private...))
+}
+
+// lookup answers as the checksum database does when it is asked about a version.
+func (i *internet) lookup(ctx context.Context, writer http.ResponseWriter, version string) {
+	i.mutex.Lock()
+	database := i.database
+	i.mutex.Unlock()
+	database.ServeHTTP(writer, httptest.NewRequestWithContext(ctx, http.MethodGet, "/lookup/"+version, nil))
+}
+
+// logged returns the records of a log written as JSON.
+func logged(t *testing.T, log *bytes.Buffer) []map[string]string {
+	t.Helper()
+	var records []map[string]string
+	for line := range strings.Lines(log.String()) {
+		var record map[string]string
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	return records
 }
 
 func (i *internet) wasAskedAbout(text string) bool {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -13,10 +14,18 @@ import (
 )
 
 const (
-	keyFile      = "key"
-	keySeparator = "+"
-	lookupPrefix = "/lookup/"
+	keyFile        = "key"
+	keySeparator   = "+"
+	lookupPrefix   = "/lookup/"
+	otherHistory   = "a log that does not continue the one seen before"
+	otherRecord    = "a record of another version than the one asked for"
+	otherRecordHas = "record does not match lookup"
 )
+
+// ErrMisbehaving means that the checksum database signed two things that
+// cannot both be true. The proof is logged, and nothing it says counts until
+// a person has found out why.
+var ErrMisbehaving = errors.New("the checksum database contradicts itself")
 
 var errNotRemembered = errors.New("not remembered")
 
@@ -59,12 +68,27 @@ type checksumDatabase struct {
 	fetch   fetcher
 	address string
 	heads   LogHeads
+	logger  *slog.Logger
 	logs    []*verifiedLog
 }
 
+// verifiedLog is the log as one key sees it. Reported holds the kinds of
+// contradiction that are in the log of this process already: every lookup
+// after the first finds the same one again, with a newer tree in its proof.
 type verifiedLog struct {
 	key    string
 	proofs *memory[string]
+
+	mutex    sync.Mutex
+	reported map[string]bool
+}
+
+func (l *verifiedLog) reportsFirst(kind string) bool {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	first := !l.reported[kind]
+	l.reported[kind] = true
+	return first
 }
 
 // name is the key without its long last part, which can contain the separator
@@ -75,13 +99,16 @@ func (l *verifiedLog) name() string {
 	return server + keySeparator + hash
 }
 
-func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads) *checksumDatabase {
+func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads, logger *slog.Logger) *checksumDatabase {
 	if heads == nil {
 		heads = &heldHeads{heads: map[string][]byte{}}
 	}
-	database := &checksumDatabase{fetch: fetch, address: address, heads: heads}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	database := &checksumDatabase{fetch: fetch, address: address, heads: heads, logger: logger}
 	for _, key := range keys {
-		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string](maxRememberedBytes)})
+		database.logs = append(database.logs, &verifiedLog{key: key, proofs: newMemory[string](maxRememberedBytes), reported: map[string]bool{}})
 	}
 	return database
 }
@@ -114,6 +141,9 @@ func (d *checksumDatabase) lookup(ctx context.Context, log *verifiedLog, version
 	var found Hashes
 	for suffix, hash := range map[string]*string{"": &found.Content, moduleFileSuffix: &found.ModuleFile} {
 		lines, err := client.Lookup(version.Path, version.Version+suffix)
+		if session.contradicted {
+			return Hashes{}, fmt.Errorf("%w about %s: the log has the proof, and docs/configuration.md says what to do", ErrMisbehaving, version)
+		}
 		if session.missing {
 			return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, version)
 		}
@@ -134,6 +164,8 @@ type checksumSession struct {
 	database *checksumDatabase
 	context  context.Context
 	missing  bool
+
+	contradicted bool
 }
 
 func (s *checksumSession) ReadRemote(path string) ([]byte, error) {
@@ -173,4 +205,17 @@ func (s *checksumSession) WriteCache(file string, content []byte) {
 
 func (s *checksumSession) Log(string) {}
 
-func (s *checksumSession) SecurityError(string) {}
+// SecurityError receives the proof that the database contradicts itself: two
+// signed trees of which one does not continue the other, or a signed record
+// of another version. Whoever has both can show it to anyone, so it is logged
+// in full, once for each kind.
+func (s *checksumSession) SecurityError(proof string) {
+	s.contradicted = true
+	kind := otherHistory
+	if strings.Contains(proof, otherRecordHas) {
+		kind = otherRecord
+	}
+	if s.reportsFirst(kind) {
+		s.database.logger.ErrorContext(s.context, ErrMisbehaving.Error(), "verifier", s.name(), "database", s.database.address, "kind", kind, "proof", proof)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -59,7 +60,8 @@ type Client struct {
 
 // Options configure a Client. Private holds patterns as in GOPRIVATE, and
 // every key in Keys must have signed what the checksum database says. Without
-// LogHeads its newest state is forgotten at exit.
+// LogHeads its newest state is forgotten at exit. Logger gets the proof when
+// the checksum database contradicts itself.
 type Options struct {
 	HTTP             *http.Client
 	Proxy            string
@@ -67,13 +69,14 @@ type Options struct {
 	Keys             []string
 	Private          []string
 	LogHeads         LogHeads
+	Logger           *slog.Logger
 }
 
 // NewClient returns a Client.
 func NewClient(options Options) *Client {
 	client := &Client{http: options.HTTP, proxy: options.Proxy, files: newMemory[module.Version](maxRememberedBytes), maxGraph: maxModulesInGraph}
 	client.private = strings.ToLower(strings.Join(options.Private, ","))
-	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys, options.LogHeads)
+	client.checksums = newChecksumDatabase(client.fetch, options.ChecksumDatabase, options.Keys, options.LogHeads, options.Logger)
 	return client
 }
 

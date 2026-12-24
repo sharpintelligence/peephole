@@ -84,7 +84,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	public := guardedhttp.NewClient()
 	modules := gomodule.NewClient(gomodule.Options{
 		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
-		LogHeads: database,
+		LogHeads: database, Logger: logger,
 	})
 	registry := &metrics.Registry{}
 	owner := rand.Text()

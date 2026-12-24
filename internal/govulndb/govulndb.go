@@ -4,17 +4,24 @@
 // It downloads the public list of all modules with known vulnerabilities and
 // searches it here, so the database never learns which modules are in use
 // beyond the entries that are opened.
+//
+// The database says when it last changed, which can be weeks ago, so that
+// time is no age. It is compared instead: the list of modules and every
+// opened entry must be of the state the database says it has, and that state
+// must not be older than one seen before.
 package govulndb
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -33,25 +40,53 @@ const (
 	maxResponseBytes = 32 << 20
 	semverRange      = "SEMVER"
 	firstVersion     = "0"
+	statePath        = "index/db.json"
+	modulesPath      = "index/modules.json"
+)
+
+// doubt is why an answer of the database cannot be used, in words for the
+// pull request.
+type doubt string
+
+func (d doubt) Error() string { return string(d) }
+
+const (
+	undated    doubt = "the Go vulnerability database does not say when it last changed"
+	fromFuture doubt = "the Go vulnerability database says that it last changed in the future"
+	mixedIndex doubt = "the list of modules of the Go vulnerability database is of another state than the database says it has"
+	mixedEntry doubt = "an entry of the Go vulnerability database is of another state than its list of modules"
+	rolledBack doubt = "the Go vulnerability database is older than the one that answered before"
 )
 
 // Enricher adds an entry for every Go module to the advisory report. Other
-// updates are left to the scanners that know them.
+// updates are left to the scanners that know them. It remembers the newest
+// state of the database that it used, so it must not be copied.
 type Enricher struct {
 	HTTP     *http.Client
 	Database string
 	Now      func() time.Time
+
+	mutex  sync.Mutex
+	newest time.Time
+}
+
+type state struct {
+	Modified time.Time `json:"modified"`
+}
+
+type listed struct {
+	ID       string    `json:"id"`
+	Modified time.Time `json:"modified"`
 }
 
 type moduleIndex []struct {
-	Path            string `json:"path"`
-	Vulnerabilities []struct {
-		ID string `json:"id"`
-	} `json:"vulns"`
+	Path            string   `json:"path"`
+	Vulnerabilities []listed `json:"vulns"`
 }
 
 type entry struct {
 	ID        string     `json:"id"`
+	Modified  time.Time  `json:"modified"`
 	Aliases   []string   `json:"aliases"`
 	Withdrawn *time.Time `json:"withdrawn"`
 	Affected  []struct {
@@ -74,8 +109,8 @@ func (e *Enricher) Name() string {
 	return scannerName
 }
 
-// Enrich compares every module update. When the database does not answer, all
-// of them are left unscanned.
+// Enrich compares every module update. When the database does not answer, or
+// its answers do not belong together, all of them are left unscanned.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	modules := slices.DeleteFunc(slices.Clone(snapshot.Updates), func(update facts.Update) bool { return update.Datasource != facts.Go })
 	if len(modules) == 0 {
@@ -83,9 +118,13 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	}
 	entries, err := e.compare(ctx, modules)
 	if err != nil {
+		reason := reasonNoAnswer
+		if why := doubt(""); errors.As(err, &why) {
+			reason = string(why)
+		}
 		entries = nil
 		for _, update := range modules {
-			entries = append(entries, facts.UpdateAdvisories{Update: update.Key(), Unscanned: reasonNoAnswer})
+			entries = append(entries, facts.UpdateAdvisories{Update: update.Key(), Unscanned: reason})
 		}
 	}
 	if snapshot.Advisories == nil {
@@ -95,22 +134,32 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	return err
 }
 
+// compare remembers the state of the database only once everything in the
+// answer was compared, so that one bad answer does not rule out the next.
 func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts.UpdateAdvisories, error) {
 	asked := e.Now()
-	known, err := e.affectedModules(ctx)
+	current, err := e.state(ctx, asked)
+	if err != nil {
+		return nil, err
+	}
+	known, err := e.affectedModules(ctx, current)
 	if err != nil {
 		return nil, err
 	}
 	var entries []facts.UpdateAdvisories
 	for _, update := range modules {
 		result := facts.UpdateAdvisories{Update: update.Key(), Scanner: scannerName, ScannedAt: asked, DataFrom: asked}
-		for _, id := range known[update.Package] {
+		for _, vulnerability := range known[update.Package] {
+			id := vulnerability.ID
 			var found entry
 			if err := e.fetch(ctx, "ID/"+url.PathEscape(id)+".json", &found); err != nil {
 				return nil, err
 			}
 			if found.ID != id {
 				return nil, fmt.Errorf("the %s answered about %q instead of %s", scannerName, found.ID, id)
+			}
+			if !found.Modified.Equal(vulnerability.Modified) {
+				return nil, fmt.Errorf("%w: %s is of %s there and of %s here", mixedEntry, id, vulnerability.Modified.Format(time.RFC3339), found.Modified.Format(time.RFC3339))
 			}
 			advisory := facts.Advisory{ID: id, Aliases: found.Aliases, Severity: facts.Unrated, Fix: facts.FixUnknown, Package: update.Package, URL: publicPage + id}
 			before, after := found.affects(update.Package, update.OldVersion), found.affects(update.Package, update.NewVersion)
@@ -128,25 +177,59 @@ func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts
 		}
 		entries = append(entries, result)
 	}
+	e.mutex.Lock()
+	defer e.mutex.Unlock()
+	if current.After(e.newest) {
+		e.newest = current
+	}
 	return entries, nil
 }
 
-// affectedModules returns the identifiers of all entries by module.
-func (e *Enricher) affectedModules(ctx context.Context) (map[string][]string, error) {
+// state returns when the database says it last changed. That can be long
+// ago, but not later than now, and not before a time it gave earlier.
+func (e *Enricher) state(ctx context.Context, asked time.Time) (time.Time, error) {
+	var current state
+	if err := e.fetch(ctx, statePath, &current); err != nil {
+		return time.Time{}, err
+	}
+	e.mutex.Lock()
+	newest := e.newest
+	e.mutex.Unlock()
+	switch {
+	case current.Modified.IsZero():
+		return time.Time{}, undated
+	case current.Modified.After(asked.Add(facts.ClockTolerance)):
+		return time.Time{}, fmt.Errorf("%w: %s", fromFuture, current.Modified.Format(time.RFC3339))
+	case current.Modified.Before(newest):
+		return time.Time{}, fmt.Errorf("%w: it last changed at %s, and the one before at %s", rolledBack, current.Modified.Format(time.RFC3339), newest.Format(time.RFC3339))
+	}
+	return current.Modified, nil
+}
+
+// affectedModules returns the entries of each module. The newest of them all
+// is the last change of the database, so a list of another state shows.
+func (e *Enricher) affectedModules(ctx context.Context, current time.Time) (map[string][]listed, error) {
 	var index moduleIndex
-	if err := e.fetch(ctx, "index/modules.json", &index); err != nil {
+	if err := e.fetch(ctx, modulesPath, &index); err != nil {
 		return nil, err
 	}
 	if len(index) == 0 {
 		return nil, fmt.Errorf("the list of modules in the %s is empty", scannerName)
 	}
-	known := map[string][]string{}
+	known := map[string][]listed{}
+	var newest time.Time
 	for _, module := range index {
 		for _, vulnerability := range module.Vulnerabilities {
-			if !slices.Contains(known[module.Path], vulnerability.ID) {
-				known[module.Path] = append(known[module.Path], vulnerability.ID)
+			if vulnerability.Modified.After(newest) {
+				newest = vulnerability.Modified
+			}
+			if !slices.ContainsFunc(known[module.Path], func(other listed) bool { return other.ID == vulnerability.ID }) {
+				known[module.Path] = append(known[module.Path], vulnerability)
 			}
 		}
+	}
+	if !newest.Equal(current) {
+		return nil, fmt.Errorf("%w: its newest entry is of %s, and the database of %s", mixedIndex, newest.Format(time.RFC3339), current.Format(time.RFC3339))
 	}
 	return known, nil
 }

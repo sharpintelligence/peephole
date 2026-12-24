@@ -183,6 +183,13 @@ If another patch release followed within 72 hours by the publisher's dates, the 
 
 **Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
 
+The database is asked at every check, and says when it last changed. That can be weeks ago, because it changes only when an entry does, so no age of it is too old, and `advisories.max_database_age` measures the time since it was asked. What peephole compares instead is whether the answers belong together. The Go updates are left unscanned, which holds them until the next poll, if
+
+- the database gives no time of its last change, or one in the future,
+- the newest entry in its list of modules is not of that time, so the list is of another state,
+- an entry that is opened is of another time than the list gives for it,
+- or the time is earlier than one this peephole has used since it started, so an older copy answered.
+
 **A reviewer** is not asked about Go modules yet, because peephole does not collect their release notes. With `reviews.enabled`, such a pull request needs a person for that reason, whatever the code checks say.
 
 **Private modules.** Nobody is asked about a module that

@@ -30,7 +30,6 @@ const (
 	maxFiles         = 2000
 	maxAddressLength = 2000
 	maxScannerLength = 100
-	clockTolerance   = 10 * time.Minute
 	webScheme        = "https"
 )
 
@@ -145,7 +144,7 @@ func (r *Report) Validate(now time.Time, platforms []string) error {
 	switch {
 	case !printable(r.Scanner, maxScannerLength):
 		return fmt.Errorf("%w: scanner", ErrInvalid)
-	case r.DatabaseBuiltAt.IsZero() || r.DatabaseBuiltAt.After(now.Add(clockTolerance)):
+	case r.DatabaseBuiltAt.IsZero() || r.DatabaseBuiltAt.After(now.Add(facts.ClockTolerance)):
 		return fmt.Errorf("%w: database_built_at", ErrInvalid)
 	case len(r.Images) == 0 || len(r.Images) > maxImages:
 		return fmt.Errorf("%w: %d images", ErrInvalid, len(r.Images))

@@ -1,0 +1,23 @@
+[
+  {
+    "ghsa_id": "GHSA-0000-0000-0001",
+    "cve_id": null,
+    "html_url": "https://github.com/advisories/GHSA-0000-0000-0001",
+    "summary": "setup-kiln wrote the download token to the log",
+    "type": "reviewed",
+    "severity": "high",
+    "published_at": "2025-11-03T09:00:00Z",
+    "updated_at": "2025-11-04T09:00:00Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "actions",
+          "name": "acme-example/setup-kiln"
+        },
+        "vulnerable_version_range": "< 2.0.0",
+        "first_patched_version": "2.0.0"
+      }
+    ]
+  }
+]

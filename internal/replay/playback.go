@@ -52,11 +52,11 @@ func (p *playback) lacks(format string, values ...any) error {
 }
 
 // complaint names what was asked for and not recorded, or recorded and never
-// asked for. Either means that the case does not describe its change. The
-// spared release notes may go unread. Under a policy without a rule for Go
+// asked for. Either means that the case does not describe its change. Release
+// notes and names of a spared repository may go unread. Under a policy without a rule for Go
 // modules, for actions or for packages of pypi.org nobody asks about them, so
 // what the case records of them is left alone.
-func (p *playback) complaint(spared ...ReleaseNote) error {
+func (p *playback) complaint(spared func(repository string) bool) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
 		if !p.used[releaseKey(index)] && p.asksAbout(release.Datasource) {
@@ -78,8 +78,13 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 		problems = append(problems, p.unaskedPackages()...)
 	}
 	for _, note := range p.unread() {
-		if !slices.Contains(spared, note) {
+		if !spared(note.Repository) {
 			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
+		}
+	}
+	for _, source := range slices.Sorted(maps.Keys(p.recorded.RenamedSources)) {
+		if !p.used[renameKey(source)] && !spared(source) {
+			problems = append(problems, "nothing asks for the name of "+source+", which renamed_sources lists")
 		}
 	}
 	if len(problems) == 0 {
@@ -112,6 +117,10 @@ func releaseKey(index int) string {
 
 func noteKey(repository, tag string) string {
 	return repository + " " + tag
+}
+
+func renameKey(repository string) string {
+	return "name of " + strings.ToLower(repository)
 }
 
 func (p *playback) PullRequest(context.Context, string, int) (github.PullRequest, error) {
@@ -316,13 +325,25 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-// Repository says whether a release source is public. One that is recorded as
-// the repository of an action is what its repository.yaml says.
+// Repository says whether a release source is public and what it is called
+// today. One that is recorded as the repository of an action is what its
+// repository.yaml says.
 func (p *playback) Repository(ctx context.Context, _, source string) (github.Repository, error) {
 	if p.recordsAction(source) {
 		return actionAnswers{answers: p}.Repository(ctx, source)
 	}
-	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
+	return github.Repository{FullName: p.nameToday(source), Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
+}
+
+// nameToday looks a release source up without regard to case, like GitHub does.
+func (p *playback) nameToday(source string) string {
+	for earlier, name := range p.recorded.RenamedSources {
+		if strings.EqualFold(earlier, source) {
+			p.used[renameKey(source)] = true
+			return name
+		}
+	}
+	return source
 }
 
 func (p *playback) recordsAction(source string) bool {

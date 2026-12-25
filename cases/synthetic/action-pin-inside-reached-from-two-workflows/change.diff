@@ -1,0 +1,26 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 429ba8b..ec7493d 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -7,7 +7,7 @@ jobs:
+   build:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: acme-example/setup-kiln@bf47416e34aca7c17013082fe3e7a4d80e3b746c # v2.3.0
++      - uses: acme-example/setup-kiln@6cd5dc89dc7a22f2576c764b21c69a386fdbc206 # v2.3.1
+         with:
+           kiln-version: "1.9"
+       - run: kiln fire ./pots
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 9644d8e..f71cedf 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -8,7 +8,7 @@ jobs:
+   release:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: acme-example/setup-kiln@bf47416e34aca7c17013082fe3e7a4d80e3b746c # v2.3.0
++      - uses: acme-example/setup-kiln@6cd5dc89dc7a22f2576c764b21c69a386fdbc206 # v2.3.1
+         with:
+           kiln-version: "1.9"
+       - run: kiln fire ./pots

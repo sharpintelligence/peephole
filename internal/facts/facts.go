@@ -32,7 +32,8 @@ type Account struct {
 // Description is the bot's own text: evidence for people, never a fact.
 // WorkflowFiles are the workflows whose actions a check has read in full.
 // PackageFiles are the manifests and lock files a check has read in full, and
-// Removed names the packages that are gone from the build.
+// Removed names the packages that are gone from the build. LeftBehind only
+// words the reason for a line in Unexpected and decides nothing.
 type Snapshot struct {
 	Subject        Subject         `json:"subject"`
 	CollectedAt    time.Time       `json:"collected_at"`
@@ -53,6 +54,7 @@ type Snapshot struct {
 	Files          []string        `json:"files"`
 	SecretFiles    []string        `json:"secret_files,omitempty"`
 	Unexpected     []Line          `json:"unexpected,omitempty"`
+	LeftBehind     []LeftBehind    `json:"checksums_left_behind,omitempty"`
 	TitleMismatch  string          `json:"title_mismatch,omitempty"`
 	WorkflowFiles  []string        `json:"read_workflow_files,omitempty"`
 	PackageFiles   []string        `json:"read_package_files,omitempty"`
@@ -95,6 +97,17 @@ type Push struct {
 type Line struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
+}
+
+// LeftBehind is a version whose value changed in a file while every SHA-256
+// paired with it in the same file did not. Lines are those of the checksums
+// and count from 1. It says what was compared, not that a checksum is wrong.
+type LeftBehind struct {
+	Path     string `json:"path"`
+	Variable string `json:"variable"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Lines    []int  `json:"lines"`
 }
 
 // CheckState is the normalised state of a check.

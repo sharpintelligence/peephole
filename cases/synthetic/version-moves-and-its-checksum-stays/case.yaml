@@ -1,0 +1,26 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The version of a tool that the image downloads moves, and the two SHA-256 of its downloads, fifty lines
+    below among those of another tool, stay. No check covers the version of a download, so a person looks,
+    and the reason names the version and the lines of its checksums.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 233
+  title: "Update dependency acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern-tool, sha: 1dde33b2714be2ceffda7eb54a2de1734af8729b}
+  base: {name: main, sha: 4995bd4e0c711e890e8ac564aa144662a8f29891}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 1dde33b2714be2ceffda7eb54a2de1734af8729b, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 1dde33b2714be2ceffda7eb54a2de1734af8729b, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

@@ -11,10 +11,15 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
-const lineBreak = "\n"
+const (
+	lineBreak  = "\n"
+	maxMoved   = 25
+	maxAddress = 4096
+)
 
 var (
 	argLine      = regexp.MustCompile(`^ARG ([A-Za-z_][A-Za-z0-9_]*)=(\S+)$`)
@@ -52,13 +57,16 @@ func Dockerfile(name string) bool {
 // Find compares a Dockerfile before and after an update. Only a file in which
 // nothing but the values of ARG lines changed qualifies. For each such
 // argument, every ADD line with a SHA-256 whose address names it is stale,
-// because it did not change with the version.
+// because it did not change with the version. An argument that changed on
+// several lines is one version. More than 25 moved arguments, or an address
+// longer than 4096 bytes, is an error.
 func Find(name string, before, after []byte) ([]Stale, error) {
 	old, current := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
 	if len(old) != len(current) || bytes.Equal(before, after) {
 		return nil, nil
 	}
 	var moved []Stale
+	position := map[string]int{}
 	for index := range current {
 		if old[index] == current[index] {
 			continue
@@ -67,7 +75,14 @@ func Find(name string, before, after []byte) ([]Stale, error) {
 		if was == nil || is == nil || was[1] != is[1] {
 			return nil, nil
 		}
+		if _, seen := position[is[1]]; seen {
+			continue
+		}
+		position[is[1]] = len(moved)
 		moved = append(moved, Stale{Path: name, Variable: is[1], From: was[2], To: is[2]})
+	}
+	if len(moved) > maxMoved {
+		return nil, tooManyMoved(name)
 	}
 	oldValues, err := defaults(old)
 	if err != nil {
@@ -77,28 +92,38 @@ func Find(name string, before, after []byte) ([]Stale, error) {
 	if err != nil {
 		return nil, err
 	}
+	for index, line := range current {
+		match := checksumLine.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		named := movedIn(match[2], position)
+		if len(named) == 0 {
+			continue
+		}
+		address, err := expand(match[2], newValues)
+		if err != nil {
+			return nil, fmt.Errorf("%s line %d: %w", name, index+1, err)
+		}
+		previous, err := expand(match[2], oldValues)
+		if err != nil {
+			return nil, fmt.Errorf("%s line %d: %w", name, index+1, err)
+		}
+		for _, at := range named {
+			moved[at].Pins = append(moved[at].Pins, Pin{Line: index + 1, Sum: match[1], URL: address, Previous: previous})
+		}
+	}
 	var found []Stale
 	for _, stale := range moved {
-		for index, line := range current {
-			match := checksumLine.FindStringSubmatch(line)
-			if match == nil || !names(match[2], stale.Variable) {
-				continue
-			}
-			address, err := expand(match[2], newValues)
-			if err != nil {
-				return nil, fmt.Errorf("%s line %d: %w", name, index+1, err)
-			}
-			previous, err := expand(match[2], oldValues)
-			if err != nil {
-				return nil, fmt.Errorf("%s line %d: %w", name, index+1, err)
-			}
-			stale.Pins = append(stale.Pins, Pin{Line: index + 1, Sum: match[1], URL: address, Previous: previous})
-		}
 		if len(stale.Pins) > 0 {
 			found = append(found, stale)
 		}
 	}
 	return found, nil
+}
+
+func tooManyMoved(name string) error {
+	return fmt.Errorf("%s: %w: more than %d versions moved", name, ErrUnplaced, maxMoved)
 }
 
 func defaults(lines []string) (map[string]string, error) {
@@ -116,17 +141,19 @@ func defaults(lines []string) (map[string]string, error) {
 	return values, nil
 }
 
-func names(address, variable string) bool {
+func movedIn(address string, position map[string]int) []int {
+	var found []int
 	for _, match := range reference.FindAllStringSubmatch(address, -1) {
-		if match[1] == variable || match[2] == variable {
-			return true
+		if at, moved := position[match[1]+match[2]]; moved && !slices.Contains(found, at) {
+			found = append(found, at)
 		}
 	}
-	return false
+	return found
 }
 
 func expand(address string, values map[string]string) (string, error) {
 	var missing string
+	size := len(address)
 	expanded := reference.ReplaceAllStringFunc(address, func(found string) string {
 		match := reference.FindStringSubmatch(found)
 		name := match[1] + match[2]
@@ -134,12 +161,22 @@ func expand(address string, values map[string]string) (string, error) {
 		if !known {
 			missing = name
 		}
+		if size += len(value); size > maxAddress {
+			return ""
+		}
 		return value
 	})
 	if missing != "" {
 		return "", fmt.Errorf("%w: %s has no value", ErrUnplaced, missing)
 	}
+	if size > maxAddress {
+		return "", errTooLong()
+	}
 	return expanded, nil
+}
+
+func errTooLong() error {
+	return fmt.Errorf("%w: the address is longer than %d bytes", ErrUnplaced, maxAddress)
 }
 
 // Rewrite replaces the SHA-256 on each numbered line with the one given for

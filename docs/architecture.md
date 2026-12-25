@@ -77,6 +77,8 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
+One such line gets a reason that says more. Where only the values of versions changed in a Dockerfile or a YAML file, and every SHA-256 that the same file pairs with one of them stayed, the `unexpected-change` reason names the version and the lines of those checksums. The update goes to a person all the same. The pairing is the one of a [fix](fixes.md#what-it-fixes).
+
 Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). It is not built: every lock file other than `go.sum` still needs a person.
 
 ## What changed

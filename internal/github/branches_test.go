@@ -19,8 +19,6 @@ import (
 
 const fixBranch = "agent/peephole/pins-47"
 
-var errAny = errors.New("any error")
-
 type recordedWrite struct {
 	Method, Path string
 	Payload      map[string]any
@@ -232,38 +230,40 @@ func TestBranchesRetireAnOpenPullRequestOfTheirOwn(t *testing.T) {
 	const mark, reason = "**Retired.**", "The reason."
 	long := strings.Repeat("é", github.MaxDescription/2)
 	for name, test := range map[string]struct {
-		git     fakeGit
-		number  int
-		closed  bool
-		retired bool
-		failing error
-		body    string
+		description string
+		answer      string
+		number      int
+		closed      bool
+		retired     bool
+		failing     error
+		unreadable  bool
+		body        string
 	}{
-		"closed with the notice on top": {git: fakeGit{description: "The fix."}, number: 48, closed: true, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
-		"marked and left open":          {git: fakeGit{description: "The fix.", retired: `{"number":48,"state":"open"}`}, number: 48, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
+		"closed with the notice on top": {description: "The fix.", number: 48, closed: true, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
+		"marked and left open":          {description: "The fix.", answer: `{"number":48,"state":"open"}`, number: 48, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
 		"without a description":         {number: 48, closed: true, retired: true, body: mark + "\n\n" + reason + "\n\n"},
 		"a long description loses its end, never half a character": {
-			git: fakeGit{description: long}, number: 48, closed: true, retired: true,
+			description: long, number: 48, closed: true, retired: true,
 			body: mark + "\n\n" + reason + "\n\n" + strings.Repeat("é", (github.MaxDescription-len(mark+reason)-4)/2),
 		},
-		"already marked":                       {git: fakeGit{description: mark + "\n\nAnother reason."}, number: 48, closed: true},
+		"already marked":                       {description: mark + "\n\nAnother reason.", number: 48, closed: true},
 		"already closed":                       {number: 46, closed: true},
 		"from another branch":                  {number: 44, closed: true, failing: github.ErrNotOwnPull},
 		"from another repository":              {number: 45, closed: true, failing: github.ErrNotOwnPull},
 		"not a pull request":                   {number: 7, failing: github.ErrNotOwnPull},
-		"GitHub answers with another number":   {git: fakeGit{retired: `{"number":49,"state":"closed"}`}, number: 48, closed: true, failing: github.ErrIncomplete},
-		"GitHub answers that it is still open": {git: fakeGit{retired: `{"number":48,"state":"open"}`}, number: 48, closed: true, failing: github.ErrIncomplete},
-		"GitHub answers with something else":   {git: fakeGit{retired: `[]`}, number: 48, closed: true, failing: errAny},
+		"GitHub answers with another number":   {answer: `{"number":49,"state":"closed"}`, number: 48, closed: true, failing: github.ErrIncomplete},
+		"GitHub answers that it is still open": {answer: `{"number":48,"state":"open"}`, number: 48, closed: true, failing: github.ErrIncomplete},
+		"GitHub answers with something else":   {answer: `[]`, number: 48, closed: true, unreadable: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			git := &fakeGit{description: test.git.description, retired: test.git.retired}
+			git := &fakeGit{description: test.description, retired: test.answer}
 			retired, err := fixBranches(t, git).Retire(t.Context(), "acme/shop", fixBranch, test.number, mark, reason, test.closed)
-			if retired != test.retired || (test.failing == nil) != (err == nil) || test.failing != errAny && !errors.Is(err, test.failing) {
+			if failed := test.failing != nil || test.unreadable; retired != test.retired || failed != (err != nil) || test.failing != nil && !errors.Is(err, test.failing) {
 				t.Fatalf("retired %v, %v", retired, err)
 			}
-			if test.body == "" || test.failing != nil {
-				if test.failing == nil && len(git.writes) != 0 {
+			if !test.retired {
+				if answered := test.answer != ""; len(git.writes) != 0 && !answered {
 					t.Fatalf("wrote %+v", git.writes)
 				}
 				return

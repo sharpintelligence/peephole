@@ -60,7 +60,19 @@ Downloads from anywhere else, such as `get.helm.sh`, get no fix.
 peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pins-<number>`, for example `agent/peephole/pins-47`, and opens a pull request from it into the bot's base branch. The description links the bot's pull request, lists each line with the old and new SHA-256, and says where each sum comes from. GitHub shows the link in the bot's pull request too.
 
 - When the bot's pull request gets a new commit, the fix is rebuilt on top of it and its branch is moved.
-- A fix that a person closed is left alone, and so is one that was merged.
+- When peephole is done with an open fix, it says why at the top of the fix's description, under the line **peephole no longer updates this pull request.** It does that in three cases:
+
+  | The bot's pull request | The fix |
+  | --- | --- |
+  | Got a new commit at which peephole finds no checksum it can fix: none is left behind, or the file changed in a way that gets no fix | Closed |
+  | Was closed without a merge, also when the bot replaced it with a new pull request | Closed |
+  | Was merged without the fix | Stays open and is marked: the base branch may now have the new version with the old checksums, and the fix is what repairs it. Merge it if it does, close it otherwise. |
+
+- peephole does this once for a fix. A fix that carries the line is yours: reopened or left open, peephole neither rebuilds it, nor closes it again, nor writes to its description. Finish it by hand or in a pull request of your own.
+- A fix that is closed stays closed, whoever closed it, and so does one that was merged. peephole never reopens a pull request and opens no second fix for the same pull request of the bot. The branch is kept, so a closed fix can be reopened.
+- A fix is closed when the bot's pull request is closed first. To keep a fix, merge it before you close the bot's.
+- A fix stays as it is while the bot's pull request is open but no longer the bot's own work, for example after a person pushed to it or while it conflicts, and when no fix can be worked out for a new commit.
+- Every open pull request from a branch named `<branch_prefix>pins-<number>` in the repository itself is treated as peephole's fix for that number, also one that a person opened by hand. Before peephole closes or marks one, GitHub must say that the pull request with that number is the update bot's and no longer open.
 - Push nothing to a fix's branch: when the bot's pull request moves, peephole moves the branch to a new commit, and a commit pushed there by hand is lost. To change a fix, close it and open your own pull request.
 - If no fix can be worked out or written for a commit, peephole logs why and tries that commit again later. After a refusal it waits six hours: a signature that does not verify, sources that disagree, GitHub refusing the branch, a release whose files are not there yet, or any failure it does not know. After a failure that can pass by itself it waits ten minutes, then twice as long each time, up to six hours: a timeout, a connection that is refused, reset or cut off in the middle of a file, an answer of 408, 429 or 500 and above, or GitHub's rate limit, where it waits for the reset.
 
@@ -102,12 +114,12 @@ fixes:
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
 | `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. |
 
-The credential is used for nothing but the branches and pull requests of fixes. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
+The credential is used for nothing but the branches and pull requests of fixes: it writes the branches, opens the pull requests, and changes the description of a fix and closes it. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
 
 Keep it narrow:
 
 - Restrict it to the prefix where it is issued: a token endpoint can refuse other refs, and a ruleset can stop everything but peephole's account from writing to branches under the prefix, and its account from writing anywhere else.
-- Or keep the credential out of peephole: point `fixes.api_url` at a proxy that holds it, forwards only the calls a fix makes, and refuses every branch outside the prefix. peephole then needs only a credential for the proxy. The calls are: create blobs, trees and commits; read a commit; read, create and move a branch under the prefix; list the pull requests from such a branch; open one from it.
+- Or keep the credential out of peephole: point `fixes.api_url` at a proxy that holds it, forwards only the calls a fix makes, and refuses every branch outside the prefix. peephole then needs only a credential for the proxy. The calls are: create blobs, trees and commits; read a commit; read, create and move a branch under the prefix; list the pull requests from such a branch; open one from it; change the description of one from it, and close it.
 - Use an account other than the update bot's, or the fix would count as the bot's work.
 - Give CI jobs on branches under the prefix no secrets, as for any pull request that is not reviewed yet.
 

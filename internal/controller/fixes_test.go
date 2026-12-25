@@ -31,6 +31,9 @@ type fakeFixes struct {
 	blocking  int
 	outcome   pinfix.Outcome
 	err       error
+	retired   []pinfix.Leftover
+	unwritten bool
+	retireErr error
 	panics    bool
 	started   chan int
 	release   chan struct{}
@@ -76,6 +79,20 @@ func (f *fakeFixes) Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outco
 		f.cancelled++
 		return pinfix.Outcome{}, ctx.Err()
 	}
+}
+
+func (f *fakeFixes) Carried(branch, description string) (int, bool) {
+	return (&pinfix.Proposer{Planner: pinfix.Planner{Prefix: "agent/peephole/"}}).Carried(branch, description)
+}
+
+func (f *fakeFixes) Retire(_ context.Context, left pinfix.Leftover) (bool, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	if f.panics {
+		panic("broken fix")
+	}
+	f.retired = append(f.retired, left)
+	return !f.unwritten && f.retireErr == nil, f.retireErr
 }
 
 func (f *fakeFixes) wasCancelled() int {
@@ -419,5 +436,192 @@ func TestRunEndsWhileAFixIsWorkedOut(t *testing.T) {
 	}
 	if err := f.database.Release(t.Context(), store.Lease{Name: store.RepositoryLease + repository, Owner: f.options.Owner}); err != nil {
 		t.Errorf("release after the end: %v", err)
+	}
+}
+
+const fixNumber, carriedNumber = 20, 5
+
+// leftFix puts an open fix into the listing whose bot pull request is closed.
+func (f *fixture) leftFix() {
+	closed := f.gitHub.pulls[0]
+	closed.Number, closed.Open = carriedNumber, false
+	f.gitHub.gone = append(f.gitHub.gone, closed)
+	f.gitHub.pulls = append(f.gitHub.pulls, github.PullRequest{
+		Number: fixNumber, Title: "Update web to v1.2.4, with its checksums", Description: "The fix.", Open: true, Author: facts.Account{ID: 900, Login: "peephole-fixes[bot]"},
+		HeadBranch: "agent/peephole/pins-5", HeadRepository: "Acme/Shop", BaseBranch: "main", BaseRepository: repository,
+	})
+}
+
+func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
+	t.Parallel()
+
+	merged := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	left := pinfix.Leftover{Repository: repository, Branch: "agent/peephole/pins-5", Number: fixNumber, Carried: carriedNumber, Description: "The fix."}
+	leftMerged := left
+	leftMerged.Merged = true
+	for name, test := range map[string]struct {
+		change  func(f *fixture, fixes *fakeFixes)
+		off     bool
+		retired []pinfix.Leftover
+		unread  bool
+		logged  string
+		warned  bool
+	}{
+		"closed without a merge": {change: func(*fixture, *fakeFixes) {}, retired: []pinfix.Leftover{left}, logged: `msg="closed a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was closed without a merge"`},
+		"merged without the fix": {
+			change:  func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].MergedAt = &merged },
+			retired: []pinfix.Leftover{leftMerged}, logged: `msg="marked a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was merged without it"`,
+		},
+		"open after all, though the listing lacked it": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Open = true }, logged: "fix left open, it carries no closed pull request of the update bot"},
+		"a person's pull request": {
+			change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Author = facts.Account{ID: 777, Login: "person"} },
+			logged: "fix left open, it carries no closed pull request of the update bot",
+		},
+		"an open pull request of a person": {
+			change: func(f *fixture, _ *fakeFixes) {
+				f.gitHub.gone = nil
+				f.gitHub.pulls[1].Number = carriedNumber
+			},
+			logged: "fix left open, it carries no closed pull request of the update bot",
+		},
+		"no such pull request":         {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone = nil }, logged: "fix left open, it carries no closed pull request of the update bot"},
+		"the pull request is not read": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.failures["read gone"] = errDown }, logged: `msg="fix left open" repository=acme/shop fix=20 number=5 error=down`, warned: true},
+		"the bot's pull request is open": {
+			change: func(f *fixture, _ *fakeFixes) { f.gitHub.pulls[2].HeadBranch = "agent/peephole/pins-7" }, unread: true,
+		},
+		"already marked":          {change: func(f *fixture, _ *fakeFixes) { f.gitHub.pulls[2].Description = pinfix.StaleMark + "\n\nA reason." }, unread: true},
+		"a fix from a fork":       {change: func(f *fixture, _ *fakeFixes) { f.gitHub.pulls[2].HeadRepository = "stranger/shop" }, unread: true},
+		"not the branch of a fix": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.pulls[2].HeadBranch = "agent/peephole/pins-05" }, unread: true},
+		"fixes are off here":      {change: func(*fixture, *fakeFixes) {}, off: true, unread: true},
+		"the fix is not written":  {change: func(_ *fixture, fixes *fakeFixes) { fixes.unwritten = true }, retired: []pinfix.Leftover{left}},
+		"retiring fails":          {change: func(_ *fixture, fixes *fakeFixes) { fixes.retireErr = errDown }, retired: []pinfix.Leftover{left}, logged: `msg="fix left open" repository=acme/shop fix=20 number=5 error=down`, warned: true},
+		"retiring panics":         {change: func(_ *fixture, fixes *fakeFixes) { fixes.panics = true }, logged: `msg="fix left open"`, warned: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.leftFix()
+			fixes := &fakeFixes{}
+			test.change(f, fixes)
+			var logs bytes.Buffer
+			f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+			if test.off {
+				f.options.FixRepositories = []string{"acme/other"}
+			}
+			f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			watcher := controller.New(f.options)
+			mustPoll(t, watcher)
+			if f.gitHub.goneReads != 0 || len(fixes.retired) != 0 {
+				t.Fatalf("the poll itself read %d times and retired %+v", f.gitHub.goneReads, fixes.retired)
+			}
+			reads := f.gitHub.reads
+			watcher.ProposeWaiting(t.Context())
+			if !slices.Equal(fixes.retired, test.retired) {
+				t.Fatalf("retired %+v", fixes.retired)
+			}
+			if unread := f.gitHub.goneReads+f.gitHub.reads-reads == 0; unread != test.unread {
+				t.Errorf("read nothing = %v", unread)
+			}
+			text := logs.String()
+			if !strings.Contains(text, test.logged) || strings.Contains(text, "level=WARN") != test.warned || strings.Contains(text, " a fix\"") != (len(test.retired) == 1 && strings.Contains(test.logged, " a fix\"")) {
+				t.Errorf("logs = %s", text)
+			}
+			if got := fixes.numbers(); !slices.Equal(got, []int{7}) {
+				t.Errorf("proposed for %v", got)
+			}
+			watcher.ProposeWaiting(t.Context())
+			if len(fixes.retired) != len(test.retired) {
+				t.Fatalf("retired again without a poll: %+v", fixes.retired)
+			}
+		})
+	}
+}
+
+func TestALeftoverFixLeavesTheQueue(t *testing.T) {
+	t.Parallel()
+
+	const interval = time.Minute
+	lease := interval + controller.LeaseReserve
+	for name, test := range map[string]struct {
+		change  func(t *testing.T, f *fixture)
+		polls   []time.Duration
+		at      time.Duration
+		failing bool
+		retired int
+	}{
+		"as old as a lease":                      {polls: []time.Duration{0}, at: lease, retired: 1},
+		"older than a lease":                     {polls: []time.Duration{0}, at: lease + time.Second},
+		"confirmed again by a later poll":        {polls: []time.Duration{0, 8 * time.Minute}, at: 8*time.Minute + lease, retired: 1},
+		"older than a lease after the last poll": {polls: []time.Duration{0, 8 * time.Minute}, at: 8*time.Minute + lease + time.Second},
+		"the next poll no longer lists the fix": {polls: []time.Duration{0, time.Minute}, at: time.Minute, change: func(_ *testing.T, f *fixture) {
+			f.gitHub.pulls = f.gitHub.pulls[:2]
+		}},
+		"another replica has the repository": {polls: []time.Duration{0, time.Minute}, at: time.Minute, change: func(t *testing.T, f *fixture) {
+			t.Helper()
+			if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"the lease is lost during the poll": {polls: []time.Duration{0, time.Minute}, at: time.Minute, failing: true, change: func(t *testing.T, f *fixture) {
+			t.Helper()
+			f.gitHub.afterList = func() {
+				if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+					t.Error(err)
+				}
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.leftFix()
+			f.gitHub.pulls[0].Author = facts.Account{ID: 777, Login: "person"}
+			fixes := &fakeFixes{}
+			var logs bytes.Buffer
+			var passed time.Duration
+			start := time.Now()
+			f.options.Fixes, f.options.FixRepositories, f.options.Interval = fixes, []string{repository}, interval
+			f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			f.options.Now = func() time.Time { return start.Add(passed) }
+			watcher := controller.New(f.options)
+			for index, at := range test.polls {
+				passed = at
+				if index > 0 && test.change != nil {
+					test.change(t, f)
+				}
+				if err := watcher.Poll(t.Context()); (err != nil) != (index > 0 && test.failing) {
+					t.Fatalf("poll %d: %v", index, err)
+				}
+			}
+			passed = test.at
+			watcher.ProposeWaiting(t.Context())
+			if len(fixes.retired) != test.retired || strings.Contains(logs.String(), "fix left open, no poll confirmed it lately") != (test.retired == 0 && test.change == nil) {
+				t.Fatalf("retired %+v, logs %s", fixes.retired, logs.String())
+			}
+		})
+	}
+}
+
+func TestProposalsComeBeforeLeftovers(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.leftFix()
+	fixes := blockingFixes(1)
+	f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+	watcher := controller.New(f.options)
+	stop := working(t, watcher)
+	mustPoll(t, watcher)
+	if number := <-fixes.started; number != 7 {
+		t.Fatalf("a fix for %d began", number)
+	}
+	if f.gitHub.goneReads != 0 {
+		t.Fatal("a leftover was retired before the fix that waited")
+	}
+	fixes.release <- struct{}{}
+	stop()
+	watcher.ProposeWaiting(t.Context())
+	if len(fixes.retired) != 1 {
+		t.Fatalf("retired %+v", fixes.retired)
 	}
 }

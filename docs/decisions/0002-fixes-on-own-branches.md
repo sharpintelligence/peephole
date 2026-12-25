@@ -22,8 +22,8 @@ When fixes are switched on, peephole pushes the fix to a branch of its own, unde
 - A fix is never approved or merged by peephole: its pull request does not come from the update bot, so the checks of ADR 0001 refuse it like any other. A person merges it.
 - A fix whose bot pull request moved to a new commit is rebuilt on top of it.
 - peephole ends its work on an open fix that the bot's pull request left behind, once, with the reason at the top of the fix's description, written in the same request. It closes the fix when the bot's pull request moved to a commit with nothing to fix or was closed without a merge. It only marks the fix, and leaves it open, when the bot's pull request was merged without it, because the fix may then be the one thing that repairs the base branch.
-- A fix that is closed stays closed, whoever closed it, and a fix that carries the notice is left alone, open or not. peephole never reopens a pull request.
-- Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open.
+- A fix that is closed stays closed, whoever closed it, and a fix whose description starts with the notice is left alone, open or not. peephole never reopens a pull request.
+- Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open, with the time it was closed. Before one is closed for a commit with nothing to fix, GitHub must say that the bot's pull request is still open at that commit.
 - Fixes are off by default and need their own switch, repository list and credential.
 
 ## Options considered

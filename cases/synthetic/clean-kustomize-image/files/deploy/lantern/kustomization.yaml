@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shop
+resources:
+  - deployment.yaml
+images:
+  - name: lantern
+    newName: ghcr.io/acme-example/lantern
+    newTag: v1.8.3
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

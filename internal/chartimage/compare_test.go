@@ -204,3 +204,57 @@ func TestAChartThatOnlySpellsAnImageAnotherWay(t *testing.T) {
 		})
 	}
 }
+
+func TestATagWithoutANameWhereChartsShareADirectory(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stale     = "2.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"
+		belowName = "lantern: {image: {tag: 3.1.0}}"
+		lantern   = "{name: lantern, version: 3.2.0, repository: https://charts.example}"
+		crds      = "{name: lantern-crds, version: 3.2.0, repository: https://charts.example}"
+		shared    = "dependencies: [" + lantern + ", " + crds + "]"
+	)
+	old, next := chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own)
+	for name, test := range map[string]struct {
+		files []string
+		want  string
+	}{
+		"below its own name":           {[]string{shared, belowName}, stale},
+		"below each name":              {[]string{shared, "lantern: {image: {tag: 3.1.0}}\nlantern-crds: {image: {tag: 3.1.0}}"}, stale},
+		"two files of values":          {[]string{shared, belowName, "lantern: {image: {tag: 3.2.0}}"}, stale},
+		"the other one has an alias":   {[]string{"dependencies: [" + lantern + ", {name: other, alias: more, version: 1.0.0, repository: https://charts.example}]", belowName}, stale},
+		"an alias without text":        {[]string{"dependencies: [{name: lantern, alias: '', version: 3.2.0, repository: https://charts.example}, " + crds + "]", belowName}, stale},
+		"beside one application":       {[]string{shared, belowName, "kind: Application\nspec: {source: {path: deploy}}"}, stale},
+		"moved with the chart":         {[]string{shared, "lantern: {image: {tag: 3.2.0}}"}, ""},
+		"below the name of the other":  {[]string{shared, "lantern-crds: {image: {tag: 3.1.0}}"}, ""},
+		"at the top level":             {[]string{shared, "image: {tag: 3.1.0}"}, ""},
+		"other keys below the name":    {[]string{shared, "lantern: {sidecar: {image: {tag: 3.1.0}}}"}, ""},
+		"another image below the name": {[]string{shared, "lantern: {image: {repository: acme/other, tag: 3.1.0}}"}, ""},
+		"the name below the other":     {[]string{shared, "lantern-crds: {lantern: {image: {tag: 3.1.0}}}"}, ""},
+		"the name in an object":        {[]string{shared, "kind: Application\nspec: {source: {path: x, helm: {valuesObject: {lantern: {image: {tag: 3.1.0}}}}}}"}, ""},
+		"the name in a text":           {[]string{shared, "values: |\n  lantern: {image: {tag: 3.1.0}}\n"}, ""},
+		"the name is another's alias":  {[]string{"dependencies: [" + lantern + ", {name: other, alias: lantern, version: 1.0.0, repository: https://charts.example}]", belowName}, ""},
+		"it has an alias itself":       {[]string{"dependencies: [{name: lantern, alias: lamp, version: 3.2.0, repository: https://charts.example}, " + crds + "]", belowName}, ""},
+		"below its alias":              {[]string{"dependencies: [{name: lantern, alias: lamp, version: 3.2.0, repository: https://charts.example}, " + crds + "]", "lamp: {image: {tag: 3.1.0}}"}, ""},
+		"not among the dependencies":   {[]string{"dependencies: [" + crds + ", {name: other, version: 1.0.0, repository: https://charts.example}]", belowName}, ""},
+		"another chart is installed":   {[]string{shared, belowName, "helmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]"}, ""},
+		"another in the same file":     {[]string{shared + "\n---\nhelmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]", belowName}, ""},
+		"a vendored one beside it":     {[]string{"dependencies: [" + lantern + ", {name: other, version: 1.0.0}]", belowName}, stale},
+		"a vendored one, at the top":   {[]string{"dependencies: [" + lantern + ", {name: other, version: 1.0.0}]", "image: {tag: 3.1.0}"}, ""},
+		"a vendored one has its name":  {[]string{"dependencies: [" + lantern + ", " + crds + ", {name: other, alias: lantern, version: 1.0.0}]", belowName}, ""},
+		"one with only a name":         {[]string{"dependencies: [" + lantern + ", " + crds + ", {name: other, alias: lantern}]", belowName}, ""},
+		"no wrapper":                   {[]string{"helmCharts: [{name: lantern, version: 3.2.0, repo: https://charts.example}, {name: other, version: 1.0.0, repo: https://charts.example}]", belowName}, ""},
+		"a wrapper in a text":          {[]string{"a: |\n  " + shared + "\n", belowName}, ""},
+		"two wrappers":                 {[]string{"dependencies: [" + lantern + "]", belowName, "dependencies: [" + crds + "]"}, ""},
+		"two applications":             {[]string{shared, belowName, "kind: Application\nspec: {source: {path: a}}\n---\nkind: Application\nspec: {source: {path: b}}"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if found, why := compare(old, next, test.files...); found != test.want || why != "" {
+				t.Errorf("stale = %q, want %q, not compared: %q", found, test.want, why)
+			}
+		})
+	}
+}

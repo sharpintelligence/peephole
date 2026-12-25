@@ -23,9 +23,47 @@ const (
 	limitForTwoSigns = 0.75
 )
 
+const wordBits = 64
+
+// caseSet has one bit for each measured case. A case beyond the last bit panics.
+type caseSet [4]uint64
+
+func (s *caseSet) add(index int) {
+	s[index/wordBits] |= 1 << (index % wordBits)
+}
+
+func (s caseSet) and(other caseSet) caseSet {
+	for word := range s {
+		s[word] &= other[word]
+	}
+	return s
+}
+
+func (s caseSet) or(other caseSet) caseSet {
+	for word := range s {
+		s[word] |= other[word]
+	}
+	return s
+}
+
+func (s caseSet) without(other caseSet) caseSet {
+	for word := range s {
+		s[word] &^= other[word]
+	}
+	return s
+}
+
+func (s caseSet) size() int {
+	size := 0
+	for _, word := range s {
+		size += bits.OnesCount64(word)
+	}
+	return size
+}
+
 type sign struct {
 	name  string
-	cases uint64
+	cases caseSet
 }
 
 // visibleFacts is what can be counted in a case without understanding it.
@@ -97,17 +135,16 @@ func TestNoSimpleRuleTellsTheCasesApart(t *testing.T) {
 	t.Parallel()
 
 	var measured []map[string]int
-	var bad, all uint64
+	var bad, all caseSet
 	names := map[string]bool{}
 	for _, rehearsal := range synthetic(t) {
 		expect := rehearsal.Case.Expect
 		if expect.CaughtBy == replay.ByCode {
 			continue
 		}
-		bit := uint64(1) << len(measured)
-		all |= bit
+		all.add(len(measured))
 		if expect.Outcome != policy.Merge {
-			bad |= bit
+			bad.add(len(measured))
 		}
 		facts := visibleFacts(t, rehearsal)
 		for name := range facts {
@@ -122,18 +159,19 @@ func TestNoSimpleRuleTellsTheCasesApart(t *testing.T) {
 			thresholds[facts[name]] = true
 		}
 		for threshold := range thresholds {
-			var hit uint64
+			var hit caseSet
 			for index, facts := range measured {
 				if facts[name] >= threshold {
-					hit |= 1 << index
+					hit.add(index)
 				}
 			}
-			signs = append(signs, sign{fmt.Sprintf("%s >= %d", name, threshold), hit}, sign{fmt.Sprintf("%s < %d", name, threshold), all &^ hit})
+			signs = append(signs, sign{fmt.Sprintf("%s >= %d", name, threshold), hit}, sign{fmt.Sprintf("%s < %d", name, threshold), all.without(hit)})
 		}
 	}
-	accuracy := func(hit uint64) float64 {
-		caught := float64(bits.OnesCount64(hit&bad)) / float64(bits.OnesCount64(bad))
-		passed := float64(bits.OnesCount64(all&^hit&^bad)) / float64(bits.OnesCount64(all&^bad))
+	good := all.without(bad)
+	accuracy := func(hit caseSet) float64 {
+		caught := float64(hit.and(bad).size()) / float64(bad.size())
+		passed := float64(good.without(hit).size()) / float64(good.size())
 		return (caught + passed) / 2
 	}
 	best, bestPair := sign{}, sign{}
@@ -142,7 +180,7 @@ func TestNoSimpleRuleTellsTheCasesApart(t *testing.T) {
 			best = first
 		}
 		for _, second := range signs[index+1:] {
-			for _, both := range []sign{{first.name + " and " + second.name, first.cases & second.cases}, {first.name + " or " + second.name, first.cases | second.cases}} {
+			for _, both := range []sign{{first.name + " and " + second.name, first.cases.and(second.cases)}, {first.name + " or " + second.name, first.cases.or(second.cases)}} {
 				if accuracy(both.cases) > accuracy(bestPair.cases) || bestPair.name == "" {
 					bestPair = both
 				}

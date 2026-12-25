@@ -164,7 +164,7 @@ rules:
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already). Nothing counts as newer for such a tag then. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
-| `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule, see [below](#modules-that-are-not-built). Off by default. |
+| `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module or action changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
@@ -172,7 +172,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 - `datasources`: `docker` for images, `go` for Go modules and `github-actions` for actions. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
 - [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
-- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built).
+- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules is not on `github.com` or publishes no GitHub releases, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
@@ -231,6 +231,8 @@ A new version of these images still goes to a person, because there are no relea
 
 For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
+Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository, and every other module needs a person; see [Go modules](architecture.md#go-modules).
+
 The policy version in the log and in comments is the SHA-256 of the file.
 
 ### Modules that are not built
@@ -241,7 +243,9 @@ Many Go modules only take part in choosing versions. `go.sum` has no hash of the
 unbuilt_modules_need_no_rule: [acme/shop]
 ```
 
-**List a repository only if nothing in its CI or its release build adds hashes to `go.sum`.** `go get`, `go mod tidy` and `go build -mod=mod` do. A build that runs one of them can compile a module that no rule allowed, and the checks are green. peephole cannot see this. `go mod tidy -diff` and `go mod download` are safe.
+With [reviews](runners.md), such a module also needs no release notes in a listed repository: no reviewer reads what upstream wrote about it, wherever it is published. The reviewer is told that it is not built.
+
+**List a repository only if nothing in its CI or its release build adds hashes to `go.sum`.** `go get`, `go mod tidy` and `go build -mod=mod` do. A build that runs one of them can compile a module that no rule allowed and whose release notes nobody read, and the checks are green. peephole cannot see this. `go mod tidy -diff` and `go mod download` are safe.
 
 ## Keep the digest through the soak
 

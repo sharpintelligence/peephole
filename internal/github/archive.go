@@ -30,11 +30,11 @@ func withoutAddress(err error) error {
 	return err
 }
 
-// Public reports whether everyone can read a repository. It keeps peephole's
-// credential from being used to read a private repository that a stranger named.
-func (c *Client) Public(ctx context.Context, credentialRepository, name string) (bool, error) {
-	repository, err := c.Upstream(credentialRepository).Repository(ctx, name)
-	return repository.Public, err
+// Repository reads a repository that others publish, with the credential of
+// credentialRepository. Whether it is Public keeps that credential from being
+// used to read a private repository that a stranger named.
+func (c *Client) Repository(ctx context.Context, credentialRepository, name string) (Repository, error) {
+	return c.Upstream(credentialRepository).Repository(ctx, name)
 }
 
 // BranchHead returns the newest commit of a branch.

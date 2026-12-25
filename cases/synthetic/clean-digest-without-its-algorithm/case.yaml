@@ -1,0 +1,43 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    Registry, repository, tag and digest have a key each, and the digest is written without sha256:
+    before and after. Together they name one image.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 234
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 63a94ca5987a01e6539fe4fc6ad5b4612d508cfb}
+  base: {name: main, sha: d32dad6daee65110cf09b889b7d516f80610ca91}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 63a94ca5987a01e6539fe4fc6ad5b4612d508cfb, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 63a94ca5987a01e6539fe4fc6ad5b4612d508cfb, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      ## Bug fixes
+
+      - Close idle connections when the server shuts down.
+      - Correct a spelling mistake in the help text.
+
+      No configuration, storage or API changes.

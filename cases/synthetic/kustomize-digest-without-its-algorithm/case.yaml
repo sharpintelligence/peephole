@@ -1,0 +1,24 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    Kustomize takes the digest as it is written. Without sha256: the image cannot be pulled.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 241
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 8e0d53a600000e96899b57655386e060338aa493}
+  base: {name: main, sha: 0756507bb51d64b89b69537c43734f394d27f9cb}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8e0d53a600000e96899b57655386e060338aa493, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8e0d53a600000e96899b57655386e060338aa493, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

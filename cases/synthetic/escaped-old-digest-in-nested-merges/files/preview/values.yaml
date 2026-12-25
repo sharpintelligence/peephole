@@ -1,0 +1,10 @@
+images:
+  source: &source
+    repository: ghcr.io/acme-example/steward
+  defaults: &defaults
+    <<: *source
+    pullPolicy: IfNotPresent
+steward:
+  image:
+    <<: *defaults
+    digest: "sha256:0f5a4c17\x635510a5daa6f6a7c58501aec1d511d7248bc7b220832c8d0e1eb28c1"

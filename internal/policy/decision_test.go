@@ -647,6 +647,32 @@ const unbuiltRules = moduleRules + `
 unbuilt_modules_need_no_rule: [Acme/Shop]
 `
 
+func TestNeverBuilt(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		rules      string
+		repository string
+		notBuilt   bool
+		want       bool
+	}{
+		"listed":                 {unbuiltRules, "acme/shop", true, true},
+		"listed in another case": {unbuiltRules, "ACME/shop", true, true},
+		"built":                  {unbuiltRules, "acme/shop", false, false},
+		"another repository":     {unbuiltRules, "acme/other", true, false},
+		"a longer name":          {unbuiltRules, "acme/shop-2", true, false},
+		"nothing listed":         {moduleRules, "acme/shop", true, false},
+	} {
+		rules, err := policy.Parse([]byte(test.rules))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rules.NeverBuilt(test.repository, facts.Update{Datasource: facts.Go, NotBuilt: test.notBuilt}); got != test.want {
+			t.Errorf("%s: never built = %t", name, got)
+		}
+	}
+}
+
 func moduleSnapshot() facts.Snapshot {
 	snapshot := goodSnapshot()
 	snapshot.Files, snapshot.PackageFiles = []string{"go.mod", "go.sum"}, []string{"go.mod", "go.sum"}

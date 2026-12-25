@@ -2,6 +2,7 @@ package pinfix
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -233,7 +234,7 @@ func TestPlanTheFixThatWasMadeByHandForHelmWereItNotSigned(t *testing.T) {
 		Download:  Download{Repository: "helm/helm", Tag: "v4.3.3", Asset: "helm-v4.3.3-linux-arm64.tar.gz"},
 		Checksums: github.Asset{Name: "helm-v4.3.3-linux-arm64.tar.gz.sha256", URL: helmARM64 + ".sha256"},
 	}
-	if evidence := proposal.Resolutions[0].Evidence; len(evidence) != 2 || evidence[1] != want {
+	if evidence := proposal.Resolutions[0].Evidence; len(evidence) != 2 || !reflect.DeepEqual(evidence[1], want) {
 		t.Fatalf("evidence = %+v", evidence)
 	}
 }

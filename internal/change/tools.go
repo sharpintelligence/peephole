@@ -79,7 +79,7 @@ func toolProblem(from, to place, input string, old, next *yaml.Node) string {
 	case old == nil || len(from.owner[withKey].Content) != len(to.owner[withKey].Content):
 		return fmt.Sprintf("the inputs around %s are not the same as before, so its old value is not known", input)
 	case before == nil || after == nil:
-		return fmt.Sprintf("%s goes to an action that is not named by its full commit hash before and after", input)
+		return input + " goes to an action that is not named by its full commit hash before and after"
 	case before[1] != after[1]:
 		return fmt.Sprintf("%s went to %s before and goes to %s now", input, before[1], after[1])
 	case sameInputTwice(from.owner[withKey], input) || sameInputTwice(to.owner[withKey], input):

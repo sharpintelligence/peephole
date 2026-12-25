@@ -179,7 +179,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 ### Release sources
 
-A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes GitHub releases, as these do:
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do:
 
 ```yaml
 release_sources:
@@ -193,17 +193,21 @@ release_sources:
     repository: redis/redis
     image_tag: "{version}-alpine"
     release_tag: "{version}"
+  - image: codeberg.org/forgejo/forgejo
+    repository: forgejo/forgejo
+    forgejo: codeberg.org
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
-| `repository` | `owner/name` of a public GitHub repository |
+| `repository` | `owner/name` of a public repository: on GitHub, or with `forgejo` on that server |
+| `forgejo` | Optional. The host of the [Forgejo server](#sources-on-a-forgejo-server) that has the repository, such as `codeberg.org`. Without it the repository is on GitHub. |
 | `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
 
-The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
+The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` asks neither GitHub nor a Forgejo server. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
 peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
@@ -229,9 +233,24 @@ release_sources:
 
 A new version of these images still goes to a person, because there are no release notes for it.
 
+#### Sources on a Forgejo server
+
+With `forgejo`, peephole reads the repository, its git tags and its releases from the API of that server, `https://<host>/api/v1`, and from nowhere else. Everything above applies unchanged: the same range of versions, the same reasons for a person, and git tags as proof of a rebuild. Only entries in this list are read this way. An image on a Forgejo server's registry gets no source by itself, as one on `ghcr.io` does.
+
+- **The host is believed like the repository is**, because the reviewer reads what it serves. Name only a server whose operator you would believe about this image, and check that the repository there belongs to the image.
+- **The host is a name and nothing else:** lowercase letters, digits, hyphens and dots, such as `codeberg.org`. A scheme, a port, a path, an IP address or `github.com` is refused when the policy is loaded. So a server on another port, or below a path such as `example.org/git`, cannot be a source.
+- **No credentials are sent**, so the repository must be readable without signing in. There is no setting for a token.
+- **Redirects are not followed.** A server redirects after a repository was renamed or moved. `serve` then refuses to start, and while it runs the update goes to a person. Write the new name into the policy once you have checked it.
+- **Only HTTPS and public addresses.** A server in your own network, or one that resolves to a private address, cannot be reached. Proxy settings are ignored.
+- **What the server says is compared with what was asked:** the name of the repository, the tag of each release and the form of each git tag. Anything else counts as incomplete, and nothing is decided on it. A link to release notes that the reviewer cites is built from the host, the repository and the tag in the policy and never taken from the answer.
+
+`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs one request for the repository, up to four for its tags and one for each release in between. A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+
+Forgejo is the only kind of server read this way. Gitea is not, and neither are release notes that a project keeps on a web page or in the text of its tags.
+
 For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
-Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository, and every other module needs a person; see [Go modules](architecture.md#go-modules).
+Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository on GitHub, and every other module needs a person, as does an action or a module on a Forgejo server; see [Go modules](architecture.md#go-modules).
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

@@ -37,6 +37,7 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `policy` | Compiled checks, policy file, decisions |
 | `review` | Verdict schema, review questions, the bundle a reviewer gets |
 | `material` | Collects the diff, release notes and mentions for that bundle |
+| `forgejo` | Reads the repository, tags and releases of a [release source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), without credentials |
 | `runnerapi` | HTTP interface for runners |
 | `merger` | Asks doorstep to [merge](merging.md) and sorts its answers |
 | `pinfix` | Finds checksums an update left behind, works out the new ones from the release's signed checksum file, and proposes the [fix](fixes.md) |

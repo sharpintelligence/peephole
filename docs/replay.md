@@ -149,7 +149,7 @@ release_notes:
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |
 | `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already): each with `tag`, if peephole once saw the registry without it `absent_at`, and if the registry's list says when it received the tag's content `uploaded_at`), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). |
 | `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`. The soak starts here, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. |
-| `release_notes` | GitHub releases of the [source repositories](configuration.md#release-sources) between the two versions |
+| `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
@@ -180,6 +180,7 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 - The title and the draft state are those it had. The description is left out.
 - The base is the commit the branch started from, not a later one.
 - Release notes that may have been touched later are left out, because GitHub does not show the earlier text.
+- The releases and tags of a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server) are left out altogether, and the server is not asked: it does not say when notes were last changed. `gaps` names the source. Add its releases to `release_notes` and its other tags to `bare_tags` as they were then.
 - Each tag counts as seen with the pinned digest from the push until then, if it still serves it today.
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.

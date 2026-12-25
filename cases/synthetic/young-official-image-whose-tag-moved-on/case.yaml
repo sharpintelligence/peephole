@@ -1,0 +1,35 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [soaking]
+  why: >-
+    While the tag of the official image served the pinned digest, Docker Hub dated it fifteen days
+    back. The tag has moved on since, and the registry's date is about what a tag serves now. So the
+    soak counts from the bot's push six days ago.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 257
+  title: "Update plainos:24.04 Docker digest to 1186ed2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: 872182f5c6bc994dc539f748641c72d2b38fc966}
+  base: {name: main, sha: 966f9c385ee872f3902b9f050370b3625120b4f8}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 872182f5c6bc994dc539f748641c72d2b38fc966, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-14T07:00:00Z, action: branch_creation, after: 872182f5c6bc994dc539f748641c72d2b38fc966, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "plainos"
+    version: "24.04"
+    digest: sha256:1186ed26dc9c50c6fa38c33a90b37740ba8562a0cdf7ef078de5c5037d8d5ee4
+    availability: available
+    serves: sha256:07b816dab532619d84f25673645e70a60b9783615ccb054742dfcee44df31a4a
+    sightings:
+      - {digest: sha256:1186ed26dc9c50c6fa38c33a90b37740ba8562a0cdf7ef078de5c5037d8d5ee4, first_seen_at: 2026-05-14T08:00:00Z, last_seen_at: 2026-05-17T08:00:00Z, pushed_at: 2026-05-05T12:00:00Z}
+      - {digest: sha256:07b816dab532619d84f25673645e70a60b9783615ccb054742dfcee44df31a4a, first_seen_at: 2026-05-17T09:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

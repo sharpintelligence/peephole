@@ -177,7 +177,7 @@ Pros:
 Cons:
 - pypi.org could misstate a time. It could misstate a hash as well.
 - Rests on one request; nothing peephole saw itself confirms it.
-- A new kind of trust. In [0004](0004-a-pushed-pin-dates-its-digest.md) a date that a registry reports can only delay a soak: the start still rests on peephole's own sighting or on GitHub's record of a push, and a soak that rests on a registry's date alone is option D there, which was rejected. Here the registry's date also starts the soak.
+- More of a trust that [0004](0004-a-pushed-pin-dates-its-digest.md) keeps narrow. There a registry's date starts a soak only for the official images of Docker Hub, and only together with peephole's own sighting of the content; for every other image it can only delay. Here the registry's date starts the soak of every package, and nothing peephole saw stands beside it.
 
 #### G. At peephole's first sighting, or the registry's time if later
 
@@ -188,7 +188,7 @@ Cons:
 - Every lock-only update waits a full soak after it is proposed, however old the release, which is the false wait 0004 removed for digests.
 - People learn to ignore `soaking`.
 
-Option F was chosen: the reason Go modules count from the first sighting, a date the publisher writes, does not apply to PyPI. It goes further than 0004, which lets a registry's date delay a soak and never start one. The reasons 0004 gives against such a date are that publishers write the dates of images and that most registries report none; pypi.org sets the upload time itself and reports it for every file.
+Option F was chosen: the reason Go modules count from the first sighting, a date the publisher writes, does not apply to PyPI. It goes further than 0004, which lets a registry's date start a soak only for the official images of Docker Hub. The reasons 0004 gives against such a date elsewhere are that publishers write the dates of images, that a repository can be private before it is opened, and that most registries report no time for a tag; pypi.org sets the upload time itself and reports it for every file, and a file there is public from its upload.
 
 ### How an operator allows Python updates
 

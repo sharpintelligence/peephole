@@ -169,10 +169,11 @@ var (
 	}
 	// packageFiles and lockFiles name what package managers read. Every other
 	// file that is not YAML or a Dockerfile needs a person as well; these lists
-	// give them a clear reason and cover those that are YAML.
+	// give them a clear reason and cover those that are YAML. lockFiles holds
+	// the lock files that no check reads; go.sum has a check and is not among them.
 	packageFiles = []string{
 		"**/package.json", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/.yarnrc*",
-		"**/deno.json*", "**/go.mod", "**/go.work", "**/cargo.toml",
+		"**/deno.json*", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml",
 		"**/pyproject.toml", "**/pipfile", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
 		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/meta.yaml",
 		"**/gemfile", "**/*.gemspec", "**/composer.json", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml",
@@ -182,7 +183,7 @@ var (
 		"**/vendor/modules.txt", "**/flake.nix", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
 	}
 	lockFiles = []string{
-		"**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock*", "**/deno.lock", "**/go.sum", "**/go.work.sum", "**/cargo.lock",
+		"**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock*", "**/deno.lock", "**/cargo.lock",
 		"**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile.lock", "**/pixi.lock", "**/gemfile.lock", "**/composer.lock", "**/gradle.lockfile", "**/packages.lock.json",
 		"**/mix.lock", "**/pubspec.lock", "**/package.resolved", "**/podfile.lock", "**/stack.yaml.lock", "**/mise.lock", "**/flake.lock", "**/.terraform.lock.hcl",
 	}

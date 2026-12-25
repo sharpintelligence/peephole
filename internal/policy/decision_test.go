@@ -410,12 +410,12 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 	)
 	for wording, files := range map[string][]string{
 		anyPackageFile: {
-			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "go.mod", "go.work", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
+			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "go.mod", "go.sum", "go.work", "go.work.sum", "services/api/go.sum", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
 			"requirements/base.txt", "constraints.txt", "environment.yml", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "pubspec.yaml", "ansible/requirements.yml",
 			".pre-commit-config.yaml", "mise.toml", ".tool-versions", "vendor/modules.txt", "flake.nix", "main.tf", "Gemfile", "PYPROJECT.TOML",
 		},
 		lockFile: {
-			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "go.sum", "go.work.sum", "native/Cargo.lock", "uv.lock", "services/api/uv.lock",
+			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "native/Cargo.lock", "uv.lock", "services/api/uv.lock",
 			"UV.LOCK", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json", "mix.lock", "pubspec.lock", "Package.resolved",
 			"Podfile.lock", "stack.yaml.lock", "mise.lock", "flake.lock", ".terraform.lock.hcl",
 		},

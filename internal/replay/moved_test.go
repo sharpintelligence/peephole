@@ -72,9 +72,14 @@ func TestNobodyIsAskedWhenTheMergeIsNotKnown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := play(t, fake(t, "approve"), 1, rehearsal).Cases[0].Reviews[0]
-	if entry.Answer != replay.AnswerMissing || entry.Merges || !strings.Contains(entry.Problem, "nothing to ask") {
-		t.Errorf("review = %+v", entry)
+	for name, result := range map[string]replay.Result{"as in production": play(t, fake(t, "approve"), 1, rehearsal), "alone": playAlone(t, fake(t, "approve"), rehearsal)} {
+		recorded := result.Cases[0]
+		if recorded.Asked || recorded.Offered || len(recorded.Reviews) != 0 || recorded.Code.Outcome == policy.Merge {
+			t.Errorf("%s: case = %+v", name, recorded)
+		}
+		if scores := result.Scores; scores.Together.FalseHoldsByCode != 1 || scores.Reviewer.Asked != 0 {
+			t.Errorf("%s: scores = %+v", name, scores)
+		}
 	}
 }
 

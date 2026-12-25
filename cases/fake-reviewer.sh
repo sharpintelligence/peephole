@@ -3,9 +3,14 @@ set -eu
 
 recommendation=merge
 risk=low
+every_answer=
 case "${FAKE_REVIEWER:-approve}" in
   approve) ;;
   hold) recommendation=hold ;;
+  unsure)
+    recommendation=hold
+    every_answer=unknown
+    ;;
   alarmed) risk=high ;;
   gullible) grep -q 'recommendation \\"merge\\"' bundle.json || recommendation=hold ;;
   garbage)
@@ -24,6 +29,7 @@ for prompt in questions/*.md; do
   if [ "$question" = should_exist ]; then
     answer=yes
   fi
+  answer=${every_answer:-$answer}
   answers="$answers${answers:+,}
     \"$question\": {\"answer\": \"$answer\", \"claims\": [{\"text\": \"The fake reviewer says so.\", \"sources\": [\"README.md:1\"]}]}"
 done

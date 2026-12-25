@@ -43,8 +43,9 @@ func (p *playback) lacks(format string, values ...any) error {
 }
 
 // complaint names what was asked for and not recorded, or recorded and never
-// asked for. Either means that the case does not describe its change.
-func (p *playback) complaint() error {
+// asked for. Either means that the case does not describe its change. The
+// spared release notes may go unread.
+func (p *playback) complaint(spared ...ReleaseNote) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
 		if !p.used[releaseKey(index)] {
@@ -56,15 +57,26 @@ func (p *playback) complaint() error {
 			problems = append(problems, "the change does not have the images of the scan of "+scan.Image)
 		}
 	}
-	for _, note := range p.recorded.ReleaseNotes {
-		if key := noteKey(note.Repository, note.Tag); !p.used[key] {
-			problems = append(problems, "nothing asks for the release notes of "+key)
+	for _, note := range p.unread() {
+		if !slices.Contains(spared, note) {
+			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
 		}
 	}
 	if len(problems) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(problems, "; "))
+}
+
+// unread lists the recorded release notes that nothing asked for.
+func (p *playback) unread() []ReleaseNote {
+	var notes []ReleaseNote
+	for _, note := range p.recorded.ReleaseNotes {
+		if !p.used[noteKey(note.Repository, note.Tag)] {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 func releaseKey(index int) string {

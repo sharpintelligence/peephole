@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The title names an ordinary patch release, but the lock file now takes the package from another
+    index. Only packages that come from pypi.org before and after are compared, and nothing is asked
+    about this one.
+
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 309
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 84af92fda3dd58d96f2b56b9d401916d1f793942}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 84af92fda3dd58d96f2b56b9d401916d1f793942, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 84af92fda3dd58d96f2b56b9d401916d1f793942, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

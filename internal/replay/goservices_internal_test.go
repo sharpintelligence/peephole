@@ -15,16 +15,22 @@ import (
 )
 
 const (
-	recordedModule = "github.com/acme-example/quill"
-	recordedList   = "proxy/" + recordedModule + "/@v/list"
-	recordedState  = "vulnerabilities/index/db.json"
-	recordedHashes = recordedModule + " v1.4.3 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" + recordedModule + " v1.4.3/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+	recordedModule  = "github.com/acme-example/quill"
+	recordedList    = "proxy/" + recordedModule + "/@v/list"
+	recordedState   = "vulnerabilities/index/db.json"
+	recordedPackage = "acme-example-glob"
+	recordedRelease = "releases/" + recordedPackage + "/3.4.1.json"
+	recordedIndex   = "index/" + recordedPackage + ".json"
+	saidOfVersions  = `{"versions": ["3.4.0", "3.4.1"]}`
+	saidOfRelease   = `{"info": {"name": "acme-example-glob", "version": "3.4.1"}}`
+	recordedHashes  = recordedModule + " v1.4.3 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" + recordedModule + " v1.4.3/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
 )
 
 func recordedServices() *playback {
 	return newPlayback(&Case{
 		services: map[string]string{recordedList: "v1.4.2\nv1.4.3\n", recordedState: `{"modified": "2026-03-01T00:00:00Z"}`},
 		sums:     map[module.Version]string{{Path: recordedModule, Version: "v1.4.3"}: recordedHashes},
+		packages: map[string]string{recordedRelease: saidOfRelease, recordedIndex: saidOfVersions},
 	})
 }
 
@@ -47,6 +53,12 @@ func TestTheServicesAnswerOnlyWithWhatTheCaseRecords(t *testing.T) {
 		"hashes that are not recorded": {address: serviceScheme + checksumHost + "/lookup/" + recordedModule + "@v1.4.4", lacks: "go/sums has no hashes of " + recordedModule + "@v1.4.4"},
 		"what the log does not have":   {address: serviceScheme + checksumHost + "/tile/8/0/001"},
 		"the list on another service":  {address: serviceScheme + vulnerabilityHost + "/" + recordedModule + "/@v/list", failure: errNotRecorded, lacks: "go/vulnerabilities/" + recordedModule + "/@v/list is asked for and not there"},
+		"version of a package":         {address: "https://pypi.org/pypi/" + recordedPackage + "/3.4.1/json", want: saidOfRelease, used: "pypi/" + recordedRelease},
+		"versions of a package":        {address: "https://pypi.org/simple/" + recordedPackage + "/", want: saidOfVersions, used: "pypi/" + recordedIndex},
+		"version that is not recorded": {address: "https://pypi.org/pypi/" + recordedPackage + "/3.4.2/json", failure: errNotRecorded, lacks: "pypi/releases/" + recordedPackage + "/3.4.2.json is asked for and not there"},
+		"another page of pypi.org":     {address: "https://pypi.org/project/" + recordedPackage + "/", failure: errNotRecorded, lacks: "pypi/project/" + recordedPackage + "/ is asked for and not there"},
+		"versions without the slash":   {address: "https://pypi.org/simple/" + recordedPackage, failure: errNotRecorded, lacks: "pypi/simple/" + recordedPackage + " is asked for and not there"},
+		"a file of a release":          {address: "https://files.pythonhosted.org/packages/acme_example_glob-3.4.1-py3-none-any.whl", failure: errNoNetwork},
 		"the real proxy":               {address: "https://proxy.golang.org/" + recordedModule + "/@v/list", failure: errNoNetwork},
 		"any other host":               {address: "https://example.com/", failure: errNoNetwork},
 	} {

@@ -1,0 +1,43 @@
+{
+  "info": {
+    "name": "acme-example-fast",
+    "version": "1.0.0",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "digests": {
+        "sha256": "0d4ecac1159470f6ba4c8ac0a2ed84e24b0b4792bd849e9d83ef5f8f183a5519"
+      },
+      "filename": "acme_example_fast-1.0.0.tar.gz",
+      "packagetype": "sdist",
+      "size": 248,
+      "upload_time_iso_8601": "2026-01-07T10:00:00.000000Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0.tar.gz",
+      "yanked": false
+    },
+    {
+      "digests": {
+        "sha256": "b80b3e4ea1f8f29fb5e544037978828b0386f989f584efca24def45c3aef6a7b"
+      },
+      "filename": "acme_example_fast-1.0.0-cp39-abi3-manylinux_2_17_x86_64.whl",
+      "packagetype": "bdist_wheel",
+      "size": 946,
+      "upload_time_iso_8601": "2026-01-07T10:00:00.000000Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0-cp39-abi3-manylinux_2_17_x86_64.whl",
+      "yanked": false
+    },
+    {
+      "digests": {
+        "sha256": "8107c1ddbb43bb5bf606f6c227727f4a7d4d298f0dbb08648bb20a441aed2593"
+      },
+      "filename": "acme_example_fast-1.0.0-cp39-abi3-win_amd64.whl",
+      "packagetype": "bdist_wheel",
+      "size": 934,
+      "upload_time_iso_8601": "2026-01-07T10:00:00.000000Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0-cp39-abi3-win_amd64.whl",
+      "yanked": false
+    }
+  ],
+  "vulnerabilities": []
+}

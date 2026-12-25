@@ -510,6 +510,9 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 		"Go modules under a rule for them": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "tools/go.sum"
 		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, go]") }, "it changes Go modules, and capture cannot record"},
+		"a lock file of uv under a rule for its packages": {func(r recordedGitHub) {
+			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "services/api/uv.lock"
+		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, pypi]") }, "it changes a uv.lock file, and capture cannot record what pypi.org said"},
 		"no files":  {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
 		"no checks": {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
 		"other commit": {func(r recordedGitHub) {

@@ -1,0 +1,22 @@
+diff --git a/services/api/uv.lock b/services/api/uv.lock
+index db4dc15..10d16b8 100644
+--- a/services/api/uv.lock
++++ b/services/api/uv.lock
+@@ -30,12 +30,13 @@ wheels = [
+ 
+ [[package]]
+ name = "acme-example-fast"
+-version = "1.0.0"
++version = "1.1.0"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0.tar.gz", hash = "sha256:0d4ecac1159470f6ba4c8ac0a2ed84e24b0b4792bd849e9d83ef5f8f183a5519", size = 248, upload-time = "2026-01-07T10:00:00Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.1.0.tar.gz", hash = "sha256:99e8bbe3d0a1af49b4f6edf1ffd8925e2d0872979f772f413bb90bc32fbdc9eb", size = 248, upload-time = "2026-03-03T10:00:00.04Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0-cp39-abi3-manylinux_2_17_x86_64.whl", hash = "sha256:b80b3e4ea1f8f29fb5e544037978828b0386f989f584efca24def45c3aef6a7b", size = 946, upload-time = "2026-01-07T10:00:00Z" },
+-    { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:8107c1ddbb43bb5bf606f6c227727f4a7d4d298f0dbb08648bb20a441aed2593", size = 934, upload-time = "2026-01-07T10:00:00Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.1.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:34e94fdf1318bef20d66d949021d2e12af5646dabdaa9914fdb734ab3a0b567b", size = 942, upload-time = "2026-05-31T12:00:00Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.1.0-cp39-abi3-manylinux_2_17_x86_64.whl", hash = "sha256:85524859884c36829c40b79a77a9be6b729f3b5a9af5cd46c108049b3771f2b7", size = 946, upload-time = "2026-03-03T10:00:00.04Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_fast-1.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:930b6c10564c078c10fc5abb6146b1a9397e121b8b2b2a085b475fa6cf7cbc70", size = 934, upload-time = "2026-03-03T10:00:00.04Z" },
+ ]
+ 
+ [[package]]

@@ -1,0 +1,32 @@
+{
+  "info": {
+    "name": "acme-example-brace",
+    "version": "2.1.0",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "digests": {
+        "sha256": "c7e9a48b9347c4801eff7174dfaa15bddbd4693b4e9a9ddb82e8c153513e9ff0"
+      },
+      "filename": "acme_example_brace-2.1.0.tar.gz",
+      "packagetype": "sdist",
+      "size": 253,
+      "upload_time_iso_8601": "2026-02-20T11:00:00.000001Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_brace-2.1.0.tar.gz",
+      "yanked": false
+    },
+    {
+      "digests": {
+        "sha256": "a710fed465812329f1beb0d2ae0b7bd32f735761dd1de91ddea1dfd091abea17"
+      },
+      "filename": "acme_example_brace-2.1.0-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "size": 937,
+      "upload_time_iso_8601": "2026-02-20T11:00:00.000001Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_brace-2.1.0-py3-none-any.whl",
+      "yanked": false
+    }
+  ],
+  "vulnerabilities": []
+}

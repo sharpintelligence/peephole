@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible, soaking]
+  why: >-
+    The release is three months old, but one of the wheels the lock file names was uploaded to it
+    yesterday. The soak counts from the latest upload among the named files. No release notes of
+    packages are collected yet, so a person looks as well.
+
+as_of: 2026-06-01T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 304
+  title: "Update dependency acme-example-fast to v1.1.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-fast, sha: 506a559032eb7184563a759ff853e9ff29bfe74e}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 506a559032eb7184563a759ff853e9ff29bfe74e, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 506a559032eb7184563a759ff853e9ff29bfe74e, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

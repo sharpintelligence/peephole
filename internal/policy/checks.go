@@ -167,21 +167,29 @@ var (
 		"**/*.sops.*", "**/*.sops", "**/.sops.yaml", "**/.sops.yml", "**/*.enc", "**/*.enc.*", "**/*.encrypted", "**/*.age", "**/*.gpg",
 		"**/*.asc", "**/*.pem", "**/*.key", "**/*sealedsecret*", "**/*sealed-secret*", "**/*vault.yml", "**/*vault.yaml", "**/.env", "**/.env.*",
 	}
-	// packageFiles name what package managers read. Every other file that is
-	// not YAML or a Dockerfile needs a person as well; this list gives these
-	// a clear reason and covers those that are YAML.
+	// packageFiles and lockFiles name what package managers read. Every other
+	// file that is not YAML or a Dockerfile needs a person as well; these lists
+	// give them a clear reason and cover those that are YAML. lockFiles holds
+	// the lock files that no check reads; go.sum has a check and is not among them.
 	packageFiles = []string{
-		"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/yarn.lock", "**/.yarnrc*",
-		"**/bun.lock*", "**/deno.json*", "**/deno.lock", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml", "**/cargo.lock",
-		"**/pyproject.toml", "**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile", "**/pipfile.lock", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
-		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/pixi.lock", "**/meta.yaml",
-		"**/gemfile", "**/gemfile.lock", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml", "**/gradle.lockfile",
-		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
-		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
-		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
-		"**/vendor/modules.txt", "**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+		"**/package.json", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/.yarnrc*",
+		"**/deno.json*", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml",
+		"**/pyproject.toml", "**/pipfile", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
+		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/meta.yaml",
+		"**/gemfile", "**/*.gemspec", "**/composer.json", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml",
+		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/directory.packages.props", "**/mix.exs",
+		"**/pubspec.yaml", "**/package.swift", "**/podfile", "**/cabal.project*",
+		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/.tool-versions",
+		"**/vendor/modules.txt", "**/flake.nix", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+	}
+	lockFiles = []string{
+		"**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock*", "**/deno.lock", "**/cargo.lock",
+		"**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile.lock", "**/pixi.lock", "**/gemfile.lock", "**/composer.lock", "**/gradle.lockfile", "**/packages.lock.json",
+		"**/mix.lock", "**/pubspec.lock", "**/package.resolved", "**/podfile.lock", "**/stack.yaml.lock", "**/mise.lock", "**/flake.lock", "**/.terraform.lock.hcl",
 	}
 )
+
+const lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
 
 func one(failed bool, format string, values ...any) []string {
 	if !failed {
@@ -284,7 +292,17 @@ func (e examination) secretChange() []string {
 
 func (e examination) packageFile() []string {
 	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
-	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files")
+	var found []string
+	for _, file := range matchingPaths(unread, slices.Concat(packageFiles, lockFiles)) {
+		if len(matchingPaths([]string{file}, lockFiles)) == 0 {
+			found = append(found, uncovered([]string{file}, "package manifests and lock files")...)
+			continue
+		}
+		for _, reason := range uncovered([]string{file}, "this lock file") {
+			found = append(found, reason+": "+lockFileQuestions)
+		}
+	}
+	return found
 }
 
 func (e examination) neverApprovePath() []string {

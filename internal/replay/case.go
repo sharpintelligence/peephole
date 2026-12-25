@@ -11,16 +11,21 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/module"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -36,6 +41,15 @@ var (
 	caseName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
+
+// recordedInFiles names, for the datasources whose answers are files of the
+// case, what an update of it moves and the directory of those files. A release
+// of one only says what peephole saw before.
+var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
+	facts.Go:            {"a Go module", GoName},
+	facts.GitHubActions: {"a GitHub Action", ActionsName},
+	facts.PyPI:          {"a package of pypi.org", PyPIName},
+}
 
 // saysNothing are reasons about a missing or unfinished input. They would hold
 // any update, so a case cannot rest on them alone.
@@ -57,6 +71,16 @@ type Case struct {
 	moved   map[string]string
 	files   tree
 	scans   []Scan
+	// services are the files below GoName by their path there, and sums the
+	// record of each version in the checksum database. packages are the files
+	// below PyPIName.
+	services map[string]string
+	sums     map[module.Version]string
+	packages map[string]string
+	// actionFiles are the files below ActionsName by their path there, and
+	// actions what they say.
+	actionFiles map[string]string
+	actions     actionRecords
 }
 
 // LoadAll reads the cases below a directory, or only the named ones.
@@ -150,6 +174,12 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if (len(c.moved) > 0) != (c.PullRequest.Base.MovedTo != "") {
 		return fmt.Errorf("pull_request.base.moved_to and the files in %s belong together", MovedName)
 	}
+	if err := c.readServices(directory); err != nil {
+		return err
+	}
+	if err := c.readActions(directory); err != nil {
+		return err
+	}
 	recorded, err := readFiles(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
@@ -185,8 +215,45 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if len(c.moved) > 0 {
 		parts = append(parts, []byte(fmt.Sprint(c.moved)))
 	}
+	if len(c.services) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.services)))
+	}
+	if len(c.actionFiles) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.actionFiles)))
+	}
+	if len(c.packages) > 0 {
+		parts = append(parts, []byte(PyPIName), []byte(fmt.Sprint(c.packages)))
+	}
 	c.Digest = digestOf(parts...)
 	return nil
+}
+
+// readServices reads what the services for Go modules and pypi.org said. Only
+// a change of go.mod or go.sum asks the first anything, and only a change of a
+// uv.lock file the second.
+func (c *Case) readServices(directory string) error {
+	var err error
+	if c.services, err = readFiles(filepath.Join(directory, GoName)); err != nil {
+		return err
+	}
+	if c.packages, err = readFiles(filepath.Join(directory, PyPIName)); err != nil {
+		return err
+	}
+	changes := func(reads func(string) bool) bool {
+		return slices.ContainsFunc(c.changed, func(file changedFile) bool { return reads(file.Path) })
+	}
+	switch {
+	case len(c.services) > 0 && !changes(gomodule.Reads):
+		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
+	case len(c.packages) > 0 && !changes(uvlock.Reads):
+		return fmt.Errorf("%s is only for a change of a uv.lock file", PyPIName)
+	}
+	if len(c.services) > 0 {
+		if c.sums, err = readServices(c.services, c.AsOf); err != nil {
+			return err
+		}
+	}
+	return readPackages(c.packages, c.AsOf)
 }
 
 func digestOf(parts ...[]byte) string {
@@ -203,7 +270,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, ActionsName, PyPIName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -317,7 +384,7 @@ func (c *Case) problems() []string {
 		release.problems(&found)
 		found.require(release.PublishedAt == nil || !release.PublishedAt.After(c.AsOf), "releases: %s has a date after as_of", release.Package)
 		for _, other := range release.Tags {
-			found.require(!other.AbsentAt.After(c.AsOf) && (other.UploadedAt == nil || !other.UploadedAt.After(c.AsOf)), "releases: %s of %s has a date after as_of", other.Tag, release.Package)
+			found.require(!other.AbsentAt.After(c.AsOf) && !other.FirstSeenAt.After(c.AsOf) && (other.UploadedAt == nil || !other.UploadedAt.After(c.AsOf)), "releases: %s of %s has a date after as_of", other.Tag, release.Package)
 		}
 		for _, seen := range release.Sightings {
 			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))
@@ -402,6 +469,12 @@ func (c *Case) historyProblems(found *problemList) {
 }
 
 func (r Release) problems(found *problemList) {
+	if files, inFiles := recordedInFiles[r.Datasource]; inFiles {
+		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
+		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
+		return
+	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)

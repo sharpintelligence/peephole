@@ -67,12 +67,16 @@ type More struct {
 
 // Mention is one line of the repository near a mention of what is updated.
 // Setting means that it is shown only because it belongs to a container that
-// runs an updated image.
+// runs an updated image. Heading means that it is a heading of a Markdown file,
+// which is also shown without the lines between it and a paragraph below it.
+// Title means that it is another line of a heading that is underlined.
 type Mention struct {
 	Path    string `json:"path"`
 	Line    int    `json:"line"`
 	Text    string `json:"text"`
 	Setting bool   `json:"setting,omitempty"`
+	Heading bool   `json:"heading,omitempty"`
+	Title   bool   `json:"title,omitempty"`
 	More    More   `json:"more,omitzero"`
 }
 
@@ -444,8 +448,8 @@ var sectionsOf = map[Question][]Section{
 // repository say, for which the settings of a container mean nothing.
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
-// promptData says with Images, Actions and Modules what kinds of update there
-// are.
+// promptData says with Images, Actions, Modules and Tools what kinds of update
+// there are.
 type promptData struct {
 	place
 	nouns
@@ -455,6 +459,7 @@ type promptData struct {
 	Actions    bool
 	Inner      bool
 	Modules    bool
+	Tools      bool
 	Settings   bool
 	NotHere    bool
 	Fence      string
@@ -481,9 +486,10 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
 	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
 	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
-	data.Images = !data.Actions && !data.Modules || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	data.Tools = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun })
+	data.Images = !data.Actions && !data.Modules && !data.Tools || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
-	data.nouns = nounsOf(data.Images, data.Actions, data.Modules)
+	data.nouns = nounsOf(data.Images, data.Actions, data.Modules, data.Tools)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
@@ -564,6 +570,9 @@ func describeNumbered(noun string, numbers []int) string {
 }
 
 func insideName(data promptData) string {
+	if data.Tools {
+		return "what code found about the updates"
+	}
 	if data.Images {
 		return "what is inside the images"
 	}
@@ -574,11 +583,15 @@ const (
 	imageNoun  = "image"
 	actionNoun = "action"
 	moduleNoun = "module"
+	toolNoun   = "tool"
 )
 
 func nounOf(update facts.Update) string {
 	if update.Datasource == facts.GitHubActions {
 		return actionNoun
+	}
+	if update.Datasource == facts.GitHubReleases {
+		return toolNoun
 	}
 	if update.Datasource == facts.Go {
 		return moduleNoun
@@ -599,17 +612,24 @@ type nouns struct {
 	Lists string
 }
 
-func nounsOf(images, actions, modules bool) nouns {
-	module := nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"}
-	found := nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"}
-	switch {
-	case images:
-		found = nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"}
-	case !actions:
-		return module
+// nounsOf names the kinds of update that there are, in a fixed order. A tool
+// is one whose version a workflow passes to an action.
+func nounsOf(images, actions, modules, tools bool) nouns {
+	var kinds []nouns
+	if images {
+		kinds = append(kinds, nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"})
+	} else if actions {
+		kinds = append(kinds, nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"})
 	}
 	if modules {
-		found = nouns{The: found.The + " or " + module.The, Runs: found.Runs + " or " + module.Runs, OnlyNames: found.OnlyNames + ", or " + module.OnlyNames, Lists: found.Lists + " or " + module.Lists}
+		kinds = append(kinds, nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"})
+	}
+	if tools {
+		kinds = append(kinds, nouns{The: "the tool", Runs: "runs the tool", OnlyNames: "a tool and its version", Lists: "the repository of the tool"})
+	}
+	found := kinds[0]
+	for _, other := range kinds[1:] {
+		found = nouns{The: found.The + " or " + other.The, Runs: found.Runs + " or " + other.Runs, OnlyNames: found.OnlyNames + ", or " + other.OnlyNames, Lists: found.Lists + " or " + other.Lists}
 	}
 	return found
 }
@@ -624,10 +644,19 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	return text.String()
 }
 
-// placeOf says where an update stands: in files of the repository, or inside
-// another action of the same change.
+// placeOf says where an update stands: in files of the repository, inside
+// another action of the same change, or for the version of a tool in the input
+// of an action that carries it.
 func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 	inner := update.Inside
+	if tool := update.Tool; tool != nil {
+		var places []string
+		for _, use := range update.Uses {
+			places = append(places, use.Place())
+		}
+		return fmt.Sprintf("in %s, as the input %s of the action %s at %s; its release has the tag %s",
+			strings.Join(update.Files, ", "), tool.Input, tool.Action, strings.Join(places, ", "), tool.Tag(update.NewVersion))
+	}
 	if inner == nil {
 		return "in " + strings.Join(update.Files, ", ")
 	}
@@ -641,12 +670,13 @@ func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 }
 
 // describeNewer names the newest release of the line of each update that is
-// not at it. An action inside another is left out: nobody here can move it.
+// not at it. An action inside another is left out: nobody here can move it. So
+// is a release with other numbers in its suffix, which is not of the line.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
-		if len(update.Release.Newer) > 0 && update.Inside == nil {
-			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
+		if newer := update.Release.Newer; len(newer) > 0 && !newer[0].OtherSuffix && update.Inside == nil {
+			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, newer[0].Version)
 		}
 	}
 	if text.Len() == 0 {
@@ -715,65 +745,119 @@ func follows(before, line Mention) bool {
 
 func isBlank(line Mention) bool { return strings.TrimSpace(line.Text) == "" }
 
-// paragraphsOf returns the paragraphs, each after the blank lines before it.
-// Those are there only if it belongs to the paragraph before.
-func paragraphsOf(lines []Mention) [][]Mention {
-	var found [][]Mention
+// passage is a paragraph after the blank lines before it. Those are there only
+// if it belongs to the paragraph before. The heading above it is empty if there
+// is none or the passage begins with one.
+type passage struct {
+	lines   []Mention
+	heading Mention
+}
+
+func passagesOf(lines []Mention) []passage {
+	var found []passage
+	var heading Mention
 	for index, line := range lines {
+		if line.Heading || heading.Path != line.Path {
+			heading = Mention{}
+		}
 		if index == 0 || !follows(lines[index-1], line) || isBlank(line) && !isBlank(lines[index-1]) {
-			found = append(found, nil)
+			found = append(found, passage{heading: heading})
 		}
 		last := len(found) - 1
-		found[last] = append(found[last], line)
+		found[last].lines = append(found[last].lines, line)
+		if line.Heading {
+			heading = line
+		}
 	}
 	return found
 }
 
 // divideParagraphs puts as many paragraphs into each part as fit, in their
-// order. If one that belongs to the paragraph before begins a part, that is
-// repeated, so that it never stands without it. Where the two are too long for
-// one part, or one is, it says that more stands above.
+// order. What a paragraph needs to be understood is repeated if it begins a
+// part.
 func divideParagraphs(lines []Mention) [][]Mention {
 	var parts [][]Mention
-	var before []Mention
+	var before passage
 	used := paragraphsLimit
-	for _, paragraph := range paragraphsOf(lines) {
-		for index, piece := range piecesOf(paragraph) {
-			size := sizeOf(piece)
-			if used+size > paragraphsLimit {
-				parts, used = append(parts, nil), 0
-				isIntroduced := index == 0 && isBlank(piece[0])
-				switch repeated := sizeOf(before); {
-				case isIntroduced && repeated+size <= paragraphsLimit:
-					parts[len(parts)-1], used = slices.Clone(before), repeated
-				case isIntroduced:
-					piece = slices.Clone(piece)
-					piece[0].More.Above = true
-				}
-			}
+	for _, current := range passagesOf(lines) {
+		size := sizeOf(current.lines)
+		if used+size <= paragraphsLimit {
 			last := len(parts) - 1
-			parts[last] = append(parts[last], piece...)
+			parts[last] = append(parts[last], current.lines...)
 			used += size
+		} else {
+			parts = append(parts, current.beginParts(before)...)
+			used = sizeOf(parts[len(parts)-1])
 		}
-		before = paragraph
+		before = current
 	}
 	return parts
 }
 
-// piecesOf divides a paragraph that is too long for one part.
-func piecesOf(paragraph []Mention) [][]Mention {
-	pieces := [][]Mention{nil}
-	used := 0
-	for _, line := range paragraph {
-		size, last := sizeOf([]Mention{line}), len(pieces)-1
-		if used > 0 && used+size > paragraphsLimit {
-			pieces[last][len(pieces[last])-1].More.Below, line.More.Above = true, true
-			pieces, used, last = append(pieces, nil), 0, last+1
+// beginParts returns the parts that begin with the passage. One that belongs to
+// the paragraph before never stands without it, unless the two are too long for
+// one part. Then it says that more stands above.
+func (p passage) beginParts(before passage) [][]Mention {
+	if !isBlank(p.lines[0]) {
+		return p.pieces()
+	}
+	if together := under(before.heading, slices.Concat(before.lines, p.lines), paragraphsLimit); sizeOf(together) <= paragraphsLimit {
+		return [][]Mention{together}
+	}
+	p.lines = slices.Clone(p.lines)
+	p.lines[0].More.Above = true
+	return p.pieces()
+}
+
+// pieces divides a passage that is too long for one part. Each piece has the
+// heading above it and room for the marks that say where it goes on.
+func (p passage) pieces() [][]Mention {
+	if whole := titled(p.heading, p.lines); sizeOf(whole) <= paragraphsLimit {
+		return [][]Mention{whole}
+	}
+	var pieces [][]Mention
+	heading, used := p.heading, paragraphsLimit
+	for index, line := range p.lines {
+		title := heading
+		if line.Heading {
+			title, heading = Mention{}, line
 		}
-		pieces[last] = append(pieces[last], line)
-		used += size
+		size, last := sizeOf([]Mention{line}), len(pieces)-1
+		if used+size+len(moreBelow) <= paragraphsLimit {
+			pieces[last] = append(pieces[last], line)
+			used += size
+			continue
+		}
+		if index > 0 {
+			pieces[last][len(pieces[last])-1].More.Below, line.More.Above = true, true
+		}
+		piece := under(title, []Mention{line}, paragraphsLimit-len(moreBelow))
+		pieces, used = append(pieces, piece), sizeOf(piece)
 	}
 	return pieces
+}
+
+// titled repeats the heading, if there is one, before lines that stand below it.
+func titled(heading Mention, lines []Mention) []Mention {
+	if !heading.Heading {
+		return lines
+	}
+	lines = slices.Concat([]Mention{heading}, lines)
+	if follows(heading, lines[1]) {
+		lines[1].More.Above = false
+	}
+	return lines
+}
+
+// under is like titled, but if that needs more room than there is, the lines
+// say instead that more stands above.
+func under(heading Mention, lines []Mention, room int) []Mention {
+	if whole := titled(heading, lines); !heading.Heading || sizeOf(whole) <= room {
+		return whole
+	}
+	lines = slices.Clone(lines)
+	lines[0].More.Above = true
+	return lines
 }
 
 func countText(lines []Mention) int {

@@ -2,9 +2,11 @@ package controller_test
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
@@ -71,6 +73,52 @@ func TestModuleUpdateIsApprovedByTheCode(t *testing.T) {
 	}
 	if text := f.gitHub.comments[firstComment]; !strings.Contains(text, "Gone from the build: `example.com/extra v1.0.0`") {
 		t.Errorf("the comment does not say what is gone: %s", text)
+	}
+}
+
+// TestGatherAsksAboutModulesOnlyWithAClientAndAPolicy collects the facts as a
+// replay does. Without the client or the policy, go.mod and go.sum stay files
+// that nobody reads.
+func TestGatherAsksAboutModulesOnlyWithAClientAndAPolicy(t *testing.T) {
+	t.Parallel()
+
+	moduleFiles := []string{"go.mod", "go.sum"}
+	for name, test := range map[string]struct {
+		rules   string
+		sources func(*controller.Sources)
+		updates int
+	}{
+		"with both":               {modulePolicy, func(*controller.Sources) {}, 1},
+		"without a policy":        {modulePolicy, func(s *controller.Sources) { s.Policy = nil }, 0},
+		"without a client":        {modulePolicy, func(s *controller.Sources) { s.Modules = nil }, 0},
+		"without a rule for them": {policyText, func(*controller.Sources) {}, 0},
+		"without either":          {policyText, func(s *controller.Sources) { s.Modules, s.Policy = nil, nil }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, modules := withModules(t, test.rules)
+			sources := controller.Sources{
+				PullRequests: f.gitHub, Releases: f.releases, Modules: modules, Policy: f.options.Policy, Ledger: quietLedger{},
+				Logger: slog.New(slog.DiscardHandler), Now: time.Now,
+			}
+			test.sources(&sources)
+			snapshot, err := controller.Gather(t.Context(), sources, repository, f.gitHub.pulls[0].Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.Updates) != test.updates || (len(modules.asked) > 0) != (test.updates > 0) || len(snapshot.Incomplete) != 0 || !slices.Equal(snapshot.Files, moduleFiles) {
+				t.Errorf("updates = %+v, files = %v, incomplete = %v, asked %d times", snapshot.Updates, snapshot.Files, snapshot.Incomplete, len(modules.asked))
+			}
+			if read := len(snapshot.PackageFiles) > 0; read != (test.updates > 0) {
+				t.Errorf("package files = %v", snapshot.PackageFiles)
+			}
+			for _, update := range snapshot.Updates {
+				if update.Datasource != facts.Go || !slices.Equal(update.Files, moduleFiles) || update.Release.ServedDigest != "h1:new" {
+					t.Errorf("update = %+v", update)
+				}
+			}
+		})
 	}
 }
 

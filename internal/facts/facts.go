@@ -3,6 +3,7 @@
 package facts
 
 import (
+	"strings"
 	"time"
 
 	"golang.org/x/mod/module"
@@ -136,28 +137,38 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts, Go modules and actions are read from a change. The others
-// name the ecosystems of packages inside an image, for advisories.
+// Datasources. Only images, charts, Go modules, actions, the releases of a
+// tool that a workflow passes to an action and the packages of pypi.org that a
+// uv.lock file names are read from a change. The others name the ecosystems of
+// packages inside an image, for advisories, and so does PyPI.
 const (
-	Container     Datasource = "docker"
-	GitHub        Datasource = "github"
-	GitHubActions Datasource = "github-actions"
-	Go            Datasource = "go"
-	Helm          Datasource = "helm"
-	NPM           Datasource = "npm"
-	PyPI          Datasource = "pypi"
-	Crates        Datasource = "crate"
-	Unrecognised  Datasource = "unknown"
+	Container      Datasource = "docker"
+	GitHub         Datasource = "github"
+	GitHubActions  Datasource = "github-actions"
+	GitHubReleases Datasource = "github-releases"
+	Go             Datasource = "go"
+	Helm           Datasource = "helm"
+	NPM            Datasource = "npm"
+	PyPI           Datasource = "pypi"
+	Crates         Datasource = "crate"
+	Unrecognised   Datasource = "unknown"
 )
 
-// Update is one image, chart, module or action version the change moves to. NotBuilt
+// Update is one image, chart, module, action or tool version the change moves to. NotBuilt
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
 // its version. Raised means that another module of the change requires exactly
-// this version. Uses and Action are set for GitHub
-// Actions only: where the change uses it, and what its repository says about
-// the two commits. Inside is set for an action that no file of the repository
+// this version. For a package of pypi.org, Indirect means that only other
+// packages name it and the project itself does not, Requires names the other
+// packages of the change that it depends on, and both are advice that decides
+// nothing; LockedFiles are the addresses of the files the lock file names for
+// the new version, and NewDigest stands for everything the lock file says
+// about them. Uses and Action are set for GitHub
+// Actions: where the change uses it, and what its repository says about
+// the two commits. Tool is set for the version of a tool that a workflow passes
+// to an action as an input; its Package is the repository that releases the
+// tool, and its Uses are the lines of the input. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -179,21 +190,25 @@ type Update struct {
 	NotBuilt   bool          `json:"not_built,omitempty"`
 	Indirect   bool          `json:"indirect,omitempty"`
 	Raised     bool          `json:"raised,omitempty"`
+	Requires   []string      `json:"requires,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Inside     *InnerUse     `json:"inside,omitempty"`
 	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+	Tool       *ToolInput    `json:"tool_input,omitempty"`
+
+	LockedFiles []string `json:"locked_files,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
 }
 
-// Line names the line of the new version. For an action a v in front is an
-// accident of the publisher and makes no other line.
+// Line names the line of the new version. For an action and for a tool a v in
+// front is an accident of the publisher or of the input and makes no other line.
 func (u Update) Line() string {
-	if u.Datasource == GitHubActions {
+	if u.Datasource == GitHubActions || u.Datasource == GitHubReleases {
 		return version.LineName(version.WithoutMark(u.NewVersion))
 	}
 	return version.LineName(u.NewVersion)
@@ -211,8 +226,18 @@ func (u Update) ChosenByOthers() bool {
 // that a higher one of the same line is a newer release. Charts are not looked
 // at, and a Go module without a tag has no line.
 func (u Update) NamesRelease() bool {
-	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
+	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == GitHubReleases || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
 	return tagged && version.HasLine(u.NewVersion)
+}
+
+// DatedByItsRegistry reports whether the registry's own date of the tag may
+// start the soak of the pinned digest: only for an official image of Docker
+// Hub. Docker Hub alone publishes its library, and what is there is public. A
+// publisher of any other repository could push to it while it is private and
+// open it later, so that the date says nothing about when anybody could pull
+// the content.
+func (u Update) DatedByItsRegistry() bool {
+	return u.Datasource == Container && u.NewDigest != "" && strings.HasPrefix(Container.Canonical(u.Package), dockerHub+pathSeparator+officialImages+pathSeparator)
 }
 
 // DefaultOf says what a chart takes for the tag of an image it names.
@@ -263,12 +288,17 @@ const (
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
 // have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
+// UploadedAt is set for a package of pypi.org only: the latest time at which
+// the index received one of the files the lock file names, by the index's
+// clock. The soak starts there.
 // SupersededBy is a version that followed quickly, at SupersededAt.
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
 // content that the version no longer serves. TagsListed says that the registry
 // listed its tags, or the versions of a module, TagsUnlisted why not, and Newer which of them follow the
-// version, the highest first. TagsListedAt is when the list was made, which can
+// version: first the releases of its line, the highest first, then for an image
+// those with other numbers in the suffix, which are higher than all of the
+// line. TagsListedAt is when the list was made, which can
 // be before CheckedAt. TagMoves says that the policy names the image as
 // one whose tags of two numbers move, so that nothing follows it. ApartFrom is
 // set for an image tag of two numbers, such as 3.10, that does not serve the
@@ -285,6 +315,10 @@ const (
 // says that GitHub answered for an action and named no commit for the version:
 // the repository was not public under its name, or the tag pointed to
 // something that is no commit. The ledger keeps that as the version missing.
+// ReceivedAt is set for the digest of an image that is DatedByItsRegistry
+// only: when the registry says, by its own clock, that the tag last received
+// content, asked while it named exactly the pinned digest for the tag and
+// served it.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -292,7 +326,9 @@ type Release struct {
 	Source            string       `json:"source,omitempty"`
 	PublishedAt       *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt         *time.Time   `json:"claimed_at,omitempty"`
+	UploadedAt        *time.Time   `json:"uploaded_at,omitempty"`
 	PinnedAt          time.Time    `json:"pinned_at,omitzero"`
+	ReceivedAt        *time.Time   `json:"received_at,omitempty"`
 	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
@@ -308,18 +344,23 @@ type Release struct {
 	ApartFrom    string       `json:"apart_from,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
 
-	// LineTags is the whole line on the list, and that of ApartFrom, for the memory of when each was there.
+	// LineTags is the whole line on the list, that of ApartFrom, and those of the newer tags with other
+	// numbers in the suffix, for the memory of when each was there.
 	LineTags []string `json:"-"`
 	NoCommit bool     `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
-// the same major and minor version with the same suffix. PublishedAt is the
-// date that its publisher or GitHub gives, if there is one. UploadedAt is when
-// the registry received the content the tag has now, by its own clock, for the
-// registries whose list of tags says so.
+// the same major and minor version with the same suffix. With OtherSuffix it
+// is a tag of an image whose suffix has the same words and other numbers, such
+// as 1.2.4-alpine3.23 for 1.2.3-alpine3.22, and no release of the line is as
+// high. The line of such a tag is listed only while it holds one, so nothing
+// says when the tag was last missing, and its AbsentAt says nothing.
+// PublishedAt is the date that its publisher or GitHub gives, if there is one. UploadedAt is when the registry received the content the tag has
+// now, by its own clock, for the registries whose list of tags says so.
 type NewerTag struct {
 	Version     string     `json:"version"`
+	OtherSuffix bool       `json:"other_suffix,omitempty"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
 	UploadedAt  *time.Time `json:"uploaded_at,omitempty"`
 	TagDates
@@ -336,18 +377,32 @@ type TagDates struct {
 // nobody knows. The date of a publisher is only a claim, and the content of a
 // tag can be older than the tag, so what peephole saw limits both on both
 // sides: the tag was not there before the last list without it, and it was
-// there when peephole first saw it.
+// there when peephole first saw it. A tag with OtherSuffix that has no other
+// date counts from when peephole first saw it.
 func (n NewerTag) Since() time.Time {
-	since := n.AbsentAt
+	var since time.Time
+	if !n.OtherSuffix {
+		since = n.AbsentAt
+	}
 	for _, date := range []*time.Time{n.PublishedAt, n.UploadedAt} {
 		if date != nil && date.After(since) {
 			since = *date
 		}
 	}
-	if !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
+	if n.OtherSuffix && since.IsZero() || !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
 		since = n.FirstSeenAt
 	}
 	return since
+}
+
+// SeenSince returns since when the tag is there by what peephole saw alone:
+// the last list without it, or for a tag with OtherSuffix the first list with
+// it. It is zero if peephole saw neither.
+func (n NewerTag) SeenSince() time.Time {
+	if n.OtherSuffix {
+		return n.FirstSeenAt
+	}
+	return n.AbsentAt
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.
@@ -391,19 +446,34 @@ func (r Release) OldestAnswer() time.Time {
 	return r.CheckedAt
 }
 
-// SoakStart is when the soak began: the latest of the registry's publish dates,
-// the date the publisher claims and the first time the content was known,
-// which is when it was seen to serve it or, if that was earlier, when the
-// change pinned the digest of the image or the commit of the action. It keeps
-// running when the version moves on to other content. It reports false until the content is confirmed, which only a registry that has
-// it can do.
+// SoakStart is when the soak began: the first time the content was known, and
+// never before a date the registry reports or the publisher claims. The
+// content was known when the registry was seen to serve it or, if that was
+// earlier, when the change pinned the digest of the image or the commit of
+// the action, or when the registry received it. Where the
+// registry says by its own clock when it received the files of a package, in
+// UploadedAt, that time alone stands for the first time the content was known.
+// The soak keeps running when the version moves on to other content, but then
+// no longer from the date of the registry in ReceivedAt, which is about what
+// the tag serves now. It reports false until the content is confirmed, which
+// only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
+	if r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
-	start = r.FirstSeenAt
-	if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
-		start = r.PinnedAt
+	switch {
+	case r.UploadedAt != nil:
+		start = *r.UploadedAt
+	case r.FirstSeenAt.IsZero():
+		return time.Time{}, false
+	default:
+		start = r.FirstSeenAt
+		if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
+			start = r.PinnedAt
+		}
+		if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
+			start = *r.ReceivedAt
+		}
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
@@ -411,4 +481,12 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		}
 	}
 	return start, true
+}
+
+// SoaksFromReceipt reports whether the soak starts exactly at the date of the
+// registry in ReceivedAt: nothing dates the content later. A pin or a sighting
+// before that date does not change it.
+func (r Release) SoaksFromReceipt() bool {
+	start, started := r.SoakStart()
+	return started && r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && start.Equal(*r.ReceivedAt)
 }

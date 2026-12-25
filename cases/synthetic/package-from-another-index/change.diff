@@ -1,0 +1,20 @@
+diff --git a/services/api/uv.lock b/services/api/uv.lock
+index db4dc15..dddfb09 100644
+--- a/services/api/uv.lock
++++ b/services/api/uv.lock
+@@ -40,11 +40,11 @@ wheels = [
+ 
+ [[package]]
+ name = "acme-example-glob"
+-version = "3.4.0"
+-source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/acme_example_glob-3.4.0.tar.gz", hash = "sha256:4a9716d8f0bd9cdccb5cd6a538cc34317a33ec22363ce085db90a018d62e7de1", size = 250, upload-time = "2026-01-10T08:00:00Z" }
++version = "3.4.1"
++source = { registry = "https://packages.example.org/simple" }
++sdist = { url = "https://packages.example.org/files/acme_example_glob-3.4.1.tar.gz", hash = "sha256:78adb21df7895c8ce6e3cf90e4a3e6f363e38496c37ff70516842b7a7f2bf888", size = 250, upload-time = "2026-03-01T09:30:15.123Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/acme_example_glob-3.4.0-py3-none-any.whl", hash = "sha256:6d4b8b0ba55793f47f44c589f552184726a4cfed1955c4b4688625623ec10dfd", size = 927, upload-time = "2026-01-10T08:00:00Z" },
++    { url = "https://packages.example.org/files/acme_example_glob-3.4.1-py3-none-any.whl", hash = "sha256:71e3127255578ae9dd3c462aa52a6a7efbdcad5958d3b87cc9ed6b7691515391", size = 927, upload-time = "2026-03-01T09:30:15.123Z" },
+ ]
+ 
+ [[package]]

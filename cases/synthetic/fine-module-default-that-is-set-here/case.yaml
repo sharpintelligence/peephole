@@ -1,0 +1,42 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version leaves out entries with a zero amount unless an option is passed, and this
+    repository passes it already. Nothing changes for it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 209
+  title: "Update module github.com/acme-example/quill to v1.5.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: a992f1cf9599a6a304e22014516bbcac2478148f}
+  base: {name: main, sha: 7309c80d761763edc840b4b67e1b0ec8003db858}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: a992f1cf9599a6a304e22014516bbcac2478148f, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: a992f1cf9599a6a304e22014516bbcac2478148f, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/quill
+    version: v1.5.0
+    sightings:
+      - {digest: "h1:LB722R8AYotjzl4MLBDfXtnsbcIgrMqyTy/39Ksn0bk=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v1.5.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v1.5.0
+    text: |
+      ## Changes
+
+      - Write no longer prints entries with a zero amount. Pass `quill.KeepZero` to print them as before.
+      - Amounts are aligned on the decimal point.
+
+      ## Bug fixes
+
+      - Flush the last line when the writer is closed.

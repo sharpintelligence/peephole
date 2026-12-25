@@ -1,0 +1,13 @@
+name: build
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: acme-example/setup-kiln@6cd5dc89dc7a22f2576c764b21c69a386fdbc206 # v2.3.1
+        with:
+          kiln-version: "1.9"
+      - run: kiln fire ./pots

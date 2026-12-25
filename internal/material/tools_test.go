@@ -1,0 +1,150 @@
+package material_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/store"
+)
+
+const releaseWorkflow = ".github/workflows/release.yml"
+
+func tool(old, next string) facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: old, NewVersion: next, Files: []string{releaseWorkflow},
+		Uses: []facts.ActionUse{{Path: releaseWorkflow, Line: 9}, {Path: releaseWorkflow, Line: 14}},
+		Tool: &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", ReleaseTag: facts.DefaultToolTag},
+	}
+}
+
+func toolPublisher(t *testing.T, archive map[string]string) *fakeGitHub {
+	t.Helper()
+	return &fakeGitHub{archive: pack(t, archive), releases: map[string]string{
+		"acme/tool@v1.2.3": "three", "acme/tool@v1.2.4": "four", "acme/tool@v1.2.5": "five", "acme/tool@v1.2.6": "six", "acme/tool@v1.3.0": "next",
+		"acme/cli@cli/v2.0.1": "cli one", "acme/cli@v2.0.1": "another program",
+	}}
+}
+
+// TestNotesOfAToolComeFromTheRepositoryThePolicyNames reads the notes of
+// every release between the two versions, by the tags that the policy's
+// pattern gives.
+func TestNotesOfAToolComeFromTheRepositoryThePolicyNames(t *testing.T) {
+	t.Parallel()
+
+	cli := tool("2.0.0", "2.0.1")
+	cli.Package, cli.Tool = "acme/cli", &facts.ToolInput{Action: "acme/setup-cli", Input: "version", ReleaseTag: "cli/v" + facts.VersionMark}
+	for name, test := range map[string]struct {
+		update facts.Update
+		want   []string
+	}{
+		"three releases, the newest first": {tool("v1.2.3", "v1.2.6"), []string{"six", "five", "four"}},
+		"a value without a v":              {tool("1.2.5", "1.2.6"), []string{"six"}},
+		"tags of a form of their own":      {cli, []string{"cli one"}},
+	} {
+		found := collect(t, toolPublisher(t, nil), test.update)
+		var notes []string
+		for _, note := range found.ReleaseNotes {
+			notes = append(notes, note.Text)
+		}
+		if found.obstacles != "" || !slices.Equal(notes, test.want) {
+			t.Errorf("%s: obstacles %q, notes %v", name, found.obstacles, notes)
+		}
+	}
+}
+
+func TestNotesOfAToolThatCannotBeComplete(t *testing.T) {
+	t.Parallel()
+
+	unlisted := tool("v1.2.3", "v1.2.4")
+	unlisted.Package = "acme/elsewhere"
+	for name, test := range map[string]struct {
+		update facts.Update
+		change func(*fakeGitHub)
+		want   string
+	}{
+		"the new version has a tag and no release": {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) {
+			delete(f.releases, "acme/tool@v1.2.4")
+			f.extra = []string{"acme/tool@v1.2.4"}
+		}, "no release for the new version"},
+		"a version in between has no release": {tool("v1.2.3", "v1.2.5"), func(f *fakeGitHub) {
+			delete(f.releases, "acme/tool@v1.2.4")
+			f.extra = []string{"acme/tool@v1.2.4"}
+		}, "a version between the old and the new one has a tag and no release (acme/tool 1.2.4)"},
+		"the policy no longer names the tool": {unlisted, func(*fakeGitHub) {}, "the policy no longer names the repository that releases a tool (acme/elsewhere v1.2.4)"},
+		"the repository is not public":        {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.private = map[string]bool{"acme/tool": true} }, "the repository that releases a tool is not public (acme/tool v1.2.4)"},
+	} {
+		gitHub := toolPublisher(t, nil)
+		test.change(gitHub)
+		if found := collect(t, gitHub, test.update); !strings.Contains(found.obstacles, test.want) {
+			t.Errorf("%s: obstacles %q", name, found.obstacles)
+		}
+	}
+}
+
+// TestTheReviewerLearnsWhatStandsInForTheContentOfATool has no scan of
+// contents: the facts say what was compared and what nobody looked at.
+func TestTheReviewerLearnsWhatStandsInForTheContentOfATool(t *testing.T) {
+	t.Parallel()
+
+	found := collect(t, toolPublisher(t, nil), tool("v1.2.3", "v1.2.4"))
+	var lines []string
+	for _, content := range found.Contents {
+		lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	want := []string{
+		"tool 1: its version is passed to an action as an input in 2 places here [.github/workflows/release.yml:9 as tool-version of acme/setup-tool .github/workflows/release.yml:14 as tool-version of acme/setup-tool] 2",
+		"tool 1: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before; it read no file, and it did not check what the action downloads [v1.2.4] 1",
+		"tool 1: of the advisories that its repository publishes about itself, the update fixes 0 and keeps 0; a repository that publishes none says nothing about the tool [] 0",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "image") || strings.Contains(line, "scanner") {
+			t.Errorf("a tool is described as an image: %s", line)
+		}
+	}
+}
+
+// TestTheStepsOfAToolAreShownWithTheirJob shows the workflow around the step
+// that gets the version, and a line elsewhere that still has the old one.
+func TestTheStepsOfAToolAreShownWithTheirJob(t *testing.T) {
+	t.Parallel()
+
+	const workflow = "on: push\njobs:\n  build:\n    steps: [{run: make}]\n  sign:\n    permissions:\n      id-token: write\n    steps:\n      - run: make\n      - uses: acme/setup-tool@new\n        with:\n          tool-version: v1.2.4\n"
+	gitHub := toolPublisher(t, crowded("tool", map[string]string{releaseWorkflow: workflow, "images/Dockerfile": "FROM scratch\nARG TOOL_VERSION=1.2.3\nRUN install acme/tool\n"}))
+	gitHub.files = []change.File{{Path: releaseWorkflow, Patch: "+x"}}
+	found := collect(t, gitHub, tool("v1.2.3", "v1.2.4"))
+	var inWorkflow, elsewhere []int
+	for _, mention := range found.Mentions {
+		switch mention.Path {
+		case releaseWorkflow:
+			inWorkflow = append(inWorkflow, mention.Line)
+		case "images/Dockerfile":
+			elsewhere = append(elsewhere, mention.Line)
+		}
+	}
+	if found.obstacles != "" || !slices.Equal(inWorkflow, []int{1, 2, 5, 6, 7, 8, 9, 10, 11, 12}) || !slices.Contains(elsewhere, 2) {
+		t.Errorf("obstacles %q, lines of the workflow %v, of the Dockerfile %v", found.obstacles, inWorkflow, elsewhere)
+	}
+}
+
+// TestAdvisoriesThatWereNotReadAreNoFactAboutATool leaves out the line about
+// advisories when their list could not be read.
+func TestAdvisoriesThatWereNotReadAreNoFactAboutATool(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	reviews := &fakeStore{state: missing}
+	snapshot := facts.Snapshot{Updates: []facts.Update{update}, Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key(), Unscanned: "GitHub did not answer"}}}}
+	if _, err := newDesk(t, toolPublisher(t, nil), reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(reviews.added) != 1 || len(reviews.added[0].Contents) != 2 || strings.Contains(reviews.added[0].Contents[1].Text, "advisories") {
+		t.Errorf("reviews = %+v", reviews.added)
+	}
+}

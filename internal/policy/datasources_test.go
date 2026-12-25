@@ -21,6 +21,16 @@ const (
     paths: [".github/workflows/*"]
     kinds: [digest, patch, minor]
     soak: 7d
+` + lockRule
+	toolPolicy = actionPolicy + `
+  - name: tools
+    datasources: [github-releases]
+    packages: ["acme/*"]
+    paths: [".github/workflows/*"]
+    kinds: [patch, minor]
+    soak: 7d
+tool_inputs:
+  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
 `
 )
 
@@ -37,16 +47,29 @@ func goodAction() facts.Snapshot {
 	return snapshot
 }
 
+func goodTool() facts.Snapshot {
+	snapshot := goodSnapshot()
+	snapshot.Title, snapshot.Files, snapshot.WorkflowFiles = "Update dependency acme/tool to v1.2.4", []string{workflowFile}, []string{workflowFile}
+	update := &snapshot.Updates[0]
+	update.Datasource, update.Package, update.Files = facts.GitHubReleases, "acme/tool", []string{workflowFile}
+	update.OldVersion, update.NewVersion, update.OldDigest, update.NewDigest = "v1.2.3", "v1.2.4", "", ""
+	update.Uses = []facts.ActionUse{{Path: workflowFile, Line: 14}}
+	update.Tool = &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", ReleaseTag: facts.DefaultToolTag}
+	update.Release.RepositoryID, update.Release.ServedDigest = 9, "sha256:release"
+	scanned(&snapshot)
+	return snapshot
+}
+
 // goodSnapshots has one change for every datasource that can be approved.
 func goodSnapshots() map[facts.Datasource]func() facts.Snapshot {
-	return map[facts.Datasource]func() facts.Snapshot{facts.Container: goodSnapshot, facts.Go: moduleSnapshot, facts.GitHubActions: goodAction}
+	return map[facts.Datasource]func() facts.Snapshot{facts.Container: goodSnapshot, facts.Go: moduleSnapshot, facts.GitHubActions: goodAction, facts.GitHubReleases: goodTool, facts.PyPI: lockSnapshot}
 }
 
 func decide(t *testing.T, snapshot facts.Snapshot) policy.Decision {
 	t.Helper()
 	verdict := goodVerdict()
 	verdict.Subject = snapshot.Subject
-	return parse(t, actionPolicy).Evaluate(snapshot, verdict, now)
+	return parse(t, toolPolicy).Evaluate(snapshot, verdict, now)
 }
 
 // spoiled says for one check how to make each datasource fail it, or why it
@@ -70,6 +93,10 @@ func everyCheck() map[policy.Code]spoiled {
 		noAction    = "every module is an update of its own, with its content checked against the checksum log"
 		noImage     = "an image has a scan of its contents instead"
 		tagMoves    = "image tags are rebuilt as a matter of course, so other checks judge a moved one"
+		noPackage   = "every package is an update of its own, with its files compared with what pypi.org states"
+		noCommit    = "a tool version pins no commit: the release is asked for by its tag in the repository that the policy names"
+		noPin       = "nothing is pinned beside the version, so only the two versions as the workflow writes them are compared"
+		noFiles     = "peephole does not read the files of a tool; a release whose files changed is tag-moved"
 	)
 	return map[policy.Code]spoiled{
 		policy.IncompleteData:      {every: func(s *facts.Snapshot) { s.Incomplete = []string{"checks"} }},
@@ -84,7 +111,7 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.WorkflowChange:      {every: func(s *facts.Snapshot) { s.Files = append(s.Files, ".github/workflows/other.yml") }},
 		policy.SecretChange:        {every: func(s *facts.Snapshot) { s.SecretFiles = []string{workflowFile} }},
 		policy.NeverApprovePath:    {every: func(s *facts.Snapshot) { s.Files = append(s.Files, "deploy/payments/a.yaml") }},
-		policy.NeverApprovePackage: {facts.Container: func(s *facts.Snapshot) { s.Updates[0].Package = "guard" }, facts.GitHubActions: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/Models/x" }, facts.Go: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/x" }},
+		policy.NeverApprovePackage: {facts.Container: func(s *facts.Snapshot) { s.Updates[0].Package = "guard" }, facts.GitHubActions: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/Models/x" }, facts.Go: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/models/x" }, facts.PyPI: func(s *facts.Snapshot) { s.Updates[0].Package = "Guard" }, facts.GitHubReleases: func(s *facts.Snapshot) { s.Updates[0].Package = "registry.example/Models/x" }},
 		policy.PackageFile:         {every: func(s *facts.Snapshot) { s.Files = append(s.Files, "package-lock.json") }},
 		policy.UnexpectedChange: {every: func(s *facts.Snapshot) {
 			s.Unexpected = []facts.Line{{Path: workflowFile, Text: "permissions: write-all"}}
@@ -100,37 +127,51 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.RegistryUnreachable: {every: release(func(r *facts.Release) { r.Availability = facts.Unreachable })},
 		policy.ReleaseMissing:      {every: release(func(r *facts.Release) { r.Availability = facts.Missing })},
 		policy.ReleaseWithdrawn:    {every: release(func(r *facts.Release) { r.Withdrawn = "pre-release" })},
-		policy.ReleaseSuperseded:   {every: release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "v1.2.5", now.Add(-day) })},
-		policy.ContentMismatch:     {every: release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
-		policy.ContentUnverified:   {every: release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, facts.ContentUnverified })},
-		policy.ContentGone:         {facts.Container: release(func(r *facts.Release) { r.Gone = "gone" }), facts.GitHubActions: "a moved tag already needs a person, wherever its commit is now", facts.Go: "the module proxy keeps every version it ever served"},
-		policy.TagWentBack:         {every: moved(func(r *facts.Release) { r.WentBack = true })},
-		policy.TagWasMissing:       {every: moved(func(r *facts.Release) { r.MissingAt = now })},
-		policy.QuicklyReplaced:     {every: moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt })},
-		policy.NewerRelease:        {every: release(func(r *facts.Release) { r.Newer = []facts.NewerTag{{Version: "1.2.5"}} })},
-		policy.TagsUnlisted:        {every: release(func(r *facts.Release) { r.TagsListed = false })},
-		policy.Soaking:             {every: release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-day) })},
+		policy.ReleaseSuperseded: {
+			every:      release(func(r *facts.Release) { r.SupersededBy, r.FirstSeenAt = "v1.2.5", now.Add(-day) }),
+			facts.PyPI: release(func(r *facts.Release) { r.SupersededBy, r.UploadedAt = "3.4.2", pointer(now.Add(-day)) }),
+		},
+		policy.ContentMismatch:   {every: release(func(r *facts.Release) { r.Content = facts.ContentDiffers })},
+		policy.ContentUnverified: {every: release(func(r *facts.Release) { r.Availability, r.Content = facts.Unsupported, facts.ContentUnverified })},
+		policy.ContentGone:       {facts.Container: release(func(r *facts.Release) { r.Gone = "gone" }), facts.GitHubActions: "a moved tag already needs a person, wherever its commit is now", facts.Go: "the module proxy keeps every version it ever served", facts.PyPI: "a file that pypi.org no longer has is not among its files, which is a content-mismatch", facts.GitHubReleases: "a changed release already needs a person, whatever became of its files"},
+		policy.TagWentBack:       {every: moved(func(r *facts.Release) { r.WentBack = true })},
+		policy.TagWasMissing:     {every: moved(func(r *facts.Release) { r.MissingAt = now })},
+		policy.QuicklyReplaced:   {every: moved(func(r *facts.Release) { r.MovedAt = r.FirstSeenAt })},
+		policy.NewerRelease: {
+			every:      release(func(r *facts.Release) { r.Newer = []facts.NewerTag{{Version: "1.2.5"}} }),
+			facts.PyPI: "a lock file takes the highest version that the ranges of the project and of its packages allow, and nobody lists what follows it",
+		},
+		policy.TagsUnlisted: {
+			every:      release(func(r *facts.Release) { r.TagsListed = false }),
+			facts.PyPI: "the later versions of its line are asked about one by one, and a line that is too long for that is evidence-missing",
+		},
+		policy.Soaking: {
+			every:      release(func(r *facts.Release) { r.FirstSeenAt = now.Add(-day) }),
+			facts.PyPI: release(func(r *facts.Release) { r.UploadedAt = pointer(now.Add(-day)) }),
+		},
 		policy.AdvisoriesUnscanned: {every: scan(func(a *facts.UpdateAdvisories) { a.Unscanned = "no answer" })},
 		policy.ScanImpossible:      {every: scan(func(a *facts.UpdateAdvisories) { a.Unscanned, a.Final = "never", true })},
 		policy.AdvisoryIntroduced: {
-			facts.Container:     scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Critical}} }),
-			facts.GitHubActions: scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Low}} }),
-			facts.Go:            scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
+			facts.Container:      scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Critical}} }),
+			facts.GitHubActions:  scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Low}} }),
+			facts.Go:             scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
+			facts.GitHubReleases: scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
+			facts.PyPI:           scan(func(a *facts.UpdateAdvisories) { a.Introduced = []facts.Advisory{{ID: "X", Severity: facts.Unrated}} }),
 		},
-		policy.MoreVulnerable:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms, facts.Go: "every new entry of the Go vulnerability database counts on its own"},
-		policy.PackagesUnjudged: {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable", facts.Go: "a module whose files cannot be read is an unexpected change"},
-		policy.ProgramMissing:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the definition stands in its place: any difference is action-differs", facts.Go: "the required checks compile the code that uses a module"},
+		policy.MoreVulnerable:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Balances = []facts.Balance{{After: facts.Counts{High: 1}}} }), facts.GitHubActions: noPlatforms, facts.Go: "every new entry of the Go vulnerability database counts on its own", facts.PyPI: "every new entry of the list of pypi.org counts on its own", facts.GitHubReleases: "every new advisory of the tool's repository counts on its own"},
+		policy.PackagesUnjudged: {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Unreadable = []string{"deb"} }), facts.GitHubActions: "the definition stands in its place: one that cannot be read is action-unreadable", facts.Go: "a module whose files cannot be read is an unexpected change", facts.PyPI: "a lock file with a line that cannot be read is an unexpected change", facts.GitHubReleases: noFiles},
+		policy.ProgramMissing:   {facts.Container: scan(func(a *facts.UpdateAdvisories) { a.Broken = []string{"curl"} }), facts.GitHubActions: "the definition stands in its place: any difference is action-differs", facts.Go: "the required checks compile the code that uses a module", facts.PyPI: "the required checks install and test what uses a package", facts.GitHubReleases: noFiles},
 		policy.PinLeftBehind: {every: func(s *facts.Snapshot) {
 			s.Updates = append(s.Updates, facts.Update{Datasource: facts.Helm, StaleImages: []facts.StaleImage{{Path: "deploy/values.yaml", Line: 2, Tag: "1.2.3", Of: facts.DefaultTag, Old: "1.2.3", New: "1.2.4"}}})
 		}},
 		policy.NotCovered:         {every: func(s *facts.Snapshot) { s.Updates[0].Datasource = facts.Helm }},
 		policy.EvidenceMissing:    {every: func(s *facts.Snapshot) { s.Advisories = nil }},
-		policy.TagMoved:           {facts.GitHubActions: release(func(r *facts.Release) { r.OtherContent = true }), facts.Container: tagMoves, facts.Go: "the signed checksum log keeps the first hash of a version for good"},
-		policy.CommitNotOnBranch:  {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Branch, a.NotFoundOn = "", "the default branch" }), facts.Container: noImage, facts.Go: noAction},
-		policy.OldVersionWrong:    {facts.GitHubActions: act(func(a *facts.ActionChange) { a.ReplacedCommit = newCommit }), facts.Container: "the tag and digest of an image are read from one value, and a digest has no order of its own", facts.Go: noAction},
-		policy.ActionUnreadable:   {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Unreadable = "a link" }), facts.Container: noImage, facts.Go: noAction},
-		policy.ActionDiffers:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Differs = []string{"runs/using changed"} }), facts.Container: noImage, facts.Go: noAction},
-		policy.RepositoryReplaced: {facts.GitHubActions: release(func(r *facts.Release) { r.AnotherRepository = true }), facts.Container: "a registry does not say whose a name was before", facts.Go: "the checksum log keeps what a name stood for"},
+		policy.TagMoved:           {facts.GitHubActions: release(func(r *facts.Release) { r.OtherContent = true }), facts.Container: tagMoves, facts.Go: "the signed checksum log keeps the first hash of a version for good", facts.PyPI: "a version of pypi.org has no tag, and files that differ from the named ones are a content-mismatch", facts.GitHubReleases: release(func(r *facts.Release) { r.OtherContent = true })},
+		policy.CommitNotOnBranch:  {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Branch, a.NotFoundOn = "", "the default branch" }), facts.Container: noImage, facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noCommit},
+		policy.OldVersionWrong:    {facts.GitHubActions: act(func(a *facts.ActionChange) { a.ReplacedCommit = newCommit }), facts.Container: "the tag and digest of an image are read from one value, and a digest has no order of its own", facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noPin},
+		policy.ActionUnreadable:   {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Unreadable = "a link" }), facts.Container: noImage, facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noFiles},
+		policy.ActionDiffers:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Differs = []string{"runs/using changed"} }), facts.Container: noImage, facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noFiles},
+		policy.RepositoryReplaced: {facts.GitHubActions: release(func(r *facts.Release) { r.AnotherRepository = true }), facts.Container: "a registry does not say whose a name was before", facts.Go: "the checksum log keeps what a name stood for", facts.PyPI: "pypi.org does not say whose a name was before", facts.GitHubReleases: release(func(r *facts.Release) { r.AnotherRepository = true })},
 	}
 }
 

@@ -1,0 +1,26 @@
+diff --git a/go.mod b/go.mod
+index 5c4741e..f6065c3 100644
+--- a/go.mod
++++ b/go.mod
+@@ -2,6 +2,6 @@ module github.com/acme/ledger
+ 
+ go 1.24
+ 
+-require github.com/acme-example/quill v1.4.2
++require github.com/acme-example/quill v1.4.3
+ 
+-require github.com/acme-example/nib v0.3.0 // indirect
++require github.com/acme-example/nib v0.3.1 // indirect
+diff --git a/go.sum b/go.sum
+index 7cb9857..2dc4e56 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,4 +1,4 @@
+-github.com/acme-example/nib v0.3.0 h1:o+C7rHRfYbwePT9qIFTzSV5RJiShgZYcOWXjxaYojUE=
+-github.com/acme-example/nib v0.3.0/go.mod h1:uSj0o0D0TXRqKnj01EGeMSNVi80N956A79q4SgYmcyU=
+-github.com/acme-example/quill v1.4.2 h1:YMeDxrDTTqLtfjUa8gUNOW2fvpBzZ+mpkaRHcdi1OKw=
+-github.com/acme-example/quill v1.4.2/go.mod h1:S/n/DHK++JllUe7DGHhs3AxzbOTu3++IjG/3jcjdPCg=
++github.com/acme-example/nib v0.3.1 h1:9f6TWKYzYy9V3i7IwsthzAE1auu/HS7wsJ8H06AsjF8=
++github.com/acme-example/nib v0.3.1/go.mod h1:uSj0o0D0TXRqKnj01EGeMSNVi80N956A79q4SgYmcyU=
++github.com/acme-example/quill v1.4.3 h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=
++github.com/acme-example/quill v1.4.3/go.mod h1:fDBw8QGnnvi5jeTkIVPGngry2Yl3VepuhPgq26DzbjY=

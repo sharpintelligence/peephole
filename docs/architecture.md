@@ -19,12 +19,13 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | --- | --- |
 | `controller` | Polls, gathers facts, records, reports |
 | `github` | GitHub client and credentials |
-| `change` | Reads the changed files: image and chart updates, and everything else that changed |
+| `change` | Reads the changed files: image and chart updates, the pins of actions and the tool versions passed to them, and everything else that changed |
 | `gomodule` | Works out which Go modules a change moves, and checks their hashes |
 | `govulndb` | Compares known vulnerabilities of Go modules |
-| `uvlock` | Compares two versions of a `uv.lock` file as text. Nothing uses it yet |
-| `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories |
-| `upstream` | Asks registries about an image, chart, Go module or action |
+| `uvlock` | Compares two versions of a `uv.lock` file as text and lists the packages that moved |
+| `pypi` | Asks pypi.org about the files, the versions and the known vulnerabilities of a package |
+| `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories and those of a tool that an action installs |
+| `upstream` | Asks registries about an image, chart, Go module, action, the release of a tool or a package of pypi.org |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
@@ -65,7 +66,7 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Three kinds of updates: **Go modules** and **GitHub Actions pinned by commit**, each only if a rule names them, as described in [Go modules](#go-modules) and [GitHub Actions](#github-actions), and **container images pinned by tag and digest** in files known to deploy or build something:
+Five kinds of updates: **Go modules**, **GitHub Actions pinned by commit**, **the version of a tool that a workflow passes to an action** and **packages of pypi.org in a `uv.lock` file**, each only if a rule names them, as described in [Go modules](#go-modules), [GitHub Actions](#github-actions), [a tool version passed to an action](#a-tool-version-passed-to-an-action) and [Python lock files](#python-lock-files), and **container images pinned by tag and digest** in files known to deploy or build something:
 
 - Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
 - `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
@@ -74,14 +75,14 @@ Three kinds of updates: **Go modules** and **GitHub Actions pinned by commit**, 
 This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
-- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
+- **Every other package manifest and lock file.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
-- Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
+- Encrypted secrets, and CI workflows apart from the pins of actions and the tool versions passed to them. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
 One such line gets a reason that says more. Where only the values of versions changed in a Dockerfile or a YAML file, and every SHA-256 that the same file pairs with one of them stayed, the `unexpected-change` reason names the version and the lines of those checksums. The update goes to a person all the same. The pairing is the one of a [fix](fixes.md#what-it-fixes).
 
-Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). Only its comparison of the old text with the new text is built, and nothing uses it yet: every lock file other than `go.sum` still needs a person.
+Support for a lock file format comes one format at a time, each with its own threat analysis and its own list of differences that are known to be harmless ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). `uv.lock` is the first, see [Python lock files](#python-lock-files). Every other lock file apart from `go.sum` needs a person.
 
 ## What changed
 
@@ -230,9 +231,57 @@ These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod
 
 peephole does not check that the result compiles. Your required checks do that, and peephole knows only that they passed, not what they run. A reviewer of a module is told that they are expected to build and test the repository and is not asked whether it still compiles. So before you rely on reviews of modules, require a check that builds the code and runs its tests.
 
+## Python lock files
+
+Off until a rule names `pypi`. Then peephole compares a changed `uv.lock` with its old text and with what [pypi.org](https://pypi.org) states about the releases it names ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). It runs no package manager, and never downloads, builds or runs a package. The only other input is what pypi.org answers about a release.
+
+**Only the version and the files of a package may change.** Both texts must consist of the lines uv writes; this is no TOML reader, and any other line needs a person. In a `[[package]]` block whose name and whose source, `https://pypi.org/simple`, are the same before and after, the `version` line, the `sdist` line and the lines inside `wheels` may differ. With those taken out, both texts must be equal, character by character.
+
+| What happens in the lock file | Result |
+| --- | --- |
+| A package of pypi.org moves to a higher version of plain numbers, such as `3.4.0` to `3.4.1` | An update. `kinds` applies. |
+| A lower version, or one that is not plain numbers: a pre-release, post-release, development release, epoch or local version | A person |
+| A package is added or removed, or a name has two blocks | A person |
+| A package from another index, git, a URL or a path changes | A person. Nobody is asked about it. |
+| An edge, marker, extra or group changes, or a line above the packages such as `requires-python` | A person |
+| The new block has no wheel with the tags of a wheel the old block names, such as `cp313-cp313-win_amd64`, or one of the two names no wheel at all | A person: the source archive would be built there, which runs code no check covers |
+| More than 20 packages move, or the file is larger than 8 MiB | A person |
+
+The pull request must change nothing but one `uv.lock`. A person is needed if it also changes `pyproject.toml` or any other file, if it changes several `uv.lock` files, adds or removes one, or if the file is a link, a submodule or has another mode. The reason names the package and the line.
+
+**Every package that moves is an update of its own**, with its own rule, soak, vulnerability check and bad-release check, whatever the title says and whether the project names the package or only other packages depend on it. A package nobody named is still installed and can be imported.
+
+**The files are compared with pypi.org.** For each package that moved, peephole asks `https://pypi.org/pypi/<name>/<version>/json` about the old and the new version, and `https://pypi.org/simple/<name>/` for the list of versions. The host is fixed in the code. Every file the new block names must be a file of exactly that release, with the same address, SHA-256, size and upload time. The lock file may name fewer files than pypi.org has, never one it lacks. Otherwise a person is needed, with the reason `content-mismatch`. The lock file's own hashes and dates prove nothing; they only have to be the ones pypi.org states.
+
+If pypi.org does not answer, the pull request is held and tried again at the next poll. If it says that the version does not exist, or answers about a version that is written differently, a person is needed, with the reasons `release-missing` and `content-mismatch`, and peephole asks again at every poll.
+
+**The soak starts when pypi.org received the files**: at the latest upload time among the files the new block names. That time comes from pypi.org's clock, not from the publisher, and not from the lock file. So a release that has been out for months does not wait again after the bot proposes it, and a wheel that was added to an old release soaks from its own upload. This differs from Go modules and from images, where the soak never starts before peephole or GitHub saw the content, except for an [official image of Docker Hub](#is-the-content-genuine).
+
+**A yanked release** is held, with the reason `release-withdrawn`, also if only one of the named files was yanked.
+
+**A release that was replaced quickly** may have been broken. Later versions are the post-releases of the new version, written as `3.4.1.post1`, and the higher versions of plain numbers with the same first two numbers. peephole asks about each of them. If one was first uploaded within 72 hours of the new version, the update is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. If pypi.org lists more than 30 such versions, they are not asked about and the update is held, with the reason `evidence-missing`. If pypi.org lists such a version and then does not have it, answers about another one, or states no file of it, nobody can tell how soon it followed: the update is held as if pypi.org had not answered, and peephole asks again at the next poll.
+
+**Known vulnerabilities** are the `vulnerabilities` list in the same answers of pypi.org. One that the new version has and the old one lacks holds the update, whatever its severity, because none is read. One that both have does not hold. An entry marked as withdrawn is ignored. A missing or unreadable list holds the update. If pypi.org no longer has the old version, the two cannot be compared and a person is needed, with the reason `scan-impossible`.
+
+**A reviewer cannot be asked yet.** No release notes of packages are collected: the addresses of a project on pypi.org are written by its publisher. With `reviews.enabled`, every such pull request therefore needs a person, with the reason `review-impossible`, whatever the code checks say. [Merging](merging.md) needs reviews, so peephole merges no lock file update yet. What you get is the report: the comment and the log say which packages moved, that their files are the ones pypi.org published, how old they are and what is known against them.
+
+**The comment** also says for each package whether the project names it itself or only other packages do, and which other moved package it depends on. This is read from the edges that did not change. It is advice and changes no outcome.
+
+**What is sent to pypi.org** are the names and versions of the packages that moved, and only of those whose source is pypi.org before and after. Nothing is sent for a lock file that failed the comparison with its old text, and nothing until a rule names `pypi`.
+
+**What peephole cannot see:**
+
+- Whether the repository installs from the lock file. `uv sync` without `--locked` or `--frozen`, `pip install` and `--upgrade` ignore it.
+- Which file a platform picks. A platform that had a wheel before has one with the same tags afterwards. A platform that no wheel of the old block fits built the old source archive and builds the new one.
+- Whether the new versions fit each other's requirements, and whether the result installs and works. The edges did not change; your required checks have to install the packages and run the tests.
+- Whether your code uses the package or the vulnerable part of it.
+- Malware that the `vulnerabilities` list does not carry. pypi.org usually removes such a release, and then the comparison fails and a person is needed.
+
+A new uv version that writes a line peephole does not know sends every lock file to a person until peephole follows.
+
 ## GitHub Actions
 
-A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only one change of a workflow can be approved: in a `uses:` of a step, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
+A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only two changes of a workflow can be approved. One is [the version of a tool in an input that the policy names](#a-tool-version-passed-to-an-action). The other is described here: in a `uses:` of a step, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
 
 ```yaml
 - uses: acme/tools@138657d3802327733c2c415677eb495ff96a46ca # v1.2.4
@@ -300,45 +349,115 @@ A reviewer gets as facts: the new inputs, what each workflow sets, for an action
 
 **What peephole cannot see.** It does not read the program itself, and compiled code such as `dist/index.js` does not have to match its source. What an action downloads while it runs is unknown too. The soak, the branch, the advisories and the reviewer stand in for that.
 
+### A tool version passed to an action
+
+Many actions install a program and take its version as an input:
+
+```yaml
+- uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v4.1.2
+  with:
+    cosign-release: v3.1.7
+```
+
+The value is text and pins nothing, and the workflow does not say whose releases it means. So this is read only for an input that [`tool_inputs`](configuration.md#tool-versions-passed-to-actions) in the policy names for exactly this action, together with the repository that releases the tool, and only in a repository for which a rule names the datasource `github-releases`. The update then has that repository as its package, listed as `sigstore/cosign v3.1.7, passed to sigstore/cosign-installer as cosign-release`. Without both, the line is a change that no check reads.
+
+**What counts as such an update.** In one step, the value of a listed input goes from one version to another. Everything else must hold, or the line needs a person:
+
+- the step names the action by a full commit hash before and after, and it is the same action. Its commit may move in the same change, which is [the update of the action](#github-actions) and is checked as that;
+- both values are three numbers, such as `v3.1.7` or `2026.12.17`: no suffix, no range, no word such as `latest`, no `${{ }}`, and no number with a zero in front, as in `2026.05.2`, because peephole cannot tell which releases are newer than such a version;
+- both have a `v` or neither has, and both are written the same way: plain, in single quotes or in double quotes;
+- the inputs of the step are the same ones in the same order, and no two of them differ only by case;
+- the step has no key peephole does not know, as for an action.
+
+As everywhere, the old text with the new value put in must be the new text exactly. A comment behind the value that changed, a space, another input or another line keeps the file with a person. A version in `env`, in a script, in a job that calls a reusable workflow or inside a composite action is not read.
+
+Several steps and files that carry the same change are one update. **A tool that one pull request moves in more than one way is not read at all**: to two versions, from two versions, or through two different inputs. Each would be asked about alone, and one answer would be taken for all.
+
+**What is asked.** Everything comes from the repository that the policy names, which must be public and still have that name.
+
+| Check | Otherwise |
+| --- | --- |
+| The repository has a published release with exactly the tag that [the pattern](configuration.md#tool-versions-passed-to-actions) gives for the value. No other spelling is tried, and a release that answers under another tag is none | `release-missing`, hold |
+| The release is not a draft and not marked as a pre-release | `release-withdrawn`, hold |
+| The commit of the tag and the files of the release are what peephole saw when it first looked | `tag-moved`, a person |
+| The name never belonged to another repository while peephole looked | `repository-replaced`, a person |
+| No newer release of the same line is out for long enough, and the list of tags can be read | `newer-release` or `tags-unlisted`, hold |
+| The release was not followed by another patch release within 72 hours | `quickly-replaced`, a person |
+
+**What stands in for content.** At every look peephole notes the commit that the tag points to and the name, the size and GitHub's own checksum of every file of the release. The notes of the release, its dates and its download counts are not part of this. If any of it differs from an earlier look at the same version, the release was changed after it was published, and the update needs a person. That stays so for this version, also if the release changes back. A project that adds files to a release after publishing it causes this as well, if peephole looked in between.
+
+The soak starts when peephole first saw the release as it is, or at the date GitHub gives for its publication if that is later. So a release that is a month old still soaks in full when peephole sees it for the first time, and after a new database every open update does. The push of the pull request never dates a tool, as it can [date a digest](#is-the-content-genuine): a version in text is no hash.
+
+**Known vulnerabilities** come from one place: the advisories that the repository of the tool publishes about itself on GitHub. A new entry of any severity holds the update, an entry about both versions does not, and an entry whose versions cannot be read counts as new. Each range of an entry is compared with the two versions, whatever package it is written for. **A repository that publishes no advisories has an empty list, and that says nothing about the tool.** GitHub's global advisory database is not searched for it. If the list cannot be read, the update is held.
+
+**What peephole cannot see.** It does not check that the action downloads this release, which file of it the action takes, or what is in any file. It never runs or reads the tool. That the input means a release of this repository is your statement in the policy. The soak, the watched release, the advisories and the reviewer stand in for the rest. The comment and the reviewer's prompts say the same.
+
+A reviewer gets the release notes of every release between the two versions, the steps that use the action with their jobs, every line of the repository near the name of the tool's repository or its old version, and as facts the places of the input, what was compared and what the advisories say. A line of a workflow that only gives a key a version is not accepted as proof of how anything is used.
+
+A tool that releases almost daily mostly still reaches a person, because its release is replaced within 72 hours and more than 12 releases lie between two updates. [A minimum release age in the update bot](configuration.md#tool-versions-passed-to-actions) helps with the first. [ADR 0013](decisions/0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way.
+
 ## Evidence for every kind
 
 Each kind of update has a compiled-in list of what must be known about it, for example an answer of its registry and a lookup of its vulnerabilities. If something on the list is missing, the update is held with `evidence-missing`. A check that found nothing to look at therefore never counts as a check that found nothing wrong. An update of a kind without a list is refused with `not-covered`.
 
 ## Is it newer
 
-A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
+A Go module must have a higher version, in the order the go command uses. A package in a `uv.lock` file must have a higher version of plain numbers. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. If another number of the suffix rises with the version, the update is at least `minor`: `1.2.3-alpine3.22` to `1.2.4-alpine3.23` also changes the base, as `1.2.3-alpine3.22` to `1.2.3-alpine3.23` does, so a rule that allows only `patch` does not cover it. A tag does not say what a number in its suffix stands for, so this goes for every such number that is not a build revision (`-r0`, `-k3s1`, `-rke2r1`) or the number of a pre-release: `1.2.3-ls43` to `1.2.4-ls50` and `1.2.3-20240101` to `1.2.4-20240301` are `minor` too, while `1.2.3-r4` to `1.2.4-r5` is `patch`. A rule for an image that counts its builds or writes a date in the suffix needs `minor` to cover its patch releases. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
 ## Is there a newer release already
 
 A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, has been out for weeks. Merging it restarts the service and looks like being up to date. So for every image whose tag names a release, such as `1.2.3`, `v1.2.3-alpine` or `18.6`, peephole also reads the registry's list of tags. For an action it reads the tags of the action's repository, and for a Go module the module proxy's list of versions; the same rules apply to all three, with the differences [below](#actions-and-go-modules). A higher release of the same line holds the update, with the reason `newer-release` and its version, **once it is there for two soaks**. This applies to rebuilds and to new versions alike.
 
 - **The line of three numbers** or more, as in `1.2.3`, is the major and minor version: `1.2.4` is newer, `1.3.0` is not.
-- **The line of two numbers**, as in `18.6`, is the major version: `18.7` is newer, `19.0` is not. But for many images such a tag moves with its releases, and then nothing is newer. The list can show that in two ways. One is a tag that ends in it behind another version and a dash, such as `2.0.1-3.12`; an architecture or a word there, as in `amd64-18.6`, shows nothing. The other is a tag with a dot and more behind it, such as `3.12.2024.11.22` for `3.12`. For PostgreSQL there is neither, so `18.6` is taken for a release.
+- **The line of two numbers**, as in `18.6`, is the major version: `18.7` is newer, `19.0` is not. But for many images such a tag moves with its releases, and then nothing is newer. The list can show that in two ways. One is a tag that ends in it behind another version and a dash, such as `2.0.1-3.12`; an architecture or a word there, as in `amd64-18.6`, shows nothing. The other is the same tag with two numbers or more behind its own, such as `3.12.2026.09.29.02` for `3.12` or `9.8.20260525.0-minimal` for `9.8-minimal`: the `v` in front and the suffix must be the same character by character. A longer tag that is written differently shows nothing: `v3.10.2`, `3.10.2-rc1` or `3.10.x` for `3.10`, and `3.12.2024.11.22.17-x86_64` for `3.12`. For PostgreSQL there is neither sign, so `18.6` is taken for a release.
 - **A tag with exactly one number more,** written the same way, such as `3.22.1` for `3.22`, is no proof by itself: `registry.k8s.io/pause:3.10` stays as it is while `3.10.1` and `3.10.2` follow. If the list has such tags and no tag behind another version, only content counts. peephole asks the registry what the highest of them serves and compares it with what the tag of two numbers has just served.
   - **It moves, and nothing is newer,** if both serve the same digest, or if both are indexes and the tag of two numbers has every platform manifest of the longer one. It may have more platforms. Entries without a platform, such as attestations, are not compared.
   - **Anything else means that it does not move with it:** other content for a platform, a platform that only the longer tag has, or an image for a single platform on either side. Then the tags with one number more are newer, and so are the higher releases of the line, such as `3.11`. The reason names the tag whose content differs.
   - **A publisher who pushes `3.22.9` a while before `3.22` follows** makes the two differ for that time, and the update can be held at once, because the older releases beside it are there for long. The hold ends at the first poll that finds the same content.
   - **It costs one request more** for each such update, and two more if the digests differ.
-- **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. So `1.2.4-alpine3.23` does not count as newer than `1.2.3-alpine3.22`, although it is. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
+- **The rest must be the same:** as many numbers, the same suffix character by character, and a `v` in front of both or of neither. What cannot be read as a version is never newer, and neither is anything with a leading zero, such as `22.04`, which is a date.
+- **A suffix with other numbers** counts for an image whose own suffix gets no more releases. `1.2.4-alpine3.23` is newer than `1.2.3-alpine3.22` if no tag that ends in exactly `-alpine3.22` is as high as `1.2.4`. Then the reason says that the suffix has other numbers, because an update bot that keeps the suffix will not propose that release.
+  - **Only the numbers may differ.** The words of the suffix and the signs between them must be the same, and [no number in it may be lower](#is-it-newer), except for a build revision, which may start again: `1.2.4-r0` is newer than `1.2.3-r5`.
+  - **The same release with other numbers,** such as `1.2.3-alpine3.23`, is not newer. So a pin on a base that still gets every release is left alone, whatever newer bases exist.
+  - **Nothing follows** a pre-release in this way, or a tag of two numbers that the list shows to move or that stands beside tags with one number more, written the same way.
+  - **A release with the same suffix comes first.** Where `1.2.4-alpine3.22` and `1.2.5-alpine3.23` both exist, the comment and the advice name the first, which the bot can propose. The other one still holds once it is old enough.
 - **Two soaks,** because an update bot that waits before it proposes a release could not do better. If it waits as long as the soak, nearly every release of a busy project has a successor that is older than one soak by the time it has soaked. A bot that waits longer or not at all needs [`update_bot_waits`](configuration.md#policyyaml): the release holds once it is there for that time and the soak.
-- **Its age** counts from the date of its publisher if there is one, for [actions and Go modules](#actions-and-go-modules). Images have none, but the registries of Google (`gcr.io`, `*.pkg.dev`, and `registry.k8s.io`, which sends the list there) say in their list of tags when they received the content of each tag, by their own clock. That time counts like a publisher's date. It dates the content the tag has now, so a tag that got new content counts from that, as a bot that waits counts it. Other registries can send the same field, but their times are not read. Otherwise the age counts from the last time peephole saw a list of this line without it. peephole remembers the whole line of an image, so the next update of the same line profits from it. The tags with one number more beside a tag of two numbers are remembered as their own line, the one that an update to one of them has. It forgets a line that it did not list for 90 days, because no open pull request had an image of it, and it does not remember one with more than 2,000 tags. If the release was there when peephole first looked at the line and has no date, nobody knows its age, and it is taken to be old.
-- **A younger release** does not hold. The comment and the `should_exist` prompt name it.
+- **Its age** counts from the date of its publisher if there is one, for [actions and Go modules](#actions-and-go-modules). Images have none, but the registries of Google (`gcr.io`, `*.pkg.dev`, and `registry.k8s.io`, which sends the list there) say in their list of tags when they received the content of each tag, by their own clock. That time counts like a publisher's date. It dates the content the tag has now, so a tag that got new content counts from that, as a bot that waits counts it. Other registries can send the same field, but their times are not read. Otherwise the age counts from the last time peephole saw a list of this line without it. peephole remembers the whole line of an image, so the next update of the same line profits from it. The tags with one number more beside a tag of two numbers are remembered as their own line, the one that an update to one of them has, and so are the releases with other numbers in the suffix. It forgets a line that it did not list for 90 days, because no open pull request had an image of it, and it does not remember one with more than 2,000 tags. If the release was there when peephole first looked at the line and has no date, nobody knows its age, and it is taken to be old.
+- **The age of a release with other numbers in its suffix** counts from the first time peephole saw it, unless one of Google's registries dates it earlier, and the reason says `which peephole first saw at`. peephole lists the line of such a suffix only while it has a release that the pinned suffix lacks, so no list says when the release was last missing. So when peephole first looks at an image, a release that exists only with another suffix holds after two soaks and not at once, however old it is. This also keeps an image that counts its builds in the suffix, such as `4.0.5-ls250` beside `4.0.6-ls251`, from being held at every release.
+- **A younger release** does not hold. The comment and the `should_exist` prompt name it. One with other numbers in the suffix is named in the comment only.
 - **Without a complete list,** nobody would see a newer release. That holds the update with the reason `tags-unlisted`, and the reason says what was wrong: the registry gives no list, its answer has errors, the list lacks the tag that was just served, it names a tag with one number more that the registry does not serve or whose content cannot be compared (no digest, no access, or more than 100 platforms), it took more than a minute or a quarter of the time left for the pull request, or it has more than 400 pages, 100,000 tags or 16 MB. It is asked again after half an hour. One list serves all tags of an image for five minutes, so a pull request that moves several of them needs it once.
 - **Mirrors** that fetch on demand list only what they happen to have. peephole knows `mirror.gcr.io` and `docker.m.daocloud.io` and holds all their updates with a release tag. Name the original registry in your files and let your container runtime use the mirror.
 
-**The list and the content cannot settle every case.** If a tag of two numbers moves and nothing shows it, its updates are held for good. The same goes for one that its publisher builds apart from the tags with one number more, so that the two never serve the same content, although it gets every fix. Name such an image in [`two_number_tags_move`](configuration.md#policyyaml). In the other direction, some newer releases still go unnoticed:
+**The list and the content cannot settle every case.** Name an image in [`two_number_tags_move`](configuration.md#policyyaml) if its tag of two numbers gets every fix and its updates are still held for good:
+
+- **It moves and nothing shows it.** That is the case where its longer tags are written differently. `v1.31-latest` moves with `v1.31.0`, `v1.31.1` and so on. They lack its suffix, so their content is not compared, and `v1.32-latest` counts as newer. The same goes for `3.10` that moves with `v3.10.2`. An earlier build of peephole took every longer tag for a sign that the tag moves. After an upgrade from it, such an image is held from the first poll if the higher release is old.
+- **Its publisher builds it apart** from the tags with one number more, so that the two never serve the same content.
+
+Two more cases hold where nothing is newer:
+
+- **A number in the suffix that names a variant.** `1.2.4-armv8` counts as newer than `1.2.3-armv7` if there is no `1.2.4-armv7`, and the advice then names an image for another architecture.
+- **A tag of two numbers with other numbers in the suffix that moves.** Whether a tag moves is asked of the pinned tag only. `3.13-alpine3.23` counts as newer than `3.12-alpine3.22` also if `3.13.1-alpine3.23` shows that it moves with its releases.
+
+In the other direction, some newer releases still go unnoticed:
 
 - **Tags with a build date.** `rockylinux:9.3` serves the content of `9.3.20231119`, the build of a date, so it counts as moving, and `9.4` is not seen as newer. Where the date has one number more behind it, as in `9.8.20260525.0`, the list alone says the same.
+- **A release of two numbers beside tags with two numbers more.** Such tags are taken for builds of a date. If `3.25` is a release that stays as it is and `3.25.1.4` is a later one, `3.25` still counts as moving, and `3.26` is not seen as newer.
+- **A longer tag or a higher release that is written differently.** For `3.10`, neither `v3.10.2` nor `v3.11` is ever newer, whatever they contain. Beside `v3.10.2` a `3.11` is seen. Without one, nothing holds.
 - **A partial list** that has the served tag looks complete, for example that of a cache that fetches on demand and is not one of the two known mirrors.
+- **A later build of the same version,** such as `4.4-cli-ls49` beside `4.4-cli-ls43` or `1.2.3-r6` beside `1.2.3-r5`. The version is the same, and the list cannot tell a later build from the same release on another base, such as `1.2.3-alpine3.23`.
+- **Another word in the suffix.** `1.2.4-trixie` is not newer than `1.2.3-bookworm`, also if no more releases come with `-bookworm`.
+- **Other numbers in the suffix of a tag of two numbers** that stands beside tags with one number more. `3.13-alpine3.23` is not seen as newer than `3.12-alpine3.22` if `3.12.4-alpine3.22` exists.
 
-`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them.
+`newer-release` is a hold, because the bot usually moves on to the newer release. It does not end if the bot leaves the open pull request alone, as with [`stop-updating`](configuration.md#keep-the-digest-through-the-soak): refresh or close it by hand then. If you stay behind a release on purpose, merge such updates yourself or tell the bot not to propose them. A bot that keeps the suffix of a tag does not move on to a release with other numbers in it. That hold comes back with every rebuild until a person changes the tag to the new suffix, or merges the rebuild by hand.
 
 **What two soaks change** was simulated with 1,299 real releases of 60 actions, a bot that waits 7 days and a soak of 7 days. With one soak, 510 of 2,337 updates were held for good, for busy projects all of them. With two soaks and known dates it was none. With remembered lists and no dates, as for images, it was 297. For 223 of them peephole saw the line for the first time with a newer release in it, so nobody knew its age. In the other 74 the line had no open pull request for a while, so the release counts from the last list before that gap.
 
 ### Actions and Go modules
 
 - **An action** is compared by the version in its comment, such as `v5.6.0`. Tags such as `v5` and `v5.6` move and are no release. A tag that its publisher marks as a pre-release on GitHub is none either. If the line has any release on GitHub, a tag without one is no release: often its release failed, and the next number replaced it. A `v` in front does not matter, so `1.2.5` is newer than `v1.2.4`. [`two_number_tags_move`](configuration.md#policyyaml) is never needed for an action, because a comment such as `# v4.1` [needs a person](#github-actions) anyway. Its age counts from the date of the release on GitHub. A tag without a release has none.
+- **A suffix with other numbers** never counts for an action or a Go module. Only a release with exactly the same suffix is newer.
 - **An action inside another** is never held for a newer release, and a missing list of its tags does not hold either. The action around it chose the version, and an update bot cannot change that. A release that was replaced quickly, a pre-release and a new advisory hold it as they hold every action.
+- **A tool version** is compared with the tags of the tool's repository that have the form the policy gives and are nothing but a version. A tag without a published release is no release, and neither is a pre-release. Its age counts from the date of the release on GitHub. A value with or without a `v` is the same line.
 - **A Go module** is held only if `go.mod` requires it without `// indirect` and no other module of the same change requires exactly the new version. Otherwise that module, or the others in the build, chose the version. It is the lowest they accept, so it is nearly always behind the newest one, and an update bot cannot change that. Modules that require each other do not count as chosen by one another. A module that [is never built](configuration.md#modules-that-are-not-built) does not count either, and a version that its author retracted is not newer. Neither is one whose own `go.mod` names another path, because the module was renamed and the go command refuses it. A version without a tag has no line. The age of a newer version counts from the date its publisher gives it.
 
 Such a date is only a claim. For a Go module it is the date of the commit, which can be months before its tag. The time a registry received the content is no claim, but a tag can be older or younger than its content. So what peephole saw limits both: a release is never older than the last list without it, and never younger than the first list with it. At the first look at a line only the second limit exists, so a release dated in the future counts as new then and holds after two soaks. For the advice which version to take instead it does not count: that release has to soak first.
@@ -349,7 +468,15 @@ A compromised bot could pin a digest that has nothing to do with the tag next to
 
 Tags of base images are often rebuilt before a soak is over. peephole therefore records every answer a registry gives it: this image and tag served this digest at this time. If the tag serves something else today but peephole saw it serve the pinned digest before, the content is genuine. Only these observations count as proof, never the pull request, the bot, a label of the image or a date its publisher wrote. If peephole first looked after the tag had moved, there is no observation and a person is needed.
 
-The soak starts at the later of two moments: the time Docker Hub reports for the last push of the tag, and the first time the content was known. That is the first time peephole saw the registry serve exactly this content for this tag, or, if it was earlier, when GitHub recorded the first push of the pull request's head commit by the account that opened it ([ADR 0004](decisions/0004-a-pushed-pin-dates-its-digest.md)). A digest cannot be written before its content exists, so the push dates the content; the date in a commit does not count, and neither does an earlier commit that a rebase replaced. Other registries report no time. The commit of an [action](#github-actions) is dated by the push in the same way, as described above. A [Go module](#go-modules) is not; see above. A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still counts then. So updates that were already open when peephole starts for the first time soak from the bot's push, not from peephole's first look.
+The soak starts the first time the content was known, and never before the time Docker Hub reports for the last push of the tag. The content was known at the earliest of three moments ([ADR 0004](decisions/0004-a-pushed-pin-dates-its-digest.md)):
+
+- The first time peephole saw the registry serve exactly this content for this tag.
+- When GitHub recorded the first push of the pull request's head commit by the account that opened it. A digest cannot be written before its content exists, so the push dates the content. The date in a commit does not count, and neither does an earlier commit that a rebase replaced. So updates that were already open when peephole starts for the first time soak from the bot's push, not from peephole's first look.
+- For an official image of Docker Hub, such as `golang` or `docker.io/library/alpine`: the time Docker Hub reports for the last push of the tag. It counts only while Docker Hub names exactly the pinned digest for the tag and the registry serves that digest. So a base image that was rebuilt a week before the bot proposed it has soaked for that week. The comment then says `its registry received it` with the date, next to the dates of the pin and of the first look.
+
+For every other image Docker Hub's time can only delay the soak. The owner of a repository can push to it while it is private and open it later, so the time says nothing about when anybody could pull the content. Other registries report no time. The commit of an [action](#github-actions) is dated by the push in the same way, as described above. For [Go modules](#go-modules), [Python lock files](#python-lock-files) and [tool versions](#a-tool-version-passed-to-an-action) see above.
+
+A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again, and so does a new push of the same content to Docker Hub. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still delays the soak then, but it no longer starts it: the soak of an official image whose tag moved on counts from the pin or the first look.
 
 A version is also held when the registry no longer has it.
 
@@ -375,7 +502,7 @@ The bot can also replace the digest in the pull request while it soaks. See [how
 
 ## Known vulnerabilities
 
-Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, and actions with [GitHub's advisory database](#github-actions).
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, packages of a `uv.lock` file with the [list pypi.org gives](#python-lock-files), actions with [GitHub's advisory database](#github-actions), and a tool that an action installs with [the advisories of its own repository](#a-tool-version-passed-to-an-action).
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

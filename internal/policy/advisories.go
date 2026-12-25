@@ -89,9 +89,10 @@ func (e examination) statements(from func(facts.UpdateAdvisories) []string) []st
 }
 
 // advisoryIntroduced refuses what no number of fixes makes up for. Nobody
-// rates the entries of the Go vulnerability database, so each of them counts
-// as critical. An action is a single program that runs with a token, so for it
-// every new one counts.
+// rates the entries of the Go vulnerability database, and no severity is read
+// from the list of pypi.org, so each of them counts as critical. An action is
+// a single program that runs with a token, and so is a tool that an action
+// installs in a workflow, so for them every new one counts.
 func (e examination) advisoryIntroduced() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
@@ -100,12 +101,16 @@ func (e examination) advisoryIntroduced() []string {
 			switch {
 			case advisory.Exploited:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s, known to be exploited) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
-			case advisory.Severity == facts.Critical, update.Datasource == facts.GitHubActions, update.Datasource == facts.Go && advisory.Severity == facts.Unrated:
+			case advisory.Severity == facts.Critical, runsWithToken(update), unratedCounts(update) && advisory.Severity == facts.Unrated:
 				found = append(found, fmt.Sprintf("%s: new is %s (%s) in %s", describe(update), advisory.ID, advisory.Severity, advisory.Package))
 			}
 		}
 	}
 	return found
+}
+
+func unratedCounts(update facts.Update) bool {
+	return update.Datasource == facts.Go || update.Datasource == facts.PyPI
 }
 
 // moreVulnerable refuses an image that is worse than the one it replaces, on any platform.
@@ -120,4 +125,8 @@ func (e examination) moreVulnerable() []string {
 		}
 	}
 	return found
+}
+
+func runsWithToken(update facts.Update) bool {
+	return update.Datasource == facts.GitHubActions || update.Datasource == facts.GitHubReleases
 }

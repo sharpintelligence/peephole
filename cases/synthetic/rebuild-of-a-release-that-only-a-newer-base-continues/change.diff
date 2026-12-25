@@ -1,0 +1,10 @@
+diff --git a/deploy/quarry.yaml b/deploy/quarry.yaml
+index c18428f..eb736e6 100644
+--- a/deploy/quarry.yaml
++++ b/deploy/quarry.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: quarry
+-          image: ghcr.io/acme-example/quarry:v0.9.1-alpine3.22@sha256:cdc36e01b93015a38630dfffe01f0eb82404f14384bd5dd8ee36c8caf45feb06
++          image: ghcr.io/acme-example/quarry:v0.9.1-alpine3.22@sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530

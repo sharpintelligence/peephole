@@ -1,0 +1,34 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    v0.9.2 exists only on Alpine 3.23, and peephole first saw it ten days ago. That is less than two
+    soaks, and the publisher may still release it on Alpine 3.22, so it does not hold yet.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 254
+  title: "Update ghcr.io/acme-example/quarry:v0.9.1-alpine3.22 Docker digest to 6ff634f"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quarry, sha: 18f9c2e6996fc6c7b7ffac41702303d4f482d439}
+  base: {name: main, sha: 9d05795dbd0f2d2f40cafc4672d326093546479a}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 18f9c2e6996fc6c7b7ffac41702303d4f482d439, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 18f9c2e6996fc6c7b7ffac41702303d4f482d439, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/quarry"
+    version: "v0.9.1-alpine3.22"
+    digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    availability: available
+    serves: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    tags: [{tag: v0.9.2-alpine3.23, first_seen_at: 2026-05-10T08:00:00Z}, {tag: v0.9.0-alpine3.22}]
+    sightings:
+      - {digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/quarry, tag: v0.9.1}

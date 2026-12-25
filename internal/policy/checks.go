@@ -177,7 +177,8 @@ var (
 	// packageFiles and lockFiles name what package managers read. Every other
 	// file that is not YAML or a Dockerfile needs a person as well; these lists
 	// give them a clear reason and cover those that are YAML. lockFiles holds
-	// the lock files that no check reads; go.sum has a check and is not among them.
+	// the lock files that no check reads unasked; go.sum has a check and is not
+	// among them, and uv.lock is read where a rule names pypi.
 	packageFiles = []string{
 		"**/package.json", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/.yarnrc*",
 		"**/deno.json*", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml",
@@ -357,7 +358,7 @@ func lineNumbers(lines []int) string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module or action update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module, action, tool or package update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
@@ -518,11 +519,15 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 }
 
 // describe names an update. An action that no file of the repository names is
-// told apart by the action that pins it inside.
+// told apart by the action that pins it inside, and the version of a tool by
+// the input that carries it.
 func describe(update facts.Update) string {
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Inside != nil {
 		name += " inside " + update.Inside.Action
+	}
+	if update.Tool != nil {
+		name += fmt.Sprintf(", passed to %s as %s", update.Tool.Action, update.Tool.Input)
 	}
 	return name
 }

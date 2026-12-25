@@ -218,6 +218,9 @@ var missing = store.ReviewState{Missing: true}
 const policyText = `
 version: 1
 update_bot: {id: 1, login: bot}
+tool_inputs:
+  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
+  - {action: acme/setup-cli, input: version, repository: acme/cli, release_tag: "cli/v{version}"}
 release_sources:
   - {image: docker.io/library/nginx, repository: nginx/nginx, image_tag: "{version}-alpine*", release_tag: "release-{version}"}
   - {image: quay.io/acme/web, repository: acme/web}
@@ -779,6 +782,8 @@ func TestTheSourceOfAnUpdateIsNamedByThePolicyOrItsRegistry(t *testing.T) {
 		"named in the policy":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/web"}, "acme/web"},
 		"on the registry of a GitHub repository": {facts.Update{Datasource: facts.Container, Package: "ghcr.io/acme/tool/agent"}, "acme/tool"},
 		"an action":                              {facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup"}, "acme/tools"},
+		"a tool that the policy names":           {facts.Update{Datasource: facts.GitHubReleases, Package: "Acme/Tool"}, "acme/tool"},
+		"a tool that the policy does not name":   {facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tools"}, ""},
 		"on another registry":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/other"}, ""},
 		"a chart":                                {facts.Update{Datasource: facts.Helm, Package: "web"}, ""},
 	} {

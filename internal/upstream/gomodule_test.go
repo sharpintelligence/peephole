@@ -188,14 +188,15 @@ func TestNewerVersionsOfModules(t *testing.T) {
 		listed                      bool
 		renamed                     string
 	}{
-		"none":               {"v1.2.4", "v1.2.3\nv1.2.4\nv1.3.0\n", "", "", true, ""},
-		"two":                {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7-rc.1\n", "", " v1.2.6 v1.2.5", true, ""},
-		"one is retracted":   {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\n", "\nretract v1.2.6\n", " v1.2.5", true, ""},
-		"without go.mod":     {"v2.0.0+incompatible", "v2.0.0+incompatible\nv2.0.1+incompatible\n", "", " v2.0.1+incompatible", true, ""},
-		"version not listed": {"v1.2.4", "v1.2.5\n", "", "the list lacks the tag that the registry has just served", false, ""},
-		"renamed later":      {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7\n", "", " v1.2.5", true, "v1.2.6 v1.2.7"},
-		"renamed at once":    {"v1.2.4", "v1.2.4\nv1.2.5\n", "", "", true, "v1.2.5"},
-		"without a tag":      {pseudo, "", "", "", false, ""},
+		"none":                        {"v1.2.4", "v1.2.3\nv1.2.4\nv1.3.0\n", "", "", true, ""},
+		"two":                         {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7-rc.1\n", "", " v1.2.6 v1.2.5", true, ""},
+		"one is retracted":            {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\n", "\nretract v1.2.6\n", " v1.2.5", true, ""},
+		"without go.mod":              {"v2.0.0+incompatible", "v2.0.0+incompatible\nv2.0.1+incompatible\n", "", " v2.0.1+incompatible", true, ""},
+		"version not listed":          {"v1.2.4", "v1.2.5\n", "", "the list lacks the tag that the registry has just served", false, ""},
+		"renamed later":               {"v1.2.4", "v1.2.4\nv1.2.5\nv1.2.6\nv1.2.7\n", "", " v1.2.5", true, "v1.2.6 v1.2.7"},
+		"renamed at once":             {"v1.2.4", "v1.2.4\nv1.2.5\n", "", "", true, "v1.2.5"},
+		"other numbers in the suffix": {"v1.2.4-r1", "v1.2.4-r1\nv1.2.5-r2\nv1.2.3-r1\n", "", "", true, ""},
+		"without a tag":               {pseudo, "", "", "", false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

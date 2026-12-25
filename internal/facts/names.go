@@ -35,7 +35,7 @@ func (d Datasource) Canonical(name string) string {
 		return strings.ReplaceAll(strings.ToLower(name), crateAlternative, crateSeparator)
 	case Go:
 		return name
-	case GitHub, GitHubActions, Helm, NPM, Unrecognised:
+	case GitHub, GitHubActions, GitHubReleases, Helm, NPM, Unrecognised:
 		return strings.ToLower(name)
 	default:
 		return strings.ToLower(name)

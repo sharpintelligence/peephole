@@ -9,14 +9,17 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-20 |
 | [0002](0002-fixes-on-own-branches.md) | Fixes go on peephole's own branches, with a credential of their own | Accepted | 2026-12-24 |
 | [0003](0003-sigstore-for-checksum-files.md) | Checksum files are trusted through Sigstore bundles, verified with sigstore-go | Accepted | 2026-12-25 |
-| [0004](0004-a-pushed-pin-dates-its-digest.md) | The first push of a pinned digest or of the pinned commit of an action can start its soak | Accepted | 2026-12-25 |
+| [0004](0004-a-pushed-pin-dates-its-digest.md) | What can start the soak of a pinned digest or of the pinned commit of an action | Accepted | 2026-12-25 |
 | [0005](0005-yaml-checksums-paired-by-structure-or-rule.md) | A checksum in YAML belongs to a version by its mapping or by a rule in configuration | Accepted | 2026-12-21 |
 | [0006](0006-plain-http-reaches-a-report-webhook-only-inside-the-cluster.md) | Plain http reaches a report webhook only inside the cluster | Accepted | 2026-12-23 |
-| [0007](0007-lock-files-are-compared-with-the-registry.md) | Lock files are compared with their old text and with the registry | Proposed | 2026-12-24 |
+| [0007](0007-lock-files-are-compared-with-the-registry.md) | Lock files are compared with their old text and with the registry | Accepted | 2026-12-25 |
 | [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) | A download host belongs to a project when configuration names it and the project's release notes name the file | Accepted | 2026-12-24 |
 | [0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md) | A pin inside a composite action is an update of its own | Accepted | 2026-12-24 |
 | [0010](0010-release-notes-from-hosts-the-policy-names.md) | Release notes come from a host other than GitHub only when the policy names it | Accepted | 2026-12-24 |
 | [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) | OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto | Accepted | 2026-12-25 |
+| [0012](0012-a-case-records-what-the-go-services-served.md) | A replay case records what the Go services served, and its checksum log is signed for the run | Accepted | 2026-12-25 |
+| [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action is judged by the releases of a repository the policy names | Accepted | 2026-12-25 |
+| [0014](0014-a-case-records-what-github-said-about-an-action.md) | A replay case records what GitHub said about an action as facts in its own layout | Accepted | 2026-12-25 |
 
 ## When to write one
 

@@ -16,6 +16,7 @@ const (
 	comparedBehind   = "behind"
 	pageWithoutFiles = "2"
 	smallestPage     = "1"
+	publishedState   = "published"
 )
 
 // NewestReleases is how many releases Releases lists at most.
@@ -199,6 +200,35 @@ func (u Upstream) Advisories(ctx context.Context, ecosystem, kind string) ([]Glo
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list advisories: %w", err)
+	}
+	return found, nil
+}
+
+// RepositoryAdvisory is an advisory that a repository publishes about its own
+// code. Range is text that a maintainer typed, in no fixed form.
+type RepositoryAdvisory struct {
+	ID              string  `json:"ghsa_id"`
+	CVE             string  `json:"cve_id"`
+	URL             string  `json:"html_url"`
+	Severity        string  `json:"severity"`
+	WithdrawnAt     *string `json:"withdrawn_at"`
+	Vulnerabilities []struct {
+		Range string `json:"vulnerable_version_range"`
+	} `json:"vulnerabilities"`
+}
+
+// RepositoryAdvisories lists the advisories that a repository has published
+// about itself. A repository that publishes none has an empty list, which says
+// nothing about its code.
+func (u Upstream) RepositoryAdvisories(ctx context.Context, repository string) ([]RepositoryAdvisory, error) {
+	found := []RepositoryAdvisory{}
+	address := u.client.endpoint(paged(url.Values{"state": {publishedState}}), repositoryEndpoint(repository, "security-advisories")...)
+	err := eachPage(ctx, u.client, u.credentialRepository, address, func(page []RepositoryAdvisory) bool {
+		found = append(found, page...)
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list advisories of the repository: %w", err)
 	}
 	return found, nil
 }

@@ -57,6 +57,135 @@ func TestNewerReleasesOfTheLineAreFound(t *testing.T) {
 	}
 }
 
+func TestAReleaseThatWentOnWithOtherNumbersInTheSuffixIsNewer(t *testing.T) {
+	t.Parallel()
+
+	const current = "1.2.3-alpine3.22"
+	for name, test := range map[string]struct {
+		current  string
+		same     []string
+		tags     []string
+		ofLine   []string
+		others   []string
+		remember []string
+		apart    string
+	}{
+		"the line ended": {
+			current, nil,
+			[]string{"1.2.2-alpine3.22", "1.2.4-alpine3.23", "1.2.3-alpine3.23", "1.2.4-alpine3.24", "1.2.5-alpine3.24", "1.2.4", "1.2.4-slim", "1.3.0-alpine3.23"},
+			nil,
+			[]string{"1.2.5-alpine3.24", "1.2.4-alpine3.23", "1.2.4-alpine3.24"},
+			[]string{"1.2.2-alpine3.22", "1.2.3-alpine3.22", "1.2.3-alpine3.23", "1.2.4-alpine3.23", "1.2.4-alpine3.24", "1.2.5-alpine3.24"},
+			"",
+		},
+		"the line goes on, and another goes further": {
+			current, nil,
+			[]string{"1.2.4-alpine3.22", "1.2.4-alpine3.23", "1.2.5-alpine3.23", "1.2.5-alpine3.21"},
+			[]string{"1.2.4-alpine3.22"},
+			[]string{"1.2.5-alpine3.23"},
+			[]string{"1.2.3-alpine3.22", "1.2.4-alpine3.22", "1.2.4-alpine3.23", "1.2.5-alpine3.23"},
+			"",
+		},
+		"the line has every release": {
+			current, nil,
+			[]string{"1.2.4-alpine3.22", "1.2.4-alpine3.23", "1.2.3-alpine3.23"},
+			[]string{"1.2.4-alpine3.22"},
+			nil,
+			[]string{"1.2.3-alpine3.22", "1.2.4-alpine3.22"},
+			"",
+		},
+		"two numbers": {
+			"17.10-alpine3.22", nil,
+			[]string{"17.9-alpine3.22", "17.11-alpine3.23", "18.0-alpine3.23", "17.11"},
+			nil,
+			[]string{"17.11-alpine3.23"},
+			[]string{"17.10-alpine3.22", "17.11-alpine3.23", "17.9-alpine3.22"},
+			"",
+		},
+		"two numbers that move with their longer release": {
+			"3.12-alpine3.22",
+			[]string{"3.12.4-alpine3.22"},
+			[]string{"3.13-alpine3.23", "3.13-alpine3.22"},
+			nil, nil,
+			[]string{"3.12-alpine3.22", "3.13-alpine3.22"},
+			"",
+		},
+		"two numbers apart from their longer release": {
+			"3.12-alpine3.22", nil,
+			[]string{"3.12.4-alpine3.22", "3.13-alpine3.23", "3.14-alpine3.23", "3.13-alpine3.22"},
+			[]string{"3.13-alpine3.22", "3.12.4-alpine3.22"},
+			nil,
+			[]string{"3.12-alpine3.22", "3.12.4-alpine3.22", "3.13-alpine3.22"},
+			"3.12.4-alpine3.22",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registrytest.New(t, "acme/web")
+			pinned := registry.Push("{}", append(test.same, test.current)...)
+			registry.Push(`{"layers":["other"]}`, test.tags...)
+			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now })
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: test.current, NewDigest: pinned}, 0)
+			ofLine, others := inAndBesideTheLine(t, release)
+			if err != nil || !slices.Equal(ofLine, test.ofLine) || !slices.Equal(others, test.others) || !release.TagsListed || release.ApartFrom != test.apart {
+				t.Errorf("of the line %v, with other numbers %v, %+v, %v", ofLine, others, release, err)
+			}
+			if slices.Sort(release.LineTags); !slices.Equal(release.LineTags, test.remember) {
+				t.Errorf("the tags to remember are %v", release.LineTags)
+			}
+		})
+	}
+}
+
+// inAndBesideTheLine names the newer releases of the line and those with
+// other numbers in the suffix, which have to stand behind them.
+func inAndBesideTheLine(t *testing.T, release facts.Release) (ofLine, others []string) {
+	t.Helper()
+	for _, newer := range release.Newer {
+		switch {
+		case newer.OtherSuffix:
+			others = append(others, newer.Version)
+		case len(others) > 0:
+			t.Errorf("%s of the line stands behind %v", newer.Version, others)
+		default:
+			ofLine = append(ofLine, newer.Version)
+		}
+	}
+	return ofLine, others
+}
+
+func TestReleasesWithOtherNumbersInTheSuffixCountAsNewerOnes(t *testing.T) {
+	t.Parallel()
+
+	const ofLine = 300
+	for others, unlisted := range map[int]string{200: "", 201: "too many newer"} {
+		tags := []string{`"1.2.3-alpine3.22"`}
+		for index := range ofLine {
+			tags = append(tags, fmt.Sprintf(`"1.2.%d-alpine3.22"`, index+4))
+		}
+		for index := range others {
+			tags = append(tags, fmt.Sprintf(`"1.2.999-alpine3.%d"`, index+23))
+		}
+		resolver, update := lister(t, func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(writer, `{"tags": [`+strings.Join(tags, ",")+`]}`)
+		})
+		update.NewVersion = "1.2.3-alpine3.22"
+		release, _ := resolver.Resolve(t.Context(), update, 0)
+		inLine, beside := inAndBesideTheLine(t, release)
+		if listed := unlisted == ""; release.TagsListed != listed || !strings.Contains(release.TagsUnlisted, unlisted) || listed != (len(inLine) == ofLine && len(beside) == others) || listed != (len(release.LineTags) == 1+ofLine+others) {
+			t.Errorf("%d with other numbers: listed = %t, because %q, %d and %d newer, %d to remember", others, release.TagsListed, release.TagsUnlisted, len(inLine), len(beside), len(release.LineTags))
+		}
+	}
+	resolver, update := lister(t, func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"tags": ["1.2.2-alpine3.22", "1.2.4-alpine3.23"]}`)
+	})
+	update.NewVersion = "1.2.3-alpine3.22"
+	if release, _ := resolver.Resolve(t.Context(), update, 0); release.TagsListed || !strings.Contains(release.TagsUnlisted, "lacks the tag") || len(release.Newer) != 0 || release.LineTags != nil {
+		t.Errorf("a list without the served tag: %+v", release)
+	}
+}
+
 func TestTagsThatCannotBeListed(t *testing.T) {
 	t.Parallel()
 
@@ -474,6 +603,52 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfItsLongerRelease(t *testing.T)
 			}
 			if made := registry.Requests(); asked != nil && !slices.Equal(made, asked) {
 				t.Errorf("requests = %v, want %v", made, asked)
+			}
+		})
+	}
+}
+
+// TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove has a
+// publisher whose tags with a third number have a v in front or a word behind.
+func TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove(t *testing.T) {
+	t.Parallel()
+
+	const short, old, fixed = "3.10", `{"layers":["old"]}`, `{"layers":["fixed"]}`
+	for name, test := range map[string]struct {
+		same, other []string
+		newer       []string
+		apart       string
+		asked       []string
+	}{
+		"a v in front":                     {nil, []string{"v3.10.2", "3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"a v in front, the same content":   {[]string{"v3.10.2"}, []string{"3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"a pre-release":                    {nil, []string{"3.10.2-rc1", "3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"no higher release":                {nil, []string{"v3.10.2", "3.10.2-rc1", "v3.11", "3.9"}, nil, "", []string{"HEAD 3.10"}},
+		"beside one that is written alike": {[]string{"3.10.2"}, []string{"v3.10.3", "3.10.4-rc1", "3.11"}, nil, "", []string{"HEAD 3.10", "HEAD 3.10.2"}},
+		"beside one with other content":    {nil, []string{"3.10.2", "v3.10.3", "3.10.4-rc1", "3.11"}, []string{"3.11", "3.10.2"}, "3.10.2", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registrytest.New(t, "acme/web")
+			registry.Push(old, append(test.same, short)...)
+			registry.Push(fixed, test.other...)
+			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now })
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: short}, 0)
+			var newer []string
+			for _, tag := range release.Newer {
+				newer = append(newer, tag.Version)
+			}
+			if err != nil || !release.TagsListed || !slices.Equal(newer, test.newer) || release.ApartFrom != test.apart {
+				t.Errorf("newer = %v, apart from %q: %+v, %v", newer, release.ApartFrom, release, err)
+			}
+			if made := registry.Requests(); test.asked != nil && !slices.Equal(made, test.asked) {
+				t.Errorf("requests = %v, want %v", made, test.asked)
+			}
+			for _, asked := range registry.Requests() {
+				if strings.Contains(asked, " v3.10") || strings.Contains(asked, "-rc1") {
+					t.Errorf("asked for a tag that is written differently: %s", asked)
+				}
 			}
 		})
 	}

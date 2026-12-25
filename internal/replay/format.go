@@ -19,6 +19,9 @@ const (
 	BeforeName  = "before"
 	MovedName   = "moved"
 	ScansName   = "scans.json"
+	GoName      = "go"
+	ActionsName = "actions"
+	PyPIName    = "pypi"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
 )
@@ -133,7 +136,11 @@ type Check struct {
 // Release is what the registry said about one version the change moves to.
 // Serves is the digest it served for the version, and Gone says what of the
 // pinned content could no longer be pulled. ApartFrom is the tag with one
-// number more whose content a version of two numbers did not serve.
+// number more whose content a version of two numbers did not serve. For a Go
+// module the files below GoName say all of that, for a GitHub Action those
+// below ActionsName and for a package of pypi.org those below PyPIName, so
+// that a Release only says what peephole saw before:
+// Package, Version, Digest and Sightings.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
@@ -166,12 +173,14 @@ type Defaults struct {
 }
 
 // OtherTag is another tag the registry had. AbsentAt is when peephole last saw
-// the registry without it, if it ever did, and UploadedAt when the registry
-// says it received the tag's content.
+// the registry without it, if it ever did, FirstSeenAt when it first saw the
+// tag, which is what dates one with other numbers in its suffix, and
+// UploadedAt when the registry says it received the tag's content.
 type OtherTag struct {
-	Tag        string     `yaml:"tag"`
-	AbsentAt   time.Time  `yaml:"absent_at,omitempty"`
-	UploadedAt *time.Time `yaml:"uploaded_at,omitempty"`
+	Tag         string     `yaml:"tag"`
+	AbsentAt    time.Time  `yaml:"absent_at,omitempty"`
+	FirstSeenAt time.Time  `yaml:"first_seen_at,omitempty"`
+	UploadedAt  *time.Time `yaml:"uploaded_at,omitempty"`
 }
 
 // Sighting is something peephole saw the registry serve for the version before
@@ -196,4 +205,50 @@ type ReleaseNote struct {
 type BareTag struct {
 	Repository string `yaml:"repository"`
 	Tag        string `yaml:"tag"`
+}
+
+// ActionRepository is the content of repository.yaml below ActionsName: what
+// GitHub said about the repository of an action. FullName is set only if the
+// name leads to a repository of another name by now. Tags, Branches and
+// Releases are complete: one that is not listed was not there. Releases are
+// newest first. SeenBefore is the one thing GitHub did not say: the numbers
+// peephole saw behind the name earlier.
+type ActionRepository struct {
+	ID            int64            `yaml:"id"`
+	DefaultBranch string           `yaml:"default_branch"`
+	FullName      string           `yaml:"full_name,omitempty"`
+	Tags          []ActionTag      `yaml:"tags,omitempty"`
+	Branches      []ActionBranch   `yaml:"branches,omitempty"`
+	Releases      []ActionRelease  `yaml:"releases,omitempty"`
+	SeenBefore    []SeenRepository `yaml:"seen_before,omitempty"`
+}
+
+// ActionTag is a tag and the commit it points to.
+type ActionTag struct {
+	Name   string `yaml:"name"`
+	Commit string `yaml:"commit"`
+}
+
+// ActionBranch is a branch, the commit it points to, and the commits the
+// change asks about that are part of its history.
+type ActionBranch struct {
+	Name     string   `yaml:"name"`
+	Head     string   `yaml:"head"`
+	Contains []string `yaml:"contains,omitempty"`
+}
+
+// ActionRelease is a published release of the repository of an action. Its
+// text is in the release notes of the case.
+type ActionRelease struct {
+	Tag         string    `yaml:"tag"`
+	PublishedAt time.Time `yaml:"published_at"`
+	Prerelease  bool      `yaml:"prerelease,omitempty"`
+}
+
+// SeenRepository is the number of a repository that peephole saw behind the
+// name of an action before AsOf.
+type SeenRepository struct {
+	ID          int64     `yaml:"id"`
+	FirstSeenAt time.Time `yaml:"first_seen_at"`
+	LastSeenAt  time.Time `yaml:"last_seen_at"`
 }

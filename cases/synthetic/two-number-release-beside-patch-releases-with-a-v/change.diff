@@ -1,0 +1,10 @@
+diff --git a/deploy/idle.yaml b/deploy/idle.yaml
+index 23e8b78..0c2d4ec 100644
+--- a/deploy/idle.yaml
++++ b/deploy/idle.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: idle
+-          image: ghcr.io/acme-example/idle:3.10@sha256:e5c706ee97905a5b3f81efaf8124bd21e65190a8171bfbbfa330baa7041e74c5
++          image: ghcr.io/acme-example/idle:3.10@sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d

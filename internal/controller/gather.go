@@ -17,16 +17,20 @@ import (
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
-	maxLeftBehindBytes = 256 << 10
 	maxLeftBehindLines = 100
-	theRepository      = "(repository)"
 )
+
+// RepositoryVersion is the name under which the ledger keeps the number of the
+// repository of an action, next to the versions of the action. No version can
+// have it.
+const RepositoryVersion = "(repository)"
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
@@ -80,14 +84,17 @@ type Inner interface {
 	Inner(ctx context.Context, update facts.Update) ([]facts.Update, error)
 }
 
-// Sources are where the facts about a pull request come from. They do not
-// include Go modules, so a change of one is a file nobody reads. Without Inner,
-// a pin that an action moves inside stays a difference of its definition.
-// PinRules are, by repository, the pairings of versions and checksums that a
-// file cannot show by itself; they only word a reason.
+// Sources are where the facts about a pull request come from. Modules are
+// asked about a change of go.mod or go.sum where Policy has a rule for Go
+// modules in the repository; without either, such a change is a file nobody
+// reads. A uv.lock file is compared where Policy has a rule for pypi. Without Inner, a pin that an action moves inside stays a difference
+// of its definition. PinRules are, by repository, the pairings of versions and
+// checksums that a file cannot show by itself; they only word a reason.
 type Sources struct {
 	PullRequests PullRequests
 	Releases     Releases
+	Modules      Modules
+	Policy       *policy.Policy
 	Ledger       Ledger
 	Inner        Inner
 	Enrichers    []Enricher
@@ -100,7 +107,7 @@ type Sources struct {
 // records and reports nothing.
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
-		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
+		gitHub: sources.PullRequests, releases: sources.Releases, modules: sources.Modules, policy: sources.Policy, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
 		pinRules: sources.PinRules, logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
@@ -274,7 +281,8 @@ func alsoInside(known *facts.Update, inner facts.Update) {
 }
 
 // analyze reads the files that must be read in full and works out the
-// updates. The result depends only on two commits, so it is remembered, unless
+// updates. Go modules and uv.lock files are read only where a rule names
+// their datasource, and are then no business of the other checks. The result depends only on two commits, so it is remembered, unless
 // it says that something does not exist yet.
 func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
@@ -282,14 +290,17 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	if g.policy != nil && g.policy.Names(subject.Repository, facts.GitHubActions) {
+	tools := g.toolInputs(subject.Repository)
+	if g.policy != nil && (g.policy.Names(subject.Repository, facts.GitHubActions) || g.policy.Names(subject.Repository, facts.GitHubReleases)) {
 		for index := range files {
-			files[index].Workflow = change.IsWorkflow(files[index].Path)
+			if files[index].Workflow = change.IsWorkflow(files[index].Path); files[index].Workflow {
+				files[index].Tools = tools
+			}
 		}
 	}
 	var moduleFiles []change.File
 	var result reading
-	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
+	if g.modules != nil && g.policy != nil && g.policy.Names(subject.Repository, facts.Go) {
 		isModuleFile := func(file change.File) bool { return gomodule.Reads(file.Path) }
 		moduleFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isModuleFile(file) })
 		files = slices.DeleteFunc(files, isModuleFile)
@@ -297,8 +308,17 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 			result.packageFiles = append(result.packageFiles, file.Path)
 		}
 	}
+	var lockFiles []change.File
+	if g.policy != nil && g.policy.Names(subject.Repository, facts.PyPI) {
+		isLockFile := func(file change.File) bool { return uvlock.Reads(file.Path) }
+		lockFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isLockFile(file) })
+		files = slices.DeleteFunc(files, isLockFile)
+		for _, file := range lockFiles {
+			result.packageFiles = append(result.packageFiles, file.Path)
+		}
+	}
 	var known trees
-	if len(moduleFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+	if len(moduleFiles)+len(lockFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
 		var err error
 		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
 			return result, err
@@ -318,6 +338,11 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 			return result, err
 		}
 	}
+	if len(lockFiles) > 0 {
+		if err := g.addLocks(ctx, subject, known, lockFiles, len(comparison.Files) == 1, &result); err != nil {
+			return result, err
+		}
+	}
 	if result.askAgain {
 		return result, nil
 	}
@@ -328,14 +353,28 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	return result, nil
 }
 
+// toolInputs returns the inputs that name the version of a tool, for a
+// repository in which a rule could allow such an update. In any other one the
+// line of such an input stays a change that nobody reads.
+func (g gatherer) toolInputs(repository string) []change.ToolInput {
+	if g.policy == nil || !g.policy.Names(repository, facts.GitHubReleases) {
+		return nil
+	}
+	var tools []change.ToolInput
+	for _, tool := range g.policy.Tools() {
+		tools = append(tools, change.ToolInput{Action: tool.Action, Input: tool.Input, Repository: tool.Repository, ReleaseTag: tool.ReleaseTag})
+	}
+	return tools
+}
+
 // leftBehind names the versions that moved while the checksums paired with
 // them stayed, in files with a line that no check covers. It reads only what
-// was read already. A file it cannot place or of more than 256 KiB has none,
-// and so has a version with more than 100 checksums.
+// was read already. A file that pinfix refuses, such as one of more than 256
+// KiB, has none, and so has a version with more than 100 checksums.
 func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
 	var found []facts.LeftBehind
 	for _, file := range files {
-		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 {
 			continue
 		}
 		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
@@ -466,6 +505,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 		if err := g.addSightings(ctx, update); err != nil {
 			return err
 		}
+		addReceipt(update)
 		if err := g.dateNewer(ctx, update); err != nil {
 			return err
 		}
@@ -478,6 +518,12 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // finding the pinned content there proves that the version once served it.
 // Only the tag of an image may move: other content for any other version means
 // that somebody is lying.
+//
+// The version of a tool pins no content. What its release was made of when it
+// was asked stands in for it, and counts as confirmed once it is in the ledger,
+// which it is from the first answer on. That says only that the release is as
+// peephole saw it, and since when. Anything else that the ledger has for the
+// version is a release that was changed.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
 	if err := g.identify(ctx, update); err != nil {
@@ -488,6 +534,9 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	}
 	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
 		return err
+	}
+	if update.Datasource == facts.GitHubReleases {
+		return g.addReleaseSightings(ctx, update)
 	}
 	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
 		return nil
@@ -506,6 +555,33 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt}
 	}
 	return nil
+}
+
+func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update) error {
+	release := &update.Release
+	if release.Availability != facts.Available || release.ServedDigest == "" {
+		return nil
+	}
+	watched := *update
+	watched.NewDigest = release.ServedDigest
+	seen, err := g.ledger.Sightings(ctx, watched)
+	if err != nil || seen.FirstSeenAt.IsZero() {
+		return err
+	}
+	release.Content = facts.ContentMatches
+	release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, OtherContent: seen.OtherContent}
+	return nil
+}
+
+// addReceipt dates the pinned digest of an official image of Docker Hub by
+// the registry's own date of its tag. The resolver gives an image a date only
+// from Docker Hub, and only while Docker Hub names the pinned digest for the
+// tag; here the registry must also have served that digest.
+func addReceipt(update *facts.Update) {
+	release := &update.Release
+	if update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero() {
+		release.ReceivedAt = release.PublishedAt
+	}
 }
 
 // dateNewer records the line of the update on the list, and notes what peephole saw of the newer tags before.
@@ -536,7 +612,7 @@ func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 		return nil
 	}
 	repository := facts.Update{
-		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: theRepository,
+		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: RepositoryVersion,
 		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
 	}
 	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {

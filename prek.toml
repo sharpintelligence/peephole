@@ -20,7 +20,10 @@ hooks = [{ id = "zizmor", priority = 10 }]
 [[repos]]
 repo = "https://github.com/rhysd/actionlint"
 rev = "914e7df21a07ef503a81201c76d2b11c789d3fca" # v1.7.12
-hooks = [{ id = "actionlint", priority = 10 }]
+hooks = [
+  { id = "actionlint", priority = 10 },
+  { id = "actionlint", name = "Lint the workflows of the synthetic cases", files = '^cases/synthetic/[^/]+/files/\.github/workflows/', priority = 10 },
+]
 
 [[repos]]
 repo = "https://github.com/gitleaks/gitleaks"

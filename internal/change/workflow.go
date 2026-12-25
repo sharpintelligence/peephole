@@ -44,29 +44,33 @@ type place struct {
 	ofJob bool
 }
 
-// readWorkflow finds actions that moved from one commit to another, together
-// with the version in the comment behind it. It
-// looks only where GitHub reads "uses".
-func readWorkflow(before, after []byte) (pins []pin, problems []string) {
-	old, oldOK := workflowPlaces(before)
-	next, nextOK := workflowPlaces(after)
-	if !oldOK || !nextOK {
-		return nil, []string{"the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"}
-	}
-	oldLines, nextLines := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
-	for index := range min(len(old), len(next)) {
-		from, to := old[index], next[index]
-		if lineOf(from.value, oldLines) == lineOf(to.value, nextLines) {
-			continue
+// workflowReader finds actions that moved from one commit to another, together
+// with the version in the comment behind it, and the versions of the given
+// tools that a step passes to an action. It looks only where GitHub reads
+// "uses", and for a tool only at the inputs of that step.
+func workflowReader(tools []ToolInput) reader {
+	return func(before, after []byte) (pins []pin, problems []string) {
+		old, oldOK := workflowPlaces(before)
+		next, nextOK := workflowPlaces(after)
+		if !oldOK || !nextOK {
+			return nil, []string{"the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"}
 		}
-		found, problem := movedAction(from, to, oldLines, nextLines)
-		if problem != "" {
-			problems = append(problems, problem)
-			continue
+		oldLines, nextLines := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
+		for index := range min(len(old), len(next)) {
+			from, to := old[index], next[index]
+			if lineOf(from.value, oldLines) != lineOf(to.value, nextLines) {
+				found, problem := movedAction(from, to, oldLines, nextLines)
+				if problem != "" {
+					problems = append(problems, problem)
+				} else {
+					pins = append(pins, found)
+				}
+			}
+			found, refused := movedTools(tools, from, to, oldLines, nextLines)
+			pins, problems = append(pins, found...), append(problems, refused...)
 		}
-		pins = append(pins, found)
+		return pins, problems
 	}
-	return pins, problems
 }
 
 func workflowPlaces(content []byte) ([]place, bool) {

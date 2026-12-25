@@ -31,6 +31,8 @@ func TestTheFirstPushOfTheHeadDatesThePin(t *testing.T) {
 		{"action whose tag was gone or elsewhere after the push", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, false},
 		{"image digest whose tag served other content after the push", facts.Update{Datasource: facts.Container, NewDigest: "sha256:pinned", Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, true},
 		{"Go module", facts.Update{Datasource: facts.Go, NewVersion: "v1.2.4", NewDigest: "h1:hash"}, false},
+		{"version of a tool", facts.Update{Datasource: facts.GitHubReleases, NewVersion: "v1.2.4", Uses: uses}, false},
+		{"package of a lock file", facts.Update{Datasource: facts.PyPI, NewVersion: "1.2.4", NewDigest: "sha256:locked"}, false},
 	}
 	for name, test := range map[string]struct {
 		pushes []facts.Push

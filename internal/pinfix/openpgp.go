@@ -82,9 +82,9 @@ func (k Keyring) Fingerprints() []string {
 
 // LoadKeyring reads public keys in ASCII armor and keeps those whose primary
 // key has one of the fingerprints. Every fingerprint must name a primary key
-// that is in the file, is readable and is of an accepted kind: version 4, and
-// RSA of at least 2048 bits or Ed25519. A subkey cannot be listed, and a file
-// with a secret key is refused.
+// that is in the file, is readable, certifies itself and is of an accepted
+// kind: version 4, and RSA of at least 2048 bits or Ed25519. A subkey cannot
+// be listed, and a file with a secret key is refused.
 func LoadKeyring(armored []byte, fingerprints []string) (Keyring, error) {
 	if err := (SigningKeys{File: "-", Fingerprints: fingerprints}).Validate(); err != nil {
 		return Keyring{}, err
@@ -111,6 +111,9 @@ func LoadKeyring(armored []byte, fingerprints []string) (Keyring, error) {
 		}
 		if err := acceptedKey(entity.PrimaryKey); err != nil {
 			return Keyring{}, fmt.Errorf("%w: %s: %w", ErrKeys, fingerprint, err)
+		}
+		if signature, _ := entity.PrimarySelfSignature(); signature == nil {
+			return Keyring{}, fmt.Errorf("%w: %s: the key has no self-signature", ErrKeys, fingerprint)
 		}
 		keyring.entities = append(keyring.entities, entity)
 	}

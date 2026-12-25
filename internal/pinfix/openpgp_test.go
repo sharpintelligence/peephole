@@ -522,6 +522,20 @@ func TestLoadKeyring(t *testing.T) {
 				check(binding.Serialize(packets))
 			})
 		}, want: "missing cross-signature"},
+		"a key whose only self-signature revokes its user ID": {file: func() ([]byte, []string) {
+			bare := withSigningSubkey(newKey(nil), nil)
+			return armored(openpgp.PublicKeyType, func(packets *bytes.Buffer) {
+				check(bare.PrimaryKey.Serialize(packets))
+				for _, identity := range bare.Identities {
+					revocation := &packet.Signature{SigType: packet.SigTypeCertificationRevocation, PubKeyAlgo: bare.PrimaryKey.PubKeyAlgo, Hash: crypto.SHA512, CreationTime: keyBorn, IssuerKeyId: &bare.PrimaryKey.KeyId}
+					check(revocation.SignUserId(identity.UserId.Id, bare.PrimaryKey, bare.PrivateKey, keyConfig(nil)))
+					check(identity.UserId.Serialize(packets))
+					check(revocation.Serialize(packets))
+				}
+				check(signingSubkey(bare).PublicKey.Serialize(packets))
+				check(signingSubkey(bare).Sig.Serialize(packets))
+			}), []string{fingerprintOf(bare.PrimaryKey)}
+		}, want: "no self-signature"},
 		"no fingerprint": {file: func() ([]byte, []string) { return publicKeys(listed), nil }, want: "no fingerprints"},
 		"a fingerprint with blanks": {file: func() ([]byte, []string) {
 			return publicKeys(listed), []string{fingerprint[:20] + " " + fingerprint[20:]}

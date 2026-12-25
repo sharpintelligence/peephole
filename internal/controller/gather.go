@@ -430,14 +430,8 @@ func pinsContent(update facts.Update) bool {
 	if update.NewDigest == "" {
 		return false
 	}
-	switch update.Datasource {
-	case facts.Container:
-		return true
-	case facts.GitHubActions:
-		return update.Inside == nil && len(update.Uses) > 0
-	default:
-		return false
-	}
+	usedByTheChange := update.Datasource == facts.GitHubActions && update.Inside == nil && len(update.Uses) > 0
+	return update.Datasource == facts.Container || usedByTheChange
 }
 
 func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {

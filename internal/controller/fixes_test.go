@@ -443,8 +443,9 @@ const fixNumber, carriedNumber = 20, 5
 
 // leftFix puts an open fix into the listing whose bot pull request is closed.
 func (f *fixture) leftFix() {
+	at := time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC)
 	closed := f.gitHub.pulls[0]
-	closed.Number, closed.Open = carriedNumber, false
+	closed.Number, closed.Open, closed.ClosedAt = carriedNumber, false, &at
 	f.gitHub.gone = append(f.gitHub.gone, closed)
 	f.gitHub.pulls = append(f.gitHub.pulls, github.PullRequest{
 		Number: fixNumber, Title: "Update web to v1.2.4, with its checksums", Description: "The fix.", Open: true, Author: facts.Account{ID: 900, Login: "peephole-fixes[bot]"},
@@ -472,7 +473,8 @@ func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
 			change:  func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].MergedAt = &merged },
 			retired: []pinfix.Leftover{leftMerged}, logged: `msg="marked a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was merged without it"`,
 		},
-		"open after all, though the listing lacked it": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Open = true }, logged: "fix left open, it carries no closed pull request of the update bot"},
+		"open after all, though the listing lacked it":            {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Open = true }, logged: "fix left open, it carries no closed pull request of the update bot"},
+		"an answer that says neither open nor when it was closed": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].ClosedAt = nil }, logged: "fix left open, it carries no closed pull request of the update bot"},
 		"a person's pull request": {
 			change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Author = facts.Account{ID: 777, Login: "person"} },
 			logged: "fix left open, it carries no closed pull request of the update bot",

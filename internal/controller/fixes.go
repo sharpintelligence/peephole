@@ -196,9 +196,9 @@ func (c *Controller) proposeWaiting(ctx context.Context) {
 // retire ends peephole's work on one leftover fix. The listing of a poll is
 // no proof that the bot's pull request is gone, because it is read in pages
 // while pull requests open and close. So the pull request is read by its
-// number, and the fix is touched only if GitHub says that it is closed and
-// the update bot's. Anything else, and any failure, is logged and stops
-// nothing. A job older than a lease is left out, as for propose.
+// number, and the fix is touched only if GitHub says that it is closed, with
+// the time it was closed, and the update bot's. Anything else, and any
+// failure, is logged and stops nothing. A job older than a lease is left out, as for propose.
 func (c *Controller) retire(ctx context.Context, job leftoverJob) {
 	left := job.left
 	described := []any{"repository", left.Repository, "fix", left.Number, "number", left.Carried}
@@ -210,7 +210,7 @@ func (c *Controller) retire(ctx context.Context, job leftoverJob) {
 	defer cancel()
 	err := c.panics.Call(budget, fmt.Sprintf("retire fix %d of %s#%d", left.Number, left.Repository, left.Carried), func() error {
 		carried, err := c.options.GitHub.PullRequest(budget, left.Repository, left.Carried)
-		if errors.Is(err, github.ErrNotFound) || err == nil && (carried.Open || carried.Author.ID != c.options.Policy.UpdateBot.ID) {
+		if errors.Is(err, github.ErrNotFound) || err == nil && (carried.Open || carried.ClosedAt == nil || carried.Author.ID != c.options.Policy.UpdateBot.ID) {
 			c.options.Logger.InfoContext(budget, "fix left open, it carries no closed pull request of the update bot", described...)
 			return nil
 		}

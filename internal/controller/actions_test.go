@@ -2,6 +2,8 @@ package controller_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -35,6 +37,7 @@ type actionHost struct {
 	private    bool
 	deleted    bool
 	renamed    bool
+	tagFailure error
 }
 
 func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
@@ -50,6 +53,9 @@ func (h *actionHost) Repository(_ context.Context, name string) (github.Reposito
 }
 
 func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error) {
+	if h.tagFailure != nil {
+		return "", h.tagFailure
+	}
 	if commit, found := h.tags[tag]; found {
 		return commit, nil
 	}
@@ -290,6 +296,24 @@ func TestTheFirstPushOfTheHeadStartsTheSoakOfAnAction(t *testing.T) {
 			h.renamed = false
 			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
 		}, "soaking verdict-missing", fromNow},
+		"the tag pointed to a tree after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tagFailure = fmt.Errorf("read tag: %w: it points to a %q", github.ErrIncomplete, "tree")
+			if got := f.poll(t); got.codeOutcome != policy.Hold || !strings.Contains(got.codes, "registry-unreachable") {
+				t.Fatalf("got %+v while the tag points to a tree", got)
+			}
+			h.tagFailure = nil
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"GitHub did not answer for the tag after the push": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tagFailure = errors.New("GitHub is down")
+			if got := f.poll(t); got.codeOutcome != policy.Hold || !strings.Contains(got.codes, "registry-unreachable") {
+				t.Fatalf("got %+v while GitHub does not answer", got)
+			}
+			h.tagFailure = nil
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "verdict-missing", over},
 		"the commit is on no branch of the action": {func(_ *testing.T, _ *fixture, h *actionHost) {
 			h.ownCommits = []string{oldCommit}
 		}, "commit-not-on-branch verdict-missing", over},

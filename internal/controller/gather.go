@@ -483,7 +483,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if err := g.identify(ctx, update); err != nil {
 		return err
 	}
-	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NotPublic {
+	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NoCommit {
 		return nil
 	}
 	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {

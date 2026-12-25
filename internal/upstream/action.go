@@ -44,17 +44,19 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 	release := facts.Release{Source: gitHubPages + name + "/tree/" + update.NewVersion}
 	repository, err := r.actions.Repository(ctx, name)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !action.Usable(repository, name) {
-		release.NotPublic = true
+		release.NoCommit = true
 		return release, fmt.Errorf("%w: %s is not a public repository of this name", errUnsupported, name)
 	}
 	if err != nil {
 		return release, err
 	}
 	release.RepositoryID = repository.ID
-	release.ServedDigest, err = r.actions.TagCommit(ctx, name, update.NewVersion)
+	commit, err := r.actions.TagCommit(ctx, name, update.NewVersion)
 	if err != nil {
+		release.NoCommit = errors.Is(err, github.ErrIncomplete)
 		return release, actionError(err)
 	}
+	release.ServedDigest = commit
 	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
 	newest, err := r.actions.Releases(ctx, name)
 	if err != nil {

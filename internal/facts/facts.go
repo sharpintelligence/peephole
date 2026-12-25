@@ -281,9 +281,10 @@ const (
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
 // author named it then, not that the tag pointed to it, and it is left out
-// when the tag was seen without this commit at or after that push. NotPublic
-// says that the repository of an action was not public under its name when it
-// was asked for, which the ledger keeps as the version missing.
+// when the tag was seen without this commit at or after that push. NoCommit
+// says that GitHub answered for an action and named no commit for the version:
+// the repository was not public under its name, or the tag pointed to
+// something that is no commit. The ledger keeps that as the version missing.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -308,8 +309,8 @@ type Release struct {
 	Newer        []NewerTag   `json:"newer,omitempty"`
 
 	// LineTags is the whole line on the list, and that of ApartFrom, for the memory of when each was there.
-	LineTags  []string `json:"-"`
-	NotPublic bool     `json:"-"`
+	LineTags []string `json:"-"`
+	NoCommit bool     `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,

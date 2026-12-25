@@ -224,7 +224,7 @@ func TestReleasesThatAreNotAmongTheNewest(t *testing.T) {
 	}
 }
 
-func TestARepositoryThatIsNotPublicIsToldApartFromNoAnswer(t *testing.T) {
+func TestAnAnswerWithoutACommitIsToldApartFromNoAnswer(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
@@ -237,6 +237,10 @@ func TestARepositoryThatIsNotPublicIsToldApartFromNoAnswer(t *testing.T) {
 		"no such repository": {func(f *fakeActions) { f.failures["repository"] = github.ErrNotFound }, true},
 		"repository unknown": {func(f *fakeActions) { f.failures["repository"] = errDown }, false},
 		"no such tag":        {func(f *fakeActions) { delete(f.tags, "v1.2.4") }, false},
+		"tag on a tree": {func(f *fakeActions) {
+			f.failures["tag"] = fmt.Errorf("read tag: %w: it points to a %q", github.ErrIncomplete, "tree")
+		}, true},
+		"tag unknown": {func(f *fakeActions) { f.failures["tag"] = errDown }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -245,8 +249,11 @@ func TestARepositoryThatIsNotPublicIsToldApartFromNoAnswer(t *testing.T) {
 			test.change(&actions)
 			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
 			release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup", NewVersion: "v1.2.4", NewDigest: "new"}, upstream.PollAnswerAge)
-			if release.NotPublic != test.want {
-				t.Errorf("not public = %v, want %v", release.NotPublic, test.want)
+			if release.NoCommit != test.want {
+				t.Errorf("no commit = %v, want %v", release.NoCommit, test.want)
+			}
+			if test.want && (release.ServedDigest != "" || release.Availability == facts.Available || release.Availability == facts.Missing) {
+				t.Errorf("release = %+v, want no commit and no answer to decide on", release)
 			}
 		})
 	}
@@ -259,7 +266,7 @@ func TestActionsNeedSomebodyToAsk(t *testing.T) {
 	if got := describe(resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0)); got != unsupported {
 		t.Errorf("got %+v", got)
 	}
-	if release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0); release.NotPublic {
-		t.Error("an action that nobody was asked about counts as not public")
+	if release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0); release.NoCommit {
+		t.Error("an action that nobody was asked about counts as an answer without a commit")
 	}
 }

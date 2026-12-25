@@ -169,6 +169,39 @@ func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 	}
 }
 
+// TestAPinWithAZeroInFrontOfANumberIsNotCheckedForANewerRelease has image
+// tags that count months and no releases. Nothing lists their tags, so no
+// newer release and no missing list holds them.
+func TestAPinWithAZeroInFrontOfANumberIsNotCheckedForANewerRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		before, pinned string
+		checked        bool
+	}{
+		{"2026.05.1", "2026.05.2", false},
+		{"v2026.05.1-alpine", "v2026.05.2-alpine", false},
+		{"22.04", "22.04", false},
+		{"1.02.3", "1.02.4", false},
+		{"2026.5.1", "2026.5.2", true},
+		{"2026.10.1", "2026.10.2", true},
+	} {
+		for _, listed := range []bool{true, false} {
+			snapshot := goodSnapshot()
+			update := &snapshot.Updates[0]
+			update.OldVersion, update.NewVersion, update.Kind, update.Release.TagsListed = test.before, test.pinned, version.Classify(test.before, test.pinned), listed
+			scanned(&snapshot)
+			if update.NamesRelease() != test.checked {
+				t.Errorf("%s names a release: %t", test.pinned, !test.checked)
+			}
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			if held := slices.Contains(codes(decision), policy.TagsUnlisted); held != (test.checked && !listed) || !held && decision.Outcome != policy.Merge {
+				t.Errorf("%s, listed %t: %+v", test.pinned, listed, decision)
+			}
+		}
+	}
+}
+
 // TestModulesThatNobodyChoseHere has modules whose version says nothing about
 // whether the repository is behind.
 func TestModulesThatNobodyChoseHere(t *testing.T) {

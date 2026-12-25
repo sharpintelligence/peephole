@@ -131,15 +131,20 @@ func (w *Worker) serve(writer http.ResponseWriter, request *http.Request) {
 // Compare renders both versions and compares them. The error is a problem of
 // the worker itself; everything wrong with the content is a reason in the response.
 func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Response, error) {
+	response, _, err := w.compare(ctx, request)
+	return response, err
+}
+
+func (w *Worker) compare(ctx context.Context, request render.Request) (render.Response, map[string]error, error) {
 	response := render.Response{Reasons: []facts.RollbackReason{}, LeftOut: []string{}, Files: []string{}, Unused: []string{}, Tool: w.versions[request.Unit.Kind]}
 	directory, err := os.MkdirTemp("", "peephole-render-")
 	if err != nil {
-		return response, err
+		return response, nil, err
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
 	if !validUnit(request.Unit) {
 		response.Reasons = append(response.Reasons, facts.RollbackReason{Code: facts.LayoutUnsupported, Detail: "the unit is not valid"})
-		return response, nil
+		return response, nil, nil
 	}
 	before, after := w.newSide(request.Unit, path.Join(directory, sideBefore)), w.newSide(request.Unit, path.Join(directory, sideAfter))
 	failures := map[string]error{sideBefore: before.prepare(request.Before), sideAfter: after.prepare(request.After)}
@@ -148,7 +153,7 @@ func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Re
 		failures[sideAfter] = after.render(ctx)
 	}
 	if ctx.Err() != nil {
-		return response, ctx.Err()
+		return response, failures, ctx.Err()
 	}
 	for _, name := range []string{sideBefore, sideAfter} {
 		if failures[name] == nil {
@@ -156,13 +161,13 @@ func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Re
 		}
 		reason, isContent := explain(name, failures[name])
 		if !isContent {
-			return response, failures[name]
+			return response, failures, failures[name]
 		}
 		response.Reasons = append(response.Reasons, reason)
 	}
 	if len(response.Reasons) == 0 {
 		if err := conclude(ctx, request, before, after, &response); err != nil {
-			return response, err
+			return response, failures, err
 		}
 	}
 	slices.SortStableFunc(response.Reasons, func(first, second facts.RollbackReason) int {
@@ -171,7 +176,7 @@ func (w *Worker) Compare(ctx context.Context, request render.Request) (render.Re
 	if extra := len(response.Reasons) - render.MaxReasons; extra > 0 {
 		response.Reasons = append(response.Reasons[:render.MaxReasons], facts.RollbackReason{Code: facts.RenderTooLarge, Detail: fmt.Sprintf("%d more reasons", extra)})
 	}
-	return response, nil
+	return response, failures, nil
 }
 
 func validUnit(unit render.Unit) bool {

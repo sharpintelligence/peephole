@@ -45,6 +45,8 @@ jobs:
       PEEPHOLE_HELM: ${{ github.workspace }}/bin/render-tools/helm
       PEEPHOLE_KUSTOMIZE: ${{ github.workspace }}/bin/render-tools/kustomize
       PEEPHOLE_SYFT: ${{ github.workspace }}/bin/scan-tools/syft
+      PEEPHOLE_UV: ${{ github.workspace }}/bin/lock-tools/uv
+      PEEPHOLE_TEST_REQUIRE_UV: "true"
       PEEPHOLE_GPG: /usr/bin/gpg
       PEEPHOLE_GPGV: /usr/bin/gpgv
     steps:
@@ -73,6 +75,8 @@ jobs:
         run: docker build --target render-tools --output type=local,dest=bin/render-tools .
       - name: Get the pinned Syft
         run: docker build --target scan-tools --output type=local,dest=bin/scan-tools .
+      - name: Get the pinned uv
+        run: docker build --target lock-tools --output type=local,dest=bin/lock-tools .
       - name: Test with at least 95% coverage
         run: |
           go test -race -coverprofile=coverage.out ./...

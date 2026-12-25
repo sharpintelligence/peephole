@@ -62,6 +62,19 @@
     },
     {
       "customType": "regex",
+      "description": "uv for the tests in the Dockerfile, named as in mise.toml so that one pull request updates both",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
       "description": "golangci-lint in CI, named as in mise.toml so that one pull request updates both",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yml$/"

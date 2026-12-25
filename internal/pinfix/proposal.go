@@ -73,21 +73,45 @@ func RulesFor(rules map[string][]Rule, repository string) []Rule {
 // returns each version that moved while every SHA-256 paired with it stayed.
 // A Dockerfile is read by Find. A YAML file is read by FindYAML, with the
 // rules that name it, and only when a line the patch adds mentions a version.
-// Any other file has none, and neither has one with lines added or removed. A
-// file of more than 256 KiB before or after is ErrTooLarge.
+// Any other file has none. A file of more than 256 KiB before or after is
+// ErrTooLarge, unless its changed lines alone show that it has none.
 func LeftBehind(name, patch string, before, after []byte, rules []Rule) ([]Stale, error) {
+	if !reads(name, patch) {
+		return nil, nil
+	}
+	rules = slices.DeleteFunc(slices.Clone(rules), func(rule Rule) bool { return rule.File != name })
 	switch {
-	case !reads(name, patch):
-		return nil, nil
-	case bytes.Count(before, []byte(lineBreak)) != bytes.Count(after, []byte(lineBreak)):
-		return nil, nil
 	case max(len(before), len(after)) > maxFileBytes:
+		if !onlyVersionLines(name, before, after, rules) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("%s: %w: more than %d bytes", name, ErrTooLarge, maxFileBytes)
 	case Dockerfile(name):
 		return Find(name, before, after)
 	}
-	rules = slices.DeleteFunc(slices.Clone(rules), func(rule Rule) bool { return rule.File != name })
 	return FindYAML(name, before, after, rules)
+}
+
+// onlyVersionLines reports whether lines changed, none was added or removed,
+// and each changed one can hold a version that Find or FindYAML reads. With
+// rules, any line of a YAML file can.
+func onlyVersionLines(name string, before, after []byte, rules []Rule) bool {
+	old, current := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
+	if len(old) != len(current) || bytes.Equal(before, after) {
+		return false
+	}
+	holds := func(line string) bool {
+		return len(rules) > 0 || strings.Contains(strings.ToLower(line), versionSuffix)
+	}
+	if Dockerfile(name) {
+		holds = argLine.MatchString
+	}
+	for index := range current {
+		if old[index] != current[index] && (!holds(old[index]) || !holds(current[index])) {
+			return false
+		}
+	}
+	return true
 }
 
 func reads(name, patch string) bool {

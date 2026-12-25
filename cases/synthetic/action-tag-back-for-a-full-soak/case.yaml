@@ -1,0 +1,42 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The tag of this patch release was away for six days after peephole first saw it on the pinned
+    commit. It came back on the same commit eleven days ago and peephole has seen it there since, which
+    is longer than the soak. The soak counts from that return, and it is over.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/works
+  number: 315
+  title: "Update acme-example/setup-kiln action to v2.3.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/setup-kiln, sha: a9a6c2762d7b08d902477f908c091a649d069813}
+  base: {name: main, sha: 856bef63a6a5ef4667603f3ce0ec13f672fb329e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: a9a6c2762d7b08d902477f908c091a649d069813, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-01T09:00:00Z, action: branch_creation, after: a9a6c2762d7b08d902477f908c091a649d069813, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: github-actions
+    package: acme-example/setup-kiln
+    version: v2.3.1
+    sightings:
+      - {digest: 6cd5dc89dc7a22f2576c764b21c69a386fdbc206, first_seen_at: 2026-05-01T10:00:00Z, last_seen_at: 2026-05-20T06:00:00Z, returned_at: 2026-05-09T08:00:00Z}
+      - {digest: missing, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-08T08:00:00Z}
+release_notes:
+  - repository: acme-example/setup-kiln
+    tag: v2.3.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/setup-kiln/releases/tag/v2.3.1
+    text: |
+      ## Bug fixes
+
+      - Report a failed download instead of ending without a message.
+      - Correct the name of the input in the log.
+
+      No inputs or outputs changed.

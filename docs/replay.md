@@ -247,9 +247,9 @@ If the policy has a rule for actions in the repository, a change of a workflow i
 
 | Path in `actions/` | Content |
 | --- | --- |
-| `<owner>/<name>/repository.yaml` | What GitHub said about the repository, see below. `<owner>/<name>` is written in lower case, because GitHub does not tell upper and lower case apart. |
+| `<owner>/<name>/repository.yaml` | What GitHub said about the repository, see below. `<owner>/<name>` is written in lower case, because GitHub does not tell upper and lower case apart. Only this path is: `releases`, `release_notes` and `bare_tags` name the action as the workflow spells it, such as `Acme-Example/Setup-Kiln`, because that is the name peephole keeps its sightings under and asks for the notes with. |
 | `<owner>/<name>/commits/<commit>/…` | The files of the repository at that commit, under the full hash of the commit. Record the whole repository at both commits of an update: production lists every file to name those that differ. |
-| `advisories/reviewed.json`, `advisories/malware.json` | The two lists production asks the [global advisory database](https://docs.github.com/en/rest/security-advisories/global-advisories) for, with `ecosystem=actions` and `type=reviewed` or `type=malware`, each a JSON list as the API serves it. They may be cut down. `reviewed.json` needs at least one entry: production takes an empty list for a database that did not answer. |
+| `advisories/reviewed.json`, `advisories/malware.json` | The two lists production asks the [global advisory database](https://docs.github.com/en/rest/security-advisories/global-advisories) for, with `ecosystem=actions` and `type=reviewed` or `type=malware`, each a JSON list as the API serves it, so every entry has the `type` of its list. They may be cut down. `reviewed.json` needs at least one entry: production takes an empty list for a database that did not answer. |
 
 ```yaml
 id: 7101
@@ -269,7 +269,7 @@ releases:
 | `id`, `default_branch` | The number and the default branch of the repository. Both are required. |
 | `full_name` | Only if the name leads to a repository of another name by now, which GitHub answers after a rename or a transfer: that name. peephole then treats the action as it treats one whose repository is not public. |
 | `tags` | Every tag, with `name` and the `commit` it points to, also through an annotated tag |
-| `branches` | Every branch, with `name`, the commit at its `head`, and in `contains` the commits of the case that are part of its history. A commit that is not listed there is not on the branch, also the head itself. Two branches with the same head contain the same commits. |
+| `branches` | Every branch, with `name`, the commit at its `head`, and in `contains` the commits of the case that are part of its history. The head is part of it without being listed. Any other commit that is not listed there is not on the branch. Two branches with the same head contain the same commits. |
 | `releases` | Every published release, newest first, with `tag` and `published_at`, and `prerelease: true` if its publisher marks it so. Each is one of `tags`. Like GitHub's list, production sees the first 100 and asks for a later one by its tag. |
 | `seen_before` | **Not something GitHub said**, but what peephole remembered: the numbers it saw behind this name earlier, each with `id`, `first_seen_at` and `last_seen_at`. Another number than `id` means that [the name changed hands](architecture.md#github-actions). |
 
@@ -338,7 +338,7 @@ What cannot be known is printed and kept in `gaps`, also the assumption about wh
 
 `capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules).
 
-`capture` cannot record a change of a workflow whose actions the policy allows either. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything. Write such a case [by hand](#github-actions).
+`capture` cannot record a change of a workflow whose actions the policy allows either. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
 
 `capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
 

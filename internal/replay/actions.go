@@ -192,13 +192,19 @@ type datedAdvisory struct {
 }
 
 // readAdvisories reads one list of the advisory database as its API serves
-// it. An empty list of reviewed entries is refused, because production takes
-// it for a database that did not answer.
+// it. An entry of another type than the list is refused, because GitHub
+// serves each list by type. An empty list of reviewed entries is refused,
+// because production takes it for a database that did not answer.
 func readAdvisories(kind, text string, asOf time.Time) ([]github.GlobalAdvisory, error) {
 	var entries []github.GlobalAdvisory
 	var dated []datedAdvisory
 	if err := errors.Join(json.Unmarshal([]byte(text), &entries), json.Unmarshal([]byte(text), &dated)); err != nil {
 		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Type != kind {
+			return nil, fmt.Errorf("%s has the type %q, and GitHub serves only the type %s in this list", entry.ID, entry.Type, kind)
+		}
 	}
 	for _, entry := range dated {
 		for _, date := range []*time.Time{entry.PublishedAt, entry.UpdatedAt, entry.WithdrawnAt} {
@@ -383,7 +389,7 @@ func (a actionAnswers) Contains(_ context.Context, repository, head, commit stri
 	if index < 0 {
 		return false, a.answers.lacks("%s has no branch whose head is %s", repositoryPath(recorded.name), head)
 	}
-	return slices.Contains(recorded.Branches[index].Contains, commit), nil
+	return head == commit || slices.Contains(recorded.Branches[index].Contains, commit), nil
 }
 
 // Tree implements action.GitHub. Every recorded file is a plain file.

@@ -465,6 +465,12 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 	return longest
 }
 
+// describe names an update. An action that no file of the repository names is
+// told apart by the action that pins it inside.
 func describe(update facts.Update) string {
-	return strings.TrimSpace(update.Package + " " + update.NewVersion)
+	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
+	if update.Inside != nil {
+		name += " inside " + update.Inside.Action
+	}
+	return name
 }

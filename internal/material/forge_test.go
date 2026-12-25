@@ -92,6 +92,7 @@ func TestAForgejoSourceIsReadLikeOneOnGitHub(t *testing.T) {
 		"rebuild, list not complete":   {"1.2.3", "1.2.3", fakeGitHub{extra: []string{"acme/web@v1.2.3"}, failures: map[string]error{"tags": github.ErrIncomplete}}, "names no full version", 0, 0},
 		"version that cannot be read":  {"1.2.4", "1.2.5-alpine", fakeGitHub{releases: five}, "cannot be read from an image tag", 0, 0},
 		"release candidate by its tag": {"1.2.5-rc.1", "1.2.5-rc.1", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5-rc.1": "candidate"}}, "", 1, 0},
+		"candidate in another case":    {"1.2.5-RC.1", "1.2.5-RC.1", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5-rc.1": "candidate"}}, "names no full version", 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

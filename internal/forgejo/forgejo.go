@@ -127,7 +127,9 @@ func (c *Client) Tags(ctx context.Context, host, name, prefix string) ([]github.
 }
 
 // Release returns the release for a tag. Its address is built here from what
-// was asked for, and is not the one the server names.
+// was asked for, and is not the one the server names. A server that answers
+// with the release of another tag, as Forgejo does for a tag that differs
+// only in case, has no release for this one: that is github.ErrNotFound.
 func (c *Client) Release(ctx context.Context, host, name, tag string) (github.Release, error) {
 	var found struct {
 		Tag   string `json:"tag_name"`
@@ -137,8 +139,13 @@ func (c *Client) Release(ctx context.Context, host, name, tag string) (github.Re
 	if err := c.get(ctx, host, &found, repositoryPath(name, "releases", "tags", tag)); err != nil {
 		return github.Release{}, fmt.Errorf("read release %s of %s on %s: %w", tag, name, host, err)
 	}
-	if found.Tag != tag || found.Draft == nil || *found.Draft {
-		return github.Release{}, fmt.Errorf("read release %s of %s on %s: %w: the server answered with %q, which is another release or a draft", tag, name, host, errIncomplete, found.Tag)
+	switch {
+	case found.Draft == nil:
+		return github.Release{}, fmt.Errorf("read release %s of %s on %s: %w: the server does not say whether it is a draft", tag, name, host, errIncomplete)
+	case found.Tag != tag:
+		return github.Release{}, fmt.Errorf("read release %s of %s on %s: %w: the server answered with the release %q", tag, name, host, errNotFound, found.Tag)
+	case *found.Draft:
+		return github.Release{}, fmt.Errorf("read release %s of %s on %s: %w: it is a draft", tag, name, host, errIncomplete)
 	}
 	owner, repository, _ := strings.Cut(name, "/")
 	address := secureScheme + host + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/releases/tag/" + url.PathEscape(tag)

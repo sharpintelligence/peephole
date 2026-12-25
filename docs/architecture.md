@@ -136,15 +136,16 @@ If the new chart has another image under the same keys, for example from another
 **A tag is left behind** if it is the old default and not the new one. A `v` in front makes no difference, and neither does a build suffix, such as `17.4-3` for `17.4`. It also has to belong to this image:
 
 - The same image is named with it: the same registry and repository, or only the same repository if the chart names no registry, so a mirror counts.
-- Or no image is named with it, as in `image: {tag: 1.2.3}`. Then it has to stand where the chart has it, also below the chart's name or the values of an object, and the directory may have only one chart and one `Application` or `HelmRelease`.
-- If a wrapper chart has several dependencies, such as a chart and the chart of its CRDs, a tag without an image name counts only below the chart's own name at the top level of a file, as in `lantern: {image: {tag: 1.2.3}}`. A dependency without a `repository`, whose chart is in `charts/`, counts too. All charts in the directory have to be dependencies in that one `Chart.yaml`, no other dependency may have that name as its `alias`, and there may be at most one `Application` or `HelmRelease`.
+- Or no image is named with it, as in `image: {tag: 1.2.3}`. Then it has to stand where the chart has it, also below the chart's key in a wrapper chart or the values of an object, and the directory may have only one chart and one `Application` or `HelmRelease`.
+- The chart's key in a wrapper chart is its `alias`, if the dependency has one, and its name otherwise. Helm does not pass the values below the name to a dependency with an `alias`, so a tag there without an image name is not reported. The exception is a file that refers to a YAML anchor, where the directory has only one chart: the values below the name can then reach the chart too, and a tag below either key counts.
+- If a wrapper chart has several dependencies, such as a chart and the chart of its CRDs, a tag without an image name counts only below the chart's key at the top level of a file, as in `lantern: {image: {tag: 1.2.3}}`. A dependency without a `repository`, whose chart is in `charts/`, counts too. All charts in the directory have to be dependencies in that one `Chart.yaml`, no other dependency may have the same key, and there may be at most one `Application` or `HelmRelease`.
 
 Not reported:
 
 - anything, if more than one application in the directory installs this chart, such as staging beside production, because they can be at different versions,
 - items of a list without a name, a digest under a key of its own, tags under other keys such as `imageTag`, `parameters` of an Application,
 - images of charts inside the chart, and values in another directory,
-- a tag below the `alias` of a chart's dependency if no image is named with it: peephole knows only the chart's own name,
+- a tag without an image name whose mapping reaches the chart only through a YAML anchor, as in `shared: &all {image: {tag: 1.2.3}}` with `lantern: *all`, unless the mapping itself stands in one of the places above where such a tag counts,
 - an image with a tag in the new chart where the old one had none.
 
 Values in a text block are read, but not a text inside such a text.

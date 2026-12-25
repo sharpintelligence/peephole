@@ -1,0 +1,44 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-unverified, not-allowed, not-covered, scan-impossible, soaking]
+  why: >-
+    The values below the alias light move with the chart. The old tag stands only below the name of the
+    chart, and Helm does not pass these values to a dependency that has an alias. A person is needed
+    only because no check covers charts yet.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 318
+  title: "Update Helm release beacon to 12.0.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: f93b22275718971da55efceb48e29e28858f53c9}
+  base: {name: main, sha: 18e2a8c3bad607282fb7b1e90a8d172217f9709e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: f93b22275718971da55efceb48e29e28858f53c9, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: f93b22275718971da55efceb48e29e28858f53c9, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: helm
+    package: "beacon"
+    version: "12.0.0"
+    availability: available
+    serves: sha256:cf65f750dee15f2b3729a8550072ffa1eccc37c6e76dbafc9582ce179e2d9eca
+    chart:
+      old:
+        app_version: "1.8.2"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""
+      new:
+        app_version: "1.9.0"
+        values: |
+          image:
+            repository: ghcr.io/acme-example/beacon
+            tag: ""

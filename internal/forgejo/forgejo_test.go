@@ -52,7 +52,7 @@ func (s *server) requests() []string {
 
 func recorded(t *testing.T, name string) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join("testdata", name))
+	content, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // a file of this test
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func serve(t *testing.T, answers map[string]answer) (*forgejo.Client, *server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{{Name: "session", Value: "kept"}})
+	jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{{Name: "session", Value: "kept", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}})
 	return &forgejo.Client{HTTP: &http.Client{Transport: transport, Jar: jar}}, seen
 }
 

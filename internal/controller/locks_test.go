@@ -1,0 +1,237 @@
+package controller_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/material"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi"
+	"github.com/sharpintelligence/peephole/internal/pypi/pypitest"
+	"github.com/sharpintelligence/peephole/internal/store"
+	"github.com/sharpintelligence/peephole/internal/upstream"
+)
+
+const (
+	lockPolicy = policyText + `
+  - {name: python packages, repositories: [acme/shop], datasources: [pypi], packages: ["**"], paths: ["**/uv.lock"], kinds: [patch], soak: 7d}
+`
+	lockedGlob  = "acme-example-glob"
+	lockedMatch = "acme-example-match"
+	longAgo     = "2026-01-10T08:00:00.000000Z"
+	globPage    = "/pypi/acme-example-glob/3.4.1/json"
+)
+
+// lockOf writes a lock file in which the project names one package, and that
+// one depends on another, whose version is given.
+func lockOf(glob pypitest.Package) string {
+	match := pypitest.Package{Name: lockedMatch, Version: "1.0.0", Files: []pypitest.File{pypitest.Wheel(lockedMatch, "1.0.0", longAgo)}, Requires: []string{lockedGlob}}
+	return pypitest.LockText([]string{lockedMatch}, glob, match)
+}
+
+func globAt(release, uploaded string) pypitest.Package {
+	return pypitest.Package{Name: lockedGlob, Version: release, Files: []pypitest.File{pypitest.Source(lockedGlob, release, uploaded), pypitest.Wheel(lockedGlob, release, uploaded)}}
+}
+
+// withLock has a pull request that moves one package in uv.lock to a release
+// that pypi.org received long ago, and an index that has it.
+func withLock(t *testing.T, rules string) (*fixture, *pypitest.Index) {
+	t.Helper()
+	f := newFixture(t)
+	parsed, err := policy.Parse([]byte(rules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := pypitest.New(t)
+	before, after := globAt("3.4.0", longAgo), globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+	index.Publish(lockedGlob, "3.4.0", pypitest.Release{Files: before.Files})
+	index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: after.Files})
+	client := pypi.NewClient(index.Client())
+	f.options.Policy = parsed
+	f.options.Releases = upstream.New(index.Client(), upstream.DockerHub, time.Now).WithPackages(client)
+	f.options.Enrichers = []controller.Enricher{&pypi.Enricher{Client: client, Now: time.Now}}
+	f.gitHub.pulls[0].Title = "Lock file maintenance"
+	f.gitHub.comparison.Files = []change.File{{Path: "uv.lock", SHA: head + " uv.lock", Status: "modified"}}
+	f.gitHub.contents = map[string]string{"fork uv.lock": lockOf(before), head + " uv.lock": lockOf(after)}
+	return f, index
+}
+
+func TestALockFileUpdateIsApprovedByTheCode(t *testing.T) {
+	t.Parallel()
+
+	f, index := withLock(t, lockPolicy)
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+		t.Errorf("decision = %+v", got)
+	}
+	text := f.gitHub.comments[firstComment]
+	for _, want := range []string{
+		"- `acme-example-glob` `3.4.0` to `3.4.1` (pypi, patch, uploaded 2026-03-01, only other packages name it)\n",
+		"**What pypi.org lists as known vulnerabilities**",
+		"- 1 with no known vulnerability before or after\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the comment lacks %q: %s", want, text)
+		}
+	}
+	asked := index.Requests()
+	slices.Sort(asked)
+	if want := []string{"/pypi/acme-example-glob/3.4.0/json", globPage, globPage, "/simple/acme-example-glob/"}; !slices.Equal(asked, want) {
+		t.Errorf("pypi.org was asked for %v, want %v", asked, want)
+	}
+}
+
+func TestLockFileChangesThatAreNotApproved(t *testing.T) {
+	t.Parallel()
+
+	yesterday := time.Now().Add(-24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000000Z")
+	relock := func(f *fixture, glob pypitest.Package) { f.gitHub.contents[head+" uv.lock"] = lockOf(glob) }
+	also := func(f *fixture, path, status string) {
+		f.gitHub.comparison.Files = append(f.gitHub.comparison.Files, change.File{Path: path, SHA: head + " " + path, Status: status})
+		f.gitHub.pulls[0].ChangedFiles = len(f.gitHub.comparison.Files)
+		f.gitHub.contents["fork "+path], f.gitHub.contents[head+" "+path] = "old", "new"
+	}
+	for _, test := range []struct {
+		name    string
+		rules   string
+		edit    func(*fixture, *pypitest.Index)
+		outcome policy.Outcome
+		codes   string
+		detail  string
+		asked   bool
+	}{
+		{"no rule names pypi", policyText, func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: no check covers this lock file yet", false},
+		{"a rule for another repository", strings.Replace(lockPolicy, "acme/shop], datasources: [pypi]", "acme/other], datasources: [pypi]", 1), func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: no check covers this lock file yet", false},
+		{"the manifest changes too", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "pyproject.toml", "modified") }, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock is compared only if it is the only file that changes", false},
+		{"a second lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "tools/uv.lock", "modified") }, policy.NeedsPerson, "no-update unexpected-change", "several uv.lock files change", false},
+		{"a new lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.comparison.Files[0].Status = "added" }, policy.NeedsPerson, "no-update unexpected-change", "uv.lock is compared only if it exists before and after", false},
+		{"a link", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			f.gitHub.modes = map[string]string{"fork uv.lock": "120000", head + " uv.lock": "120000"}
+		}, policy.NeedsPerson, "no-update unexpected-change", "(file mode) uv.lock is a link or submodule, or its mode changed", false},
+		{"a file that became executable", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			f.gitHub.modes = map[string]string{head + " uv.lock": "100755"}
+		}, policy.NeedsPerson, "no-update unexpected-change", "(file mode)", false},
+		{"another line changes", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			f.gitHub.contents[head+" uv.lock"] = strings.Replace(f.gitHub.contents[head+" uv.lock"], ">=3.12", ">=3.8", 1)
+		}, policy.NeedsPerson, "no-update unexpected-change", "new file, line 3: only the version, the sdist and the wheels of a package from pypi.org may differ", false},
+		{"a lower version", lockPolicy, func(f *fixture, _ *pypitest.Index) { relock(f, globAt("3.3.9", longAgo)) }, policy.NeedsPerson, "no-update unexpected-change", "3.3.9 is not known to be higher than 3.4.0", false},
+		{"the content cannot be read", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.failures["content fork"] = errDown }, policy.Hold, "incomplete-data", "commits and files", false},
+		{"another object than the comparison names", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.comparison.Files[0].SHA = "other" }, policy.Hold, "incomplete-data", "commits and files", false},
+
+		{"a hash that pypi.org does not state", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob.Files[1].SHA256 = strings.Repeat("c", 64)
+			relock(f, glob)
+		}, policy.NeedsPerson, "content-mismatch soaking", "the pinned content is not what the registry serves for this version", true},
+		{"a file of another host", lockPolicy, func(f *fixture, _ *pypitest.Index) {
+			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob.Files[1].URL = "https://files.example.com/packages/" + glob.Files[1].Name
+			relock(f, glob)
+		}, policy.NeedsPerson, "content-mismatch soaking", "the pinned content is not what the registry serves for this version", true},
+		{"a version that pypi.org does not have", lockPolicy, func(_ *fixture, index *pypitest.Index) { index.Answer(globPage, http.StatusNotFound, "") }, policy.NeedsPerson, "content-mismatch release-missing scan-impossible soaking", "pypi.org does not have version 3.4.1", true},
+		{"pypi.org is down", lockPolicy, func(_ *fixture, index *pypitest.Index) { index.Answer(globPage, http.StatusBadGateway, "") }, policy.Hold, "advisories-unscanned incomplete-data registry-unreachable soaking", "the registry did not answer", true},
+		{"uploaded yesterday", lockPolicy, func(f *fixture, index *pypitest.Index) {
+			glob := globAt("3.4.1", yesterday)
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: glob.Files})
+			relock(f, glob)
+		}, policy.Hold, "soaking", "acme-example-glob 3.4.1 until ", true},
+		{"one named wheel uploaded yesterday", lockPolicy, func(f *fixture, index *pypitest.Index) {
+			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob.Files[1].Uploaded = yesterday
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: glob.Files})
+			relock(f, glob)
+		}, policy.Hold, "soaking", "acme-example-glob 3.4.1 until ", true},
+		{"yanked", lockPolicy, func(_ *fixture, index *pypitest.Index) {
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", "2026-03-01T09:30:15.123456Z").Files, Yanked: true})
+		}, policy.Hold, "release-withdrawn", "acme-example-glob 3.4.1: yanked on pypi.org", true},
+		{"a new vulnerability", lockPolicy, func(_ *fixture, index *pypitest.Index) {
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", "2026-03-01T09:30:15.123456Z").Files, Vulnerabilities: []pypitest.Vulnerability{{ID: "PYSEC-2026-7"}}})
+		}, policy.Hold, "advisory-introduced", "new is PYSEC-2026-7 (unknown) in acme-example-glob", true},
+		{"replaced the day after", lockPolicy, func(_ *fixture, index *pypitest.Index) {
+			index.Publish(lockedGlob, "3.4.2", pypitest.Release{Files: globAt("3.4.2", "2026-03-02T09:30:15.000000Z").Files})
+		}, policy.NeedsPerson, "quickly-replaced", "acme-example-glob 3.4.1 was followed within days by 3.4.2", true},
+		{"a minor version, which the rule does not allow", lockPolicy, func(f *fixture, index *pypitest.Index) {
+			glob := globAt("3.5.0", "2026-03-01T09:30:15.123456Z")
+			index.Publish(lockedGlob, "3.5.0", pypitest.Release{Files: glob.Files})
+			relock(f, glob)
+		}, policy.NeedsPerson, "not-allowed", "no rule allows acme-example-glob 3.5.0 in uv.lock", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			f, index := withLock(t, test.rules)
+			test.edit(f, index)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.codeOutcome != test.outcome || got.codes != strings.TrimSpace(test.codes+" verdict-missing") && got.codes != test.codes {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.detail) {
+				t.Errorf("the comment does not say %q: %s", test.detail, text)
+			}
+			if asked := index.Requests(); (len(asked) > 0) != test.asked {
+				t.Errorf("pypi.org was asked for %v", asked)
+			}
+		})
+	}
+}
+
+// TestAVersionPyPIDoesNotHaveIsAskedAboutAgain has a lock file that names a
+// version before pypi.org answers for it.
+func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
+	t.Parallel()
+
+	f, index := withLock(t, lockPolicy)
+	index.Answer(globPage, http.StatusNotFound, "")
+	watcher := controller.New(f.options)
+	for range 2 {
+		if err := watcher.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.latest(t); got.codeOutcome != policy.NeedsPerson || !strings.Contains(got.codes, string(policy.ContentMismatch)) || !strings.Contains(got.codes, string(policy.ReleaseMissing)) {
+			t.Fatalf("decision = %+v", got)
+		}
+		if asked := index.Requests(); !slices.Contains(asked, globPage) {
+			t.Fatalf("pypi.org was asked for %v", asked)
+		}
+	}
+	index.Answer(globPage, 0, "")
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.codeOutcome != policy.Merge {
+		t.Errorf("decision = %+v", got)
+	}
+}
+
+// TestALockFileUpdateIsNotOfferedForReview runs the controller with the desk
+// that collects what a reviewer reads, which has no release notes of a package.
+func TestALockFileUpdateIsNotOfferedForReview(t *testing.T) {
+	t.Parallel()
+
+	f, _ := withLock(t, lockPolicy)
+	database := f.options.Store.(*store.Store)
+	sources := &publishers{}
+	f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "review-impossible verdict-missing" || got.codeOutcome != policy.Merge {
+		t.Errorf("decision = %+v", got)
+	}
+	offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
+	if err != nil || len(offers) != 0 || len(sources.asked) != 0 {
+		t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
+	}
+	if text := f.gitHub.comments[firstComment]; !strings.Contains(text, "release notes of a package from pypi.org are not collected yet") {
+		t.Errorf("the comment does not say why: %s", text)
+	}
+}

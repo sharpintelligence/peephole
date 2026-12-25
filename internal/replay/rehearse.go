@@ -18,6 +18,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
@@ -187,6 +188,9 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
+	if rules.Names(pull.Repository, facts.PyPI) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return uvlock.Reads(file.Path) }) {
+		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a uv.lock file, whose packages the policy allows and a replay cannot judge yet")
+	}
 	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
 	}

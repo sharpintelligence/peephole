@@ -1,6 +1,6 @@
 # 0014: A default that a runner computes is accepted only as the same text or a listed text
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context

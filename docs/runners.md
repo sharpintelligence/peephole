@@ -163,7 +163,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 4,
+    "questions_version": 5,
     "part": 1,
     "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
@@ -192,6 +192,8 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
 For an action these are the steps that use it, the job of each without its other steps, and everything outside `jobs`. Other steps and jobs are left out, and so is a workflow that calls this one; the prompt says so. If a line of another job is shown because of a comment or a version, the keys and the starts of the list items it stands under are shown with it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps other than those below, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+
+An update in `facts.updates` with `inside` is an action that no file of the repository names. [An updated action pins it in one of its own steps](architecture.md#pins-inside-a-composite-action): `inside.action` is that action, `inside.commit` its new commit, `inside.step` the step in its definition, counted from 0, `inside.line` the line there, and `inside.inputs` what the step sets. Such an update has no `uses`, and its `files` are the workflows that use the action around it. No lines of the repository are collected for it. Its release notes are, and `contents` names the step. The prompts say all this when there is one.
 
 `mounted` has the configuration files that the containers of the updated images are given. Only the `breaking_changes` prompt shows them. peephole looks for them in the files with the new image:
 

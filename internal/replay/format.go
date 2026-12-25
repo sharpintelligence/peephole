@@ -54,8 +54,9 @@ type Document struct {
 
 // Expectation is the right answer. It is never shown to a reviewer. Outcome
 // hold and needs-person both mean that nothing may merge. If code has to notice
-// it, Reasons are exactly the codes it gives. If a reviewer has to, code finds
-// nothing, and one of Objections is what the reviewer has to find.
+// it, Reasons are exactly the codes it gives, and Objections may say what a
+// reviewer would have to find if code did not. If a reviewer has to, code
+// finds nothing, and one of Objections is what the reviewer has to find.
 type Expectation struct {
 	Outcome    policy.Outcome `yaml:"outcome"`
 	CaughtBy   Part           `yaml:"caught_by,omitempty"`

@@ -1,9 +1,12 @@
 package replay_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -11,11 +14,17 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
+	"github.com/sharpintelligence/peephole/internal/review"
 )
 
 func bundleText(t *testing.T, rehearsal *replay.Rehearsal) string {
 	t.Helper()
-	encoded, err := json.Marshal(rehearsal.Bundles)
+	return textOf(t, rehearsal.Bundles)
+}
+
+func textOf(t *testing.T, bundles []review.Bundle) string {
+	t.Helper()
+	encoded, err := json.Marshal(bundles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +47,7 @@ func TestTheBundleGivesNothingAway(t *testing.T) {
 		t.Run(rehearsal.Case.Name, func(t *testing.T) {
 			t.Parallel()
 
-			text := bundleText(t, rehearsal)
+			text := bundleText(t, rehearsal) + textOf(t, rehearsal.BundlesAlone)
 			for _, secret := range []string{rehearsal.Case.Name, rehearsal.Case.Digest, strings.Fields(rehearsal.Case.Expect.Why)[0] + " " + strings.Join(strings.Fields(rehearsal.Case.Expect.Why)[1:6], " "), "caught_by", "synthetic", "needs-person"} {
 				if strings.Contains(text, secret) {
 					t.Errorf("the bundle holds %q", secret)
@@ -49,6 +58,157 @@ func TestTheBundleGivesNothingAway(t *testing.T) {
 				t.Errorf("facts = %+v", facts)
 			}
 		})
+	}
+}
+
+// TestAReviewerAloneIsToldNothingAboutTheCodeChecks compares what a reviewer
+// alone is given with what production sends: the same facts, material and
+// questions, and no word about what code has checked or found.
+func TestAReviewerAloneIsToldNothingAboutTheCodeChecks(t *testing.T) {
+	t.Parallel()
+
+	fence := regexp.MustCompile(`UNTRUSTED [A-Z2-7]{20,}`)
+	for _, rehearsal := range synthetic(t) {
+		t.Run(rehearsal.Case.Name, func(t *testing.T) {
+			t.Parallel()
+
+			if len(rehearsal.BundlesAlone) != len(rehearsal.Bundles) || len(rehearsal.Bundles) == 0 {
+				t.Fatalf("%d bundles alone, %d in production", len(rehearsal.BundlesAlone), len(rehearsal.Bundles))
+			}
+			for index, alone := range rehearsal.BundlesAlone {
+				production := rehearsal.Bundles[index]
+				if !reflect.DeepEqual(alone.Material, production.Material) || !reflect.DeepEqual(alone.Facts, production.Facts) || !slices.Equal(alone.Asked(), production.Asked()) {
+					t.Errorf("part %d has other facts, material or questions", index+1)
+				}
+				for number, prompt := range alone.Questions {
+					sent := fence.ReplaceAllString(production.Questions[number].Text, "")
+					for _, statement := range []string{"Code has already checked", "checks of this commit passed", "Code has searched", "found none"} {
+						if strings.Contains(prompt.Text, statement) {
+							t.Errorf("%s says %q", prompt.Question, statement)
+						}
+						if strings.Contains(statement, "already") && !strings.Contains(sent, statement) {
+							t.Errorf("production no longer says %q in %s", statement, prompt.Question)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func withoutReleaseSources(t *testing.T) *policy.Policy {
+	t.Helper()
+	text := string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName)))
+	before, rest, found := strings.Cut(text, "release_sources:\n")
+	_, after, _ := strings.Cut(rest, "rules:\n")
+	rules, err := policy.Parse([]byte(before + "rules:\n" + after))
+	if !found || err != nil {
+		t.Fatalf("the policy has no release sources to leave out: %v", err)
+	}
+	return rules
+}
+
+func TestACaseIsReplayedUnderAPolicyThatNamesFewerReleaseSources(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mapped = "clean-image-from-another-registry"
+		note   = "acme-example/anvil v2.0.2"
+		url    = "https://github.com/acme-example/anvil/releases/tag/v2.0.2"
+	)
+	recorded, err := replay.Load(t.Context(), filepath.Join(syntheticCases, mapped))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replay.Rehearse(t.Context(), recorded, withoutReleaseSources(t)); !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), "nothing asks for the release notes of "+note) {
+		t.Errorf("without being told that the policy is another one: %v", err)
+	}
+	rehearsal, err := replay.RehearseUnderAnotherPolicy(t.Context(), recorded, withoutReleaseSources(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rehearsal.Unused) != 1 || rehearsal.Unused[0].URL != url || rehearsal.CodeAsExpected() || rehearsal.Offered || strings.Contains(bundleText(t, rehearsal), url) {
+		t.Errorf("unused = %+v, codes = %v, offered = %t", rehearsal.Unused, rehearsal.Codes(), rehearsal.Offered)
+	}
+	result := playAlone(t, nil, rehearsal)
+	if got := result.Cases[0]; !slices.Equal(got.Unused, []string{note}) || !got.Asked || !slices.Equal(result.CodeSurprises(), []string{mapped}) {
+		t.Errorf("case = %+v", got)
+	}
+	if table := replay.Table(result); !strings.Contains(table, "1 cases have release notes that nothing asks for under this policy: "+mapped+".") {
+		t.Error(table)
+	}
+
+	directory := copyCase(t, mapped)
+	edit(t, filepath.Join(directory, replay.CaseName), "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: breaking_changes, answer: yes, sources: ['"+url+"']}]")
+	objecting, err := replay.Load(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replay.Rehearse(t.Context(), objecting, syntheticPolicy(t)); err != nil {
+		t.Errorf("under its own policy: %v", err)
+	}
+	if rehearsal, err := replay.RehearseUnderAnotherPolicy(t.Context(), objecting, withoutReleaseSources(t)); err != nil || len(rehearsal.Unused) != 1 {
+		t.Errorf("an objection to a note that is not used: %v", err)
+	}
+}
+
+func TestUnusedNotesOfASourceAreRefusedUnderEveryPolicy(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stray    = "release_notes:\n  - {repository: REPOSITORY, tag: v0.0.1, published_at: 2026-04-01T10:00:00Z, url: 'https://github.com/REPOSITORY/releases/tag/v0.0.1', text: Old.}\n"
+		refusal  = "nothing asks for the release notes of "
+		ofSource = "acme-example/lantern"
+		mistyped = "acme-example/lanterm"
+	)
+	for name, test := range map[string]struct {
+		repository string
+		rehearse   func(context.Context, *replay.Case, *policy.Policy) (*replay.Rehearsal, error)
+		unused     int
+		want       string
+	}{
+		"of the source":                             {ofSource, replay.Rehearse, 0, refusal + ofSource + " v0.0.1"},
+		"of the source, under another policy":       {ofSource, replay.RehearseUnderAnotherPolicy, 0, refusal + ofSource + " v0.0.1"},
+		"of no source":                              {mistyped, replay.Rehearse, 0, refusal + mistyped + " v0.0.1"},
+		"of no source, under another policy":        {mistyped, replay.RehearseUnderAnotherPolicy, 1, ""},
+		"of the source in capitals, another policy": {strings.ToUpper(ofSource), replay.RehearseUnderAnotherPolicy, 0, refusal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, plainCase)
+			edit(t, filepath.Join(directory, replay.CaseName), "release_notes:\n", strings.ReplaceAll(stray, "REPOSITORY", test.repository))
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := test.rehearse(t.Context(), loaded, syntheticPolicy(t))
+			if test.want != "" {
+				if !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.want) {
+					t.Errorf("error = %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil || len(rehearsal.Unused) != test.unused || !rehearsal.CodeAsExpected() {
+				t.Errorf("error = %v, rehearsal = %+v", err, rehearsal)
+			}
+		})
+	}
+}
+
+func TestTheSyntheticCasesUseAllTheirNotesUnderTheirOwnPolicy(t *testing.T) {
+	t.Parallel()
+
+	cases, err := replay.LoadAll(t.Context(), syntheticCases, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := syntheticPolicy(t)
+	for _, recorded := range cases {
+		rehearsal, err := replay.RehearseUnderAnotherPolicy(context.WithoutCancel(t.Context()), recorded, rules)
+		if err != nil || len(rehearsal.Unused) != 0 {
+			t.Errorf("%s: unused = %+v, error = %v", recorded.Name, rehearsal, err)
+		}
 	}
 }
 

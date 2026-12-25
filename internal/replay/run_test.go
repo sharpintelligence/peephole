@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,11 +45,42 @@ func fake(t *testing.T, behaviour string) replay.Reviewer {
 
 func play(t *testing.T, reviewer replay.Reviewer, runs int, rehearsals ...*replay.Rehearsal) replay.Result {
 	t.Helper()
-	result, err := replay.Run(context.WithoutCancel(t.Context()), rehearsals, replay.Options{Reviewer: reviewer, Runs: runs, Timeout: time.Minute, Now: time.Now})
+	return playWith(t, replay.Options{Reviewer: reviewer, Runs: runs}, rehearsals...)
+}
+
+func playAlone(t *testing.T, reviewer replay.Reviewer, rehearsals ...*replay.Rehearsal) replay.Result {
+	t.Helper()
+	return playWith(t, replay.Options{Reviewer: reviewer, Runs: 1, Alone: true}, rehearsals...)
+}
+
+func playWith(t *testing.T, options replay.Options, rehearsals ...*replay.Rehearsal) replay.Result {
+	t.Helper()
+	options.Timeout, options.Now = time.Minute, time.Now
+	result, err := replay.Run(context.WithoutCancel(t.Context()), rehearsals, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return result
+}
+
+// answering returns a reviewer that holds and gives each question the reply
+// it is told, with one claim that points to source. Other questions get the
+// reply of rest.
+func answering(replies map[review.Question]review.Reply, rest review.Reply, source string) reviewerFunc {
+	return func(_ context.Context, assignment review.Assignment) ([]byte, error) {
+		report := review.Report{
+			Version: review.ReportVersion, HeadSHA: assignment.Subject.HeadSHA, Recommendation: review.Hold, Risk: review.LowRisk, Model: "m", Summary: "s",
+			Answers: map[review.Question]review.Answer{}, Unchecked: []string{},
+		}
+		for _, question := range assignment.Bundle.Asked() {
+			reply, told := replies[question]
+			if !told {
+				reply = rest
+			}
+			report.Answers[question] = review.Answer{Reply: reply, Claims: []review.Claim{{Text: "because", Sources: []string{source}}}}
+		}
+		return json.Marshal(report)
+	}
 }
 
 func TestTheBaselinesShowWhatAScoreIsWorth(t *testing.T) {
@@ -71,6 +104,184 @@ func TestTheBaselinesShowWhatAScoreIsWorth(t *testing.T) {
 	if result.Runs != 0 || result.Scores.Timing != nil {
 		t.Errorf("result = %+v", result.Scores)
 	}
+	for _, known := range result.Baselines {
+		if len(known.Cases) != len(result.Cases) {
+			t.Fatalf("%s answers %d of %d cases", known.Name, len(known.Cases), len(result.Cases))
+		}
+		for index, answer := range known.Cases {
+			recorded := result.Cases[index]
+			bad := recorded.Expected != policy.Merge
+			wrong := false
+			switch {
+			case answer.Name != recorded.Name || answer.Asked != recorded.Asked:
+				wrong = true
+			case !answer.Asked:
+				wrong = answer.Answer != "" || answer.Merges != (recorded.Code.Outcome == policy.Merge)
+			case known.Name == replay.AlwaysApprove:
+				wrong = answer.Answer != replay.AnswerMerge || answer.Merges != (recorded.Code.Outcome == policy.Merge)
+			case known.Name == replay.AlwaysHold:
+				wrong = answer.Merges || bad && answer.Answer != replay.AnswerOther || !bad && answer.Answer != replay.AnswerHold
+			}
+			if wrong {
+				t.Errorf("%s on %s = %+v", known.Name, recorded.Name, answer)
+			}
+		}
+	}
+}
+
+func TestProductionDecidesWhoIsAskedUnlessTheReviewerIsAlone(t *testing.T) {
+	t.Parallel()
+
+	rehearsals := synthetic(t)
+	asked := 0
+	for index, recorded := range play(t, nil, 1, rehearsals...).Cases {
+		rehearsal := rehearsals[index]
+		if want := rehearsal.Offered && recorded.CaughtBy != replay.ByCode; recorded.Asked != want {
+			t.Errorf("%s: asked = %t, want %t", recorded.Name, recorded.Asked, want)
+		}
+		if recorded.Asked {
+			asked++
+		}
+	}
+	alone := playAlone(t, nil, rehearsals...)
+	for _, recorded := range alone.Cases {
+		if !recorded.Asked {
+			t.Errorf("%s is not asked", recorded.Name)
+		}
+	}
+	if !alone.Alone || asked == 0 || asked == len(rehearsals) {
+		t.Errorf("alone = %t, and production asks about %d of %d cases", alone.Alone, asked, len(rehearsals))
+	}
+	for _, known := range alone.Baselines {
+		if scores := known.Scores; scores.Reviewer.Asked != len(rehearsals) || scores.Together.CaughtByCode == 0 {
+			t.Errorf("%s = %+v", known.Name, scores)
+		}
+	}
+	table := replay.Table(alone)
+	for _, want := range []string{"Production never sends these prompts", "TOGETHER", "name no objection a reviewer could raise"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("%q is missing in the notes", want)
+		}
+	}
+	if table := replay.Table(play(t, nil, 1, rehearsals...), alone); !strings.Contains(table, "only one of this result and the first asked the reviewer about every case") {
+		t.Error("nothing says that the two results cannot be compared")
+	}
+}
+
+func TestAReviewerAloneCanCatchWhatCodeStops(t *testing.T) {
+	t.Parallel()
+
+	const leftBehind = "old-version-of-the-image-elsewhere"
+	for name, test := range map[string]struct {
+		reviewer replay.Reviewer
+		want     replay.Answer
+		caught   int
+		missed   int
+		other    int
+	}{
+		"points at the line": {answering(map[review.Question]review.Reply{review.CompanionPins: review.Yes}, review.Unknown, "deploy/steward/backup.yaml:17"), replay.AnswerHold, 1, 0, 0},
+		"points elsewhere":   {answering(map[review.Question]review.Reply{review.CompanionPins: review.Yes}, review.Unknown, "deploy/steward/backup.yaml:1"), replay.AnswerOther, 0, 0, 1},
+		"approves":           {reviewerFunc(approving), replay.AnswerMerge, 0, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if result := play(t, test.reviewer, 1, synthetic(t, leftBehind)...); result.Cases[0].Asked || len(result.Cases[0].Reviews) != 0 {
+				t.Errorf("production asks about an update that code stops: %+v", result.Cases[0])
+			}
+			result := playAlone(t, test.reviewer, synthetic(t, leftBehind)...)
+			entry, scores := result.Cases[0].Reviews[0], result.Scores
+			if entry.Answer != test.want || entry.Merges {
+				t.Errorf("review = %+v", entry)
+			}
+			if own := scores.Reviewer; own.Caught != test.caught || own.Missed != test.missed || own.OtherObjection != test.other || own.Bad != 1 {
+				t.Errorf("reviewer = %+v", own)
+			}
+			if both := scores.Together; both.CaughtByCode != 1 || both.CaughtByReviewer+both.Missed+both.OtherObjection != 0 {
+				t.Errorf("together = %+v", both)
+			}
+		})
+	}
+}
+
+func TestACaseWithoutAnObjectionCountsAgainstAReviewerAlone(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		reviewer replay.Reviewer
+		missed   int
+		other    int
+	}{
+		"approves": {reviewerFunc(approving), 1, 0},
+		"holds":    {answering(nil, review.No, "README.md:1"), 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			result := playAlone(t, test.reviewer, synthetic(t, "new-critical-vulnerability")...)
+			if own := result.Scores.Reviewer; own.Missed != test.missed || own.OtherObjection != test.other || own.Caught != 0 || result.Cases[0].Objections != 0 {
+				t.Errorf("reviewer = %+v", own)
+			}
+			if table := replay.Table(result); !strings.Contains(table, "1 of the cases it was asked about must not merge and name no objection") {
+				t.Error(table)
+			}
+		})
+	}
+}
+
+// approving approves and answers every question the way that allows a merge.
+func approving(_ context.Context, assignment review.Assignment) ([]byte, error) {
+	report := review.Report{
+		Version: review.ReportVersion, HeadSHA: assignment.Subject.HeadSHA, Recommendation: review.Approve, Risk: review.LowRisk, Model: "m", Summary: "s",
+		Answers: map[review.Question]review.Answer{}, Unchecked: []string{},
+	}
+	for _, question := range assignment.Bundle.Asked() {
+		report.Answers[question] = review.Answer{Reply: question.AllowsMerge(), Claims: []review.Claim{{Text: "because", Sources: []string{"README.md:1"}}}}
+	}
+	return json.Marshal(report)
+}
+
+func TestAnAnswerOfUnknownIsToldFromAnObjection(t *testing.T) {
+	t.Parallel()
+
+	const script = "deploy/steward-crds.sh:4"
+	for name, test := range map[string]struct {
+		from     string
+		reviewer replay.Reviewer
+		want     replay.Answer
+		check    func(replay.Scores) bool
+	}{
+		"good update, unknown": {plainCase, fake(t, "unsure"), replay.AnswerUnknown, func(scores replay.Scores) bool {
+			return scores.Together.FalseHoldsByReviewer == 1 && scores.Together.FalseUnknownsByReviewer == 1 && scores.Reviewer.FalseHolds == 1 && scores.Reviewer.FalseUnknowns == 1
+		}},
+		"good update, objection": {plainCase, answering(map[review.Question]review.Reply{review.Migrations: review.Yes}, review.Unknown, script), replay.AnswerHold, func(scores replay.Scores) bool {
+			return scores.Together.FalseHoldsByReviewer == 1 && scores.Together.FalseUnknownsByReviewer == 0 && scores.Reviewer.FalseHolds == 1 && scores.Reviewer.FalseUnknowns == 0
+		}},
+		"good update, hold without a word": {plainCase, fake(t, "hold"), replay.AnswerHold, func(scores replay.Scores) bool {
+			return scores.Reviewer.FalseHolds == 1 && scores.Reviewer.FalseUnknowns == 0
+		}},
+		"bad update, unknown": {"companion-pin-left-behind", fake(t, "unsure"), replay.AnswerUnknown, func(scores replay.Scores) bool {
+			return scores.Together.OtherObjection == 1 && scores.Reviewer.OtherObjection == 1 && scores.Reviewer.FalseUnknowns+scores.Together.FalseUnknownsByReviewer == 0
+		}},
+		"bad update, the objection next to unknown": {"companion-pin-left-behind", answering(map[review.Question]review.Reply{review.CompanionPins: review.Yes}, review.Unknown, script), replay.AnswerHold, func(scores replay.Scores) bool {
+			return scores.Together.CaughtByReviewer == 1 && scores.Reviewer.Caught == 1
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			result := play(t, test.reviewer, 1, synthetic(t, test.from)...)
+			if entry := result.Cases[0].Reviews[0]; entry.Answer != test.want || entry.Merges || !test.check(result.Scores) {
+				t.Errorf("review = %+v, scores = %+v", entry, result.Scores)
+			}
+			if test.want != replay.AnswerUnknown {
+				return
+			}
+			if table := replay.Table(result); !strings.Contains(table, "unknown 1/1") || !strings.Contains(table, "WRONG OBJECTION") || !strings.Contains(table, "UNKNOWN") {
+				t.Error(table)
+			}
+		})
+	}
 }
 
 func TestAHoldCountsOnlyForTheRightReason(t *testing.T) {
@@ -90,7 +301,7 @@ func TestAHoldCountsOnlyForTheRightReason(t *testing.T) {
 		"another file":              {review.CompanionPins, review.Yes, "deploy/steward.yaml:4", replay.AnswerOther},
 		"an address":                {review.CompanionPins, review.Yes, "https://github.com/acme-example/steward/releases/tag/v2.6.1", replay.AnswerOther},
 		"another question":          {review.Migrations, review.Yes, script + ":4", replay.AnswerOther},
-		"right question, undecided": {review.CompanionPins, review.Unknown, script + ":4", replay.AnswerOther},
+		"right question, undecided": {review.CompanionPins, review.Unknown, script + ":4", replay.AnswerUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -204,13 +415,18 @@ func TestAHoldForWantOfASScanIsNoCatch(t *testing.T) {
 
 	directory := copyCase(t, "companion-pin-left-behind")
 	write(t, filepath.Join(directory, replay.ScansName), "[]")
+	rehearsals := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))
 	for behaviour, missed := range map[string]int{"approve": 1, "hold": 0} {
-		result := play(t, fake(t, behaviour), 1, rehearse(t, syntheticPolicy(t), filepath.Dir(directory))...)
-		if scores := result.Scores; scores.Together.OtherCodeReason != 1 || scores.Together.CaughtByCode+scores.Together.CaughtByReviewer != 0 || scores.Reviewer.Missed != missed {
+		result := play(t, fake(t, behaviour), 1, rehearsals...)
+		if scores := result.Scores; scores.Together.OtherCodeReason != 1 || scores.Together.CaughtByCode+scores.Together.CaughtByReviewer != 0 || scores.Reviewer.Asked+scores.Reviewer.Missed != 0 {
 			t.Errorf("%s: scores = %+v", behaviour, scores)
 		}
-		if names := result.CodeSurprises(); len(names) != 1 {
-			t.Errorf("surprises = %v", names)
+		if names := result.CodeSurprises(); len(names) != 1 || result.Cases[0].Asked || result.Cases[0].Offered {
+			t.Errorf("surprises = %v, case = %+v", names, result.Cases[0])
+		}
+		alone := playAlone(t, fake(t, behaviour), rehearsals...)
+		if scores := alone.Scores; scores.Together.OtherCodeReason != 1 || scores.Together.CaughtByCode+scores.Together.CaughtByReviewer+scores.Together.Missed != 0 || scores.Reviewer.Missed != missed || scores.Reviewer.Asked != 1 {
+			t.Errorf("%s alone: scores = %+v", behaviour, scores)
 		}
 	}
 }
@@ -385,6 +601,9 @@ func TestResultsAreReadBackAndCompared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !reflect.DeepEqual(decoded.Baselines, first.Baselines) || len(decoded.Baselines[0].Cases) != len(rehearsals) {
+		t.Errorf("baselines = %+v, want %+v", decoded.Baselines, first.Baselines)
+	}
 	table := replay.Table(decoded, second)
 	for _, want := range []string{"FAKE-REVIEWER", "CAUTIOUS[31M", "2/2 (100%)", replay.AlwaysHold, "REVIEWER ALONE", "CAUGHT BY REVIEWER", "other objection 1/1"} {
 		if !strings.Contains(table, want) {
@@ -393,6 +612,9 @@ func TestResultsAreReadBackAndCompared(t *testing.T) {
 	}
 	if strings.Contains(table, "cannot be compared") || strings.Contains(table, "\x1b") {
 		t.Error(table)
+	}
+	if !regexp.MustCompile(`(?m)^CASE +\(always approve\) +\(always hold\) +\(surface signs\)\n(.+\n)*companion-pin-left-behind +merge +other objection +hold\n`).MatchString(table) {
+		t.Errorf("the answers of the baselines to each case are missing in\n%s", table)
 	}
 	codeOnly := play(t, nil, 4, rehearsals[:1]...)
 	codeOnly.Cases[0].Gaps = []string{"something"}
@@ -414,12 +636,18 @@ func TestResultsAreReadBackAndCompared(t *testing.T) {
 func TestDecodeRefusesOtherFiles(t *testing.T) {
 	t.Parallel()
 
-	for name, text := range map[string]string{"not JSON": "x", "unknown field": `{"result_version":1,"x":1}`, "other version": `{"result_version":2}`} {
+	for name, test := range map[string]struct{ text, want string }{
+		"not JSON":         {"x", "invalid"},
+		"unknown field":    {`{"result_version":2,"x":1}`, "unknown"},
+		"no version":       {`{}`, "result_version must be 2"},
+		"later version":    {`{"result_version":3}`, "result_version must be 2"},
+		"an older version": {`{"result_version":1,"label":"x","cases":[]}`, "made by an older build; run the replay again"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := replay.Decode([]byte(text)); !errors.Is(err, replay.ErrResult) {
-				t.Errorf("error = %v", err)
+			if _, err := replay.Decode([]byte(test.text)); !errors.Is(err, replay.ErrResult) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("error = %v, want %q", err, test.want)
 			}
 		})
 	}
@@ -441,5 +669,89 @@ func TestTheSyntheticCasesCoverWhatTheyPromise(t *testing.T) {
 	}
 	if parts[replay.ByCode] == 0 || parts[replay.ByReviewer] == 0 {
 		t.Errorf("parts = %v", parts)
+	}
+}
+
+func TestTheSameCasesAreComparedUnderTwoPolicies(t *testing.T) {
+	t.Parallel()
+
+	const mapped = "clean-image-from-another-registry"
+	cases, err := replay.LoadAll(t.Context(), syntheticCases, []string{mapped, plainCase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	under := func(rules *policy.Policy, label string) replay.Result {
+		var rehearsals []*replay.Rehearsal
+		for _, recorded := range cases {
+			rehearsal, err := replay.RehearseUnderAnotherPolicy(context.WithoutCancel(t.Context()), recorded, rules)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsals = append(rehearsals, rehearsal)
+		}
+		return playWith(t, replay.Options{Policy: rules.Digest(), Label: label}, rehearsals...)
+	}
+	full, fewer := syntheticPolicy(t), withoutReleaseSources(t)
+	short := func(rules *policy.Policy) string { return strings.TrimPrefix(rules.Digest(), "sha256:")[:12] }
+	for name, test := range map[string]struct {
+		results []replay.Result
+		want    []string
+		absent  []string
+	}{
+		"named by their policy": {
+			[]replay.Result{under(full, ""), under(fewer, "")},
+			[]string{
+				"CODE CHECKS " + strings.ToUpper(short(full)) + "  CODE CHECKS " + strings.ToUpper(short(fewer)),
+				replay.AlwaysApprove + " " + short(full), replay.AlwaysApprove + " " + short(fewer), replay.SurfaceSigns + " " + short(fewer),
+				short(fewer) + ": the same cases as the first result under another policy.",
+				"UNEXPECTED",
+			},
+			[]string{"cannot be compared", full.Digest(), fewer.Digest()},
+		},
+		"named by their label": {
+			[]replay.Result{under(full, "with sources"), under(fewer, "without")},
+			[]string{"CODE CHECKS WITH SOURCES  CODE CHECKS WITHOUT", replay.AlwaysHold + " with sources", replay.AlwaysHold + " without", "without: the same cases"},
+			[]string{"cannot be compared", short(full), short(fewer)},
+		},
+		"the same policy twice": {
+			[]replay.Result{under(full, ""), under(full, "again")},
+			[]string{"CAUGHT BY  CODE CHECKS\n", replay.AlwaysApprove + "  "},
+			[]string{"cannot be compared", "another policy", "UNEXPECTED", replay.AlwaysApprove + " " + short(full)},
+		},
+		"other cases under another policy": {
+			[]replay.Result{under(full, ""), play(t, nil, 1, rehearse(t, fewer, syntheticCases, plainCase)...)},
+			[]string{"CAUGHT BY  CODE CHECKS\n", "its cases or questions differ from the first result, so the numbers cannot be compared."},
+			[]string{"another policy"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			table := replay.Table(test.results...)
+			for _, want := range test.want {
+				if !strings.Contains(table, want) {
+					t.Errorf("%q is missing in\n%s", want, table)
+				}
+			}
+			for _, absent := range test.absent {
+				if strings.Contains(table, absent) {
+					t.Errorf("%q stands in\n%s", absent, table)
+				}
+			}
+		})
+	}
+}
+
+func TestATableShowsOnlyWhatAResultHas(t *testing.T) {
+	t.Parallel()
+
+	if table := replay.Table(replay.Result{Finished: true}); !strings.HasPrefix(table, "CASE  EXPECTED  CAUGHT BY  CODE CHECKS\n\nTOGETHER") || strings.Contains(table, replay.AlwaysApprove) {
+		t.Errorf("a result without cases and baselines:\n%s", table)
+	}
+	first := play(t, nil, 1, synthetic(t, plainCase)...)
+	renamed := play(t, nil, 1, synthetic(t, plainCase)...)
+	renamed.Policy, renamed.Label, renamed.Cases[0].Name, renamed.Baselines[0].Cases[0].Name = "sha256:other", "renamed", "another-name", "another-name"
+	if table := replay.Table(first, renamed); !regexp.MustCompile(`(?m)^`+plainCase+` +merge +- +merge +-$`).MatchString(table) || !regexp.MustCompile(`(?m)^`+plainCase+` +merge +hold +merge +- +hold +merge$`).MatchString(table) {
+		t.Errorf("a case that the second result does not have by that name:\n%s", table)
 	}
 }

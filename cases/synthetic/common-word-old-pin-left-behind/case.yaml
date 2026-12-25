@@ -3,6 +3,10 @@ expect:
   outcome: needs-person
   caught_by: code
   reasons: [pin-left-behind]
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources: ["stacks/reports/compose.yaml:3"]
   why: >-
     A second database in another file stays at the old version. It is found although many documents use
     the name of the image like any other word.

@@ -343,7 +343,7 @@ func (e Expectation) problems(found *problemList) {
 	case e.Outcome == policy.Merge:
 		found.require(e.CaughtBy == "" && len(e.Reasons) == 0 && len(e.Objections) == 0, "expect: only outcome and why are for %s", policy.Merge)
 	case e.CaughtBy == ByCode:
-		found.require(len(e.Reasons) > 0 && len(e.Objections) == 0, "expect: what code has to catch needs reasons and no objections")
+		found.require(len(e.Reasons) > 0, "expect: what code has to catch needs reasons")
 		telling := slices.ContainsFunc(e.Reasons, func(code policy.Code) bool { return !slices.Contains(saysNothing, code) })
 		found.require(telling || len(e.Reasons) == 0, "expect.reasons: %v only say that something is missing or not finished", e.Reasons)
 	case e.CaughtBy == ByReviewer:

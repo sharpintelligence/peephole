@@ -519,6 +519,17 @@ func TestARequestMustBeComplete(t *testing.T) {
 	if !complete.Complete() {
 		t.Error("a complete request is refused")
 	}
+	caughtByCode := complete
+	caughtByCode.Expect = replay.Expectation{
+		Outcome: policy.NeedsPerson, CaughtBy: replay.ByCode, Reasons: []policy.Code{policy.PinLeftBehind}, Why: "A pin stayed.",
+		Objections: []replay.Objection{{Question: review.CompanionPins, Answer: review.Yes, Sources: []string{"deploy/backup.yaml:17"}}},
+	}
+	if !caughtByCode.Complete() {
+		t.Error("what a reviewer would have to find where code catches it is refused")
+	}
+	if caughtByCode.Expect.Reasons = nil; caughtByCode.Complete() {
+		t.Error("what code has to catch is accepted without a reason")
+	}
 	for name, change := range map[string]func(*replay.CaptureRequest){
 		"repository": func(r *replay.CaptureRequest) { r.Repository = "shop" }, "number": func(r *replay.CaptureRequest) { r.Number = 0 },
 		"output": func(r *replay.CaptureRequest) { r.Output = "" }, "why": func(r *replay.CaptureRequest) { r.Expect.Why = "" },

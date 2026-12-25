@@ -51,6 +51,12 @@ var (
 	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
 )
 
+// SourceOf returns where the release notes of an update are looked for under
+// the policy, if anywhere.
+func (d *Desk) SourceOf(update facts.Update) (policy.ReleaseSource, bool) {
+	return d.sourceOf(update)
+}
+
 // sourceOf returns the repository of an action, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are

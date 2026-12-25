@@ -81,7 +81,7 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 	}
 	outcome, err = p.write(ctx, pull, outcome, exists, upToDate)
 	switch {
-	case errors.Is(err, context.Canceled), errors.Is(ctx.Err(), context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled):
 	case err != nil || outcome == (Outcome{}):
 		p.remember(key, err)
 	default:

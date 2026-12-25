@@ -291,6 +291,14 @@ func TestAFixThatIsNoLongerWantedLeavesTheQueue(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"the lease is lost before the poll writes": func(t *testing.T, f *fixture) {
+			t.Helper()
+			f.gitHub.afterList = func() {
+				if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+					t.Error(err)
+				}
+			}
+		},
 		"the lease is lost during the poll": func(t *testing.T, f *fixture) {
 			t.Helper()
 			reads := f.gitHub.reads

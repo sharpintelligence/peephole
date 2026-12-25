@@ -212,12 +212,13 @@ func TestProposeTriesAgainByTheKindOfFailure(t *testing.T) {
 	badGateway := &DownloadStatusError{Status: http.StatusBadGateway}
 	refusal := fmt.Errorf("%w: invented", ErrMismatch)
 	type step struct {
-		at       time.Duration
-		download error
-		push     error
-		other    bool
-		tried    bool
-		opened   bool
+		at        time.Duration
+		download  error
+		cancelled bool
+		push      error
+		other     bool
+		tried     bool
+		opened    bool
 	}
 	for name, steps := range map[string][]step{
 		"a refusal waits six hours": {
@@ -295,9 +296,14 @@ func TestProposeTriesAgainByTheKindOfFailure(t *testing.T) {
 			{at: 45*time.Minute - time.Second},
 			{at: 45 * time.Minute, tried: true, opened: true},
 		},
-		"a cancellation is not remembered": {
-			{download: context.Canceled, tried: true},
+		"a shutdown is not remembered": {
+			{download: context.Canceled, cancelled: true, tried: true},
 			{tried: true, opened: true},
+		},
+		"a cancellation that is not of this call waits six hours": {
+			{download: fmt.Errorf("below: %w", context.Canceled), tried: true},
+			{at: RetryAfter - time.Second},
+			{at: RetryAfter, tried: true, opened: true},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -320,7 +326,12 @@ func TestProposeTriesAgainByTheKindOfFailure(t *testing.T) {
 						t.Fatalf("step %d: the other pull request did not fail", index)
 					}
 				}
-				outcome, err := proposer.Propose(t.Context(), grypePull())
+				ctx, cancel := context.WithCancel(t.Context())
+				if step.cancelled {
+					cancel()
+				}
+				outcome, err := proposer.Propose(ctx, grypePull())
+				cancel()
 				if tried := err != nil || outcome.Opened; tried != step.tried || outcome.Opened != step.opened {
 					t.Fatalf("step %d at %s: tried %v, outcome %+v, %v", index, step.at, tried, outcome, err)
 				}

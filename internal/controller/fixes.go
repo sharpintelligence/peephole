@@ -133,7 +133,8 @@ func (c *Controller) proposeWaiting(ctx context.Context) {
 // propose writes the fix for one job. A fix that fails is logged and stops
 // nothing else. A job that no poll confirmed for as long as a lease lasts is
 // left out: what was found then may no longer hold, and the next poll that
-// still wants the fix asks again.
+// still wants the fix asks again. The limit is on when a fix starts; one
+// that started has its budget on top.
 func (c *Controller) propose(ctx context.Context, job fixJob) {
 	pull := job.pull
 	subject := facts.Subject{Repository: pull.Repository, Number: pull.Number, HeadSHA: pull.HeadSHA}

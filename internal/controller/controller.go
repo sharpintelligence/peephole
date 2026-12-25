@@ -259,7 +259,7 @@ func (c *Controller) leaseDuration() time.Duration {
 	return c.options.Interval + leaseReserve
 }
 
-func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {
+func (c *Controller) pollRepository(ctx context.Context, repository string) (result string, err error) {
 	lease, held, err := c.acquire(ctx, repository)
 	if err != nil || !held {
 		c.forget(repository)
@@ -270,6 +270,11 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	if !held {
 		return resultElsewhere, nil
 	}
+	defer func() {
+		if errors.Is(err, store.ErrLeaseLost) {
+			c.forget(repository)
+		}
+	}()
 	pulls, err := c.options.GitHub.OpenPullRequests(ctx, repository)
 	if err != nil {
 		return resultFailed, err
@@ -313,9 +318,6 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 			continue
 		}
 		failures = append(failures, fmt.Errorf("pull request %d: %w", pull.Number, err))
-		if errors.Is(err, store.ErrLeaseLost) {
-			c.forget(repository)
-		}
 		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
 			return resultFailed, errors.Join(failures...)
 		}

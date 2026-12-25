@@ -71,7 +71,8 @@ type goServices struct {
 }
 
 // goClients are the production clients of the three services, which ask
-// goServices instead of the network.
+// goServices instead of the network. Releases also looks up actions, in what
+// the case records of their repositories.
 type goClients struct {
 	modules         *gomodule.Client
 	releases        *upstream.Resolver
@@ -90,7 +91,7 @@ func newGoClients(answers *playback) (goClients, error) {
 	modules := gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: serviceScheme + proxyHost, ChecksumDatabase: serviceScheme + checksumHost, Keys: []string{verifier}})
 	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithActions(actionAnswers{answers: answers}),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, Now: now},
 	}, nil
 }

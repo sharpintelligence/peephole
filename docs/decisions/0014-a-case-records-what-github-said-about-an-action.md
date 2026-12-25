@@ -1,0 +1,143 @@
+# 0014: A replay case records what GitHub said about an action as facts in its own layout
+
+- Status: Accepted
+- Date: 2026-12-25
+
+## Context
+
+`peephole replay` runs recorded updates through the code checks of production and scores a reviewer on them. A case supplies every answer production would get from outside, and the format is strict: what is asked for and not recorded, or recorded and never asked for, is an error.
+
+A change of a workflow under a policy that allows actions could not be replayed. Production asks GitHub several things about an action: which repository its name leads to and what number that has, which commit the tag of a version points to, which tags and releases the repository has, on which branch the pinned commit is, what the files of both commits are, and what the global advisory database lists about actions. The code that decides sits above three small interfaces: the lookup of the release, the comparison of the two definitions with the pins inside a composite action ([0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md)), and the search of the advisories. Below them one client turns GitHub's REST answers into those facts.
+
+[0012](0012-a-case-records-what-the-go-services-served.md) records the answers of the Go services in the layout of each service, because the go command can judge such files. No tool judges recorded answers of GitHub's API.
+
+The shape of the case format is public and expensive to change: private cases are recorded in it and kept. Four things had to be settled with it: at which level the answers are recorded, what an entry that is missing from a recorded repository means, where the case keeps the number peephole had seen behind a name before, and how the repositories are answered that only the advisory lists name.
+
+## Decision
+
+A case may have a directory `actions` that states what GitHub said, in a layout of its own:
+
+- `actions/<owner>/<name>/repository.yaml`: the number and the default branch of the repository, its tags with their commits, its branches with their heads and the commits of the case that each contains, its published releases with their dates, newest first, and `full_name` if the name leads to a repository of another name by now;
+- `actions/<owner>/<name>/commits/<commit>/…`: the files of the repository at a commit, as plain files;
+- `actions/advisories/reviewed.json` and `malware.json`: the two lists of the global advisory database about actions, as JSON lists the way the API serves them.
+
+A replay implements the three interfaces from these files and runs everything above them unchanged: the lookup of the release with its newer tags, pre-releases and quick replacements, the search of the branches, the comparison of the definitions, the pins inside, and the search of the advisories. The client below the interfaces does not run.
+
+A repository, a commit, a file or an advisory list that is asked for and not recorded is an error that names the path, never "not found", as in 0012. Inside a recorded `repository.yaml` the lists are complete: a tag, a branch or a release that is not listed is answered as GitHub answers for one that is not there. That is the one exception to the rule of 0012. A repository that `private_sources` names is answered as not found everywhere.
+
+`repository.yaml` also holds `seen_before`: the numbers peephole saw behind the name earlier. It is the one field that GitHub did not say. The replay hands it to the code of production as what the ledger remembered under the name the ledger uses for it, which `internal/controller` exports for that purpose.
+
+Every repository that an entry of the advisory lists names needs an answer in the case: a `repository.yaml`, for which the number and the default branch are enough, or an entry of `private_sources`. Production asks which repository each of those names leads to, and being asked that counts as use.
+
+The release notes of such a repository stay in `release_notes`, and an entry there has to be a release that `repository.yaml` lists with the same date. An entry of `releases` for an action holds only what peephole remembered of the version: its sightings. Under a policy without a rule for actions in the repository, production asks nothing about them, so the directory and those entries are left alone.
+
+So a replay shows what peephole concludes from these facts. It does not show how peephole gets them from GitHub: how a commit that only a fork has is told apart from one of the repository, how an annotated tag is followed, or how a repository is found to be public.
+
+## Options considered
+
+### A. Facts in a layout of the case, behind the three interfaces of production (chosen)
+
+Pros:
+- Everything that decides about an action runs in a replay as it runs in production. A change to that code shows in the cases.
+- No seam is added to production: the interfaces exist, and the only change there is one exported name.
+- A person can write and review a case: a YAML file per repository and the files of two commits as files.
+- The release notes stay where every other case has them, and the tags and releases of a repository have one place.
+
+Cons:
+- The client that reads GitHub is skipped. Whether a branch contains a commit is stated by the case, so the check that tells a fork's commit apart is not exercised, nor are annotated tags and the reading of a repository's visibility. The tests of the client have to carry that.
+- The layout is peephole's own, so no outside tool can judge a case. Only the workflow of a case can be read by actionlint.
+- A case breaks when production asks one thing more than before, as everywhere in the format.
+- The whole repository of an action is recorded at two commits. Files left out of both are invisible to the comparison, and nothing notices.
+
+### B. Recorded REST answers in the layout of GitHub's API, read by the client of production
+
+Pros:
+- The client runs too, so a replay would cover the translation of GitHub's answers.
+- The pattern of 0012: files as the service serves them.
+
+Cons:
+- The answer to "is this commit part of that branch" is still a recorded comparison with a status, a count and a merge base. It is as much a statement of the case as a list of contained commits, so the fork check gains little.
+- Files arrive as base64 blobs and trees as JSON with hashes. Nobody can write or review such a case by hand, and synthetic cases would need a generator.
+- Release notes would exist twice, in `release_notes` and in recorded release answers.
+- No tool exists that judges recorded API answers, which is what made the service layouts of 0012 worth their cost.
+
+### C. Facts for each update in `case.yaml`: branch found, definition differs, advisories introduced
+
+Pros:
+- A case stays one short file.
+- Changes to what production asks do not break cases.
+
+Cons:
+- The lookup, the comparison of the definitions, the pins inside and the advisory search are skipped: the code a replay exists to exercise.
+- Whoever writes the case works out by hand what production would conclude.
+
+### D. A missing tag, branch or release in a recorded repository is "not there" (chosen)
+
+Pros:
+- Production asks for tags and branches by a prefix, so a list is a closed statement whatever the format says. No explicit form for "absent" could be enforced for them.
+- A missing tag, a missing branch or a commit that no branch contains leads to a hold or to a person.
+- It is limited to the inside of a file that was recorded and asked for. A repository, a commit or an advisory list is never invented.
+
+Cons:
+- A newer tag or release that the author forgot is not seen, which leans towards merge. The author is believed, as for the other tags of an image.
+- It is an exception to the rule of 0012, and the two have to be told apart when reading a case.
+
+### E. Every tag, branch and release that is asked for must be stated, with a form for "absent"
+
+Pros:
+- One rule for the whole format: nothing is ever "not found".
+
+Cons:
+- It cannot be checked for lists that are asked for by prefix.
+- A case would list absent releases for every newer tag production might ask about.
+
+### F. The earlier number of the repository in `repository.yaml` as `seen_before` (chosen)
+
+Pros:
+- The check of a name that changed hands can be replayed.
+- The public format does not contain the name the ledger uses internally.
+
+Cons:
+- A file of GitHub's answers holds one thing that is peephole's memory. The documentation has to say so.
+- The replay depends on one name exported from the controller.
+
+### G. An entry of `releases` under the ledger's internal version name
+
+Pros:
+- All of peephole's memory stays in `releases`.
+
+Cons:
+- An implementation detail becomes part of a format that is kept for years.
+
+### H. Every repository an advisory names needs an answer in the case (chosen)
+
+Pros:
+- The case gives every answer. An advisory filed under a former name of the repository can be shown, because it is matched by the number.
+- The cost is two lines for each name, and the lists are cut down anyway.
+
+Cons:
+- A real list that is not cut down names many repositories, and each needs an entry.
+
+### I. The replay answers "not found" for names that only advisories mention
+
+Pros:
+- Advisory lists can be copied without more work.
+
+Cons:
+- The answer is one the case never gave, and it changes the outcome: an entry under a former name would no longer count.
+
+Options A, D, F and H were chosen. A keeps all code that decides inside the replay without a seam in production, at the price of leaving the GitHub client to its own tests. B buys little for that price as long as no tool can judge the recorded answers, and can be added as another directory beside `actions`. D follows from how production asks; the direction in which a forgotten entry leans is stated instead of hidden. F and H keep the ledger's internals out of the format and every answer in the case.
+
+## Consequences
+
+A change of a workflow can be replayed under a policy that allows actions, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a commit on no branch, a tag that moved, a definition that differs, a new advisory, a name that changed hands and a pin inside a composite action.
+
+A replayed case is evidence about peephole's checks, not about its reading of GitHub. The detection of a commit that only a fork has, the following of annotated tags and the reading of visibility are covered only by the tests of the client.
+
+A case with actions depends on what production asks. When the lookup or the comparison asks for one thing more, the cases have to be extended.
+
+A GitHub that does not answer, a repository with too many files to list, a file that is a link, a submodule or executable, a draft of a release and a tag that moves between two lookups cannot be recorded. What peephole remembered of other tags of an action cannot be recorded either.
+
+Whoever writes a case is believed about the lists in `repository.yaml` and about which commits a branch contains. A case that leaves out a newer release passes the replay.
+
+`replay capture` does not write this directory and refuses such a pull request.

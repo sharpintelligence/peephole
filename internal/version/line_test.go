@@ -87,6 +87,8 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"ffmpeg", "4.3-cli-ls43", "4.4-cli-ls43"},
 		{"pause", "3.10", ""},
 		{"pause", "3.10.1", "3.10.2"},
+		{"rockylinux", "9.3", ""},
+		{"rockylinux", "9.8", ""},
 	} {
 		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
 		if err != nil {
@@ -99,6 +101,78 @@ func TestRecordedListsOfTags(t *testing.T) {
 		newer := version.NewerInLine(test.current, tags)
 		if (len(newer) == 0) != (test.newest == "") || len(newer) > 0 && !strings.HasPrefix(newer[0], test.newest) {
 			t.Errorf("%s:%s: newer = %v, want %q", test.list, test.current, newer, test.newest)
+		}
+	}
+}
+
+func TestTheLongerReleaseBesideATagOfTwoNumbers(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		current string
+		tags    []string
+		longer  string
+		newer   []string
+	}{
+		"one number more":             {"3.10", []string{"3.9", "3.10", "3.10.1", "3.10.2", "3.10.10"}, "3.10.10", []string{"3.10.10", "3.10.2", "3.10.1"}},
+		"and higher ones of the line": {"3.10", []string{"3.10.1", "3.11", "3.11.4", "3.9.9", "4.0", "3.12"}, "3.10.1", []string{"3.12", "3.11", "3.10.1"}},
+		"the first of them":           {"3.10", []string{"3.10.0", "3.10.0"}, "3.10.0", []string{"3.10.0"}},
+		"same suffix":                 {"3.10-slim", []string{"3.10.1", "3.10.2-slim", "3.10.3-alpine", "3.11-slim", "3.11"}, "3.10.2-slim", []string{"3.11-slim", "3.10.2-slim"}},
+		"with a v":                    {"v3.10", []string{"3.10.3", "v3.10.2", "V3.10.4", "v3.11"}, "v3.10.2", []string{"v3.11", "v3.10.2"}},
+		"without a v":                 {"3.10", []string{"v3.10.3"}, "", nil},
+		"another suffix only":         {"3.10", []string{"3.10.1-alpine", "3.11"}, "", nil},
+		"two numbers more":            {"3.10", []string{"3.10.1.4", "3.10.2024.11.22", "3.11"}, "", nil},
+		"a leading zero":              {"3.10", []string{"3.10.01", "3.11"}, "", nil},
+		"beside a leading zero":       {"3.10", []string{"3.10.01", "3.10.1.4", "3.10.2-rc.1", "3.10.1"}, "3.10.1", []string{"3.10.1"}},
+		"not a number":                {"3.10", []string{"3.10.x", "3.10.", "3.10.1_", "3.11"}, "", nil},
+		"another minor":               {"3.10", []string{"3.1.1", "3.100.1", "3.11.1", "13.10.1"}, "", nil},
+		"behind another version":      {"3.10", []string{"3.10.1", "1.1-3.10", "3.11"}, "", nil},
+		"behind it, without suffix":   {"3.10-slim", []string{"3.10.1-slim", "2.0-3.10"}, "", nil},
+		"behind an architecture":      {"3.10", []string{"3.10.1", "amd64-3.10"}, "3.10.1", []string{"3.10.1"}},
+		"three numbers":               {"3.10.1", []string{"3.10.1.1", "3.10.2"}, "", nil},
+		"one number":                  {"3", []string{"3.1", "3.1.1"}, "", nil},
+		"a date":                      {"22.04", []string{"22.04.1", "22.10"}, "", nil},
+		"not a version":               {"latest", []string{"3.10.1"}, "", nil},
+	} {
+		if got := version.LongerRelease(test.current, test.tags); got != test.longer {
+			t.Errorf("%s: the longer release is %q, want %q", name, got, test.longer)
+		}
+		if got := version.NewerBeside(test.current, test.tags); !slices.Equal(got, test.newer) {
+			t.Errorf("%s: newer beside it are %v, want %v", name, got, test.newer)
+		}
+	}
+}
+
+// TestRecordedListsWithLongerReleases has the same lists. Whether the tag of
+// two numbers serves the longer one, only the registry says.
+func TestRecordedListsWithLongerReleases(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		list, current, longer string
+		newer                 []string
+	}{
+		{"pause", "3.10", "3.10.2", []string{"3.10.2", "3.10.1"}},
+		{"pause", "3.9", "", nil},
+		{"alpine", "3.22", "3.22.8", []string{"3.25", "3.24", "3.23", "3.22.8", "3.22.7", "3.22.6", "3.22.5", "3.22.4", "3.22.3", "3.22.2", "3.22.1", "3.22.0"}},
+		{"rockylinux", "9.3", "9.3.20231119", []string{"9.9", "9.8", "9.7", "9.6", "9.5", "9.4", "9.3.20231119"}},
+		{"rockylinux", "9.3-minimal", "9.3.20231119-minimal", []string{"9.9-minimal", "9.8-minimal", "9.7-minimal", "9.6-minimal", "9.5-minimal", "9.4-minimal", "9.3.20231119-minimal"}},
+		{"rockylinux", "9.8", "", nil},
+		{"postgres", "18.6", "", nil},
+		{"lambda-python", "3.12", "", nil},
+		{"devcontainers-python", "3.12", "", nil},
+		{"devcontainers-go", "1.22", "", nil},
+	} {
+		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := strings.Fields(string(content))
+		if !slices.Contains(tags, test.current) {
+			t.Errorf("%s does not have %s", test.list, test.current)
+		}
+		if longer, newer := version.LongerRelease(test.current, tags), version.NewerBeside(test.current, tags); longer != test.longer || !slices.Equal(newer, test.newer) {
+			t.Errorf("%s:%s: longer = %q, newer = %v", test.list, test.current, longer, newer)
 		}
 	}
 }

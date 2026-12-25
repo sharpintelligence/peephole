@@ -710,12 +710,13 @@ func TestCommentIsEditedInPlace(t *testing.T) {
 	lookalike := f.gitHub.comments[1]
 	poll()
 	f.gitHub.checks[0].State = facts.CheckFailed
+	f.gitHub.checks[0].CreatorID, f.gitHub.checks[0].Explanation = f.gitHub.pulls[0].Author.ID, "Artifact file update failure"
 	poll()
 	poll()
 	if !slices.Equal(f.gitHub.updates, []int64{101}) {
 		t.Errorf("comments %v were updated, want only peephole's own and only once", f.gitHub.updates)
 	}
-	if f.gitHub.created != 1 || f.gitHub.updated != 1 || !strings.Contains(f.gitHub.comments[101], "check-failed") {
+	if f.gitHub.created != 1 || f.gitHub.updated != 1 || !strings.Contains(f.gitHub.comments[101], "check-failed") || !strings.Contains(f.gitHub.comments[101], ": `Artifact file update failure`") {
 		t.Errorf("%d created, %d updated: %s", f.gitHub.created, f.gitHub.updated, f.gitHub.comments[101])
 	}
 	delete(f.gitHub.comments, 101)

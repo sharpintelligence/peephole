@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -175,6 +176,40 @@ func TestWhatStopsARepositoryAndWhatStopsAll(t *testing.T) {
 				t.Errorf("error = %v after %d reads of pull requests and %d lists, want %d and %d", err, f.gitHub.reads, f.gitHub.lists, test.reads, test.lists)
 			}
 		})
+	}
+}
+
+func TestAFailureThatCannotBeExplainedIsLogged(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	var log lockedLog
+	f.options.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	f.gitHub.checks[0].State = facts.CheckFailed
+	f.gitHub.failures["checks"] = fmt.Errorf("%w: %w", github.ErrUnexplained, errDown)
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	decisions := f.decisions(t)
+	if len(decisions) != 1 {
+		t.Fatalf("decisions = %+v, want one", decisions)
+	}
+	if codes := decisions[0].codes; codes != "check-failed check-missing soaking verdict-missing" {
+		t.Errorf("decision = %+v", decisions[0])
+	}
+	if text := log.text.String(); !strings.Contains(text, `level=WARN msg="failed checks are not explained" repository=acme/shop`) || !strings.Contains(text, errDown.Error()) {
+		t.Errorf("log:\n%s", text)
+	}
+}
+
+func TestALimitWhileAFailureIsExplainedLeavesNoDecision(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	limited := &github.RateLimitError{Until: time.Now().Add(time.Hour)}
+	f.gitHub.failures["checks"] = fmt.Errorf("%w: %w", github.ErrUnexplained, limited)
+	if err := controller.New(f.options).Poll(t.Context()); !errors.Is(err, limited) || len(f.decisions(t)) != 0 {
+		t.Errorf("error = %v, decisions = %+v", err, f.decisions(t))
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +33,9 @@ import (
 
 const (
 	maxOutputBytes    = 512 << 20
-	maxDiagnostics    = 2 << 10
+	keptAtStart       = 1 << 10
+	keptAtEnd         = 2 << 10
+	omission          = " [...] "
 	killDelay         = 5 * time.Second
 	fileMode          = 0o600
 	inventoryFile     = "inventory.json"
@@ -71,18 +74,20 @@ var (
 	}
 )
 
-// Scanner runs Syft and Grype.
+// Scanner runs Syft and Grype. It never passes them --quiet, because then they
+// do not print why they failed.
 type Scanner struct {
 	Syft     string
 	Grype    string
 	Versions string
 	// DatabaseDirectory keeps Grype's database between scans.
 	DatabaseDirectory string
+	Logger            *slog.Logger
 }
 
 // New finds out the versions of both tools.
-func New(ctx context.Context, syft, grype, databaseDirectory string) (*Scanner, error) {
-	scanner := &Scanner{Syft: syft, Grype: grype, DatabaseDirectory: databaseDirectory}
+func New(ctx context.Context, syft, grype, databaseDirectory string, logger *slog.Logger) (*Scanner, error) {
+	scanner := &Scanner{Syft: syft, Grype: grype, DatabaseDirectory: databaseDirectory, Logger: logger}
 	var names []string
 	for _, tool := range []struct{ name, path string }{{"syft", syft}, {"grype", grype}} {
 		output, err := scanner.run(ctx, databaseDirectory, tool.path, "version", "--output", "json")
@@ -106,9 +111,9 @@ func (s *Scanner) Name() string {
 	return s.Versions
 }
 
-// Prepare implements imagescan.Scanner. A failed update is no problem as long
-// as the database is recent enough. If it is not, the error says why the update
-// failed, which Grype does not print with --quiet.
+// Prepare implements imagescan.Scanner. A failed update is only logged as
+// long as the database is recent enough. If it is not, the error says why the
+// update failed.
 func (s *Scanner) Prepare(ctx context.Context, notBefore time.Time) (time.Time, error) {
 	_, updateErr := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "update")
 	output, err := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "status", "--output", "json")
@@ -122,6 +127,9 @@ func (s *Scanner) Prepare(ctx context.Context, notBefore time.Time) (time.Time, 
 	if err := json.Unmarshal(output, &status); err != nil || !status.Valid || status.Built.Before(notBefore) {
 		return time.Time{}, errors.Join(imagescan.ErrDatabaseOutdated, updateErr, err)
 	}
+	if updateErr != nil {
+		s.Logger.WarnContext(ctx, "vulnerability database not updated", "built", status.Built, "error", updateErr)
+	}
 	return status.Built, nil
 }
 
@@ -133,7 +141,7 @@ type inventory struct {
 // Scan implements imagescan.Scanner.
 func (s *Scanner) Scan(ctx context.Context, layout, scratch string) (imagescan.Scanned, error) {
 	inventoryPath := filepath.Join(scratch, inventoryFile)
-	if _, err := s.run(ctx, scratch, s.Syft, "scan", "oci-dir:"+layout, "--quiet", "--output", "syft-json="+inventoryPath); err != nil {
+	if _, err := s.run(ctx, scratch, s.Syft, "scan", "oci-dir:"+layout, "--output", "syft-json="+inventoryPath); err != nil {
 		return imagescan.Scanned{}, err
 	}
 	var listed inventory
@@ -367,7 +375,7 @@ type vulnerability struct {
 
 func (s *Scanner) match(ctx context.Context, scratch, inventoryPath, outputName string) (matches, error) {
 	outputPath := filepath.Join(scratch, outputName)
-	if _, err := s.run(ctx, scratch, s.Grype, "sbom:"+inventoryPath, "--quiet", "--output", "json", "--file", outputPath); err != nil {
+	if _, err := s.run(ctx, scratch, s.Grype, "sbom:"+inventoryPath, "--output", "json", "--file", outputPath); err != nil {
 		return matches{}, err
 	}
 	var found matches
@@ -530,6 +538,32 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// excerpt keeps the start and the end of what a tool prints. Warnings come
+// first and the error last, but a crash prints its reason before a long trace.
+type excerpt struct {
+	start, end []byte
+	cut        bool
+}
+
+func (e *excerpt) Write(data []byte) (int, error) {
+	room := min(keptAtStart-len(e.start), len(data))
+	e.start = append(e.start, data[:room]...)
+	e.end = append(e.end, data[room:]...)
+	if excess := len(e.end) - keptAtEnd; excess > 0 {
+		e.end = slices.Delete(e.end, 0, excess)
+		e.cut = true
+	}
+	return len(data), nil
+}
+
+func (e *excerpt) String() string {
+	separator := ""
+	if e.cut {
+		separator = omission
+	}
+	return strings.TrimSpace(string(e.start) + separator + string(e.end))
+}
+
 func (s *Scanner) run(ctx context.Context, directory, binary string, arguments ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, binary, arguments...) //nolint:gosec // the binary is set by the operator and the arguments are built here
 	command.Dir = directory
@@ -540,10 +574,10 @@ func (s *Scanner) run(ctx context.Context, directory, binary string, arguments .
 		"SYFT_FILE_CONTENT_GLOBS=" + strings.Join(rootfs.ReadPatterns(), ","), "SYFT_FILE_CONTENT_SKIP_FILES_ABOVE_SIZE=" + strconv.Itoa(maxReadBytes), "GRYPE_CHECK_FOR_APP_UPDATE=false",
 		"GRYPE_DB_CACHE_DIR=" + s.DatabaseDirectory, "GRYPE_DB_AUTO_UPDATE=false", "GRYPE_DB_VALIDATE_AGE=false",
 	}
-	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &limitedBuffer{limit: maxDiagnostics}
+	output, diagnostics := &limitedBuffer{limit: maxOutputBytes}, &excerpt{}
 	command.Stdout, command.Stderr = output, diagnostics
 	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("%s: %w: %s", filepath.Base(binary), err, strings.TrimSpace(diagnostics.String()))
+		return nil, fmt.Errorf("%s: %w: %s", filepath.Base(binary), err, diagnostics)
 	}
 	return output.Bytes(), nil
 }

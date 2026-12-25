@@ -121,14 +121,15 @@ func InLines(versions, tags []string) []string {
 
 // NewerInLine returns the tags that are a higher release than current in the
 // same line, written the same way and with exactly the same suffix, the highest
-// first. The line of 1.2.3 is 1.2. The line of 18.6 is 18, unless another tag
-// shows that 18.6 moves: one with a dot and more behind it, such as 18.6.1, or
-// one that ends in it behind another version, such as 2.0-18.6. Then nothing is
-// newer. A tag that is written differently is never newer. All tags
-// of the image have to be given at once.
+// first. The line of 1.2.3 is 1.2. The line of 18.6 is 18. Nothing is newer
+// than 18.6 if a tag ends in it behind another version, such as 2.0-18.6, which
+// shows that it moves, or if a tag is written like it with exactly one number
+// more, such as 18.6.1: then NewerBeside says what is newer. A tag that is
+// written differently is never newer and shows nothing. All tags of the image
+// have to be given at once.
 func NewerInLine(current string, tags []string) []string {
 	own, from, found := lineOf(current)
-	if !found || own.count == fewestComponents && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
+	if !found || showsMove(current, own, from, tags) {
 		return nil
 	}
 	return highestFirst(above(own, from, tags))
@@ -142,13 +143,13 @@ func NewerInLine(current string, tags []string) []string {
 // has to call the tag an update: no number of the suffix is lower, except for
 // a build revision, which may start again. The same release with other
 // numbers, such as 1.2.3-alpine3.23, is not newer, and nothing is newer than a
-// pre-release. A tag of two numbers that any tag shows to move has nothing
-// newer, as for NewerInLine. The highest release comes first, and of one
+// pre-release. A tag of two numbers has nothing newer where NewerInLine has
+// nothing for it because of another tag. The highest release comes first, and of one
 // release the suffix with the lowest numbers. All tags of the image have to be
 // given at once.
 func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 	own, from, found := lineOf(current)
-	if !found || from.Prerelease() || own.count == fewestComponents && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
+	if !found || from.Prerelease() || showsMove(current, own, from, tags) {
 		return nil
 	}
 	highest, shape := from, own.withAnyNumbers()
@@ -247,12 +248,18 @@ func names(found []release) []string {
 	return slices.Compact(tags)
 }
 
-// showsMove reports whether a tag shows that one of two numbers moves. Before
-// the dash only a version counts. An architecture or another word there is
-// another name for the same release.
-func showsMove(current, suffix, tag string) bool {
-	numbers := strings.TrimSuffix(strings.TrimLeft(current, marks), suffix)
-	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || standsBehindVersion(current, suffix, tag)
+// showsMove reports whether nothing is newer than a current of two numbers by
+// the list alone. A tag that ends in current behind another version shows that
+// it moves. A tag written like current with exactly one number more leaves it
+// to the content of the two, which LongerRelease is for. A longer tag that is
+// written differently, with another v or suffix, shows nothing.
+func showsMove(current string, own line, from Version, tags []string) bool {
+	if own.count != fewestComponents {
+		return false
+	}
+	return len(above(own.longer(from), from, tags)) > 0 || slices.ContainsFunc(tags, func(tag string) bool {
+		return standsBehindVersion(current, own.suffix, tag)
+	})
 }
 
 func standsBehindVersion(current, suffix, tag string) bool {

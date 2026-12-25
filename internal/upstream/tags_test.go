@@ -608,6 +608,52 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfItsLongerRelease(t *testing.T)
 	}
 }
 
+// TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove has a
+// publisher whose tags with a third number have a v in front or a word behind.
+func TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove(t *testing.T) {
+	t.Parallel()
+
+	const short, old, fixed = "3.10", `{"layers":["old"]}`, `{"layers":["fixed"]}`
+	for name, test := range map[string]struct {
+		same, other []string
+		newer       []string
+		apart       string
+		asked       []string
+	}{
+		"a v in front":                     {nil, []string{"v3.10.2", "3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"a v in front, the same content":   {[]string{"v3.10.2"}, []string{"3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"a pre-release":                    {nil, []string{"3.10.2-rc1", "3.11"}, []string{"3.11"}, "", []string{"HEAD 3.10"}},
+		"no higher release":                {nil, []string{"v3.10.2", "3.10.2-rc1", "v3.11", "3.9"}, nil, "", []string{"HEAD 3.10"}},
+		"beside one that is written alike": {[]string{"3.10.2"}, []string{"v3.10.3", "3.10.4-rc1", "3.11"}, nil, "", []string{"HEAD 3.10", "HEAD 3.10.2"}},
+		"beside one with other content":    {nil, []string{"3.10.2", "v3.10.3", "3.10.4-rc1", "3.11"}, []string{"3.11", "3.10.2"}, "3.10.2", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registrytest.New(t, "acme/web")
+			registry.Push(old, append(test.same, short)...)
+			registry.Push(fixed, test.other...)
+			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now })
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: short}, 0)
+			var newer []string
+			for _, tag := range release.Newer {
+				newer = append(newer, tag.Version)
+			}
+			if err != nil || !release.TagsListed || !slices.Equal(newer, test.newer) || release.ApartFrom != test.apart {
+				t.Errorf("newer = %v, apart from %q: %+v, %v", newer, release.ApartFrom, release, err)
+			}
+			if made := registry.Requests(); test.asked != nil && !slices.Equal(made, test.asked) {
+				t.Errorf("requests = %v, want %v", made, test.asked)
+			}
+			for _, asked := range registry.Requests() {
+				if strings.Contains(asked, " v3.10") || strings.Contains(asked, "-rc1") {
+					t.Errorf("asked for a tag that is written differently: %s", asked)
+				}
+			}
+		})
+	}
+}
+
 func TestTheHoldOfATagThatIsApartEndsWhenItServesTheLongerRelease(t *testing.T) {
 	t.Parallel()
 

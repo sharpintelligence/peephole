@@ -34,12 +34,16 @@ func TestNewerInLine(t *testing.T) {
 		"two numbers with a v":        {"v18.6", []string{"18.7", "v18.8"}, []string{"v18.8"}},
 		"moving tag":                  {"3.25", []string{"3.25", "3.25.1", "3.26"}, nil},
 		"moving tag, same suffix":     {"3.25-slim", []string{"3.25.1-slim", "3.26-slim"}, nil},
-		"moving tag, plain release":   {"3.25-slim", []string{"3.25.1", "3.26-slim"}, nil},
-		"moving tag, with a v":        {"3.25", []string{"v3.25.1", "3.26"}, nil},
-		"moving tag, four numbers":    {"3.25", []string{"3.25.1.4", "3.26"}, nil},
-		"a third number with a word":  {"18.6", []string{"18.6.1-beta", "18.7"}, nil},
-		"dates behind it":             {"3.12", []string{"3.12.2024.11.22.17-x86_64", "3.13"}, nil},
-		"anything behind a dot":       {"3.12", []string{"v3.12.x", "3.13"}, nil},
+		"moving tag in two spellings": {"3.10", []string{"3.10.2", "v3.10.3", "3.10.4-rc1", "3.11"}, nil},
+		"longer without the suffix":   {"3.25-slim", []string{"3.25.1", "3.26-slim"}, []string{"3.26-slim"}},
+		"longer with a v":             {"3.10", []string{"3.10", "v3.10.2", "3.11"}, []string{"3.11"}},
+		"longer without the v":        {"v3.10", []string{"3.10.2", "V3.10.2", "v3.11"}, []string{"v3.11"}},
+		"longer, a pre-release":       {"3.10", []string{"3.10", "3.10.2-rc1", "3.11"}, []string{"3.11"}},
+		"longer with a word":          {"18.6", []string{"18.6.1-beta", "18.7"}, []string{"18.7"}},
+		"longer with a leading zero":  {"3.10", []string{"3.10.01", "3.11"}, []string{"3.11"}},
+		"longer by two numbers":       {"3.25", []string{"3.25.1.4", "3.26"}, []string{"3.26"}},
+		"dates and an architecture":   {"3.12", []string{"3.12.2024.11.22.17-x86_64", "3.13"}, []string{"3.13"}},
+		"anything behind a dot":       {"3.12", []string{"v3.12.x", "3.12.x", "3.12.", "3.13"}, []string{"3.13"}},
 		"behind another version":      {"3.12", []string{"1-3.12", "3.13"}, nil},
 		"behind it, with the suffix":  {"1.22-bookworm", []string{"2.0.1-1.22-bookworm", "1.23-bookworm"}, nil},
 		"behind it, without suffix":   {"1.22-bookworm", []string{"1-1.22", "1.23-bookworm"}, nil},
@@ -77,8 +81,8 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"postgres", "18.6-alpine", "18.7-alpine"},
 		{"postgres", "18.7", ""},
 		{"postgres", "17.10", "17.12"},
-		{"lambda-python", "3.12", ""},
-		{"lambda-python", "3.13", ""},
+		{"lambda-python", "3.12", "3.15"},
+		{"lambda-python", "3.13", "3.15"},
 		{"devcontainers-python", "3.12", ""},
 		{"devcontainers-python", "3.13", ""},
 		{"devcontainers-go", "1.22", ""},
@@ -89,21 +93,17 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"pause", "3.10", ""},
 		{"pause", "3.10.1", "3.10.2"},
 		{"rockylinux", "9.3", ""},
-		{"rockylinux", "9.8", ""},
+		{"rockylinux", "9.8", "9.9"},
 		{"jenkins", "2.440", ""},
-		{"jenkins", "2.440-jdk21-preview", ""},
-		{"jenkins", "2.440-slim-jdk21-preview", ""},
+		{"jenkins", "2.440-jdk21-preview", "2.442-jdk21-preview"},
+		{"jenkins", "2.440-slim-jdk21-preview", "2.442-slim-jdk21-preview"},
 		{"erlang", "18.2", ""},
-		{"erlang", "18.2-slim", ""},
+		{"erlang", "18.2-slim", "18.3-slim"},
 		{"erlang", "18.3-slim", ""},
-		{"envoy", "v1.31-latest", ""},
+		{"envoy", "v1.31-latest", "v1.33-latest"},
 		{"envoy", "v1.33-latest", ""},
 	} {
-		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tags := strings.Fields(string(content))
+		tags := recordedLists(t)[test.list]
 		if !slices.Contains(tags, test.current) {
 			t.Errorf("%s does not have %s", test.list, test.current)
 		}
@@ -159,7 +159,7 @@ func TestNewerWithOtherSuffixNumbers(t *testing.T) {
 		"not a version":                        {"1.2.3-alpine3.22", []string{"latest", "alpine3.23", "1.2.x-alpine3.23", "release-1.2.4-alpine3.23", ""}, nil},
 		"current is not a version":             {"alpine3.22", []string{"1.2.4-alpine3.23", "alpine3.23"}, nil},
 		"moving tag":                           {"3.12-alpine3.22", []string{"3.12.1-alpine3.22", "3.13-alpine3.23"}, nil},
-		"moving tag, plain release":            {"3.12-alpine3.22", []string{"3.12.1", "3.13-alpine3.23"}, nil},
+		"longer without the suffix":            {"3.12-alpine3.22", []string{"3.12.1", "v3.12.1-alpine3.22", "3.13-alpine3.23"}, []string{"3.13-alpine3.23"}},
 		"moving tag behind another version":    {"1.22-alpine3.22", []string{"2.0.1-1.22-alpine3.22", "1.23-alpine3.23"}, nil},
 		"moving tag behind it, without suffix": {"1.22-alpine3.22", []string{"2.0.1-1.22", "1.23-alpine3.23"}, nil},
 		"behind an architecture":               {"18.6-alpine3.22", []string{"amd64-18.6-alpine3.22", "18.7-alpine3.23"}, []string{"18.7-alpine3.23"}},
@@ -198,25 +198,88 @@ func TestRecordedListsWithOtherSuffixNumbers(t *testing.T) {
 		"devcontainers-go:1.3.0-1.22":          "1.3.1-1.23",
 		"devcontainers-go:1.3.0-1.22-bookworm": "1.3.1-1.23-bookworm",
 	}
-	lists, err := filepath.Glob(filepath.Join("testdata", "*.txt"))
-	if err != nil || len(lists) == 0 {
-		t.Fatalf("lists = %v, %v", lists, err)
-	}
 	found := map[string]string{}
-	for _, list := range lists {
-		content, err := os.ReadFile(list) //nolint:gosec // a recorded list
-		if err != nil {
-			t.Fatal(err)
-		}
-		tags := strings.Fields(string(content))
+	for list, tags := range recordedLists(t) {
 		for _, current := range tags {
 			if newer := version.NewerWithOtherSuffixNumbers(current, tags); len(newer) > 0 {
-				found[strings.TrimSuffix(filepath.Base(list), ".txt")+":"+current] = strings.Join(newer, " ")
+				found[list+":"+current] = strings.Join(newer, " ")
 			}
 		}
 	}
 	if !maps.Equal(found, want) {
 		t.Errorf("found %v, want %v", found, want)
+	}
+}
+
+func recordedLists(t *testing.T) map[string][]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("testdata", "*.txt"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("lists = %v, %v", files, err)
+	}
+	lists := map[string][]string{}
+	for _, file := range files {
+		content, err := os.ReadFile(file) //nolint:gosec // a recorded list
+		if err != nil {
+			t.Fatal(err)
+		}
+		lists[strings.TrimSuffix(filepath.Base(file), ".txt")] = strings.Fields(string(content))
+	}
+	return lists
+}
+
+// TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves asks about every tag
+// of two numbers in every recorded list and in a list of spellings. A tag
+// shows a move only if it ends in the pin behind another version or if its
+// content is compared, and never if it showed none before.
+func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
+	t.Parallel()
+
+	lists := recordedLists(t)
+	lists["spellings"] = []string{
+		"3.10", "v3.10", "V3.10", "3.10-slim", "v3.10-slim", "3.10-rc1", "3.10-alpine3.22", "3.11", "v3.11", "3.11-slim",
+		"3.10.0", "3.10.2", "v3.10.2", "V3.10.2", "vv3.10.2", "3.10.2-rc1", "3.10.2-slim", "v3.10.2-slim", "3.10.2-slim-arm64", "3.10.2-alpine3.22",
+		"3.10.01", "3.10.x", "3.10.", "3.10.2_", "3.10.1.4", "v3.10.1.4", "3.10.1.4-slim", "3.10.1.4.5", "3.10.01.4",
+		"3.10.2024.01.02.03", "3.10.2024.01.02.03-slim", "3.10.2024.01.02.03-x86_64", "v3.10.2024.01.02.03",
+		"1-3.10", "v2.0-3.10", "2.0.1-3.10-slim", "2.0-3.10.2", "amd64-3.10", "3.10-slim.1", "3.10-slim-1.2",
+		"3.100.1", "3.1.1", "13.10.1", "3.10.1.4.x", "3.10.1.x", "3.10..1.4", "3.10.1.4-", "3.10.1..4",
+	}
+	shown, narrowed := 0, 0
+	for list, tags := range lists {
+		for _, current := range tags {
+			if !version.TwoNumbers(current) {
+				continue
+			}
+			moves := false
+			for _, tag := range tags {
+				alone := []string{tag}
+				switch {
+				case !version.ShowsMove(current, alone):
+					if version.ShowedMoveBefore(current, tag) {
+						narrowed++
+					}
+					continue
+				case !version.ShowedMoveBefore(current, tag):
+					t.Errorf("%s:%s: %s shows a move and showed none before", list, current, tag)
+				case version.LongerRelease(current, alone) != tag && !version.StandsBehindVersion(current, tag):
+					t.Errorf("%s:%s: %s shows a move and is of no named kind", list, current, tag)
+				}
+				moves = true
+				shown++
+			}
+			behind := slices.ContainsFunc(tags, func(tag string) bool { return version.StandsBehindVersion(current, tag) })
+			switch {
+			case moves != version.ShowsMove(current, tags):
+				t.Errorf("%s:%s: the list shows a move: %t, one of its tags: %t", list, current, !moves, moves)
+			case moves && len(version.NewerInLine(current, tags))+len(version.NewerWithOtherSuffixNumbers(current, tags)) > 0:
+				t.Errorf("%s:%s: it moves and has newer releases", list, current)
+			case moves && !behind && version.LongerRelease(current, tags) == "":
+				t.Errorf("%s:%s: nothing is newer and no content is compared", list, current)
+			}
+		}
+	}
+	if shown == 0 || narrowed == 0 {
+		t.Errorf("%d tags show a move and %d no longer do", shown, narrowed)
 	}
 }
 
@@ -282,11 +345,7 @@ func TestRecordedListsWithLongerReleases(t *testing.T) {
 		{"erlang", "18.3-slim", "18.3.4-slim", []string{"18.3.4-slim"}},
 		{"envoy", "v1.31-latest", "", nil},
 	} {
-		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tags := strings.Fields(string(content))
+		tags := recordedLists(t)[test.list]
 		if !slices.Contains(tags, test.current) {
 			t.Errorf("%s does not have %s", test.list, test.current)
 		}

@@ -5,6 +5,20 @@
     "custom.regex",
     "mise"
   ],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "packageRules": [
+    {
+      "description": "mise releases on most days",
+      "matchPackageNames": [
+        "jdx/mise"
+      ],
+      "schedule": [
+        "* 0-3 * * 1"
+      ],
+      "updateNotScheduled": false
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",

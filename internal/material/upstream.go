@@ -40,3 +40,9 @@ func (u upstream) release(ctx context.Context, tag string) (github.Release, erro
 	}
 	return u.desk.GitHub.Release(ctx, u.credential, u.source.Repository, tag)
 }
+
+// Source reads the repository of a release source where the policy says it
+// is. For a source on GitHub it uses the credential of credentialRepository.
+func (d *Desk) Source(ctx context.Context, credentialRepository string, source policy.ReleaseSource) (github.Repository, error) {
+	return d.upstream(credentialRepository, source).repository(ctx)
+}

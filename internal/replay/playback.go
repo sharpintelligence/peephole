@@ -285,6 +285,26 @@ func (p *playback) Release(_ context.Context, _, source, tag string) (github.Rel
 	return github.Release{}, github.ErrNotFound
 }
 
+// forge answers for the release sources on Forgejo hosts from the same case,
+// which names their repositories with the host in front.
+type forge struct {
+	answers *playback
+}
+
+func (f forge) Repository(ctx context.Context, host, name string) (github.Repository, error) {
+	found, err := f.answers.Repository(ctx, "", host+"/"+name)
+	found.FullName = name
+	return found, err
+}
+
+func (f forge) Tags(ctx context.Context, host, name, prefix string) ([]github.Tag, error) {
+	return f.answers.Tags(ctx, "", host+"/"+name, prefix)
+}
+
+func (f forge) Release(ctx context.Context, host, name, tag string) (github.Release, error) {
+	return f.answers.Release(ctx, "", host+"/"+name, tag)
+}
+
 func (p *playback) BranchHead(context.Context, string, string) (string, error) {
 	base := p.recorded.PullRequest.Base
 	return cmp.Or(base.MovedTo, base.SHA), nil

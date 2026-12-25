@@ -19,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/govulndb"
@@ -93,7 +94,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if settings.Reviews.Enabled {
 		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
 		verdicts = database
-		if desk, err = newDesk(ctx, database, gitHub, rules, settings.Repositories[0], logger); err != nil {
+		if desk, err = newDesk(ctx, database, gitHub, forgejo.NewClient(), rules, settings.Repositories[0], logger); err != nil {
 			return err
 		}
 	}

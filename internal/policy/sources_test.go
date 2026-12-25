@@ -112,6 +112,15 @@ func TestAReleaseSourceCanBeOnAForgejoHost(t *testing.T) {
 	if key := (policy.ReleaseSource{Repository: "acme/web"}).Key(); key != "acme/web" {
 		t.Errorf("key on GitHub = %q", key)
 	}
+	for key, valid := range map[string]bool{
+		"acme/web": true, "codeberg.org/acme/web": true, "code.forge.example/acme/web.git": true,
+		"": false, "acme": false, "codeberg.org": false, "codeberg.org/acme": false, "codeberg/acme/web": false, "codeberg.org/acme/web/api": false,
+		"github.com/acme/web": false, "codeberg.org:443/acme/web": false, "https://codeberg.org/acme/web": false, "Codeberg.org/acme/web": false, "192.0.2.7/acme/web": false,
+	} {
+		if policy.ValidSourceKey(key) != valid {
+			t.Errorf("%q is a key: %t, want %t", key, !valid, valid)
+		}
+	}
 }
 
 // TestReleaseSourcesDigestStaysForListsWithoutAHost fixes the digest of a list

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -178,8 +179,8 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 		if !github.ValidRepository(source.Repository) {
 			found.add("release_sources of %s: repository %q is not owner/name", source.Image, source.Repository)
 		}
-		if source.Forgejo != "" {
-			forgejoHostProblems(found, source)
+		if problem := forgejoHostProblem(source.Forgejo); source.Forgejo != "" && problem != "" {
+			found.add("release_sources of %s: %s", source.Image, problem)
 		}
 		if (source.ImageTag == "") != (source.ReleaseTag == "") {
 			found.add("release_sources of %s: image_tag and release_tag belong together", source.Image)
@@ -198,21 +199,28 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 	}
 }
 
-// forgejoHostProblems allows a host only in the one form that names a server
-// and nothing else: no scheme, port, path, address or upper case.
-func forgejoHostProblems(found *problemList, source ReleaseSource) {
-	host := source.Forgejo
+// forgejoHostProblem says why a host is not in the one form that names a
+// server and nothing else: no scheme, port, path, address or upper case.
+func forgejoHostProblem(host string) string {
 	labels := strings.Split(host, dot)
 	switch {
 	case strings.Trim(host, hostCharacters) != "":
-		found.add("release_sources of %s: forgejo %q may hold only lowercase letters, digits, hyphens and dots, so no scheme, port or path", source.Image, host)
+		return fmt.Sprintf("forgejo %q may hold only lowercase letters, digits, hyphens and dots, so no scheme, port or path", host)
 	case len(labels) == 1 || slices.ContainsFunc(labels, func(label string) bool {
 		return label == "" || strings.HasPrefix(label, hyphen) || strings.HasSuffix(label, hyphen)
 	}):
-		found.add("release_sources of %s: forgejo %q is not a full host name, such as codeberg.org", source.Image, host)
+		return fmt.Sprintf("forgejo %q is not a full host name, such as codeberg.org", host)
 	case !strings.ContainsAny(labels[len(labels)-1], hostLetters):
-		found.add("release_sources of %s: forgejo %q is an address, and a host needs a name", source.Image, host)
+		return fmt.Sprintf("forgejo %q is an address, and a host needs a name", host)
 	case host == gitHubHost || strings.HasSuffix(host, dot+gitHubHost):
-		found.add("release_sources of %s: %s is not a Forgejo server; leave forgejo out for a repository on GitHub", source.Image, host)
+		return host + " is not a Forgejo server; leave forgejo out for a repository on GitHub"
 	}
+	return ""
+}
+
+// ValidSourceKey reports whether key has a form that ReleaseSource.Key
+// returns: owner/name, or host/owner/name with the host of a Forgejo server.
+func ValidSourceKey(key string) bool {
+	host, repository, _ := strings.Cut(key, "/")
+	return github.ValidRepository(key) || forgejoHostProblem(host) == "" && github.ValidRepository(repository)
 }

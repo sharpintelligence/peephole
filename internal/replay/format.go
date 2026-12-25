@@ -33,7 +33,9 @@ const (
 )
 
 // Document is the content of case.yaml. PrivateSources names upstream
-// repositories that are not public or do not exist.
+// repositories that are not public or do not exist. An upstream repository is
+// owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
+// names for it.
 type Document struct {
 	Version         int           `yaml:"version"`
 	Expect          Expectation   `yaml:"expect"`
@@ -178,7 +180,7 @@ type Sighting struct {
 	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
 }
 
-// ReleaseNote is one GitHub release of an upstream repository.
+// ReleaseNote is one release of an upstream repository.
 type ReleaseNote struct {
 	Repository  string    `yaml:"repository"`
 	Tag         string    `yaml:"tag"`

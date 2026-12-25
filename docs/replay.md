@@ -249,7 +249,7 @@ peephole replay capture --repository acme/shop --number 7 --commit 1111111111111
   --scans scans.json --output ../private-cases/operator-chart
 ```
 
-It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHUB_TOKEN`, which needs only the [read permissions](configuration.md#github-credentials) of peephole, and asks the public registries. It works for closed pull requests too. `--objection` and, with `--caught-by code`, `--reason` can be repeated. With `--caught-by code`, `--objection` is optional. `--policy` names the policy with the release sources; the default is `policy.yaml` next to the new case. For GitHub Enterprise Server set `--api-url`.
+It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHUB_TOKEN`, which needs only the [read permissions](configuration.md#github-credentials) of peephole, and asks the public registries. It works for closed pull requests too. `--objection` and, with `--caught-by code`, `--reason` can be repeated. With `--caught-by code`, `--objection` is optional. `--policy` names the policy with the release sources; the default is `policy.yaml` next to the new case. For GitHub Enterprise Server set `--api-url`. A case is replayed as one from github.com, so an image on `ghcr.io` can be recorded from another GitHub only if [`release_sources`](configuration.md#release-sources) names its repository.
 
 `--commit` defaults to the current head. `--at` defaults to the last moment at which that commit was the head of the open pull request. Everything is recorded as it was then:
 

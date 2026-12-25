@@ -24,6 +24,7 @@ const (
 	gitHubRegistry    = "ghcr.io/"
 
 	sourceUnknown  = "no repository is known that publishes the releases of an image"
+	imageElsewhere = "an image on ghcr.io has no source on a GitHub that is not github.com, unless release_sources names it"
 	sourcePrivate  = "the repository that publishes the releases of an image is not public"
 	sourceMoved    = "the repository that publishes the releases of an image answers with a redirect to another place, which is not followed"
 	tagUnreadable  = "the version cannot be read from an image tag"
@@ -70,18 +71,35 @@ func wordingOf(update facts.Update) gapWording {
 }
 
 func (d *Desk) unknownSource(update facts.Update) string {
-	if update.Datasource == facts.Go && !d.GitHubCom {
+	switch {
+	case update.Datasource == facts.Go && !d.GitHubCom:
 		return moduleOtherGitHub
+	case d.namesakeElsewhere(update):
+		return imageElsewhere
+	default:
+		return wordingOf(update).unknown
 	}
-	return wordingOf(update).unknown
+}
+
+// namesakeElsewhere reports whether the name of an image gives a repository on
+// github.com, while another GitHub is asked. Anyone there could have created a
+// repository of that name.
+func (d *Desk) namesakeElsewhere(update facts.Update) bool {
+	if d.GitHubCom || update.Datasource != facts.Container {
+		return false
+	}
+	_, mapped := d.Policy.ReleaseSource(update.Package)
+	_, named := registrySource(update.Package)
+	return named && !mapped
 }
 
 // sourceOf returns the repository of an action, or for a Go module the one its
-// path names on github.com, if that is the GitHub that is asked, or for an image the operator's
-// mapping, or for an image on GitHub's own
-// registry the repository with the same owner and name. An image's labels are
-// never used: whoever publishes the image writes them. A mapping to a Forgejo
-// host is not known where no such host can be read.
+// path names on github.com, or for an image the operator's mapping, or for an
+// image on GitHub's own registry the repository with the same owner and name.
+// What a path or an image names on github.com counts only if that is the
+// GitHub that is asked. An image's labels are never used: whoever publishes
+// the image writes them. A mapping to a Forgejo host is not known where no such
+// host can be read.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
@@ -99,14 +117,23 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if source, mapped := d.Policy.ReleaseSource(update.Package); mapped {
 		return source, source.Forgejo == "" || d.Forge != nil
 	}
-	path, onGitHub := strings.CutPrefix(facts.Container.Canonical(update.Package), gitHubRegistry)
+	if !d.GitHubCom {
+		return policy.ReleaseSource{}, false
+	}
+	return registrySource(update.Package)
+}
+
+// registrySource returns the repository on github.com with the owner and name
+// of an image on GitHub's own registry.
+func registrySource(image string) (policy.ReleaseSource, bool) {
+	path, onGitHub := strings.CutPrefix(facts.Container.Canonical(image), gitHubRegistry)
 	const ownerAndName = 2
 	parts := strings.Split(path, "/")
 	if !onGitHub || len(parts) < ownerAndName {
 		return policy.ReleaseSource{}, false
 	}
 	repository := strings.Join(parts[:ownerAndName], "/")
-	return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
+	return policy.ReleaseSource{Image: image, Repository: repository}, github.ValidRepository(repository)
 }
 
 // addNotes adds the notes of every release the new image can contain and the
@@ -139,8 +166,11 @@ func (d *Desk) addNotes(ctx context.Context, repository string, update facts.Upd
 		material.Rebuilt = append(material.Rebuilt, number)
 		missCutChanges(material, update, scan)
 	case !known && fullVersion.MatchString(update.NewVersion):
-		missRebuild(material, sourceUnknown, update, scan.Rebuild)
+		missRebuild(material, d.unknownSource(update), update, scan.Rebuild)
 	default:
+		if d.namesakeElsewhere(update) {
+			material.Miss(review.NotesSection, imageElsewhere, describe(update))
+		}
 		missRebuild(material, tagNotFull, update, scan.Rebuild)
 	}
 	return nil, nil

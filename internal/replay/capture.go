@@ -334,13 +334,33 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.policy.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy}).Prepare(ctx, snapshot)
+	if err := r.refuseOtherSources(snapshot); err != nil {
+		return view{}, err
+	}
+	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy, GitHubCom: true}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
 	r.missForgejoSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
+}
+
+// refuseOtherSources refuses an update whose source the replay takes from its
+// name, which says nothing on a GitHub that is not github.com. A case does not
+// say which GitHub it is from, and is replayed as one from github.com.
+func (r *recorder) refuseOtherSources(snapshot facts.Snapshot) error {
+	if r.origin.GitHub.IsGitHubCom() {
+		return nil
+	}
+	replayed, here := &material.Desk{Policy: r.policy, GitHubCom: true}, &material.Desk{Policy: r.policy}
+	for _, update := range snapshot.Updates {
+		_, there := replayed.SourceOf(update)
+		if _, known := here.SourceOf(update); there && !known {
+			return fmt.Errorf("the name of %s says where its releases are only on github.com, and it is recorded from another GitHub: name its repository in release_sources", update.Package)
+		}
+	}
+	return nil
 }
 
 // missForgejoSources says which sources were not read. A Forgejo host does not

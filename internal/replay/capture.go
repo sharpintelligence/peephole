@@ -103,7 +103,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment)
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -329,12 +329,29 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.policy.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: r, Policy: r.policy}).Prepare(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
+	r.missForgejoSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
+}
+
+// missForgejoSources says which sources were not read. A Forgejo host does not
+// say when the notes of a release were last changed, so none of them is known
+// to be from before asOf. No such host is asked, and production code sees
+// what the replay will: a repository without tags.
+func (r *recorder) missForgejoSources(snapshot facts.Snapshot) {
+	var missed []string
+	for _, update := range snapshot.Updates {
+		source, mapped := r.policy.ReleaseSource(update.Package)
+		if update.Datasource != facts.Container || !mapped || source.Forgejo == "" || slices.Contains(missed, source.Key()) {
+			continue
+		}
+		missed = append(missed, source.Key())
+		r.gap("the releases of %s are on a Forgejo host, which does not say when their notes were last changed, so they are left out; add them to release_notes and bare_tags as they were then", source.Key())
+	}
 }
 
 // sofar is the case as far as it is recorded.
@@ -485,6 +502,10 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if update.Datasource == facts.Helm {
 		r.gap("the default images of the chart %s are not recorded; add chart with those of the old and the new version", name)
 	}
+	if release.ApartFrom != "" {
+		r.gap("%s does not serve the content of %s today; add that to tags and as apart_from if it was so then", name, release.ApartFrom)
+		release.ApartFrom = ""
+	}
 	if len(release.Newer) > 0 {
 		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)
 		release.Newer = nil
@@ -527,16 +548,18 @@ func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Si
 	return ledger.Sightings(ctx, update)
 }
 
-// Public implements material.GitHub.
-func (r *recorder) Public(ctx context.Context, repository, source string) (bool, error) {
-	public, err := r.origin.GitHub.Public(ctx, repository, source)
+// Repository implements material.GitHub. Of the answer a case keeps only
+// whether the source is public, and the replay gives it the name that was
+// asked for.
+func (r *recorder) Repository(ctx context.Context, repository, source string) (github.Repository, error) {
+	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
-		return false, err
+		return github.Repository{}, err
 	}
-	if !public && !slices.Contains(r.document.PrivateSources, source) {
+	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {
 		r.document.PrivateSources = append(r.document.PrivateSources, source)
 	}
-	return public, nil
+	return github.Repository{FullName: source, Public: found.Public}, nil
 }
 
 // Tags leaves out the tags whose release came later.

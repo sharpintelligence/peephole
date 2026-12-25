@@ -43,8 +43,9 @@ func (p *playback) lacks(format string, values ...any) error {
 }
 
 // complaint names what was asked for and not recorded, or recorded and never
-// asked for. Either means that the case does not describe its change.
-func (p *playback) complaint() error {
+// asked for. Either means that the case does not describe its change. The
+// spared release notes may go unread.
+func (p *playback) complaint(spared ...ReleaseNote) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
 		if !p.used[releaseKey(index)] {
@@ -56,15 +57,26 @@ func (p *playback) complaint() error {
 			problems = append(problems, "the change does not have the images of the scan of "+scan.Image)
 		}
 	}
-	for _, note := range p.recorded.ReleaseNotes {
-		if key := noteKey(note.Repository, note.Tag); !p.used[key] {
-			problems = append(problems, "nothing asks for the release notes of "+key)
+	for _, note := range p.unread() {
+		if !slices.Contains(spared, note) {
+			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
 		}
 	}
 	if len(problems) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(problems, "; "))
+}
+
+// unread lists the recorded release notes that nothing asked for.
+func (p *playback) unread() []ReleaseNote {
+	var notes []ReleaseNote
+	for _, note := range p.recorded.ReleaseNotes {
+		if !p.used[noteKey(note.Repository, note.Tag)] {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 func releaseKey(index int) string {
@@ -176,7 +188,7 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
-		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release),
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release), ApartFrom: release.ApartFrom,
 	}, nil
 }
 
@@ -198,14 +210,19 @@ func listsTags(update facts.Update, availability facts.Availability) bool {
 	return update.NamesRelease() && availability == facts.Available
 }
 
+// newerTags reads the tags like production does. Whether a version of two
+// numbers served the content of its longer release only the case can say.
 func newerTags(release Release) []facts.NewerTag {
-	var names []string
 	others := map[string]OtherTag{}
 	for _, other := range release.Tags {
-		names, others[other.Tag] = append(names, other.Tag), other
+		others[other.Tag] = other
+	}
+	names := version.NewerInLine(release.Version, release.tagNames())
+	if release.ApartFrom != "" {
+		names = version.NewerBeside(release.Version, release.tagNames())
 	}
 	var found []facts.NewerTag
-	for _, name := range version.NewerInLine(release.Version, names) {
+	for _, name := range names {
 		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
 	}
 	return found
@@ -255,8 +272,8 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Public(_ context.Context, _, source string) (bool, error) {
-	return !slices.Contains(p.recorded.PrivateSources, source), nil
+func (p *playback) Repository(_ context.Context, _, source string) (github.Repository, error) {
+	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
 func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]github.Tag, error) {
@@ -283,6 +300,26 @@ func (p *playback) Release(_ context.Context, _, source, tag string) (github.Rel
 		}
 	}
 	return github.Release{}, github.ErrNotFound
+}
+
+// forge answers for the release sources on Forgejo hosts from the same case,
+// which names their repositories with the host in front.
+type forge struct {
+	answers *playback
+}
+
+func (f forge) Repository(ctx context.Context, host, name string) (github.Repository, error) {
+	found, err := f.answers.Repository(ctx, "", host+"/"+name)
+	found.FullName = name
+	return found, err
+}
+
+func (f forge) Tags(ctx context.Context, host, name, prefix string) ([]github.Tag, error) {
+	return f.answers.Tags(ctx, "", host+"/"+name, prefix)
+}
+
+func (f forge) Release(ctx context.Context, host, name, tag string) (github.Release, error) {
+	return f.answers.Release(ctx, "", host+"/"+name, tag)
 }
 
 func (p *playback) BranchHead(context.Context, string, string) (string, error) {

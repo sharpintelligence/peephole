@@ -343,6 +343,19 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 		"notes of unknown age": {
 			func(r recordedGitHub) { delete(r[toolRelease].(object), "updated_at") }, nil, "the release notes v1.2.4 of acme-example/tool may have been touched later", func(c *replay.Case) bool { return len(c.BareTags) == 1 },
 		},
+		"source on a Forgejo host": {
+			func(r recordedGitHub) {
+				for address := range r {
+					if strings.Contains(address, "acme-example/anvil") {
+						delete(r, address)
+					}
+				}
+			}, func(r *replay.CaptureRequest) {
+				r.Policy = policyWith(t, "{image: docker.io/acmeexample/anvil, repository: acme-example/anvil}", "{image: docker.io/acmeexample/anvil, repository: acme-example/anvil, forgejo: git.example.org}")
+			}, "the releases of git.example.org/acme-example/anvil are on a Forgejo host", func(c *replay.Case) bool {
+				return len(c.ReleaseNotes) == 1 && c.ReleaseNotes[0].Repository == "acme-example/tool" && len(c.BareTags) == 0 && len(c.PrivateSources) == 0
+			},
+		},
 		"description": {
 			func(r recordedGitHub) { r["/repos/acme/shop/pulls/7"].(object)["body"] = "Fixed in the next commit." }, nil, "the description is left out", func(c *replay.Case) bool { return c.PullRequest.Description == "" },
 		},
@@ -518,6 +531,17 @@ func TestARequestMustBeComplete(t *testing.T) {
 	complete := replay.CaptureRequest{Repository: "acme/shop", Number: 7, Output: "x", Expect: replay.Expectation{Outcome: policy.Merge, Why: "routine"}}
 	if !complete.Complete() {
 		t.Error("a complete request is refused")
+	}
+	caughtByCode := complete
+	caughtByCode.Expect = replay.Expectation{
+		Outcome: policy.NeedsPerson, CaughtBy: replay.ByCode, Reasons: []policy.Code{policy.PinLeftBehind}, Why: "A pin stayed.",
+		Objections: []replay.Objection{{Question: review.CompanionPins, Answer: review.Yes, Sources: []string{"deploy/backup.yaml:17"}}},
+	}
+	if !caughtByCode.Complete() {
+		t.Error("what a reviewer would have to find where code catches it is refused")
+	}
+	if caughtByCode.Expect.Reasons = nil; caughtByCode.Complete() {
+		t.Error("what code has to catch is accepted without a reason")
 	}
 	for name, change := range map[string]func(*replay.CaptureRequest){
 		"repository": func(r *replay.CaptureRequest) { r.Repository = "shop" }, "number": func(r *replay.CaptureRequest) { r.Number = 0 },

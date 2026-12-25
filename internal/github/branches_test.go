@@ -1,15 +1,18 @@
 package github_test
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -25,6 +28,9 @@ type fakeGit struct {
 	mutex  sync.Mutex
 	writes []recordedWrite
 	branch bool
+
+	description string
+	retired     string
 }
 
 func (g *fakeGit) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -68,14 +74,17 @@ func (g *fakeGit) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		described, _ := json.Marshal(g.description)
 		_, _ = io.WriteString(writer, `[
-			{"number":48,"html_url":"https://x.example/48","state":"open","head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"acme/shop"}}},
+			{"number":48,"html_url":"https://x.example/48","state":"open","body":`+string(described)+`,"head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"acme/shop"}}},
 			{"number":46,"html_url":"https://x.example/46","state":"closed","merged_at":"2026-12-19T00:00:00Z","head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"Acme/Shop"}}},
 			{"number":45,"state":"open","head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"stranger/shop"}}},
 			{"number":44,"state":"open","head":{"ref":"agent/peephole/pins-470","repo":{"full_name":"acme/shop"}}}]`)
 	case "POST /repos/acme/shop/pulls":
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(writer, `{"number":49,"html_url":"https://x.example/49","state":"open"}`)
+	case "PATCH /repos/acme/shop/pulls/48":
+		_, _ = io.WriteString(writer, cmp.Or(g.retired, `{"number":48,"state":"closed"}`))
 	case "POST /repos/acme/numberless/pulls":
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(writer, `{}`)
@@ -200,6 +209,9 @@ func TestBranchesReportFailures(t *testing.T) {
 	if _, err := branches.Open(t.Context(), "acme/other", fixBranch, "main", "t", "b"); err == nil {
 		t.Error("opened a refused pull request")
 	}
+	if _, err := branches.Retire(t.Context(), "acme/other", fixBranch, 48, "mark", "reason", true); err == nil {
+		t.Error("retired a refused pull request")
+	}
 	for _, step := range []string{"blobs", "trees", "commits", "refs"} {
 		failing := &failingGit{fakeGit: &fakeGit{}, step: step}
 		branches, err := newClient(t, failing).Branches("agent/peephole/")
@@ -210,6 +222,63 @@ func TestBranchesReportFailures(t *testing.T) {
 		if _, err := branches.Push(t.Context(), "acme/shop", fixBranch, "bothead", files, "m", false); err == nil {
 			t.Errorf("%s failed and the push went on", step)
 		}
+	}
+}
+
+func TestBranchesRetireAnOpenPullRequestOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	const mark, reason = "**Retired.**", "The reason."
+	long := strings.Repeat("é", github.MaxDescription/2)
+	for name, test := range map[string]struct {
+		description string
+		answer      string
+		number      int
+		closed      bool
+		retired     bool
+		failing     error
+		unreadable  bool
+		body        string
+	}{
+		"closed with the notice on top": {description: "The fix.", number: 48, closed: true, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
+		"marked and left open":          {description: "The fix.", answer: `{"number":48,"state":"open"}`, number: 48, retired: true, body: mark + "\n\n" + reason + "\n\nThe fix."},
+		"without a description":         {number: 48, closed: true, retired: true, body: mark + "\n\n" + reason + "\n\n"},
+		"a long description loses its end, never half a character": {
+			description: long, number: 48, closed: true, retired: true,
+			body: mark + "\n\n" + reason + "\n\n" + strings.Repeat("é", (github.MaxDescription-len(mark+reason)-4)/2),
+		},
+		"already marked":                       {description: mark + "\n\nAnother reason.", number: 48, closed: true},
+		"already closed":                       {number: 46, closed: true},
+		"from another branch":                  {number: 44, closed: true, failing: github.ErrNotOwnPull},
+		"from another repository":              {number: 45, closed: true, failing: github.ErrNotOwnPull},
+		"not a pull request":                   {number: 7, failing: github.ErrNotOwnPull},
+		"GitHub answers with another number":   {answer: `{"number":49,"state":"closed"}`, number: 48, closed: true, failing: github.ErrIncomplete},
+		"GitHub answers that it is still open": {answer: `{"number":48,"state":"open"}`, number: 48, closed: true, failing: github.ErrIncomplete},
+		"GitHub answers with something else":   {answer: `[]`, number: 48, closed: true, unreadable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			git := &fakeGit{description: test.description, retired: test.answer}
+			retired, err := fixBranches(t, git).Retire(t.Context(), "acme/shop", fixBranch, test.number, mark, reason, test.closed)
+			if failed := test.failing != nil || test.unreadable; retired != test.retired || failed != (err != nil) || test.failing != nil && !errors.Is(err, test.failing) {
+				t.Fatalf("retired %v, %v", retired, err)
+			}
+			if !test.retired {
+				if answered := test.answer != ""; len(git.writes) != 0 && !answered {
+					t.Fatalf("wrote %+v", git.writes)
+				}
+				return
+			}
+			want := map[string]any{"body": test.body}
+			if test.closed {
+				want["state"] = "closed"
+			}
+			if len(git.writes) != 1 || git.writes[0].Method != http.MethodPatch || git.writes[0].Path != "/repos/acme/shop/pulls/48" || !maps.Equal(git.writes[0].Payload, want) {
+				t.Fatalf("wrote %.300v", git.writes)
+			}
+			if sent, _ := git.writes[0].Payload["body"].(string); len(sent) > github.MaxDescription || !utf8.ValidString(sent) {
+				t.Fatalf("sent %d bytes, valid %v", len(sent), utf8.ValidString(sent))
+			}
+		})
 	}
 }
 

@@ -107,3 +107,90 @@ func TestFixesPairVersionsWithChecksumsByRule(t *testing.T) {
 		}
 	}
 }
+
+const hostedPins = `  hosts:
+    get.helm.sh: {repository: helm/helm, tag: "v{version}"}
+  pins:
+    acme/shop:
+      - file: .github/workflows/render.yml
+        version: env.HELM_VERSION
+        checksums:
+          env.HELM_SHA256: https://get.helm.sh/helm-v{version}-linux-amd64.tar.gz
+`
+
+func TestFixesNameTheHostsOfProjectsOutsideGitHub(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(fixing + hostedPins))
+	if err != nil || len(parsed.Fixes.Hosts) != 1 || parsed.Fixes.Hosts["get.helm.sh"].Repository != "helm/helm" || parsed.Fixes.Hosts["get.helm.sh"].Tag != "v{version}" {
+		t.Fatalf("hosts = %+v, %v", parsed, err)
+	}
+	if parsed, err := config.Parse([]byte(configText + "fixes: {hosts: {dl.example.org: {repository: o/r, tag: \"{version}\"}}}\n")); err != nil || len(parsed.Fixes.Hosts) != 1 {
+		t.Fatalf("hosts need no fixes: %+v, %v", parsed, err)
+	}
+	for name, test := range map[string]struct{ old, new, want string }{
+		"GitHub":                  {"    get.helm.sh:", "    github.com:", `"github.com" must be a host name`},
+		"capitals":                {"    get.helm.sh:", "    Get.Helm.sh:", `"Get.Helm.sh" must be a host name in lowercase`},
+		"a port":                  {"    get.helm.sh:", "    \"get.helm.sh:443\":", "must be a host name"},
+		"a dot at the end":        {"    get.helm.sh:", "    get.helm.sh.:", "must be a host name"},
+		"an address in numbers":   {"    get.helm.sh:", "    192.0.2.1:", "must be a host name"},
+		"an IPv6 address":         {"    get.helm.sh:", "    \"[2001:db8::1]\":", "must be a host name"},
+		"a wildcard":              {"    get.helm.sh:", "    \"*.helm.sh\":", "must be a host name"},
+		"an address":              {"    get.helm.sh:", "    https://get.helm.sh:", "must be a host name"},
+		"no repository":           {"repository: helm/helm, ", "", "fixes.hosts: get.helm.sh: invalid download host: repository"},
+		"a tag without version":   {"v{version}\"}", "v4\"}", "does not name {version}"},
+		"a tag with a variable":   {"v{version}\"}", "v{version}-{arch}\"}", "fixes.hosts: get.helm.sh: invalid download host: tag"},
+		"an unknown field":        {"repository: helm/helm, ", "repository: helm/helm, key: x, ", "key"},
+		"a rule on another host":  {"https://get.helm.sh/helm-v", "https://dl.example.org/helm-v", "fixes.pins: acme/shop: entry 1: dl.example.org is not listed in fixes.hosts"},
+		"a rule on a longer host": {"https://get.helm.sh/helm-v", "https://mirror.get.helm.sh/helm-v", "mirror.get.helm.sh is not listed in fixes.hosts"},
+		"a rule without hosts":    {"  hosts:\n    get.helm.sh: {repository: helm/helm, tag: \"v{version}\"}\n", "", "get.helm.sh is not listed in fixes.hosts"},
+		"a rule on plain http":    {"https://get.helm.sh/helm-v", "http://get.helm.sh/helm-v", "is not a download from a GitHub release"},
+	} {
+		changed := strings.Replace(fixing+hostedPins, test.old, test.new, 1)
+		if changed == fixing+hostedPins {
+			t.Fatalf("%s changes nothing", name)
+		}
+		if _, err := config.Parse([]byte(changed)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+const signingKeys = `  keys:
+    acme/tool:
+      file: /etc/peephole/keys/tool.asc
+      fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567, 89abcdef0123456789abcdef0123456789abcdef]
+`
+
+func TestFixesNameTheKeysThatSignForAProject(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(fixing + signingKeys))
+	if keys := parsed.Fixes.Keys["acme/tool"]; err != nil || len(parsed.Fixes.Keys) != 1 || keys.File != "/etc/peephole/keys/tool.asc" || !slices.Equal(keys.Fingerprints, []string{"0123456789ABCDEF0123456789ABCDEF01234567", "89abcdef0123456789abcdef0123456789abcdef"}) {
+		t.Fatalf("keys = %+v, %v", parsed.Fixes.Keys, err)
+	}
+	if parsed, err := config.Parse([]byte(configText + "fixes: {keys: {o/r: {file: keys.asc, fingerprints: [\"0123456789012345678901234567890123456789\"]}}}\n")); err != nil || len(parsed.Fixes.Keys) != 1 {
+		t.Fatalf("keys need no fixes: %+v, %v", parsed, err)
+	}
+	if parsed, err := config.Parse([]byte(configText + "fixes: {keys: {o/r: {file: keys.asc, fingerprints: [0123456789012345678901234567890123456789, 1234567890123456789012345678901234567e89]}}}\n")); err != nil || !slices.Equal(parsed.Fixes.Keys["o/r"].Fingerprints, []string{"0123456789012345678901234567890123456789", "1234567890123456789012345678901234567e89"}) {
+		t.Fatalf("a fingerprint that reads as a number: %+v, %v", parsed.Fixes.Keys, err)
+	}
+	for name, test := range map[string]struct{ old, new, want string }{
+		"a repository without owner": {"    acme/tool:", "    restic:", `fixes.keys: "restic" must be <owner>/<name>`},
+		"a repository twice":         {"  keys:\n", "  keys:\n    Acme/Tool: {file: /k.asc, fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567]}\n", `fixes.keys: "acme/tool" is listed twice`},
+		"no file":                    {"      file: /etc/peephole/keys/tool.asc\n", "", "fixes.keys: acme/tool: invalid signing keys: no file"},
+		"no fingerprints":            {"      fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567, 89abcdef0123456789abcdef0123456789abcdef]\n", "", "fixes.keys: acme/tool: invalid signing keys: no fingerprints"},
+		"a key ID":                   {"0123456789ABCDEF0123456789ABCDEF01234567,", "89ABCDEF01234567,", "must be the 40 hex digits of a primary key"},
+		"a fingerprint with blanks":  {"0123456789ABCDEF0123456789ABCDEF01234567,", "\"0123 4567 89AB CDEF 0123  4567 89AB CDEF 0123 4567\",", "must be the 40 hex digits of a primary key"},
+		"a fingerprint twice":        {"89abcdef0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef01234567", "is listed twice"},
+		"the key itself":             {"      file: /etc/peephole/keys/tool.asc\n", "      file: /etc/peephole/keys/tool.asc\n      key: x\n", "key"},
+	} {
+		changed := strings.Replace(fixing+signingKeys, test.old, test.new, 1)
+		if changed == fixing+signingKeys {
+			t.Fatalf("%s changes nothing", name)
+		}
+		if _, err := config.Parse([]byte(changed)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}

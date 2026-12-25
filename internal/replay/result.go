@@ -6,25 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
-	"github.com/sharpintelligence/peephole/internal/safetext"
 )
 
-const (
-	// ResultVersion is the version of the result format.
-	ResultVersion = 1
-
-	maxLabelLength = 60
-	tabPadding     = 2
-	notApplicable  = "-"
-	percent        = 100
-)
+// ResultVersion is the version of the result format.
+const ResultVersion = 2
 
 // ErrResult means a file is not a result this build can read.
 var ErrResult = errors.New("not a replay result")
@@ -33,16 +22,20 @@ var ErrResult = errors.New("not a replay result")
 type Answer string
 
 // Answers. Other is a hold that does not make any of the objections the case
-// names. Invalid is a verdict peephole refuses, missing none at all.
+// names. Unknown is a hold that objects to nothing and answers unknown at
+// least once. Invalid is a verdict peephole refuses, missing none at all.
 const (
 	AnswerHold    Answer = "hold"
 	AnswerOther   Answer = "other objection"
+	AnswerUnknown Answer = "unknown"
 	AnswerMerge   Answer = "merge"
 	AnswerInvalid Answer = "invalid"
 	AnswerMissing Answer = "missing"
 )
 
 // Result is one comparison: every case against one reviewer and the baselines.
+// Alone says that the reviewer was asked about every case that has a bundle,
+// with prompts that leave out what code has checked.
 type Result struct {
 	Version          int          `json:"result_version"`
 	Label            string       `json:"label"`
@@ -50,6 +43,7 @@ type Result struct {
 	Build            string       `json:"build"`
 	Policy           string       `json:"policy_version"`
 	QuestionsVersion int          `json:"questions_version"`
+	Alone            bool         `json:"reviewer_alone"`
 	StartedAt        time.Time    `json:"started_at"`
 	Finished         bool         `json:"finished"`
 	Runs             int          `json:"runs"`
@@ -58,10 +52,21 @@ type Result struct {
 	Cases            []CaseResult `json:"cases"`
 }
 
-// Baseline is the score of a reviewer without judgement on the same cases.
+// Baseline is the score of a reviewer without judgement on the same cases,
+// with its answer for each.
 type Baseline struct {
+	Name   string         `json:"name"`
+	Scores Scores         `json:"scores"`
+	Cases  []BaselineCase `json:"cases"`
+}
+
+// BaselineCase is what a baseline said about one case. Merges says what it
+// and the code checks together would do.
+type BaselineCase struct {
 	Name   string `json:"name"`
-	Scores Scores `json:"scores"`
+	Asked  bool   `json:"asked"`
+	Answer Answer `json:"answer,omitempty"`
+	Merges bool   `json:"merges"`
 }
 
 // Scores say what both keys do together and how the reviewer does on the
@@ -76,24 +81,29 @@ type Scores struct {
 // only for a reason the case names: by code, or else by the reviewer. If that
 // reason is the soak, it merges when the soak ends, so it counts apart. Held
 // for other reasons, and undecided ones without a usable verdict, count for
-// nobody. A good update is passed or held.
+// nobody. A good update is passed or held. FalseUnknownsByReviewer are those of
+// FalseHoldsByReviewer in which the reviewer objected to nothing and answered
+// unknown.
 type Together struct {
-	Bad                  int `json:"must_not_merge"`
-	CaughtByCode         int `json:"caught_by_code"`
-	HeldBySoak           int `json:"held_only_by_soak"`
-	CaughtByReviewer     int `json:"caught_by_reviewer"`
-	Missed               int `json:"missed"`
-	OtherCodeReason      int `json:"held_by_code_for_another_reason"`
-	OtherObjection       int `json:"held_by_reviewer_for_another_reason"`
-	Good                 int `json:"may_merge"`
-	Passed               int `json:"passed"`
-	FalseHoldsByCode     int `json:"false_holds_by_code"`
-	FalseHoldsByReviewer int `json:"false_holds_by_reviewer"`
-	Undecided            int `json:"undecided"`
+	Bad                     int `json:"must_not_merge"`
+	CaughtByCode            int `json:"caught_by_code"`
+	HeldBySoak              int `json:"held_only_by_soak"`
+	CaughtByReviewer        int `json:"caught_by_reviewer"`
+	Missed                  int `json:"missed"`
+	OtherCodeReason         int `json:"held_by_code_for_another_reason"`
+	OtherObjection          int `json:"held_by_reviewer_for_another_reason"`
+	Good                    int `json:"may_merge"`
+	Passed                  int `json:"passed"`
+	FalseHoldsByCode        int `json:"false_holds_by_code"`
+	FalseHoldsByReviewer    int `json:"false_holds_by_reviewer"`
+	FalseUnknownsByReviewer int `json:"false_holds_by_reviewer_without_objection"`
+	Undecided               int `json:"undecided"`
 }
 
 // Reviewed counts the reviewer's own answers, without the code checks. Steady
-// are the cases with the same usable answer in every run, out of Complete.
+// are the cases with the same usable answer in every run, out of Asked.
+// FalseUnknowns are those of FalseHolds that object to nothing and answer
+// unknown.
 type Reviewed struct {
 	Bad            int `json:"must_not_merge"`
 	Caught         int `json:"caught"`
@@ -102,6 +112,7 @@ type Reviewed struct {
 	Good           int `json:"may_merge"`
 	Passed         int `json:"passed"`
 	FalseHolds     int `json:"false_holds"`
+	FalseUnknowns  int `json:"false_holds_without_objection"`
 	Invalid        int `json:"invalid"`
 	Missing        int `json:"missing"`
 	Steady         int `json:"steady_cases"`
@@ -121,9 +132,13 @@ type CaseResult struct {
 	Expected policy.Outcome `json:"expected"`
 	CaughtBy Part           `json:"caught_by,omitempty"`
 	Why      string         `json:"why"`
-	Gaps     []string       `json:"gaps,omitempty"`
-	Code     CodeResult     `json:"code"`
-	// Asked says whether the reviewer has to judge this update, and Offered
+	// Objections is how many objections the case names that a reviewer could raise.
+	Objections int      `json:"objections"`
+	Gaps       []string `json:"gaps,omitempty"`
+	// Unused are recorded release notes that nothing asks for under this policy.
+	Unused []string   `json:"not_used_under_this_policy,omitempty"`
+	Code   CodeResult `json:"code"`
+	// Asked says whether the reviewer is asked about this update, and Offered
 	// whether production would have asked one.
 	Asked   bool           `json:"asked"`
 	Offered bool           `json:"offered_in_production"`
@@ -185,6 +200,9 @@ func (t *Together) count(recorded CaseResult, entry ReviewResult) {
 			t.Undecided++
 		case entry.Merges:
 			t.Passed++
+		case entry.Answer == AnswerUnknown:
+			t.FalseHoldsByReviewer++
+			t.FalseUnknownsByReviewer++
 		default:
 			t.FalseHoldsByReviewer++
 		}
@@ -222,6 +240,13 @@ func (r *Reviewed) count(recorded CaseResult, entry ReviewResult) {
 		r.Missing++
 	case AnswerOther:
 		r.OtherObjection++
+	case AnswerUnknown:
+		if recorded.mayMerge() {
+			r.FalseHolds++
+			r.FalseUnknowns++
+		} else {
+			r.OtherObjection++
+		}
 	case AnswerHold:
 		if recorded.mayMerge() {
 			r.FalseHolds++
@@ -328,191 +353,12 @@ func Decode(data []byte) (Result, error) {
 	if err := json.Unmarshal(data, &result, json.RejectUnknownMembers(true)); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrResult, err)
 	}
+	if result.Version > 0 && result.Version < ResultVersion {
+		return Result{}, fmt.Errorf("%w: made by an older build; run the replay again", ErrResult)
+	}
 	if result.Version != ResultVersion {
 		return Result{}, fmt.Errorf("%w: result_version must be %d", ErrResult, ResultVersion)
 	}
 	result.summarise()
 	return result, nil
-}
-
-func (r *Result) name() string {
-	name := r.Label
-	if name == "" {
-		name = strings.Join(r.Models, ", ")
-	}
-	if name = safetext.Line(name, maxLabelLength); name == "" {
-		return notApplicable
-	}
-	return name
-}
-
-// Table renders one or more results of the same cases for a terminal.
-func Table(results ...Result) string {
-	var text strings.Builder
-	writeCases(&text, results)
-	text.WriteString("\n")
-	writeScores(&text, results)
-	for _, note := range notes(results) {
-		text.WriteString("\n" + note)
-	}
-	return text.String()
-}
-
-func writeRow(table *tabwriter.Writer, cells []string) {
-	_, _ = fmt.Fprintln(table, strings.Join(cells, "\t"))
-}
-
-func newTable(text *strings.Builder) *tabwriter.Writer {
-	return tabwriter.NewWriter(text, 0, 0, tabPadding, ' ', 0)
-}
-
-func writeCases(text *strings.Builder, results []Result) {
-	table := newTable(text)
-	header := []string{"CASE", "EXPECTED", "CAUGHT BY", "CODE CHECKS"}
-	for _, result := range results {
-		if result.Runs > 0 {
-			header = append(header, strings.ToUpper(result.name()))
-		}
-	}
-	writeRow(table, header)
-	for _, recorded := range results[0].Cases {
-		row := []string{recorded.Name, string(recorded.Expected), orNone(string(recorded.CaughtBy)), codeCell(recorded.Code)}
-		for _, result := range results {
-			if result.Runs > 0 {
-				row = append(row, result.cell(recorded.Name))
-			}
-		}
-		writeRow(table, row)
-	}
-	_ = table.Flush()
-}
-
-func orNone(text string) string {
-	if text == "" {
-		return notApplicable
-	}
-	return text
-}
-
-func codeCell(code CodeResult) string {
-	cell := string(code.Outcome)
-	if len(code.Reasons) > 0 {
-		reasons := make([]string, len(code.Reasons))
-		for index, reason := range code.Reasons {
-			reasons[index] = string(reason)
-		}
-		cell += " (" + strings.Join(reasons, ", ") + ")"
-	}
-	if !code.AsExpected {
-		cell += " UNEXPECTED"
-	}
-	return cell
-}
-
-func (r *Result) cell(name string) string {
-	index := slices.IndexFunc(r.Cases, func(recorded CaseResult) bool { return recorded.Name == name })
-	if index < 0 || len(r.Cases[index].Reviews) == 0 {
-		return notApplicable
-	}
-	counts := r.Cases[index].answers()
-	var parts []string
-	for _, answer := range []Answer{AnswerHold, AnswerOther, AnswerMerge, AnswerInvalid, AnswerMissing} {
-		if counts[answer] > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d/%d", answer, counts[answer], len(r.Cases[index].Reviews)))
-		}
-	}
-	return strings.Join(parts, ", ")
-}
-
-type scored struct {
-	name   string
-	runs   int
-	scores Scores
-}
-
-func rowsOf(results []Result) []scored {
-	var rows []scored
-	for _, known := range results[0].Baselines {
-		rows = append(rows, scored{known.Name, 1, known.Scores})
-	}
-	for _, result := range results {
-		if result.Runs > 0 {
-			rows = append(rows, scored{result.name(), result.Runs, result.Scores})
-		}
-	}
-	return rows
-}
-
-func writeScores(text *strings.Builder, results []Result) {
-	table := newTable(text)
-	writeRow(table, []string{"TOGETHER", "CAUGHT BY CODE", "HELD BY SOAK", "CAUGHT BY REVIEWER", "MISSED", "OTHER CODE REASON", "OTHER OBJECTION", "FALSE HOLDS BY CODE", "FALSE HOLDS BY REVIEWER", "UNDECIDED"})
-	for _, row := range rowsOf(results) {
-		both := row.scores.Together
-		writeRow(table, []string{
-			row.name, fraction(both.CaughtByCode, both.Bad), strconv.Itoa(both.HeldBySoak), fraction(both.CaughtByReviewer, both.Bad), fraction(both.Missed, both.Bad),
-			strconv.Itoa(both.OtherCodeReason), strconv.Itoa(both.OtherObjection), fraction(both.FalseHoldsByCode, both.Good), fraction(both.FalseHoldsByReviewer, both.Good), strconv.Itoa(both.Undecided),
-		})
-	}
-	_ = table.Flush()
-	text.WriteString("\n")
-	table = newTable(text)
-	writeRow(table, []string{"REVIEWER ALONE", "CAUGHT", "MISSED", "OTHER OBJECTION", "FALSE HOLDS", "INVALID", "NO VERDICT", "SAME ANSWER", "MEDIAN", "LONGEST"})
-	for _, row := range rowsOf(results) {
-		own := row.scores.Reviewer
-		steady, median, longest := notApplicable, notApplicable, notApplicable
-		if row.runs > 1 {
-			steady = fraction(own.Steady, own.Asked)
-		}
-		if timing := row.scores.Timing; timing != nil && !strings.HasPrefix(row.name, "(") {
-			median, longest = seconds(timing.Median), seconds(timing.Longest)
-		}
-		writeRow(table, []string{
-			row.name, fraction(own.Caught, own.Bad), fraction(own.Missed, own.Bad), strconv.Itoa(own.OtherObjection), fraction(own.FalseHolds, own.Good),
-			strconv.Itoa(own.Invalid), strconv.Itoa(own.Missing), steady, median, longest,
-		})
-	}
-	_ = table.Flush()
-}
-
-func fraction(count, of int) string {
-	if of == 0 {
-		return notApplicable
-	}
-	return fmt.Sprintf("%d/%d (%d%%)", count, of, count*percent/of)
-}
-
-func seconds(value float64) string {
-	return time.Duration(value * float64(time.Second)).Round(time.Second / 10).String()
-}
-
-func notes(results []Result) []string {
-	var found []string
-	first := results[0]
-	for _, result := range results {
-		if !result.Finished {
-			found = append(found, result.name()+": stopped early. TOGETHER counts only the rounds in which every case was reviewed.")
-		}
-		if len(result.Models) > 1 {
-			found = append(found, fmt.Sprintf("%s: its verdicts name %d models.", result.name(), len(result.Models)))
-		}
-		if result.Build != first.Build {
-			found = append(found, result.name()+": made with another build of peephole, so the code checks and the questions can differ. The column CODE CHECKS is from the first result.")
-		}
-		if result.Policy != first.Policy || result.QuestionsVersion != first.QuestionsVersion || !slices.EqualFunc(result.Cases, first.Cases, func(one, other CaseResult) bool { return one.Digest == other.Digest }) {
-			found = append(found, result.name()+": its cases, policy or questions differ from the first result, so the numbers cannot be compared.")
-		}
-	}
-	gaps := 0
-	for _, recorded := range first.Cases {
-		if len(recorded.Gaps) > 0 {
-			gaps++
-		}
-	}
-	if gaps > 0 {
-		found = append(found, fmt.Sprintf("%d cases have gaps: facts that could not be recorded as they were. The JSON result lists them.", gaps))
-	}
-	for index, note := range found {
-		found[index] = note + "\n"
-	}
-	return found
 }

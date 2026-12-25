@@ -147,12 +147,35 @@ func TestABuildThatDoesNotKnowPartsWithOtherLinesStops(t *testing.T) {
 	}
 }
 
+// TestABuildThatDoesNotKnowUnbuiltModulesStops has the last build that takes
+// a review without release notes of such a module for one with a gap.
+func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutThem = 13
+	d, databaseURL := openDesk(t)
+	if _, err := d.pool.Exec(t.Context(), `UPDATE reviews SET material = jsonb_set(material, '{unbuilt}', '[1]')`); err != nil {
+		t.Fatal(err)
+	}
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutThem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+	if assignment := d.claim(t); len(assignment.Bundle.Material.Unbuilt) != 1 {
+		t.Errorf("unbuilt = %v", assignment.Bundle.Material.Unbuilt)
+	}
+}
+
 // TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
 // shown line of a document as a source.
 func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutHeadings = 13
+	const newestMigrationWithoutHeadings = 17
 	d, databaseURL := openDesk(t)
 	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
 	if err != nil {

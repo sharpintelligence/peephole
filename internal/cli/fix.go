@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/privatehttp"
 )
@@ -36,7 +39,7 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if flags.NArg() > 0 || !github.ValidRepository(repository) || number < 1 || !github.ValidBranchPrefix(prefix) {
 		return usageError(stderr, previewFixNeeds)
 	}
-	rules, err := pinRules(configFile)
+	fixes, err := configuredFixes(configFile)
 	if err != nil {
 		return failure(stderr, err)
 	}
@@ -56,7 +59,11 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if commit != "" {
 		head = commit
 	}
-	proposal, needed, err := planner(client, prefix, rules).Plan(ctx, pinfix.Pull{
+	planned, err := planner(client, prefix, fixes)
+	if err != nil {
+		return failure(stderr, err)
+	}
+	proposal, needed, err := planned.Plan(ctx, pinfix.Pull{
 		Repository: repository, Number: pull.Number, URL: pull.URL, Title: pull.Title, HeadSHA: head, HeadBranch: pull.HeadBranch, BaseSHA: pull.BaseSHA, BaseBranch: pull.BaseBranch,
 	})
 	if err != nil {
@@ -68,17 +75,49 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	return write(stdout, stderr, proposal.Preview())
 }
 
-func pinRules(configFile string) (map[string][]pinfix.Rule, error) {
+func configuredFixes(configFile string) (config.Fixes, error) {
 	if configFile == "" {
-		return nil, nil
+		return config.Fixes{}, nil
 	}
 	data, err := os.ReadFile(filepath.Clean(configFile))
 	if err != nil {
-		return nil, err
+		return config.Fixes{}, err
 	}
 	settings, err := config.Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", configFile, err)
+		return config.Fixes{}, fmt.Errorf("%s: %w", configFile, err)
 	}
-	return settings.Fixes.Pins, nil
+	return settings.Fixes, nil
+}
+
+func planner(gitHub *github.Client, prefix string, fixes config.Fixes) (pinfix.Planner, error) {
+	keys, err := keyrings(fixes.Keys)
+	if err != nil {
+		return pinfix.Planner{}, err
+	}
+	downloads := guardedhttp.NewClient()
+	downloads.Timeout = fixDownloadTimeout
+	return pinfix.Planner{
+		Files: gitHub, Prefix: prefix, Rules: fixes.Pins,
+		Resolver: pinfix.Resolver{
+			Hosts: fixes.Hosts, Keys: keys, Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads},
+			Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}, OpenPGP: pinfix.OpenPGP{Now: time.Now},
+		},
+	}, nil
+}
+
+// keyrings reads the key file of every project in fixes.keys, once. A file
+// that cannot be read, or that lacks a listed key, is an error.
+func keyrings(configured map[string]pinfix.SigningKeys) (map[string]pinfix.Keyring, error) {
+	keys := map[string]pinfix.Keyring{}
+	for repository, signing := range configured {
+		armored, err := os.ReadFile(filepath.Clean(signing.File))
+		if err != nil {
+			return nil, fmt.Errorf("fixes.keys: %s: %w", repository, err)
+		}
+		if keys[strings.ToLower(repository)], err = pinfix.LoadKeyring(armored, signing.Fingerprints); err != nil {
+			return nil, fmt.Errorf("fixes.keys: %s: %s: %w", repository, signing.File, err)
+		}
+	}
+	return keys, nil
 }

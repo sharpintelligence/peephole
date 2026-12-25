@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -108,6 +109,31 @@ func (m *manifestReader) platforms(ctx context.Context, digest string) ([]platfo
 	}
 	m.resolver.indexes[digest] = platforms
 	return platforms, nil
+}
+
+// sameContent reports whether a tag that serves one digest gives every
+// platform what a tag that serves the other gives it. That is so for the same
+// digest, and for two indexes if the first has every platform manifest of the
+// other; it may have more. Entries without a platform, such as attestations,
+// are not what a platform gets. Any other difference is one, also between two
+// images for a single platform.
+func (m *manifestReader) sameContent(ctx context.Context, served, other string) (bool, error) {
+	if !digestPattern.MatchString(served) || !digestPattern.MatchString(other) {
+		return false, fmt.Errorf("%w: a tag without a usable digest", errUnsupported)
+	}
+	if served == other {
+		return true, nil
+	}
+	own, err := m.platforms(ctx, served)
+	if err != nil {
+		return false, err
+	}
+	others, err := m.platforms(ctx, other)
+	if err != nil {
+		return false, err
+	}
+	missesOne := slices.ContainsFunc(others, func(platform platformManifest) bool { return !slices.Contains(own, platform) })
+	return len(own) > 0 && len(others) > 0 && !missesOne, nil
 }
 
 func parsePlatforms(body []byte, digest string) ([]platformManifest, error) {

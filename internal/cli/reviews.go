@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/config"
+	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/metrics"
@@ -28,17 +29,21 @@ func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Cl
 }
 
 // newDesk prepares reviews for the policy's release sources and refuses to
-// start with one that is not public. When GitHub does not answer, the check is
-// left to the moment the source is used.
-func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, rules *policy.Policy, repository string, logger *slog.Logger) (*material.Desk, error) {
+// start with one that is not public, or that a Forgejo host redirects to
+// another place. When the host of a source does not answer, the check is left
+// to the moment the source is used.
+func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, forge material.Forge, rules *policy.Policy, repository string, logger *slog.Logger) (*material.Desk, error) {
+	desk := &material.Desk{GitHub: gitHub, Forge: forge, Store: database, Policy: rules, GitHubCom: gitHub.IsGitHubCom()}
 	for _, source := range rules.ReleaseSources {
-		public, err := gitHub.Public(ctx, repository, source.Repository)
+		found, err := desk.Source(ctx, repository, source)
 		switch {
-		case err == nil && public:
+		case err == nil && found.Public:
+		case errors.Is(err, forgejo.ErrRedirected):
+			return nil, fmt.Errorf("%w: release_sources of %s: %s answers with a redirect, which is not followed", policy.ErrInvalid, source.Image, source.Key())
 		case err == nil, errors.Is(err, github.ErrNotFound):
-			return nil, fmt.Errorf("%w: release_sources of %s: %s is not a public repository", policy.ErrInvalid, source.Image, source.Repository)
+			return nil, fmt.Errorf("%w: release_sources of %s: %s is not a public repository", policy.ErrInvalid, source.Image, source.Key())
 		default:
-			logger.WarnContext(ctx, "release source not checked", "image", source.Image, "source", source.Repository, "error", err)
+			logger.WarnContext(ctx, "release source not checked", "image", source.Image, "source", source.Key(), "error", err)
 		}
 	}
 	digest, err := rules.ReleaseSourcesDigest()
@@ -48,5 +53,6 @@ func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, 
 	if err := database.VoidOtherSources(ctx, digest); err != nil {
 		return nil, err
 	}
-	return &material.Desk{GitHub: gitHub, Store: database, Policy: rules, Sources: digest}, nil
+	desk.Sources = digest
+	return desk, nil
 }

@@ -112,22 +112,72 @@ func InLine(current string, tags []string) []string {
 // of the image have to be given at once.
 func NewerInLine(current string, tags []string) []string {
 	own, from, found := lineOf(current)
-	if !found || TwoNumbers(current) && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
+	if !found || own.count == fewestComponents && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
 		return nil
 	}
-	type candidate struct {
-		tag    string
-		parsed Version
+	return highestFirst(above(own, from, tags))
+}
+
+// LongerRelease returns the highest tag that is written like current with
+// exactly one number more, such as 3.10.2 for 3.10. The list cannot say whether
+// current moves with it; only their content can. It is empty if current does
+// not have two numbers, if there is no such tag, and if a tag that ends in
+// current behind another version shows the move anyway.
+func LongerRelease(current string, tags []string) string {
+	longer := longerReleases(current, tags)
+	if len(longer) == 0 {
+		return ""
 	}
-	var newer []candidate
+	return longer[0]
+}
+
+// NewerBeside returns what is newer than a current of two numbers that does
+// not serve the content of its LongerRelease, the highest first: the higher
+// releases of its line, and the tags with one number more. Other tags with a
+// dot and more behind current show nothing then. It is empty if there is no
+// LongerRelease.
+func NewerBeside(current string, tags []string) []string {
+	longer := longerReleases(current, tags)
+	if len(longer) == 0 {
+		return nil
+	}
+	own, from, _ := lineOf(current)
+	return highestFirst(append(above(own, from, tags), above(own.longer(from), from, longer)...))
+}
+
+func longerReleases(current string, tags []string) []string {
+	own, from, found := lineOf(current)
+	if !found || own.count != fewestComponents || slices.ContainsFunc(tags, func(tag string) bool { return standsBehindVersion(current, own.suffix, tag) }) {
+		return nil
+	}
+	return highestFirst(above(own.longer(from), from, tags))
+}
+
+// longer is the line of the versions that add one number to a version of two.
+func (l line) longer(current Version) line {
+	l.count, l.minor = l.count+1, current.numbers[minorComponent]
+	return l
+}
+
+type release struct {
+	tag    string
+	parsed Version
+}
+
+func above(wanted line, from Version, tags []string) []release {
+	var higher []release
 	for _, tag := range tags {
-		if other, parsed, valid := lineOf(tag); valid && other == own && parsed.Compare(from) > 0 {
-			newer = append(newer, candidate{tag, parsed})
+		if other, parsed, valid := lineOf(tag); valid && other == wanted && parsed.Compare(from) > 0 {
+			higher = append(higher, release{tag, parsed})
 		}
 	}
-	slices.SortFunc(newer, func(first, second candidate) int { return second.parsed.Compare(first.parsed) })
+	return higher
+}
+
+func highestFirst(found []release) []string {
+	slices.SortStableFunc(found, func(first, second release) int { return second.parsed.Compare(first.parsed) })
 	var names []string
-	for _, other := range newer {
+	for _, other := range found {
 		names = append(names, other.tag)
 	}
 	return slices.Compact(names)
@@ -137,13 +187,18 @@ func NewerInLine(current string, tags []string) []string {
 // the dash only a version counts. An architecture or another word there is
 // another name for the same release.
 func showsMove(current, suffix, tag string) bool {
+	numbers := strings.TrimSuffix(strings.TrimLeft(current, marks), suffix)
+	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || standsBehindVersion(current, suffix, tag)
+}
+
+func standsBehindVersion(current, suffix, tag string) bool {
 	whole := strings.TrimLeft(current, marks)
-	numbers := strings.TrimSuffix(whole, suffix)
-	isBehindVersion := func(ending string) bool {
-		front, found := strings.CutSuffix(tag, dash+ending)
-		return found && onlyNumbers.MatchString(front)
+	for _, ending := range []string{whole, strings.TrimSuffix(whole, suffix)} {
+		if front, found := strings.CutSuffix(tag, dash+ending); found && onlyNumbers.MatchString(front) {
+			return true
+		}
 	}
-	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || isBehindVersion(whole) || isBehindVersion(numbers)
+	return false
 }
 
 // TwoNumbers reports whether a version has a line and two numbers, such as 18.6.

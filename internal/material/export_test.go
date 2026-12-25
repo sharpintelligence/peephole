@@ -17,3 +17,6 @@ func LookedAt(text string, update facts.Update) int {
 	}
 	return *wanted.looked
 }
+
+// ModuleSource returns where the releases of a Go module are published.
+var ModuleSource = moduleSource

@@ -395,6 +395,8 @@ func TestTheSearchLooksAtNothingAgainAndAgain(t *testing.T) {
 		"other lines":             "nothing\n",
 		"headings":                "# a title\n\nthe postgres here\n\n",
 		"code without an end":     "```sh\n# postgres\n\n",
+		"tabs":                    "\t",
+		"marks of lists":          "- ",
 	} {
 		text = strings.Repeat(text, size/len(text))
 		if looked := material.LookedAt(text+"postgres", image("docker.io/library/postgres", "18.6.1", "18.7.0")); looked > times*len(text) || looked < len(text) {

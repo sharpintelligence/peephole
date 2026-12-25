@@ -14,10 +14,16 @@ import (
 func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		if update.NamesRelease() && version.TwoNumbers(update.NewVersion) && matchesPackage(p.MovingTags, *update) {
-			update.Release.TagMoves, update.Release.Newer = true, nil
+		if p.TagMoves(*update) {
+			update.Release.TagMoves, update.Release.Newer, update.Release.ApartFrom = true, nil, ""
 		}
 	}
+}
+
+// TagMoves reports whether the operator says that the tag an update moves to
+// moves with its releases. Nothing has to be asked about such a tag.
+func (p *Policy) TagMoves(update facts.Update) bool {
+	return update.NamesRelease() && version.TwoNumbers(update.NewVersion) && matchesPackage(p.MovingTags, update)
 }
 
 // newerRelease finds updates to a release that a higher one of the same line
@@ -25,7 +31,8 @@ func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 // proposes a release and the soak together. Before that, a bot that waits could
 // not have done better: nearly every release of a busy project has a successor
 // that is older than the soak. If nobody knows since when it is there, it is
-// old. A module whose version others choose does not count.
+// old. A module whose version others choose does not count, and neither does
+// an action that another one pins inside: the bot cannot propose a newer one.
 func (e examination) newerRelease() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
@@ -58,7 +65,7 @@ func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
 }
 
 // alsoListed says what was seen. That a tag of two numbers is a release is only
-// what is left when nothing shows that it moves.
+// what is left when nothing shows that it moves, or what its content shows.
 func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	since := ", which was there when peephole first looked"
 	switch at := newer.Since(); {
@@ -73,10 +80,15 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 		since = ", which peephole first saw at " + timestamp(at)
 	}
 	text := fmt.Sprintf("%s: the registry also lists %s%s", describe(update), newer.Version, since)
-	if version.TwoNumbers(update.NewVersion) {
-		text += fmt.Sprintf(", and nothing shows that %s moves; if it does, name the %s in two_number_tags_move", update.NewVersion, nounOf(update))
+	switch apart := update.Release.ApartFrom; {
+	case !version.TwoNumbers(update.NewVersion):
+		return text
+	case apart != "":
+		text += fmt.Sprintf(", and %s does not serve the content of %s, so it does not move with it", update.NewVersion, apart)
+	default:
+		text += fmt.Sprintf(", and nothing shows that %s moves", update.NewVersion)
 	}
-	return text
+	return text + fmt.Sprintf("; if it does, name the %s in two_number_tags_move", nounOf(update))
 }
 
 func nounOf(update facts.Update) string {

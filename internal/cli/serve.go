@@ -19,6 +19,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/govulndb"
@@ -84,7 +85,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	public := guardedhttp.NewClient()
 	modules := gomodule.NewClient(gomodule.Options{
 		HTTP: public, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: gomodule.PublicKeys(), Private: settings.Go.PrivateModules,
-		LogHeads: database,
+		LogHeads: database, Logger: logger,
 	})
 	registry := &metrics.Registry{}
 	owner := rand.Text()
@@ -93,23 +94,24 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if settings.Reviews.Enabled {
 		endpoints = append(endpoints, endpoint{settings.Reviews.Listen, runnerAPI(settings.Reviews, database, gitHub, registry, logger)})
 		verdicts = database
-		if desk, err = newDesk(ctx, database, gitHub, rules, settings.Repositories[0], logger); err != nil {
+		if desk, err = newDesk(ctx, database, gitHub, forgejo.NewClient(), rules, settings.Repositories[0], logger); err != nil {
 			return err
 		}
 	}
-	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions)
+	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions).WithMovingTags(rules.TagMoves)
 	fixes, err := fixer(settings, gitHub)
 	if err != nil {
 		return err
 	}
+	definitions := &action.Enricher{GitHub: actions}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
-		Fixes: fixes, FixRepositories: settings.FixingRepositories(),
-		Releases: releases, Modules: modules,
+		Fixes: fixes, FixRepositories: settings.FixingRepositories(), PinRules: settings.Fixes.Pins,
+		Releases: releases, Modules: modules, Inner: definitions,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
 				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
-				&action.Enricher{GitHub: actions}, &action.Advisories{Database: actions, Now: time.Now},
+				definitions, &action.Advisories{Database: actions, Now: time.Now},
 				&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
 			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
@@ -184,16 +186,11 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if err != nil {
 		return nil, err
 	}
-	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes.Pins), Branches: branches, Now: time.Now}, nil
-}
-
-func planner(gitHub *github.Client, prefix string, rules map[string][]pinfix.Rule) pinfix.Planner {
-	downloads := guardedhttp.NewClient()
-	downloads.Timeout = fixDownloadTimeout
-	return pinfix.Planner{
-		Files: gitHub, Prefix: prefix, Rules: rules,
-		Resolver: pinfix.Resolver{Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads}, Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}},
+	planned, err := planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes)
+	if err != nil {
+		return nil, err
 	}
+	return &pinfix.Proposer{Planner: planned, Branches: branches, Reader: gitHub, Now: time.Now}, nil
 }
 
 func fixCredentials(settings *config.Config) github.Credentials {

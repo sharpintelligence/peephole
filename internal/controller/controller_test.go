@@ -45,6 +45,7 @@ var errDown = errors.New("down")
 type fakeGitHub struct {
 	mutex        sync.Mutex
 	pulls        []github.PullRequest
+	gone         []github.PullRequest
 	comparison   github.Comparison
 	pushes       []facts.Push
 	checks       []facts.Check
@@ -53,8 +54,10 @@ type fakeGitHub struct {
 	created      int
 	updated      int
 	reads        int
+	goneReads    int
 	lists        int
 	afterRead    func(reads int, pull *github.PullRequest)
+	afterList    func()
 	failures     map[string]error
 	contents     map[string]string
 	modes        map[string]string
@@ -91,14 +94,24 @@ func webImage(version, letter string) string {
 
 func (f *fakeGitHub) OpenPullRequests(context.Context, string) ([]github.PullRequest, error) {
 	f.lists++
+	if f.afterList != nil {
+		f.afterList()
+	}
 	return f.pulls, f.failures["list"]
 }
 
 func (f *fakeGitHub) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	if index := slices.IndexFunc(f.gone, func(pull github.PullRequest) bool { return pull.Number == number }); index >= 0 {
+		f.goneReads++
+		return f.gone[index], f.failures["read gone"]
+	}
 	f.reads++
 	index := slices.IndexFunc(f.pulls, func(pull github.PullRequest) bool { return pull.Number == number })
+	if index < 0 {
+		return github.PullRequest{}, github.ErrNotFound
+	}
 	pull := f.pulls[index]
 	if f.afterRead != nil {
 		f.afterRead(f.reads, &pull)
@@ -478,7 +491,7 @@ func TestPackageFilesAreLoggedWithTheBotsWordsAsEvidence(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files', facts->>'unverified_description' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files, &description); err != nil || files != `["web/package-lock.json"]` || !strings.HasPrefix(description, "Moves **ui**. é") || len(description) > 4000 {
 		t.Errorf("files %s, description of %d bytes, %v", files, len(description), err)
 	}
-	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers package manifests and lock files yet`") || !strings.Contains(text, "not verified") {
+	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities`") || !strings.Contains(text, "not verified") {
 		t.Errorf("comment = %s", text)
 	}
 }

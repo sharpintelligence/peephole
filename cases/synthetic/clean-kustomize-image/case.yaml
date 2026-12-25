@@ -1,0 +1,43 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    Kustomize puts the new name, tag and digest in place of the name in the deployment. The tag and the
+    digest move together.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 235
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: dc9fefe3153bc24aa872b74095a42514002d68d3}
+  base: {name: main, sha: c042d5bd51b861969d4fd01c6db12405c9b2ba0d}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: dc9fefe3153bc24aa872b74095a42514002d68d3, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: dc9fefe3153bc24aa872b74095a42514002d68d3, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      ## Bug fixes
+
+      - Close idle connections when the server shuts down.
+      - Correct a spelling mistake in the help text.
+
+      No configuration, storage or API changes.

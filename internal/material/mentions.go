@@ -27,6 +27,7 @@ const (
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
+	checksumsFile      = "go.sum"
 	leftOutOfArchive   = "export-ignore"
 
 	nameNotClear        = "a name of a file is not clear, so another file can stand behind it"
@@ -86,8 +87,11 @@ func withoutInnerMarks(lines []review.Mention) []review.Mention {
 
 // addMentions also returns the pins that still have the old content of an
 // updated image. What is found is in the order of the paths, wherever a file
-// was read from.
+// was read from. An action that only another action pins inside is not looked
+// for: no file here has to move with it, and a pin of it elsewhere stays where
+// it is by design.
 func (d *Desk) addMentions(ctx context.Context, material *review.Material, files []github.TreeEntry, base string, snapshot facts.Snapshot) ([]review.Obstacle, error) {
+	snapshot.Updates = facts.NamedByChange(snapshot.Updates)
 	files = slices.SortedFunc(slices.Values(files), func(first, second github.TreeEntry) int { return strings.Compare(first.Path, second.Path) })
 	for index, entry := range files {
 		if strings.ContainsRune(entry.Path, utf8.RuneError) || index > 0 && files[index-1].Path == entry.Path {
@@ -125,7 +129,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if canHideOldPin(name, content, snapshot.Updates) {
 				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
 			}
-			changed := slices.Contains(snapshot.Files, name)
+			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates)
 			var settings []int
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
@@ -154,6 +158,14 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 	}
 	keepMostRelevant(material, found)
 	return leftBehind, nil
+}
+
+// onlyHashes reports whether a file is the go.sum of a change that updates Go
+// modules. Each of its lines has a version, so showing every such line of a
+// changed file would show all of it. It is searched like a file that did not
+// change, and the diff still has what changed in it.
+func onlyHashes(name string, updates []facts.Update) bool {
+	return path.Base(name) == checksumsFile && slices.ContainsFunc(updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
 }
 
 // inFile is what one file says about the updates.
@@ -262,7 +274,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		paragraphs = inPlace(content, paragraphs)
 	}
 	mention := func(index int) review.Mention {
-		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.at(index)}
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.at(index), Title: titles.besides(index)}
 		_, line.Setting = slices.BinarySearch(settings, index)
 		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
 			line.Text, line.More.Within = clip(line.Text), true
@@ -338,7 +350,7 @@ func (n needles) paragraphsWith(lines []string, named namedLines, titles heading
 			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
 		}
 		if title := titles.above(first); title >= next && title < first {
-			goesOn[title] = review.More{Above: titleGoesOn(lines, title)}
+			goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
 			show(title, title)
 		}
 		show(first, last)

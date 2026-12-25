@@ -80,7 +80,8 @@ type Desk struct {
 	Sources string
 	// GitHubCom says that GitHub is github.com itself. Only there is
 	// owner/name the repository the go command reads github.com/owner/name
-	// from, so only then are the release notes of a module read.
+	// from, and the one that ghcr.io/owner/name belongs to. So only then does
+	// the name of a module or an image say where its releases are.
 	GitHubCom bool
 
 	merges    map[string]github.Comparison

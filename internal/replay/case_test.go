@@ -109,6 +109,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"apart from a tag, three numbers": {"availability: available", "availability: available\n    tags: [{tag: v1.8.3.1}]\n    apart_from: v1.8.3.1", "apart_from of ghcr.io/acme-example/lantern must be the highest of its tags that adds one number to v1.8.3"},
 		"apart from no tag":               {"availability: available", "availability: available\n    apart_from: v1.8.4", "apart_from of ghcr.io/acme-example/lantern"},
 		"newer release from later":        {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
+		"newer release first seen later":  {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, first_seen_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"release from later":              {"availability: available", "availability: available\n    published_at: 2026-06-01T00:00:00Z", "has a date after as_of"},
 		"notes from later":                {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":             {"tag: v1.8.3", "tag: ''", "release_notes"},

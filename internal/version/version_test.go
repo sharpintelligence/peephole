@@ -104,6 +104,25 @@ func TestClassify(t *testing.T) {
 		{"1.2.3-x.", "1.2.4-x.", version.Patch},
 		{"1.2.3-99999999999999999999", "1.2.4-99999999999999999999", version.Unknown},
 		{"1.2.3-r99999999999999999999", "1.2.4-r99999999999999999999", version.Unknown},
+
+		{"1.2.3-alpine3.22", "1.2.4-alpine3.23", version.Minor},
+		{"1.2.3-alpine3.22", "1.2.4-alpine4.0", version.Unknown},
+		{"1.2.3-alpine3.22", "1.2.4-alpine4.22", version.Minor},
+		{"1.2.3-alpine3.22", "1.2.4-alpine3.22", version.Patch},
+		{"1.2.3.4-alpine3.22", "1.2.3.5-alpine3.23", version.Minor},
+		{"1.2.3-alpine3.22", "1.3.0-alpine3.23", version.Minor},
+		{"1.2.3-alpine3.22", "2.0.0-alpine3.23", version.Major},
+		{"0.2.3-alpine3.22", "0.3.0-alpine3.23", version.Major},
+		{"0.2.3-alpine3.22", "0.2.4-alpine3.23", version.Minor},
+		{"1.2.3-debian-12-r9", "1.2.4-debian-13-r0", version.Minor},
+		{"1.2.3-debian-12-r9", "1.2.4-debian-12-r10", version.Patch},
+		{"1.2.3-20260101", "1.2.4-20260201", version.Minor},
+		{"1.2.3-alpine3.22-rc.1", "1.2.4-alpine3.22-rc.2", version.Patch},
+		{"1.2.3-alpine3.22-rc.1", "1.2.4-alpine3.23-rc.1", version.Minor},
+		{"19.0.0-rc.1", "19.0.1-rc.2", version.Patch},
+		{"19.0.0-rc1", "19.0.1-rc2", version.Patch},
+		{"v1.30.1-k3s1", "v1.30.2-k3s2", version.Patch},
+		{"1.2.3-r4", "1.2.4-r5", version.Patch},
 	}
 	for _, test := range tests {
 		t.Run(fmt.Sprintf("%s to %s", test.from, test.to), func(t *testing.T) {

@@ -38,6 +38,29 @@ func (forgeOf) Release(context.Context, string, string, string) (github.Release,
 	return github.Release{}, errors.New("no release is needed to start")
 }
 
+func TestReviewsAreMarkedWithTheGitHubTheirSourcesAreOn(t *testing.T) {
+	t.Parallel()
+
+	rules, err := policy.Parse([]byte("version: 1\nupdate_bot: {id: 4242, login: bot}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := rules.ReleaseSourcesDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for address, want := range map[string]string{"https://api.github.com": digest, "https://github.example/api/v3": otherGitHub + digest} {
+		client, err := github.New(github.Options{APIURL: address})
+		if err != nil {
+			t.Fatal(err)
+		}
+		desk, err := newDesk(t.Context(), storetest.Open(t), client, forgeOf{}, rules, "acme/shop", slog.New(slog.DiscardHandler))
+		if err != nil || desk.Sources != want {
+			t.Errorf("%s: desk = %+v, %v, want sources %q", address, desk, err, want)
+		}
+	}
+}
+
 func TestReleaseSourcesOnAForgejoHostAreCheckedAtTheStart(t *testing.T) {
 	t.Parallel()
 

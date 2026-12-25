@@ -5,6 +5,7 @@ import (
 	"crypto/sha1" //nolint:gosec // git names its objects this way
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -216,9 +217,14 @@ func (s staticToken) Token(context.Context, string) (string, error) { return str
 
 func capture(t *testing.T, answers recordedGitHub, change func(*replay.CaptureRequest)) (*replay.Case, error) {
 	t.Helper()
+	return captureFrom(t, "https://api.github.com", answers, change)
+}
+
+func captureFrom(t *testing.T, address string, answers recordedGitHub, change func(*replay.CaptureRequest)) (*replay.Case, error) {
+	t.Helper()
 	server := httptest.NewServer(answers)
 	t.Cleanup(server.Close)
-	client, err := github.New(github.Options{APIURL: server.URL, Credentials: staticToken("secret")})
+	client, err := github.New(github.Options{APIURL: address, Credentials: staticToken("secret"), HTTPClient: &http.Client{Transport: everywhere{server}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,6 +248,22 @@ func capture(t *testing.T, answers recordedGitHub, change func(*replay.CaptureRe
 		}
 	}
 	return recorded, err
+}
+
+func TestCaptureFromAnotherGitHubNeedsNamedSources(t *testing.T) {
+	t.Parallel()
+
+	const address = "https://github.example"
+	if _, err := captureFrom(t, address, newRecordedGitHub(t), nil); !errors.Is(err, replay.ErrCapture) || !strings.Contains(err.Error(), "ghcr.io/acme-example/tool") || !strings.Contains(err.Error(), "release_sources") {
+		t.Errorf("error = %v", err)
+	}
+	recorded, err := captureFrom(t, address, newRecordedGitHub(t), func(request *replay.CaptureRequest) {
+		const anvil = "{image: docker.io/acmeexample/anvil, repository: acme-example/anvil}"
+		request.Policy = policyWith(t, anvil, anvil+"\n  - {image: ghcr.io/acme-example/tool, repository: acme-example/tool}")
+	})
+	if err != nil || len(recorded.ReleaseNotes) != 2 {
+		t.Errorf("recorded = %+v, %v", recorded, err)
+	}
 }
 
 func TestCaptureRecordsWhatWasKnownThen(t *testing.T) {
@@ -485,6 +507,9 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 			comparison := r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)
 			comparison["commits"].(list)[0].(object)["parents"] = list{object{"sha": mergeBase}, object{"sha": baseTip}}
 		}, nil, "contains a merge"},
+		"Go modules under a rule for them": {func(r recordedGitHub) {
+			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "tools/go.sum"
+		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, go]") }, "it changes Go modules, and capture cannot record"},
 		"no files":  {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
 		"no checks": {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
 		"other commit": {func(r recordedGitHub) {

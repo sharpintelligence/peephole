@@ -19,6 +19,7 @@ const (
 	BeforeName  = "before"
 	MovedName   = "moved"
 	ScansName   = "scans.json"
+	GoName      = "go"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
 )
@@ -133,7 +134,9 @@ type Check struct {
 // Release is what the registry said about one version the change moves to.
 // Serves is the digest it served for the version, and Gone says what of the
 // pinned content could no longer be pulled. ApartFrom is the tag with one
-// number more whose content a version of two numbers did not serve.
+// number more whose content a version of two numbers did not serve. For a Go
+// module the files below GoName say all of that, and a Release only says what
+// peephole saw before: Package, Version, Digest and Sightings.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
@@ -166,12 +169,14 @@ type Defaults struct {
 }
 
 // OtherTag is another tag the registry had. AbsentAt is when peephole last saw
-// the registry without it, if it ever did, and UploadedAt when the registry
-// says it received the tag's content.
+// the registry without it, if it ever did, FirstSeenAt when it first saw the
+// tag, which is what dates one with other numbers in its suffix, and
+// UploadedAt when the registry says it received the tag's content.
 type OtherTag struct {
-	Tag        string     `yaml:"tag"`
-	AbsentAt   time.Time  `yaml:"absent_at,omitempty"`
-	UploadedAt *time.Time `yaml:"uploaded_at,omitempty"`
+	Tag         string     `yaml:"tag"`
+	AbsentAt    time.Time  `yaml:"absent_at,omitempty"`
+	FirstSeenAt time.Time  `yaml:"first_seen_at,omitempty"`
+	UploadedAt  *time.Time `yaml:"uploaded_at,omitempty"`
 }
 
 // Sighting is something peephole saw the registry serve for the version before

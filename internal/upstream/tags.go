@@ -78,7 +78,8 @@ type tagList struct {
 }
 
 // addNewer lists the tags of the image and keeps the higher releases in the
-// line of a version that the registry has just served. Without a complete list
+// line of a version that the registry has just served, and those that went on
+// with other numbers in the suffix. Without a complete list
 // the release says why. It only fails if the time for everything has ended, or
 // for the operator's log, and the release can be used even then.
 func (m *manifestReader) addNewer(ctx context.Context, update facts.Update, maxAge time.Duration, release *facts.Release) error {
@@ -110,6 +111,7 @@ func (m *manifestReader) addNewer(ctx context.Context, update facts.Update, maxA
 			return err
 		}
 	}
+	keepOtherSuffixes(current, list.tags, release)
 	if !datesUploads(m.image.registry) {
 		return nil
 	}
@@ -143,6 +145,24 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 	release.TagsListed, release.LineTags = true, version.InLine(current, listed)
 	for _, name := range names {
 		release.Newer = append(release.Newer, facts.NewerTag{Version: name})
+	}
+}
+
+// keepOtherSuffixes adds the higher releases whose suffix has other numbers,
+// behind those of the line, and their lines. A tag of two numbers with a
+// longer release has none, whether it moves with that or is apart from it.
+func keepOtherSuffixes(current string, listed []string, release *facts.Release) {
+	if !release.TagsListed {
+		return
+	}
+	names := version.NewerWithOtherSuffixNumbers(current, listed)
+	if len(release.Newer)+len(names) > maxNewer {
+		unlist(release, isTooMany)
+		return
+	}
+	release.LineTags = append(release.LineTags, version.InLines(names, listed)...)
+	for _, name := range names {
+		release.Newer = append(release.Newer, facts.NewerTag{Version: name, OtherSuffix: true})
 	}
 }
 

@@ -449,3 +449,125 @@ func TestTwoParagraphsThatFitNoPartSaySo(t *testing.T) {
 		t.Errorf("%d parts, %v", len(bundles), err)
 	}
 }
+
+// TestMarksNeverSendALineToAPerson has texts of many sizes just below the end of
+// a part. The steps are shorter than a mark that more lines stand above or below.
+func TestMarksNeverSendALineToAPerson(t *testing.T) {
+	t.Parallel()
+
+	const part, below, step = 2 * promptBytes, 120, 40
+	line := func(number, size int) review.Mention {
+		return review.Mention{Path: "a.md", Line: number, Text: strings.Repeat("w", size)}
+	}
+	heading := review.Mention{Path: "a.md", Line: 1, Text: "# Hold", Heading: true}
+	for name, lines := range map[string]func(size int) []review.Mention{
+		"after a long introduction": func(size int) []review.Mention {
+			return []review.Mention{line(5, part/2), line(6, part/4), line(7, 0), line(8, size/2), line(9, size-size/2)}
+		},
+		"over three lines": func(size int) []review.Mention {
+			return []review.Mention{line(5, size/3), line(6, size/3), line(7, size-2*(size/3)), line(8, part/4)}
+		},
+	} {
+		for _, isTitled := range []bool{false, true} {
+			for size := part - below; size <= part; size += step {
+				given := lines(size)
+				if isTitled {
+					given = slices.Concat([]review.Mention{heading}, given)
+				}
+				bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: given})
+				if err != nil || len(review.Obstacles(bundles)) != 0 {
+					t.Fatalf("%s, %d bytes, heading %t: obstacles %v, %v", name, size, isTitled, review.Obstacles(bundles), err)
+				}
+				shown := map[int]bool{}
+				for _, bundle := range bundles[1:] {
+					for _, line := range bundle.Material.OtherLines {
+						shown[line.Line] = true
+					}
+					if isTitled && bundle.Material.OtherLines[0].Line != heading.Line {
+						t.Fatalf("%s, %d bytes: part %d has no heading", name, size, bundle.Part)
+					}
+				}
+				if len(shown) != len(given) {
+					t.Fatalf("%s, %d bytes, heading %t: %d lines of %d are shown", name, size, isTitled, len(shown), len(given))
+				}
+			}
+		}
+	}
+}
+
+func TestEveryPartHasTheHeadingAboveItsLines(t *testing.T) {
+	t.Parallel()
+
+	const perSection = 30
+	text := strings.Repeat(" word", promptBytes/100/len(" word"))
+	var lines []review.Mention
+	for _, path := range []string{"docs/a.md", "docs/b.md", "docs/c.txt"} {
+		for number := 1; number <= 300; number += 2 {
+			line := review.Mention{Path: path, Line: number, Text: fmt.Sprintf("line %d of %s", number, path) + text}
+			if number%perSection == 1 && path != "docs/c.txt" {
+				line.Text, line.Heading = fmt.Sprintf("## heading %d of %s", number, path), true
+			}
+			lines = append(lines, line)
+		}
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) < 4 || len(review.Obstacles(bundles)) != 0 {
+		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
+	}
+	repeated := 0
+	for _, bundle := range bundles[1:] {
+		var heading review.Mention
+		for index, line := range bundle.Material.OtherLines {
+			if line.Heading {
+				heading = line
+			}
+			want := line.Line - line.Line%perSection + 1
+			if line.Path == "docs/c.txt" {
+				if index == 0 && line.Heading {
+					t.Errorf("part %d begins with a heading of another file", bundle.Part)
+				}
+				continue
+			}
+			if heading.Path != line.Path || heading.Line != want || line.More != (review.More{}) {
+				t.Fatalf("part %d: line %d of %s stands below %+v, want line %d", bundle.Part, line.Line, line.Path, heading, want)
+			}
+		}
+		repeated += len(bundle.Material.OtherLines)
+	}
+	if repeated <= len(lines) || repeated >= len(lines)+len(bundles) {
+		t.Errorf("%d lines are shown, %d were given for %d parts", repeated, len(lines), len(bundles))
+	}
+}
+
+func TestAHeadingInsideALongParagraphIsRepeated(t *testing.T) {
+	t.Parallel()
+
+	lines := []review.Mention{{Path: "a.md", Line: 7, Text: "# All", Heading: true}, {Path: "a.md", Line: 8, Text: strings.Repeat("w", 80<<10)}, {Path: "a.md", Line: 9, Text: "# Hold", Heading: true}, {Path: "a.md", Line: 10, Text: strings.Repeat("w", 80<<10)}, {Path: "a.md", Line: 11, Text: strings.Repeat("w", 80<<10)}}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(review.Obstacles(bundles)) != 0 {
+		t.Fatal(err, review.Obstacles(bundles))
+	}
+	var got []string
+	for _, bundle := range bundles[1:] {
+		for _, line := range bundle.Material.OtherLines {
+			got = append(got, fmt.Sprintf("%d:%d %t %t", bundle.Part, line.Line, line.More.Above, line.More.Below))
+		}
+	}
+	want := []string{"2:7 false false", "2:8 false false", "2:9 false true", "3:9 false false", "3:10 false true", "4:9 false false", "4:11 true false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("parts = %q, want %q", got, want)
+	}
+}
+
+func TestAHeadingWithoutRoomIsMarked(t *testing.T) {
+	t.Parallel()
+
+	lines := []review.Mention{{Path: "a.md", Line: 1, Text: "# " + strings.Repeat("w", 50<<10), Heading: true}, {Path: "a.md", Line: 9, Text: strings.Repeat("w", 60<<10)}}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) != 3 || len(review.Obstacles(bundles)) != 0 {
+		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
+	}
+	if shown := bundles[2].Material.OtherLines; len(shown) != 1 || !shown[0].More.Above || lines[1].More.Above {
+		t.Errorf("the last part has %d lines", len(shown))
+	}
+}

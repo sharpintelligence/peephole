@@ -1,0 +1,5 @@
+COMMENT ON COLUMN heads.snapshot IS
+    'What was established about a commit. An update with inside is an action that no file of the repository names: an updated action pins it in one of its own steps. A release with apart_from has a tag of two numbers that does not serve the content of its longer tags, and those are among its newer tags. A newer tag with other_suffix is no release of the line of its update: its suffix has the same words and other numbers, and no release of the line is as high. A build that does not know the first must not hand out a review of it or log its merge, one that does not compare the content of tags must not decide about the second, and one that does not know the third takes such a tag for the highest release of the line.';
+
+COMMENT ON COLUMN listed_tags.line IS
+    'The line of the tag. For an image it is the line of the tag itself, also when the update that listed it is of another line: that of a tag of two numbers beside its longer tags, or of a suffix with other numbers.';

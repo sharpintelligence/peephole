@@ -17,10 +17,12 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -264,6 +266,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if !comparison.Linear {
 		return errors.New("its branch contains a merge, which a case cannot show and production always holds")
 	}
+	if request.Policy.Names(request.Repository, facts.Go) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return gomodule.Reads(file.Path) }) {
+		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
+	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
@@ -329,13 +334,33 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.policy.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy}).Prepare(ctx, snapshot)
+	if err := r.refuseOtherSources(snapshot); err != nil {
+		return view{}, err
+	}
+	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy, GitHubCom: true}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
 	r.missForgejoSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
+}
+
+// refuseOtherSources refuses an update whose source the replay takes from its
+// name, which says nothing on a GitHub that is not github.com. A case does not
+// say which GitHub it is from, and is replayed as one from github.com.
+func (r *recorder) refuseOtherSources(snapshot facts.Snapshot) error {
+	if r.origin.GitHub.IsGitHubCom() {
+		return nil
+	}
+	replayed, here := &material.Desk{Policy: r.policy, GitHubCom: true}, &material.Desk{Policy: r.policy}
+	for _, update := range snapshot.Updates {
+		_, there := replayed.SourceOf(update)
+		if _, known := here.SourceOf(update); there && !known {
+			return fmt.Errorf("the name of %s says where its releases are only on github.com, and it is recorded from another GitHub: name its repository in release_sources", update.Package)
+		}
+	}
+	return nil
 }
 
 // missForgejoSources says which sources were not read. A Forgejo host does not

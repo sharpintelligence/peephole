@@ -345,7 +345,7 @@ The soak starts when peephole first saw the release as it is, or at the date Git
 
 A reviewer gets the release notes of every release between the two versions, the steps that use the action with their jobs, every line of the repository near the name of the tool's repository or its old version, and as facts the places of the input, what was compared and what the advisories say. A line of a workflow that only gives a key a version is not accepted as proof of how anything is used.
 
-A tool that releases almost daily mostly still reaches a person, because its release is replaced within 72 hours and more than 12 releases lie between two updates. [A minimum release age in the update bot](configuration.md#tool-versions-passed-to-actions) helps with the first. [ADR 0012](decisions/0012-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way.
+A tool that releases almost daily mostly still reaches a person, because its release is replaced within 72 hours and more than 12 releases lie between two updates. [A minimum release age in the update bot](configuration.md#tool-versions-passed-to-actions) helps with the first. [ADR 0013](decisions/0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way.
 
 ## Evidence for every kind
 

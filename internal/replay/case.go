@@ -11,14 +11,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/module"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -57,6 +61,10 @@ type Case struct {
 	moved   map[string]string
 	files   tree
 	scans   []Scan
+	// services are the files below GoName by their path there, and sums the
+	// record of each version in the checksum database.
+	services map[string]string
+	sums     map[module.Version]string
 }
 
 // LoadAll reads the cases below a directory, or only the named ones.
@@ -150,6 +158,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if (len(c.moved) > 0) != (c.PullRequest.Base.MovedTo != "") {
 		return fmt.Errorf("pull_request.base.moved_to and the files in %s belong together", MovedName)
 	}
+	if err := c.readServices(directory); err != nil {
+		return err
+	}
 	recorded, err := readFiles(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
@@ -185,8 +196,25 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if len(c.moved) > 0 {
 		parts = append(parts, []byte(fmt.Sprint(c.moved)))
 	}
+	if len(c.services) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.services)))
+	}
 	c.Digest = digestOf(parts...)
 	return nil
+}
+
+// readServices reads what the services for Go modules said. Only a change of
+// go.mod or go.sum asks them anything.
+func (c *Case) readServices(directory string) error {
+	var err error
+	if c.services, err = readFiles(filepath.Join(directory, GoName)); err != nil || len(c.services) == 0 {
+		return err
+	}
+	if !slices.ContainsFunc(c.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) }) {
+		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
+	}
+	c.sums, err = readServices(c.services, c.AsOf)
+	return err
 }
 
 func digestOf(parts ...[]byte) string {
@@ -203,7 +231,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -402,6 +430,12 @@ func (c *Case) historyProblems(found *problemList) {
 }
 
 func (r Release) problems(found *problemList) {
+	if r.Datasource == facts.Go {
+		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
+		found.require(r.Package != "" && r.Version != "", "releases: a Go module needs package and version")
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is a Go module, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, GoName)
+		return
+	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
 	found.require(known && r.Package != "", "releases: %q needs a package and a known datasource", r.Package)
 	found.require(oneOf(r.Availability, facts.Available, facts.Missing, facts.Unreachable, facts.Unsupported), "releases: %s has an unknown availability", r.Package)

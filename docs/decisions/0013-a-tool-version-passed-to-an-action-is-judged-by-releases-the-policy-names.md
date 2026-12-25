@@ -1,4 +1,4 @@
-# 0012: A tool version passed to an action is judged by the releases of a repository the policy names
+# 0013: A tool version passed to an action is judged by the releases of a repository the policy names
 
 - Status: Accepted
 - Date: 2026-12-25

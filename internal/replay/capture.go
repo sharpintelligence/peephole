@@ -17,10 +17,12 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -263,6 +265,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	}
 	if !comparison.Linear {
 		return errors.New("its branch contains a merge, which a case cannot show and production always holds")
+	}
+	if request.Policy.Names(request.Repository, facts.Go) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return gomodule.Reads(file.Path) }) {
+		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
 	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {

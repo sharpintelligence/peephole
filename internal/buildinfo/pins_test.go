@@ -19,12 +19,14 @@ var pinnedTool = regexp.MustCompile(`(?i)\b([a-z0-9]+)[-_]version\s*[:=]\s*["']?
 
 // pinnedByAction finds the version of the tool an action installs, as in
 // uses: jdx/mise-action@... with version: 2026.10.10.
-var pinnedByAction = regexp.MustCompile(`uses: [\w.-]+/([\w.-]+?)(?:-action)?@.*\n +with:\n(?: +[^ -].*\n)*? +version: ["']?v?([0-9][0-9a-z.-]*)`)
+var pinnedByAction = regexp.MustCompile(`uses: [\w.-]+/([\w.-]+?)(?:-action)?@.*\n(?: +[^ -].*\n)*? +with:\n(?: +[^ -].*\n)*? +version: ["']?v?([0-9][0-9a-z.-]*)`)
 
 var (
 	miseTools = regexp.MustCompile(`(?m)^\[tools\]\n((?:[^\[\n].*\n|\n)*)`)
 	miseTool  = regexp.MustCompile(`(?m)^([\w-]+) = "([0-9][0-9a-z.-]*)"$`)
 )
+
+var goImage = regexp.MustCompile(`(?im)^FROM .*\bgolang\b(?::([0-9.]+))?`)
 
 type pin struct {
 	tool, version string
@@ -159,6 +161,60 @@ func TestRenovateFindsEveryPinnedTool(t *testing.T) {
 		}
 		if pinned == 0 {
 			t.Errorf("no pinned tool was found with %s", expression)
+		}
+	}
+}
+
+func TestPinnedByActionReadsTheWholeStep(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		step string
+		want []string
+	}{
+		"with directly after uses": {
+			step: "      - uses: foo/bar-action@abc # v1\n        with:\n          version: 1.2.3\n",
+			want: []string{"bar 1.2.3"},
+		},
+		"other keys before with": {
+			step: "      - uses: foo/bar-action@abc # v1\n        id: bar\n        env:\n          A: b\n        with:\n          version: 1.2.3\n",
+			want: []string{"bar 1.2.3"},
+		},
+		"with of the next step": {
+			step: "      - uses: foo/bar-action@abc # v1\n        id: bar\n      - uses: foo/baz@abc\n        with:\n          version: 1.2.3\n",
+			want: []string{"baz 1.2.3"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+			for _, found := range pinsIn(test.step, pinnedByAction) {
+				got = append(got, found.tool+" "+found.version)
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("found %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestVulnerabilityScanUsesTheGoOfTheImages(t *testing.T) {
+	t.Parallel()
+
+	files := filesWithTools(t)
+	tools := toolsOfMise(t, files["mise.toml"])
+	at := slices.IndexFunc(tools, func(tool pin) bool { return tool.tool == "go" })
+	if at < 0 {
+		t.Fatal("mise.toml does not pin go")
+	}
+	images := goImage.FindAllStringSubmatch(files["Dockerfile"], -1)
+	if len(images) == 0 {
+		t.Fatal("the Dockerfile has no golang image")
+	}
+	for _, image := range images {
+		if image[1] != tools[at].version {
+			t.Errorf("mise.toml has go %s, the Dockerfile has %q: govulncheck would check another standard library than the published one", tools[at].version, image[0])
 		}
 	}
 }

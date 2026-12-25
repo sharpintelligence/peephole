@@ -249,14 +249,14 @@ func judged(t *testing.T, old, current *debianImage) *facts.Rebuild {
 		t.Fatal(err)
 	}
 	grype := filepath.Join(directory, "grype")
-	programtest.Write(t, grype, "#!/bin/sh\nset -e\ncase \"$1 $2\" in\n\"db update\") ;;\n\"db status\") echo '{\"built\": \""+now.Format(time.RFC3339)+"\", \"valid\": true}' ;;\n*) cp '"+matches+"' \"$6\" ;;\nesac\n")
+	programtest.Write(t, grype, "#!/bin/sh\nset -e\ncase \"$1 $2\" in\n\"db update\") ;;\n\"db status\") echo '{\"built\": \""+now.Format(time.RFC3339)+"\", \"valid\": true}' ;;\n*) cp '"+matches+"' \"$5\" ;;\nesac\n")
 	server := newAPI()
 	server.job.Platforms = []string{"linux/amd64"}
 	listening := httptest.NewServer(server)
 	t.Cleanup(listening.Close)
 	worker := &imagescan.Worker{
 		Server: listening.URL, Token: server.token, HTTP: listening.Client(), Registry: downloads{builtImages{t, old, current}, new(int)},
-		Scanner:       &anchore.Scanner{Syft: syft, Grype: grype, Versions: "syft and a script", DatabaseDirectory: directory},
+		Scanner:       &anchore.Scanner{Syft: syft, Grype: grype, Versions: "syft and a script", DatabaseDirectory: directory, Logger: slog.New(slog.DiscardHandler)},
 		WorkDirectory: t.TempDir(), MaxWorkBytes: 1 << 30, Timeout: time.Minute, Logger: slog.New(slog.DiscardHandler),
 	}
 	if _, err := worker.Once(t.Context()); err != nil || len(server.finished) != 1 || server.finished[0].Failure != "" {

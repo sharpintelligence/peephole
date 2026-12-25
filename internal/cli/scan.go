@@ -119,7 +119,7 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 			return nil, err
 		}
 	}
-	scanner, err := anchore.New(ctx, settings.syft, settings.grype, database)
+	scanner, err := anchore.New(ctx, settings.syft, settings.grype, database, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -134,9 +134,9 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 	}, nil
 }
 
-// enrichers lists what adds facts about a pull request. It is empty without a
-// scan worker, and then every update is unscanned and holds.
-func enrichers(settings *config.Config, files advisory.Files, database *store.Store, logger *slog.Logger) []controller.Enricher {
+// scanEnrichers lists what adds the scans of images. It is empty without a scan
+// worker, and then every update is unscanned and holds.
+func scanEnrichers(settings *config.Config, files advisory.Files, database *store.Store, logger *slog.Logger) []controller.Enricher {
 	if settings.Scan == nil {
 		return nil
 	}

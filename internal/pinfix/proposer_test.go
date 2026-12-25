@@ -90,12 +90,27 @@ func (b *fakeBranches) Open(_ context.Context, _, branch, base, title, body stri
 	return github.ProposedPull{Number: 48, URL: "https://github.com/acme/shop/pull/48", Open: true}, nil
 }
 
+type fakeReader struct {
+	pull  github.PullRequest
+	err   error
+	reads int
+}
+
+func (r *fakeReader) PullRequest(_ context.Context, repository string, number int) (github.PullRequest, error) {
+	r.reads++
+	if repository != "acme/shop" || number != r.pull.Number {
+		return github.PullRequest{}, fmt.Errorf("read %s#%d", repository, number)
+	}
+	return r.pull, r.err
+}
+
 func grypeProposer(t *testing.T, branches *fakeBranches) *Proposer {
 	t.Helper()
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	return &Proposer{
 		Planner: Planner{Files: grypeFiles(t), Resolver: grypeResolver(t), Prefix: "agent/peephole/"}, Branches: branches,
-		Now: func() time.Time { return now },
+		Reader: &fakeReader{pull: github.PullRequest{Number: 47, Open: true, HeadSHA: pullHead}},
+		Now:    func() time.Time { return now },
 	}
 }
 

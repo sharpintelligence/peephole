@@ -25,6 +25,11 @@ type Branches interface {
 	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
 }
 
+// Reader reads a pull request as it is now.
+type Reader interface {
+	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
+}
+
 // Outcome says what Propose did. Pull is the fix's pull request, if there is one.
 type Outcome struct {
 	Pull   github.ProposedPull
@@ -37,9 +42,12 @@ type Outcome struct {
 // its own that carries the bot's commits unchanged. It never writes to the
 // bot's branch. It closes or marks a fix that the bot's pull request left
 // behind, once, and leaves a fix alone that is closed or that it marked.
+// Reader tells it, before it closes a fix for a commit with nothing to fix,
+// whether the bot's pull request is still at that commit.
 type Proposer struct {
 	Planner  Planner
 	Branches Branches
+	Reader   Reader
 	Now      func() time.Time
 
 	mutex sync.Mutex
@@ -56,9 +64,10 @@ type attempt struct {
 
 // Propose works out and opens the fix for pull, or brings an open fix up to
 // the pull request's commit. An open fix is closed, with the reason in its
-// description, when it finds nothing to fix at that commit. It does nothing
-// for a pull request that needs no fix, or that comes from one of peephole's
-// own branches, or whose fix is closed or carries StaleMark.
+// description, when it finds nothing to fix at that commit and the pull
+// request is still open at it. It does nothing for a pull request that needs
+// no fix, or that comes from one of peephole's own branches, or whose fix is
+// closed or carries StaleMark.
 func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 	if strings.HasPrefix(pull.HeadBranch, p.Planner.Prefix) {
 		return Outcome{}, nil

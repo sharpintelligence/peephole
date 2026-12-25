@@ -22,17 +22,24 @@ func TestProposeClosesAnOpenFixWhenTheBotsCommitHasNothingToFix(t *testing.T) {
 	t.Parallel()
 	open := []github.ProposedPull{{Number: 48, Description: "The fix.", Open: true}}
 	onOlder := github.BranchHead{Parents: []string{"older"}}
+	stale := fakeBranches{exists: true, head: onOlder, pulls: open}
 	for name, test := range map[string]struct {
 		branches fakeBranches
+		current  github.PullRequest
+		unread   error
 		closed   bool
 		failing  bool
+		reads    int
 	}{
-		"the bot pushed a commit that needs no fix": {branches: fakeBranches{exists: true, head: onOlder, pulls: open}, closed: true},
-		"the branch is lost as well":                {branches: fakeBranches{pulls: open}, closed: true},
+		"the bot pushed a commit that needs no fix": {branches: stale, closed: true, reads: 1},
+		"the branch is lost as well":                {branches: fakeBranches{pulls: open}, closed: true, reads: 1},
 		"the fix is at the bot's commit":            {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}, pulls: open}},
 		"no fix was opened":                         {branches: fakeBranches{exists: true, head: onOlder}},
-		"the fix was closed in the meantime":        {branches: fakeBranches{exists: true, head: onOlder, pulls: open, ignored: true}},
-		"GitHub refuses":                            {branches: fakeBranches{exists: true, head: onOlder, pulls: open, failing: "retire"}, failing: true},
+		"the fix was closed in the meantime":        {branches: fakeBranches{exists: true, head: onOlder, pulls: open, ignored: true}, reads: 1},
+		"GitHub refuses":                            {branches: fakeBranches{exists: true, head: onOlder, pulls: open, failing: "retire"}, failing: true, reads: 1},
+		"the bot pushed another commit since":       {branches: stale, current: github.PullRequest{Number: 47, Open: true, HeadSHA: "newer"}, reads: 1},
+		"the bot's pull request was closed since":   {branches: stale, current: github.PullRequest{Number: 47, HeadSHA: pullHead}, reads: 1},
+		"the bot's pull request is not read":        {branches: stale, unread: errors.New("down"), failing: true, reads: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -40,9 +47,17 @@ func TestProposeClosesAnOpenFixWhenTheBotsCommitHasNothingToFix(t *testing.T) {
 			branches.pulls = slices.Clone(branches.pulls)
 			proposer := grypeProposer(t, &branches)
 			proposer.Planner.Files = fixedFiles(t)
+			reader := &fakeReader{pull: github.PullRequest{Number: 47, Open: true, HeadSHA: pullHead}, err: test.unread}
+			if test.current.Number != 0 {
+				reader.pull = test.current
+			}
+			proposer.Reader = reader
 			outcome, err := proposer.Propose(t.Context(), grypePull())
 			if (err != nil) != test.failing || outcome.Closed != test.closed || outcome.Pull.Open && test.closed || len(branches.pushed)+len(branches.opened) != 0 {
 				t.Fatalf("outcome %+v, %v; pushed %v, opened %v", outcome, err, branches.pushed, branches.opened)
+			}
+			if reader.reads != test.reads {
+				t.Fatalf("read the bot's pull request %d times, want %d", reader.reads, test.reads)
 			}
 			if !test.closed {
 				if len(branches.retired) != 0 {
@@ -182,6 +197,7 @@ func TestANoticeCannotBeWrittenByTheBotsPullRequest(t *testing.T) {
 	proposer := grypeProposer(t, branches)
 	hostile := "abc` @someone <!-- hidden -->\n# Heading [link](https://x.example) " + strings.Repeat("f", 400)
 	proposer.Planner.Files = hostileFiles{recordedFiles: fixedFiles(t), head: hostile}
+	proposer.Reader = &fakeReader{pull: github.PullRequest{Number: 47, Open: true, HeadSHA: hostile}}
 	pull := grypePull()
 	pull.HeadSHA, pull.Title = hostile, "**Title** @someone\n# Heading"
 	if outcome, err := proposer.Propose(t.Context(), pull); err != nil || !outcome.Closed || len(branches.retired) != 1 {

@@ -60,7 +60,16 @@ func (p *Proposer) Retire(ctx context.Context, left Leftover) (bool, error) {
 	return p.Branches.Retire(ctx, left.Repository, left.Branch, left.Number, StaleMark, reason, !left.Merged)
 }
 
+// closeOutdated closes the fix of a pull request at whose commit nothing is
+// left to fix. That commit is the one a poll saw. A fix that is closed is
+// never opened again, so the pull request is read once more: if it has moved
+// on or is no longer open, nothing is written, and the job for its newer
+// commit or the leftovers of the next poll decide.
 func (p *Proposer) closeOutdated(ctx context.Context, pull Pull, outcome Outcome) (Outcome, error) {
+	current, err := p.Reader.PullRequest(ctx, pull.Repository, pull.Number)
+	if err != nil || !current.Open || current.HeadSHA != pull.HeadSHA {
+		return Outcome{}, err
+	}
 	reason := fmt.Sprintf(movedReason, pull.Number, code(pull.HeadSHA), pull.Number, pull.Number)
 	closed, err := p.Branches.Retire(ctx, pull.Repository, Branch(p.Planner.Prefix, pull.Number), outcome.Pull.Number, StaleMark, reason, true)
 	if err != nil || !closed {

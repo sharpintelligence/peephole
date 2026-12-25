@@ -348,6 +348,10 @@ func TestHTTPDownloads(t *testing.T) {
 	if digest, err := downloads.Digest(t.Context(), server.URL+"/file", 6); err != nil || digest != helloSum {
 		t.Fatalf("Digest = %s, %v", digest, err)
 	}
+	var status *DownloadStatusError
+	if _, err := downloads.Digest(t.Context(), server.URL+"/missing", 6); !errors.As(err, &status) || status.Status != http.StatusNotFound || err.Error() != "answered 404" {
+		t.Fatalf("a missing file: %v", err)
+	}
 	for name, call := range map[string]func() error{
 		"a file too large":       func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/file", 5); return err },
 		"a digest too large":     func() error { _, err := downloads.Digest(t.Context(), server.URL+"/file", 5); return err },

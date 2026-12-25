@@ -11,7 +11,7 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 
 There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
-peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse. It never writes to the update bot's branches. If you [switch fixes on](fixes.md), it pushes fixes to branches of its own and opens pull requests from them, which only a person merges.
+peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse. It never writes to the update bot's branches. If you [switch fixes on](fixes.md), it pushes fixes to branches of its own and opens pull requests from them, which only a person merges. It works fixes out beside the polls, so they delay neither a decision nor a merge.
 
 ## Packages
 

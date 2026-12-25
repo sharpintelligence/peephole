@@ -25,6 +25,18 @@ type fakeBranches struct {
 	message string
 	opened  []string
 	body    string
+
+	heads   int
+	retired []retirement
+	ignored bool
+}
+
+type retirement struct {
+	branch string
+	number int
+	mark   string
+	reason string
+	closed bool
 }
 
 func (b *fakeBranches) fail(step string) error {
@@ -37,7 +49,24 @@ func (b *fakeBranches) fail(step string) error {
 	return errors.New(step + " failed")
 }
 
+func (b *fakeBranches) Retire(_ context.Context, _, branch string, number int, mark, reason string, closed bool) (bool, error) {
+	if err := b.fail("retire"); err != nil {
+		return false, err
+	}
+	if b.ignored {
+		return false, nil
+	}
+	b.retired = append(b.retired, retirement{branch, number, mark, reason, closed})
+	for index := range b.pulls {
+		if b.pulls[index].Number == number {
+			b.pulls[index].Description, b.pulls[index].Open = mark+"\n\n"+reason, !closed
+		}
+	}
+	return true, nil
+}
+
 func (b *fakeBranches) Head(context.Context, string, string) (github.BranchHead, bool, error) {
+	b.heads++
 	return b.head, b.exists, b.fail("head")
 }
 

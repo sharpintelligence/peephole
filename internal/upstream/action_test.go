@@ -155,6 +155,7 @@ func TestNewerReleasesOfActions(t *testing.T) {
 		"written both ways":                {"v1.2.4", "v1.2.5 1.2.5", "1.2.5", "", nil, " v1.2.5", true},
 		"a pre-release under another name": {"v1.2.4", "v1.2.5 1.2.5", "v1.2.4", "1.2.5", nil, "", true},
 		"two numbers":                      {"v1.2", "v1.3 v2.0", "", "", nil, " v1.3", true},
+		"other numbers in the suffix":      {"v1.2.4-node20", "v1.2.5-node24 v1.2.3-node20", "", "", nil, "", true},
 		"two numbers that move":            {"v1.2", "v1.3 1.2.1", "", "", nil, "", true},
 		"a tag that moves":                 {"v1", "v2", "", "", nil, "", false},
 		"a list that is too long":          {"v1.2.4", "v1.2.5", "", "", github.ErrIncomplete, "the registry gave no usable list", false},

@@ -3,6 +3,8 @@ update_bot: {id: 4242, login: "update-bot[bot]"}
 required_checks:
   acme/shop:
     - {name: test, app_id: 15368}
+  acme/ledger:
+    - {name: test, app_id: 15368}
   acme/vault:
     - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
@@ -17,6 +19,13 @@ rules:
     packages: ["**"]
     paths: ["**"]
     kinds: [digest, patch, minor]
+    soak: 7d
+  - name: module updates
+    repositories: [acme/ledger]
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
     soak: 7d
   - name: fixes only
     repositories: [acme/vault]

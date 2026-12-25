@@ -98,8 +98,12 @@ func TestPackagesOfPyPI(t *testing.T) {
 		{"an upload time that cannot be read", republish(func(_ *pypitest.Release, _, wheel, _ *pypitest.File) { wheel.Uploaded = "yesterday" }), differs, ""},
 		{"the wheel is said to be a source archive", republish(func(_ *pypitest.Release, _, wheel, _ *pypitest.File) { wheel.Kind = "sdist" }), differs, ""},
 		{"the wheel is of a kind nobody names", republish(func(_ *pypitest.Release, _, wheel, _ *pypitest.File) { wheel.Kind = "bdist_egg" }), differs, ""},
-		{"a file the index lacks", republish(func(_ *pypitest.Release, _, wheel, _ *pypitest.File) { wheel.Name = "acme_example_glob-3.4.1-py2-none-any.whl" }), differs, ""},
-		{"the index has no file at all", func(index *pypitest.Index, _ *facts.Update) { index.Publish(lockedPackage, lockedRelease, pypitest.Release{}) }, differs, ""},
+		{"a file the index lacks", republish(func(_ *pypitest.Release, _, wheel, _ *pypitest.File) {
+			wheel.Name = "acme_example_glob-3.4.1-py2-none-any.whl"
+		}), differs, ""},
+		{"the index has no file at all", func(index *pypitest.Index, _ *facts.Update) {
+			index.Publish(lockedPackage, lockedRelease, pypitest.Release{})
+		}, differs, ""},
 		{"the index has two files at the address", func(index *pypitest.Index, _ *facts.Update) {
 			index.Publish(lockedPackage, lockedRelease, pypitest.Release{Files: []pypitest.File{source, wheel, wheel}})
 		}, differs, ""},

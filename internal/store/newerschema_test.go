@@ -305,10 +305,10 @@ func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
 func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	t.Parallel()
 
-	const byName = "0018_sources_by_name.sql"
+	const byName = "0019_sources_by_name.sql"
 	database, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
-	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 18`); err != nil {
+	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 19`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL`); err != nil {

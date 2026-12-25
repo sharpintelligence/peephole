@@ -161,10 +161,8 @@ func TestTransientJudgesWhatRealClientsReturn(t *testing.T) {
 			client.Timeout = 500 * time.Millisecond
 			return client, server.URL
 		}},
-		"nothing listens": {serve: silent, want: true, connect: func(server *httptest.Server) (*http.Client, string) {
-			address := server.URL
-			server.Close()
-			return &http.Client{}, address
+		"nothing listens": {serve: silent, want: true, connect: func(*httptest.Server) (*http.Client, string) {
+			return &http.Client{}, "http://127.0.0.1:1"
 		}},
 		"a certificate nobody vouches for": {serve: answering(http.StatusBadGateway), secure: true, connect: func(server *httptest.Server) (*http.Client, string) {
 			return &http.Client{}, server.URL

@@ -185,7 +185,7 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if err != nil {
 		return nil, err
 	}
-	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes), Branches: branches, Now: time.Now}, nil
+	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes), Branches: branches, Reader: gitHub, Now: time.Now}, nil
 }
 
 func planner(gitHub *github.Client, prefix string, fixes config.Fixes) pinfix.Planner {

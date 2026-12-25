@@ -60,10 +60,15 @@ type Reviews interface {
 	Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error)
 }
 
-// Fixes opens pull requests that fix an update, beside the update bot's own.
-// Propose is called beside the polls, for one pull request at a time.
+// Fixes opens pull requests that fix an update, beside the update bot's own,
+// and ends its work on those whose bot pull request is no longer open.
+// Propose and Retire are called beside the polls, for one pull request at a
+// time. Carried reads nothing: it tells from a branch and a description
+// which pull request an open fix carries, if peephole still looks after it.
 type Fixes interface {
 	Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error)
+	Carried(branch, description string) (int, bool)
+	Retire(ctx context.Context, left pinfix.Leftover) (bool, error)
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be
@@ -328,6 +333,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 		}
 	}
 	c.fixQueue.keep(repository, awaitingFix)
+	c.queueLeftovers(repository, pulls, numbers)
 	for outcome, count := range counts {
 		c.measured.outcomes.Set(float64(count), repository, string(outcome))
 	}
@@ -341,7 +347,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 }
 
 // forget ends what this replica exports about a repository that it does not
-// know to be its own, and the fixes it meant to propose there. Another one
+// know to be its own, and the fixes it meant to propose or retire there. Another one
 // may have newer values.
 func (c *Controller) forget(repository string) {
 	c.fixQueue.drop(repository)

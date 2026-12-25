@@ -8,17 +8,28 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
-	blobType = "blob"
-	stateAll = "all"
+	blobType    = "blob"
+	stateAll    = "all"
+	stateClosed = "closed"
+	paragraph   = "\n\n"
 )
+
+// MaxDescription is how many bytes GitHub takes as the description of a pull request.
+const MaxDescription = 65536
 
 var (
 	// ErrNotOwnBranch means that a write was asked for on a branch that does not start with the prefix.
 	ErrNotOwnBranch = errors.New("not one of peephole's own branches")
+
+	// ErrNotOwnPull means that a write was asked for on a pull request that does not come from the branch named with it.
+	ErrNotOwnPull = errors.New("not a pull request from that branch")
 
 	branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 )
@@ -32,8 +43,9 @@ func ValidBranchPrefix(prefix string) bool {
 
 // Branches writes peephole's own branches and opens pull requests from them.
 // Every call refuses a branch that does not start with its prefix, so it can
-// never write to a branch of the update bot or of anybody else. It has no call
-// that merges or approves.
+// never write to a branch of the update bot or of anybody else. The one pull
+// request it changes must come from such a branch, by GitHub's own list. It
+// has no call that merges, approves or reopens.
 type Branches struct {
 	client *Client
 	prefix string
@@ -56,10 +68,11 @@ type BranchHead struct {
 
 // ProposedPull is a pull request from one of peephole's own branches.
 type ProposedPull struct {
-	Number int
-	URL    string
-	Open   bool
-	Merged bool
+	Number      int
+	URL         string
+	Description string
+	Open        bool
+	Merged      bool
 }
 
 // NewFile is the content of a file in a new commit.
@@ -200,7 +213,7 @@ func (b Branches) Pulls(ctx context.Context, repository, branch string) ([]Propo
 	err := eachPage(ctx, b.client, repository, address, func(page []pullResponse) bool {
 		for _, pull := range page {
 			if pull.Head.Ref == branch && strings.EqualFold(pull.Head.Repo.FullName, repository) {
-				found = append(found, ProposedPull{Number: pull.Number, URL: pull.URL, Open: pull.State == stateOpen, Merged: pull.MergedAt != nil})
+				found = append(found, ProposedPull{Number: pull.Number, URL: pull.URL, Description: pull.Body, Open: pull.State == stateOpen, Merged: pull.MergedAt != nil})
 			}
 		}
 		return false
@@ -225,4 +238,47 @@ func (b Branches) Open(ctx context.Context, repository, branch, base, title, bod
 		return ProposedPull{}, fmt.Errorf("open pull request: %w: no number", ErrIncomplete)
 	}
 	return ProposedPull{Number: opened.Number, URL: opened.URL, Open: true}, nil
+}
+
+// Retire puts mark and under it reason at the top of the description of an
+// open pull request from branch, and closes it if closed. It reports false
+// and writes nothing if the pull request is no longer open or its description
+// already starts with mark, so the same notice is never written twice. A
+// number that GitHub does not list for the branch is refused. A description
+// that grows beyond MaxDescription loses its end.
+func (b Branches) Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error) {
+	pulls, err := b.Pulls(ctx, repository, branch)
+	if err != nil {
+		return false, err
+	}
+	index := slices.IndexFunc(pulls, func(pull ProposedPull) bool { return pull.Number == number })
+	if index < 0 {
+		return false, fmt.Errorf("%w: %d from %q", ErrNotOwnPull, number, branch)
+	}
+	if !pulls[index].Open || strings.HasPrefix(pulls[index].Description, mark) {
+		return false, nil
+	}
+	payload := map[string]string{"body": cut(mark+paragraph+reason+paragraph+pulls[index].Description, MaxDescription)}
+	if closed {
+		payload["state"] = stateClosed
+	}
+	var retired pullResponse
+	address := b.client.endpoint(nil, repositoryEndpoint(repository, "pulls", strconv.Itoa(number))...)
+	if err := b.client.write(ctx, repository, http.MethodPatch, address, payload, &retired); err != nil {
+		return false, fmt.Errorf("change pull request: %w", err)
+	}
+	if retired.Number != number || closed && retired.State != stateClosed {
+		return false, fmt.Errorf("change pull request: %w: GitHub answered with %d, %s", ErrIncomplete, retired.Number, retired.State)
+	}
+	return true, nil
+}
+
+func cut(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }

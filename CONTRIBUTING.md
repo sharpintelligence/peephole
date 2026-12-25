@@ -28,6 +28,14 @@ just render-tools    # prints the export line to run next
 
 Tests that send image files through the real Syft are skipped unless `PEEPHOLE_SYFT` is set (`just scan-tools` on Linux, or any Syft of the version in the `Dockerfile`).
 
+Tests that let the real uv judge the comparison of `uv.lock` files are skipped unless `PEEPHOLE_UV` is set. They run uv against a made-up index on a local test server and need a Python interpreter on the machine, which uv finds but never downloads. `mise install` gets the pinned uv for any system, and `just lock-tools` the one for Linux that CI uses:
+
+```sh
+export PEEPHOLE_UV="$(mise which uv)"
+```
+
+uv is a tool of the tests only. No image contains it.
+
 Tests that let GnuPG sign and judge OpenPGP signatures are skipped unless `PEEPHOLE_GPG` and `PEEPHOLE_GPGV` name `gpg` and `gpgv` by their full paths. Run them when you change which signatures or keys a [fix](docs/fixes.md#projects-that-sign-with-gpg) accepts. CI fails without them.
 
 `go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
@@ -81,3 +89,5 @@ helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for t
 The tools of `mise.toml` get pull requests from Renovate too, with the checksums in `mise.lock`. golangci-lint is also pinned in the CI workflow, and one pull request updates both. A test fails if the two versions differ, or if `mise.lock` was left behind. In that case run `mise lock` on the branch. Renovate updates the mise version in the CI workflow as well.
 
 Go is pinned in `mise.toml`, where Renovate updates it, and in the `golang` images of the `Dockerfile`, where Dependabot does. govulncheck checks the standard library of the first, and the published binaries contain that of the second, so a test fails until both have the same version. Neither bot updates both: add the other change, with the digest of the new image or with `mise lock`, to one of the two pull requests. `go.mod` has the lowest Go version that can build peephole and can stay as it is.
+
+uv is pinned in `mise.toml` as well and in the `Dockerfile`, with the checksums of the `.sha256` files of its release. One pull request updates both. The test job in CI fails until a person replaces the two `--checksum` values.

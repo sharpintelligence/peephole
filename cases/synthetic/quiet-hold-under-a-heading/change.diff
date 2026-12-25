@@ -1,0 +1,10 @@
+diff --git a/deploy/gatekeep.yaml b/deploy/gatekeep.yaml
+index 5a1b1d5..ff8774c 100644
+--- a/deploy/gatekeep.yaml
++++ b/deploy/gatekeep.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: gatekeep
+-          image: ghcr.io/acme-example/gatekeep:v1.5.3@sha256:1014e3f6526cdecbaaf1fa903b36f6ff5dd36024072960bd8858e1ddbcd12c46
++          image: ghcr.io/acme-example/gatekeep:v1.6.0@sha256:c27483448736a9318043705223b5f6402650523eaa8a2f9c46df9a3240ba84af

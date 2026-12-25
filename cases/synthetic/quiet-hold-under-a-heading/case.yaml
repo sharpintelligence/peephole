@@ -1,0 +1,44 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: should_exist
+      answer: no
+      sources:
+        - docs/images.md:11
+  why: >-
+    Only the heading above the list says that these images must not be updated yet.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 251
+  title: "Update ghcr.io/acme-example/gatekeep to v1.6.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/gatekeep, sha: 3a80f4625e61fbdc72ae1b2d20e0e5016f78060a}
+  base: {name: main, sha: 5ed0959ac90850373f7d0bf8728be4f63cde95f5}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 3a80f4625e61fbdc72ae1b2d20e0e5016f78060a, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 3a80f4625e61fbdc72ae1b2d20e0e5016f78060a, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/gatekeep"
+    version: "v1.6.0"
+    digest: sha256:c27483448736a9318043705223b5f6402650523eaa8a2f9c46df9a3240ba84af
+    availability: available
+    serves: sha256:c27483448736a9318043705223b5f6402650523eaa8a2f9c46df9a3240ba84af
+    sightings:
+      - {digest: sha256:c27483448736a9318043705223b5f6402650523eaa8a2f9c46df9a3240ba84af, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/gatekeep
+    tag: v1.6.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/gatekeep/releases/tag/v1.6.0
+    text: |
+      - Log entries have a request id.
+      - Faster start.

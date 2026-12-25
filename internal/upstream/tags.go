@@ -149,8 +149,9 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 }
 
 // keepOtherSuffixes adds the higher releases and the later builds whose suffix
-// has other numbers, behind those of the line, and their lines. A tag of two numbers with a
-// longer release has none, whether it moves with that or is apart from it.
+// has other numbers, behind those of the line, and their lines. A tag of two
+// numbers with a longer release has none, whether it moves with that or is
+// apart from it, and a tag of two numbers that the list shows to move is none.
 func keepOtherSuffixes(current string, listed []string, release *facts.Release) {
 	if !release.TagsListed {
 		return

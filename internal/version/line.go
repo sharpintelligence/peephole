@@ -27,6 +27,8 @@ var twoNumbersOrMore = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
 
 var pieces = regexp.MustCompile(`[^-+._]+`)
 
+var numbersAdded = regexp.MustCompile(`^([vV]?\d+\.\d+)(?:\.\d+)+(.*)$`)
+
 const anyNumber = "0"
 
 // line is what versions of the same release line share: how they start, how
@@ -152,8 +154,9 @@ func NewerInLine(current string, tags []string) []string {
 // lower, except for a build revision, which may start again. The same release
 // with any other number changed, such as 1.2.3-alpine3.23, is not newer, and
 // nothing is newer than a pre-release. A tag of two numbers has nothing newer
-// where NewerInLine has nothing for it because of another tag. The highest
-// release comes first, and of one release the suffix with the lowest numbers.
+// where NewerInLine has nothing for it because of another tag, and a tag of
+// two numbers that the list shows to move in the same way is not newer: it is
+// no release. The highest release comes first, and of one release the suffix with the lowest numbers.
 // All tags of the image have to be given at once.
 func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 	own, from, found := lineOf(current)
@@ -179,6 +182,10 @@ func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 		order := other.parsed.Compare(highest)
 		return order < 0 || order == 0 && (from.Compare(highest) < 0 || other.line.withAnyBuild() != laterBuilds)
 	})
+	if own.count == fewestComponents && len(others) > 0 {
+		moving := movingIn(tags)
+		others = slices.DeleteFunc(others, func(other release) bool { return moving.has(other.tag, other.line.suffix) })
+	}
 	slices.SortFunc(others, func(first, second release) int {
 		return cmp.Or(second.parsed.Compare(first.parsed), first.parsed.compareSuffix(second.parsed), strings.Compare(first.tag, second.tag))
 	})
@@ -301,13 +308,55 @@ func addsNumbers(current, suffix, tag string) bool {
 }
 
 func standsBehindVersion(current, suffix, tag string) bool {
+	ending, behind := endingBehindVersion(tag)
+	return behind && slices.Contains(endingsOf(current, suffix), ending)
+}
+
+// endingBehindVersion returns what stands in a tag behind a version of
+// nothing but numbers and a dash, such as 3.12-slim in 2.0.1-3.12-slim.
+func endingBehindVersion(tag string) (string, bool) {
+	front, ending, found := strings.Cut(tag, dash)
+	return ending, found && onlyNumbers.MatchString(front)
+}
+
+// endingsOf are the endings behind another version that show a move of
+// current: current itself, and current without its suffix, both without the v.
+func endingsOf(current, suffix string) []string {
 	whole := strings.TrimLeft(current, marks)
-	for _, ending := range []string{whole, strings.TrimSuffix(whole, suffix)} {
-		if front, found := strings.CutSuffix(tag, dash+ending); found && onlyNumbers.MatchString(front) {
-			return true
+	return []string{whole, strings.TrimSuffix(whole, suffix)}
+}
+
+// moving is what one reading of a list shows to move. beside has the tags of
+// two numbers for which showsMove finds a tag that adds numbers to them.
+// behind has every ending that stands behind another version.
+type moving struct {
+	beside, behind map[string]bool
+}
+
+// movingIn reads a list once, so that asking about many of its tags does not
+// read it once for each. For every tag that adds numbers to a tag of two it
+// asks showsMove about that shorter tag and this one alone.
+func movingIn(tags []string) moving {
+	found := moving{map[string]bool{}, map[string]bool{}}
+	for _, tag := range tags {
+		if ending, behind := endingBehindVersion(tag); behind {
+			found.behind[ending] = true
+		}
+		match := numbersAdded.FindStringSubmatch(tag)
+		if match == nil {
+			continue
+		}
+		shorter := match[1] + match[2]
+		if own, from, valid := lineOf(shorter); valid && showsMove(shorter, own, from, []string{tag}) {
+			found.beside[shorter] = true
 		}
 	}
-	return false
+	return found
+}
+
+// has reports what showsMove reports for a tag of two numbers and the list.
+func (m moving) has(current, suffix string) bool {
+	return m.beside[current] || slices.ContainsFunc(endingsOf(current, suffix), func(ending string) bool { return m.behind[ending] })
 }
 
 // TwoNumbers reports whether a version has a line and two numbers, such as 18.6.

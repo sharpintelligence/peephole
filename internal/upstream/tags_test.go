@@ -118,6 +118,14 @@ func TestAReleaseThatWentOnWithOtherNumbersInTheSuffixIsNewer(t *testing.T) {
 			[]string{"3.12-alpine3.22", "3.13-alpine3.22"},
 			"",
 		},
+		"two numbers beside a higher tag that moves": {
+			"3.12-alpine3.22", nil,
+			[]string{"3.13-alpine3.23", "3.13.1-alpine3.23", "3.14-alpine3.23", "3.11-alpine3.22"},
+			nil,
+			[]string{"3.14-alpine3.23"},
+			[]string{"3.11-alpine3.22", "3.12-alpine3.22", "3.13-alpine3.23", "3.14-alpine3.23"},
+			"",
+		},
 		"two numbers apart from their longer release": {
 			"3.12-alpine3.22", nil,
 			[]string{"3.12.4-alpine3.22", "3.13-alpine3.23", "3.14-alpine3.23", "3.13-alpine3.22"},

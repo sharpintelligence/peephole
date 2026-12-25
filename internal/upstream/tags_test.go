@@ -637,15 +637,15 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 		short, longer   string
 		amd, arm, riscv string
 	}
-	same := func(s story) []string {
-		s.Push(built, s.short, s.longer)
-		return nil
+	same := func(s story) (string, string) {
+		digest := s.Push(built, s.short, s.longer)
+		return digest, digest
 	}
-	different := func(s story) []string {
-		return []string{s.Push(old, s.short), s.Push(built, s.longer)}
+	different := func(s story) (string, string) {
+		return s.Push(old, s.short), s.Push(built, s.longer)
 	}
-	answering := func(status int) func(story) []string {
-		return func(s story) []string {
+	answering := func(status int) func(story) (string, string) {
+		return func(s story) (string, string) {
 			s.Fail(s.longer, status)
 			return same(s)
 		}
@@ -655,7 +655,7 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 	for name, test := range map[string]struct {
 		short, longer string
 		others        []string
-		push          func(story) []string
+		push          func(story) (string, string)
 		newer         []string
 		remembered    bool
 		unlisted      string
@@ -669,17 +669,13 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 		"other content, the same suffix":            {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), different, []string{"9.9-minimal", "9.8.20260525.0-minimal"}, true, "", false},
 		"other content than the highest of several": {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, different, []string{"9.1.20230215", "9.1.20221221", "9.1.20221123"}, true, "", false},
 		"the highest of several":                    {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, same, nil, false, "", false},
-		"every platform of the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) []string {
-			return []string{
-				pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}, [2]string{"linux/riscv64", s.riscv}),
-				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}),
-			}
+		"every platform of the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) (string, string) {
+			return pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}, [2]string{"linux/riscv64", s.riscv}),
+				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm})
 		}, nil, false, "", false},
-		"a platform fewer than the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) []string {
-			return []string{
-				pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}),
-				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}),
-			}
+		"a platform fewer than the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) (string, string) {
+			return pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}),
+				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm})
 		}, []string{"9.9", "9.8.20260525.0"}, true, "", false},
 		"a longer tag that the registry does not serve": {"9.8", "9.8.20260525.0", distribution, answering(http.StatusNotFound), nil, false, "names a tag that the registry does not serve", false},
 		"a longer tag that needs a login":               {"3.12", "3.12.2026.09.29.02", runtime, answering(http.StatusForbidden), nil, false, "does not let the content", false},
@@ -692,7 +688,10 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 			told := story{Registry: registry, short: test.short, longer: test.longer}
 			told.amd, told.arm, told.riscv = registry.Push(`{"layers":["amd"]}`), registry.Push(`{"layers":["arm"]}`), registry.Push(`{"layers":["riscv"]}`)
 			registry.Push(`{"layers":["others"]}`, test.others...)
-			asked := append([]string{"HEAD " + test.short, "HEAD " + test.longer}, prefixed("GET ", test.push(told))...)
+			asked := []string{"HEAD " + test.short, "HEAD " + test.longer}
+			if served, compared := test.push(told); served != compared {
+				asked = append(asked, "GET "+served, "GET "+compared)
+			}
 			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now })
 			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: test.short}, 0)
 			var newer []string
@@ -720,14 +719,6 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 			}
 		})
 	}
-}
-
-func prefixed(prefix string, names []string) []string {
-	var found []string
-	for _, name := range names {
-		found = append(found, prefix+name)
-	}
-	return found
 }
 
 // TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove has a
@@ -911,7 +902,7 @@ func TestWhatTheListSettlesNeedsNoContent(t *testing.T) {
 
 func recordedList(t *testing.T, name string) string {
 	t.Helper()
-	recorded, err := os.ReadFile(filepath.Join("..", "version", "testdata", name+".txt"))
+	recorded, err := os.ReadFile(filepath.Join("..", "version", "testdata", name+".txt")) //nolint:gosec // a recorded list
 	if err != nil {
 		t.Fatal(err)
 	}

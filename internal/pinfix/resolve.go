@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -20,8 +21,12 @@ const (
 	digestPrefix         = "sha256:"
 )
 
-// ErrMismatch means that two sources disagree about the SHA-256 of a download.
-var ErrMismatch = errors.New("the sources disagree about the checksum")
+var (
+	// ErrMismatch means that two sources disagree about the SHA-256 of a download.
+	ErrMismatch = errors.New("the sources disagree about the checksum")
+	// ErrAbsent means that an address has no file.
+	ErrAbsent = errors.New("answered 404")
+)
 
 // Releases reads releases and repositories that others publish.
 type Releases interface {
@@ -40,16 +45,21 @@ type Signatures interface {
 	Verify(file, signature []byte, repository, tag, branch string) (Signer, error)
 }
 
-// Resolver works out the checksums that belong to the new version.
+// Resolver works out the checksums that belong to the new version. Hosts
+// names, by host, the projects that publish their downloads outside GitHub.
 type Resolver struct {
 	Releases   Releases
 	Downloads  Downloads
 	Signatures Signatures
+	Hosts      map[string]Host
 }
 
 // Evidence is where the new SHA-256 of one pin comes from. Signer is nil if
 // the project does not sign its checksum file. GitHubDigest says whether
-// GitHub's own digest of the file was compared as well.
+// GitHub's own digest of the file was compared as well. Host is set for a
+// download outside GitHub: Download then names the release whose notes state
+// the sum, Notes is the address of those notes, and Checksums is a file on
+// the host.
 type Evidence struct {
 	Pin          Pin
 	Download     Download
@@ -57,6 +67,8 @@ type Evidence struct {
 	Checksums    github.Asset
 	Signer       *Signer
 	GitHubDigest bool
+	Host         string
+	Notes        string
 }
 
 // Resolution is a stale version with the evidence for each of its pins.
@@ -79,13 +91,16 @@ func (r Resolution) Sums() map[int]string {
 // the release's checksum file, in GitHub's digest of the file where GitHub
 // has one, and in the SHA-256 of the downloaded file itself. A signed checksum
 // file must verify, and the pinned sum must be the old release's for the old
-// download. credentialRepository is the watched repository whose
-// credential reads the release.
+// download. A download outside GitHub must come from a host in Hosts, and its
+// sum must be the same in the checksum files beside it, in the notes of the
+// project's release and in the downloaded file. No signature may be
+// found for it in the releases or on the host. credentialRepository is the
+// watched repository whose credential reads the release.
 func (r Resolver) Resolve(ctx context.Context, credentialRepository string, stale Stale) (Resolution, error) {
 	resolution := Resolution{Stale: stale}
 	releases := map[Download]github.Release{}
 	for _, pin := range stale.Pins {
-		evidence, err := r.resolvePin(ctx, credentialRepository, pin, releases)
+		evidence, err := r.resolvePin(ctx, credentialRepository, stale, pin, releases)
 		if err != nil {
 			return Resolution{}, fmt.Errorf("%s line %d: %w", stale.Path, pin.Line, err)
 		}
@@ -94,9 +109,14 @@ func (r Resolver) Resolve(ctx context.Context, credentialRepository string, stal
 	return resolution, nil
 }
 
-func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, pin Pin, releases map[Download]github.Release) (Evidence, error) {
+func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, stale Stale, pin Pin, releases map[Download]github.Release) (Evidence, error) {
 	download, err := ParseDownload(pin.URL)
 	if err != nil {
+		if host, file, hosted := ParseHosted(pin.URL); hosted == nil {
+			if project, known := r.Hosts[host]; known {
+				return r.resolveHosted(ctx, credentialRepository, stale, pin, hostedFile{host: host, name: file, project: project}, releases)
+			}
+		}
 		return Evidence{}, err
 	}
 	previous, err := ParseDownload(pin.Previous)
@@ -153,6 +173,181 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, p
 		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the checksum file has %s", ErrMismatch, download.Asset, actual, evidence.New)
 	}
 	return evidence, nil
+}
+
+type hostedFile struct {
+	host    string
+	name    string
+	project Host
+}
+
+// resolveHosted finds the new SHA-256 of a download on a host that
+// configuration ties to a GitHub repository. Nothing here is signed, so every
+// source is compared with every other: the notes of the project's releases
+// must name the old address with the pinned sum and the new address with the
+// new one, and the checksum files beside the download and the downloaded file
+// must agree with them. A signature for the file or its checksum files, in
+// either release or beside the download of either version, means no fix,
+// because none can be verified here. So does a checksum file for all
+// downloads in either release, which is not compared.
+func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string, stale Stale, pin Pin, file hostedFile, releases map[Download]github.Release) (Evidence, error) {
+	previousHost, previousName, err := ParseHosted(pin.Previous)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if previousHost != file.host {
+		return Evidence{}, fmt.Errorf("the download moved from %s to %s", previousHost, file.host)
+	}
+	if stale.From == stale.To || !strings.Contains(pin.URL, stale.To) || strings.ReplaceAll(pin.URL, stale.To, stale.From) != pin.Previous {
+		return Evidence{}, fmt.Errorf("%s differs from the old address by more than %s", pin.URL, stale.Variable)
+	}
+	current, before := Download{Repository: file.project.Repository, Asset: file.name}, Download{Repository: file.project.Repository, Asset: previousName}
+	if current.Tag, err = file.project.tagFor(stale.To); err != nil {
+		return Evidence{}, err
+	}
+	if before.Tag, err = file.project.tagFor(stale.From); err != nil {
+		return Evidence{}, err
+	}
+	old, err := r.release(ctx, credentialRepository, before, releases)
+	if err != nil {
+		return Evidence{}, fmt.Errorf("the release of the old version cannot be compared: %w", err)
+	}
+	if noted, err := NotesSum(old.Body, pin.Previous); err != nil || noted != pin.Sum {
+		return Evidence{}, fmt.Errorf("%w: the pinned sum is not the one the notes of release %s of %s name for %s", ErrMismatch, before.Tag, before.Repository, pin.Previous)
+	}
+	release, err := r.release(ctx, credentialRepository, current, releases)
+	if err != nil {
+		return Evidence{}, err
+	}
+	for _, published := range []struct {
+		release  github.Release
+		download Download
+	}{{release, current}, {old, before}} {
+		if combined, found := combinedChecksums(published.release.Assets); found {
+			return Evidence{}, fmt.Errorf("%w: release %s of %s has %s", ErrCombined, published.download.Tag, published.download.Repository, combined)
+		}
+	}
+	if signature, signed := signatureFor(release.Assets, current.Asset); signed {
+		return Evidence{}, fmt.Errorf("the project publishes the signature %s, and %w", signature, ErrHostedSignature)
+	}
+	if signature, signed := signatureFor(old.Assets, before.Asset); signed {
+		return Evidence{}, fmt.Errorf("%w: release %s has no signature for %s, and the release of the old version has %s", ErrSignature, current.Tag, current.Asset, signature)
+	}
+	evidence := Evidence{Pin: pin, Download: current, Host: file.host, Notes: release.URL}
+	if evidence.New, err = NotesSum(release.Body, pin.URL); err != nil {
+		return Evidence{}, err
+	}
+	if evidence.Checksums, err = r.hostedChecksums(ctx, pin.URL, current.Asset, evidence.New); err != nil {
+		return Evidence{}, err
+	}
+	if evidence.New == pin.Sum {
+		return Evidence{}, fmt.Errorf("%w: the release notes name the old sum for %s", ErrMismatch, current.Asset)
+	}
+	signature, err := r.hostedSignature(ctx, pin.URL)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if signature != "" {
+		return Evidence{}, fmt.Errorf("the project publishes the signature %s, and %w", signature, ErrHostedSignature)
+	}
+	if signature, err = r.hostedSignature(ctx, pin.Previous); err != nil {
+		return Evidence{}, err
+	}
+	if signature != "" {
+		return Evidence{}, fmt.Errorf("%w: %s has no signature beside it, and the old version has %s", ErrSignature, pin.URL, signature)
+	}
+	actual, err := r.Downloads.Digest(ctx, pin.URL, maxArtifactBytes)
+	if err != nil {
+		return Evidence{}, fmt.Errorf("download %s: %w", current.Asset, err)
+	}
+	if actual != evidence.New {
+		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the release notes have %s", ErrMismatch, current.Asset, actual, evidence.New)
+	}
+	return evidence, nil
+}
+
+// hostedChecksums reads the checksum files beside a download. A file the host
+// does not have is passed over, but one must exist, and each must hold the
+// sum that is wanted. It returns the first.
+func (r Resolver) hostedChecksums(ctx context.Context, address, name, want string) (github.Asset, error) {
+	var found []github.Asset
+	for _, suffix := range ownSuffixes {
+		content, err := r.Downloads.Fetch(ctx, address+suffix, maxChecksumFileBytes)
+		if errors.Is(err, ErrAbsent) {
+			continue
+		}
+		if err != nil {
+			return github.Asset{}, fmt.Errorf("download %s%s: %w", name, suffix, err)
+		}
+		listed, err := SumFor(content, name, true)
+		if err != nil {
+			return github.Asset{}, err
+		}
+		if listed != want {
+			return github.Asset{}, fmt.Errorf("%w: %s%s has %s, the release notes %s", ErrMismatch, name, suffix, listed, want)
+		}
+		found = append(found, github.Asset{Name: name + suffix, URL: address + suffix})
+	}
+	if len(found) == 0 {
+		return github.Asset{}, fmt.Errorf("%w beside %s", ErrNoChecksums, address)
+	}
+	return found[0], nil
+}
+
+// hostedSignature looks beside a download for a signature of it or of one of
+// its checksum files, whatever the kind, and returns the address of the first
+// it finds. A file the host does not have is passed over, and any other
+// failure is an error.
+func (r Resolver) hostedSignature(ctx context.Context, address string) (string, error) {
+	for _, target := range signedNames(address) {
+		_, err := r.Downloads.Fetch(ctx, target, maxBundleBytes)
+		if errors.Is(err, ErrAbsent) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("download %s: %w", target, err)
+		}
+		return target, nil
+	}
+	return "", nil
+}
+
+func signedNames(name string) []string {
+	var names []string
+	for _, target := range append([]string{""}, ownSuffixes...) {
+		for _, suffix := range slices.Concat(unverifiable, bundleSuffixes) {
+			names = append(names, name+target+suffix)
+		}
+	}
+	return names
+}
+
+// signatureFor finds a file of a release that signs a download, one of its
+// checksum files or a checksum file for all downloads, whatever the kind of
+// signature.
+func signatureFor(assets []github.Asset, name string) (string, bool) {
+	signed := signedNames(name)
+	for _, asset := range assets {
+		lower := strings.ToLower(asset.Name)
+		for _, suffix := range slices.Concat(unverifiable, bundleSuffixes) {
+			if strings.HasSuffix(lower, suffix) && hasSuffix(strings.TrimSuffix(lower, suffix), combinedSuffixes) {
+				return asset.Name, true
+			}
+		}
+		if slices.ContainsFunc(signed, func(candidate string) bool { return strings.EqualFold(asset.Name, candidate) }) {
+			return asset.Name, true
+		}
+	}
+	return "", false
+}
+
+func combinedChecksums(assets []github.Asset) (string, bool) {
+	for _, asset := range assets {
+		if hasSuffix(strings.ToLower(asset.Name), combinedSuffixes) {
+			return asset.Name, true
+		}
+	}
+	return "", false
 }
 
 // oldSumBelongs checks that the pinned sum is the one the old release has for

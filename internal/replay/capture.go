@@ -290,7 +290,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 
 func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) error {
 	checks, err := r.origin.GitHub.TimedChecks(ctx, request.Repository, r.document.PullRequest.Head.SHA)
-	if err != nil {
+	if errors.Is(err, github.ErrUnexplained) {
+		r.gap("GitHub did not say who set the failed statuses, so no explanation of them counts as the bot's own")
+	} else if err != nil {
 		return err
 	}
 	for _, check := range checks {

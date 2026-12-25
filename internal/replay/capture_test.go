@@ -340,6 +340,13 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 				return c.Checks[0] == replay.Check{Name: "test", AppID: 15368, State: facts.CheckPending}
 			},
 		},
+		"failed status set by nobody known": {
+			func(r recordedGitHub) {
+				r["/repos/acme/shop/commits/"+headCommit+"/status"] = object{"total_count": 1, "statuses": list{object{"id": 7, "context": "artifacts", "state": "failure", "description": "Not updated", "created_at": "2026-05-02T12:01:00Z"}}}
+			}, nil, "GitHub did not say who set the failed statuses", func(c *replay.Case) bool {
+				return slices.Contains(c.Checks, replay.Check{Name: "artifacts", State: facts.CheckFailed, Explanation: "Not updated"})
+			},
+		},
 		"base changed later": {
 			func(r recordedGitHub) {
 				r["/repos/acme/shop/issues/7/events"] = list{object{"event": "base_ref_changed", "created_at": "2026-05-06T13:00:00Z"}}

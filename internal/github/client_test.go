@@ -368,12 +368,12 @@ func TestOnlyAFailedCheckIsExplained(t *testing.T) {
 	unknown := answers()
 	delete(unknown, statuses)
 	want[5].CreatorID = 0
-	if checks, err := newClient(t, unknown).Checks(t.Context(), repository, head); err != nil || !slices.Equal(checks, want) {
+	if checks, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrUnexplained) || !errors.Is(err, github.ErrNotFound) || !slices.Equal(checks, want) {
 		t.Errorf("without the creators: checks = %+v, %v\nwant %+v", checks, err, want)
 	}
 	unknown[prefix+"/status"] = strings.Replace(unknown[prefix+"/status"], `"state":"success"`, `"state":"pending"`, 1)
-	if _, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrNotFound) {
-		t.Errorf("a pending status without the creators: %v, want ErrNotFound", err)
+	if _, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrNotFound) || errors.Is(err, github.ErrUnexplained) {
+		t.Errorf("a pending status without the creators: %v, want only ErrNotFound", err)
 	}
 }
 

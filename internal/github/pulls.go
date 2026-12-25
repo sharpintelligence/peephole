@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -324,17 +325,14 @@ type TimedCheck struct {
 
 // Checks lists every check run, commit status and workflow run of a commit.
 // Workflow runs are included because one that is queued or waiting for
-// permission has no check run yet.
+// permission has no check run yet. With ErrUnexplained the list is complete.
 func (c *Client) Checks(ctx context.Context, repository, sha string) ([]facts.Check, error) {
 	timed, err := c.TimedChecks(ctx, repository, sha)
-	if err != nil {
-		return nil, err
-	}
 	var checks []facts.Check
 	for _, check := range timed {
 		checks = append(checks, check.Check)
 	}
-	return checks, nil
+	return checks, err
 }
 
 // TimedChecks lists the same as Checks, with times.
@@ -343,15 +341,18 @@ func (c *Client) TimedChecks(ctx context.Context, repository, sha string) ([]Tim
 	if err != nil {
 		return nil, fmt.Errorf("list check runs: %w", err)
 	}
-	statuses, err := c.statuses(ctx, repository, sha)
-	if err != nil {
-		return nil, fmt.Errorf("list commit statuses: %w", err)
+	statuses, unexplained := c.statuses(ctx, repository, sha)
+	if unexplained != nil {
+		unexplained = fmt.Errorf("list commit statuses: %w", unexplained)
+		if !errors.Is(unexplained, ErrUnexplained) {
+			return nil, unexplained
+		}
 	}
 	workflows, err := c.workflowRuns(ctx, repository, sha)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
-	return append(append(runs, statuses...), workflows...), nil
+	return append(append(runs, statuses...), workflows...), unexplained
 }
 
 func complete(checks []TimedCheck, total int) error {
@@ -419,8 +420,12 @@ func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedC
 	}
 	pending := slices.ContainsFunc(checks, func(check TimedCheck) bool { return check.State == facts.CheckPending })
 	if pending || slices.ContainsFunc(checks, needsCreator) {
-		if err := c.creators(ctx, repository, sha, checks, ids); err != nil && pending {
+		err := c.creators(ctx, repository, sha, checks, ids)
+		if err != nil && pending {
 			return nil, err
+		}
+		if err != nil {
+			return checks, fmt.Errorf("%w: %w", ErrUnexplained, err)
 		}
 	}
 	return checks, nil

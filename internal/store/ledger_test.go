@@ -138,23 +138,9 @@ func happened(at time.Time, ago time.Duration) bool {
 func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 	t.Parallel()
 
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	for _, statement := range []string{
-		`ALTER TABLE soak_ledger DROP COLUMN last_seen_at, DROP COLUMN pushed_at, DROP COLUMN returned_at`,
-		`DROP TABLE checksum_log_heads, poll_results, git_tag_proofs, listed_lines, listed_tags, merge_answers, merge_requests`,
-		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
-		`ALTER TABLE pull_requests DROP COLUMN closed_at`,
-		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
-		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
-		`ALTER TABLE verdicts DROP COLUMN token_ids`,
-		fmt.Sprintf(`INSERT INTO soak_ledger VALUES ('docker', '', 'docker.io/library/web', '1.2.4', 'pinned', now() - interval '%d hours')`, int((9 * day).Hours())),
-	} {
-		if _, err := pool.Exec(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	migrateAgainFrom(t, database, pool, 4)
+	const newestMigrationWithoutSightings = 3
+	database, _ := upgradedFrom(t, newestMigrationWithoutSightings,
+		fmt.Sprintf(`INSERT INTO soak_ledger VALUES ('docker', '', 'docker.io/library/web', '1.2.4', 'pinned', now() - interval '%d hours')`, int((9*day).Hours())))
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})
 	if err != nil || !happened(seen.FirstSeenAt, 9*day) || !seen.LastSeenAt.Equal(seen.FirstSeenAt) {
 		t.Errorf("sightings = %+v, %v", seen, err)
@@ -164,21 +150,13 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 func TestAReturnFromBeforeItsColumnIsRecordedAtTheNextAnswer(t *testing.T) {
 	t.Parallel()
 
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	for _, statement := range []string{
-		`ALTER TABLE soak_ledger DROP COLUMN returned_at`,
+	const newestMigrationWithoutReturns = 24
+	database, _ := upgradedFrom(t, newestMigrationWithoutReturns,
 		fmt.Sprintf(`INSERT INTO soak_ledger VALUES
 			('docker', '', 'docker.io/library/web', '1.2.4', 'pinned', now() - interval '%[1]d hours', now() - interval '%[3]d hours'),
 			('docker', '', 'docker.io/library/web', '1.2.4', 'missing', now() - interval '%[2]d hours', now() - interval '%[2]d hours'),
 			('docker', '', 'docker.io/library/web', '1.2.5', 'pinned', now() - interval '%[1]d hours', now() - interval '%[3]d hours')`,
-			int((9 * day).Hours()), int((5 * day).Hours()), int((2 * day).Hours())),
-	} {
-		if _, err := pool.Exec(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	migrateAgainFrom(t, database, pool, 25)
+			int((9*day).Hours()), int((5*day).Hours()), int((2*day).Hours())))
 	for _, step := range []struct {
 		version         string
 		answered, since time.Duration

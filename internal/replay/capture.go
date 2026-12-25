@@ -269,6 +269,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if request.Policy.Names(request.Repository, facts.Go) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return gomodule.Reads(file.Path) }) {
 		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
 	}
+	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
+		return errors.New("it changes a workflow whose actions the policy allows, and capture cannot record what GitHub said about them; write the case by hand")
+	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/chartimage"
+	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -24,16 +25,18 @@ const (
 var errNotRecorded = errors.New("not recorded in the case")
 
 // playback answers everything peephole asks about a change from the case. It
-// never reaches a network. Modules looks up Go modules in the services the
-// case records, and asksModules says that the policy has a rule for them, so
+// never reaches a network. Resolver looks up Go modules in the services the
+// case records and GitHub Actions in what it records of their repositories.
+// asksModules and asksActions say that the policy has a rule for them, so
 // that what the case records of them has to be asked for.
 type playback struct {
 	recorded    *Case
 	used        map[string]bool
 	missing     []string
 	ledger      map[facts.UpdateKey][]facts.LedgerEntry
-	modules     *upstream.Resolver
+	resolver    *upstream.Resolver
 	asksModules bool
+	asksActions bool
 }
 
 func newPlayback(recorded *Case) *playback {
@@ -49,12 +52,12 @@ func (p *playback) lacks(format string, values ...any) error {
 // complaint names what was asked for and not recorded, or recorded and never
 // asked for. Either means that the case does not describe its change. The
 // spared release notes may go unread. Under a policy without a rule for Go
-// modules nobody asks about them, so what the case records of them is left
-// alone.
+// modules or for actions nobody asks about them, so what the case records of
+// them is left alone.
 func (p *playback) complaint(spared ...ReleaseNote) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
-		if !p.used[releaseKey(index)] && (release.Datasource != facts.Go || p.asksModules) {
+		if !p.used[releaseKey(index)] && p.asksAbout(release.Datasource) {
 			problems = append(problems, fmt.Sprintf("the change does not move to %s %s, which releases lists", release.Package, release.Version))
 		}
 	}
@@ -66,6 +69,9 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 	if p.asksModules {
 		problems = append(problems, p.unasked()...)
 	}
+	if p.asksActions {
+		problems = append(problems, p.unaskedActions()...)
+	}
 	for _, note := range p.unread() {
 		if !slices.Contains(spared, note) {
 			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
@@ -75,6 +81,19 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 		return nil
 	}
 	return errors.New(strings.Join(problems, "; "))
+}
+
+// asksAbout reports whether anything is asked about updates of a datasource
+// under the policy of the replay.
+func (p *playback) asksAbout(datasource facts.Datasource) bool {
+	switch datasource {
+	case facts.Go:
+		return p.asksModules
+	case facts.GitHubActions:
+		return p.asksActions
+	default:
+		return true
+	}
 }
 
 // unread lists the recorded release notes that nothing asked for.
@@ -179,8 +198,12 @@ func (p *playback) Checks(context.Context, string, string) ([]facts.Check, error
 }
 
 // find returns what the case says about the version an update moves to. For a
-// Go module that is only what peephole saw before, and nothing if it is new.
+// Go module or an action that is only what peephole saw before, and nothing if
+// it is new. The ledger also asks what it saw behind the name of an action.
 func (p *playback) find(update facts.Update) (Release, error) {
+	if update.Datasource == facts.GitHubActions && update.NewVersion == controller.RepositoryVersion {
+		return p.seenBehind(update.Package), nil
+	}
 	for index, release := range p.recorded.Releases {
 		same := release.Datasource == update.Datasource && release.Package == update.Package && release.Version == update.NewVersion
 		if same && (release.Digest == "" || release.Digest == update.NewDigest) {
@@ -188,7 +211,7 @@ func (p *playback) find(update facts.Update) (Release, error) {
 			return release, nil
 		}
 	}
-	if update.Datasource == facts.Go {
+	if _, inFiles := recordedInFiles[update.Datasource]; inFiles {
 		return Release{}, nil
 	}
 	return Release{}, p.lacks("releases has no entry for %s %s %s %s", update.Datasource, update.Package, update.NewVersion, update.NewDigest)
@@ -199,8 +222,8 @@ func (p *playback) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if err != nil {
 		return facts.Release{Availability: facts.Unreachable}, err
 	}
-	if update.Datasource == facts.Go {
-		return p.modules.Resolve(ctx, update, maxAge)
+	if _, inFiles := recordedInFiles[update.Datasource]; inFiles {
+		return p.resolver.Resolve(ctx, update, maxAge)
 	}
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
@@ -292,11 +315,26 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Repository(_ context.Context, _, source string) (github.Repository, error) {
+// Repository says whether a release source is public. One that is recorded as
+// the repository of an action is what its repository.yaml says.
+func (p *playback) Repository(ctx context.Context, _, source string) (github.Repository, error) {
+	if p.recordsAction(source) {
+		return actionAnswers{answers: p}.Repository(ctx, source)
+	}
 	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
-func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]github.Tag, error) {
+func (p *playback) recordsAction(source string) bool {
+	_, recorded := p.recorded.actions.repositories[strings.ToLower(source)]
+	return recorded
+}
+
+// Tags lists the tags of a release source: those of its release notes and its
+// bare tags, or for the repository of an action those of its repository.yaml.
+func (p *playback) Tags(ctx context.Context, _, source, prefix string) ([]github.Tag, error) {
+	if p.recordsAction(source) {
+		return actionAnswers{answers: p}.Tags(ctx, source, prefix)
+	}
 	var tags []github.Tag
 	add := func(repository, tag string) {
 		if repository == source && strings.HasPrefix(tag, prefix) {
@@ -317,6 +355,11 @@ func (p *playback) Release(_ context.Context, _, source, tag string) (github.Rel
 		if note.Repository == source && note.Tag == tag {
 			p.used[noteKey(source, tag)] = true
 			return github.Release{Tag: note.Tag, PublishedAt: &note.PublishedAt, URL: note.URL, Body: note.Text}, nil
+		}
+	}
+	if recorded, known := p.recorded.actions.repositories[strings.ToLower(source)]; known {
+		if _, released := recorded.release(tag); released {
+			return github.Release{}, p.lacks("release_notes has no entry for %s %s, which %s lists as a release", source, tag, repositoryPath(recorded.name))
 		}
 	}
 	return github.Release{}, github.ErrNotFound

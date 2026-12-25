@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/advisory"
-	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -187,20 +187,20 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
-		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
-	}
 	modules, err := newGoClients(answers)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
-	answers.modules, answers.asksModules = modules.releases, rules.Names(pull.Repository, facts.Go)
+	answers.resolver, answers.asksModules, answers.asksActions = modules.releases, rules.Names(pull.Repository, facts.Go), rules.Names(pull.Repository, facts.GitHubActions)
 	logger := slog.New(slog.DiscardHandler)
+	gitHub := actionAnswers{answers: answers}
+	definitions := &action.Enricher{GitHub: gitHub}
+	advisories := &action.Advisories{Database: gitHub, Now: func() time.Time { return recorded.AsOf }}
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers,
-		Enrichers: []controller.Enricher{modules.vulnerabilities, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
+		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers, Inner: definitions,
+		Enrichers: []controller.Enricher{modules.vulnerabilities, definitions, advisories, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err

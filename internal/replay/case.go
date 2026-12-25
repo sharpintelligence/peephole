@@ -41,6 +41,14 @@ var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
+// recordedInFiles names, for the datasources whose answers are files of the
+// case, what an update of it moves and the directory of those files. A release
+// of one only says what peephole saw before.
+var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
+	facts.Go:            {"a Go module", GoName},
+	facts.GitHubActions: {"a GitHub Action", ActionsName},
+}
+
 // saysNothing are reasons about a missing or unfinished input. They would hold
 // any update, so a case cannot rest on them alone.
 var saysNothing = []policy.Code{
@@ -65,6 +73,10 @@ type Case struct {
 	// record of each version in the checksum database.
 	services map[string]string
 	sums     map[module.Version]string
+	// actionFiles are the files below ActionsName by their path there, and
+	// actions what they say.
+	actionFiles map[string]string
+	actions     actionRecords
 }
 
 // LoadAll reads the cases below a directory, or only the named ones.
@@ -161,6 +173,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if err := c.readServices(directory); err != nil {
 		return err
 	}
+	if err := c.readActions(directory); err != nil {
+		return err
+	}
 	recorded, err := readFiles(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
@@ -199,6 +214,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if len(c.services) > 0 {
 		parts = append(parts, []byte(fmt.Sprint(c.services)))
 	}
+	if len(c.actionFiles) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.actionFiles)))
+	}
 	c.Digest = digestOf(parts...)
 	return nil
 }
@@ -231,7 +249,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, ActionsName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -430,10 +448,10 @@ func (c *Case) historyProblems(found *problemList) {
 }
 
 func (r Release) problems(found *problemList) {
-	if r.Datasource == facts.Go {
+	if files, inFiles := recordedInFiles[r.Datasource]; inFiles {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
-		found.require(r.Package != "" && r.Version != "", "releases: a Go module needs package and version")
-		found.require(reflect.DeepEqual(r, seen), "releases: %s is a Go module, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, GoName)
+		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
 		return
 	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)

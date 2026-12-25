@@ -25,8 +25,12 @@ const (
 	maxRememberedDiffs = 1000
 	maxLeftBehindBytes = 256 << 10
 	maxLeftBehindLines = 100
-	theRepository      = "(repository)"
 )
+
+// RepositoryVersion is the name under which the ledger keeps the number of the
+// repository of an action, next to the versions of the action. No version can
+// have it.
+const RepositoryVersion = "(repository)"
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
 var errMoved = errors.New("the pull request changed while it was examined")
@@ -521,7 +525,7 @@ func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 		return nil
 	}
 	repository := facts.Update{
-		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: theRepository,
+		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: RepositoryVersion,
 		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
 	}
 	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {

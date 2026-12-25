@@ -40,7 +40,7 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `forgejo` | Reads the repository, tags and releases of a [release source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), without credentials |
 | `runnerapi` | HTTP interface for runners |
 | `merger` | Asks doorstep to [merge](merging.md) and sorts its answers |
-| `pinfix` | Finds checksums an update left behind, works out the new ones from the release's signed checksum file, and proposes the [fix](fixes.md) |
+| `pinfix` | Finds checksums an update left behind, works out the new ones from the checksum file its project published, and proposes the [fix](fixes.md) |
 | `runner` | Reference runner behind `peephole run-reviewer` |
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts. All writes go through one function, which refuses when a newer build has [migrated the database](configuration.md#database) |

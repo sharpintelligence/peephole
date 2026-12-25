@@ -17,7 +17,8 @@ var botBranchPrefixes = []string{"renovate/", "dependabot/"}
 
 // Fixes says in which repositories peephole opens pull requests that fix an
 // update, on which branches, and with which credential. It does nothing
-// unless Enabled is set.
+// unless Enabled is set. Hosts names, by host, the projects that publish
+// their downloads outside GitHub.
 type Fixes struct {
 	Enabled      bool                     `yaml:"enabled"`
 	Repositories []string                 `yaml:"repositories"`
@@ -25,6 +26,7 @@ type Fixes struct {
 	APIURL       string                   `yaml:"api_url"`
 	GitHub       FixCredentials           `yaml:"github"`
 	Pins         map[string][]pinfix.Rule `yaml:"pins"`
+	Hosts        map[string]pinfix.Host   `yaml:"hosts"`
 }
 
 // FixCredentials are a second GitHub credential, which can write. They are
@@ -76,6 +78,7 @@ func (f Fixes) problems(watched map[string]bool) []string {
 		require(!seen[name], "fixes.repositories: %q is listed twice", repository)
 		seen[name] = true
 	}
+	found = append(found, f.hostProblems()...)
 	found = append(found, f.pinProblems(seen)...)
 	credentials := f.GitHub
 	configured := len(slices.DeleteFunc([]bool{credentials.TokenFile != "", credentials.App != nil, credentials.TokenEndpoint != nil}, func(set bool) bool { return !set }))
@@ -85,6 +88,19 @@ func (f Fixes) problems(watched map[string]bool) []string {
 	if f.Enabled {
 		require(len(f.Repositories) > 0, "fixes.enabled needs fixes.repositories")
 		require(configured == 1, "fixes.enabled needs fixes.github, a credential of its own that can write")
+	}
+	return found
+}
+
+func (f Fixes) hostProblems() []string {
+	var found []string
+	for _, host := range slices.Sorted(maps.Keys(f.Hosts)) {
+		if !pinfix.ValidHost(host) {
+			found = append(found, fmt.Sprintf("fixes.hosts: %q must be a host name in lowercase, without a port, other than github.com", host))
+		}
+		if err := f.Hosts[host].Validate(); err != nil {
+			found = append(found, fmt.Sprintf("fixes.hosts: %s: %v", host, err))
+		}
 	}
 	return found
 }
@@ -100,6 +116,11 @@ func (f Fixes) pinProblems(fixing map[string]bool) []string {
 			if err := rule.Validate(); err != nil {
 				found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %v", repository, index+1, err))
 				continue
+			}
+			for _, host := range rule.Hosts() {
+				if _, listed := f.Hosts[host]; !listed {
+					found = append(found, fmt.Sprintf("fixes.pins: %s: entry %d: %s is not listed in fixes.hosts", repository, index+1, host))
+				}
 			}
 			for _, key := range append([]string{rule.Version}, slices.Collect(maps.Keys(rule.Checksums))...) {
 				name := strings.ToLower(repository) + " " + rule.File + " " + key

@@ -223,14 +223,14 @@ func attacks() []attack {
 			return swap(t, lock, line, line+line)
 		}},
 		{threat: "T2", uv: onlyLocks, fails: "404 Not Found", name: "a wheel under another spelling of its name, which the index does not have", index: true, change: replace(globWheel, publicIndex+"/packages/Acme.Example_Glob-3.4.1-py3-none-any.whl")},
-		{threat: "T2", uv: refuses, name: "a wheel whose name is written with hyphens, which the index does not have", index: true, change: replace(globWheel, publicIndex+"/packages/acme-example-glob-3.4.1-py3-none-any.whl")},
+		{threat: "T2", uv: refuses, fails: "as wheel filename", name: "a wheel whose name is written with hyphens, which the index does not have", index: true, change: replace(globWheel, publicIndex+"/packages/acme-example-glob-3.4.1-py3-none-any.whl")},
 		{threat: "T2", uv: accepts, name: "the wheel of a project whose name only looks alike, with its hash", problem: wrongName, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			sum := sha256.Sum256(onlyElsewhere(t)[alikeWheel])
 			lock = inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
 			return swap(t, lock, globWheel, alikeWheel)
 		}},
-		{threat: "T2", uv: refuses, name: "the wheel of another project", moved: []string{glob + " 3.4.1", brace + " 2.1.0"}, problem: wrongName, change: func(t *testing.T, lock string) string {
+		{threat: "T2", uv: refuses, fails: "inconsistent version (2.1.0)", name: "the wheel of another project", moved: []string{glob + " 3.4.1", brace + " 2.1.0"}, problem: wrongName, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return swap(t, lock, lineOf(t, lock, globWheel), lineOf(t, lock, "acme_example_brace-2.1.0-py3-none-any.whl"))
 		}},
@@ -248,7 +248,7 @@ func attacks() []attack {
 		{threat: "T3", name: "a directory of the repository", problem: notHarmless, change: globSource(`directory = "vendor/glob"`)},
 		{threat: "T3", name: "an editable directory", problem: notHarmless, change: globSource(`editable = "vendor/glob"`)},
 		{threat: "T4", name: "a version that its wheel does not have", uv: refuses, problem: "is not named acme_example_glob-3.4.2-", change: replace(`version = "3.4.1"`, `version = "3.4.2"`)},
-		{threat: "T4", uv: refuses, name: "the wheel of another version", problem: wrongName, change: func(t *testing.T, lock string) string {
+		{threat: "T4", uv: refuses, fails: "inconsistent version (3.4.0)", name: "the wheel of another version", problem: wrongName, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return swap(t, lock, lineOf(t, lock, globWheel), lineOf(t, lockOf(t, attacked, oldLocked...), "acme_example_glob-3.4.0-py3-none-any.whl"))
 		}},

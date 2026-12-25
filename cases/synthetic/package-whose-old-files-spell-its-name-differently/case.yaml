@@ -1,0 +1,28 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    A minor release of a package whose old release names its files as its publisher wrote the name,
+    in capital letters and with a dot, and whose new release names them in the normalised form. Both
+    are names pypi.org takes for this one project, so the wheels of the two releases are compared by
+    their tags and pypi.org is asked about the new files. It states them, they are older than the soak
+    and no vulnerability is known. No release notes of packages are collected yet, so a person looks.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 318
+  title: "Update dependency acme-example-spelt to v1.1.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-spelt, sha: 6a33bcf897068de9c3d7f1f117b96631252a3589}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 6a33bcf897068de9c3d7f1f117b96631252a3589, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 6a33bcf897068de9c3d7f1f117b96631252a3589, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

@@ -15,7 +15,7 @@ Two things have to be decided, and both are expensive to change. The first is th
 
 A case may have a directory `go` that holds what the three services served, each in the layout of the service:
 
-- `go/proxy/<module path>/@v/list`, `<version>.info` and `<version>.mod`, as a module proxy serves them, with the path and version escaped the same way;
+- `go/proxy/<module path>/@v/list`, `<version>.info` and `<version>.mod`, and `go/proxy/<module path>/@latest` for a module without a tagged version, as a module proxy serves them, with the path and version escaped the same way;
 - `go/sums`, the records of the checksum database, written as the lines of a `go.sum` file, with both lines of every version;
 - `go/vulnerabilities/index/db.json`, `index/modules.json` and `ID/<id>.json`, as the vulnerability database serves them.
 

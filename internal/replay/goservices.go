@@ -30,6 +30,7 @@ const (
 	vulnerabilityDirectory = "vulnerabilities/"
 	versionsDirectory      = "/@v/"
 	versionList            = "list"
+	latestVersion          = "/@latest"
 	infoSuffix             = ".info"
 	moduleFileSuffix       = ".mod"
 	entrySuffix            = ".json"
@@ -230,7 +231,8 @@ func readServices(files map[string]string, asOf time.Time) (map[module.Version]s
 }
 
 type datedEntry struct {
-	Modified time.Time `json:"modified"`
+	Modified  time.Time  `json:"modified"`
+	Withdrawn *time.Time `json:"withdrawn"`
 }
 
 type datedModule struct {
@@ -270,11 +272,20 @@ func datesIn(name, content string) ([]time.Time, error) {
 	var dates []time.Time
 	for _, entry := range entries {
 		dates = append(dates, entry.Modified)
+		if entry.Withdrawn != nil {
+			dates = append(dates, *entry.Withdrawn)
+		}
 	}
 	return dates, nil
 }
 
 func datesInProxy(name, content string) ([]time.Time, error) {
+	if escaped, isLatest := strings.CutSuffix(name, latestVersion); isLatest {
+		if _, err := module.UnescapePath(escaped); err != nil {
+			return nil, errStrangeFile
+		}
+		return dateOfVersion(content)
+	}
 	escaped, file, found := strings.Cut(name, versionsDirectory)
 	path, err := module.UnescapePath(escaped)
 	if !found || err != nil {
@@ -297,6 +308,10 @@ func datesInProxy(name, content string) ([]time.Time, error) {
 	if !isInfo {
 		return nil, nil
 	}
+	return dateOfVersion(content)
+}
+
+func dateOfVersion(content string) ([]time.Time, error) {
 	var info datedVersion
 	if err := json.Unmarshal([]byte(content), &info); err != nil {
 		return nil, err

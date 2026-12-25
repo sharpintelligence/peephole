@@ -209,6 +209,7 @@ If the policy has a rule for Go modules in the repository, a change of `go.mod` 
 | `proxy/<module>/@v/list` | The versions of a module, as `https://proxy.golang.org/<module>/@v/list` serves them |
 | `proxy/<module>/@v/<version>.info` | The date of a version, as the proxy serves it |
 | `proxy/<module>/@v/<version>.mod` | The `go.mod` file of a version |
+| `proxy/<module>/@latest` | The latest version of a module that has no tagged version, as the proxy serves it. It is asked for only if `list` names no version. |
 | `sums` | What the checksum database has, written as the lines of a `go.sum` file. Each version needs both of its lines: the hash of its content and the hash of its `go.mod` file. |
 | `vulnerabilities/index/db.json`, `vulnerabilities/index/modules.json` | The state and the list of modules of `https://vuln.go.dev`. The list may be cut down to the modules of the case, as long as its newest entry has the date in `db.json`. |
 | `vulnerabilities/ID/<id>.json` | Each entry that the list names for a module the change moves |
@@ -225,7 +226,7 @@ go/vulnerabilities/index/db.json
 go/vulnerabilities/index/modules.json
 ```
 
-Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. No date in these files may be after `as_of`. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
+Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
 
 An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
 

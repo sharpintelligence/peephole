@@ -28,6 +28,14 @@ const (
 	listOfModules  = "go/vulnerabilities/index/modules.json"
 	knownEntry     = "go/vulnerabilities/ID/GO-0000-0002.json"
 	afterTheCase   = "2026-05-21T00:00:00Z"
+	latestOfQuill  = "go/proxy/" + quill + "/@latest"
+	latestIsTheNew = `{"Version": "v1.4.3", "Time": "2026-05-01T09:30:00Z"}`
+)
+
+var (
+	noVersions      = change{file: quillFiles + "list", replacement: "\n"}
+	movedBase       = change{replay.CaseName, "base: {name: main,", "base: {name: main, moved_to: " + laterBase + ","}
+	movedModuleFile = change{file: replay.MovedName + "/go.mod", replacement: "module github.com/acme/other\n"}
 )
 
 // change is one edit of a copied case: a text replaced in a file, a file
@@ -57,26 +65,34 @@ func TestAModuleCaseRecordsExactlyWhatTheServicesAreAsked(t *testing.T) {
 		return string(readFile(t, filepath.Join(syntheticCases, name, "go/sums")))
 	}
 	for name, test := range map[string]struct {
-		from   string
-		change change
-		want   []string
+		from    string
+		changes []change
+		want    []string
 	}{
-		"date of the version not recorded":                   {moduleCase, change{file: quillFiles + "v1.4.3.info"}, []string{quillFiles + "v1.4.3.info is asked for and not there"}},
-		"go.mod of the old version not recorded":             {moduleCase, change{file: quillFiles + "v1.4.2.mod"}, []string{quillFiles + "v1.4.2.mod is asked for and not there"}},
-		"list of versions not recorded":                      {moduleCase, change{file: quillFiles + "list"}, []string{quillFiles + "list is asked for and not there"}},
-		"state of the vulnerability data not recorded":       {moduleCase, change{file: stateOfTheData}, []string{stateOfTheData + " is asked for and not there"}},
-		"vulnerability not recorded":                         {vulnerableCase, change{file: knownEntry}, []string{knownEntry + " is asked for and not there"}},
-		"hashes not recorded":                                {replacedCase, change{"go/sums", sums(t, moduleCase), ""}, []string{"go/sums has no hashes of " + quill + "@v1.4.3"}},
-		"go.mod nobody reads":                                {moduleCase, change{file: quillFiles + "v1.4.1.mod", replacement: "module " + quill + "\n"}, []string{"nothing asks for " + quillFiles + "v1.4.1.mod"}},
-		"hashes nobody looks up":                             {moduleCase, change{"go/sums", quill + " v1.4.3 ", otherHashes + quill + " v1.4.3 "}, []string{"nothing asks for the hashes of " + quill + "@v1.4.1 in go/sums"}},
-		"vulnerability nobody opens":                         {moduleCase, change{file: "go/vulnerabilities/ID/GO-0000-0009.json", replacement: `{"id": "GO-0000-0009", "modified": "2026-03-01T00:00:00Z"}`}, []string{"nothing asks for go/vulnerabilities/ID/GO-0000-0009.json"}},
-		"sightings of a version the change does not move to": {moduleCase, change{replay.CaseName, "version: v1.4.3", "version: v1.4.9"}, []string{"the change does not move to " + quill + " v1.4.9"}},
+		"date of the version not recorded":                   {moduleCase, []change{{file: quillFiles + "v1.4.3.info"}}, []string{quillFiles + "v1.4.3.info is asked for and not there"}},
+		"go.mod of the old version not recorded":             {moduleCase, []change{{file: quillFiles + "v1.4.2.mod"}}, []string{quillFiles + "v1.4.2.mod is asked for and not there"}},
+		"list of versions not recorded":                      {moduleCase, []change{{file: quillFiles + "list"}}, []string{quillFiles + "list is asked for and not there"}},
+		"state of the vulnerability data not recorded":       {moduleCase, []change{{file: stateOfTheData}}, []string{stateOfTheData + " is asked for and not there"}},
+		"vulnerability not recorded":                         {vulnerableCase, []change{{file: knownEntry}}, []string{knownEntry + " is asked for and not there"}},
+		"hashes not recorded":                                {replacedCase, []change{{"go/sums", sums(t, moduleCase), ""}}, []string{"go/sums has no hashes of " + quill + "@v1.4.3"}},
+		"go.mod nobody reads":                                {moduleCase, []change{{file: quillFiles + "v1.4.1.mod", replacement: "module " + quill + "\n"}}, []string{"nothing asks for " + quillFiles + "v1.4.1.mod"}},
+		"hashes nobody looks up":                             {moduleCase, []change{{"go/sums", quill + " v1.4.3 ", otherHashes + quill + " v1.4.3 "}}, []string{"nothing asks for the hashes of " + quill + "@v1.4.1 in go/sums"}},
+		"vulnerability nobody opens":                         {moduleCase, []change{{file: "go/vulnerabilities/ID/GO-0000-0009.json", replacement: `{"id": "GO-0000-0009", "modified": "2026-03-01T00:00:00Z"}`}}, []string{"nothing asks for go/vulnerabilities/ID/GO-0000-0009.json"}},
+		"sightings of a version the change does not move to": {moduleCase, []change{{replay.CaseName, "version: v1.4.3", "version: v1.4.9"}}, []string{"the change does not move to " + quill + " v1.4.9"}},
+		"latest version not recorded":                        {moduleCase, []change{noVersions}, []string{latestOfQuill + " is asked for and not there"}},
+		"latest version nobody asks for":                     {moduleCase, []change{{file: latestOfQuill, replacement: latestIsTheNew}}, []string{"nothing asks for " + latestOfQuill}},
+		"merge not known, date of the version not recorded":  {moduleCase, []change{movedBase, movedModuleFile, {file: quillFiles + "v1.4.3.info"}}, []string{quillFiles + "v1.4.3.info is asked for and not there"}},
+		"merge not known, state of the data not recorded":    {moduleCase, []change{movedBase, movedModuleFile, {file: stateOfTheData}}, []string{stateOfTheData + " is asked for and not there"}},
+		"merge not known, go.mod nobody reads":               {moduleCase, []change{movedBase, movedModuleFile, {file: quillFiles + "v1.4.1.mod", replacement: "module " + quill + "\n"}}, []string{"nothing asks for " + quillFiles + "v1.4.1.mod"}},
+		"merge not known, sightings of another version":      {moduleCase, []change{movedBase, movedModuleFile, {replay.CaseName, "version: v1.4.3", "version: v1.4.9"}}, []string{"the change does not move to " + quill + " v1.4.9"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, test.from)
-			test.change.apply(t, directory)
+			for _, change := range test.changes {
+				change.apply(t, directory)
+			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
 				t.Fatal(err)
@@ -89,6 +105,43 @@ func TestAModuleCaseRecordsExactlyWhatTheServicesAreAsked(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %v, want %q", err, want)
 				}
+			}
+		})
+	}
+}
+
+// TestAModuleCaseReplaysWhereTheStrictChecksCouldBeSkipped replays complete
+// cases on the two paths that once went unchecked or could not be recorded: a
+// base that moved so that the merge is not known, where the release notes are
+// the only thing nobody reads, and a module without a tagged version, whose
+// latest version the proxy names.
+func TestAModuleCaseReplaysWhereTheStrictChecksCouldBeSkipped(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		changes []change
+		want    []policy.Code
+	}{
+		"merge not known":   {[]change{movedBase, movedModuleFile}, []policy.Code{policy.BaseChanged}},
+		"no tagged version": {[]change{noVersions, {file: latestOfQuill, replacement: latestIsTheNew}}, []policy.Code{policy.TagsUnlisted}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, moduleCase)
+			for _, change := range test.changes {
+				change.apply(t, directory)
+			}
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) {
+				t.Errorf("codes = %v, want %v", codes, test.want)
 			}
 		})
 	}
@@ -112,7 +165,10 @@ func TestLoadRefusesServiceFilesThatNoServiceHasOrThatAreFromLater(t *testing.T)
 		"vulnerability from later":           {vulnerableCase, change{knownEntry, "2026-05-15T00:00:00Z", afterTheCase}, knownEntry + ": has a date after as_of"},
 		"file of no service":                 {moduleCase, change{file: "go/notes.txt", replacement: "x"}, "go/notes.txt: does not belong to a case"},
 		"content of a version":               {moduleCase, change{file: quillFiles + "v1.4.3.zip", replacement: "x"}, "v1.4.3.zip: does not belong to a case"},
-		"the latest version":                 {moduleCase, change{file: "go/proxy/" + quill + "/@latest", replacement: "{}"}, "@latest: does not belong to a case"},
+		"latest version from later":          {moduleCase, change{file: latestOfQuill, replacement: `{"Version": "v1.4.3", "Time": "` + afterTheCase + `"}`}, "@latest: has a date after as_of"},
+		"latest version that is no JSON":     {moduleCase, change{file: latestOfQuill, replacement: "soon"}, "@latest: invalid character"},
+		"latest version of no module path":   {moduleCase, change{file: "go/proxy/github.com/Acme/quill/@latest", replacement: "{}"}, "@latest: does not belong to a case"},
+		"vulnerability withdrawn later":      {vulnerableCase, change{knownEntry, `"modified": "2026-05-15T00:00:00Z",`, `"modified": "2026-05-15T00:00:00Z", "withdrawn": "` + afterTheCase + `",`}, knownEntry + ": has a date after as_of"},
 		"go.mod of no version":               {moduleCase, change{file: quillFiles + "latest.mod", replacement: "x"}, "latest.mod: is of no version of the module"},
 		"module path that is not escaped":    {moduleCase, change{file: "go/proxy/github.com/Acme/quill/@v/list", replacement: "x"}, "/@v/list: does not belong to a case"},
 		"vulnerability in a directory":       {moduleCase, change{file: "go/vulnerabilities/ID/a/b.json", replacement: "{}"}, "ID/a/b.json: does not belong to a case"},

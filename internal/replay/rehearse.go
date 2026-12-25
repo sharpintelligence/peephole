@@ -67,11 +67,15 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	var unused []ReleaseNote
-	if err == nil && prepared.Unknown == "" {
-		if otherPolicy {
-			unused = notOfAnySource(answers.unread(), snapshot, rules)
+	if err == nil {
+		spared := answers.unread()
+		if prepared.Unknown == "" {
+			if otherPolicy {
+				unused = notOfAnySource(spared, snapshot, rules)
+			}
+			spared = unused
 		}
-		err = answers.complaint(unused...)
+		err = answers.complaint(spared...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)

@@ -46,7 +46,7 @@ type GitHub interface {
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
 	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
 	Blob(ctx context.Context, repository, sha string) ([]byte, error)
-	Public(ctx context.Context, credentialRepository, name string) (bool, error)
+	Repository(ctx context.Context, credentialRepository, name string) (github.Repository, error)
 }
 
 // Store keeps the reviews.
@@ -67,6 +67,10 @@ type Desk struct {
 	Store   Store
 	Policy  *policy.Policy
 	Sources string
+	// GitHubCom says that GitHub is github.com itself. Only there is
+	// owner/name the repository the go command reads github.com/owner/name
+	// from, so only then are the release notes of a module read.
+	GitHubCom bool
 
 	merges    map[string]github.Comparison
 	trees     map[string][]github.TreeEntry
@@ -239,6 +243,10 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 	for index, update := range snapshot.Updates {
 		if index >= maxUpdates {
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
+			continue
+		}
+		if d.Policy.NeverBuilt(snapshot.Subject.Repository, update) {
+			material.Unbuilt = append(material.Unbuilt, index+1)
 			continue
 		}
 		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)

@@ -338,10 +338,15 @@ func (e examination) notAllowed() []string {
 	return found
 }
 
-// neverBuilt reports whether no code of the update can get into the build. Only
-// the operator knows that the repository's build does not add missing hashes.
 func (e examination) neverBuilt(update facts.Update) bool {
-	return update.NotBuilt && slices.ContainsFunc(e.policy.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, e.snapshot.Subject.Repository) })
+	return e.policy.NeverBuilt(e.snapshot.Subject.Repository, update)
+}
+
+// NeverBuilt reports whether no code of the update can get into the build of
+// a repository. Only the operator knows that its build does not add missing
+// hashes, so the repository must be listed.
+func (p *Policy) NeverBuilt(repository string, update facts.Update) bool {
+	return update.NotBuilt && slices.ContainsFunc(p.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, repository) })
 }
 
 func (e examination) applicableChecks() []RequiredCheck {

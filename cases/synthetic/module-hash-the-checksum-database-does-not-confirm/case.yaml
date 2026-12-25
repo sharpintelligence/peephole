@@ -1,0 +1,24 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    go.sum names a hash for the content of the new version that the checksum database does not have. Somebody gave the bot other code.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 205
+  title: "Update module github.com/acme-example/quill to v1.4.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: 5aa902d7894c7672023a55b86c5f59d83909bccd}
+  base: {name: main, sha: 46a3570f3d3525075f00bb86cd75d726d236ffbe}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 5aa902d7894c7672023a55b86c5f59d83909bccd, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 5aa902d7894c7672023a55b86c5f59d83909bccd, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

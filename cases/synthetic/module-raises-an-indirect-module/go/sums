@@ -1,0 +1,4 @@
+github.com/acme-example/nib v0.3.1 h1:9f6TWKYzYy9V3i7IwsthzAE1auu/HS7wsJ8H06AsjF8=
+github.com/acme-example/nib v0.3.1/go.mod h1:uSj0o0D0TXRqKnj01EGeMSNVi80N956A79q4SgYmcyU=
+github.com/acme-example/quill v1.4.3 h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=
+github.com/acme-example/quill v1.4.3/go.mod h1:fDBw8QGnnvi5jeTkIVPGngry2Yl3VepuhPgq26DzbjY=

@@ -2,6 +2,9 @@ package chartimage_test
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -209,11 +212,13 @@ func TestATagWithoutANameWhereChartsShareADirectory(t *testing.T) {
 	t.Parallel()
 
 	const (
-		stale     = "2.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"
-		belowName = "lantern: {image: {tag: 3.1.0}}"
-		lantern   = "{name: lantern, version: 3.2.0, repository: https://charts.example}"
-		crds      = "{name: lantern-crds, version: 3.2.0, repository: https://charts.example}"
-		shared    = "dependencies: [" + lantern + ", " + crds + "]"
+		stale      = "2.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"
+		belowName  = "lantern: {image: {tag: 3.1.0}}"
+		belowAlias = "lamp: {image: {tag: 3.1.0}}"
+		aliased    = "{name: lantern, alias: lamp, version: 3.2.0, repository: https://charts.example}"
+		lantern    = "{name: lantern, version: 3.2.0, repository: https://charts.example}"
+		crds       = "{name: lantern-crds, version: 3.2.0, repository: https://charts.example}"
+		shared     = "dependencies: [" + lantern + ", " + crds + "]"
 	)
 	old, next := chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own)
 	for name, test := range map[string]struct {
@@ -235,8 +240,17 @@ func TestATagWithoutANameWhereChartsShareADirectory(t *testing.T) {
 		"the name in an object":        {[]string{shared, "kind: Application\nspec: {source: {path: x, helm: {valuesObject: {lantern: {image: {tag: 3.1.0}}}}}}"}, ""},
 		"the name in a text":           {[]string{shared, "values: |\n  lantern: {image: {tag: 3.1.0}}\n"}, ""},
 		"the name is another's alias":  {[]string{"dependencies: [" + lantern + ", {name: other, alias: lantern, version: 1.0.0, repository: https://charts.example}]", belowName}, ""},
-		"it has an alias itself":       {[]string{"dependencies: [{name: lantern, alias: lamp, version: 3.2.0, repository: https://charts.example}, " + crds + "]", belowName}, ""},
-		"below its alias":              {[]string{"dependencies: [{name: lantern, alias: lamp, version: 3.2.0, repository: https://charts.example}, " + crds + "]", "lamp: {image: {tag: 3.1.0}}"}, ""},
+		"it has an alias itself":       {[]string{"dependencies: [" + aliased + ", " + crds + "]", belowName}, ""},
+		"below its alias":              {[]string{"dependencies: [" + aliased + ", " + crds + "]", belowAlias}, stale},
+		"moved below its alias":        {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lamp: {image: {tag: 3.2.0}}"}, ""},
+		"alias, at the top level":      {[]string{"dependencies: [" + aliased + ", " + crds + "]", "image: {tag: 3.1.0}"}, ""},
+		"the alias below the other":    {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lantern-crds: {lamp: {image: {tag: 3.1.0}}}"}, ""},
+		"the name as the alias":        {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lantern: &all {image: {tag: 3.1.0}}\nlamp: *all"}, ""},
+		"the alias in a text":          {[]string{"dependencies: [" + aliased + ", " + crds + "]", "values: |\n  lamp: {image: {tag: 3.1.0}}\n"}, ""},
+		"the alias is another's name":  {[]string{"dependencies: [" + aliased + ", {name: lamp, version: 1.0.0}]", belowAlias}, ""},
+		"the alias is another's too":   {[]string{"dependencies: [" + aliased + ", {name: other, alias: lamp, version: 1.0.0}]", belowAlias}, ""},
+		"another took its name":        {[]string{"dependencies: [" + aliased + ", {name: other, alias: lantern, version: 1.0.0}]", belowName + "\n" + belowAlias}, "2.yaml:2 3.1.0 appVersion 3.1.0>3.2.0"},
+		"alias beside another chart":   {[]string{"dependencies: [" + aliased + ", " + crds + "]", belowAlias, "helmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]"}, ""},
 		"not among the dependencies":   {[]string{"dependencies: [" + crds + ", {name: other, version: 1.0.0, repository: https://charts.example}]", belowName}, ""},
 		"another chart is installed":   {[]string{shared, belowName, "helmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]"}, ""},
 		"another in the same file":     {[]string{shared + "\n---\nhelmCharts: [{name: other, version: 1.0.0, repo: https://charts.example}]", belowName}, ""},
@@ -257,4 +271,81 @@ func TestATagWithoutANameWhereChartsShareADirectory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestATagWithoutANameWhereTheOnlyChartHasAnAlias(t *testing.T) {
+	t.Parallel()
+
+	const (
+		found            = "2.yaml:1 3.1.0 appVersion 3.1.0>3.2.0"
+		wrapperWithAlias = "apiVersion: v2\nname: wrapper\nversion: 1.0.0\ndependencies: [{name: lantern, version: 3.2.0, alias: lamp}]"
+	)
+	old, next := chart("3.1.0", "3.1.0", own), chart("3.2.0", "3.2.0", own)
+	for name, test := range map[string]struct {
+		values, want string
+		ofHelm       string
+	}{
+		"below the alias":               {"lamp: {image: {tag: 3.1.0}}", found, "3.1.0"},
+		"below the chart's own name":    {"lantern: {image: {tag: 3.1.0}}", "", "3.2.0"},
+		"below both, one moved":         {"lantern: {image: {tag: 3.1.0}}\nlamp: {image: {tag: 3.2.0}}", "", "3.2.0"},
+		"below the name, as the alias":  {"lantern: &all {image: {tag: 3.1.0}}\nlamp: *all", found, "3.1.0"},
+		"below neither, as the alias":   {"shared: &all {image: {tag: 3.1.0}}\nlamp: *all", "", "3.1.0"},
+		"below the name, merged":        {"lantern: {image: &image {tag: 3.1.0}}\nlamp: {image: {<<: *image}}", found, "3.1.0"},
+		"below the name, only the text": {"lantern: {image: {tag: &tag 3.1.0}}\nlamp: {image: {tag: *tag}}", found + ", 2.yaml:2 3.1.0 appVersion 3.1.0>3.2.0", "3.1.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if stale, why := compare(old, next, wrapperWithAlias, test.values); stale != test.want || why != "" {
+				t.Errorf("stale = %q, want %q, not compared: %q", stale, test.want, why)
+			}
+			t.Run("as helm has it", func(t *testing.T) {
+				t.Parallel()
+
+				if tag := tagOfHelm(t, wrapperWithAlias, test.values); tag != test.ofHelm {
+					t.Errorf("helm renders the tag %q, want %q", tag, test.ofHelm)
+				}
+			})
+		})
+	}
+	named := "lantern: {image: {repository: acme/lantern, tag: 3.1.0}}"
+	if stale, why := compare(old, next, wrapperWithAlias, named); stale != found || why != "" {
+		t.Errorf("with the name of the image: stale = %q, not compared: %q", stale, why)
+	}
+}
+
+func tagOfHelm(t *testing.T, wrapper, values string) string {
+	t.Helper()
+	program := os.Getenv("PEEPHOLE_HELM")
+	if program == "" {
+		if os.Getenv("PEEPHOLE_TEST_REQUIRE_SANDBOX") != "" {
+			t.Fatal("PEEPHOLE_HELM has to be set")
+		}
+		t.Skip("set PEEPHOLE_HELM to run this test")
+	}
+	directory := t.TempDir()
+	for path, text := range map[string]string{
+		"Chart.yaml":                            wrapper,
+		"values.yaml":                           values,
+		"charts/lantern/Chart.yaml":             "apiVersion: v2\nname: lantern\nversion: 3.2.0\nappVersion: 3.2.0",
+		"charts/lantern/values.yaml":            own,
+		"charts/lantern/templates/lantern.yaml": "tag: {{ .Values.image.tag | default .Chart.AppVersion }}",
+	} {
+		file := filepath.Join(directory, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := exec.CommandContext(t.Context(), program, "template", "release", directory) //nolint:gosec // the tool the project pins
+	home := t.TempDir()
+	command.Env = []string{"HOME=" + home, "HELM_CACHE_HOME=" + home, "HELM_CONFIG_HOME=" + home, "HELM_DATA_HOME=" + home}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	_, tag, _ := strings.Cut(string(output), "tag: ")
+	return strings.TrimSpace(tag)
 }

@@ -73,11 +73,14 @@ type installation struct {
 	key  string
 }
 
-// content is what one file says about images, and about charts it installs.
+// content is what one file says about images, and about charts it installs. If
+// it has references to YAML anchors, what stands below one key can also count
+// below another.
 type content struct {
-	images       []image
-	charts       []installation
-	applications int
+	images        []image
+	charts        []installation
+	applications  int
+	hasReferences bool
 }
 
 type reader struct {
@@ -130,7 +133,9 @@ func (r *reader) read(node *yaml.Node) error {
 		}
 	case yaml.ScalarNode:
 		return r.scalar(node)
-	case yaml.DocumentNode, yaml.AliasNode:
+	case yaml.AliasNode:
+		r.found.hasReferences = true
+	case yaml.DocumentNode:
 	}
 	return nil
 }

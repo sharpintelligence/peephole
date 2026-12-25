@@ -97,6 +97,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"branch never created":            {"action: branch_creation", "action: push", "pushes must end"},
 		"push from later":                 {"at: 2026-05-10T09:00:00Z", "at: 2026-05-21T09:00:00Z", "not after as_of"},
 		"unknown check state":             {"state: passed", "state: fine", "known state"},
+		"explanation of a passed check":   {"state: passed", "state: passed, explanation: fine", "only a failed check"},
 		"unknown datasource":              {"datasource: docker", "datasource: floppy", "known datasource"},
 		"unknown availability":            {"availability: available", "availability: perhaps", "unknown availability"},
 		"serves what it does not have":    {"availability: available", "availability: missing", "cannot serve anything"},

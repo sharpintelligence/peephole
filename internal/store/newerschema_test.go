@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -322,19 +321,9 @@ func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
 func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	t.Parallel()
 
-	const byName = "0020_sources_by_name.sql"
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 20`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL; ALTER TABLE soak_ledger DROP COLUMN returned_at`); err != nil {
-		t.Fatal(err)
-	}
-	storetest.Lease(t, database)
-	if applied, err := database.Migrate(t.Context()); err != nil || !slices.Contains(applied, byName) {
-		t.Fatalf("applied %v, %v, want %s", applied, err, byName)
-	}
+	const newestMigrationWithoutTheMark = 19
+	database, pool := upgradedFrom(t, newestMigrationWithoutTheMark,
+		`INSERT INTO leases (name, owner, expires_at) VALUES ('repository:acme/shop', 'old', now() + interval '1 hour')`)
 	if _, acquired, err := database.Acquire(t.Context(), "repository:acme/shop", "new", time.Hour); err != nil || !acquired {
 		t.Errorf("the build before kept its lease: %v", err)
 	}

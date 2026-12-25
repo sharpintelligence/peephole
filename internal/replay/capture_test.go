@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,7 +97,9 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 	branch := func(name, sha string) object {
 		return object{"ref": name, "sha": sha, "repo": object{"full_name": "acme/shop", "default_branch": "main"}}
 	}
-	public := object{"private": false, "visibility": "public"}
+	public := func(name string) object {
+		return object{"private": false, "visibility": "public", "full_name": name}
+	}
 	return recordedGitHub{
 		"/repos/acme/shop/pulls/7": object{
 			"number": 7, "title": "A title from later", "state": "closed", "closed_at": "2026-05-05T12:00:00Z", "user": bot(), "commits": 2, "changed_files": 1,
@@ -126,14 +129,14 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 		"/repos/acme/shop/commits/" + headCommit + "/check-runs": object{"total_count": 1, "check_runs": list{checkRun("test", "2026-05-02T12:01:00Z", "2026-05-02T12:05:00Z")}},
 		"/repos/acme/shop/commits/" + headCommit + "/status":     object{"total_count": 0, "statuses": list{}},
 		"/repos/acme/shop/actions/runs":                          object{"total_count": 0, "workflow_runs": list{}},
-		"/repos/acme-example/tool":                               public,
+		"/repos/acme-example/tool":                               public("acme-example/tool"),
 		"tags acme-example/tool":                                 "v1.2.2 v1.2.3 v1.2.4 v1.2.5 v1.2.4.1",
 		toolReleases: list{
 			release("acme-example/tool", "v1.2.5", "2026-05-10T00:00:00Z", "2026-05-10T00:00:00Z", "Fixes what v1.2.4 broke."),
 			release("acme-example/tool", "v1.2.4.1", "2026-05-09T00:00:00Z", "2026-05-09T00:00:00Z", "An urgent fix."),
 		},
 		toolRelease:                                      release("acme-example/tool", "v1.2.4", "2026-04-20T00:00:00Z", "2026-04-20T00:10:00Z", "Two fixes."),
-		"/repos/acme-example/anvil":                      public,
+		"/repos/acme-example/anvil":                      public("acme-example/anvil"),
 		"tags acme-example/anvil":                        "v2.0.0 v2.0.1",
 		"/repos/acme-example/anvil/releases":             list{},
 		"/repos/acme-example/anvil/releases/tags/v2.0.1": release("acme-example/anvil", "v2.0.1", "2026-04-21T00:00:00Z", "2026-04-21T00:00:00Z", "A patch."),
@@ -496,6 +499,21 @@ func TestCaptureKeepsWhatUpstreamLacks(t *testing.T) {
 				t.Errorf("error = %v, codes = %v", err, rehearsal.Codes())
 			}
 		})
+	}
+}
+
+func TestCaptureRecordsTheNameOfARenamedSource(t *testing.T) {
+	t.Parallel()
+
+	answers := newRecordedGitHub(t)
+	answers["/repos/acme-example/tool"].(object)["full_name"] = "acme-example/new-tool"
+	answers["/repos/acme-example/anvil"].(object)["full_name"] = "Acme-Example/Anvil"
+	recorded, err := capture(t, answers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"acme-example/tool": "acme-example/new-tool"}; !maps.Equal(recorded.RenamedSources, want) || len(recorded.PrivateSources) != 0 {
+		t.Errorf("renamed %v, private %v, want %v", recorded.RenamedSources, recorded.PrivateSources, want)
 	}
 }
 

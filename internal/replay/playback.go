@@ -316,13 +316,14 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-// Repository says whether a release source is public. One that is recorded as
-// the repository of an action is what its repository.yaml says.
+// Repository says whether a release source is public and what it is called
+// today. One that is recorded as the repository of an action is what its
+// repository.yaml says.
 func (p *playback) Repository(ctx context.Context, _, source string) (github.Repository, error) {
 	if p.recordsAction(source) {
 		return actionAnswers{answers: p}.Repository(ctx, source)
 	}
-	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
+	return github.Repository{FullName: cmp.Or(p.recorded.RenamedSources[source], source), Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
 func (p *playback) recordsAction(source string) bool {

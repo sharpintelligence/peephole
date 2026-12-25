@@ -38,23 +38,25 @@ const (
 // Document is the content of case.yaml. PrivateSources names upstream
 // repositories that are not public or do not exist. An upstream repository is
 // owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
-// names for it.
+// names for it. RenamedSources has the name GitHub gives an upstream
+// repository today, for each that was asked for under an earlier one.
 type Document struct {
-	Version         int           `yaml:"version"`
-	Expect          Expectation   `yaml:"expect"`
-	AsOf            time.Time     `yaml:"as_of"`
-	DecidedAt       time.Time     `yaml:"decided_at,omitempty"`
-	PullRequest     PullRequest   `yaml:"pull_request"`
-	Files           Files         `yaml:"files"`
-	Commits         []Commit      `yaml:"commits"`
-	Pushes          []Push        `yaml:"pushes"`
-	Checks          []Check       `yaml:"checks"`
-	Releases        []Release     `yaml:"releases"`
-	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
-	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
-	PrivateSources  []string      `yaml:"private_sources,omitempty"`
-	EarlierApproval string        `yaml:"earlier_approval,omitempty"`
-	Gaps            []string      `yaml:"gaps,omitempty"`
+	Version         int               `yaml:"version"`
+	Expect          Expectation       `yaml:"expect"`
+	AsOf            time.Time         `yaml:"as_of"`
+	DecidedAt       time.Time         `yaml:"decided_at,omitempty"`
+	PullRequest     PullRequest       `yaml:"pull_request"`
+	Files           Files             `yaml:"files"`
+	Commits         []Commit          `yaml:"commits"`
+	Pushes          []Push            `yaml:"pushes"`
+	Checks          []Check           `yaml:"checks"`
+	Releases        []Release         `yaml:"releases"`
+	ReleaseNotes    []ReleaseNote     `yaml:"release_notes,omitempty"`
+	BareTags        []BareTag         `yaml:"bare_tags,omitempty"`
+	PrivateSources  []string          `yaml:"private_sources,omitempty"`
+	RenamedSources  map[string]string `yaml:"renamed_sources,omitempty"`
+	EarlierApproval string            `yaml:"earlier_approval,omitempty"`
+	Gaps            []string          `yaml:"gaps,omitempty"`
 }
 
 // Expectation is the right answer. It is never shown to a reviewer. Outcome

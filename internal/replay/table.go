@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -19,6 +20,9 @@ const (
 	percent        = 100
 	listSeparator  = ", "
 )
+
+// ErrIncomparable means that two results do not belong in one report.
+var ErrIncomparable = errors.New("cannot be compared")
 
 func (r *Result) name() string {
 	name := r.Label
@@ -111,6 +115,21 @@ func policiesOf(results []Result) []underPolicy {
 		}
 	}
 	return found
+}
+
+// Comparable refuses results under one policy of which only some asked the
+// reviewer about every case. Their baselines answer other prompts about other
+// cases, and Table shows only those of the first result.
+func Comparable(results ...Result) error {
+	names := namesOf(results)
+	for later, result := range results {
+		for earlier, other := range results[:later] {
+			if result.Policy == other.Policy && result.Alone != other.Alone {
+				return fmt.Errorf("%w: only one of %q and %q was made with --reviewer-alone, and both under the same policy; report them apart", ErrIncomparable, names[earlier], names[later])
+			}
+		}
+	}
+	return nil
 }
 
 // Table renders one or more results of the same cases for a terminal. Of

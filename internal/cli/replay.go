@@ -214,6 +214,9 @@ func replayReport(args []string, stdout, stderr io.Writer) int {
 		}
 		results = append(results, result)
 	}
+	if err := replay.Comparable(results...); err != nil {
+		return failure(stderr, err)
+	}
 	return write(stdout, stderr, replay.Table(results...))
 }
 

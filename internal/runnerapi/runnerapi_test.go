@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -514,67 +515,64 @@ func TestWrongTokensAreSlowedDown(t *testing.T) {
 	}
 }
 
-func TestOneTokenCannotTakeEveryPlace(t *testing.T) {
-	t.Parallel()
-
-	f := newFixture(t, 7)
-	held := f.claim(t, f.offers(t, f.token)[0].ID)
-	_, other := f.newToken(t, "other")
-	blocking := &blockingStore{Store: f.database, arrived: make(chan struct{}), release: make(chan struct{})}
-	handler := runnerapi.New(runnerapi.Options{
-		Store: blocking, GitHub: f.gitHub, Logger: slog.New(slog.DiscardHandler), Metrics: &metrics.Registry{}, Now: time.Now,
-	})
-	request := func(ctx context.Context, token string) *httptest.ResponseRecorder {
-		recorder := httptest.NewRecorder()
-		incoming := httptest.NewRequestWithContext(ctx, http.MethodGet, "/runner/v1/reviews", nil)
-		incoming.Header.Set("Authorization", "Bearer "+token)
-		handler.ServeHTTP(recorder, incoming)
-		return recorder
-	}
-	var group sync.WaitGroup
-	occupy := func(token string) {
-		for range 4 {
-			group.Go(func() { request(t.Context(), token) })
-			<-blocking.arrived
-		}
-	}
-	occupy(f.token)
-	if recorder := request(t.Context(), f.token); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" {
-		t.Errorf("answer = %d %s", recorder.Code, recorder.Body.String())
-	}
-	occupy(other)
-	for index := range 2 {
-		_, token := f.newToken(t, fmt.Sprintf("more-%d", index))
-		occupy(token)
-	}
-	_, waiting := f.newToken(t, "waiting")
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	if recorder := request(ctx, waiting); recorder.Code != http.StatusServiceUnavailable {
-		t.Errorf("answer = %d %s", recorder.Code, recorder.Body.String())
-	}
-	delivery, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer stop()
-	verdict := httptest.NewRequestWithContext(delivery, http.MethodPost, fmt.Sprintf("/runner/v1/reviews/%d/verdict", held.ReviewID), strings.NewReader("{}"))
-	verdict.Header.Set("Authorization", "Bearer "+held.VerdictToken)
-	recorder := httptest.NewRecorder()
-	if handler.ServeHTTP(recorder, verdict); recorder.Code != http.StatusServiceUnavailable || f.count(t, `SELECT submissions FROM review_claims`) != 0 {
-		t.Errorf("answer = %d %s, and the try was counted", recorder.Code, recorder.Body.String())
-	}
-	close(blocking.release)
-	group.Wait()
-}
-
+// blockingStore knows every token and holds each request for offers until
+// release is closed.
 type blockingStore struct {
-	*store.Store
+	countingStore
 	arrived chan struct{}
 	release chan struct{}
 }
+
+func (*blockingStore) Runner(context.Context, string) (int64, error) { return 1, nil }
 
 func (b *blockingStore) Offers(context.Context, store.ClaimLimits) ([]review.Offer, error) {
 	b.arrived <- struct{}{}
 	<-b.release
 	return nil, nil
+}
+
+// TestOneTokenCannotTakeEveryPlace fills every place and lets two more requests
+// wait for as long as peephole takes for a request, on a simulated clock.
+func TestOneTokenCannotTakeEveryPlace(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		blocking := &blockingStore{arrived: make(chan struct{}), release: make(chan struct{})}
+		handler := newHandler(blocking, silentGitHub{})
+		request := func(method, path, token string) (*httptest.ResponseRecorder, time.Duration) {
+			recorder, started := httptest.NewRecorder(), time.Now()
+			incoming := httptest.NewRequestWithContext(t.Context(), method, runnerapi.Prefix+path, strings.NewReader("{}"))
+			incoming.Header.Set("Authorization", "Bearer "+token)
+			handler.ServeHTTP(recorder, incoming)
+			return recorder, time.Since(started)
+		}
+		wantBusy := func(method, path, token string, after time.Duration) {
+			t.Helper()
+			recorder, took := request(method, path, token)
+			if recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" || took != after {
+				t.Errorf("%s was answered %d %s after %s, want %s", token, recorder.Code, recorder.Body.String(), took, after)
+			}
+		}
+		var group sync.WaitGroup
+		occupy := func(token string) {
+			for range 4 {
+				group.Go(func() { request(http.MethodGet, "reviews", token) })
+				<-blocking.arrived
+			}
+		}
+		occupy("greedy")
+		wantBusy(http.MethodGet, "reviews", "greedy", 0)
+		for _, token := range []string{"second", "third", "fourth"} {
+			occupy(token)
+		}
+		wantBusy(http.MethodGet, "reviews", "waiting", time.Minute)
+		wantBusy(http.MethodPost, "reviews/1/verdict", "verdict", time.Minute)
+		if blocking.counted != 0 {
+			t.Errorf("%d tries were counted without a place", blocking.counted)
+		}
+		close(blocking.release)
+		group.Wait()
+	})
 }
 
 func TestDatabaseFailureIsAnInternalError(t *testing.T) {

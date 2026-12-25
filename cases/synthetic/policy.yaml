@@ -9,6 +9,7 @@ never_approve_paths: ["deploy/payments/**"]
 release_sources:
   - {image: docker.io/acmeexample/anvil, repository: acme-example/anvil}
   - {image: docker.io/acmeexample/bellows, repository: acme-example/bellows, forgejo: git.example.org}
+  - {image: ghcr.io/acme-example/quarry, repository: acme-example/quarry, image_tag: "v{version}-alpine*", release_tag: "v{version}"}
 rules:
   - name: everyday updates
     repositories: [acme/shop]

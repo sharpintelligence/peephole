@@ -626,12 +626,13 @@ func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 }
 
 // describeNewer names the newest release of the line of each update that is
-// not at it. An action inside another is left out: nobody here can move it.
+// not at it. An action inside another is left out: nobody here can move it. So
+// is a release with other numbers in its suffix, which is not of the line.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
-		if len(update.Release.Newer) > 0 && update.Inside == nil {
-			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
+		if newer := update.Release.Newer; len(newer) > 0 && !newer[0].OtherSuffix && update.Inside == nil {
+			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, newer[0].Version)
 		}
 	}
 	if text.Len() == 0 {

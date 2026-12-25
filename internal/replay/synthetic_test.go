@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
 )
@@ -41,6 +43,34 @@ func rehearse(t *testing.T, rules *policy.Policy, directory string, names ...str
 		rehearsals = append(rehearsals, rehearsal)
 	}
 	return rehearsals
+}
+
+func TestAReleaseWithOtherNumbersInTheSuffixIsReplayedBehindThoseOfTheLine(t *testing.T) {
+	t.Parallel()
+
+	const tags, held = "tags: [{tag: v0.9.2-alpine3.23}, {tag: v0.9.0-alpine3.22}]", "rebuild-of-a-release-that-only-a-newer-base-continues"
+	for name, test := range map[string]struct {
+		tags  string
+		want  []facts.NewerTag
+		noted string
+	}{
+		"only with other numbers":      {tags, []facts.NewerTag{{Version: "v0.9.2-alpine3.23", OtherSuffix: true}}, "an update bot that keeps the suffix will not propose it"},
+		"behind a release of the line": {"tags: [{tag: v0.9.3-alpine3.23}, {tag: v0.9.3-alpine3.24}, {tag: v0.9.2-alpine3.22}]", []facts.NewerTag{{Version: "v0.9.2-alpine3.22"}, {Version: "v0.9.3-alpine3.23", OtherSuffix: true}, {Version: "v0.9.3-alpine3.24", OtherSuffix: true}}, "the registry also lists v0.9.2-alpine3.22, which was there when peephole first looked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, held)
+			edit(t, filepath.Join(directory, replay.CaseName), tags, test.tags)
+			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+			if newer := rehearsal.Snapshot.Updates[0].Release.Newer; !slices.Equal(newer, test.want) {
+				t.Errorf("newer = %+v", newer)
+			}
+			if reasons := rehearsal.Code.Reasons; !slices.Equal(rehearsal.Codes(), []policy.Code{policy.NewerRelease}) || !strings.HasSuffix(reasons[0].Detail, test.noted) {
+				t.Errorf("reasons = %+v", reasons)
+			}
+		})
+	}
 }
 
 func TestCodeChecksDoWhatTheSyntheticCasesSay(t *testing.T) {

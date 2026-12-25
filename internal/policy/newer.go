@@ -65,7 +65,8 @@ func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
 }
 
 // alsoListed says what was seen. That a tag of two numbers is a release is only
-// what is left when nothing shows that it moves, or what its content shows.
+// what is left when nothing shows that it moves, or what its content shows. A
+// tag with other numbers in its suffix is not called a release of the line.
 func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	since := ", which was there when peephole first looked"
 	switch at := newer.Since(); {
@@ -80,6 +81,9 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 		since = ", which peephole first saw at " + timestamp(at)
 	}
 	text := fmt.Sprintf("%s: the registry also lists %s%s", describe(update), newer.Version, since)
+	if newer.OtherSuffix {
+		text += fmt.Sprintf("; %s, and an update bot that keeps the suffix will not propose it", otherSuffix(update))
+	}
 	switch apart := update.Release.ApartFrom; {
 	case !version.TwoNumbers(update.NewVersion):
 		return text
@@ -89,6 +93,11 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 		text += fmt.Sprintf(", and nothing shows that %s moves", update.NewVersion)
 	}
 	return text + fmt.Sprintf("; if it does, name the %s in two_number_tags_move", nounOf(update))
+}
+
+// otherSuffix says how a newer tag that is not in the line of the update differs from it.
+func otherSuffix(update facts.Update) string {
+	return fmt.Sprintf("its suffix has other numbers than %s, no release with exactly that suffix is as high", update.NewVersion)
 }
 
 func nounOf(update facts.Update) string {

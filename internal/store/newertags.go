@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -27,28 +28,27 @@ const (
 // of this line without it, and when it first saw one with it. A tag that was in
 // the first list of the line was never missing, so nobody knows how old it is.
 // All tags of the line have to be given, also those that are not newer, because
-// another update of the line can have a lower version. The tags in the line of
-// the release that the version is apart from are a line of their own, the one
-// an update to that release has. Of a line that is too long nothing is recorded
-// or returned.
+// another update of the line can have a lower version. A tag of an image that
+// is in another line, that of the release the version is apart from or of a
+// suffix with other numbers, belongs to that line, the one an update to it
+// has, and that line has to be given whole too. Of a line that is too long
+// nothing is recorded or returned.
 func (s *Store) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
 	seen := map[string]facts.TagDates{}
-	if len(line) > maxLineTags {
-		return seen, nil
-	}
 	name := clean(update.Datasource.Canonical(update.Package))
 	if update.Datasource != facts.Container {
 		name = string(update.Datasource) + ":" + name
 	}
-	own, beside := clean(update.Line()), clean(version.LineName(update.Release.ApartFrom))
+	own := clean(update.Line())
 	lines := map[string][]string{own: nil}
 	for _, tag := range line {
 		of := own
-		if version.SameLine(tag, update.Release.ApartFrom) {
-			of = beside
+		if update.Datasource == facts.Container {
+			of = clean(cmp.Or(version.LineName(tag), own))
 		}
 		lines[of] = append(lines[of], tag)
 	}
+	maps.DeleteFunc(lines, func(_ string, tags []string) bool { return len(tags) > maxLineTags })
 	err := s.write(ctx, func(transaction pgx.Tx) error {
 		if err := forgetLines(ctx, transaction); err != nil {
 			return err

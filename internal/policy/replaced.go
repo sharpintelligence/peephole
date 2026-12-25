@@ -60,10 +60,14 @@ func (e examination) describeSuccessor(update facts.Update) string {
 
 // versionToTake names the highest release of the line, which makes the hold
 // useful when today's version is older than both: staying there is no better.
-// The command is only for a module that go.mod requires directly. For another
+// If the line has none, it names the release that went on with other numbers
+// in the suffix. The command is only for a module that go.mod requires directly. For another
 // one it would not last, or raise more than this module.
 func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) string {
-	text := "the version to take instead is " + highest.Version + ", the highest release of its line"
+	text := "the version to take instead is " + highest.Version
+	if !highest.OtherSuffix {
+		text += ", the highest release of its line"
+	}
 	if update.Datasource == facts.Go && !update.Indirect {
 		text += fmt.Sprintf(" (go get %s@%s)", update.Package, highest.Version)
 	}
@@ -74,6 +78,9 @@ func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) 
 		text += "; its age is not known, and it has to soak too"
 	case !e.hasSoaked(update, highest):
 		text += ", once it has soaked"
+	}
+	if highest.OtherSuffix {
+		text += "; " + otherSuffix(update)
 	}
 	return text
 }

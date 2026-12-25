@@ -210,8 +210,11 @@ func newerTags(release Release) []facts.NewerTag {
 		names = version.NewerBeside(release.Version, release.tagNames())
 	}
 	var found []facts.NewerTag
-	for _, name := range names {
+	for _, name := range slices.Concat(names, version.NewerWithOtherSuffixNumbers(release.Version, release.tagNames())) {
 		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
+	}
+	for index := len(names); index < len(found); index++ {
+		found[index].OtherSuffix = true
 	}
 	return found
 }

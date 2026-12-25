@@ -270,6 +270,7 @@ func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 	pool := storetest.Pool(t, databaseURL)
 	for _, statement := range []string{
 		`DROP TABLE listed_tags, listed_lines, merge_answers, merge_requests`,
+		`ALTER TABLE soak_ledger DROP COLUMN returned_at`,
 		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
 		`CREATE TABLE tag_listings (package text NOT NULL, version text NOT NULL, listed_at timestamptz NOT NULL, PRIMARY KEY (package, version))`,
 		`CREATE TABLE newer_tags (package text NOT NULL, version text NOT NULL, tag text NOT NULL, absent_at timestamptz, PRIMARY KEY (package, version, tag))`,

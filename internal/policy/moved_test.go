@@ -1,6 +1,7 @@
 package policy_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +50,47 @@ func TestAMovedTagIsApprovedAndExplained(t *testing.T) {
 	}
 	if decision := parse(t, policyText).Evaluate(goodSnapshot(), goodVerdict(), now); len(decision.Notes) != 0 {
 		t.Errorf("notes about a tag that did not move: %q", decision.Notes)
+	}
+}
+
+func TestAVersionThatWasGoneSoaksFromItsReturnAndSaysSo(t *testing.T) {
+	t.Parallel()
+
+	const note = "registry.example/acme/web 1.2.4: the registry did not have this version for a time after it had served the pinned content; peephole saw it serve that content again at %s, and the soak counts from then"
+	for name, test := range map[string]struct {
+		returned time.Duration
+		change   func(*facts.Release)
+		outcome  policy.Outcome
+		told     bool
+	}{
+		"back for a soak":              {7 * day, func(*facts.Release) {}, policy.Merge, true},
+		"back for less":                {7*day - time.Second, func(*facts.Release) {}, policy.Hold, true},
+		"back for less, pinned before": {day, func(r *facts.Release) { r.PinnedAt = now.Add(-30 * day) }, policy.Hold, true},
+		"back for less, received before": {day, func(r *facts.Release) {
+			r.PublishedAt, r.ReceivedAt = pointer(now.Add(-30*day)), pointer(now.Add(-30*day))
+		}, policy.Hold, true},
+		"back, then the tag moved on": {day, func(r *facts.Release) {
+			r.Content, r.LastSeenAt, r.MovedAt = facts.ContentMoved, now.Add(-12*time.Hour), now.Add(-time.Hour)
+		}, policy.Hold, true},
+		"published after it was back": {8 * day, func(r *facts.Release) { r.PublishedAt = pointer(now.Add(-7 * day)) }, policy.Merge, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodSnapshot()
+			release := &snapshot.Updates[0].Release
+			release.PublishedAt = nil
+			release.Sightings = facts.Sightings{FirstSeenAt: now.Add(-30 * day), LastSeenAt: now, ReturnedAt: now.Add(-test.returned), OtherAnswerAt: now.Add(-test.returned - day)}
+			test.change(release)
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			soaking := slices.ContainsFunc(decision.Reasons, func(reason policy.Reason) bool { return reason.Code == policy.Soaking })
+			if decision.Outcome != test.outcome || soaking != (test.outcome == policy.Hold) || len(decision.Reasons) > 1 {
+				t.Errorf("outcome = %s because of %+v", decision.Outcome, decision.Reasons)
+			}
+			if told := slices.Contains(decision.Notes, fmt.Sprintf(note, now.Add(-test.returned).Format(time.RFC3339))); told != test.told {
+				t.Errorf("the return is told = %t in %q", told, decision.Notes)
+			}
+		})
 	}
 }
 

@@ -29,6 +29,8 @@ type toolHost struct {
 	releases []github.Release
 	entries  []github.RepositoryAdvisory
 	refused  error
+	noCommit error
+	away     bool
 	toolID   int64
 	asked    int
 }
@@ -38,12 +40,18 @@ func (h *toolHost) Repository(ctx context.Context, name string) (github.Reposito
 		return h.actionHost.Repository(ctx, name)
 	}
 	h.asked++
+	if h.away {
+		return github.Repository{}, github.ErrNotFound
+	}
 	return github.Repository{ID: h.toolID, FullName: toolRepository, DefaultBranch: "main", Public: true}, nil
 }
 
 func (h *toolHost) TagCommit(ctx context.Context, repository, tag string) (string, error) {
 	if repository != toolRepository {
 		return h.actionHost.TagCommit(ctx, repository, tag)
+	}
+	if h.noCommit != nil {
+		return "", h.noCommit
 	}
 	if commit, found := h.commits[tag]; found {
 		return commit, nil

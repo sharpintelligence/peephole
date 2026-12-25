@@ -53,6 +53,7 @@ func (r *Resolver) container(ctx context.Context, update facts.Update, maxAge ti
 	manifests := &manifestReader{resolver: r, image: image}
 	header, _, err := manifests.read(ctx, http.MethodHead, update.NewVersion)
 	if err != nil {
+		release.NotServed = errors.Is(err, errDenied)
 		return release, err
 	}
 	release.ServedDigest = header.Get(digestHeader)
@@ -81,7 +82,7 @@ func (r *Resolver) anonymousToken(ctx context.Context, image imageName, challeng
 	}
 	realm, err := url.Parse(fields["realm"])
 	if err != nil || realm.Host == "" {
-		return "", fmt.Errorf("%w: no anonymous access", errUnsupported)
+		return "", errDenied
 	}
 	query := realm.Query()
 	query.Set("service", fields["service"])
@@ -89,7 +90,7 @@ func (r *Resolver) anonymousToken(ctx context.Context, image imageName, challeng
 	realm.RawQuery = query.Encode()
 	_, body, err := r.fetch(ctx, realm.String(), nil)
 	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
-		return "", fmt.Errorf("%w: no anonymous access", errUnsupported)
+		return "", errDenied
 	}
 	if err != nil {
 		return "", err

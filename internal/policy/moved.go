@@ -63,6 +63,10 @@ func notesOn(updates []facts.Update) []string {
 			notes = append(notes, fmt.Sprintf("%s: the tag has moved on and no longer serves the pinned content, since %s; peephole saw the registry serve it there from %s to %s",
 				describe(update), timestamp(since), timestamp(release.FirstSeenAt), timestamp(release.LastSeenAt)))
 		}
+		if release.SoaksFromReturn() {
+			notes = append(notes, fmt.Sprintf("%s: the registry did not have this version for a time after it had served the pinned content; peephole saw it serve that content again at %s, and the soak counts from then",
+				describe(update), timestamp(release.ReturnedAt)))
+		}
 		if update.Kind == version.Digest && release.ReplacedUnseen {
 			notes = append(notes, describe(update)+": peephole never saw this tag serve the digest that runs today, so it does not know which of the two is newer")
 		}

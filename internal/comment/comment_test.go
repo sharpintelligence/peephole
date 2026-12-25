@@ -23,7 +23,7 @@ func subject() facts.Subject {
 func TestRender(t *testing.T) {
 	t.Parallel()
 
-	published := seen.AddDate(0, 0, -3)
+	published, returned, later := seen.AddDate(0, 0, -3), seen.AddDate(0, 0, 8), seen.AddDate(0, 0, 9)
 	decision := policy.Decision{
 		Subject: subject(), Outcome: policy.Hold, CodeOutcome: policy.Merge, PolicyVersion: "sha256:0123456789abcdef0123456789abcdef",
 		Reasons: []policy.Reason{{Code: policy.VerdictMissing, Outcome: policy.Hold, Detail: "no reviewer has looked at this commit"}},
@@ -37,6 +37,10 @@ func TestRender(t *testing.T) {
 		{Datasource: facts.Container, Package: "golang", OldVersion: "1.26", NewVersion: "1.26", OldDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeee", NewDigest: "sha256:ffffffffffffffffffffffff", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: seen.AddDate(0, 0, -1), PublishedAt: &published, ReceivedAt: &published}},
 		{Datasource: facts.Container, Package: "alpine", OldVersion: "3.23", NewVersion: "3.23", OldDigest: "sha256:111111111111111111111111", NewDigest: "sha256:222222222222222222222222", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: published.AddDate(0, 0, -1), PublishedAt: &published, ReceivedAt: &published}},
 		{Datasource: facts.Container, Package: "acme/app", OldVersion: "2", NewVersion: "2", OldDigest: "sha256:333333333333333333333333", NewDigest: "sha256:444444444444444444444444", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PublishedAt: &published}},
+		{Datasource: facts.GitHubActions, Package: "acme/kiln", OldVersion: "v2.3.0", NewVersion: "v2.3.1", OldDigest: "cccccccccccccccccccccccc", NewDigest: "dddddddddddddddddddddddd", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, PinnedAt: published, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
+		{Datasource: facts.Container, Package: "busybox", OldVersion: "1.37", NewVersion: "1.37", OldDigest: "sha256:555555555555555555555555", NewDigest: "sha256:666666666666666666666666", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, PublishedAt: &published, ReceivedAt: &published, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
+		{Datasource: facts.Container, Package: "acme/api", OldVersion: "2", NewVersion: "2", OldDigest: "sha256:777777777777777777777777", NewDigest: "sha256:888888888888888888888888", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, PublishedAt: &later, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
+		{Datasource: facts.PyPI, Package: "kiln", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, UploadedAt: &returned, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
@@ -48,7 +52,11 @@ func TestRender(t *testing.T) {
 		"- `acme/tools` `v1.2.3` to `v1.2.4` (github-actions, patch, pinned 2026-04-28, first seen 2026-05-01)\n" +
 		"- `golang` `sha256:eeeeeeeeeeee` to `sha256:ffffffffffff` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-30, first seen 2026-05-01)\n" +
 		"- `alpine` `sha256:111111111111` to `sha256:222222222222` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-27, first seen 2026-05-01)\n" +
-		"- `acme/app` `sha256:333333333333` to `sha256:444444444444` (docker, digest, published 2026-04-28)\n\n" +
+		"- `acme/app` `sha256:333333333333` to `sha256:444444444444` (docker, digest, published 2026-04-28)\n" +
+		"- `acme/kiln` `v2.3.0` to `v2.3.1` (github-actions, patch, pinned 2026-04-28, first seen 2026-05-01, gone and seen again 2026-05-09, the soak counts from then)\n" +
+		"- `busybox` `sha256:555555555555` to `sha256:666666666666` (docker, digest, published 2026-04-28, gone and seen again 2026-05-09, the soak counts from then)\n" +
+		"- `acme/api` `sha256:777777777777` to `sha256:888888888888` (docker, digest, published 2026-05-10)\n" +
+		"- `kiln` `1.2.3` to `1.2.4` (pypi, patch, uploaded 2026-05-09, the project names it)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot).Numbered(12); got != want {

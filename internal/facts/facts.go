@@ -311,10 +311,14 @@ const (
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
 // author named it then, not that the tag pointed to it, and it is left out
-// when the tag was seen without this commit at or after that push. NoCommit
-// says that GitHub answered for an action and named no commit for the version:
-// the repository was not public under its name, or the tag pointed to
-// something that is no commit. The ledger keeps that as the version missing.
+// when the tag was seen without this commit at or after that push. NotServed
+// says that the registry answered and served nothing for the version without
+// saying that it does not have it. For an action GitHub named no commit: the
+// repository was not public under its name, or the tag pointed to something
+// that is no commit. The same two answers count for the repository and the
+// release tag of a tool. For an image the registry refused to say what the tag
+// serves to somebody without an account. The ledger keeps that as the version
+// missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
@@ -346,8 +350,8 @@ type Release struct {
 
 	// LineTags is the whole line on the list, that of ApartFrom, and those of the newer tags with other
 	// numbers in the suffix, for the memory of when each was there.
-	LineTags []string `json:"-"`
-	NoCommit bool     `json:"-"`
+	LineTags  []string `json:"-"`
+	NotServed bool     `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
@@ -413,7 +417,11 @@ func (n NewerTag) SeenSince() time.Time {
 // that is not the pinned one. OtherAnswerAt is the last time the registry
 // answered for this version with anything but the pinned content, also that it
 // did not have the version, whether before or after it served the pinned
-// content. The others are set only for ContentMoved: MovedAt is when
+// content. ReturnedAt is set if the registry did not have the version after it
+// first served the pinned content, and served that content again later: the
+// first time peephole saw it do so after the last such answer. It is a
+// sighting of peephole's own, never the time of the answer that the version
+// was missing. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
@@ -427,6 +435,7 @@ type Sightings struct {
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 	OtherContent   bool       `json:"other_content,omitempty"`
 	OtherAnswerAt  time.Time  `json:"other_answer_at,omitzero"`
+	ReturnedAt     time.Time  `json:"returned_at,omitzero"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it
@@ -450,7 +459,10 @@ func (r Release) OldestAnswer() time.Time {
 // never before a date the registry reports or the publisher claims. The
 // content was known when the registry was seen to serve it or, if that was
 // earlier, when the change pinned the digest of the image or the commit of
-// the action, or when the registry received it. Where the
+// the action, or when the registry received it. None of the three counts
+// before ReturnedAt: a version that the registry did not have after it first
+// served the content is known again only from the first time it was seen
+// back. Where the
 // registry says by its own clock when it received the files of a package, in
 // UploadedAt, that time alone stands for the first time the content was known.
 // The soak keeps running when the version moves on to other content, but then
@@ -474,6 +486,9 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
 			start = *r.ReceivedAt
 		}
+		if r.ReturnedAt.After(start) {
+			start = r.ReturnedAt
+		}
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
@@ -484,9 +499,18 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 }
 
 // SoaksFromReceipt reports whether the soak starts exactly at the date of the
-// registry in ReceivedAt: nothing dates the content later. A pin or a sighting
-// before that date does not change it.
+// registry in ReceivedAt: nothing dates the content later, and the version did
+// not return after that date. A pin or a sighting before that date does not
+// change it.
 func (r Release) SoaksFromReceipt() bool {
 	start, started := r.SoakStart()
 	return started && r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && start.Equal(*r.ReceivedAt)
+}
+
+// SoaksFromReturn reports whether the soak starts exactly at ReturnedAt: the
+// version was gone for a time, and nothing dates the content later than the
+// first time it was seen back.
+func (r Release) SoaksFromReturn() bool {
+	start, started := r.SoakStart()
+	return started && r.UploadedAt == nil && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
 }

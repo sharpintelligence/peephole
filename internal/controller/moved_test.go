@@ -59,9 +59,7 @@ func (s *tagStory) poll() logged {
 func (s *tagStory) wait(duration time.Duration) {
 	s.t.Helper()
 	s.passed += duration
-	if _, err := s.pool.Exec(s.t.Context(), `UPDATE soak_ledger SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval, pushed_at = pushed_at - $1::interval`, duration); err != nil {
-		s.t.Fatal(err)
-	}
+	s.aged(s.t, duration)
 	for _, statement := range []string{`UPDATE listed_lines SET listed_at = listed_at - $1::interval`, `UPDATE listed_tags SET absent_at = absent_at - $1::interval, first_seen_at = first_seen_at - $1::interval`} {
 		if _, err := s.pool.Exec(s.t.Context(), statement, duration); err != nil {
 			s.t.Fatal(err)
@@ -219,13 +217,41 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.Push(nextBuild, webTag)
 			story.watch(8 * day)
 		}, policy.NeedsPerson, "tag-was-missing verdict-missing"},
-		"tag missing for a moment": {func(story *tagStory) {
+		"tag missing for a moment a soak ago": {func(story *tagStory) {
+			story.watch(2 * day)
+			story.DeleteTag(webTag)
+			story.watch(time.Hour)
+			story.Push(newBuild, webTag)
+			story.watch(7 * day)
+			story.Push(nextBuild, webTag)
+		}, policy.Merge, "verdict-missing"},
+		"tag missing for a moment since": {func(story *tagStory) {
 			story.watch(2 * day)
 			story.DeleteTag(webTag)
 			story.watch(time.Hour)
 			story.Push(newBuild, webTag)
 			story.watch(6 * day)
 			story.Push(nextBuild, webTag)
+		}, policy.Hold, "soaking verdict-missing"},
+		"tag missing for most of the soak": {func(story *tagStory) {
+			story.watch(day)
+			story.DeleteTag(webTag)
+			story.watch(6 * day)
+			story.Push(newBuild, webTag)
+		}, policy.Hold, "soaking verdict-missing"},
+		"tag missing, then back for a soak": {func(story *tagStory) {
+			story.watch(day)
+			story.DeleteTag(webTag)
+			story.watch(6 * day)
+			story.Push(newBuild, webTag)
+			story.watch(7 * day)
+		}, policy.Merge, "verdict-missing"},
+		"tag on a rebuild and back": {func(story *tagStory) {
+			story.watch(2 * day)
+			story.Push(nextBuild, webTag)
+			story.watch(day)
+			story.Push(newBuild, webTag)
+			story.watch(4 * day)
 		}, policy.Merge, "verdict-missing"},
 		"tag missing before the first build": {func(story *tagStory) {
 			story.DeleteTag(webTag)

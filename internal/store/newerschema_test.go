@@ -328,7 +328,7 @@ func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 20`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL`); err != nil {
+	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL; ALTER TABLE soak_ledger DROP COLUMN returned_at`); err != nil {
 		t.Fatal(err)
 	}
 	storetest.Lease(t, database)

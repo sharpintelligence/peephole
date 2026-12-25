@@ -13,14 +13,25 @@ import (
 // Observe records what the registry answered about the version of an update.
 // The time is the database's own minus the age of the answer, which keeps a
 // wrong clock of one replica out of the ledger.
+//
+// Content that the registry serves again after it did not have the version
+// has returned at the time of this answer: the first one with the content
+// after the last without the version. An answer that is older than that gap,
+// or one that only repeats a return already recorded, changes nothing.
 func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
 	_, err := s.writeOnce(ctx, `
 		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, pushed_at)
 		VALUES ($1, $2, $3, $4, $5, now() - $6::interval, now() - $6::interval, $7)
 		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET
 			last_seen_at = greatest(soak_ledger.last_seen_at, excluded.last_seen_at),
-			pushed_at = greatest(soak_ledger.pushed_at, excluded.pushed_at)`,
-		append(ledgerKey(update), clean(cmp.Or(answer.Digest, facts.VersionMissing)), answer.Age, answer.PushedAt)...)
+			pushed_at = greatest(soak_ledger.pushed_at, excluded.pushed_at),
+			returned_at = CASE WHEN excluded.content <> $8 AND EXISTS (
+				SELECT FROM soak_ledger gone
+				WHERE (gone.datasource, gone.registry, gone.package, gone.version, gone.content) = ($1, $2, $3, $4, $8)
+					AND gone.last_seen_at > coalesce(soak_ledger.returned_at, soak_ledger.first_seen_at)
+					AND gone.last_seen_at <= excluded.last_seen_at
+			) THEN excluded.last_seen_at ELSE soak_ledger.returned_at END`,
+		append(ledgerKey(update), clean(cmp.Or(answer.Digest, facts.VersionMissing)), answer.Age, answer.PushedAt, facts.VersionMissing)...)
 	if err != nil {
 		return fmt.Errorf("write soak ledger: %w", err)
 	}
@@ -31,7 +42,7 @@ func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.O
 // empty if the registry was never seen to serve it for this version.
 func (s *Store) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT content, first_seen_at, last_seen_at, pushed_at FROM soak_ledger
+		SELECT content, first_seen_at, last_seen_at, pushed_at, returned_at FROM soak_ledger
 		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4`, ledgerKey(update)...)
 	if err != nil {
 		return facts.Sightings{}, fmt.Errorf("read soak ledger: %w", err)

@@ -28,7 +28,7 @@ func (d *Desk) movedProofs(ctx context.Context, snapshot facts.Snapshot) ([]revi
 		if !known || !plain || !onlyDigest(update) {
 			continue
 		}
-		remembered, err := d.Store.RememberedTags(ctx, source.Repository)
+		remembered, err := d.Store.RememberedTags(ctx, source.Key())
 		if err != nil {
 			return nil, err
 		}
@@ -36,17 +36,17 @@ func (d *Desk) movedProofs(ctx context.Context, snapshot facts.Snapshot) ([]revi
 			if version, whole := source.VersionOfRelease(proof.Tag); version != name || !whole {
 				continue
 			}
-			object, err := d.objectOf(ctx, snapshot.Subject.Repository, source.Repository, proof.Tag)
+			object, err := d.upstream(snapshot.Subject.Repository, source).objectOf(ctx, proof.Tag)
 			if err != nil {
 				return nil, err
 			}
 			since := proof.FirstUsedAt.UTC().Format(time.DateOnly)
-			detail := fmt.Sprintf(tagMoved, proof.Tag, source.Repository, object, proof.Object, since, describe(update))
+			detail := fmt.Sprintf(tagMoved, proof.Tag, source.Key(), object, proof.Object, since, describe(update))
 			switch object {
 			case proof.Object:
 				continue
 			case "":
-				detail = fmt.Sprintf(tagGone, proof.Tag, source.Repository, proof.Object, since, describe(update))
+				detail = fmt.Sprintf(tagGone, proof.Tag, source.Key(), proof.Object, since, describe(update))
 			}
 			moved = append(moved, review.Obstacle{Kind: review.SourceTagMoved, Detail: review.Visible(detail)})
 		}
@@ -55,8 +55,8 @@ func (d *Desk) movedProofs(ctx context.Context, snapshot facts.Snapshot) ([]revi
 }
 
 // objectOf returns what a git tag points to now, or nothing if it cannot be found.
-func (d *Desk) objectOf(ctx context.Context, repository, source, name string) (string, error) {
-	tags, err := d.GitHub.Tags(ctx, repository, source, name)
+func (u upstream) objectOf(ctx context.Context, name string) (string, error) {
+	tags, err := u.tags(ctx, name)
 	if err != nil && !errors.Is(err, github.ErrNotFound) && !errors.Is(err, github.ErrIncomplete) {
 		return "", err
 	}

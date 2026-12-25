@@ -49,6 +49,14 @@ type GitHub interface {
 	Repository(ctx context.Context, credentialRepository, name string) (github.Repository, error)
 }
 
+// Forge is the part of the Forgejo client used here. It is asked only for a
+// release source whose host the operator's policy names.
+type Forge interface {
+	Repository(ctx context.Context, host, name string) (github.Repository, error)
+	Tags(ctx context.Context, host, name, prefix string) ([]github.Tag, error)
+	Release(ctx context.Context, host, name, tag string) (github.Release, error)
+}
+
 // Store keeps the reviews.
 type Store interface {
 	SetOffered(ctx context.Context, lease store.Lease, subject facts.Subject, offered bool) (store.ReviewState, error)
@@ -63,7 +71,10 @@ type Store interface {
 // Desk offers changes to reviewers once their code checks have passed. It
 // remembers the files of the repositories and serves one caller at a time.
 type Desk struct {
-	GitHub  GitHub
+	GitHub GitHub
+	// Forge reads the release sources on Forgejo hosts. Without it such a
+	// source counts as not known.
+	Forge   Forge
 	Store   Store
 	Policy  *policy.Policy
 	Sources string

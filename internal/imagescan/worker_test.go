@@ -1,6 +1,7 @@
 package imagescan_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
+	"github.com/sharpintelligence/peephole/internal/imagescan/anchore"
+	"github.com/sharpintelligence/peephole/internal/programtest"
 	"github.com/sharpintelligence/peephole/internal/registry"
 	"github.com/sharpintelligence/peephole/internal/rootfs"
 )
@@ -183,6 +186,36 @@ func TestWorkerReportsWhyAnImageIsUnscanned(t *testing.T) {
 			}
 			if len(server.finished) != 1 || server.finished[0].Failure != test.want || server.finished[0].Report != nil {
 				t.Errorf("stored %+v, want %s", server.finished, test.want)
+			}
+		})
+	}
+}
+
+func TestWorkerLogsWhatAFailedToolSays(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	fake := filepath.Join(directory, "syft")
+	programtest.Write(t, fake, "#!/bin/sh\necho 'could not determine source' >&2\nexit 1\n")
+	grype := filepath.Join(directory, "grype")
+	programtest.Write(t, grype, "#!/bin/sh\necho '{\"built\": \""+now.Format(time.RFC3339)+"\", \"valid\": true}'\n")
+	for name, syft := range map[string]string{"script": fake, "real Syft": os.Getenv(syftVariable)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if syft == "" {
+				t.Skipf("%s is not set", syftVariable)
+			}
+			server := newAPI()
+			worker, _, _ := newWorker(t, server)
+			var logs bytes.Buffer
+			worker.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			worker.Scanner = &anchore.Scanner{Syft: syft, Grype: grype, DatabaseDirectory: directory, Logger: worker.Logger}
+			if _, err := worker.Once(t.Context()); err != nil || len(server.finished) != 1 || server.finished[0].Failure != imagescan.ScannerFailed {
+				t.Fatalf("error %v, finished %+v", err, server.finished)
+			}
+			if got := logs.String(); !strings.Contains(got, `"msg":"scan failed"`) || !strings.Contains(got, "could not determine source") {
+				t.Errorf("log = %s", got)
 			}
 		})
 	}

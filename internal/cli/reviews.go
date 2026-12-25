@@ -18,6 +18,11 @@ import (
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
+// otherGitHub marks the sources of reviews made where the GitHub that is asked
+// is not github.com. There the name of an image gives no source, so a review
+// made with one is void.
+const otherGitHub = "not github.com, "
+
 func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Client, registry *metrics.Registry, logger *slog.Logger) http.Handler {
 	return runnerapi.New(runnerapi.Options{
 		Store: database, GitHub: gitHub, Logger: logger, Metrics: registry, Now: time.Now,
@@ -49,6 +54,9 @@ func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, 
 	digest, err := rules.ReleaseSourcesDigest()
 	if err != nil {
 		return nil, err
+	}
+	if !desk.GitHubCom {
+		digest = otherGitHub + digest
 	}
 	if err := database.VoidOtherSources(ctx, digest); err != nil {
 		return nil, err

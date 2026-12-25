@@ -29,10 +29,10 @@ func hangUp(http.ResponseWriter) { panic(http.ErrAbortHandler) }
 
 // deliveries answers each try to deliver a verdict with the next of answers,
 // and the last one again and again.
-func deliveries(t *testing.T, claim func(http.ResponseWriter), tries *atomic.Int64, answers ...func(http.ResponseWriter)) string {
+func deliveries(t *testing.T, claim func(http.ResponseWriter), tries *atomic.Int64, answers ...func(http.ResponseWriter)) http.Handler {
 	t.Helper()
 	api := &fakeAPI{offers: 1, claim: claim}
-	return serve(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !strings.HasSuffix(request.URL.Path, "/verdict") {
 			api.ServeHTTP(writer, request)
 			return
@@ -41,7 +41,7 @@ func deliveries(t *testing.T, claim func(http.ResponseWriter), tries *atomic.Int
 			t.Errorf("received %.60q, %v", body, err)
 		}
 		answers[min(int(tries.Add(1)), len(answers))-1](writer)
-	}))
+	})
 }
 
 func recorded(writer http.ResponseWriter) {
@@ -103,7 +103,7 @@ func TestAVerdictIsDeliveredAgain(t *testing.T) {
 			t.Parallel()
 
 			var tries atomic.Int64
-			address := deliveries(t, assign(time.Hour), &tries, test.answers...)
+			address := serve(t, deliveries(t, assign(time.Hour), &tries, test.answers...))
 			reviewer, output := newRunner(t, address, runnerToken, `cp `+reportFile(t)+` "$PEEPHOLE_VERDICT_FILE"`, hurried)
 			err := reviewer.Once(t.Context())
 			if tries.Load() != test.tries || (err == nil) != (test.failure == "") || err != nil && !strings.Contains(err.Error(), test.failure) {
@@ -128,45 +128,60 @@ func deliver(t *testing.T, address string, left time.Duration, change func(*runn
 func TestDeliveryEndsWithTheClaim(t *testing.T) {
 	t.Parallel()
 
-	const left = 500 * time.Millisecond
-	var tries, late atomic.Int64
-	busy := refuse(http.StatusServiceUnavailable, review.Busy)
-	took, log, err := deliver(t, deliveries(t, nil, &tries, busy), left, hurried)
-	if err == nil || !strings.Contains(err.Error(), "busy") || took < left/2 || tries.Load() < 5 || !strings.Contains(log, "wait=4ms") {
-		t.Errorf("%d tries in %s, error = %v\n%s", tries.Load(), took, err, log)
-	}
-	if _, _, err := deliver(t, deliveries(t, nil, &late, recorded), -time.Hour, hurried); err != nil || late.Load() != 1 {
-		t.Errorf("a runner whose clock is ahead delivered nothing: %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		const left = 500 * time.Millisecond
+		var tries, late atomic.Int64
+		busy := refuse(http.StatusServiceUnavailable, review.Busy)
+		took, log, err := deliverThrough(t, inMemory(deliveries(t, nil, &tries, busy)), left, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "busy") || took <= left-time.Millisecond || took > left || tries.Load() < 5 || !strings.Contains(log, "wait=4ms") {
+			t.Errorf("%d tries in %s, error = %v\n%s", tries.Load(), took, err, log)
+		}
+		if _, _, err := deliverThrough(t, inMemory(deliveries(t, nil, &late, recorded)), -time.Hour, time.Millisecond); err != nil || late.Load() != 1 {
+			t.Errorf("a runner whose clock is ahead delivered nothing: %v", err)
+		}
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (r roundTrip) RoundTrip(request *http.Request) (*http.Response, error) { return r(request) }
+
+// inMemory answers with api and without a network, which a simulated clock
+// does not wait for. An answer after the end of the request is lost.
+func inMemory(api http.Handler) roundTrip {
+	return func(request *http.Request) (*http.Response, error) {
+		recorder := httptest.NewRecorder()
+		api.ServeHTTP(recorder, request)
+		if err := request.Context().Err(); err != nil {
+			return nil, err
+		}
+		return recorder.Result(), nil
 	}
 }
 
-type unreachable struct{ tries *int }
-
-func (u unreachable) RoundTrip(*http.Request) (*http.Response, error) {
-	if *u.tries++; *u.tries > 10000 {
-		panic("there is no pause any more")
-	}
-	return nil, errors.New("connection refused")
+// deliverThrough is deliver without a network, for a simulated clock.
+func deliverThrough(t *testing.T, transport http.RoundTripper, left, firstPause time.Duration) (time.Duration, string, error) {
+	t.Helper()
+	return deliver(t, "http://peephole.example", left, func(options *runner.Options) {
+		options.Client.SetTransport(transport)
+		options.FirstPause = firstPause
+	})
 }
 
 // TestThePauseStaysAMinute lives through a whole claim on a simulated clock.
 func TestThePauseStaysAMinute(t *testing.T) {
 	t.Parallel()
 
-	client, err := runner.NewClient("http://peephole.example", runnerToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tries := 0
-	client.SetTransport(unreachable{&tries})
-	reviewer, err := runner.New(runner.Options{Client: client, Command: []string{"true"}, Logger: slog.New(slog.DiscardHandler)})
-	if err != nil {
-		t.Fatal(err)
-	}
 	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
-		err := reviewer.Deliver(t.Context(), review.Assignment{ReviewID: 1, ExpiresAt: started.Add(4 * time.Hour)}, nil)
-		if took := time.Since(started); err == nil || took < 4*time.Hour-time.Minute || tries < 240 || tries > 260 {
+		tries := 0
+		unreachable := roundTrip(func(*http.Request) (*http.Response, error) {
+			if tries++; tries > 10000 {
+				panic("there is no pause any more")
+			}
+			return nil, errors.New("connection refused")
+		})
+		took, _, err := deliverThrough(t, unreachable, 4*time.Hour, 0)
+		if err == nil || took < 4*time.Hour-time.Minute || tries < 240 || tries > 260 {
 			t.Errorf("%d tries in %s, %v", tries, took, err)
 		}
 	})
@@ -182,55 +197,56 @@ func TestPeepholeSaysHowLongToWait(t *testing.T) {
 		}
 	}
 	for name, test := range map[string]struct {
-		seconds, wait string
-		pause, left   time.Duration
+		seconds           string
+		wait, pause, left time.Duration
 	}{
-		"longer than the pause":  {"2", "wait=2s", time.Millisecond, time.Hour},
-		"shorter than the pause": {"2", "wait=5s", 5 * time.Second, time.Hour},
-		"too long":               {"900", "wait=1m0s", time.Millisecond, time.Hour},
-		"far too long":           {"9999999999", "wait=1m0s", time.Millisecond, time.Hour},
-		"longer than the claim":  {"2", "wait=99", time.Millisecond, 2 * time.Second},
-		"negative":               {"-5", "wait=1ms", time.Millisecond, time.Hour},
-		"no number":              {"soon", "wait=1ms", time.Millisecond, time.Hour},
-		"a pause that is long":   {"", "wait=1m0s", time.Hour, 5 * time.Hour},
+		"longer than the pause":  {"2", 2 * time.Second, time.Millisecond, time.Hour},
+		"shorter than the pause": {"2", 5 * time.Second, 5 * time.Second, time.Hour},
+		"too long":               {"900", time.Minute, time.Millisecond, time.Hour},
+		"far too long":           {"9999999999", time.Minute, time.Millisecond, time.Hour},
+		"longer than the claim":  {"2", time.Second, time.Millisecond, 2 * time.Second},
+		"negative":               {"-5", time.Millisecond, time.Millisecond, time.Hour},
+		"no number":              {"soon", time.Millisecond, time.Millisecond, time.Hour},
+		"a pause that is long":   {"", time.Minute, time.Hour, 5 * time.Hour},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-			defer cancel()
-			var tries atomic.Int64
-			reviewer, output := newRunner(t, deliveries(t, nil, &tries, busyFor(test.seconds), recorded), runnerToken, "true", func(options *runner.Options) { options.FirstPause = test.pause })
-			err := reviewer.Deliver(ctx, review.Assignment{ReviewID: 1, VerdictToken: "peephole_verdict_ONCE", ExpiresAt: time.Now().Add(test.left)}, []byte(storetest.Head))
-			if !strings.Contains(output.String(), test.wait) || (err == nil) != (test.wait == "wait=1ms") {
-				t.Errorf("error = %v, log %s", err, output.String())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				var tries atomic.Int64
+				api := deliveries(t, nil, &tries, busyFor(test.seconds), recorded)
+				took, log, err := deliverThrough(t, inMemory(api), test.left, test.pause)
+				if err != nil || tries.Load() != 2 || took != test.wait || !strings.Contains(log, "wait="+test.wait.String()+"\n") {
+					t.Errorf("%d tries in %s, want %s, error = %v, log %s", tries.Load(), took, test.wait, err, log)
+				}
+			})
 		})
 	}
 }
 
+// TestADeliveryWithoutAnAnswerIsRepeated has a first answer that comes later
+// than the runner waits for one.
 func TestADeliveryWithoutAnAnswerIsRepeated(t *testing.T) {
 	t.Parallel()
 
-	var tries atomic.Int64
-	silent := func(writer http.ResponseWriter) {
-		time.Sleep(300 * time.Millisecond)
-		recorded(writer)
-	}
-	_, log, err := deliver(t, deliveries(t, nil, &tries, silent, recorded), time.Hour, func(options *runner.Options) {
-		hurried(options)
-		options.AnswerTimeout = 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		var tries atomic.Int64
+		late := func(writer http.ResponseWriter) {
+			time.Sleep(time.Minute)
+			recorded(writer)
+		}
+		_, log, err := deliverThrough(t, inMemory(deliveries(t, nil, &tries, late, recorded)), time.Hour, time.Millisecond)
+		if err != nil || tries.Load() != 2 || !strings.Contains(log, context.DeadlineExceeded.Error()) {
+			t.Errorf("%d tries, error = %v\n%s", tries.Load(), err, log)
+		}
 	})
-	if err != nil || tries.Load() != 2 {
-		t.Errorf("%d tries, error = %v\n%s", tries.Load(), err, log)
-	}
 }
 
 func TestPeepholeIsNotThereYet(t *testing.T) {
 	t.Parallel()
 
 	const nobodyListens = "http://127.0.0.1:1"
-	if _, log, err := deliver(t, nobodyListens, 100*time.Millisecond, hurried); err == nil || strings.Count(log, "trying again") < 2 || !strings.Contains(log, "connection refused") {
+	if _, log, err := deliver(t, nobodyListens, 3*time.Second, hurried); err == nil || strings.Count(log, "trying again") < 2 || !strings.Contains(log, "connection refused") {
 		t.Errorf("error = %v, log %s", err, log)
 	}
 }

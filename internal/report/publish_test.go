@@ -711,6 +711,8 @@ func TestWebhookSendsPlainHTTPToAClusterService(t *testing.T) {
 	}
 }
 
+const nobodyListens = "https://127.0.0.1:1"
+
 func TestWebhookRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -719,8 +721,6 @@ func TestWebhookRefuses(t *testing.T) {
 	t.Cleanup(target.Close)
 	redirecting := httptest.NewTLSServer(http.RedirectHandler(target.URL, http.StatusTemporaryRedirect))
 	t.Cleanup(redirecting.Close)
-	closed := httptest.NewTLSServer(http.NotFoundHandler())
-	closed.Close()
 	empty := filepath.Join(t.TempDir(), "empty")
 	if err := os.WriteFile(empty, []byte(" \n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -731,7 +731,7 @@ func TestWebhookRefuses(t *testing.T) {
 		want    string
 	}{
 		{"redirect", &report.Webhook{URL: redirecting.URL, Client: redirecting.Client()}, "answered 307"},
-		{"unreachable", &report.Webhook{URL: closed.URL, Client: closed.Client()}, "could not be reached"},
+		{"unreachable", &report.Webhook{URL: nobodyListens, Client: target.Client()}, "could not be reached"},
 		{"bad address", &report.Webhook{URL: "https://[::1", Client: http.DefaultClient}, "invalid"},
 		{"missing token", &report.Webhook{URL: target.URL, TokenFile: filepath.Join(t.TempDir(), "none"), Client: target.Client()}, "read the webhook token"},
 		{"empty token", &report.Webhook{URL: target.URL, TokenFile: empty, Client: target.Client()}, "empty"},
@@ -747,7 +747,7 @@ func TestWebhookRefuses(t *testing.T) {
 	if elsewhere.Load() != 0 {
 		t.Error("a redirect was followed with the token")
 	}
-	defaultClient := &report.Webhook{URL: "https://127.0.0.1:1"}
+	defaultClient := &report.Webhook{URL: nobodyListens}
 	if err := sendSummary(t, defaultClient); err == nil {
 		t.Error("nothing listens there")
 	}
@@ -1065,10 +1065,8 @@ func TestAFailedAttemptIsLoggedWithoutTheQueryOrToken(t *testing.T) {
 	t.Parallel()
 
 	secret := "s3cr3t-query-token"
-	closed := httptest.NewTLSServer(http.NotFoundHandler())
-	closed.Close()
 	var output bytes.Buffer
-	publisher := newPublisher(storetest.Open(t), "me", nil, &report.Webhook{URL: closed.URL + "/hook?auth=" + secret, Client: closed.Client()})
+	publisher := newPublisher(storetest.Open(t), "me", nil, &report.Webhook{URL: nobodyListens + "/hook?auth=" + secret, Client: http.DefaultClient})
 	publisher.Logger = slog.New(slog.NewTextHandler(&output, nil))
 	if err := publisher.Publish(t.Context(), weekFiftyOne, (&buildCounter{}).build); err == nil {
 		t.Fatal("nothing listens there")

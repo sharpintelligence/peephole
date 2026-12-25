@@ -226,7 +226,7 @@ Most pull requests of an update bot move at least one module of another host, so
 - is on a host that is an IP address, has no dot, or ends in `.internal`, `.local`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`, `.localhost` or `.private`,
 - or is the module of the repository itself.
 
-If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module.
+If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module, and the `package-file` reason for `go.mod`, `go.sum`, `go.work` and `go.work.sum` says that a rule with `datasources: [go]` turns the check on, and to list private modules first.
 
 These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a graph of more than 10,000 modules; a `go.mod` file of a module of more than 1 MB; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll. If one says that a version does not exist, a person is needed, and peephole asks again at the next poll, because a very new version can be missing for a while.
 
@@ -234,7 +234,7 @@ peephole does not check that the result compiles. Your required checks do that, 
 
 ## Python lock files
 
-Off until a rule names `pypi`. Then peephole compares a changed `uv.lock` with its old text and with what [pypi.org](https://pypi.org) states about the releases it names ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). It runs no package manager, and never downloads, builds or runs a package. The only other input is what pypi.org answers about a release.
+Off until a rule names `pypi`; the `package-file` reason says so. With such a rule peephole compares a changed `uv.lock` with its old text and with what [pypi.org](https://pypi.org) states about the releases it names ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). It runs no package manager, and never downloads, builds or runs a package. The only other input is what pypi.org answers about a release.
 
 **Only the version and the files of a package may change.** Both texts must consist of the lines uv writes; this is no TOML reader, and any other line needs a person. In a `[[package]]` block whose name and whose source, `https://pypi.org/simple`, are the same before and after, the `version` line, the `sdist` line and the lines inside `wheels` may differ. With those taken out, both texts must be equal, character by character.
 
@@ -531,6 +531,8 @@ Images are read by a separate worker, because an image can attack the program th
 ## Checks
 
 All check runs, commit statuses and workflow runs of the head commit must be finished, and none may have failed or been cancelled. Workflow runs are read as well because a run that is queued or waits for permission has no check run yet. At least one check must have passed, and at least one required check must apply to the changed files. An App that has not reported anything is invisible, so name every check that matters in `required_checks`.
+
+Where the update bot's own status or check run failed, for example because it could not update a lock file, the comment shows why: the description of the status, or the title and summary of the check run, cut to 300 characters and marked as not verified. It is text of the bot and changes no decision. It is shown only if GitHub names the account that opened the pull request as the one that set the status, or as the bot account of the App that reported the check run. For every other failed check the comment has only the name. This includes every failure if the update bot runs in a workflow as `github-actions[bot]`: all workflows share that account, so GitHub does not say which failure is the bot's own. If peephole cannot find out who set a failed status, it logs the warning `failed checks are not explained` and leaves the explanation out. Comments of the bot are never read.
 
 One exception can be configured: a pending commit status that the policy names in `ignored_statuses`, with its exact context and the account that must have set it. Renovate sets `renovate/stability-days` and leaves it pending on pull requests with the `stop-updating` label, which this documentation asks for so that a digest is kept through the soak; peephole measures the soak itself, so the status adds nothing. Only pending is ignored: a failed status still holds, and so does the same context set by anyone else, or by an account GitHub does not name, or a status that changed to something else while peephole looked. GitHub names the account that created each status in the list of a commit's statuses (the combined status does not); an App appears as its bot account, so the entry is that account's numeric id. A required check can never be listed, and the policy file is refused if one is. The decision lists what it ignored under "Also good to know"; the log keeps the statuses and who set them.
 

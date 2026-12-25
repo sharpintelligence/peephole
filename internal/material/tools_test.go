@@ -110,6 +110,31 @@ func TestTheReviewerLearnsWhatStandsInForTheContentOfATool(t *testing.T) {
 	}
 }
 
+func TestTheAdvisoriesOfAToolAreListedByWhatTheUpdateDoes(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{
+		Update: update.Key(), Fixed: []facts.Advisory{{ID: "GHSA-1"}, {ID: "GHSA-2"}}, Unchanged: []facts.Advisory{{ID: "GHSA-3"}},
+	}}}
+	prepared, err := newDesk(t, toolPublisher(t, nil), &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Updates: []facts.Update{update}, Advisories: report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, content := range prepared.Material.Contents[2:] {
+		lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	want := []string{
+		"tool 1: of the advisories that its repository publishes about itself, the update fixes 2 and keeps 1; a repository that publishes none says nothing about the tool [] 0",
+		"tool 1: the known vulnerabilities that the update fixes [GHSA-1 GHSA-2] 2",
+		"tool 1: the known vulnerabilities that the update keeps [GHSA-3] 1",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // TestTheStepsOfAToolAreShownWithTheirJob shows the workflow around the step
 // that gets the version, and a line elsewhere that still has the old one.
 func TestTheStepsOfAToolAreShownWithTheirJob(t *testing.T) {

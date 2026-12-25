@@ -44,7 +44,7 @@ The fix replaces each such SHA-256 with the one the project published for the ne
   - In a YAML file with a rule, only the checksums the rule names.
 - The SHA-256 is a value of its own, with or without `sha256:` before it, on the line of its key. A folded address (`>-`) must stay on one line, and a file with Windows line endings gets no fix.
 - The old SHA-256 is the one the old release has for the old download: GitHub's digest of it, or where GitHub has none, the sum in the old release's checksum file. A checksum paired with the wrong download is never replaced.
-- The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository.
+- The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository. A download from another host is fixed only under [conditions of its own](#downloads-outside-github-releases), which take the place of this one, the one before it and the three after it.
 - The release has exactly one checksum file for the download: one for all files, such as `checksums.txt` or `SHA256SUMS`, or else one for this file alone, such as `<file>.sha256`. A release that publishes only the downloads gets no fix, even where GitHub shows a digest for each.
 - If the checksum file has a Sigstore bundle (`<checksum file>.sigstore.json`), it verifies: signed by a GitHub Actions workflow of the same repository, for the release's tag or on its default branch, recorded in Sigstore's transparency log ([ADR 0003](decisions/0003-sigstore-for-checksum-files.md)). A checksum file with another kind of signature, such as GPG, gets no fix.
 - The sum in the checksum file, GitHub's digest of the file where GitHub has one, and the SHA-256 of the downloaded file are the same, and differ from the old sum.
@@ -53,7 +53,42 @@ A checksum file without any signature is used, unless the release of the old ver
 
 A version that a role sets in one file and a checksum in another, or an address built from other variables, such as `{{ tool_arch }}` or a file name in a key of its own, gets no fix unless a rule pairs them. The values in an inventory can override a role's defaults; peephole fixes the file the bot changed and knows nothing of the inventory.
 
-Downloads from anywhere else, such as `get.helm.sh`, get no fix.
+Downloads from anywhere else get no fix, unless their host is [listed in the configuration](#downloads-outside-github-releases).
+
+## Downloads outside GitHub releases
+
+Some projects publish their downloads on a host of their own, and only notes and signatures in their GitHub releases. helm does: its files are on `get.helm.sh`. peephole fixes the checksum of such a download only on a host that the configuration lists, with the GitHub repository of the project and the way its tags are written:
+
+```yaml
+fixes:
+  hosts:
+    get.helm.sh:
+      repository: helm/helm
+      tag: v{version}
+```
+
+| Field | Meaning |
+| --- | --- |
+| the key | The host, in lowercase. It is matched exactly: `get.helm.sh` covers neither `mirror.get.helm.sh` nor `helm.sh`. No port, no address in numbers, and not `github.com`. |
+| `repository` | The GitHub repository whose release notes name the downloads |
+| `tag` | The tag of the release for a version. `{version}` is the only variable; around it letters, digits, dots, dashes, underscores and plus signs. |
+
+The list is for the whole installation, because a host belongs to one project whichever repository downloads from it. Nothing is signed on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0007](decisions/0007-download-hosts-named-in-configuration-and-in-release-notes.md)):
+
+1. The address is `https://<host>/<path>/<file>` on a listed host, with no port, user, query, fragment or escape. Its path has only letters, digits, dots, dashes, underscores, plus signs and tildes.
+2. The old address is on the same host and differs from the new one only by the version that moved. An address that names two versions that moved gets no fix. The old and the new version have only letters, digits, dots, dashes, underscores and plus signs.
+3. The repository has a published release for the tag of the old version and for the tag of the new one.
+4. The notes of the new release name the address on a line that holds exactly one SHA-256, in lowercase. The address is there whole: after `(`, `<`, `"`, a space or the start of the line, and before `)`, `>`, `"`, a space or the end of the line, so a line for `<file>.sha256sum` or for an address that only contains this one does not count. Every line that names the address must hold one sum, and all the same. Nothing is read from the lines around it.
+5. The notes of the old release name the old address with the old SHA-256 in the same way. A checksum paired with the wrong download is never replaced.
+6. A checksum file is beside the download: `<address>.sha256` or `<address>.sha256sum`. One that the host does not have (it answers 404) is passed over, but one must exist, and any other failure means no fix.
+7. The sum in the notes, the sum in each checksum file and the SHA-256 of the downloaded file are the same, and differ from the old sum.
+8. Neither release has a signature for the file or its checksum files: a file named `<file>`, `<file>.sha256` or `<file>.sha256sum` with `.asc`, `.sig`, `.gpg`, `.pem`, `.minisig`, `.sigstore.json` or `.sigstore` after it. peephole verifies no signature for a download outside GitHub, and it does not pass over one that the project publishes.
+
+**helm still gets no fix.** Its releases carry a GPG signature for every file, which peephole cannot verify, so condition 8 refuses them, and helm's checksums are still replaced by hand. A project that publishes no signature, and whose release notes name each download with its sum, gets a fix.
+
+The pull request says in bold that nothing is signed: the new sum rests on the host and the notes of the project's GitHub release agreeing, and everyone who can edit the release can change the notes.
+
+peephole fetches the checksum files and the download from a listed host, and from wherever that host redirects, over public HTTPS only. A [rule](#pair-versions-and-checksums-by-rule) may name an address on a listed host too.
 
 ## The pull request
 
@@ -73,8 +108,10 @@ The fix's pull request is not the bot's, so peephole does not examine it and nev
 ```sh
 peephole preview-fix --repository acme/shop --number 47
 peephole preview-fix --repository acme/shop --number 47 --commit <sha>   # another commit of the pull request
-peephole preview-fix --repository acme/shop --number 47 --config peephole.yaml   # with the rules in fixes.pins
+peephole preview-fix --repository acme/shop --number 47 --config peephole.yaml   # with the rules in fixes.pins and the hosts in fixes.hosts
 ```
+
+Without `--config` it knows no host outside GitHub and says that such a download is not from a GitHub release.
 
 It downloads the checksum files and the files they describe, so it can take a minute.
 
@@ -99,6 +136,7 @@ fixes:
 | `fixes.api_url` | `github.api_url` | Where the branches and pull requests of fixes are written, for a proxy that holds the credential and enforces the prefix itself |
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
 | `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. |
+| `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags |
 
 The credential is used for nothing but the branches and pull requests of fixes. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
 
@@ -132,6 +170,6 @@ fixes:
 | --- | --- |
 | `file` | The YAML file, by its path in the repository |
 | `version` | The key that holds the version: keys from the top of the file joined with dots, and the position in a list as a number, such as `jobs.scan.steps.0.env.GRYPE_VERSION` |
-| `checksums` | Each key that holds a SHA-256, written the same way, with the address of its download. `{version}` is the only variable, and the address must be a file of a GitHub release. |
+| `checksums` | Each key that holds a SHA-256, written the same way, with the address of its download. `{version}` is the only variable, and the address must be a file of a GitHub release or a file on a host in [`fixes.hosts`](#downloads-outside-github-releases). |
 
 Every condition above still holds: only the version named in a rule may change, the file must have one YAML document, and each checksum is a value of its own on the line of its key. With a rule for a file, peephole pairs nothing else in it by itself. A version that changed in that file but is named in no rule means no fix.

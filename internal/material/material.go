@@ -34,6 +34,7 @@ const (
 	searchDiffers   = "the base branch changed what the reviewer was shown, so the change is reviewed again"
 	comparisonEnded = "the images were compared again with another result, so the change is reviewed again"
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
+	noUpdate        = "no update is recognised in this change, so it is not known which releases it brings"
 )
 
 // GitHub is the part of the GitHub client used here.
@@ -45,7 +46,7 @@ type GitHub interface {
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
 	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
 	Blob(ctx context.Context, repository, sha string) ([]byte, error)
-	Public(ctx context.Context, credentialRepository, name string) (bool, error)
+	Repository(ctx context.Context, credentialRepository, name string) (github.Repository, error)
 }
 
 // Store keeps the reviews.
@@ -66,6 +67,10 @@ type Desk struct {
 	Store   Store
 	Policy  *policy.Policy
 	Sources string
+	// GitHubCom says that GitHub is github.com itself. Only there is
+	// owner/name the repository the go command reads github.com/owner/name
+	// from, so only then are the release notes of a module read.
+	GitHubCom bool
 
 	merges    map[string]github.Comparison
 	trees     map[string][]github.TreeEntry
@@ -230,11 +235,18 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 		return review.Material{}, nil, err
 	}
 	addDiff(&material, comparison.Files)
+	if len(snapshot.Updates) == 0 {
+		material.Miss(review.NotesSection, noUpdate, "")
+	}
 	var same []facts.Update
 	var proofs []store.TagProof
 	for index, update := range snapshot.Updates {
 		if index >= maxUpdates {
 			material.Miss(review.NotesSection, tooManyUpdates, describe(update))
+			continue
+		}
+		if d.Policy.NeverBuilt(snapshot.Subject.Repository, update) {
+			material.Unbuilt = append(material.Unbuilt, index+1)
 			continue
 		}
 		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)

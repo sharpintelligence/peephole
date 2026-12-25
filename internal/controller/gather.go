@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
@@ -22,6 +23,8 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
+	maxLeftBehindBytes = 256 << 10
+	maxLeftBehindLines = 100
 	theRepository      = "(repository)"
 )
 
@@ -80,12 +83,15 @@ type Inner interface {
 // Sources are where the facts about a pull request come from. They do not
 // include Go modules, so a change of one is a file nobody reads. Without Inner,
 // a pin that an action moves inside stays a difference of its definition.
+// PinRules are, by repository, the pairings of versions and checksums that a
+// file cannot show by itself; they only word a reason.
 type Sources struct {
 	PullRequests PullRequests
 	Releases     Releases
 	Ledger       Ledger
 	Inner        Inner
 	Enrichers    []Enricher
+	PinRules     map[string][]pinfix.Rule
 	Logger       *slog.Logger
 	Now          func() time.Time
 }
@@ -95,7 +101,7 @@ type Sources struct {
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
 		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
-		logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
+		pinRules: sources.PinRules, logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
 
@@ -107,6 +113,7 @@ type gatherer struct {
 	ledger    Ledger
 	inner     Inner
 	enrichers []Enricher
+	pinRules  map[string][]pinfix.Rule
 	logger    *slog.Logger
 	now       func() time.Time
 	maxAge    time.Duration
@@ -118,6 +125,7 @@ type reading struct {
 	change.Result
 	packageFiles []string
 	removed      []string
+	leftBehind   []facts.LeftBehind
 	askAgain     bool
 }
 
@@ -207,6 +215,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 		return err
 	}
 	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
+	snapshot.LeftBehind = found.leftBehind
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
 	snapshot.WorkflowFiles = found.Workflows
 	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
@@ -303,6 +312,7 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		}
 	}
 	result.Result = change.Analyze(files)
+	result.leftBehind = leftBehind(files, result.Unexpected, pinfix.RulesFor(g.pinRules, subject.Repository))
 	if len(moduleFiles) > 0 {
 		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
 			return result, err
@@ -316,6 +326,38 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	g.diffs[key] = result
 	return result, nil
+}
+
+// leftBehind names the versions that moved while the checksums paired with
+// them stayed, in files with a line that no check covers. It reads only what
+// was read already. A file it cannot place or of more than 256 KiB has none,
+// and so has a version with more than 100 checksums.
+func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
+	var found []facts.LeftBehind
+	for _, file := range files {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+			continue
+		}
+		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
+			continue
+		}
+		moved, err := pinfix.LeftBehind(file.Path, file.Patch, file.Before, file.After, rules)
+		if err != nil {
+			continue
+		}
+		for _, stale := range moved {
+			if len(stale.Pins) > maxLeftBehindLines {
+				continue
+			}
+			left := facts.LeftBehind{Path: stale.Path, Variable: stale.Variable, From: stale.From, To: stale.To}
+			for _, pin := range stale.Pins {
+				left.Lines = append(left.Lines, pin.Line)
+			}
+			slices.Sort(left.Lines)
+			found = append(found, left)
+		}
+	}
+	return found
 }
 
 func (g gatherer) readTrees(ctx context.Context, subject facts.Subject, mergeBase string) (trees, error) {

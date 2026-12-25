@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// ClockTolerance is how far a time from another machine, such as the date of
+// advisory data, may lie in the future and still count as now.
+const ClockTolerance = 10 * time.Minute
+
 // Severity of an advisory.
 type Severity string
 
@@ -228,7 +232,8 @@ func (u UpdateAdvisories) RebuildBasis() string {
 // UpdateAdvisories compares what a scanner reports for the old and the new
 // version. If Unscanned is set it says why there is no result, and the lists
 // mean nothing; Final means that waiting does not change that. Changes lists
-// what differs between the contents of the images. DataFrom is how recent the advisory data is. Fixed is
+// what differs between the contents of the images. DataFrom is how recent the advisory data is: when a
+// scanner's copy was built, or when a database that is asked at every check answered. Fixed is
 // information, not proof. Lost is what disappeared from the image, as a fact.
 // Unreadable says what the scanner could judge in the old version only, and
 // Broken which program is missing although something starts it. NotJudged

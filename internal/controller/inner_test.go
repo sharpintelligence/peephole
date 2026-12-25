@@ -51,14 +51,14 @@ type publisher struct {
 	down       bool
 }
 
-// publishers is GitHub as the home of several actions.
-type publishers struct {
+// innerHosts is GitHub as the home of several actions.
+type innerHosts struct {
 	repositories map[string]*publisher
 	advisory     string
 	affected     string
 }
 
-func (p *publishers) Repository(_ context.Context, name string) (github.Repository, error) {
+func (p *innerHosts) Repository(_ context.Context, name string) (github.Repository, error) {
 	found, known := p.repositories[name]
 	switch {
 	case !known:
@@ -69,14 +69,14 @@ func (p *publishers) Repository(_ context.Context, name string) (github.Reposito
 	return github.Repository{ID: found.id, FullName: name, DefaultBranch: "main", Public: true}, nil
 }
 
-func (p *publishers) TagCommit(_ context.Context, name, tag string) (string, error) {
+func (p *innerHosts) TagCommit(_ context.Context, name, tag string) (string, error) {
 	if commit, found := p.repositories[name].tags[tag]; found {
 		return commit, nil
 	}
 	return "", github.ErrNotFound
 }
 
-func (p *publishers) Tags(_ context.Context, name, prefix string) ([]github.Tag, error) {
+func (p *innerHosts) Tags(_ context.Context, name, prefix string) ([]github.Tag, error) {
 	var found []github.Tag
 	for tag, commit := range p.repositories[name].tags {
 		if strings.HasPrefix(tag, prefix) {
@@ -86,15 +86,15 @@ func (p *publishers) Tags(_ context.Context, name, prefix string) ([]github.Tag,
 	return found, nil
 }
 
-func (p *publishers) Branches(context.Context, string, string) ([]github.Branch, error) {
+func (p *innerHosts) Branches(context.Context, string, string) ([]github.Branch, error) {
 	return []github.Branch{{Name: "main", Head: "head"}}, nil
 }
 
-func (p *publishers) Contains(_ context.Context, name, _, commit string) (bool, error) {
+func (p *innerHosts) Contains(_ context.Context, name, _, commit string) (bool, error) {
 	return slices.Contains(p.repositories[name].ownCommits, commit), nil
 }
 
-func (p *publishers) Tree(_ context.Context, name, commit string) ([]github.TreeEntry, error) {
+func (p *innerHosts) Tree(_ context.Context, name, commit string) ([]github.TreeEntry, error) {
 	found, known := p.repositories[name]
 	if !known || found.files[commit] == nil {
 		return nil, github.ErrNotFound
@@ -106,23 +106,23 @@ func (p *publishers) Tree(_ context.Context, name, commit string) ([]github.Tree
 	return entries, nil
 }
 
-func (p *publishers) Blob(_ context.Context, name, sha string) ([]byte, error) {
+func (p *innerHosts) Blob(_ context.Context, name, sha string) ([]byte, error) {
 	commit, path, _ := strings.Cut(sha, " ")
 	return []byte(p.repositories[name].files[commit][path]), nil
 }
 
-func (p *publishers) Releases(context.Context, string) ([]github.Release, error) {
+func (p *innerHosts) Releases(context.Context, string) ([]github.Release, error) {
 	return nil, nil
 }
 
-func (p *publishers) Release(_ context.Context, name, tag string) (github.Release, error) {
+func (p *innerHosts) Release(_ context.Context, name, tag string) (github.Release, error) {
 	if p.repositories[name].prerelease == tag {
 		return github.Release{Tag: tag, Prerelease: true}, nil
 	}
 	return github.Release{}, github.ErrNotFound
 }
 
-func (p *publishers) Advisories(context.Context, string, string) ([]github.GlobalAdvisory, error) {
+func (p *innerHosts) Advisories(context.Context, string, string) ([]github.GlobalAdvisory, error) {
 	entry := github.GlobalAdvisory{ID: "GHSA-1", Severity: "low"}
 	entry.Vulnerabilities = slices.Grow(entry.Vulnerabilities, 1)[:1]
 	entry.Vulnerabilities[0].Package.Ecosystem, entry.Vulnerabilities[0].Package.Name, entry.Vulnerabilities[0].Range = "actions", p.advisory, p.affected
@@ -143,10 +143,10 @@ func only(definition string) map[string]string {
 
 // newInnerFixture has a workflow that moves a composite action whose only
 // difference is the pin of another action inside it.
-func newInnerFixture(t *testing.T) (*fixture, *publishers) {
+func newInnerFixture(t *testing.T) (*fixture, *innerHosts) {
 	t.Helper()
 	f, _ := newActionFixture(t)
-	hosts := &publishers{advisory: "other/tools", affected: "= 2.0.1", repositories: map[string]*publisher{
+	hosts := &innerHosts{advisory: "other/tools", affected: "= 2.0.1", repositories: map[string]*publisher{
 		wrapperName: {
 			id: 7, tags: map[string]string{"v1.2.3": oldCommit, "v1.2.4": newCommit}, ownCommits: []string{oldCommit, newCommit},
 			files: map[string]map[string]string{oldCommit: only(wrapping(attestAt(innerOld, "v2.0.0"))), newCommit: only(wrapping(attestAt(innerNew, "v2.0.1")))},
@@ -171,7 +171,7 @@ func (f *fixture) rules(t *testing.T, text string) {
 }
 
 // read looks at the publishers anew, without anything that was read before.
-func (f *fixture) read(hosts *publishers) {
+func (f *fixture) read(hosts *innerHosts) {
 	definitions := &action.Enricher{GitHub: hosts}
 	f.options.Releases = upstream.New(nil, "", time.Now).WithActions(hosts)
 	f.options.Inner = definitions
@@ -276,17 +276,17 @@ func (failingInner) Inner(context.Context, facts.Update) ([]facts.Update, error)
 func TestInnerPinsThatTheCodeRefuses(t *testing.T) {
 	t.Parallel()
 
-	inner := func(change func(*publisher)) func(*testing.T, *fixture, *publishers) {
-		return func(_ *testing.T, _ *fixture, hosts *publishers) { change(hosts.repositories[innerName]) }
+	inner := func(change func(*publisher)) func(*testing.T, *fixture, *innerHosts) {
+		return func(_ *testing.T, _ *fixture, hosts *innerHosts) { change(hosts.repositories[innerName]) }
 	}
-	outerAfter := func(definition string) func(*testing.T, *fixture, *publishers) {
-		return func(_ *testing.T, _ *fixture, hosts *publishers) {
+	outerAfter := func(definition string) func(*testing.T, *fixture, *innerHosts) {
+		return func(_ *testing.T, _ *fixture, hosts *innerHosts) {
 			hosts.repositories[wrapperName].files[newCommit] = only(definition)
 		}
 	}
 	const moved = `acme/tools v1.2.4: runs/steps/0/uses: "acme/attest@dddddddddddddddddddddddddddddddddddddddd" -> "acme/attest@eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"`
 	for name, test := range map[string]struct {
-		change  func(*testing.T, *fixture, *publishers)
+		change  func(*testing.T, *fixture, *innerHosts)
 		codes   string
 		differs string
 	}{
@@ -296,12 +296,12 @@ func TestInnerPinsThatTheCodeRefuses(t *testing.T) {
 		"its tag is gone":                     {inner(func(p *publisher) { delete(p.tags, "v2.0.1") }), "release-missing soaking verdict-missing", ""},
 		"its old comment lies":                {inner(func(p *publisher) { p.tags["v2.0.0"] = innerOther }), "old-version-wrong verdict-missing", ""},
 		"its release is marked a pre-release": {inner(func(p *publisher) { p.prerelease = "v2.0.1" }), "release-withdrawn verdict-missing", ""},
-		"it has a new advisory":               {func(_ *testing.T, _ *fixture, hosts *publishers) { hosts.advisory = innerName }, "advisory-introduced verdict-missing", ""},
-		"no rule names its publisher": {func(t *testing.T, f *fixture, _ *publishers) {
+		"it has a new advisory":               {func(_ *testing.T, _ *fixture, hosts *innerHosts) { hosts.advisory = innerName }, "advisory-introduced verdict-missing", ""},
+		"no rule names its publisher": {func(t *testing.T, f *fixture, _ *innerHosts) {
 			t.Helper()
 			f.rules(t, strings.Replace(innerPolicy, `packages: ["**"]`, `packages: ["acme/tools"]`, 1))
 		}, "not-allowed verdict-missing", ""},
-		"nobody may approve it": {func(t *testing.T, f *fixture, _ *publishers) {
+		"nobody may approve it": {func(t *testing.T, f *fixture, _ *innerHosts) {
 			t.Helper()
 			f.rules(t, innerPolicy+"never_approve_packages: [acme/attest]\n")
 		}, "never-approve-package verdict-missing", ""},
@@ -316,8 +316,8 @@ func TestInnerPinsThatTheCodeRefuses(t *testing.T) {
 		"the pin has no version comment": {outerAfter(wrapping("- uses: " + innerName + "@" + innerNew)), "action-differs verdict-missing", moved},
 		"the pin is a tag":               {outerAfter(wrapping("- uses: " + innerName + "@v2.0.1 # v2.0.1")), "action-differs verdict-missing", `acme/tools v1.2.4: runs/steps/0/uses: "acme/attest@dddddddddddddddddddddddddddddddddddddddd" -> "acme/attest@v2.0.1"`},
 		"something else differs as well": {outerAfter(wrapping(attestAt(innerNew, "v2.0.1"), "  with: {push: true}")), "action-differs verdict-missing", `acme/tools v1.2.4: runs/steps/0/with/push: (absent) -> "true"`},
-		"what is inside cannot be read":  {func(_ *testing.T, f *fixture, _ *publishers) { f.options.Inner = failingInner{} }, "action-differs incomplete-data verdict-missing", moved},
-		"nobody reads what is inside":    {func(_ *testing.T, f *fixture, _ *publishers) { f.options.Inner = nil }, "action-differs verdict-missing", moved},
+		"what is inside cannot be read":  {func(_ *testing.T, f *fixture, _ *innerHosts) { f.options.Inner = failingInner{} }, "action-differs incomplete-data verdict-missing", moved},
+		"nobody reads what is inside":    {func(_ *testing.T, f *fixture, _ *innerHosts) { f.options.Inner = nil }, "action-differs verdict-missing", moved},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

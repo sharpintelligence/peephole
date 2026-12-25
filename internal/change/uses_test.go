@@ -38,3 +38,54 @@ func TestWhatEveryStepHasSaysNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestALineThatOnlyNamesAModuleSaysNothing(t *testing.T) {
+	t.Parallel()
+
+	const hash = "h1:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+	tests := []struct {
+		path, line string
+		want       bool
+	}{
+		{"go.mod", "\tgithub.com/acme/lib v1.2.5", true},
+		{"go.mod", "\tgithub.com/acme/lib v1.2.5 // indirect", true},
+		{"go.mod", "require github.com/acme/lib v1.2.5", true},
+		{"go.mod", "require (", true},
+		{"go.mod", "replace github.com/acme/lib => ../lib", true},
+		{"go.mod", "go 1.26", true},
+		{"tools/go.mod", "tool github.com/acme/lib/cmd/gen", true},
+		{"go.sum", "github.com/acme/lib v1.2.5 " + hash, true},
+		{"tools/go.sum", "github.com/acme/lib v1.2.5/go.mod " + hash, true},
+		{"go.work", "use ./tools", true},
+		{"go.work.sum", "github.com/acme/lib v1.2.5 " + hash, true},
+		{"vendor/modules.txt", "# github.com/acme/lib v1.2.5", true},
+		{"tools/vendor/modules.txt", "github.com/acme/lib/store", true},
+		{"main.go", "\t\"github.com/acme/lib\"", true},
+		{"main.go", "import \"github.com/acme/lib\"", true},
+		{"main.go", "import lib \"github.com/acme/lib/v2\"", true},
+		{"main.go", "\t_ \"github.com/acme/lib/postgres\"", true},
+		{"main.go", "\t. \"github.com/acme/lib\"", true},
+		{"main.go", "\tlib \"github.com/acme/lib\" // the store", true},
+		{"main.go", "\t\"github.com/acme/lib\" /* the store */", true},
+		{"main.go", "import `github.com/acme/lib`;", true},
+		{"main.go", "import (", true},
+		{"main.go", "import ( // everything", true},
+		{"main.go", "", true},
+		{"main.go", "\tstore := lib.Open(\"postgres\")", false},
+		{"main.go", "\tlib.Open(\"github.com/acme/lib\")", false},
+		{"main.go", "const store = \"postgres\"", false},
+		{"main.go", "\t\"postgres\",", false},
+		{"main.go", "// the store is Postgres", false},
+		{"main.go", "import lib", false},
+		{"docs/go.mod.md", "github.com/acme/lib v1.2.5 keeps its data in Postgres", false},
+		{"docs/modules.txt", "github.com/acme/lib keeps its data in Postgres", false},
+		{"deploy/web.yaml", "\t\"github.com/acme/lib\": postgres", false},
+		{"README.md", "import \"github.com/acme/lib\"", false},
+		{"Makefile", "\tgo install github.com/acme/lib/cmd/gen@v1.2.5", false},
+	}
+	for _, test := range tests {
+		if got := change.SaysNothing(test.path, test.line); got != test.want {
+			t.Errorf("%s %q: says nothing = %t, want %t", test.path, test.line, got, test.want)
+		}
+	}
+}

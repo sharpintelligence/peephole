@@ -1,4 +1,4 @@
-# 0007: A pin inside a composite action is an update of its own
+# 0009: A pin inside a composite action is an update of its own
 
 - Status: Accepted
 - Date: 2026-12-24

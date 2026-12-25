@@ -27,6 +27,7 @@ const (
 	officialImages     = "library"
 	attributesFile     = ".gitattributes"
 	modulesFile        = ".gitmodules"
+	checksumsFile      = "go.sum"
 	leftOutOfArchive   = "export-ignore"
 
 	nameNotClear        = "a name of a file is not clear, so another file can stand behind it"
@@ -128,7 +129,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if canHideOldPin(name, content, snapshot.Updates) {
 				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
 			}
-			changed := slices.Contains(snapshot.Files, name)
+			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates)
 			var settings []int
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
@@ -157,6 +158,14 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 	}
 	keepMostRelevant(material, found)
 	return leftBehind, nil
+}
+
+// onlyHashes reports whether a file is the go.sum of a change that updates Go
+// modules. Each of its lines has a version, so showing every such line of a
+// changed file would show all of it. It is searched like a file that did not
+// change, and the diff still has what changed in it.
+func onlyHashes(name string, updates []facts.Update) bool {
+	return path.Base(name) == checksumsFile && slices.ContainsFunc(updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
 }
 
 // inFile is what one file says about the updates.

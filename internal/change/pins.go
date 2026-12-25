@@ -1,8 +1,6 @@
 package change
 
 import (
-	"bytes"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,22 +37,16 @@ func Pins(filePath string, content []byte) []Pin {
 			}
 		}
 	}
-	if extension := path.Ext(filePath); extension != ".yaml" && extension != ".yml" {
-		return found
-	}
 	agree := LinesAgree(content)
-	for decoder := yaml.NewDecoder(bytes.NewReader(content)); ; {
-		var document yaml.Node
-		if decoder.Decode(&document) != nil {
-			return found
-		}
-		for _, pin := range splitPins(&document) {
+	for document := range readable(filePath, content) {
+		for _, pin := range splitPins(document) {
 			if !agree {
 				pin.Line = 0
 			}
 			found = append(found, pin)
 		}
 	}
+	return found
 }
 
 func splitPins(node *yaml.Node) []Pin {

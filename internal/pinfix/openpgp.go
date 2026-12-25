@@ -184,9 +184,6 @@ func singleBlock(armored []byte, kind string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if block.Type != kind {
-		return nil, fmt.Errorf("the ASCII armor holds %q", block.Type)
-	}
 	return io.ReadAll(block.Body)
 }
 

@@ -26,6 +26,9 @@ const (
 	yearSeconds  = 365 * 24 * 60 * 60
 	testIdentity = "peephole test key"
 	testAddress  = "test@example.invalid"
+
+	issuerFingerprintSubpacket = 33
+	privateSubpacket           = 100
 )
 
 var (
@@ -289,6 +292,20 @@ func TestOpenPGPRefusesEverythingElse(t *testing.T) {
 			text := armoredSignature(signed.signature)
 			return signed.with(slices.Concat(text[:60], text[len(text)-28:]))
 		}},
+		"armor with nothing in it": {signed: func() signedFile {
+			return signedBy(sharedEd25519(), nil).with([]byte("-----BEGIN PGP SIGNATURE-----\n-----END PGP SIGNATURE-----\n"))
+		}},
+		"a version 6 signature": {signed: func() signedFile {
+			var signature bytes.Buffer
+			check(openpgp.DetachSign(&signature, newKey(version6), bytes.NewReader(signedSums), &packet.Config{Time: clockAt(signedAt)}))
+			return signedBy(sharedEd25519(), nil).with(signature.Bytes())
+		}, want: "a version 6 signature is not accepted"},
+		"a signature that names no key": {signed: func() signedFile {
+			signed := signedBy(sharedEd25519(), func(made *packet.Signature) { made.IssuerKeyId = nil })
+			named := bytes.Index(signed.signature, append([]byte{issuerFingerprintSubpacket, keyVersion}, sharedEd25519().PrimaryKey.Fingerprint...))
+			signed.signature[named] = privateSubpacket
+			return signed
+		}, want: "names no key"},
 		"a public key in place of the signature": {signed: func() signedFile {
 			return signedBy(sharedEd25519(), nil).with(publicKeys(sharedEd25519()))
 		}, want: "not one block of ASCII armor"},

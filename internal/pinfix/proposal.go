@@ -207,9 +207,9 @@ func plainSource(resolution Resolution) string {
 	case first.Host != "":
 		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. No signature was found for them, in the project's releases or beside the files. They match the checksum files on that host and the downloaded files.",
 			first.Download.Repository, first.Download.Tag, first.Host)
-	case first.Signer != nil:
-		text += fmt.Sprintf("The new ones come from %s of %s %s, whose Sigstore bundle verifies against %s, and match the downloaded files.",
-			first.Checksums.Name, first.Download.Repository, first.Download.Tag, first.Signer.Workflow)
+	case first.signed():
+		text += fmt.Sprintf("The new ones come from %s of %s %s, whose %s, and match the downloaded files.",
+			first.Checksums.Name, first.Download.Repository, first.Download.Tag, strings.Join(first.signatures(func(text string) string { return text }), " and whose "))
 	default:
 		text += fmt.Sprintf("The new ones come from %s of %s %s, which is not signed, and match the downloaded files.", first.Checksums.Name, first.Download.Repository, first.Download.Tag)
 	}
@@ -236,7 +236,7 @@ func (p Proposal) Body() string {
 	unsigned, hosted := false, false
 	for _, resolution := range p.Resolutions {
 		for _, evidence := range resolution.Evidence {
-			unsigned = unsigned || evidence.Signer == nil && evidence.Host == ""
+			unsigned = unsigned || !evidence.signed() && evidence.Host == ""
 			hosted = hosted || evidence.Host != ""
 		}
 	}
@@ -261,8 +261,8 @@ func describeEvidence(evidence Evidence) string {
 	}
 	fmt.Fprintf(&text, "- %s of release %s of %s matches\n", code(evidence.Download.Asset), code(evidence.Download.Tag), code(evidence.Download.Repository))
 	signature := "not signed"
-	if evidence.Signer != nil {
-		signature = "its Sigstore bundle verifies against " + code(evidence.Signer.Workflow)
+	if evidence.signed() {
+		signature = "its " + strings.Join(evidence.signatures(code), ", and its ")
 	}
 	fmt.Fprintf(&text, "  - the checksum file %s, %s\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit), signature)
 	if evidence.GitHubDigest {
@@ -270,6 +270,23 @@ func describeEvidence(evidence Evidence) string {
 	}
 	text.WriteString("  - the SHA-256 of the downloaded file\n")
 	return text.String()
+}
+
+func (e Evidence) signed() bool {
+	return e.Signer != nil || len(e.Keys) > 0
+}
+
+// signatures says, for each verified signature of the checksum file, what it
+// verifies against. quote marks the values that come from outside.
+func (e Evidence) signatures(quote func(string) string) []string {
+	var described []string
+	for _, key := range e.Keys {
+		described = append(described, fmt.Sprintf("OpenPGP signature %s verifies against key %s, which the configuration lists for %s", quote(key.Asset.Name), quote(key.Fingerprint), quote(e.Download.Repository)))
+	}
+	if e.Signer != nil {
+		described = append(described, "Sigstore bundle verifies against "+quote(e.Signer.Workflow))
+	}
+	return described
 }
 
 func code(text string) string {

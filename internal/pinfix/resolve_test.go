@@ -266,7 +266,6 @@ func TestResolveRefuses(t *testing.T) {
 		"an unparsable before": {syntheticRelease(github.Asset{Name: "r.tgz"}, sums), "https://example.com/r.tgz", nil},
 		"no such file":         {syntheticRelease(sums), original, nil},
 		"no checksum file":     {syntheticRelease(github.Asset{Name: "r.tgz"}), original, ErrNoChecksums},
-		"a GPG signature":      {syntheticRelease(github.Asset{Name: "r.tgz"}, sums, github.Asset{Name: "checksums.txt.asc"}), original, ErrUnverifiable},
 		"GitHub disagrees":     {syntheticRelease(github.Asset{Name: "r.tgz", Digest: "sha256:" + newARM64}, sums), original, ErrMismatch},
 		"a missing sum": {func() Resolver {
 			resolver := syntheticRelease(github.Asset{Name: "r.tgz"}, sums)
@@ -280,7 +279,7 @@ func TestResolveRefuses(t *testing.T) {
 		}(), original, ErrMismatch},
 		"a draft": {func() Resolver {
 			resolver := syntheticRelease()
-			resolver.Releases = recordedReleases{releases: map[string]github.Release{"o/r@v2": {Tag: "v2", Draft: true}}}
+			resolver.Releases.(recordedReleases).releases["o/r@v2"] = github.Release{Tag: "v2", Draft: true}
 			return resolver
 		}(), original, nil},
 		"a bundle removed": {func() Resolver {

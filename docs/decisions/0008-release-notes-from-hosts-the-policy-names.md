@@ -29,9 +29,9 @@ No credentials and no cookies are sent, so only repositories that anyone can rea
 
 No redirect is followed. A redirect in place of the repository means that the source is not there: `serve` refuses to start with it, and an update that needs it goes to a person. A redirect in place of a tag list or a release is a failure, on which nothing is decided.
 
-What the server says about itself is compared with what was asked and is not a source of trust: the repository must answer with the name that was asked for and say that it is not private, a release must carry the tag that was asked for and not be a draft, and each listed git tag must start with what was asked for and point to a commit or a tag object. The address of a release that the reviewer cites is built from the host, repository and tag of the request, and the one in the answer is not used. An answer that fails a comparison counts as incomplete.
+What the server says about itself is compared with what was asked and is not a source of trust: the repository must answer with the name that was asked for and say that it is not private, a release must carry the tag that was asked for and not be a draft, and each listed git tag must start with what was asked for and point to a commit or a tag object. The address of a release that the reviewer cites is built from the host, repository and tag of the request, and the one in the answer is not used. A release that the server returns for another tag, as Forgejo does for a tag that differs only in case, counts as no release, as the same request does on GitHub. Any other answer that fails a comparison counts as incomplete.
 
-The proofs that git tags gave are stored under `<host>/owner/name`, so a repository on GitHub and one of the same name on a Forgejo server share none. A policy without the field has the same digest as before, so adding the field ends no open review.
+The proofs that git tags gave are stored under `<host>/owner/name`, so a repository on GitHub and one of the same name on a Forgejo server share none. A migration states the new meaning of that column, so a replica of an older build stops and does not read such a proof. A policy without the field has the same digest as before, so adding the field ends no open review.
 
 ## Options considered
 
@@ -111,4 +111,4 @@ A rename on the server stops `serve` at its next start and sends updates to a pe
 
 peephole now connects to hosts named in the policy. They see its address and when it reviews which project. Each review costs a handful of requests, and nothing is cached, so a server with a strict limit may refuse an installation with many such images; the update then waits.
 
-Projects on Gitea, on a private server, on a server with a port or a path, and projects that only tag or only write a page still go to a person.
+Nothing checks what kind of server answers. A Gitea server named under `forgejo` is asked the same way; that is not tested and not supported. Projects on a private server, on a server with a port or a path, and projects that only tag or only write a page still go to a person.

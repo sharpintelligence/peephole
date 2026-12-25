@@ -1,0 +1,14 @@
+diff --git a/deploy/beacon/Chart.yaml b/deploy/beacon/Chart.yaml
+index 997a9ca..6e3a3ec 100644
+--- a/deploy/beacon/Chart.yaml
++++ b/deploy/beacon/Chart.yaml
+@@ -3,8 +3,8 @@ name: beacon
+ version: 0.1.0
+ dependencies:
+   - name: beacon
+-    version: 11.4.0
++    version: 12.0.0
+     repository: https://charts.example.test/beacon
+   - name: beacon-crds
+     version: 3.1.0
+     repository: https://charts.example.test/beacon

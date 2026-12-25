@@ -155,3 +155,42 @@ func TestFixesNameTheHostsOfProjectsOutsideGitHub(t *testing.T) {
 		}
 	}
 }
+
+const signingKeys = `  keys:
+    acme/tool:
+      file: /etc/peephole/keys/tool.asc
+      fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567, 89abcdef0123456789abcdef0123456789abcdef]
+`
+
+func TestFixesNameTheKeysThatSignForAProject(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := config.Parse([]byte(fixing + signingKeys))
+	if keys := parsed.Fixes.Keys["acme/tool"]; err != nil || len(parsed.Fixes.Keys) != 1 || keys.File != "/etc/peephole/keys/tool.asc" || !slices.Equal(keys.Fingerprints, []string{"0123456789ABCDEF0123456789ABCDEF01234567", "89abcdef0123456789abcdef0123456789abcdef"}) {
+		t.Fatalf("keys = %+v, %v", parsed.Fixes.Keys, err)
+	}
+	if parsed, err := config.Parse([]byte(configText + "fixes: {keys: {o/r: {file: keys.asc, fingerprints: [\"0123456789012345678901234567890123456789\"]}}}\n")); err != nil || len(parsed.Fixes.Keys) != 1 {
+		t.Fatalf("keys need no fixes: %+v, %v", parsed, err)
+	}
+	if parsed, err := config.Parse([]byte(configText + "fixes: {keys: {o/r: {file: keys.asc, fingerprints: [0123456789012345678901234567890123456789, 1234567890123456789012345678901234567e89]}}}\n")); err != nil || !slices.Equal(parsed.Fixes.Keys["o/r"].Fingerprints, []string{"0123456789012345678901234567890123456789", "1234567890123456789012345678901234567e89"}) {
+		t.Fatalf("a fingerprint that reads as a number: %+v, %v", parsed.Fixes.Keys, err)
+	}
+	for name, test := range map[string]struct{ old, new, want string }{
+		"a repository without owner": {"    acme/tool:", "    restic:", `fixes.keys: "restic" must be <owner>/<name>`},
+		"a repository twice":         {"  keys:\n", "  keys:\n    Acme/Tool: {file: /k.asc, fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567]}\n", `fixes.keys: "acme/tool" is listed twice`},
+		"no file":                    {"      file: /etc/peephole/keys/tool.asc\n", "", "fixes.keys: acme/tool: invalid signing keys: no file"},
+		"no fingerprints":            {"      fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567, 89abcdef0123456789abcdef0123456789abcdef]\n", "", "fixes.keys: acme/tool: invalid signing keys: no fingerprints"},
+		"a key ID":                   {"0123456789ABCDEF0123456789ABCDEF01234567,", "89ABCDEF01234567,", "must be the 40 hex digits of a primary key"},
+		"a fingerprint with blanks":  {"0123456789ABCDEF0123456789ABCDEF01234567,", "\"0123 4567 89AB CDEF 0123  4567 89AB CDEF 0123 4567\",", "must be the 40 hex digits of a primary key"},
+		"a fingerprint twice":        {"89abcdef0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef01234567", "is listed twice"},
+		"the key itself":             {"      file: /etc/peephole/keys/tool.asc\n", "      file: /etc/peephole/keys/tool.asc\n      key: x\n", "key"},
+	} {
+		changed := strings.Replace(fixing+signingKeys, test.old, test.new, 1)
+		if changed == fixing+signingKeys {
+			t.Fatalf("%s changes nothing", name)
+		}
+		if _, err := config.Parse([]byte(changed)); !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}

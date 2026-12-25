@@ -1,0 +1,5 @@
+{
+  "tag_name": "v6.4",
+  "draft": false,
+  "body": "New feature: IP logging\r\n\r\nHere is everything that changed from the last release: https://codeberg.org/Codeberg/pages-server/compare/v6.3...v6.4\r\n"
+}

@@ -387,6 +387,10 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tools, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "[docker]", "[docker, github-releases]", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	without, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "acme/shop:", "acme/other:", 1)))
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +405,8 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		"line nobody is shown":       {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "README.md:3", "does not show README.md:3"},
 		"note of another question":   {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "https://github.com/acme-example/steward/releases/tag/v2.6.1", "does not show https://"},
 		"Go modules":                 {modules, "clean-image-patch", "why:", "why:", "a replay cannot judge yet"},
-		"actions":                    {actions, "clean-image-patch", "why:", "why:", "a replay cannot judge yet"},
+		"actions":                    {actions, "clean-image-patch", "why:", "why:", "whose actions the policy allows and a replay cannot judge yet"},
+		"tool versions":              {tools, "clean-image-patch", "why:", "why:", "whose tool versions the policy allows and a replay cannot judge yet"},
 		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -413,7 +418,7 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/go.mod b/go.mod\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
 				write(t, filepath.Join(directory, "files/go.mod"), "b\n")
 			}
-			if test.rules == actions {
+			if test.rules == actions || test.rules == tools {
 				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
 				write(t, filepath.Join(directory, "files/.github/workflows/ci.yml"), "b\n")
 			}

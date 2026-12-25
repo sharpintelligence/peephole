@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change, workflow-change]
+  why: >-
+    A workflow passes a newer version of a tool to the action that installs it. The policy lists no
+    such input and no rule names the releases of tools, so the line is one that no check reads and a
+    person looks at it. With a list and a rule it would be an update of its own, which a replay
+    cannot judge yet.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 131
+  title: "Update dependency acme-example/quill to v3.1.7"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: 7c4e1a90b3d25f68a1e0c9b8d7f6e5a4b3c2d1e0}
+  base: {name: main, sha: 1e2d3c4b5a69788796a5b4c3d2e1f00112233445}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 7c4e1a90b3d25f68a1e0c9b8d7f6e5a4b3c2d1e0, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 7c4e1a90b3d25f68a1e0c9b8d7f6e5a4b3c2d1e0, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

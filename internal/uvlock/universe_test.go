@@ -1,0 +1,485 @@
+package uvlock_test
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/uvlock"
+)
+
+const (
+	uvVariable      = "PEEPHOLE_UV"
+	requireVariable = "PEEPHOLE_TEST_REQUIRE_UV"
+	publicIndex     = "https://pypi.org"
+	appName         = "acme-example-app"
+	anyPlatform     = "py3-none-any"
+	linux           = "cp39-abi3-manylinux_2_17_x86_64"
+	windows         = "cp39-abi3-win_amd64"
+	onlySource      = "no wheel"
+)
+
+// release is one version in the made-up index: what it requires, when its
+// files were uploaded and for which tags it has a wheel.
+type release struct {
+	requires []string
+	uploaded string
+	tags     []string
+}
+
+// published is everything the made-up index can serve. A project sees a
+// release only once it is out.
+var published = map[string]release{
+	"acme-example-glob 3.4.0":       {uploaded: "2026-01-10T08:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-glob 3.4.1":       {uploaded: "2026-03-01T09:30:15.123456Z", tags: []string{anyPlatform}},
+	"acme-example-glob 4.0.0":       {uploaded: "2026-04-01T09:30:15.920000Z", tags: []string{anyPlatform}},
+	"acme-example-brace 2.0.0":      {uploaded: "2026-01-05T10:00:00.500000Z", tags: []string{anyPlatform}},
+	"acme-example-brace 2.1.0":      {uploaded: "2026-02-20T11:00:00.000001Z", tags: []string{anyPlatform}},
+	"acme-example-match 1.0.0":      {requires: []string{"acme-example-brace"}, uploaded: "2026-01-06T10:00:00.250000Z", tags: []string{anyPlatform}},
+	"acme-example-match 1.0.1":      {requires: []string{"acme-example-brace>=2.1"}, uploaded: "2026-03-02T10:00:00.999999Z", tags: []string{anyPlatform}},
+	"acme-example-fast 1.0.0":       {uploaded: "2026-01-07T10:00:00.000000Z", tags: []string{linux, windows}},
+	"acme-example-fast 1.1.0":       {uploaded: "2026-03-03T10:00:00.040000Z", tags: []string{linux, windows, "cp39-abi3-macosx_11_0_arm64"}},
+	"acme-example-fast 1.2.0":       {uploaded: "2026-04-03T10:00:00.000000Z", tags: []string{linux}},
+	"acme-example-tool 1.0.0":       {uploaded: "2026-01-08T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-tool 1.1.0":       {requires: []string{"acme-example-brace"}, uploaded: "2026-03-04T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-tool 1.2.0":       {requires: []string{"acme-example-brace", "acme-example-fresh"}, uploaded: "2026-04-04T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-fresh 1.0.0":      {uploaded: "2026-01-09T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-extra 1.0.0":      {uploaded: "2026-01-09T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-source 1.0.0":     {uploaded: "2026-01-11T10:00:00.000000Z", tags: []string{onlySource}},
+	"acme-example-source 1.1.0":     {uploaded: "2026-03-05T10:00:00.000000Z", tags: []string{onlySource}},
+	"acme-example-late 1.0.0":       {uploaded: "2026-01-12T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-late 1.0.0.post1": {uploaded: "2026-03-06T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-slim 1.0.0":       {requires: []string{"acme-example-extra"}, uploaded: "2026-01-13T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-slim 1.1.0":       {uploaded: "2026-03-07T10:00:00.000000Z", tags: []string{anyPlatform}},
+}
+
+// served is one file of the index, as its simple API describes it.
+type served struct {
+	Name     string            `json:"filename"`
+	URL      string            `json:"url"`
+	Hashes   map[string]string `json:"hashes"`
+	Size     int               `json:"size"`
+	Uploaded string            `json:"upload-time"`
+	content  []byte
+	wheel    bool
+}
+
+func split(known string) (name, version string) {
+	name, version, _ = strings.Cut(known, " ")
+	return name, version
+}
+
+func metadata(name, version string, requires []string) string {
+	text := "Metadata-Version: 2.2\nName: " + name + "\nVersion: " + version + "\n"
+	for _, required := range requires {
+		text += "Requires-Dist: " + required + "\n"
+	}
+	return text
+}
+
+func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
+	t.Helper()
+	distribution := strings.ReplaceAll(name, "-", "_")
+	information := distribution + "-" + version + ".dist-info/"
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	for _, member := range [][2]string{
+		{distribution + "/__init__.py", ""},
+		{information + "METADATA", metadata(name, version, requires)},
+		{information + "WHEEL", "Wheel-Version: 1.0\nGenerator: peephole\nRoot-Is-Purelib: true\nTag: " + tags + "\n"},
+		{information + "RECORD", distribution + "/__init__.py,,\n" + information + "METADATA,,\n" + information + "WHEEL,,\n" + information + "RECORD,,\n"},
+	} {
+		file, err := writer.Create(member[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write([]byte(member[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return archive.Bytes()
+}
+
+func sourceArchive(t *testing.T, name, version string, requires []string) []byte {
+	t.Helper()
+	directory := strings.ReplaceAll(name, "-", "_") + "-" + version + "/"
+	quoted, _ := json.Marshal(append([]string{}, requires...))
+	project := "[project]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndependencies = " + string(quoted) + "\n"
+	var archive bytes.Buffer
+	compressed := gzip.NewWriter(&archive)
+	writer := tar.NewWriter(compressed)
+	for _, member := range [][2]string{{"PKG-INFO", metadata(name, version, requires)}, {"pyproject.toml", project}} {
+		if err := writer.WriteHeader(&tar.Header{Name: directory + member[0], Mode: 0o644, Size: int64(len(member[1]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(member[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, closer := range []func() error{writer.Close, compressed.Close} {
+		if err := closer(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return archive.Bytes()
+}
+
+// built returns the files of every release, made once for all tests.
+var built = sync.OnceValue(func() map[string][]served {
+	return map[string][]served{}
+})
+
+var building sync.Mutex
+
+func filesOf(t *testing.T, known string) []served {
+	t.Helper()
+	building.Lock()
+	defer building.Unlock()
+	if files, made := built()[known]; made {
+		return files
+	}
+	name, version := split(known)
+	described := published[known]
+	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
+	files := []served{{Name: distribution + ".tar.gz", content: sourceArchive(t, name, version, described.requires)}}
+	for _, tags := range slices.Sorted(slices.Values(described.tags)) {
+		if tags != onlySource {
+			files = append(files, served{Name: distribution + "-" + tags + ".whl", content: wheel(t, name, version, tags, described.requires), wheel: true})
+		}
+	}
+	for index := range files {
+		sum := sha256.Sum256(files[index].content)
+		files[index].Hashes, files[index].Size, files[index].Uploaded = map[string]string{"sha256": hex.EncodeToString(sum[:])}, len(files[index].content), described.uploaded
+	}
+	built()[known] = files
+	return files
+}
+
+// index is a made-up index that serves the releases that are out.
+type index struct {
+	server *httptest.Server
+	mutex  sync.Mutex
+	out    []string
+}
+
+func newIndex(t *testing.T, out ...string) *index {
+	t.Helper()
+	created := &index{out: out}
+	for _, known := range out {
+		if _, exists := published[known]; !exists {
+			t.Fatalf("%s is not in the made-up index", known)
+		}
+	}
+	created.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Cache-Control", "no-store")
+		parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+		switch {
+		case len(parts) == 2 && parts[0] == "simple":
+			created.serveProject(t, writer, parts[1])
+		case len(parts) == 2 && parts[0] == "packages":
+			created.serveFile(t, writer, request, parts[1])
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(created.server.Close)
+	return created
+}
+
+func (i *index) publish(t *testing.T, known ...string) {
+	t.Helper()
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	for _, added := range known {
+		if _, exists := published[added]; !exists {
+			t.Fatalf("%s is not in the made-up index", added)
+		}
+	}
+	i.out = append(i.out, known...)
+}
+
+func (i *index) releases(name string) []string {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	var found []string
+	for _, known := range i.out {
+		if project, _ := split(known); project == name {
+			found = append(found, known)
+		}
+	}
+	return found
+}
+
+// files returns the files of a project that are out, with the addresses a
+// lock file of pypi.org would name.
+func (i *index) files(t *testing.T, name string) []served {
+	t.Helper()
+	var found []served
+	for _, known := range i.releases(name) {
+		for _, file := range filesOf(t, known) {
+			file.URL = publicIndex + "/packages/" + file.Name
+			found = append(found, file)
+		}
+	}
+	return found
+}
+
+func (i *index) serveProject(t *testing.T, writer http.ResponseWriter, name string) {
+	t.Helper()
+	files, versions := i.files(t, name), []string{}
+	if len(files) == 0 {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
+	for index := range files {
+		files[index].URL = i.local(files[index].URL)
+	}
+	for _, known := range i.releases(name) {
+		_, version := split(known)
+		versions = append(versions, version)
+	}
+	writer.Header().Set("Content-Type", "application/vnd.pypi.simple.v1+json")
+	_ = json.NewEncoder(writer).Encode(map[string]any{"meta": map[string]string{"api-version": "1.1"}, "name": name, "files": files, "versions": versions})
+}
+
+func (i *index) serveFile(t *testing.T, writer http.ResponseWriter, request *http.Request, fileName string) {
+	t.Helper()
+	i.mutex.Lock()
+	out := slices.Clone(i.out)
+	i.mutex.Unlock()
+	for _, known := range out {
+		for _, file := range filesOf(t, known) {
+			if file.Name == fileName {
+				http.ServeContent(writer, request, fileName, time.Time{}, bytes.NewReader(file.content))
+				return
+			}
+		}
+	}
+	http.NotFound(writer, request)
+}
+
+// local turns a text that names pypi.org into one that names the made-up
+// index, and public does the opposite. uv only ever sees the made-up index,
+// and the comparison only ever sees pypi.org.
+func (i *index) local(text string) string {
+	return strings.ReplaceAll(text, publicIndex, i.server.URL)
+}
+
+func (i *index) public(text string) string {
+	return strings.ReplaceAll(text, i.server.URL, publicIndex)
+}
+
+// uv runs the real uv against the made-up index, with nothing of the machine's own settings.
+func (i *index) uv(t *testing.T, directory string, args ...string) (string, error) {
+	t.Helper()
+	program := os.Getenv(uvVariable)
+	if program == "" {
+		if os.Getenv(requireVariable) != "" {
+			t.Fatalf("%s is not set, and %s requires it", uvVariable, requireVariable)
+		}
+		t.Skipf("%s is not set", uvVariable)
+	}
+	command := exec.CommandContext(t.Context(), program, append(args, "--default-index", i.server.URL+"/simple")...) //nolint:gosec // the arguments are written in this test
+	command.Dir = directory
+	command.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(directory, "home"), "UV_NO_CONFIG=1", "UV_CACHE_DIR=" + filepath.Join(directory, "cache"),
+		"UV_PYTHON_DOWNLOADS=never", "UV_NO_PROGRESS=1", "UV_PROJECT_ENVIRONMENT=" + filepath.Join(directory, "environment"),
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	output, err := command.Output()
+	if err != nil {
+		return string(output), fmt.Errorf("uv %s: %w: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return string(output), nil
+}
+
+// project is a Python project and its lock file, written for pypi.org.
+type project struct {
+	index     *index
+	directory string
+	lock      string
+}
+
+func manifest(requires []string) string {
+	quoted, _ := json.Marshal(requires)
+	return "[project]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = " + string(quoted) + "\n"
+}
+
+// newProject locks a project that requires the given packages, against the
+// releases that are out.
+func newProject(t *testing.T, requires []string, out ...string) project {
+	t.Helper()
+	created := project{index: newIndex(t, out...), directory: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(created.directory, "pyproject.toml"), []byte(manifest(requires)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return created.run(t, "lock")
+}
+
+func (p project) run(t *testing.T, args ...string) project {
+	t.Helper()
+	if _, err := p.index.uv(t, p.directory, args...); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(p.directory, "uv.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.lock = p.index.public(string(content))
+	return p
+}
+
+// upgrade lets uv move packages to what is out now, as an update bot does.
+func (p project) upgrade(t *testing.T, names []string, out ...string) project {
+	t.Helper()
+	p.index.publish(t, out...)
+	arguments := []string{"lock", "--refresh"}
+	for _, name := range names {
+		arguments = append(arguments, "--upgrade-package", name)
+	}
+	return p.run(t, arguments...)
+}
+
+// with returns the project with another lock file, written for uv to read.
+func (p project) with(t *testing.T, lock string) project {
+	t.Helper()
+	directory := t.TempDir()
+	for name, content := range map[string]string{"pyproject.toml": string(read(t, filepath.Join(p.directory, "pyproject.toml"))), "uv.lock": p.index.local(lock)} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return project{index: p.index, directory: directory, lock: lock}
+}
+
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+// installed returns the version of every package that uv would install from
+// the lock file, without asking the index.
+func (p project) installed(t *testing.T) map[string]string {
+	t.Helper()
+	output, err := p.index.uv(t, p.with(t, p.lock).directory, "export", "--frozen", "--no-hashes", "--no-emit-project", "--no-header")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]string{}
+	for line := range strings.Lines(output) {
+		if name, version, pinned := strings.Cut(strings.TrimSpace(line), "=="); pinned {
+			version, _, _ = strings.Cut(version, " ")
+			versions[name] = version
+		}
+	}
+	return versions
+}
+
+// accepts reports whether uv takes the lock file for one that fits the
+// project, and would install from it.
+func (p project) accepts(t *testing.T) error {
+	t.Helper()
+	directory := p.with(t, p.lock).directory
+	if _, err := p.index.uv(t, directory, "lock", "--check"); err != nil {
+		return err
+	}
+	_, err := p.index.uv(t, directory, "sync", "--locked", "--dry-run")
+	return err
+}
+
+// stated is what the index says about the files a block names: the same
+// digest as the block's own if every file is one of that release, with the
+// same hash, size and upload time, cut to milliseconds as uv cuts it.
+func (i *index) stated(t *testing.T, moved uvlock.Package) string {
+	t.Helper()
+	var files []uvlock.File
+	for _, named := range moved.Files {
+		for _, file := range filesOf(t, moved.Name+" "+moved.NewVersion) {
+			if publicIndex+"/packages/"+file.Name == named.URL {
+				files = append(files, uvlock.File{URL: named.URL, SHA256: file.Hashes["sha256"], Size: int64(file.Size), Wheel: file.wheel, UploadTime: uploadTime(t, file.Uploaded)})
+			}
+		}
+	}
+	return uvlock.Digest(files)
+}
+
+func uploadTime(t *testing.T, stated string) string {
+	t.Helper()
+	uploaded, err := time.Parse(time.RFC3339Nano, stated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uploaded.Truncate(time.Millisecond).Format("2006-01-02T15:04:05.999Z07:00")
+}
+
+func fileEntry(t *testing.T, file served) string {
+	t.Helper()
+	return fmt.Sprintf(`{ url = "%s/packages/%s", hash = "sha256:%s", size = %d, upload-time = "%s" }`, publicIndex, file.Name, file.Hashes["sha256"], file.Size, uploadTime(t, file.Uploaded))
+}
+
+func edges(requires []string) string {
+	var names []string
+	for _, required := range requires {
+		name, _, _ := strings.Cut(required, ">")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	text := ""
+	for _, name := range names {
+		text += "    { name = \"" + name + "\" },\n"
+	}
+	return text
+}
+
+// lockOf writes the lock file of a project the way uv does, for the releases
+// it is told to lock. TestWrittenLikeUv holds it to that.
+func lockOf(t *testing.T, requires []string, locked ...string) string {
+	t.Helper()
+	text := "version = 1\nrevision = 5\nrequires-python = \">=3.9\"\n\n[[package]]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n" +
+		"dependencies = [\n" + edges(requires) + "]\n\n[package.metadata]\nrequires-dist = [\n" + edges(requires) + "]\n"
+	slices.Sort(locked)
+	for _, known := range locked {
+		name, version := split(known)
+		described, exists := published[known]
+		if !exists {
+			t.Fatalf("%s is not in the made-up index", known)
+		}
+		text += "\n[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\nsource = { registry = \"" + publicIndex + "/simple\" }\n"
+		if len(described.requires) > 0 {
+			text += "dependencies = [\n" + edges(described.requires) + "]\n"
+		}
+		files := filesOf(t, known)
+		text += "sdist = " + fileEntry(t, files[0]) + "\n"
+		if len(files) > 1 {
+			text += "wheels = [\n"
+			for _, file := range files[1:] {
+				text += "    " + fileEntry(t, file) + ",\n"
+			}
+			text += "]\n"
+		}
+	}
+	return text
+}

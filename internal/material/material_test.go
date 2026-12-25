@@ -218,6 +218,9 @@ var missing = store.ReviewState{Missing: true}
 const policyText = `
 version: 1
 update_bot: {id: 1, login: bot}
+tool_inputs:
+  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
+  - {action: acme/setup-cli, input: version, repository: acme/cli, release_tag: "cli/v{version}"}
 release_sources:
   - {image: docker.io/library/nginx, repository: nginx/nginx, image_tag: "{version}-alpine*", release_tag: "release-{version}"}
   - {image: quay.io/acme/web, repository: acme/web}
@@ -227,9 +230,6 @@ release_sources:
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
   - {image: quay.io/acme/forged, repository: acme/web, forgejo: codeberg.org}
-tool_inputs:
-  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
-  - {action: acme/setup-cli, input: version, repository: acme/cli, release_tag: "cli/v{version}"}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {

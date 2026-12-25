@@ -101,7 +101,7 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 func otherSuffix(update facts.Update, newer facts.NewerTag) string {
 	pinned, _ := version.Parse(update.NewVersion)
 	if other, valid := version.Parse(newer.Version); valid && other.Compare(pinned) == 0 {
-		return fmt.Sprintf("it is a later build of the same release as %s", update.NewVersion)
+		return "it is a later build of the same release as " + update.NewVersion
 	}
 	return fmt.Sprintf("its suffix has other numbers than %s, no release with exactly that suffix is as high", update.NewVersion)
 }

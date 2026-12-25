@@ -171,3 +171,51 @@ func TestATagOfTwoNumbersIsHeldOnlyWhileItIsApartFromItsLongerRelease(t *testing
 		t.Errorf("detail = %q, %v", detail, err)
 	}
 }
+
+// TestAnImageIsHeldWhileItsReleasesGoOnWithOtherNumbersInTheSuffix has a
+// publisher who releases on a new base first, and then on the old one too.
+func TestAnImageIsHeldWhileItsReleasesGoOnWithOtherNumbersInTheSuffix(t *testing.T) {
+	t.Parallel()
+
+	const pinnedTag, onNewBase, onOldBase = "1.2.4-alpine3.22", "1.2.5-alpine3.23", "1.2.5-alpine3.22"
+	story := newTagStory(t)
+	story.Push(newBuild, pinnedTag)
+	for path, text := range story.gitHub.contents {
+		story.gitHub.contents[path] = strings.NewReplacer(":1.2.3@", ":1.2.3-alpine3.22@", ":"+webTag+"@", ":"+pinnedTag+"@").Replace(text)
+	}
+	story.gitHub.pulls[0].Title = "Update web to " + pinnedTag
+	for _, step := range []struct {
+		name, release string
+		held          bool
+	}{
+		{"no other release", "", false},
+		{"the same release on a new base", "1.2.4-alpine3.23", false},
+		{"a release on the new base only", onNewBase, true},
+		{"the release on the old base too", onOldBase, false},
+	} {
+		if step.release != "" {
+			story.Push(nextBuild, step.release)
+		}
+		if got := story.poll(); strings.Contains(got.codes, string(policy.NewerRelease)) != step.held {
+			t.Errorf("%s: %+v", step.name, got)
+		}
+		story.passed += upstream.PollAnswerAge
+	}
+	var detail string
+	if err := story.pool.QueryRow(t.Context(), `SELECT reason->>'detail' FROM decisions, jsonb_array_elements(reasons) AS reason WHERE reason->>'code' = $1 ORDER BY id DESC LIMIT 1`, policy.NewerRelease).Scan(&detail); err != nil ||
+		!strings.Contains(detail, "the registry also lists "+onNewBase+", which was there when peephole first looked; its suffix has other numbers than "+pinnedTag) {
+		t.Errorf("detail = %q, %v", detail, err)
+	}
+	var lines int
+	var known bool
+	if err := story.pool.QueryRow(t.Context(), `SELECT count(DISTINCT line), bool_and(absent_at IS NOT NULL) FILTER (WHERE tag = $1) FROM listed_tags WHERE tag IN ($1, $2, $3)`, onOldBase, onNewBase, pinnedTag).Scan(&lines, &known); err != nil || lines != 2 || !known {
+		t.Errorf("%d lines, the release on the old base has a date: %t, %v", lines, known, err)
+	}
+	story.wait(15 * day)
+	if got := story.poll(); !strings.Contains(got.codes, string(policy.NewerRelease)) {
+		t.Errorf("the release on the old base after two soaks: %+v", got)
+	}
+	if err := story.pool.QueryRow(t.Context(), `SELECT reason->>'detail' FROM decisions, jsonb_array_elements(reasons) AS reason WHERE reason->>'code' = $1 ORDER BY id DESC LIMIT 1`, policy.NewerRelease).Scan(&detail); err != nil || !strings.Contains(detail, "the registry also lists "+onOldBase+", which appeared after ") || strings.Contains(detail, "other numbers") {
+		t.Errorf("detail = %q, %v", detail, err)
+	}
+}

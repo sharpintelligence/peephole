@@ -151,7 +151,7 @@ func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 	if !found || from.Prerelease() || own.count == fewestComponents && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
 		return nil
 	}
-	highest := from
+	highest, shape := from, own.withAnyNumbers()
 	var others []release
 	for _, tag := range tags {
 		other, parsed, valid := lineOf(tag)
@@ -161,7 +161,7 @@ func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 			if parsed.Compare(highest) > 0 {
 				highest = parsed
 			}
-		case other.withAnyNumbers() == own.withAnyNumbers() && Classify(current, tag) != Unknown:
+		case other.withAnyNumbers() == shape && Classify(current, tag) != Unknown:
 			others = append(others, release{tag, parsed})
 		}
 	}

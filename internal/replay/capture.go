@@ -103,7 +103,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment)
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}

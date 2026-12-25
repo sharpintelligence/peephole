@@ -517,6 +517,38 @@ func TestTheHoldOfATagThatIsApartEndsWhenItServesTheLongerRelease(t *testing.T) 
 	}
 }
 
+func TestATagThatTheOperatorCallsMovingIsNotCompared(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		settled      string
+		availability facts.Availability
+		asked        []string
+	}{
+		"the image is named":     {"acme/web", facts.Available, []string{"HEAD 3.10"}},
+		"another image is named": {"acme/other", facts.Unreachable, []string{"HEAD 3.10", "HEAD 3.10.2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registrytest.New(t, "acme/web")
+			registry.Push(`{"layers":["new"]}`, "3.10", "3.10.2", "3.11")
+			registry.Fail("3.10.2", http.StatusInternalServerError)
+			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now }).WithMovingTags(func(update facts.Update) bool {
+				return update.Package == registrytest.Host+"/"+test.settled
+			})
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: "3.10"}, 0)
+			settled := test.availability == facts.Available
+			if release.Availability != test.availability || (err == nil) != settled || release.TagsListed != settled || release.ApartFrom != "" {
+				t.Errorf("%+v, %v", release, err)
+			}
+			if made := registry.Requests(); !slices.Equal(made, test.asked) {
+				t.Errorf("requests = %v, want %v", made, test.asked)
+			}
+		})
+	}
+}
+
 // answers is a registry that serves a list as it is written, and for each tag
 // a manifest. A tag with an empty manifest gets no digest.
 type answers struct {

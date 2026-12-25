@@ -14,10 +14,16 @@ import (
 func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		if update.NamesRelease() && version.TwoNumbers(update.NewVersion) && matchesPackage(p.MovingTags, *update) {
+		if p.TagMoves(*update) {
 			update.Release.TagMoves, update.Release.Newer, update.Release.ApartFrom = true, nil, ""
 		}
 	}
+}
+
+// TagMoves reports whether the operator says that the tag an update moves to
+// moves with its releases. Nothing has to be asked about such a tag.
+func (p *Policy) TagMoves(update facts.Update) bool {
+	return update.NamesRelease() && version.TwoNumbers(update.NewVersion) && matchesPackage(p.MovingTags, update)
 }
 
 // newerRelease finds updates to a release that a higher one of the same line

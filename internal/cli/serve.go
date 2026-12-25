@@ -97,7 +97,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			return err
 		}
 	}
-	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions)
+	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions).WithMovingTags(rules.TagMoves)
 	fixes, err := fixer(settings, gitHub)
 	if err != nil {
 		return err

@@ -81,7 +81,8 @@ type tagList struct {
 // line of a version that the registry has just served. Without a complete list
 // the release says why. It only fails if the time for everything has ended, or
 // for the operator's log, and the release can be used even then.
-func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge time.Duration, release *facts.Release) error {
+func (m *manifestReader) addNewer(ctx context.Context, update facts.Update, maxAge time.Duration, release *facts.Release) error {
+	current := update.NewVersion
 	if !version.HasLine(current) {
 		return nil
 	}
@@ -104,8 +105,10 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 		return failure
 	}
 	keepNewer(current, list.tags, release)
-	if err := m.tellApart(ctx, current, list.tags, release); err != nil {
-		return err
+	if !m.resolver.moves(update) {
+		if err := m.tellApart(ctx, current, list.tags, release); err != nil {
+			return err
+		}
 	}
 	if !datesUploads(m.image.registry) {
 		return nil

@@ -176,7 +176,7 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
-		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release),
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release), ApartFrom: release.ApartFrom,
 	}, nil
 }
 
@@ -198,14 +198,19 @@ func listsTags(update facts.Update, availability facts.Availability) bool {
 	return update.NamesRelease() && availability == facts.Available
 }
 
+// newerTags reads the tags like production does. Whether a version of two
+// numbers served the content of its longer release only the case can say.
 func newerTags(release Release) []facts.NewerTag {
-	var names []string
 	others := map[string]OtherTag{}
 	for _, other := range release.Tags {
-		names, others[other.Tag] = append(names, other.Tag), other
+		others[other.Tag] = other
+	}
+	names := version.NewerInLine(release.Version, release.tagNames())
+	if release.ApartFrom != "" {
+		names = version.NewerBeside(release.Version, release.tagNames())
 	}
 	var found []facts.NewerTag
-	for _, name := range version.NewerInLine(release.Version, names) {
+	for _, name := range names {
 		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
 	}
 	return found

@@ -45,6 +45,8 @@ jobs:
       PEEPHOLE_HELM: ${{ github.workspace }}/bin/render-tools/helm
       PEEPHOLE_KUSTOMIZE: ${{ github.workspace }}/bin/render-tools/kustomize
       PEEPHOLE_SYFT: ${{ github.workspace }}/bin/scan-tools/syft
+      PEEPHOLE_GPG: /usr/bin/gpg
+      PEEPHOLE_GPGV: /usr/bin/gpgv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,13 +1,13 @@
 # 0003: Checksum files are trusted through Sigstore bundles, verified with sigstore-go
 
 - Status: Accepted
-- Date: 2026-12-24
+- Date: 2026-12-25
 
 ## Context
 
-A fix for a checksum that an update left behind ([ADR 0002](0002-fixes-on-own-branches.md)) writes a new SHA-256 into the repository, and every build after that trusts it. For a file of a GitHub release, the sum comes from the checksum file the project released with the new version. For a download on a host of the project's own, it comes from the project's release notes and the checksum file beside the download ([ADR 0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)), and this ADR applies to it only in what it says about a signature that cannot be verified. If the project signs that file, the signature is what ties it to the project rather than to whoever could change the release. Projects that build with GoReleaser and GitHub Actions, such as Syft and Grype, publish a Sigstore bundle next to the checksum file. Others sign with GPG, or not at all.
+A fix for a checksum that an update left behind ([ADR 0002](0002-fixes-on-own-branches.md)) writes a new SHA-256 into the repository, and every build after that trusts it. For a file of a GitHub release, the sum comes from the checksum file the project released with the new version. For a download on a host of the project's own, it comes from the project's release notes and the checksum file beside the download ([ADR 0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)), and this ADR applies to it only in what it says about a signature that cannot be verified. If the project signs that file, the signature is what ties it to the project rather than to whoever could change the release. Projects that build with GoReleaser and GitHub Actions, such as Syft and Grype, publish a Sigstore bundle next to the checksum file. Others sign with OpenPGP (GPG), which is trusted in another way ([ADR 0009](0009-openpgp-keys-named-in-configuration-by-fingerprint.md)), or not at all.
 
-peephole uses the standard library wherever it can and has five direct dependencies. Verifying a Sigstore bundle means checking a certificate chain against Fulcio's roots, signed certificate timestamps, an inclusion proof in the Rekor transparency log, the time of signing, the certificate's identity, and the signature over the file, with the trust roots kept current through TUF.
+peephole uses the standard library wherever it can and had five direct dependencies when this was decided. Verifying a Sigstore bundle means checking a certificate chain against Fulcio's roots, signed certificate timestamps, an inclusion proof in the Rekor transparency log, the time of signing, the certificate's identity, and the signature over the file, with the trust roots kept current through TUF.
 
 ## Decision
 
@@ -15,7 +15,8 @@ peephole verifies Sigstore bundles with the [sigstore-go](https://github.com/sig
 
 - A bundle is accepted only if it signs the checksum file, carries a transparency log entry, a signed certificate timestamp and an observed time, and was made by a GitHub Actions workflow of the same repository as the download, for the release's tag or on the repository's default branch.
 - Every sum must also match the downloaded file's own SHA-256, and GitHub's digest of it where GitHub has one.
-- A checksum file without any signature is used, and the pull request says that it is not signed, unless the release of the old version had a signed one: a bundle that disappears is refused. A checksum file with a signature peephole cannot verify, such as GPG, gets no fix.
+- A checksum file without any signature is used, and the pull request says that it is not signed, unless the release of the old version had a signed one: a signature that disappears is refused.
+- A checksum file with an OpenPGP signature and no bundle gets a fix only under the keys that the configuration lists for its project ([ADR 0009](0009-openpgp-keys-named-in-configuration-by-fingerprint.md)). Beside a bundle, such a signature is passed over unless keys are listed, and then both must verify. Any other kind of signature without a bundle, such as a certificate or minisign, gets no fix.
 - For a download outside GitHub no signature is verified, a Sigstore bundle included: a signature of any kind for the file or its checksum files, in the release of the new version or of the old one or beside the download, means no fix.
 
 ## Options considered
@@ -69,6 +70,6 @@ Option A was chosen: it verifies what projects publish with the implementation t
 ## Consequences
 
 - Fixes for projects that sign with Sigstore rest on a verified identity: a workflow of the project's own repository.
-- Projects that sign only with GPG get no fix until a way to trust their keys is chosen. That includes projects that publish their downloads on a host of their own, such as helm.
+- Projects that sign only with OpenPGP get no fix until the configuration lists their keys. Projects that publish their downloads on a host of their own, such as helm, still get no fix while they sign at all.
 - A workflow that signs from a branch other than the default branch, or from another repository through a reusable workflow, is refused.
 - peephole's dependency tree is much larger, and updates of sigstore-go and its modules go through the same review as every other module.

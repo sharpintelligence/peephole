@@ -18,11 +18,12 @@ Whatever names a host must not come from the repository peephole watches: a pull
 peephole fixes the checksum of a download outside GitHub only on a host that `fixes.hosts` lists, and only when the release notes of the repository named there state the same sum for the same address.
 
 - `fixes.hosts` is one list for the installation. Its key is the host, matched exactly, and its value the GitHub repository and the tag of a version, with `{version}` as the only variable.
-- The notes of the release for the new version must name the exact address on a line with exactly one SHA-256, and the notes of the release for the old version the old address with the pinned sum. A line counts only when the address stands there whole. Markdown and HTML are not read, and lines are not joined.
+- The notes of the release for the new version must name the exact address on a line with exactly one SHA-256, and the notes of the release for the old version the old address with the pinned sum. A line counts only when the address stands there whole, between brackets, quotes or blanks. The address inside a longer address is passed over, and the address written in any other way means no fix, as does another address or a character outside plain ASCII on a line that names it. Markdown and HTML are not read, and lines are not joined.
 - The sum from the notes must be the one in every checksum file beside the download (`<address>.sha256`, `<address>.sha256sum`), of which one must exist, and the SHA-256 of the downloaded file.
 - The old and the new address are on the same host and differ only by the version that moved.
-- A signature for the file or its checksum files in either release, of any kind, means no fix: none is verified for a download outside GitHub, and one that exists is not passed over.
-- The pull request always says that nothing is signed.
+- A signature of any kind means no fix: none is verified for a download outside GitHub, and one that is found is not passed over. It is looked for under the names a signature usually has, for the old and the new version: for the file and its checksum files in each release and beside the download on the host, and for a checksum file for all downloads in each release. A signature anywhere else is not found.
+- A checksum file for all downloads in either release means no fix, because it is not compared.
+- The pull request always says that no signature was found, and where peephole looked.
 
 ## Options considered
 
@@ -37,7 +38,8 @@ Pros:
 
 Cons:
 - Only projects whose release notes name each file with its sum get a fix.
-- Release notes can be edited by everyone who can edit the release, and they are not signed.
+- Release notes can be edited by everyone who can edit the release, and they are not signed. Generated notes also carry the titles of merged changes, so whoever writes such a title can put a line with an address and a sum into them.
+- A host that several projects share can be listed for one of them only.
 - A new section of configuration that later shapes have to fit.
 - A project that changes how it writes its notes gets no fix until the comparison is widened.
 
@@ -78,12 +80,14 @@ Pros:
 Cons:
 - Which project publishes on a host is a fact about the host. A list per repository repeats it and lets two repositories disagree.
 
-Option A was chosen: it is the only one in which the tie to the project is compared and does not come from the party being checked. The list is global, against option E, because the fact it states is about the host.
+Option A was chosen: it is the only one in which the tie to the project is compared and does not come from the party being checked. The list is global, against option E, because the fact it states is about the host. One host names one repository, so the downloads of a second project on a shared host get no fix.
 
 ## Consequences
 
 - A project whose notes do not name its downloads with their sums gets no fix, and neither does one whose downloads sit behind one checksum file for a whole directory.
 - helm, the case this was made for, gets no fix while it signs with GPG and peephole cannot verify GPG. What this decision gives is the comparison that a verified signature will be added to.
 - A fix for a download outside GitHub rests on two places agreeing and on no signature, and the person who merges it is told so.
+- A host that answers something else than 404 for a file it does not have gets no fix, because peephole cannot tell there that a signature is absent.
+- Each download costs a request to the host for every name a signature could have.
 - peephole fetches from hosts that the operator names, and from wherever they redirect, through the client that refuses private addresses and plain http.
 - Changing the shape of `fixes.hosts`, or accepting a host without the comparison with the notes, needs this ADR amended.

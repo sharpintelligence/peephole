@@ -73,20 +73,28 @@ fixes:
 | `repository` | The GitHub repository whose release notes name the downloads |
 | `tag` | The tag of the release for a version. `{version}` is the only variable; around it letters, digits, dots, dashes, underscores and plus signs. |
 
-The list is for the whole installation, because a host belongs to one project whichever repository downloads from it. Nothing is signed on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0007](decisions/0007-download-hosts-named-in-configuration-and-in-release-notes.md)):
+The list is for the whole installation, and a host is listed for one repository. A host that several projects share, such as an object store or a content delivery network, can be listed for one of them only: downloads of the others on it get no fix. No signature is verified on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0007](decisions/0007-download-hosts-named-in-configuration-and-in-release-notes.md)):
 
 1. The address is `https://<host>/<path>/<file>` on a listed host, with no port, user, query, fragment or escape. Its path has only letters, digits, dots, dashes, underscores, plus signs and tildes.
-2. The old address is on the same host and differs from the new one only by the version that moved. An address that names two versions that moved gets no fix. The old and the new version have only letters, digits, dots, dashes, underscores and plus signs.
+2. The old address is on the same host and differs from the new one only by the version that moved. An address that names two versions that moved gets no fix. Every place where the text of the new version stands in the address is taken for the version, so a short version that also occurs elsewhere in it, such as `4` in `x86_64`, gets no fix. The old and the new version have only letters, digits, dots, dashes, underscores and plus signs.
 3. The repository has a published release for the tag of the old version and for the tag of the new one.
-4. The notes of the new release name the address on a line that holds exactly one SHA-256, in lowercase. The address is there whole: after `(`, `<`, `"`, a space or the start of the line, and before `)`, `>`, `"`, a space or the end of the line, so a line for `<file>.sha256sum` or for an address that only contains this one does not count. Every line that names the address must hold one sum, and all the same. Nothing is read from the lines around it.
+4. The notes of the new release name the address on a line that holds exactly one SHA-256, in lowercase, with no letter or digit directly before or after it. Every line that names the address must hold one sum, and all the same. Nothing is read from the lines around it.
+   - The address is there whole: after `(`, `<`, `"`, a space, a tab or the start of the line, and before `)`, `>`, `"`, a space, a tab or the end of the line.
+   - The address inside a longer one, such as `<address>.sha256sum` or an address that only contains this one, does not name it.
+   - The address written in any other way anywhere in the notes means no fix: in backticks, in a table, in square brackets, or with a comma, a colon, a full stop, a query or a fragment after it.
+   - A line that names the address holds no other address than `<address>.sha256` and `<address>.sha256sum`, and only ASCII text without control characters other than tabs.
 5. The notes of the old release name the old address with the old SHA-256 in the same way. A checksum paired with the wrong download is never replaced.
-6. A checksum file is beside the download: `<address>.sha256` or `<address>.sha256sum`. One that the host does not have (it answers 404) is passed over, but one must exist, and any other failure means no fix.
+6. A checksum file is beside the download: `<address>.sha256` or `<address>.sha256sum`. One that the host does not have (it answers 404) is passed over, but one must exist, and any other failure means no fix. A host that answers something else than 404 for a file it does not have, as many object stores do with 403, gets no fix, whatever it publishes: peephole cannot tell there that a signature in condition 8 is absent.
 7. The sum in the notes, the sum in each checksum file and the SHA-256 of the downloaded file are the same, and differ from the old sum.
-8. Neither release has a signature for the file or its checksum files: a file named `<file>`, `<file>.sha256` or `<file>.sha256sum` with `.asc`, `.sig`, `.gpg`, `.pem`, `.minisig`, `.sigstore.json` or `.sigstore` after it. peephole verifies no signature for a download outside GitHub, and it does not pass over one that the project publishes.
+8. No signature is found for the file or its checksum files. peephole verifies no signature for a download outside GitHub, and it does not pass over one that it finds. It looks for a name that ends in `.asc`, `.sig`, `.gpg`, `.pem`, `.minisig`, `.sigstore.json` or `.sigstore`, for the old version and the new one, in these places and in no other:
+   - In each release, a file named `<file>`, `<file>.sha256` or `<file>.sha256sum` with one of these endings.
+   - On the host, `<address>`, `<address>.sha256` and `<address>.sha256sum` with one of these endings. Only a 404 means that there is none.
+   - In each release, a checksum file for all downloads, such as `checksums.txt` or `SHA256SUMS`, with one of these endings.
+9. Neither release has a checksum file for all downloads, signed or not. peephole does not compare one for a download outside GitHub.
 
 **helm still gets no fix.** Its releases carry a GPG signature for every file, which peephole cannot verify, so condition 8 refuses them, and helm's checksums are still replaced by hand. A project that publishes no signature, and whose release notes name each download with its sum, gets a fix.
 
-The pull request says in bold that nothing is signed: the new sum rests on the host and the notes of the project's GitHub release agreeing, and everyone who can edit the release can change the notes.
+The pull request says in bold that no signature was found: the new sum rests on the host and the notes of the project's GitHub release agreeing. Everyone who can edit the release can change the notes. Notes that GitHub or a release tool generates also carry the titles of merged changes, so a line with an address and a sum can come from whoever wrote such a title.
 
 peephole fetches the checksum files and the download from a listed host, and from wherever that host redirects, over public HTTPS only. A [rule](#pair-versions-and-checksums-by-rule) may name an address on a listed host too.
 

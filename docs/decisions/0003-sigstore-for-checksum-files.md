@@ -16,7 +16,7 @@ peephole verifies Sigstore bundles with the [sigstore-go](https://github.com/sig
 - A bundle is accepted only if it signs the checksum file, carries a transparency log entry, a signed certificate timestamp and an observed time, and was made by a GitHub Actions workflow of the same repository as the download, for the release's tag or on the repository's default branch.
 - Every sum must also match the downloaded file's own SHA-256, and GitHub's digest of it where GitHub has one.
 - A checksum file without any signature is used, and the pull request says that it is not signed, unless the release of the old version had a signed one: a bundle that disappears is refused. A checksum file with a signature peephole cannot verify, such as GPG, gets no fix.
-- For a download outside GitHub no signature is verified, a Sigstore bundle included: a signature of any kind for the file or its checksum files, in the release of the new version or of the old one, means no fix.
+- For a download outside GitHub no signature is verified, a Sigstore bundle included: a signature of any kind for the file or its checksum files, in the release of the new version or of the old one or beside the download, means no fix.
 
 ## Options considered
 

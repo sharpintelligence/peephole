@@ -491,7 +491,7 @@ func TestPackageFilesAreLoggedWithTheBotsWordsAsEvidence(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files', facts->>'unverified_description' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files, &description); err != nil || files != `["web/package-lock.json"]` || !strings.HasPrefix(description, "Moves **ui**. é") || len(description) > 4000 {
 		t.Errorf("files %s, description of %d bytes, %v", files, len(description), err)
 	}
-	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers package manifests and lock files yet`") || !strings.Contains(text, "not verified") {
+	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities`") || !strings.Contains(text, "not verified") {
 		t.Errorf("comment = %s", text)
 	}
 }

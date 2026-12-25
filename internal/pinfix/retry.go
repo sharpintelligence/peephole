@@ -30,6 +30,11 @@ func (e *DownloadStatusError) Error() string {
 	return fmt.Sprintf("answered %d", e.Status)
 }
 
+// Is makes an answer of 404 match ErrAbsent.
+func (e *DownloadStatusError) Is(target error) bool {
+	return target == ErrAbsent && e.Status == http.StatusNotFound
+}
+
 var refusals = []error{
 	ErrMismatch, ErrSignature, ErrUnverifiable, ErrNoChecksums, ErrUnplaced, ErrRule,
 	github.ErrNotOwnBranch, github.ErrNotFound, github.ErrCredentials, guardedhttp.ErrRefused,

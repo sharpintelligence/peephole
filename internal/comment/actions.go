@@ -45,7 +45,7 @@ func renderActions(updates []facts.Update) string {
 		if update.Action.Branch != "" {
 			where = "on branch " + safetext.Code(update.Action.Branch, nameLimit)
 		}
-		_, _ = fmt.Fprintf(&text, "- %s, commit %s %s\n", safetext.Code(update.Package, nameLimit), safetext.Code(update.NewDigest, nameLimit), where)
+		_, _ = fmt.Fprintf(&text, "- %s%s, commit %s %s\n", safetext.Code(update.Package, nameLimit), inside(update), safetext.Code(update.NewDigest, nameLimit), where)
 		for _, difference := range update.Action.Differences {
 			_, _ = fmt.Fprintf(&text, "  - %s: %s\n", difference.Sentence(), listed(difference.Names, difference.Total))
 		}

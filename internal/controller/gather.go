@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
@@ -22,6 +23,8 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
+	maxLeftBehindBytes = 256 << 10
+	maxLeftBehindLines = 100
 	theRepository      = "(repository)"
 )
 
@@ -71,13 +74,24 @@ type Enricher interface {
 	Enrich(ctx context.Context, snapshot *facts.Snapshot) error
 }
 
+// Inner finds the actions that an updated action pins in its own steps and
+// moves with the update. Each one becomes an update of the change.
+type Inner interface {
+	Inner(ctx context.Context, update facts.Update) ([]facts.Update, error)
+}
+
 // Sources are where the facts about a pull request come from. They do not
-// include Go modules, so a change of one is a file nobody reads.
+// include Go modules, so a change of one is a file nobody reads. Without Inner,
+// a pin that an action moves inside stays a difference of its definition.
+// PinRules are, by repository, the pairings of versions and checksums that a
+// file cannot show by itself; they only word a reason.
 type Sources struct {
 	PullRequests PullRequests
 	Releases     Releases
 	Ledger       Ledger
+	Inner        Inner
 	Enrichers    []Enricher
+	PinRules     map[string][]pinfix.Rule
 	Logger       *slog.Logger
 	Now          func() time.Time
 }
@@ -86,8 +100,8 @@ type Sources struct {
 // records and reports nothing.
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
-		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, enrichers: sources.Enrichers,
-		logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
+		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
+		pinRules: sources.PinRules, logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
 
@@ -97,7 +111,9 @@ type gatherer struct {
 	modules   Modules
 	policy    *policy.Policy
 	ledger    Ledger
+	inner     Inner
 	enrichers []Enricher
+	pinRules  map[string][]pinfix.Rule
 	logger    *slog.Logger
 	now       func() time.Time
 	maxAge    time.Duration
@@ -109,6 +125,7 @@ type reading struct {
 	change.Result
 	packageFiles []string
 	removed      []string
+	leftBehind   []facts.LeftBehind
 	askAgain     bool
 }
 
@@ -131,6 +148,7 @@ func (g gatherer) gather(ctx context.Context, repository string, number int) (fa
 		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
 	}{
 		{"commits and files", g.addChange},
+		{"pins inside the actions", g.addInner},
 		{"push history", g.addPushes},
 		{"checks", g.addChecks},
 	} {
@@ -197,6 +215,7 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 		return err
 	}
 	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
+	snapshot.LeftBehind = found.leftBehind
 	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
 	snapshot.WorkflowFiles = found.Workflows
 	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
@@ -207,6 +226,51 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 			github.ErrIncomplete, pull.Commits, pull.ChangedFiles, len(comparison.Commits), len(comparison.Files))
 	}
 	return nil
+}
+
+// addInner adds the actions that the updated actions pin inside. One that the
+// change updates anyway stays that update, and so does the first of two that
+// are the same: it gets the files of the action around the other one and the
+// step there, so that rules are matched against every workflow that runs it.
+// Nothing is added beyond the number of updates that are looked up: a pin
+// without an update stays a difference of the action around it.
+func (g gatherer) addInner(ctx context.Context, _ github.PullRequest, snapshot *facts.Snapshot) error {
+	if g.inner == nil || len(snapshot.Updates) > maxUpdates {
+		return nil
+	}
+	for _, update := range slices.Clone(snapshot.Updates) {
+		if update.Datasource != facts.GitHubActions {
+			continue
+		}
+		found, err := g.inner.Inner(ctx, update)
+		if err != nil {
+			return fmt.Errorf("read the pins inside %s: %w", update.Package, err)
+		}
+		for _, inner := range found {
+			known := slices.IndexFunc(snapshot.Updates, func(other facts.Update) bool { return other.Key() == inner.Key() })
+			switch {
+			case known >= 0:
+				alsoInside(&snapshot.Updates[known], inner)
+			case len(snapshot.Updates) < maxUpdates:
+				snapshot.Updates = append(snapshot.Updates, inner)
+			}
+		}
+	}
+	return nil
+}
+
+// alsoInside notes on a known update that one more action moves the same pin.
+func alsoInside(known *facts.Update, inner facts.Update) {
+	files := slices.Clone(known.Files)
+	for _, file := range inner.Files {
+		if !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	known.Files = files
+	if inner.Inside != nil {
+		known.AlsoInside = append(slices.Clone(known.AlsoInside), *inner.Inside)
+	}
 }
 
 // analyze reads the files that must be read in full and works out the
@@ -248,6 +312,7 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		}
 	}
 	result.Result = change.Analyze(files)
+	result.leftBehind = leftBehind(files, result.Unexpected, pinfix.RulesFor(g.pinRules, subject.Repository))
 	if len(moduleFiles) > 0 {
 		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
 			return result, err
@@ -261,6 +326,38 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	g.diffs[key] = result
 	return result, nil
+}
+
+// leftBehind names the versions that moved while the checksums paired with
+// them stayed, in files with a line that no check covers. It reads only what
+// was read already. A file it cannot place or of more than 256 KiB has none,
+// and so has a version with more than 100 checksums.
+func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
+	var found []facts.LeftBehind
+	for _, file := range files {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+			continue
+		}
+		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
+			continue
+		}
+		moved, err := pinfix.LeftBehind(file.Path, file.Patch, file.Before, file.After, rules)
+		if err != nil {
+			continue
+		}
+		for _, stale := range moved {
+			if len(stale.Pins) > maxLeftBehindLines {
+				continue
+			}
+			left := facts.LeftBehind{Path: stale.Path, Variable: stale.Variable, From: stale.From, To: stale.To}
+			for _, pin := range stale.Pins {
+				left.Lines = append(left.Lines, pin.Line)
+			}
+			slices.Sort(left.Lines)
+			found = append(found, left)
+		}
+	}
+	return found
 }
 
 func (g gatherer) readTrees(ctx context.Context, subject facts.Subject, mergeBase string) (trees, error) {

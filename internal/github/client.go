@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	publicAPIHost      = "api.github.com"
 	apiVersion         = "2022-11-28"
 	mediaType          = "application/vnd.github+json"
 	userAgent          = "peephole"
@@ -110,6 +111,12 @@ func parseBaseURL(raw string) (*url.URL, error) {
 		return nil, errors.New("invalid GitHub API URL")
 	}
 	return base, nil
+}
+
+// IsGitHubCom reports whether the client talks to github.com itself, where
+// owner/name is the repository that github.com/owner/name names everywhere.
+func (c *Client) IsGitHubCom() bool {
+	return c.base.Scheme == "https" && strings.EqualFold(c.base.Host, publicAPIHost) && c.base.Path == ""
 }
 
 // ValidRepository reports whether name has the form owner/name.

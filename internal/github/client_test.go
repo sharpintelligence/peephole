@@ -77,6 +77,24 @@ func TestNewRefusesBadURLs(t *testing.T) {
 	}
 }
 
+func TestOnlyThePublicAPIIsGitHubItself(t *testing.T) {
+	t.Parallel()
+
+	for address, want := range map[string]bool{
+		"https://api.github.com": true, "https://api.github.com/": true, "https://API.GitHub.com": true,
+		"http://api.github.com": false, "https://api.github.com/api/v3": false, "https://api.github.com:8443": false, "https://github.com": false,
+		"https://github.example/api/v3": false, "https://api.github.com.example": false, "https://proxy.example/api.github.com": false,
+	} {
+		client, err := github.New(github.Options{APIURL: address})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.IsGitHubCom(); got != want {
+			t.Errorf("%s: is github.com = %t, want %t", address, got, want)
+		}
+	}
+}
+
 func TestValidRepository(t *testing.T) {
 	t.Parallel()
 

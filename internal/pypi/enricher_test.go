@@ -2,6 +2,8 @@ package pypi_test
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,14 +24,12 @@ func vulnerable(ids ...string) pypitest.Release {
 }
 
 func names(advisories []facts.Advisory) string {
-	var found []string
 	for _, advisory := range advisories {
 		if advisory.Severity != facts.Unrated || advisory.Fix != facts.FixUnknown || advisory.Package != packageName {
 			return "an advisory that claims more than its name"
 		}
-		found = append(found, advisory.ID)
 	}
-	return strings.Join(found, " ")
+	return identifiers(advisories)
 }
 
 func TestEnricherComparesTheKnownVulnerabilities(t *testing.T) {
@@ -85,6 +85,57 @@ func TestEnricherComparesTheKnownVulnerabilities(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMalwareOfRecordedAnswers reads answers that pypi.org gave on 2026-12-25,
+// cut down, about versions it still served. The last two versions are in the
+// same entry about malware.
+func TestMalwareOfRecordedAnswers(t *testing.T) {
+	t.Parallel()
+
+	const malware = "MAL-2026-4768"
+	for _, test := range []struct {
+		name, from, to        string
+		introduced, unchanged string
+	}{
+		{name: "the new version is malware", from: "0.0.5", to: "0.0.6", introduced: malware},
+		{name: "both versions are malware", from: "0.0.6", to: "0.0.11", unchanged: malware},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			index := pypitest.New(t)
+			client := pypi.NewClient(index.Client())
+			for _, version := range []string{test.from, test.to} {
+				recorded, err := os.ReadFile(filepath.Clean(filepath.Join("testdata", "sklern-"+version+".json")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				index.Answer("/pypi/sklern/"+version+"/json", http.StatusOK, string(recorded))
+				if release, err := client.Release(t.Context(), "sklern", version); err != nil || len(release.Files) != 2 || release.Yanked {
+					t.Fatalf("%s is not served: %+v, %v", version, release, err)
+				}
+			}
+			moved := facts.Update{Datasource: facts.PyPI, Package: "sklern", OldVersion: test.from, NewVersion: test.to}
+			snapshot := facts.Snapshot{Updates: []facts.Update{moved}}
+			enricher := &pypi.Enricher{Client: client, Now: func() time.Time { return asked }}
+			if err := enricher.Enrich(t.Context(), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			entry, _ := snapshot.Advisories.For(moved)
+			if got := [3]string{identifiers(entry.Introduced), identifiers(entry.Unchanged), identifiers(entry.Fixed)}; got != [3]string{test.introduced, test.unchanged} {
+				t.Errorf("introduced, unchanged, fixed = %q", got)
+			}
+		})
+	}
+}
+
+func identifiers(advisories []facts.Advisory) string {
+	var found []string
+	for _, advisory := range advisories {
+		found = append(found, advisory.ID)
+	}
+	return strings.Join(found, " ")
 }
 
 func TestEnricherLeavesOtherUpdatesAlone(t *testing.T) {

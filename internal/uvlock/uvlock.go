@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -49,6 +50,22 @@ type Package struct {
 	Files      []File
 	Direct     bool
 	Requires   []string
+}
+
+// Update describes the package as an update of the lock file at a path. Its
+// digest stands for everything the new block says about its files, and
+// LockedFiles are their addresses, so that the index can be asked about
+// exactly these.
+func (p Package) Update(path string) facts.Update {
+	update := facts.Update{
+		Datasource: facts.PyPI, Package: p.Name, OldVersion: p.OldVersion, NewVersion: p.NewVersion,
+		NewDigest: Digest(p.Files), Kind: version.Classify(p.OldVersion, p.NewVersion),
+		Files: []string{path}, Indirect: !p.Direct, Requires: slices.Clone(p.Requires),
+	}
+	for _, file := range p.Files {
+		update.LockedFiles = append(update.LockedFiles, file.URL)
+	}
+	return update
 }
 
 // Result is what a comparison found. Moved is empty when there is a problem.
@@ -293,8 +310,14 @@ func fileOf(match []string, wheel bool) File {
 	return File{URL: match[1], SHA256: match[2], Size: size, UploadTime: match[4], Wheel: wheel}
 }
 
+// PlainVersion reports whether a version consists of at most four numbers
+// separated by dots, the only kind of version a package may move between.
+func PlainVersion(text string) bool {
+	return plainNumber.MatchString(text)
+}
+
 func versionProblems(moved Package) []string {
-	if !plainNumber.MatchString(moved.OldVersion) || !plainNumber.MatchString(moved.NewVersion) {
+	if !PlainVersion(moved.OldVersion) || !PlainVersion(moved.NewVersion) {
 		return []string{fmt.Sprintf("%s or %s is not a version of plain numbers", moved.OldVersion, moved.NewVersion)}
 	}
 	switch version.Classify(moved.OldVersion, moved.NewVersion) {

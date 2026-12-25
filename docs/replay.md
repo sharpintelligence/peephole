@@ -314,6 +314,10 @@ These cannot be recorded:
 - A tag or a branch that moves between two lookups.
 - A file that both commits of a case leave out. The comparison does not see it, so a case that records less than the whole repository names fewer files that differ.
 
+### Python lock files
+
+`uv.lock` files cannot be replayed yet. If the policy has a rule for `pypi` in the repository and a case changes a `uv.lock` file, the case is refused.
+
 ## Record a case
 
 ```sh

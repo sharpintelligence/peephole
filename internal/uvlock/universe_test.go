@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -35,12 +36,19 @@ const (
 )
 
 // release is one version in the made-up index: what it requires, when its
-// files were uploaded and for which tags it has a wheel.
+// files were uploaded and for which tags it has a wheel. A wheel in later was
+// added to the release at a time of its own.
 type release struct {
 	requires []string
 	uploaded string
 	tags     []string
+	later    map[string]string
 }
+
+const (
+	macOS      = "cp39-abi3-macosx_11_0_arm64"
+	macOSAdded = "2026-05-31T12:00:00.000000Z"
+)
 
 // published is everything the made-up index can serve. A project sees a
 // release only once it is out.
@@ -53,7 +61,7 @@ var published = map[string]release{
 	"acme-example-match 1.0.0":      {requires: []string{"acme-example-brace"}, uploaded: "2026-01-06T10:00:00.250000Z", tags: []string{anyPlatform}},
 	"acme-example-match 1.0.1":      {requires: []string{"acme-example-brace>=2.1"}, uploaded: "2026-03-02T10:00:00.999999Z", tags: []string{anyPlatform}},
 	"acme-example-fast 1.0.0":       {uploaded: "2026-01-07T10:00:00.000000Z", tags: []string{linux, windows}},
-	"acme-example-fast 1.1.0":       {uploaded: "2026-03-03T10:00:00.040000Z", tags: []string{linux, windows, "cp39-abi3-macosx_11_0_arm64"}},
+	"acme-example-fast 1.1.0":       {uploaded: "2026-03-03T10:00:00.040000Z", tags: []string{linux, windows, macOS}, later: map[string]string{macOS: macOSAdded}},
 	"acme-example-fast 1.2.0":       {uploaded: "2026-04-03T10:00:00.000000Z", tags: []string{linux}},
 	"acme-example-tool 1.0.0":       {uploaded: "2026-01-08T10:00:00.000000Z", tags: []string{anyPlatform}},
 	"acme-example-tool 1.1.0":       {requires: []string{"acme-example-brace"}, uploaded: "2026-03-04T10:00:00.000000Z", tags: []string{anyPlatform}},
@@ -159,15 +167,16 @@ func filesOf(t *testing.T, known string) []served {
 	name, version := split(known)
 	described := published[known]
 	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
-	files := []served{{Name: distribution + ".tar.gz", content: sourceArchive(t, name, version, described.requires)}}
+	files := []served{{Name: distribution + ".tar.gz", Uploaded: described.uploaded, content: sourceArchive(t, name, version, described.requires)}}
 	for _, tags := range slices.Sorted(slices.Values(described.tags)) {
 		if tags != onlySource {
-			files = append(files, served{Name: distribution + "-" + tags + ".whl", content: wheel(t, name, version, tags, described.requires), wheel: true})
+			uploaded := cmp.Or(described.later[tags], described.uploaded)
+			files = append(files, served{Name: distribution + "-" + tags + ".whl", Uploaded: uploaded, content: wheel(t, name, version, tags, described.requires), wheel: true})
 		}
 	}
 	for index := range files {
 		sum := sha256.Sum256(files[index].content)
-		files[index].Hashes, files[index].Size, files[index].Uploaded = map[string]string{"sha256": hex.EncodeToString(sum[:])}, len(files[index].content), described.uploaded
+		files[index].Hashes, files[index].Size = map[string]string{"sha256": hex.EncodeToString(sum[:])}, len(files[index].content)
 	}
 	built[known] = files
 	return files

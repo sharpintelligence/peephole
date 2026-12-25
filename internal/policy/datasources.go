@@ -25,6 +25,9 @@ var (
 	repositoryNumber = evidence{"number of its repository", func(_ examination, update facts.Update) bool {
 		return update.Release.RepositoryID != 0 || update.Release.Availability != facts.Available
 	}}
+	laterVersions = evidence{"comparison with the later versions of its line, of which the index lists more than are asked about", func(_ examination, update facts.Update) bool {
+		return update.Release.TagsUnlisted == "" || update.Release.Availability != facts.Available
+	}}
 	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
 	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 || update.Inside != nil }}
 	toolPlace   = evidence{"input of an action that names the version", func(_ examination, update facts.Update) bool {
@@ -40,6 +43,7 @@ var approvable = map[facts.Datasource][]evidence{
 	facts.Go:             {registryAnswer, advisoryEntry},
 	facts.GitHubActions:  {registryAnswer, repositoryNumber, advisoryEntry, actionFacts, actionUses},
 	facts.GitHubReleases: {registryAnswer, repositoryNumber, advisoryEntry, toolPlace},
+	facts.PyPI:           {registryAnswer, advisoryEntry, laterVersions},
 }
 
 func (e examination) notCovered() []string {

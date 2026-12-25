@@ -17,13 +17,13 @@ import (
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
-	maxLeftBehindBytes = 256 << 10
 	maxLeftBehindLines = 100
 )
 
@@ -87,7 +87,7 @@ type Inner interface {
 // Sources are where the facts about a pull request come from. Modules are
 // asked about a change of go.mod or go.sum where Policy has a rule for Go
 // modules in the repository; without either, such a change is a file nobody
-// reads. Without Inner, a pin that an action moves inside stays a difference
+// reads. A uv.lock file is compared where Policy has a rule for pypi. Without Inner, a pin that an action moves inside stays a difference
 // of its definition. PinRules are, by repository, the pairings of versions and
 // checksums that a file cannot show by itself; they only word a reason.
 type Sources struct {
@@ -281,7 +281,8 @@ func alsoInside(known *facts.Update, inner facts.Update) {
 }
 
 // analyze reads the files that must be read in full and works out the
-// updates. The result depends only on two commits, so it is remembered, unless
+// updates. Go modules and uv.lock files are read only where a rule names
+// their datasource, and are then no business of the other checks. The result depends only on two commits, so it is remembered, unless
 // it says that something does not exist yet.
 func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
@@ -307,8 +308,17 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 			result.packageFiles = append(result.packageFiles, file.Path)
 		}
 	}
+	var lockFiles []change.File
+	if g.policy != nil && g.policy.Names(subject.Repository, facts.PyPI) {
+		isLockFile := func(file change.File) bool { return uvlock.Reads(file.Path) }
+		lockFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isLockFile(file) })
+		files = slices.DeleteFunc(files, isLockFile)
+		for _, file := range lockFiles {
+			result.packageFiles = append(result.packageFiles, file.Path)
+		}
+	}
 	var known trees
-	if len(moduleFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+	if len(moduleFiles)+len(lockFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
 		var err error
 		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
 			return result, err
@@ -325,6 +335,11 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	result.leftBehind = leftBehind(files, result.Unexpected, pinfix.RulesFor(g.pinRules, subject.Repository))
 	if len(moduleFiles) > 0 {
 		if err := g.addModules(ctx, subject, known, moduleFiles, &result); err != nil {
+			return result, err
+		}
+	}
+	if len(lockFiles) > 0 {
+		if err := g.addLocks(ctx, subject, known, lockFiles, len(comparison.Files) == 1, &result); err != nil {
 			return result, err
 		}
 	}
@@ -354,12 +369,12 @@ func (g gatherer) toolInputs(repository string) []change.ToolInput {
 
 // leftBehind names the versions that moved while the checksums paired with
 // them stayed, in files with a line that no check covers. It reads only what
-// was read already. A file it cannot place or of more than 256 KiB has none,
-// and so has a version with more than 100 checksums.
+// was read already. A file that pinfix refuses, such as one of more than 256
+// KiB, has none, and so has a version with more than 100 checksums.
 func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
 	var found []facts.LeftBehind
 	for _, file := range files {
-		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 {
 			continue
 		}
 		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {

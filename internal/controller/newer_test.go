@@ -172,6 +172,34 @@ func TestATagOfTwoNumbersIsHeldOnlyWhileItIsApartFromItsLongerRelease(t *testing
 	}
 }
 
+// TestATagOfTwoNumbersIsHeldBesideLongerTagsThatAreWrittenDifferently has a
+// publisher whose tags with a third number have a v in front or a word
+// behind, and a higher release that was always there.
+func TestATagOfTwoNumbersIsHeldBesideLongerTagsThatAreWrittenDifferently(t *testing.T) {
+	t.Parallel()
+
+	for name, longer := range map[string]string{"a v in front": "v3.10.2", "a pre-release": "3.10.2-rc1"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			story := newTagStory(t)
+			story.Push(newBuild, "3.10")
+			story.Push(nextBuild, longer, "3.11")
+			for path, text := range story.gitHub.contents {
+				story.gitHub.contents[path] = strings.NewReplacer(":1.2.3@", ":3.10@", ":"+webTag+"@", ":3.10@").Replace(text)
+			}
+			story.gitHub.pulls[0].Title = "Update web to 3.10"
+			if got := story.poll(); !strings.Contains(got.codes, string(policy.NewerRelease)) {
+				t.Errorf("decision = %+v", got)
+			}
+			var detail string
+			if err := story.pool.QueryRow(t.Context(), `SELECT reason->>'detail' FROM decisions, jsonb_array_elements(reasons) AS reason WHERE reason->>'code' = $1 ORDER BY id DESC LIMIT 1`, policy.NewerRelease).Scan(&detail); err != nil || !strings.Contains(detail, "the registry also lists 3.11,") || !strings.Contains(detail, "two_number_tags_move") {
+				t.Errorf("detail = %q, %v", detail, err)
+			}
+		})
+	}
+}
+
 // TestAnImageIsHeldWhileItsReleasesGoOnWithOtherNumbersInTheSuffix has a
 // publisher who releases on a new base first, and much later on the old one
 // too. Each release holds once peephole has seen it for two soaks.

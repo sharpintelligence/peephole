@@ -293,8 +293,14 @@ func fileOf(match []string, wheel bool) File {
 	return File{URL: match[1], SHA256: match[2], Size: size, UploadTime: match[4], Wheel: wheel}
 }
 
+// PlainVersion reports whether a version consists of at most four numbers
+// separated by dots, the only kind of version a package may move between.
+func PlainVersion(text string) bool {
+	return plainNumber.MatchString(text)
+}
+
 func versionProblems(moved Package) []string {
-	if !plainNumber.MatchString(moved.OldVersion) || !plainNumber.MatchString(moved.NewVersion) {
+	if !PlainVersion(moved.OldVersion) || !PlainVersion(moved.NewVersion) {
 		return []string{fmt.Sprintf("%s or %s is not a version of plain numbers", moved.OldVersion, moved.NewVersion)}
 	}
 	switch version.Classify(moved.OldVersion, moved.NewVersion) {

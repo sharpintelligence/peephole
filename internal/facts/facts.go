@@ -443,9 +443,9 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 	return start, true
 }
 
-// SoaksFromReceipt reports whether the soak counts from the date of the
-// registry in ReceivedAt: no sighting or pin was earlier, and nothing dates the
-// content later.
+// SoaksFromReceipt reports whether the soak starts exactly at the date of the
+// registry in ReceivedAt: nothing dates the content later. A pin or a sighting
+// before that date does not change it.
 func (r Release) SoaksFromReceipt() bool {
 	start, started := r.SoakStart()
 	return started && r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && start.Equal(*r.ReceivedAt)

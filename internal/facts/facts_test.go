@@ -64,7 +64,7 @@ func TestSoaksFromReceipt(t *testing.T) {
 		want    bool
 	}{
 		"received first":              {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: seen.AddDate(0, 0, -1), PublishedAt: &before, ReceivedAt: &before}, true},
-		"pinned first":                {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), ReceivedAt: &before}, false},
+		"pinned first":                {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), PublishedAt: &before, ReceivedAt: &before}, true},
 		"received after it was seen":  {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PublishedAt: &after, ReceivedAt: &after}, true},
 		"seen first":                  {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, ReceivedAt: &after}, false},
 		"pushed again since":          {facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, ReceivedAt: &before, PushedAt: &after}, false},

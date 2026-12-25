@@ -60,14 +60,16 @@ func (e examination) describeSuccessor(update facts.Update) string {
 
 // versionToTake names the highest release of the line, which makes the hold
 // useful when today's version is older than both: staying there is no better.
-// If the line has none, it names the release that went on with other numbers
-// in the suffix. The command is only for a module that go.mod requires
-// directly. For another one it would not last, or raise more than this module.
+// The command is only for a module that go.mod requires directly. For another
+// one it would not last, or raise more than this module. If the line has no
+// higher release, it says only that the registry lists a tag with other
+// numbers in the suffix: such a number can name another variant of the image,
+// so the tag is not named as the one to take.
 func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) string {
-	text := "the version to take instead is " + highest.Version
-	if !highest.OtherSuffix {
-		text += ", the highest release of its line"
+	if highest.OtherSuffix {
+		return fmt.Sprintf("the registry also lists %s, which is not named as the version to take instead, because a number in a suffix can also name another variant of the image; %s", highest.Version, otherSuffix(update, highest))
 	}
+	text := "the version to take instead is " + highest.Version + ", the highest release of its line"
 	if update.Datasource == facts.Go && !update.Indirect {
 		text += fmt.Sprintf(" (go get %s@%s)", update.Package, highest.Version)
 	}
@@ -78,9 +80,6 @@ func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) 
 		text += "; its age is not known, and it has to soak too"
 	case !e.hasSoaked(update, highest):
 		text += ", once it has soaked"
-	}
-	if highest.OtherSuffix {
-		text += "; " + otherSuffix(update, highest)
 	}
 	return text
 }

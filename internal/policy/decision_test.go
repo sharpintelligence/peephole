@@ -926,7 +926,10 @@ func TestAVersionThatWasReplacedQuickly(t *testing.T) {
 		edit(&snapshot)
 		return snapshot
 	}
-	const start = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+	const (
+		start    = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+		noAdvice = ", which is not named as the version to take instead, because a number in a suffix can also name another variant of the image"
+	)
 	tests := []struct {
 		name string
 		edit func(*facts.Snapshot)
@@ -963,13 +966,16 @@ func TestAVersionThatWasReplacedQuickly(t *testing.T) {
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line, once it has soaked"},
 		{"an image, other numbers in the suffix", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day), FirstSeenAt: now.Add(-day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23, once it has soaked; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
 		{"an image, other numbers in the suffix, seen for long", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: now.Add(-99 * day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
 		{"an image, other numbers in the suffix, never dated", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23; its age is not known, and it has to soak too; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		{"an image, a later build of the same release", func(s *facts.Snapshot) {
+			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.4-r1", OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: now.Add(-99 * day)}}}
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.4-r1" + noAdvice + "; it is a later build of the same release as 1.2.4"},
 		{"without dates", func(s *facts.Snapshot) { s.Updates[0].Release.SupersededAt = nil }, policy.QuicklyReplaced, "example.com/web 1.2.4 was followed within days by 1.2.5, so it may have been replaced because it was broken; today's version 1.2.3 is older than both"},
 	}
 	for _, test := range tests {

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -69,6 +71,11 @@ func main() {
 		err = asError(failure)
 	case "trace":
 		err = syscall.PtraceAttach(os.Getppid())
+	case "complain":
+		var length int
+		if length, err = strconv.Atoi(target); err == nil {
+			err = errors.New("first " + strings.Repeat("x", length) + " last")
+		}
 	case "grow":
 		var blocks [][]byte
 		for {

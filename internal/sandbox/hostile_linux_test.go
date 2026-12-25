@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -103,6 +104,34 @@ func TestAHostileProgramIsConfined(t *testing.T) {
 			output, err := sandbox.Run(t.Context(), hostile(t, test.arguments...), limits)
 			if !errors.Is(err, sandbox.ErrFailed) || !strings.Contains(err.Error(), test.want) || len(output) > 0 {
 				t.Errorf("output %q, error %v, want %q", output, err, test.want)
+			}
+		})
+	}
+}
+
+func TestAFailureKeepsBothEndsOfWhatTheProgramWrote(t *testing.T) {
+	t.Parallel()
+
+	const kept, framing = 4 << 10, len("stopped: first  last\n")
+	for name, length := range map[string]int{
+		"a short message":             100,
+		"more than the first part":    kept + 1,
+		"as much as both parts":       2*kept - framing,
+		"one byte more than is kept":  2*kept - framing + 1,
+		"much more than both parts":   100 * kept,
+		"more than the output limits": 2 << 20,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			written := "stopped: first " + strings.Repeat("x", length) + " last\n"
+			want := written
+			if len(written) > 2*kept {
+				want = written[:kept] + "\n[...]\n" + written[len(written)-kept:]
+			}
+			output, err := sandbox.Run(t.Context(), hostile(t, "complain", strconv.Itoa(length)), limits)
+			if !errors.Is(err, sandbox.ErrFailed) || !strings.HasSuffix(err.Error(), "exit status 1: "+want) || len(output) > 0 {
+				t.Errorf("output %q, error %v, want it to end with %d bytes: %q", output, err, len(want), want)
 			}
 		})
 	}

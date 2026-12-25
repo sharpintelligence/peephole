@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ const EnterCommand = "sandbox-enter"
 
 const (
 	maxErrorBytes   = 4 << 10
+	cutMark         = "\n[...]\n"
 	collectDelay    = time.Second
 	processorCount  = 2
 	percent         = 100
@@ -69,7 +71,10 @@ type confinement struct {
 	Environment []string `json:"environment"`
 }
 
-// Run starts the program, waits for it and returns what it wrote.
+// Run starts the program, waits for it and returns what it wrote. The error
+// of a program that failed holds the first and the last 4 KiB of what it wrote
+// to standard error, with a line of its own between them where text is left
+// out.
 func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	if information, err := os.Stat(program.Path); err != nil || information.IsDir() {
 		return nil, fmt.Errorf("%w: %s", ErrToolMissing, filepath.Base(program.Path))
@@ -96,7 +101,7 @@ func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, limits.Time, ErrTimedOut)
 	defer cancel()
 	output := &limitedBuffer{limit: limits.Output, full: cancel}
-	messages := &limitedBuffer{limit: maxErrorBytes, full: func() {}}
+	messages := &endsBuffer{limit: maxErrorBytes}
 	command := exec.CommandContext(ctx, self, EnterCommand, string(settings))
 	command.Dir, command.Env = directory, []string{}
 	command.Stdout, command.Stderr = output, messages
@@ -112,7 +117,7 @@ func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	case command.ProcessState != nil && command.ProcessState.ExitCode() == unsupportedExit:
 		return nil, ErrUnsupported
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w: %s", ErrFailed, err, messages.content.String())
+		return nil, fmt.Errorf("%w: %w: %s", ErrFailed, err, messages)
 	}
 	return output.content.Bytes(), nil
 }
@@ -151,4 +156,27 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	return b.content.Write(data)
+}
+
+type endsBuffer struct {
+	first, last []byte
+	limit       int
+	isCut       bool
+}
+
+func (b *endsBuffer) Write(data []byte) (int, error) {
+	fitting := min(len(data), b.limit-len(b.first))
+	b.first = append(b.first, data[:fitting]...)
+	b.last = append(b.last, data[fitting:]...)
+	if surplus := len(b.last) - b.limit; surplus > 0 {
+		b.last, b.isCut = slices.Delete(b.last, 0, surplus), true
+	}
+	return len(data), nil
+}
+
+func (b *endsBuffer) String() string {
+	if b.isCut {
+		return string(b.first) + cutMark + string(b.last)
+	}
+	return string(b.first) + string(b.last)
 }

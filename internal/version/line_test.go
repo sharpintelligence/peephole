@@ -1,6 +1,7 @@
 package version_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,6 +103,112 @@ func TestRecordedListsOfTags(t *testing.T) {
 		if (len(newer) == 0) != (test.newest == "") || len(newer) > 0 && !strings.HasPrefix(newer[0], test.newest) {
 			t.Errorf("%s:%s: newer = %v, want %q", test.list, test.current, newer, test.newest)
 		}
+	}
+}
+
+func TestNewerWithOtherSuffixNumbers(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		current string
+		tags    []string
+		want    []string
+	}{
+		"a higher release on a higher base":    {"1.2.3-alpine3.22", []string{"1.2.2-alpine3.22", "1.2.3-alpine3.22", "1.2.4-alpine3.23"}, []string{"1.2.4-alpine3.23"}},
+		"the nearest base of the highest":      {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.24", "1.2.5-alpine3.24", "1.2.4-alpine3.23", "1.2.4-alpine3.23", "1.2.5-alpine4.22"}, []string{"1.2.5-alpine3.24", "1.2.5-alpine4.22", "1.2.4-alpine3.23", "1.2.4-alpine3.24"}},
+		"bases in the order of their numbers":  {"1.2.3-alpine3.8", []string{"1.2.4-alpine3.10", "1.2.4-alpine3.9"}, []string{"1.2.4-alpine3.9", "1.2.4-alpine3.10"}},
+		"written in two ways":                  {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.023", "1.2.4-alpine3.24", "1.2.4-alpine3.23", "1.2.4-alpine3.023"}, []string{"1.2.4-alpine3.023", "1.2.4-alpine3.23", "1.2.4-alpine3.24"}},
+		"above the highest of the line":        {"1.2.3-alpine3.22", []string{"1.2.5-alpine3.23", "1.2.4-alpine3.22", "1.2.4-alpine3.23"}, []string{"1.2.5-alpine3.23"}},
+		"the line has the same release":        {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.22", "1.2.4-alpine3.23"}, nil},
+		"the line has a higher release":        {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.23", "1.2.5-alpine3.22"}, nil},
+		"the same release on another base":     {"1.2.3-alpine3.22", []string{"1.2.3-alpine3.23", "1.2.3-alpine3.21"}, nil},
+		"a lower release on a higher base":     {"1.2.3-alpine3.22", []string{"1.2.2-alpine3.23", "1.1.9-alpine3.23"}, nil},
+		"the base falls":                       {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.21", "1.2.4-alpine2.23", "1.2.4-alpine4.0"}, nil},
+		"a build revision starts again":        {"1.2.3-r5", []string{"1.2.4-r0", "1.2.3-r6"}, []string{"1.2.4-r0"}},
+		"a build revision of another release":  {"v1.30.2-k3s2", []string{"v1.30.3-k3s1", "v1.30.2-k3s3", "v1.31.0-k3s1"}, []string{"v1.30.3-k3s1"}},
+		"a number without a word":              {"1.3.0-1.22", []string{"1.3.1-1.23", "1.3.1-1.21", "1.3.0-1.23"}, []string{"1.3.1-1.23"}},
+		"several words":                        {"1.2.3-debian-12-r9", []string{"1.2.4-debian-13-r0", "1.2.4-debian-11-r10", "1.2.4-ubuntu-13-r0"}, []string{"1.2.4-debian-13-r0"}},
+		"two numbers":                          {"17.10-alpine3.22", []string{"17.11-alpine3.23", "17.12-alpine3.23", "18.0-alpine3.23", "17.9-alpine3.23", "17"}, []string{"17.12-alpine3.23", "17.11-alpine3.23"}},
+		"four numbers":                         {"1.2.3.4-alpine3.22", []string{"1.2.3.5-alpine3.23", "1.2.4-alpine3.23"}, []string{"1.2.3.5-alpine3.23"}},
+		"another word":                         {"1.2.3-bookworm12", []string{"1.2.4-trixie13", "1.2.4-bookworm"}, nil},
+		"another word behind it":               {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.23-slim", "1.2.4-slim-alpine3.23"}, nil},
+		"another sign between":                 {"1.2.3-alpine3.22", []string{"1.2.4-alpine3-23", "1.2.4-alpine3_23", "1.2.4.alpine3.23", "1.2.4-alpine-3.23"}, nil},
+		"a number appears or goes":             {"1.2.3-alpine3.22", []string{"1.2.4-alpine3", "1.2.4-alpine3.23.1", "1.2.4-alpine", "1.2.4"}, nil},
+		"no suffix":                            {"1.2.3", []string{"1.2.4-alpine3.23", "1.2.4-r1"}, nil},
+		"a suffix without a number":            {"1.2.3-alpine", []string{"1.2.4-alpine3", "1.2.4-slim"}, nil},
+		"a pre-release":                        {"1.2.3-rc.1", []string{"1.2.4-rc.2", "1.2.4-rc.1.1"}, nil},
+		"a pre-release with its number":        {"1.2.3-beta2", []string{"1.2.4-beta3"}, nil},
+		"a pre-release on a base":              {"1.2.3-rc1-alpine3.22", []string{"1.2.4-rc1-alpine3.23"}, nil},
+		"build metadata":                       {"1.2.3+build1", []string{"1.2.4+build2"}, nil},
+		"a commit hash":                        {"1.2.3-abc1234", []string{"1.2.4-abc1235"}, nil},
+		"a piece without an order":             {"1.2.3-arm64v8", []string{"1.2.4-arm64v9"}, nil},
+		"the v is part of it":                  {"1.2.3-alpine3.22", []string{"v1.2.4-alpine3.23", "V1.2.4-alpine3.23"}, nil},
+		"another count of numbers":             {"1.2.3-alpine3.22", []string{"1.2.4.0-alpine3.23", "1.3-alpine3.23", "2-alpine3.23"}, nil},
+		"another minor or major":               {"1.2.3-alpine3.22", []string{"1.3.0-alpine3.23", "2.2.4-alpine3.23"}, nil},
+		"another major of two numbers":         {"18.6-alpine3.22", []string{"19.0-alpine3.23", "18.6.1-alpine3"}, nil},
+		"a leading zero":                       {"22.04-alpine3.22", []string{"22.10-alpine3.23"}, nil},
+		"a leading zero is not newer":          {"22.1-alpine3.22", []string{"22.04-alpine3.23", "22.010-alpine3.23"}, nil},
+		"not a version":                        {"1.2.3-alpine3.22", []string{"latest", "alpine3.23", "1.2.x-alpine3.23", "release-1.2.4-alpine3.23", ""}, nil},
+		"current is not a version":             {"alpine3.22", []string{"1.2.4-alpine3.23", "alpine3.23"}, nil},
+		"moving tag":                           {"3.12-alpine3.22", []string{"3.12.1-alpine3.22", "3.13-alpine3.23"}, nil},
+		"moving tag, plain release":            {"3.12-alpine3.22", []string{"3.12.1", "3.13-alpine3.23"}, nil},
+		"moving tag behind another version":    {"1.22-alpine3.22", []string{"2.0.1-1.22-alpine3.22", "1.23-alpine3.23"}, nil},
+		"moving tag behind it, without suffix": {"1.22-alpine3.22", []string{"2.0.1-1.22", "1.23-alpine3.23"}, nil},
+		"behind an architecture":               {"18.6-alpine3.22", []string{"amd64-18.6-alpine3.22", "18.7-alpine3.23"}, []string{"18.7-alpine3.23"}},
+	} {
+		if got := version.NewerWithOtherSuffixNumbers(test.current, test.tags); !slices.Equal(got, test.want) {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
+		for _, newer := range version.NewerWithOtherSuffixNumbers(test.current, test.tags) {
+			if slices.Contains(version.NewerInLine(test.current, test.tags), newer) || version.Classify(test.current, newer) == version.Unknown {
+				t.Errorf("%s: %s is in the line or no update", name, newer)
+			}
+		}
+	}
+}
+
+// TestRecordedListsWithOtherSuffixNumbers asks about every tag of every list
+// and names all that have a newer release with other numbers in the suffix.
+func TestRecordedListsWithOtherSuffixNumbers(t *testing.T) {
+	t.Parallel()
+
+	const (
+		after17 = "17.12-alpine3.23 17.12-alpine3.24 17.12-alpine3.25 17.11-alpine3.23 17.11-alpine3.24"
+		after18 = "18.7-alpine3.23 18.7-alpine3.24 18.7-alpine3.25 18.6-alpine3.23 18.6-alpine3.24"
+		onward  = " 18.4-alpine3.22 18.4-alpine3.23 18.4-alpine3.24 18.3-alpine3.22 18.3-alpine3.23 18.2-alpine3.22 18.2-alpine3.23"
+	)
+	want := map[string]string{
+		"postgres:17.10-alpine3.22":            after17,
+		"postgres:17.9-alpine3.22":             after17,
+		"postgres:18.0-alpine3.21":             after18 + onward,
+		"postgres:18.1-alpine3.21":             after18 + onward,
+		"postgres:18.0-alpine3.22":             after18,
+		"postgres:18.1-alpine3.22":             after18,
+		"postgres:18.2-alpine3.22":             after18,
+		"postgres:18.3-alpine3.22":             after18,
+		"postgres:18.4-alpine3.22":             after18,
+		"devcontainers-go:1.3.0-1.22":          "1.3.1-1.23",
+		"devcontainers-go:1.3.0-1.22-bookworm": "1.3.1-1.23-bookworm",
+	}
+	lists, err := filepath.Glob(filepath.Join("testdata", "*.txt"))
+	if err != nil || len(lists) == 0 {
+		t.Fatalf("lists = %v, %v", lists, err)
+	}
+	found := map[string]string{}
+	for _, list := range lists {
+		content, err := os.ReadFile(list) //nolint:gosec // a recorded list
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := strings.Fields(string(content))
+		for _, current := range tags {
+			if newer := version.NewerWithOtherSuffixNumbers(current, tags); len(newer) > 0 {
+				found[strings.TrimSuffix(filepath.Base(list), ".txt")+":"+current] = strings.Join(newer, " ")
+			}
+		}
+	}
+	if !maps.Equal(found, want) {
+		t.Errorf("found %v, want %v", found, want)
 	}
 }
 
@@ -212,5 +319,12 @@ func TestTheNameOfALine(t *testing.T) {
 	}
 	if name := version.LineName("latest"); name != "" {
 		t.Errorf("latest is in the line %q", name)
+	}
+	tags := []string{"1.2.3-alpine3.22", "1.2.4-alpine3.23", "1.2.4-alpine3.24", "1.2.9-alpine3.22", "1.3.0-alpine3.23", "1.2.5-alpine3.23", "latest"}
+	if got, want := version.InLines([]string{"1.2.3-alpine3.22", "1.2.4-alpine3.23", "latest"}, tags), []string{"1.2.3-alpine3.22", "1.2.4-alpine3.23", "1.2.9-alpine3.22", "1.2.5-alpine3.23"}; !slices.Equal(got, want) {
+		t.Errorf("in the lines: %v, want %v", got, want)
+	}
+	if got := version.InLines(nil, tags); got != nil {
+		t.Errorf("in no line: %v", got)
 	}
 }

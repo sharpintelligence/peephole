@@ -46,3 +46,31 @@ func TestSoakStart(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceWhenANewerTagIsThere(t *testing.T) {
+	t.Parallel()
+
+	seen := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	before, after := seen.AddDate(0, 0, -5), seen.AddDate(0, 0, 5)
+	for name, test := range map[string]struct {
+		tag               facts.NewerTag
+		since, bySighting time.Time
+	}{
+		"in the line, never missing":                {facts.NewerTag{TagDates: facts.TagDates{FirstSeenAt: seen}}, time.Time{}, time.Time{}},
+		"in the line, once missing":                 {facts.NewerTag{TagDates: facts.TagDates{AbsentAt: before, FirstSeenAt: seen}}, before, before},
+		"in the line, received later":               {facts.NewerTag{UploadedAt: &seen, TagDates: facts.TagDates{AbsentAt: before, FirstSeenAt: after}}, seen, before},
+		"other suffix, never dated":                 {facts.NewerTag{OtherSuffix: true}, time.Time{}, time.Time{}},
+		"other suffix, first seen":                  {facts.NewerTag{OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: seen}}, seen, seen},
+		"other suffix, its line listed long before": {facts.NewerTag{OtherSuffix: true, TagDates: facts.TagDates{AbsentAt: before, FirstSeenAt: seen}}, seen, seen},
+		"other suffix, received before":             {facts.NewerTag{OtherSuffix: true, UploadedAt: &before, TagDates: facts.TagDates{FirstSeenAt: seen}}, before, seen},
+		"other suffix, received after":              {facts.NewerTag{OtherSuffix: true, UploadedAt: &after, TagDates: facts.TagDates{FirstSeenAt: seen}}, seen, seen},
+		"other suffix, received and never dated":    {facts.NewerTag{OtherSuffix: true, UploadedAt: &before}, before, time.Time{}},
+	} {
+		if got := test.tag.Since(); !got.Equal(test.since) {
+			t.Errorf("%s: Since() = %s, want %s", name, got, test.since)
+		}
+		if got := test.tag.SeenSince(); !got.Equal(test.bySighting) {
+			t.Errorf("%s: SeenSince() = %s, want %s", name, got, test.bySighting)
+		}
+	}
+}

@@ -280,7 +280,9 @@ const (
 // for the version then. Gone says what can no longer be pulled of pinned
 // content that the version no longer serves. TagsListed says that the registry
 // listed its tags, or the versions of a module, TagsUnlisted why not, and Newer which of them follow the
-// version, the highest first. TagsListedAt is when the list was made, which can
+// version: first the releases of its line, the highest first, then for an image
+// those with other numbers in the suffix, which are higher than all of the
+// line. TagsListedAt is when the list was made, which can
 // be before CheckedAt. TagMoves says that the policy names the image as
 // one whose tags of two numbers move, so that nothing follows it. ApartFrom is
 // set for an image tag of two numbers, such as 3.10, that does not serve the
@@ -314,17 +316,22 @@ type Release struct {
 	ApartFrom    string       `json:"apart_from,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
 
-	// LineTags is the whole line on the list, and that of ApartFrom, for the memory of when each was there.
+	// LineTags is the whole line on the list, that of ApartFrom, and those of the newer tags with other
+	// numbers in the suffix, for the memory of when each was there.
 	LineTags []string `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
-// the same major and minor version with the same suffix. PublishedAt is the
-// date that its publisher or GitHub gives, if there is one. UploadedAt is when
-// the registry received the content the tag has now, by its own clock, for the
-// registries whose list of tags says so.
+// the same major and minor version with the same suffix. With OtherSuffix it
+// is a tag of an image whose suffix has the same words and other numbers, such
+// as 1.2.4-alpine3.23 for 1.2.3-alpine3.22, and no release of the line is as
+// high. The line of such a tag is listed only while it holds one, so nothing
+// says when the tag was last missing, and its AbsentAt says nothing.
+// PublishedAt is the date that its publisher or GitHub gives, if there is one. UploadedAt is when the registry received the content the tag has
+// now, by its own clock, for the registries whose list of tags says so.
 type NewerTag struct {
 	Version     string     `json:"version"`
+	OtherSuffix bool       `json:"other_suffix,omitempty"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
 	UploadedAt  *time.Time `json:"uploaded_at,omitempty"`
 	TagDates
@@ -341,18 +348,32 @@ type TagDates struct {
 // nobody knows. The date of a publisher is only a claim, and the content of a
 // tag can be older than the tag, so what peephole saw limits both on both
 // sides: the tag was not there before the last list without it, and it was
-// there when peephole first saw it.
+// there when peephole first saw it. A tag with OtherSuffix that has no other
+// date counts from when peephole first saw it.
 func (n NewerTag) Since() time.Time {
-	since := n.AbsentAt
+	var since time.Time
+	if !n.OtherSuffix {
+		since = n.AbsentAt
+	}
 	for _, date := range []*time.Time{n.PublishedAt, n.UploadedAt} {
 		if date != nil && date.After(since) {
 			since = *date
 		}
 	}
-	if !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
+	if n.OtherSuffix && since.IsZero() || !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
 		since = n.FirstSeenAt
 	}
 	return since
+}
+
+// SeenSince returns since when the tag is there by what peephole saw alone:
+// the last list without it, or for a tag with OtherSuffix the first list with
+// it. It is zero if peephole saw neither.
+func (n NewerTag) SeenSince() time.Time {
+	if n.OtherSuffix {
+		return n.FirstSeenAt
+	}
+	return n.AbsentAt
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.

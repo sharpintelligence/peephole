@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,6 +172,23 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 	}
 }
 
+// TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
+// shown line of a document as a source.
+func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutHeadings = 18
+	d, databaseURL := openDesk(t)
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 // waitForLock returns once someone has the lock of the migrations in this
 // mode, or waits for it.
 func waitForLock(t *testing.T, pool *pgxpool.Pool, mode string, granted bool) {
@@ -295,6 +314,35 @@ func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
 	later := upgrade(t, databaseURL)
 	if !free(later, repositoryLease) || free(later, reportLease) {
 		t.Error("want the lease of the repository free and the other one kept")
+	}
+}
+
+// TestTheMarkOfSourcesStopsTheBuildBefore migrates a database of the build that
+// took the source of an image from its name on every GitHub.
+func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
+	t.Parallel()
+
+	const byName = "0020_sources_by_name.sql"
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 20`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Lease(t, database)
+	if applied, err := database.Migrate(t.Context()); err != nil || !slices.Contains(applied, byName) {
+		t.Fatalf("applied %v, %v, want %s", applied, err, byName)
+	}
+	if _, acquired, err := database.Acquire(t.Context(), "repository:acme/shop", "new", time.Hour); err != nil || !acquired {
+		t.Errorf("the build before kept its lease: %v", err)
+	}
+	var meaning string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT coalesce(col_description('reviews'::regclass, attnum), '') FROM pg_attribute
+		WHERE attrelid = 'reviews'::regclass AND attname = 'sources'`).Scan(&meaning); err != nil || !strings.Contains(meaning, `"not github.com, "`) {
+		t.Errorf("reviews.sources means %q, %v", meaning, err)
 	}
 }
 

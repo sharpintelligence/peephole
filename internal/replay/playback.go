@@ -222,8 +222,11 @@ func newerTags(release Release) []facts.NewerTag {
 		names = version.NewerBeside(release.Version, release.tagNames())
 	}
 	var found []facts.NewerTag
-	for _, name := range names {
-		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
+	for _, name := range slices.Concat(names, version.NewerWithOtherSuffixNumbers(release.Version, release.tagNames())) {
+		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt, FirstSeenAt: others[name].FirstSeenAt}})
+	}
+	for index := len(names); index < len(found); index++ {
+		found[index].OtherSuffix = true
 	}
 	return found
 }
@@ -233,7 +236,7 @@ func (p *playback) DateTags(_ context.Context, update facts.Update, _ []string, 
 	release, err := p.find(update)
 	seen := map[string]facts.TagDates{}
 	for _, other := range release.Tags {
-		seen[other.Tag] = facts.TagDates{AbsentAt: other.AbsentAt}
+		seen[other.Tag] = facts.TagDates{AbsentAt: other.AbsentAt, FirstSeenAt: other.FirstSeenAt}
 	}
 	return seen, err
 }

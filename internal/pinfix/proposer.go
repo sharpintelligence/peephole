@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guard"
 )
 
 // RetryAfter is how long a pull request's commit is left alone after no fix
@@ -93,15 +94,23 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 	if upToDate && outcome.Pull.Open {
 		return outcome, nil
 	}
-	outcome, err = p.write(ctx, pull, outcome, exists, upToDate)
-	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
-	case err != nil || outcome == (Outcome{}):
-		p.remember(key, err)
-	default:
-		p.forget(key)
-	}
-	return outcome, err
+	return p.writeOnce(ctx, key, func() (Outcome, error) { return p.write(ctx, pull, outcome, exists, upToDate) })
+}
+
+// writeOnce runs write and remembers under key how it ended. A panic counts
+// as a failure that is not Transient, and goes on to the caller.
+func (p *Proposer) writeOnce(ctx context.Context, key string, write func() (Outcome, error)) (outcome Outcome, err error) {
+	err = guard.ErrPanic
+	defer func() {
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+		case err != nil || outcome == (Outcome{}):
+			p.remember(key, err)
+		default:
+			p.forget(key)
+		}
+	}()
+	return write()
 }
 
 // write plans the fix and writes what is missing of it. Its downloads are

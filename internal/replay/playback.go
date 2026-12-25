@@ -281,7 +281,9 @@ func (p *playback) DateTags(_ context.Context, update facts.Update, _ []string, 
 }
 
 // Observe adds what the registry serves at the moment of the case to what
-// peephole saw before, like a poll does.
+// peephole saw before, like a poll does. Content that is back after the
+// version was missing, with no return on record, returns at the moment of
+// the case, which facts.SightingsIn works out.
 func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.Observation) error {
 	release, err := p.find(update)
 	if err != nil {
@@ -293,13 +295,13 @@ func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.
 	var entries []facts.LedgerEntry
 	for _, seen := range release.Sightings {
 		if seen.Digest == content {
-			current.FirstSeenAt = seen.FirstSeenAt
+			current.FirstSeenAt, current.ReturnedAt = seen.FirstSeenAt, seen.ReturnedAt
 			if current.PushedAt == nil {
 				current.PushedAt = seen.PushedAt
 			}
 			continue
 		}
-		entries = append(entries, facts.LedgerEntry{Content: seen.Digest, FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt})
+		entries = append(entries, facts.LedgerEntry{Content: seen.Digest, FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReturnedAt: seen.ReturnedAt})
 	}
 	p.ledger[update.Key()] = append(entries, current)
 	return nil

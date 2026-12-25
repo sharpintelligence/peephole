@@ -104,6 +104,7 @@ func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	storetest.Offer(t, database, storetest.Snapshot(7))
 	for _, statement := range []string{
 		`DROP TABLE git_tag_proofs, listed_lines, listed_tags, merge_answers, merge_requests`,
+		`ALTER TABLE soak_ledger DROP COLUMN returned_at`,
 		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
 		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
 		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,

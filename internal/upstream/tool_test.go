@@ -98,6 +98,51 @@ func TestToolReleases(t *testing.T) {
 	}
 }
 
+// TestAToolThatGitHubDoesNotServeIsToldApartFromNoAnswer marks the answers
+// that say the release of a tool cannot be had, and no others.
+func TestAToolThatGitHubDoesNotServeIsToldApartFromNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*fakeActions)
+		want   bool
+	}{
+		"public":             {func(*fakeActions) {}, false},
+		"private repository": {func(f *fakeActions) { f.repository.Public = false }, true},
+		"renamed repository": {func(f *fakeActions) { f.repository.FullName = "mallory/tools" }, true},
+		"no such repository": {func(f *fakeActions) { f.failures["repository"] = github.ErrNotFound }, true},
+		"repository unknown": {func(f *fakeActions) { f.failures["repository"] = errDown }, false},
+		"no release":         {func(f *fakeActions) { f.releases = nil }, false},
+		"no such tag":        {func(f *fakeActions) { delete(f.tags, "v1.2.4") }, false},
+		"tag on a tree": {func(f *fakeActions) {
+			f.failures["tag"] = fmt.Errorf("read tag: %w: it points to a %q", github.ErrIncomplete, "tree")
+		}, true},
+		"tag unknown": {func(f *fakeActions) { f.failures["tag"] = errDown }, false},
+		"more files than a release can have": {func(f *fakeActions) {
+			f.releases[0].Assets = make([]github.Asset, 1001)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			published := now.AddDate(0, 0, -10)
+			actions := fakeActions{
+				repository: github.Repository{ID: 7, FullName: "acme/tools", Public: true}, tags: map[string]string{"v1.2.4": "commit"},
+				releases: []github.Release{{Tag: "v1.2.4", PublishedAt: &published, Assets: toolFiles()}}, failures: map[string]error{},
+			}
+			test.change(&actions)
+			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+			release, _ := resolver.Resolve(t.Context(), toolUpdate("v1.2.4", facts.DefaultToolTag), upstream.PollAnswerAge)
+			if release.NotServed != test.want {
+				t.Errorf("not served = %v, want %v", release.NotServed, test.want)
+			}
+			if test.want && (release.ServedDigest != "" || release.Availability == facts.Available || release.Availability == facts.Missing) {
+				t.Errorf("release = %+v, want nothing served and no answer to decide on", release)
+			}
+		})
+	}
+}
+
 // TestTheTagOfAToolComesFromItsPattern asks for the four ways in which
 // workflows write such a version, and for a repository with tags of its own form.
 func TestTheTagOfAToolComesFromItsPattern(t *testing.T) {

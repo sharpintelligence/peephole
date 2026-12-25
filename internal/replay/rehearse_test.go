@@ -281,6 +281,7 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 	const (
 		seen    = "    sightings:\n      - {digest: "
 		seenEnd = ", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}\n"
+		gone    = "      - {digest: missing, first_seen_at: 2026-05-03T08:00:00Z, last_seen_at: 2026-05-05T08:00:00Z}\n"
 	)
 	pinned := "sha256:" + pinnedIn(t)
 	sightings := seen + pinned + seenEnd
@@ -307,6 +308,10 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		"tags not listed":        {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: there is none", []policy.Code{policy.TagsUnlisted}},
 		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
 		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
+		"gone, back a day ago":   {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
+		"gone, back a soak ago":  {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-10T08:00:00Z}", 1) + gone, []policy.Code{}},
+		"gone, back at no time":  {replay.CaseName, seenEnd, seenEnd + gone, []policy.Code{policy.Soaking}},
+		"gone since it was back": {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-04T08:00:00Z}", 1) + gone, []policy.Code{policy.Soaking}},
 		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
 		"failed scan":            {replay.ScansName, "", `[{"image": "IMAGE", "old_digest": "OLD", "new_digest": "NEW", "platforms": ["linux/amd64"], "failure": "timed-out"}]`, []policy.Code{policy.AdvisoriesUnscanned}},
 		"nothing scanned":        {replay.ScansName, "", `[]`, []policy.Code{policy.AdvisoriesUnscanned}},

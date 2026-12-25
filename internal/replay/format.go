@@ -185,11 +185,14 @@ type OtherTag struct {
 
 // Sighting is something peephole saw the registry serve for the version before
 // AsOf. Digest is facts.VersionMissing if it did not have the version.
+// ReturnedAt is when peephole first saw this content again after the registry
+// last did not have the version.
 type Sighting struct {
 	Digest      string     `yaml:"digest"`
 	FirstSeenAt time.Time  `yaml:"first_seen_at"`
 	LastSeenAt  time.Time  `yaml:"last_seen_at"`
 	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
+	ReturnedAt  *time.Time `yaml:"returned_at,omitempty"`
 }
 
 // ReleaseNote is one release of an upstream repository.

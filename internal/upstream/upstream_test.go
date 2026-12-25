@@ -276,6 +276,71 @@ func TestRegistriesThatAnswerBadly(t *testing.T) {
 	}
 }
 
+// TestARefusedImageTagIsNotServed tells a registry that refuses to say what a
+// tag serves from every other answer that leaves nothing to decide on.
+func TestARefusedImageTagIsNotServed(t *testing.T) {
+	t.Parallel()
+
+	const tag, other = "/v2/web/manifests/1", "sha256:other"
+	challenge := func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("WWW-Authenticate", `Bearer realm="https://`+request.Host+`/token"`)
+		writer.WriteHeader(http.StatusUnauthorized)
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(code) }
+	}
+	for name, test := range map[string]struct {
+		answers      map[string]http.HandlerFunc
+		availability facts.Availability
+		want         bool
+	}{
+		"forbidden":      {map[string]http.HandlerFunc{tag: status(http.StatusForbidden)}, facts.Unsupported, true},
+		"login required": {map[string]http.HandlerFunc{tag: status(http.StatusUnauthorized)}, facts.Unsupported, true},
+		"token refused":  {map[string]http.HandlerFunc{tag: challenge, "/token": status(http.StatusForbidden)}, facts.Unsupported, true},
+		"token that opens nothing": {map[string]http.HandlerFunc{tag: challenge, "/token": func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(writer, `{"token":"x"}`)
+		}}, facts.Unsupported, true},
+		"not found":         {nil, facts.Missing, false},
+		"down":              {map[string]http.HandlerFunc{tag: status(http.StatusInternalServerError)}, facts.Unreachable, false},
+		"token issuer down": {map[string]http.HandlerFunc{tag: challenge, "/token": status(http.StatusBadGateway)}, facts.Unreachable, false},
+		"token too large": {map[string]http.HandlerFunc{tag: challenge, "/token": func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = writer.Write(make([]byte, 32<<20+1))
+		}}, facts.Unsupported, false},
+		"served": {map[string]http.HandlerFunc{tag: func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Docker-Content-Digest", digest)
+		}}, facts.Available, false},
+		"other content served and the pinned one refused": {map[string]http.HandlerFunc{tag: func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Docker-Content-Digest", other)
+		}, "/v2/web/manifests/" + digest: status(http.StatusForbidden)}, facts.Unsupported, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if answer, found := test.answers[request.URL.Path]; found {
+					answer(writer, request)
+					return
+				}
+				writer.WriteHeader(http.StatusNotFound)
+			}))
+			t.Cleanup(server.Close)
+			update := facts.Update{Datasource: facts.Container, Package: strings.TrimPrefix(server.URL, "https://") + "/web", NewVersion: "1", NewDigest: digest}
+			release, _ := registry{server: server}.resolver().Resolve(t.Context(), update, upstream.PollAnswerAge)
+			if release.Availability != test.availability || release.NotServed != test.want {
+				t.Errorf("availability = %s, not served = %v, want %s and %v", release.Availability, release.NotServed, test.availability, test.want)
+			}
+			if test.want && release.ServedDigest != "" {
+				t.Errorf("served digest = %q for a tag the registry refused", release.ServedDigest)
+			}
+		})
+	}
+	source := newRegistry(t, nil)
+	update := facts.Update{Datasource: facts.Container, Package: source.host + "/web", NewDigest: digest}
+	if release, _ := source.resolver().Resolve(t.Context(), update, upstream.PollAnswerAge); release.Availability != facts.Unsupported || release.NotServed {
+		t.Errorf("an image without a tag: %+v, want nothing that was asked", release)
+	}
+}
+
 func TestRegistryThatIsNotThere(t *testing.T) {
 	t.Parallel()
 

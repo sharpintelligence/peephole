@@ -251,8 +251,8 @@ func TestAnAnswerWithoutACommitIsToldApartFromNoAnswer(t *testing.T) {
 			test.change(&actions)
 			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
 			release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup", NewVersion: "v1.2.4", NewDigest: "new"}, upstream.PollAnswerAge)
-			if release.NoCommit != test.want {
-				t.Errorf("no commit = %v, want %v", release.NoCommit, test.want)
+			if release.NotServed != test.want {
+				t.Errorf("no commit = %v, want %v", release.NotServed, test.want)
 			}
 			if test.want && (release.ServedDigest != "" || release.Availability == facts.Available || release.Availability == facts.Missing) {
 				t.Errorf("release = %+v, want no commit and no answer to decide on", release)
@@ -268,7 +268,7 @@ func TestActionsNeedSomebodyToAsk(t *testing.T) {
 	if got := describe(resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0)); got != unsupported {
 		t.Errorf("got %+v", got)
 	}
-	if release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0); release.NoCommit {
+	if release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0); release.NotServed {
 		t.Error("an action that nobody was asked about counts as an answer without a commit")
 	}
 }

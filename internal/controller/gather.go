@@ -529,7 +529,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if err := g.identify(ctx, update); err != nil {
 		return err
 	}
-	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NoCommit {
+	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NotServed {
 		return nil
 	}
 	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
@@ -552,7 +552,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, ReturnedAt: seen.ReturnedAt}
 	}
 	return nil
 }
@@ -569,7 +569,7 @@ func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update)
 		return err
 	}
 	release.Content = facts.ContentMatches
-	release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, OtherContent: seen.OtherContent}
+	release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, OtherContent: seen.OtherContent, ReturnedAt: seen.ReturnedAt}
 	return nil
 }
 

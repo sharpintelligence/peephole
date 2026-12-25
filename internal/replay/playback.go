@@ -91,16 +91,8 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 // asksAbout reports whether anything is asked about updates of a datasource
 // under the policy of the replay.
 func (p *playback) asksAbout(datasource facts.Datasource) bool {
-	switch datasource {
-	case facts.Go:
-		return p.asksModules
-	case facts.GitHubActions:
-		return p.asksActions
-	case facts.PyPI:
-		return p.asksPackages
-	default:
-		return true
-	}
+	asked, needsRule := map[facts.Datasource]bool{facts.Go: p.asksModules, facts.GitHubActions: p.asksActions, facts.PyPI: p.asksPackages}[datasource]
+	return asked || !needsRule
 }
 
 // unread lists the recorded release notes that nothing asked for.

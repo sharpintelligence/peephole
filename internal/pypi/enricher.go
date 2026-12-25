@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -13,11 +14,13 @@ import (
 const (
 	scannerName    = "pypi.org"
 	reasonNoAnswer = "pypi.org did not answer"
+	malwarePrefix  = "MAL-"
 )
 
 // Enricher adds an entry for every package of pypi.org to the advisory
 // report: the known vulnerabilities pypi.org lists for the new version and
-// not for the old one, for both, and for the old one only. It reads no
+// not for the old one, for both, and for the old one only. Malware in the new
+// version counts as new even if the old one has the same entry. It reads no
 // severity. Other updates are left to the scanners that know them.
 type Enricher struct {
 	Client *Client
@@ -75,7 +78,7 @@ func (e *Enricher) compare(ctx context.Context, update facts.Update) (facts.Upda
 		return facts.Advisory{ID: id, Severity: facts.Unrated, Fix: facts.FixUnknown, Package: update.Package}
 	}
 	for _, id := range after {
-		if slices.Contains(before, id) {
+		if slices.Contains(before, id) && !strings.HasPrefix(id, malwarePrefix) {
 			entry.Unchanged = append(entry.Unchanged, advisory(id))
 			continue
 		}

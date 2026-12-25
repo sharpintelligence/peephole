@@ -95,11 +95,12 @@ func TestMalwareOfRecordedAnswers(t *testing.T) {
 
 	const malware = "MAL-2026-4768"
 	for _, test := range []struct {
-		name, from, to        string
-		introduced, unchanged string
+		name, from, to    string
+		introduced, fixed string
 	}{
 		{name: "the new version is malware", from: "0.0.5", to: "0.0.6", introduced: malware},
-		{name: "both versions are malware", from: "0.0.6", to: "0.0.11", unchanged: malware},
+		{name: "both versions are malware", from: "0.0.6", to: "0.0.11", introduced: malware},
+		{name: "only the old version is malware", from: "0.0.6", to: "0.0.5", fixed: malware},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -123,7 +124,7 @@ func TestMalwareOfRecordedAnswers(t *testing.T) {
 				t.Fatal(err)
 			}
 			entry, _ := snapshot.Advisories.For(moved)
-			if got := [3]string{identifiers(entry.Introduced), identifiers(entry.Unchanged), identifiers(entry.Fixed)}; got != [3]string{test.introduced, test.unchanged} {
+			if got := [3]string{identifiers(entry.Introduced), identifiers(entry.Unchanged), identifiers(entry.Fixed)}; got != [3]string{test.introduced, "", test.fixed} {
 				t.Errorf("introduced, unchanged, fixed = %q", got)
 			}
 		})

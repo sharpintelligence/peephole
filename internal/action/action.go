@@ -2,7 +2,9 @@
 //
 // It never runs anything. It compares the definition of the action at both
 // commits without asking what a difference means, looks for the branch of the
-// commit, and looks the action up in GitHub's advisory database.
+// commit, and looks the action up in GitHub's advisory database. A pin that a
+// composite action moves in one of its own steps is no difference if the change
+// has an update for exactly that pin, which is then checked like any other.
 package action
 
 import (
@@ -16,8 +18,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
@@ -25,6 +29,8 @@ const (
 	maxBranches    = 30
 	maxRemembered  = 50
 	namesShown     = 60
+	maxInnerPins   = 10
+	compositeUsing = "composite"
 	attributesFile = ".gitattributes"
 
 	notPublic      = "its repository is not public, or has another name now"
@@ -81,7 +87,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 		if update.Datasource != facts.GitHubActions {
 			continue
 		}
-		found, err := e.examine(ctx, *update)
+		found, err := e.examine(ctx, *update, snapshot.Updates)
 		if err != nil {
 			return fmt.Errorf("examine %s: %w", update.Package, err)
 		}
@@ -90,7 +96,7 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	return nil
 }
 
-func (e *Enricher) examine(ctx context.Context, update facts.Update) (facts.ActionChange, error) {
+func (e *Enricher) examine(ctx context.Context, update facts.Update, all []facts.Update) (facts.ActionChange, error) {
 	name := facts.ActionRepository(update.Package)
 	repository, err := e.GitHub.Repository(ctx, name)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !Usable(repository, name) {
@@ -99,7 +105,7 @@ func (e *Enricher) examine(ctx context.Context, update facts.Update) (facts.Acti
 	if err != nil {
 		return facts.ActionChange{}, err
 	}
-	found, err := e.compare(ctx, name, update)
+	found, err := e.compare(ctx, update, all)
 	if err != nil {
 		return facts.ActionChange{}, err
 	}
@@ -154,21 +160,81 @@ func (e *Enricher) searchBranches(ctx context.Context, repository, prefix, commi
 	return "", len(branches), nil
 }
 
-// compare reads both commits. What a commit contains never changes, so what
-// was read is remembered.
-func (e *Enricher) compare(ctx context.Context, repository string, update facts.Update) (facts.ActionChange, error) {
-	before, err := e.read(ctx, repository, facts.ActionPath(update.Package), update.OldDigest)
-	if err != nil {
-		return facts.ActionChange{}, err
+// Inner returns the actions that a composite action pins in its own steps and
+// that the update moves, each as an update of its own that every check looks at
+// like any other. It follows one level only: an action that is itself pinned
+// inside another has none. Above a small number it returns none either, so that
+// all of them stay differences of the definition, which need a person.
+func (e *Enricher) Inner(ctx context.Context, update facts.Update) ([]facts.Update, error) {
+	if update.Datasource != facts.GitHubActions {
+		return nil, nil
 	}
-	after, err := e.read(ctx, repository, facts.ActionPath(update.Package), update.NewDigest)
+	before, after, err := e.sidesOf(ctx, update)
+	if err != nil {
+		return nil, err
+	}
+	var inner []facts.Update
+	for _, pin := range innerPins(update, before, after) {
+		inner = append(inner, facts.Update{
+			Datasource: facts.GitHubActions, Package: pin.Name, OldVersion: pin.OldVersion, NewVersion: pin.NewVersion, OldDigest: pin.OldDigest, NewDigest: pin.NewDigest,
+			Kind: version.Classify(pin.OldVersion, pin.NewVersion), Files: slices.Clone(update.Files),
+			Inside: &facts.InnerUse{Action: update.Package, Commit: update.NewDigest, Step: pin.Step, Line: pin.Line, Inputs: pin.Inputs},
+		})
+	}
+	return inner, nil
+}
+
+// innerPins reads the pins that moved in the steps of a composite action.
+func innerPins(update facts.Update, before, after side) []change.ActionPin {
+	composite := before.definition[runtimePlace].text == compositeUsing && after.definition[runtimePlace].text == compositeUsing
+	if update.Inside != nil || cmp.Or(before.unreadable, after.unreadable) != "" || !composite {
+		return nil
+	}
+	pins := change.ActionPins(before.content, after.content)
+	if len(pins) > maxInnerPins {
+		return nil
+	}
+	return pins
+}
+
+// withCheckedPins returns the old definition with the inner pins put in that
+// are updates of the change, so that checks look at each of them. A pin without
+// such an update stays a difference.
+func withCheckedPins(update facts.Update, before, after side, all []facts.Update) definition {
+	pins := slices.DeleteFunc(innerPins(update, before, after), func(pin change.ActionPin) bool {
+		wanted := facts.UpdateKey{Datasource: facts.GitHubActions, Package: pin.Name, OldVersion: pin.OldVersion, NewVersion: pin.NewVersion, OldDigest: pin.OldDigest, NewDigest: pin.NewDigest}
+		return !slices.ContainsFunc(all, func(known facts.Update) bool { return known.Key() == wanted })
+	})
+	if len(pins) == 0 {
+		return before.definition
+	}
+	patched, readable := readDefinition(definitions[0], change.WithActionPins(before.content, pins))
+	if !readable {
+		return before.definition
+	}
+	return patched
+}
+
+func (e *Enricher) sidesOf(ctx context.Context, update facts.Update) (before, after side, err error) {
+	repository, folder := facts.ActionRepository(update.Package), facts.ActionPath(update.Package)
+	if before, err = e.read(ctx, repository, folder, update.OldDigest); err != nil {
+		return side{}, side{}, err
+	}
+	after, err = e.read(ctx, repository, folder, update.NewDigest)
+	return before, after, err
+}
+
+// compare reads both commits. What a commit contains never changes, so what
+// was read is remembered. All are the updates of the change.
+func (e *Enricher) compare(ctx context.Context, update facts.Update, all []facts.Update) (facts.ActionChange, error) {
+	before, after, err := e.sidesOf(ctx, update)
 	if err != nil {
 		return facts.ActionChange{}, err
 	}
 	if reason := cmp.Or(before.unreadable, after.unreadable); reason != "" {
 		return facts.ActionChange{Unreadable: reason}, nil
 	}
-	added, differs := compareDefinitions(before.definition, after.definition, update)
+	added, differs := compareDefinitions(withCheckedPins(update, before, after, all), after.definition, update)
 	if before.builtFrom != after.builtFrom {
 		differs = append(differs, "the file it builds its image from has other content")
 	}
@@ -205,6 +271,7 @@ func changedFiles(before, after map[string]string) []string {
 // side is an action at one commit, or the reason why it cannot be read.
 type side struct {
 	unreadable  string
+	content     []byte
 	definition  definition
 	builtFrom   string
 	permissions map[string]bool
@@ -280,6 +347,7 @@ func (e *Enricher) readFiles(ctx context.Context, repository, folder string, ent
 	if found.definition, readable = readDefinition(definitionFile.Path, content); !readable {
 		return side{unreadable: notValid}, nil
 	}
+	found.content = content
 	if name := found.definition.builtFrom(); name != "" {
 		index := slices.IndexFunc(entries, func(entry github.TreeEntry) bool {
 			return !strings.Contains(name, ":") && entry.Path == path.Join(folder, name) && entry.Regular()

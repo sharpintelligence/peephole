@@ -144,7 +144,10 @@ const (
 // its version. Raised means that another module of the change requires exactly
 // this version. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
-// the two commits. StaleImages and NotCompared are set for charts only;
+// the two commits. Inside is set for an action that no file of the repository
+// names: an updated action pins it in one of its own steps and moved that pin.
+// Such an update has no Uses, and its Files are those of the action around it.
+// StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
 type Update struct {
@@ -162,6 +165,7 @@ type Update struct {
 	Raised     bool          `json:"raised,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
+	Inside     *InnerUse     `json:"inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
@@ -178,10 +182,12 @@ func (u Update) Line() string {
 	return version.LineName(u.NewVersion)
 }
 
-// ChosenByOthers reports whether other modules decide about the new version.
-// Then it nearly always is behind the newest, which says nothing about the update.
+// ChosenByOthers reports whether somebody else decides about the new version:
+// other modules, or the action that pins this one inside. Then it nearly always
+// is behind the newest, which says nothing about the update, and the update bot
+// cannot move it.
 func (u Update) ChosenByOthers() bool {
-	return u.Indirect || u.Raised
+	return u.Indirect || u.Raised || u.Inside != nil
 }
 
 // NamesRelease reports whether the new version names one release of a line, so

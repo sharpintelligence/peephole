@@ -130,9 +130,10 @@ func (v value) harmless() bool {
 
 // newInputs returns the new inputs that change nothing for who does not set
 // them. Only a program is free to ignore an input: the steps of a composite
-// action and the arguments of an image may already read it.
-func newInputs(before, after definition, uses []facts.ActionUse) []string {
-	if !nodeRuntime.MatchString(after[runtimePlace].text) {
+// action and the arguments of an image may already read it. An action that
+// another one pins inside has none, because nobody knows what that one sets.
+func newInputs(before, after definition, update facts.Update) []string {
+	if update.Inside != nil || !nodeRuntime.MatchString(after[runtimePlace].text) {
 		return nil
 	}
 	old, next := before.declared(inputsKey), after.declared(inputsKey)
@@ -140,7 +141,7 @@ func newInputs(before, after definition, uses []facts.ActionUse) []string {
 	for name := range next {
 		taken[variable(name)]++
 	}
-	for _, use := range uses {
+	for _, use := range update.Uses {
 		for _, name := range use.Inputs {
 			taken[variable(name)]++
 		}
@@ -165,7 +166,7 @@ func variable(name string) string {
 // compareDefinitions returns the names of new inputs that change nothing, and
 // every other difference. If there is one, these inputs are differences as well.
 func compareDefinitions(before, after definition, update facts.Update) (added, differences []string) {
-	added = newInputs(before, after, update.Uses)
+	added = newInputs(before, after, update)
 	for _, kind := range []string{inputsKey, outputsKey} {
 		old, next := before.declared(kind), after.declared(kind)
 		for _, name := range missingFrom(next, old) {

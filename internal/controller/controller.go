@@ -69,11 +69,13 @@ type Fixes interface {
 // Options configure a Controller. Enrichers may be empty and Reviews may be
 // nil. Without Modules, changes of Go modules go to a person. Without Merging
 // nothing is ever merged. Without Fixes, or for repositories not in
-// FixRepositories, no fix is proposed.
+// FixRepositories, no fix is proposed. Without Inner, an action that moves a
+// pin inside goes to a person.
 type Options struct {
 	GitHub          GitHub
 	Releases        Releases
 	Modules         Modules
+	Inner           Inner
 	Store           Store
 	Polls           PollRecorder
 	Policy          *policy.Policy
@@ -122,7 +124,7 @@ func New(options Options) *Controller {
 		panics:  guard.NewJournal(options.Logger),
 		broken:  map[string]bool{},
 		gatherer: gatherer{
-			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
+			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store, inner: options.Inner,
 			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 		},
 		measured: measurements{

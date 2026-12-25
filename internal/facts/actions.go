@@ -17,6 +17,35 @@ func (u ActionUse) Place() string {
 	return fmt.Sprintf("%s:%d", u.Path, u.Line)
 }
 
+// InnerUse is the step of a composite action that pins another action. Action
+// is the action around it as the change names it, and Commit the new commit of
+// that action, whose definition has the step. Step counts its steps from zero,
+// Line the lines of that definition from one, and Inputs are what the step sets.
+type InnerUse struct {
+	Action string   `json:"action"`
+	Commit string   `json:"commit"`
+	Step   int      `json:"step"`
+	Line   int      `json:"line"`
+	Inputs []string `json:"inputs,omitempty"`
+}
+
+// Place names where the step stands.
+func (u InnerUse) Place() string {
+	return fmt.Sprintf("step %d of %s", u.Step+1, u.Action)
+}
+
+// NamedByChange returns the updates that the files of the repository name,
+// without the actions that only another action pins inside.
+func NamedByChange(updates []Update) []Update {
+	var named []Update
+	for _, update := range updates {
+		if update.Inside == nil {
+			named = append(named, update)
+		}
+	}
+	return named
+}
+
 // ActionChange is what the repository of an action says about the commit that
 // runs today and the pinned one.
 //

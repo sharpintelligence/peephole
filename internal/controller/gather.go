@@ -71,12 +71,20 @@ type Enricher interface {
 	Enrich(ctx context.Context, snapshot *facts.Snapshot) error
 }
 
+// Inner finds the actions that an updated action pins in its own steps and
+// moves with the update. Each one becomes an update of the change.
+type Inner interface {
+	Inner(ctx context.Context, update facts.Update) ([]facts.Update, error)
+}
+
 // Sources are where the facts about a pull request come from. They do not
-// include Go modules, so a change of one is a file nobody reads.
+// include Go modules, so a change of one is a file nobody reads. Without Inner,
+// a pin that an action moves inside stays a difference of its definition.
 type Sources struct {
 	PullRequests PullRequests
 	Releases     Releases
 	Ledger       Ledger
+	Inner        Inner
 	Enrichers    []Enricher
 	Logger       *slog.Logger
 	Now          func() time.Time
@@ -86,7 +94,7 @@ type Sources struct {
 // records and reports nothing.
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
-		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, enrichers: sources.Enrichers,
+		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
 		logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
@@ -97,6 +105,7 @@ type gatherer struct {
 	modules   Modules
 	policy    *policy.Policy
 	ledger    Ledger
+	inner     Inner
 	enrichers []Enricher
 	logger    *slog.Logger
 	now       func() time.Time
@@ -131,6 +140,7 @@ func (g gatherer) gather(ctx context.Context, repository string, number int) (fa
 		run  func(context.Context, github.PullRequest, *facts.Snapshot) error
 	}{
 		{"commits and files", g.addChange},
+		{"pins inside the actions", g.addInner},
 		{"push history", g.addPushes},
 		{"checks", g.addChecks},
 	} {
@@ -205,6 +215,32 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	if len(comparison.Commits) != pull.Commits || len(comparison.Files) != pull.ChangedFiles {
 		return fmt.Errorf("%w: the pull request has %d commits and %d files, the comparison %d and %d",
 			github.ErrIncomplete, pull.Commits, pull.ChangedFiles, len(comparison.Commits), len(comparison.Files))
+	}
+	return nil
+}
+
+// addInner adds the actions that the updated actions pin inside. One that the
+// change updates anyway stays as it is, and so does the first of two that are
+// the same. Nothing is added beyond the number of updates that are looked up:
+// a pin without an update stays a difference of the action around it.
+func (g gatherer) addInner(ctx context.Context, _ github.PullRequest, snapshot *facts.Snapshot) error {
+	if g.inner == nil || len(snapshot.Updates) > maxUpdates {
+		return nil
+	}
+	for _, update := range slices.Clone(snapshot.Updates) {
+		if update.Datasource != facts.GitHubActions {
+			continue
+		}
+		found, err := g.inner.Inner(ctx, update)
+		if err != nil {
+			return fmt.Errorf("read the pins inside %s: %w", update.Package, err)
+		}
+		for _, inner := range found {
+			known := slices.ContainsFunc(snapshot.Updates, func(other facts.Update) bool { return other.Key() == inner.Key() })
+			if !known && len(snapshot.Updates) < maxUpdates {
+				snapshot.Updates = append(snapshot.Updates, inner)
+			}
+		}
 	}
 	return nil
 }

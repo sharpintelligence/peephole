@@ -102,14 +102,15 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if err != nil {
 		return err
 	}
+	definitions := &action.Enricher{GitHub: actions}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
 		Fixes: fixes, FixRepositories: settings.FixingRepositories(),
-		Releases: releases, Modules: modules,
+		Releases: releases, Modules: modules, Inner: definitions,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
 				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
-				&action.Enricher{GitHub: actions}, &action.Advisories{Database: actions, Now: time.Now},
+				definitions, &action.Advisories{Database: actions, Now: time.Now},
 				&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
 			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),

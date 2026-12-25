@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The tag of an official image of Docker Hub got new content eight days ago, by the registry's own
+    date of the tag. The bot pinned it two days ago and peephole first saw it yesterday, but the
+    registry still names and serves the pinned digest, so its date starts the soak.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 255
+  title: "Update plainos:24.04 Docker digest to fb5a15b"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/plainos, sha: e47920d60ba4cb3f1656a06fcd43bddec3947f69}
+  base: {name: main, sha: 1d5420a68d6bb274bb6fe1dd76a70ef8c94760eb}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e47920d60ba4cb3f1656a06fcd43bddec3947f69, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-18T09:00:00Z, action: branch_creation, after: e47920d60ba4cb3f1656a06fcd43bddec3947f69, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "plainos"
+    version: "24.04"
+    digest: sha256:fb5a15b704b91a235fcd087aa234e2522786673e75ea7e5fd6527b02bab7c1d8
+    availability: available
+    serves: sha256:fb5a15b704b91a235fcd087aa234e2522786673e75ea7e5fd6527b02bab7c1d8
+    published_at: 2026-05-12T12:00:00Z
+    sightings:
+      - {digest: sha256:fb5a15b704b91a235fcd087aa234e2522786673e75ea7e5fd6527b02bab7c1d8, first_seen_at: 2026-05-19T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}

@@ -104,6 +104,7 @@ func TestAFileIsReadAndRewrittenAsWhatItsNameSays(t *testing.T) {
 	for name, want := range map[string]struct{ dockerfile, yaml bool }{
 		"Dockerfile": {dockerfile: true}, "build/Containerfile.release": {dockerfile: true}, "app.Dockerfile": {dockerfile: true},
 		"Dockerfile.yaml": {yaml: true}, "Containerfile.yml": {yaml: true}, "defaults/main.yml": {yaml: true}, "notes.txt": {},
+		"defaults/main.YML": {}, "defaults/main.Yaml": {}, "Dockerfile.YAML": {dockerfile: true},
 	} {
 		for kind, test := range map[string]struct {
 			before, after string

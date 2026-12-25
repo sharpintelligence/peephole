@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -180,7 +181,7 @@ func TestProposeKeepsAnOpenFixAtTheBotsCommit(t *testing.T) {
 		"up to date":                {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}, pulls: open}},
 		"the bot pushed again":      {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: open}, pushed: true, replace: true},
 		"the branch lost":           {branches: fakeBranches{pulls: open}, pushed: true},
-		"pushed but never opened":   {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}}, opened: true},
+		"pushed but never opened":   {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}}, pushed: true, replace: true, opened: true},
 		"closed by a person":        {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48}}}, ended: true},
 		"merged":                    {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48, Merged: true}}}, ended: true},
 		"a merge commit on the fix": {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead, "other"}}, pulls: open}, pushed: true, replace: true},
@@ -227,8 +228,8 @@ func TestProposeDescribesTheCommitItCarries(t *testing.T) {
 		"rebuilt with only the title behind":             {title: previous.Title(), body: proposal.Body(), parent: "older", pushed: true, described: true, current: true},
 		"rebuilt and described already":                  {title: proposal.Title(), body: proposal.Body(), parent: "older", pushed: true, current: true},
 		"rebuilt and closed in the meantime":             {title: previous.Title(), body: previous.Body(), parent: "older", ignored: true, pushed: true},
-		"at the commit but described for another":        {title: previous.Title(), body: previous.Body(), parent: pullHead, described: true, current: true},
-		"at the commit, described without one":           {title: previous.Title(), body: unnamed, parent: pullHead, described: true, current: true},
+		"at the commit but described for another":        {title: previous.Title(), body: previous.Body(), parent: pullHead, pushed: true, described: true, current: true},
+		"at the commit, described without one":           {title: previous.Title(), body: unnamed, parent: pullHead, pushed: true, described: true, current: true},
 		"at the commit and described":                    {title: proposal.Title(), body: proposal.Body(), parent: pullHead, current: true},
 		"at the commit with notes around it":             {title: "Mine", body: "My notes.\n\n" + proposal.Body(), parent: pullHead, current: true},
 		"at the commit in the words of a person":         {title: "Mine", body: "My notes.", parent: pullHead, current: true},
@@ -262,24 +263,82 @@ func TestProposeDescribesAgainAfterAFailure(t *testing.T) {
 	t.Parallel()
 	previous := grypeProposal(t, grypePull())
 	previous.Pull.HeadSHA = "older"
+	for name, body := range map[string]string{"peephole's description": previous.Body(), "a description in the words of a person": "My notes."} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			badGateway := &github.StatusError{Status: http.StatusBadGateway}
+			branches := &fakeBranches{
+				exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: []github.ProposedPull{{Number: 48, Title: previous.Title(), Description: body, Open: true}},
+				failing: "describe", err: badGateway,
+			}
+			proposer := grypeProposer(t, branches)
+			moment := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+			proposer.Now = func() time.Time { return moment }
+			if outcome, err := proposer.Propose(t.Context(), grypePull()); !errors.Is(err, badGateway) || outcome.Current || outcome.Pushed == "" {
+				t.Fatalf("a failed description: %+v, %v", outcome, err)
+			}
+			branches.failing = ""
+			if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || outcome != (Outcome{}) {
+				t.Fatalf("tried again at once: %+v, %v", outcome, err)
+			}
+			branches.failing, moment = "push", moment.Add(RetryTransient)
+			if outcome, err := proposer.Propose(t.Context(), grypePull()); !errors.Is(err, badGateway) || outcome.Current || len(branches.described) != 0 {
+				t.Fatalf("a failed push: %+v, %v; described %+v", outcome, err, branches.described)
+			}
+			branches.failing, branches.files, moment = "", nil, moment.Add(2*RetryTransient)
+			outcome, err := proposer.Propose(t.Context(), grypePull())
+			if err != nil || !outcome.Current || len(branches.described) != 1 || len(branches.pushed) != 2 || len(branches.files) != 1 {
+				t.Fatalf("after the wait: %+v, %v; described %d times, pushed %v", outcome, err, len(branches.described), branches.pushed)
+			}
+			again, err := proposer.Propose(t.Context(), grypePull())
+			if err != nil || !again.Current || len(branches.described) != 1 || len(branches.pushed) != 2 {
+				t.Fatalf("the next poll: %+v, %v; described %d times, pushed %v", again, err, len(branches.described), branches.pushed)
+			}
+		})
+	}
+}
+
+func TestProposeDescribesAFixWhoseBranchMovedDespiteAnError(t *testing.T) {
+	t.Parallel()
 	branches := &fakeBranches{
-		exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: []github.ProposedPull{{Number: 48, Title: previous.Title(), Description: previous.Body(), Open: true}},
-		failing: "describe", err: &github.StatusError{Status: http.StatusBadGateway},
+		exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: []github.ProposedPull{{Number: 48, Title: "Mine", Description: "My notes.", Open: true}},
+		failing: "push", err: &github.StatusError{Status: http.StatusBadGateway},
 	}
 	proposer := grypeProposer(t, branches)
 	moment := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	proposer.Now = func() time.Time { return moment }
-	if outcome, err := proposer.Propose(t.Context(), grypePull()); err == nil || outcome.Current || outcome.Pushed == "" {
-		t.Fatalf("a failed description: %+v, %v", outcome, err)
+	if outcome, err := proposer.Propose(t.Context(), grypePull()); err == nil || outcome.Current {
+		t.Fatalf("a failed push: %+v, %v", outcome, err)
 	}
-	branches.failing = ""
-	if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || outcome != (Outcome{}) {
-		t.Fatalf("tried again at once: %+v, %v", outcome, err)
-	}
-	moment = moment.Add(RetryTransient)
-	outcome, err := proposer.Propose(t.Context(), grypePull())
-	if err != nil || !outcome.Current || len(branches.described) != 1 || len(branches.pushed) != 1 {
+	branches.failing, branches.head, moment = "", github.BranchHead{Parents: []string{pullHead}}, moment.Add(RetryTransient)
+	if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || !outcome.Current || len(branches.described) != 1 || len(branches.pushed) != 1 {
 		t.Fatalf("after the wait: %+v, %v; described %d times, pushed %v", outcome, err, len(branches.described), branches.pushed)
+	}
+}
+
+func TestProposeWritesTheCommitThatItDescribes(t *testing.T) {
+	t.Parallel()
+	proposal := grypeProposal(t, grypePull())
+	previous := proposal
+	previous.Pull.HeadSHA = "older"
+	for name, pulls := range map[string][]github.ProposedPull{
+		"a fix described for another commit": {{Number: 48, Title: previous.Title(), Description: previous.Body(), Open: true}},
+		"a branch without a pull request":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			branches := &fakeBranches{
+				exists: true, head: github.BranchHead{Parents: []string{pullHead}}, pulls: pulls,
+				files: []github.NewFile{{Path: "Dockerfile", Mode: github.ModeFile, Content: []byte("the checksums of another plan")}},
+			}
+			outcome, err := grypeProposer(t, branches).Propose(t.Context(), grypePull())
+			if err != nil || !outcome.Current || !branches.replace || len(branches.described)+len(branches.opened) != 1 {
+				t.Fatalf("outcome %+v, %v; branches %+v", outcome, err, branches)
+			}
+			if !reflect.DeepEqual(branches.files, proposal.Files()) {
+				t.Fatalf("the branch carries %+v", branches.files)
+			}
+		})
 	}
 }
 

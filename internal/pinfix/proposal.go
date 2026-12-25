@@ -71,8 +71,9 @@ func RulesFor(rules map[string][]Rule, repository string) []Rule {
 
 // LeftBehind compares one modified file before and after an update and
 // returns each version that moved while every SHA-256 paired with it stayed.
-// A file that change.IsDockerfile knows is read by Find. A YAML file is read by FindYAML, with the
-// rules that name it, and only when a line the patch adds mentions a version.
+// A file that change.IsDockerfile knows is read by Find. One that
+// change.IsYAML knows is read by FindYAML, with the rules that name it, and
+// only when a line the patch adds mentions a version.
 // Any other file has none. A file of more than 256 KiB before or after is
 // ErrTooLarge, unless its changed lines alone show that it has none.
 func LeftBehind(name, patch string, before, after []byte, rules []Rule) ([]Stale, error) {
@@ -115,7 +116,7 @@ func onlyVersionLines(name string, before, after []byte, rules []Rule) bool {
 }
 
 func reads(name, patch string) bool {
-	return change.IsDockerfile(name) || YAMLFile(name) && addsVersion(patch)
+	return change.IsDockerfile(name) || change.IsYAML(name) && addsVersion(patch)
 }
 
 func rewrite(name string, content []byte, sums map[int]string) ([]byte, error) {

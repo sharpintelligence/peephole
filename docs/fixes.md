@@ -6,7 +6,7 @@ Fixes are off by default.
 
 ## What it fixes
 
-**A checksum left behind.** The bot moved a version and the SHA-256 of the download stayed at the old release. peephole finds this in two kinds of files. The name decides which kind a file is: `Dockerfile`, `Containerfile`, `Dockerfile.<name>`, `Containerfile.<name>` and `<name>.Dockerfile` are Dockerfiles, and every name that ends in `.yml` or `.yaml` is YAML, also `Dockerfile.yaml`.
+**A checksum left behind.** The bot moved a version and the SHA-256 of the download stayed at the old release. peephole finds this in two kinds of files. The name decides which kind a file is: `Dockerfile`, `Containerfile`, `Dockerfile.<name>`, `Containerfile.<name>` and `<name>.Dockerfile` are Dockerfiles, and every name that ends in `.yml` or `.yaml` is YAML, also `Dockerfile.yaml`. Capitals matter: `main.YML` is neither, and is not read.
 
 In a Dockerfile, an `ARG` and an `ADD --checksum` line:
 
@@ -126,7 +126,7 @@ peephole fetches the checksum files and the download from a listed host, and fro
 
 peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pins-<number>`, for example `agent/peephole/pins-47`, and opens a pull request from it into the bot's base branch. The description links the bot's pull request, names the commit it carries, lists each line with the old and new SHA-256, and says where each sum comes from. GitHub shows the link in the bot's pull request too.
 
-- When the bot's pull request gets a new commit, the fix is rebuilt on top of it: its branch is moved, and its title and description are written anew for the new commit. What a person wrote in them is lost, so write a comment instead. If GitHub refuses the new description after the branch was moved, the fix carries the new commit under the old description until peephole tries again, as described below: compare the commit that the description names.
+- When the bot's pull request gets a new commit, the fix is rebuilt on top of it: its branch is moved, and its title and description are written anew for the new commit. What a person wrote in them is lost, so write a comment instead. If GitHub refuses the new description after the branch was moved, the fix carries the new commit under the old description until peephole tries again, as described below: compare the commit that the description names. It then writes the commit again too, so that both come from the same downloads. After a restart it only tries again if the old description still has the sentence that says which pull request the fix carries.
 - When peephole is done with an open fix, it says why at the top of the fix's description, under the line **peephole no longer updates this pull request.** It does that in three cases:
 
   | The bot's pull request | The fix |
@@ -262,7 +262,7 @@ fixes:
 
 | Field | Meaning |
 | --- | --- |
-| `file` | The YAML file, by its path in the repository |
+| `file` | The YAML file, by its path in the repository. Its name ends in `.yml` or `.yaml`, in small letters; any other is refused. |
 | `version` | The key that holds the version: keys from the top of the file joined with dots, and the position in a list as a number, such as `jobs.scan.steps.0.env.GRYPE_VERSION` |
 | `checksums` | Each key that holds a SHA-256, written the same way, with the address of its download. `{version}` is the only variable, and the address must be a file of a GitHub release or a file on a host in [`fixes.hosts`](#downloads-outside-github-releases). |
 

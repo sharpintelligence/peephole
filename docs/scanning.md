@@ -148,6 +148,8 @@ Reading an image means parsing files written by strangers. The main process neve
 
 Plan about 4 GB of disk for the database, another 4 GB while it is updated, and `--max-work-mib` for the images. The first scan downloads the database and takes a few minutes. Several workers can run.
 
+If a scan fails with `database-outdated`, the database is missing, damaged or older than `advisories.max_database_age`. If the last update failed, the worker's log says why, for example `no space left on device`.
+
 The worker needs HTTPS to the internet, and access to peephole. It downloads images itself, refuses private addresses, checks every byte against the digest and gives Syft a local copy. Still, block its access to everything else in your network: treat it as a machine that may be taken over by an image.
 
 ### What a stolen scan token can do

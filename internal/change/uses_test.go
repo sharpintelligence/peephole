@@ -32,6 +32,18 @@ func TestWhatEveryStepHasSaysNothing(t *testing.T) {
 			t.Errorf("%q: says nothing = %t, want %t", line, got, want)
 		}
 	}
+	for line, want := range map[string]bool{
+		"tool-version: v1.2.4": true, "          cosign-release: 'v3.1.7'": true, "version: 2026.12.17 # v2026.12.17": true, "with: {version: 1.2.4}": false,
+		"version: 1.2.4 # the last one that reads the old store": false, "version: latest": false, "store-version: postgres-18.6": false, "version: [1.2.4]": false, "version: 5": false,
+		"{tool-version: v1.2.4, store: postgres}": false,
+	} {
+		if got := change.SaysNothing(".github/workflows/ci.yml", line); got != want {
+			t.Errorf("%q: says nothing = %t, want %t", line, got, want)
+		}
+	}
+	if change.SaysNothing("deploy/values.yaml", "version: 1.2.4") {
+		t.Error("a version in a file that is no workflow says nothing")
+	}
 	for line, want := range map[string]bool{"- name: postgres": false, "env:": false, "image: web:1.2.4": true} {
 		if got := change.SaysNothing("deploy/web.yaml", line); got != want {
 			t.Errorf("%q in a workload: says nothing = %t, want %t", line, got, want)

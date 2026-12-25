@@ -19,11 +19,12 @@ const (
 
 // takeWorkflow takes every step that uses an action, with what applies to it:
 // its job without the other steps, and all of the workflow but its other jobs.
-// It takes nothing if no step uses the action.
-func (s *settings) takeWorkflow(workflow *yaml.Node, action string) {
+// It takes nothing if no step uses the action. Named says whether the value of
+// a "uses" is that action.
+func (s *settings) takeWorkflow(workflow *yaml.Node, named func(uses string) bool) {
 	uses := func(step *yaml.Node) bool {
 		value := valueOf(step, usesKey)
-		return value != nil && value.Value == action
+		return value != nil && named(value.Value)
 	}
 	found := false
 	for _, job := range elements(valueOf(workflow, jobsKey)) {

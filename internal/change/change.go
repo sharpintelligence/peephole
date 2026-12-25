@@ -28,7 +28,8 @@ const (
 // says that the path is a plain file on both sides, with the same mode, and
 // not a link or a submodule. Previous is the path it was renamed or copied from.
 // Workflow asks for the actions of a GitHub workflow; without it the file is
-// YAML like any other.
+// YAML like any other. Tools are the inputs of actions that name the version
+// of a tool, which are read in a workflow only.
 type File struct {
 	Path     string
 	Previous string
@@ -37,6 +38,7 @@ type File struct {
 	Patch    string
 	Regular  bool
 	Workflow bool
+	Tools    []ToolInput
 	Before   []byte
 	After    []byte
 }
@@ -54,7 +56,7 @@ type Result struct {
 // reader finds pins that moved. Problems explain to people why it found none.
 type reader func(before, after []byte) (pins []pin, problems []string)
 
-// pin is one image, chart or action going from one version to another, with the
+// pin is one image, chart, action or tool going from one version to another, with the
 // places in the old text that change for it.
 type pin struct {
 	datasource facts.Datasource
@@ -64,6 +66,7 @@ type pin struct {
 	after      reference
 	edits      []edit
 	use        *facts.ActionUse
+	tool       *facts.ToolInput
 }
 
 type reference struct {
@@ -89,7 +92,7 @@ func readerFor(file File) (reader, bool) {
 	case file.Status != statusModified:
 		return nil, false
 	case file.Workflow:
-		return readWorkflow, true
+		return workflowReader(file.Tools), true
 	case path.Ext(base) == ".yaml", path.Ext(base) == ".yml":
 		return yamlReaderFor(base), true
 	case dockerfileName.MatchString(base):
@@ -143,6 +146,7 @@ func Analyze(files []File) Result {
 			result.Updates = addUpdate(result.Updates, found.update(file.Path))
 		}
 	}
+	result.Updates, result.Unexpected = oneTargetForATool(result.Updates, result.Unexpected)
 	slices.SortFunc(result.Updates, func(first, second facts.Update) int { return strings.Compare(sortKey(first), sortKey(second)) })
 	return result
 }
@@ -195,6 +199,10 @@ func (p pin) update(filePath string) facts.Update {
 		use.Path = filePath
 		update.Uses = []facts.ActionUse{use}
 	}
+	if p.tool != nil {
+		tool := *p.tool
+		update.Tool = &tool
+	}
 	return update
 }
 
@@ -210,6 +218,12 @@ func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
 	return updates
 }
 
+// sortKey tells updates apart. The version of a tool that comes through
+// another input is another update, so that two of them are never taken for one.
 func sortKey(update facts.Update) string {
-	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}, "\x00")
+	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}
+	if update.Tool != nil {
+		parts = append(parts, update.Tool.Action, update.Tool.Input)
+	}
+	return strings.Join(parts, "\x00")
 }

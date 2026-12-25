@@ -19,6 +19,9 @@ const (
 	actionMovable    = "action %d: %d of them are not pinned to their content, so they can change at any time"
 	actionSame       = "action %d: no file of its repository differs"
 	contentsUnjudged = "image %d: the scanner could not judge %d things"
+	toolPlaces       = "tool %d: its version is passed to an action as an input in %d places here"
+	toolCompared     = "tool %d: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before; it read no file, and it did not check what the action downloads"
+	toolAdvisories   = "tool %d: of the advisories that its repository publishes about itself, the update fixes %d and keeps %d; a repository that publishes none says nothing about the tool"
 )
 
 var changeTexts = map[facts.ImageChangeKind]string{
@@ -38,6 +41,10 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 	for index, update := range snapshot.Updates {
 		if update.Action != nil {
 			addActionContents(material, index+1, update)
+			continue
+		}
+		if update.Tool != nil {
+			addToolContents(material, index+1, update, snapshot.Advisories)
 			continue
 		}
 		scan, scanned := snapshot.Advisories.For(update)
@@ -62,6 +69,29 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 			add(fmt.Sprintf(contentsUnjudged, number, len(scan.NotJudged)), scan.NotJudged, len(scan.NotJudged))
 		}
 	}
+}
+
+// addToolContents tells the reviewer what stands in for the content of a
+// tool, whose version pins none, and what nobody looked at. The names of the
+// input, of the action and of the advisories come from the policy, the
+// repository and the publisher of the tool.
+func addToolContents(material *review.Material, number int, update facts.Update, report *facts.AdvisoryReport) {
+	var places []string
+	for _, use := range update.Uses {
+		places = append(places, fmt.Sprintf("%s as %s of %s", use.Place(), update.Tool.Input, update.Tool.Action))
+	}
+	material.Contents = append(material.Contents,
+		review.Content{Text: fmt.Sprintf(toolPlaces, number, len(places)), Names: places, Total: len(places)},
+		review.Content{Text: fmt.Sprintf(toolCompared, number), Names: []string{update.Tool.Tag(update.NewVersion)}, Total: 1})
+	scan, scanned := report.For(update)
+	if !scanned || scan.Unscanned != "" {
+		return
+	}
+	var names []string
+	for _, advisory := range slices.Concat(scan.Fixed, scan.Unchanged) {
+		names = append(names, advisory.ID)
+	}
+	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(toolAdvisories, number, len(scan.Fixed), len(scan.Unchanged)), Names: names, Total: len(names)})
 }
 
 // addActionContents tells the reviewer how two versions of an action differ.

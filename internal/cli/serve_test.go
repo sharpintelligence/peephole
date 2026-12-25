@@ -39,7 +39,15 @@ func configText(listen, apiURL, databaseFile, credentials string) string {
 func TestConfigValidate(t *testing.T) {
 	t.Parallel()
 
-	directory := writeFiles(t, map[string]string{"policy.yaml": policyText, "good.yaml": configText(":0", "https://api.example", "/db", "token_file: /token"), "bad.yaml": "version: 3"})
+	const toolRule = "rules: [{name: tools, datasources: [github-releases], packages: [\"acme/*\"], paths: [\".github/workflows/*\"], kinds: [patch], soak: 7d}]\n"
+	good := configText(":0", "https://api.example", "/db", "token_file: /token")
+	directory := writeFiles(t, map[string]string{
+		"policy.yaml": policyText, "good.yaml": good, "bad.yaml": "version: 3",
+		"tools-policy.yaml":   policyText + toolRule + "tool_inputs: [{action: acme/setup-tool, input: tool-version, repository: acme/tool}]\n",
+		"tools.yaml":          strings.Replace(good, "policy.yaml", "tools-policy.yaml", 1),
+		"pattern-policy.yaml": policyText + toolRule + "tool_inputs: [{action: \"acme/*\", input: tool-version, repository: acme/tool}]\n",
+		"pattern.yaml":        strings.Replace(good, "policy.yaml", "pattern-policy.yaml", 1),
+	})
 	for _, test := range []struct {
 		name   string
 		args   []string
@@ -49,6 +57,8 @@ func TestConfigValidate(t *testing.T) {
 		{"valid", []string{"config", "validate", "--config", filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid, policy sha256:"},
 		{"valid with an equals sign", []string{"config", "validate", "--config=" + filepath.Join(directory, "good.yaml")}, cli.ExitSuccess, "configuration is valid"},
 		{"invalid", []string{"config", "validate", "--config", filepath.Join(directory, "bad.yaml")}, cli.ExitFailure, "version must be 1"},
+		{"inputs that name the version of a tool", []string{"config", "validate", "--config", filepath.Join(directory, "tools.yaml")}, cli.ExitSuccess, "configuration is valid, policy sha256:"},
+		{"an input of every action of an owner", []string{"config", "validate", "--config", filepath.Join(directory, "pattern.yaml")}, cli.ExitFailure, "must be the full name of an action"},
 		{"no file", []string{"config", "validate"}, cli.ExitUsage, "needs --config"},
 		{"empty file name", []string{"config", "validate", "--config="}, cli.ExitUsage, "needs --config"},
 		{"another flag", []string{"config", "validate", "--file", "x"}, cli.ExitUsage, "needs --config"},

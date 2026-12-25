@@ -76,6 +76,7 @@ func validHash(hash string) bool {
 	return known && err == nil && len(decoded) == hashBytes && base64.StdEncoding.EncodeToString(decoded) == encoded
 }
 
-func hashModuleFile(content []byte) (string, error) {
-	return dirhash.Hash1([]string{moduleFileName}, openOnly(content))
+func hasHash(moduleFile []byte, want string) bool {
+	got, err := dirhash.Hash1([]string{moduleFileName}, openOnly(moduleFile))
+	return err == nil && got == want
 }

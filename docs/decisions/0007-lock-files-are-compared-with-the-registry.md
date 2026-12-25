@@ -103,6 +103,7 @@ The tests run the real uv, pinned like every other tool, against an invented ind
 - An attack table has at least one case for each of T1 to T9, and each is refused. Where uv accepts the changed lock, the test asserts that too, so a change in uv's behaviour is noticed.
 - For what the index says about a release, a lock file that uv wrote is carried through a stand-in for the answers of pypi.org and through the compiled checks: young, yanked, newly vulnerable and quickly replaced releases.
 - The soak has a case of its own: an old release, one named wheel uploaded the day before, held as soaking.
+- The synthetic cases of the [replay](../replay.md#python-lock-files) hold lock files that uv wrote and the answers of the index to them, with a changed twin for a young, yanked, vulnerable and quickly replaced release, another hash, another index and a new edge. The replay runs the comparison and the index client of production on them, and the real uv reads each lock file before and after the change.
 
 ## Options considered
 

@@ -25,18 +25,20 @@ const (
 var errNotRecorded = errors.New("not recorded in the case")
 
 // playback answers everything peephole asks about a change from the case. It
-// never reaches a network. Resolver looks up Go modules in the services the
-// case records and GitHub Actions in what it records of their repositories.
-// asksModules and asksActions say that the policy has a rule for them, so
-// that what the case records of them has to be asked for.
+// never reaches a network. Resolver looks up Go modules and packages of
+// pypi.org in the services the case records and GitHub Actions in what it
+// records of their repositories. asksModules, asksActions and asksPackages
+// say that the policy has a rule for them, so that what the case records of
+// them has to be asked for.
 type playback struct {
-	recorded    *Case
-	used        map[string]bool
-	missing     []string
-	ledger      map[facts.UpdateKey][]facts.LedgerEntry
-	resolver    *upstream.Resolver
-	asksModules bool
-	asksActions bool
+	recorded     *Case
+	used         map[string]bool
+	missing      []string
+	ledger       map[facts.UpdateKey][]facts.LedgerEntry
+	resolver     *upstream.Resolver
+	asksModules  bool
+	asksActions  bool
+	asksPackages bool
 }
 
 func newPlayback(recorded *Case) *playback {
@@ -52,8 +54,8 @@ func (p *playback) lacks(format string, values ...any) error {
 // complaint names what was asked for and not recorded, or recorded and never
 // asked for. Either means that the case does not describe its change. The
 // spared release notes may go unread. Under a policy without a rule for Go
-// modules or for actions nobody asks about them, so what the case records of
-// them is left alone.
+// modules, for actions or for packages of pypi.org nobody asks about them, so
+// what the case records of them is left alone.
 func (p *playback) complaint(spared ...ReleaseNote) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
@@ -72,6 +74,9 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 	if p.asksActions {
 		problems = append(problems, p.unaskedActions()...)
 	}
+	if p.asksPackages {
+		problems = append(problems, p.unaskedPackages()...)
+	}
 	for _, note := range p.unread() {
 		if !slices.Contains(spared, note) {
 			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
@@ -86,10 +91,8 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 // asksAbout reports whether anything is asked about updates of a datasource
 // under the policy of the replay.
 func (p *playback) asksAbout(datasource facts.Datasource) bool {
-	if datasource == facts.Go {
-		return p.asksModules
-	}
-	return datasource != facts.GitHubActions || p.asksActions
+	asked, needsRule := map[facts.Datasource]bool{facts.Go: p.asksModules, facts.GitHubActions: p.asksActions, facts.PyPI: p.asksPackages}[datasource]
+	return asked || !needsRule
 }
 
 // unread lists the recorded release notes that nothing asked for.

@@ -1,0 +1,35 @@
+diff --git a/services/api/uv.lock b/services/api/uv.lock
+index db4dc15..cb7e17e 100644
+--- a/services/api/uv.lock
++++ b/services/api/uv.lock
+@@ -21,11 +21,11 @@ requires-dist = [
+ 
+ [[package]]
+ name = "acme-example-brace"
+-version = "2.0.0"
++version = "2.1.0"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/acme_example_brace-2.0.0.tar.gz", hash = "sha256:15c3237fedc1dc0b4270b092a9c0352dceb96e62036c2dc42a907bd05453b414", size = 252, upload-time = "2026-01-05T10:00:00.5Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/acme_example_brace-2.1.0.tar.gz", hash = "sha256:c7e9a48b9347c4801eff7174dfaa15bddbd4693b4e9a9ddb82e8c153513e9ff0", size = 253, upload-time = "2026-02-20T11:00:00Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/acme_example_brace-2.0.0-py3-none-any.whl", hash = "sha256:910e264feaeef6d289390dcefabc8dde880f4cd9967a6a1a04bb9272fb316e0f", size = 937, upload-time = "2026-01-05T10:00:00.5Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_brace-2.1.0-py3-none-any.whl", hash = "sha256:a710fed465812329f1beb0d2ae0b7bd32f735761dd1de91ddea1dfd091abea17", size = 937, upload-time = "2026-02-20T11:00:00Z" },
+ ]
+ 
+ [[package]]
+@@ -49,12 +49,12 @@ wheels = [
+ 
+ [[package]]
+ name = "acme-example-match"
+-version = "1.0.0"
++version = "1.0.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "acme-example-brace" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/acme_example_match-1.0.0.tar.gz", hash = "sha256:8b07d3ebaef21c93db6737c902040941b584f25fa3dd6fb6deff5ab295db9475", size = 271, upload-time = "2026-01-06T10:00:00.25Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/acme_example_match-1.0.1.tar.gz", hash = "sha256:999902403eb0c2d2104722910a6b3ee70f2fdd296f91596ce8b07c9eb2457861", size = 282, upload-time = "2026-03-02T10:00:00.999Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/acme_example_match-1.0.0-py3-none-any.whl", hash = "sha256:87c0f77a213851fc54407cc88966e59bd518058d9e5c8067b64033474060d409", size = 971, upload-time = "2026-01-06T10:00:00.25Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_match-1.0.1-py3-none-any.whl", hash = "sha256:fdbc19dfdd7d2ca1b3a6f1a5a841647aea61ec46170fc100c9cf36f030b5b2da", size = 976, upload-time = "2026-03-02T10:00:00.999Z" },
+ ]

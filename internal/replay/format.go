@@ -21,6 +21,7 @@ const (
 	ScansName   = "scans.json"
 	GoName      = "go"
 	ActionsName = "actions"
+	PyPIName    = "pypi"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
 )
@@ -136,8 +137,9 @@ type Check struct {
 // Serves is the digest it served for the version, and Gone says what of the
 // pinned content could no longer be pulled. ApartFrom is the tag with one
 // number more whose content a version of two numbers did not serve. For a Go
-// module the files below GoName say all of that, and for a GitHub Action those
-// below ActionsName, so that a Release only says what peephole saw before:
+// module the files below GoName say all of that, for a GitHub Action those
+// below ActionsName and for a package of pypi.org those below PyPIName, so
+// that a Release only says what peephole saw before:
 // Package, Version, Digest and Sightings.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`

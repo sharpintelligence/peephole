@@ -20,6 +20,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/govulndb"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -39,7 +40,9 @@ const (
 	databaseModules        = vulnerabilityDirectory + "index/modules.json"
 )
 
-// Hosts that stand for the three services in a replay. They cannot exist.
+// Hosts that stand for the three services for Go modules in a replay. They
+// cannot exist. pypi.org is asked for under its own name, which its client
+// fixes, and answered from the case like them.
 const (
 	proxyHost         = "proxy.replay.invalid"
 	checksumHost      = "sums.replay.invalid"
@@ -59,8 +62,9 @@ const (
 var errNoNetwork = errors.New("a replay reaches no network")
 
 // goServices answers for the module proxy, the checksum database and the
-// vulnerability database from the files of a case. The proxy and the
-// vulnerability database serve their files byte for byte. The checksum
+// vulnerability database of Go, and for pypi.org, from the files of a case.
+// The proxy, the vulnerability database and pypi.org serve their files byte
+// for byte. The checksum
 // database is a log of the recorded hashes that is signed with a key made for
 // this one replay, so the client verifies it like the real one. Nothing else
 // is answered, and nothing that is not recorded exists or is missing: asking
@@ -70,13 +74,14 @@ type goServices struct {
 	log     http.Handler
 }
 
-// goClients are the production clients of the three services, which ask
-// goServices instead of the network. Releases also looks up actions, in what
-// the case records of their repositories.
+// goClients are the production clients of the services, which ask goServices
+// instead of the network. Releases also looks up actions, in what the case
+// records of their repositories.
 type goClients struct {
 	modules         *gomodule.Client
 	releases        *upstream.Resolver
 	vulnerabilities *govulndb.Enricher
+	packages        *pypi.Enricher
 }
 
 func newGoClients(answers *playback) (goClients, error) {
@@ -89,10 +94,12 @@ func newGoClients(answers *playback) (goClients, error) {
 	client := &http.Client{Transport: services}
 	now := func() time.Time { return answers.recorded.AsOf }
 	modules := gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: serviceScheme + proxyHost, ChecksumDatabase: serviceScheme + checksumHost, Keys: []string{verifier}})
+	packages := pypi.NewClient(client)
 	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules).WithActions(actionAnswers{answers: answers}),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, Now: now},
+		packages:        &pypi.Enricher{Client: packages, Now: now},
 	}, nil
 }
 
@@ -107,12 +114,18 @@ func (s *goServices) hashes(path, version string) ([]byte, error) {
 	return []byte(lines), nil
 }
 
-func (s *goServices) file(name string) ([]byte, error) {
-	content, recorded := s.answers.recorded.services[name]
-	if !recorded {
-		return nil, s.answers.lacks("%s is asked for and not there", serviceKey(name))
+// file returns a recorded file of the services for Go modules, or of
+// pypi.org.
+func (s *goServices) file(directory, name string) ([]byte, error) {
+	files := s.answers.recorded.services
+	if directory == PyPIName {
+		files = s.answers.recorded.packages
 	}
-	s.answers.used[serviceKey(name)] = true
+	content, recorded := files[name]
+	if !recorded {
+		return nil, s.answers.lacks("%s is asked for and not there", serviceKey(directory, name))
+	}
+	s.answers.used[serviceKey(directory, name)] = true
 	return []byte(content), nil
 }
 
@@ -125,9 +138,15 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 	path := strings.TrimPrefix(request.URL.Path, "/")
 	switch request.URL.Host {
 	case proxyHost:
-		content, err = s.file(proxyDirectory + path)
+		content, err = s.file(GoName, proxyDirectory+path)
 	case vulnerabilityHost:
-		content, err = s.file(vulnerabilityDirectory + path)
+		content, err = s.file(GoName, vulnerabilityDirectory+path)
+	case pypi.Host:
+		if name, held := packageFile(request); held {
+			content, err = s.file(PyPIName, name)
+		} else {
+			err = s.answers.lacks("%s is asked for %s, which no case holds", pypi.Host, request.URL.Path)
+		}
 	case checksumHost:
 		content, err = s.signed(request)
 	default:
@@ -184,20 +203,21 @@ func (a *answer) Write(content []byte) (int, error) {
 	return a.body.Write(content)
 }
 
-func serviceKey(name string) string {
-	return GoName + "/" + name
+func serviceKey(directory, name string) string {
+	return directory + "/" + name
 }
 
 func sumKey(subject module.Version) string {
 	return GoName + "/" + sumsName + " " + subject.String()
 }
 
-// unasked lists what the case records of the services and nothing asked for.
+// unasked lists what the case records of the services for Go modules and
+// nothing asked for.
 func (p *playback) unasked() []string {
 	var unused []string
 	for _, name := range slices.Sorted(maps.Keys(p.recorded.services)) {
-		if name != sumsName && !p.used[serviceKey(name)] {
-			unused = append(unused, "nothing asks for "+serviceKey(name))
+		if name != sumsName && !p.used[serviceKey(GoName, name)] {
+			unused = append(unused, "nothing asks for "+serviceKey(GoName, name))
 		}
 	}
 	for _, subject := range slices.SortedFunc(maps.Keys(p.recorded.sums), func(first, second module.Version) int { return strings.Compare(first.String(), second.String()) }) {
@@ -222,7 +242,7 @@ func readServices(files map[string]string, asOf time.Time) (map[module.Version]s
 			dates, err = datesIn(name, files[name])
 		}
 		if err == nil && slices.ContainsFunc(dates, func(date time.Time) bool { return date.After(asOf) }) {
-			err = errors.New("has a date after as_of")
+			err = errAfterTheCase
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", GoName, name, err)
@@ -244,7 +264,10 @@ type datedVersion struct {
 	Time time.Time
 }
 
-var errStrangeFile = errors.New("does not belong to a case")
+var (
+	errStrangeFile  = errors.New("does not belong to a case")
+	errAfterTheCase = errors.New("has a date after as_of")
+)
 
 // datesIn returns the dates a file of a service states, and refuses a file
 // that none of the services has.

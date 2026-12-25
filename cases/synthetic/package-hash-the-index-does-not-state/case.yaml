@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-mismatch, soaking]
+  why: >-
+    The lock file names the wheel of the release with a hash that pypi.org does not state for it. The
+    version and the address are right, so only the comparison with the index shows it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 305
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: ca81e323f21d258bd68d5ca36a1c2acd7dbaa037}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: ca81e323f21d258bd68d5ca36a1c2acd7dbaa037, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: ca81e323f21d258bd68d5ca36a1c2acd7dbaa037, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

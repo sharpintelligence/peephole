@@ -25,6 +25,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -47,6 +48,7 @@ var (
 var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
 	facts.Go:            {"a Go module", GoName},
 	facts.GitHubActions: {"a GitHub Action", ActionsName},
+	facts.PyPI:          {"a package of pypi.org", PyPIName},
 }
 
 // saysNothing are reasons about a missing or unfinished input. They would hold
@@ -70,9 +72,11 @@ type Case struct {
 	files   tree
 	scans   []Scan
 	// services are the files below GoName by their path there, and sums the
-	// record of each version in the checksum database.
+	// record of each version in the checksum database. packages are the files
+	// below PyPIName.
 	services map[string]string
 	sums     map[module.Version]string
+	packages map[string]string
 	// actionFiles are the files below ActionsName by their path there, and
 	// actions what they say.
 	actionFiles map[string]string
@@ -217,22 +221,39 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if len(c.actionFiles) > 0 {
 		parts = append(parts, []byte(fmt.Sprint(c.actionFiles)))
 	}
+	if len(c.packages) > 0 {
+		parts = append(parts, []byte(PyPIName), []byte(fmt.Sprint(c.packages)))
+	}
 	c.Digest = digestOf(parts...)
 	return nil
 }
 
-// readServices reads what the services for Go modules said. Only a change of
-// go.mod or go.sum asks them anything.
+// readServices reads what the services for Go modules and pypi.org said. Only
+// a change of go.mod or go.sum asks the first anything, and only a change of a
+// uv.lock file the second.
 func (c *Case) readServices(directory string) error {
 	var err error
-	if c.services, err = readFiles(filepath.Join(directory, GoName)); err != nil || len(c.services) == 0 {
+	if c.services, err = readFiles(filepath.Join(directory, GoName)); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(c.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) }) {
-		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
+	if c.packages, err = readFiles(filepath.Join(directory, PyPIName)); err != nil {
+		return err
 	}
-	c.sums, err = readServices(c.services, c.AsOf)
-	return err
+	changes := func(reads func(string) bool) bool {
+		return slices.ContainsFunc(c.changed, func(file changedFile) bool { return reads(file.Path) })
+	}
+	switch {
+	case len(c.services) > 0 && !changes(gomodule.Reads):
+		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
+	case len(c.packages) > 0 && !changes(uvlock.Reads):
+		return fmt.Errorf("%s is only for a change of a uv.lock file", PyPIName)
+	}
+	if len(c.services) > 0 {
+		if c.sums, err = readServices(c.services, c.AsOf); err != nil {
+			return err
+		}
+	}
+	return readPackages(c.packages, c.AsOf)
 }
 
 func digestOf(parts ...[]byte) string {
@@ -249,7 +270,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, ActionsName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, ActionsName, PyPIName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())

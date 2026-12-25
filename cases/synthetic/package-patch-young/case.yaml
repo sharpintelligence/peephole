@@ -1,0 +1,26 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible, soaking]
+  why: >-
+    The same patch release, and pypi.org received its files yesterday. The soak counts from that upload,
+    by the clock of pypi.org. No release notes of packages are collected yet, so a person looks as
+    well.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 302
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 813c7249a4e162e5cf8384b40a897db0204da16c}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 813c7249a4e162e5cf8384b40a897db0204da16c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 813c7249a4e162e5cf8384b40a897db0204da16c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

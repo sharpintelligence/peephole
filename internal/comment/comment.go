@@ -19,6 +19,7 @@ const (
 	detailLimit = 400
 	noteLimit   = 400
 	listLimit   = 25
+	failedLimit = 10
 	quoteLimit  = 600
 	digestShown = 19
 
@@ -54,6 +55,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 			write("- %s (%s): %s\n", reason.Code, outcomeText[reason.Outcome], safetext.Code(reason.Detail, detailLimit))
 		}
 	}
+	text.WriteString(renderFailures(snapshot))
 	if len(decision.Notes) > 0 {
 		write("\n**Also good to know**\n\n")
 		for index, note := range decision.Notes {
@@ -85,6 +87,24 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	}
 	writeRollback(write, snapshot.Rollback)
 	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion)}
+}
+
+// renderFailures quotes what the author of the pull request, the update bot,
+// wrote about its own failed checks.
+func renderFailures(snapshot facts.Snapshot) string {
+	var lines []string
+	for _, check := range snapshot.Checks {
+		if check.State == facts.CheckFailed && check.Explanation != "" && check.ReportedBy(snapshot.Author) {
+			lines = append(lines, fmt.Sprintf("- %s: %s\n", safetext.Code(check.Name, nameLimit), safetext.Code(check.Explanation, detailLimit)))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if more := len(lines) - failedLimit; more > 0 {
+		lines = append(lines[:failedLimit], fmt.Sprintf("- and %d more\n", more))
+	}
+	return "\n**What the bot says about its own failed checks, not verified**\n\n" + strings.Join(lines, "")
 }
 
 // Text is a comment that lacks the number of its decision, so that it can be

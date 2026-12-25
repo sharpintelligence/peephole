@@ -139,8 +139,25 @@ func TestNewerWithOtherSuffixNumbers(t *testing.T) {
 		"the same release on another base":     {"1.2.3-alpine3.22", []string{"1.2.3-alpine3.23", "1.2.3-alpine3.21"}, nil},
 		"a lower release on a higher base":     {"1.2.3-alpine3.22", []string{"1.2.2-alpine3.23", "1.1.9-alpine3.23"}, nil},
 		"the base falls":                       {"1.2.3-alpine3.22", []string{"1.2.4-alpine3.21", "1.2.4-alpine2.23", "1.2.4-alpine4.0"}, nil},
-		"a build revision starts again":        {"1.2.3-r5", []string{"1.2.4-r0", "1.2.3-r6"}, []string{"1.2.4-r0"}},
-		"a build revision of another release":  {"v1.30.2-k3s2", []string{"v1.30.3-k3s1", "v1.30.2-k3s3", "v1.31.0-k3s1"}, []string{"v1.30.3-k3s1"}},
+		"a build revision starts again":        {"1.2.3-r5", []string{"1.2.4-r0", "1.2.3-r6"}, []string{"1.2.4-r0", "1.2.3-r6"}},
+		"a build revision of another release":  {"v1.30.2-k3s2", []string{"v1.30.3-k3s1", "v1.30.2-k3s3", "v1.31.0-k3s1"}, []string{"v1.30.3-k3s1", "v1.30.2-k3s3"}},
+		"later builds, the next one first":     {"1.2.3-r5", []string{"1.2.3-r10", "1.2.3-r4", "1.2.3-r5", "1.2.3-r6", "1.2.3-r6"}, []string{"1.2.3-r6", "1.2.3-r10"}},
+		"a later build of k3s":                 {"v1.30.2-k3s1", []string{"v1.30.2-k3s2", "v1.30.1-k3s3"}, []string{"v1.30.2-k3s2"}},
+		"a later build of rke2":                {"v1.30.2-rke2r1", []string{"v1.30.2-rke2r2", "v1.30.2-rke2r1-linux-amd64"}, []string{"v1.30.2-rke2r2"}},
+		"a later build for the same platform":  {"v1.30.2-k3s1-amd64", []string{"v1.30.2-k3s2-amd64", "v1.30.2-k3s2-arm64", "v1.30.2-k3s2"}, []string{"v1.30.2-k3s2-amd64"}},
+		"a later build on the same base":       {"1.2.3-debian-12-r5", []string{"1.2.3-debian-12-r6", "1.2.3-debian-13-r0", "1.2.3-debian-13-r6", "1.2.3-debian-11-r9", "1.2.3-debian-012-r7"}, []string{"1.2.3-debian-12-r6"}},
+		"a later build of two numbers":         {"18.6-r1", []string{"18.6-r2", "18.5-r3"}, []string{"18.6-r2"}},
+		"an earlier build":                     {"1.2.3-r5", []string{"1.2.3-r4", "1.2.3-r05", "1.2.3-r0"}, nil},
+		"a later build that no word names":     {"1.2.3-1", []string{"1.2.3-2", "1.2.4-0"}, nil},
+		"a later build under another word":     {"4.4-cli-ls43", []string{"4.4-cli-ls49", "4.4-cli-ls43"}, nil},
+		"a later build under a similar word":   {"1.2.3-R5", []string{"1.2.3-R6", "1.2.3-r6"}, nil},
+		"a later build with a date":            {"1.2.3-20240101", []string{"1.2.3-20240301"}, nil},
+		"a later build, another sign before":   {"1.2.3-r5", []string{"1.2.3_r6", "1.2.3.r6", "1.2.3-r.6", "1.2.3-r6-r0"}, nil},
+		"a later build, another v":             {"1.2.3-r5", []string{"v1.2.3-r6", "V1.2.3-r6"}, nil},
+		"a later build, another count":         {"1.2.3-r5", []string{"1.2.3.0-r6", "1.2-r6"}, nil},
+		"a later build below the line":         {"1.2.3-r5", []string{"1.2.4-r5", "1.2.3-r6", "1.2.4-r6"}, nil},
+		"a later build of a pre-release":       {"1.2.3-rc1-r1", []string{"1.2.3-rc1-r2"}, nil},
+		"a later build of a moving tag":        {"3.12-r1", []string{"3.12.1-r1", "3.12-r2"}, nil},
 		"a number without a word":              {"1.3.0-1.22", []string{"1.3.1-1.23", "1.3.1-1.21", "1.3.0-1.23"}, []string{"1.3.1-1.23"}},
 		"several words":                        {"1.2.3-debian-12-r9", []string{"1.2.4-debian-13-r0", "1.2.4-debian-11-r10", "1.2.4-ubuntu-13-r0"}, []string{"1.2.4-debian-13-r0"}},
 		"two numbers":                          {"17.10-alpine3.22", []string{"17.11-alpine3.23", "17.12-alpine3.23", "18.0-alpine3.23", "17.9-alpine3.23", "17"}, []string{"17.12-alpine3.23", "17.11-alpine3.23"}},
@@ -170,6 +187,11 @@ func TestNewerWithOtherSuffixNumbers(t *testing.T) {
 		"moving tag behind another version":    {"1.22-alpine3.22", []string{"2.0.1-1.22-alpine3.22", "1.23-alpine3.23"}, nil},
 		"moving tag behind it, without suffix": {"1.22-alpine3.22", []string{"2.0.1-1.22", "1.23-alpine3.23"}, nil},
 		"behind an architecture":               {"18.6-alpine3.22", []string{"amd64-18.6-alpine3.22", "18.7-alpine3.23"}, []string{"18.7-alpine3.23"}},
+		"a higher tag that moves":              {"3.12-alpine3.22", []string{"3.13-alpine3.23", "3.13.1-alpine3.23", "3.14-alpine3.23", "3.14-alpine3.24", "3.14.0-alpine3.24"}, []string{"3.14-alpine3.23"}},
+		"higher tags behind another version":   {"1.22-alpine3.22", []string{"1.23-alpine3.23", "2.0.1-1.23-alpine3.23", "1.24-alpine3.24", "1.24-alpine3.25", "2.0.1-1.24"}, nil},
+		"a higher tag with numbers added":      {"9.8-el9", []string{"9.9-el10", "9.9.20260525.0-el10", "9.10-el10"}, []string{"9.10-el10"}},
+		"a higher tag, longer in other words":  {"3.12-alpine3.22", []string{"3.13-alpine3.23", "v3.13.1-alpine3.23", "3.13.1", "3.13.1-alpine3.24", "3.13.01-alpine3.23", "amd64-3.13-alpine3.23"}, []string{"3.13-alpine3.23"}},
+		"a later build that moves":             {"18.6-r1", []string{"18.6-r2", "18.6.1-r2", "18.6-r3"}, []string{"18.6-r3"}},
 	} {
 		if got := version.NewerWithOtherSuffixNumbers(test.current, test.tags); !slices.Equal(got, test.want) {
 			t.Errorf("%s: %v, want %v", name, got, test.want)
@@ -183,7 +205,8 @@ func TestNewerWithOtherSuffixNumbers(t *testing.T) {
 }
 
 // TestRecordedListsWithOtherSuffixNumbers asks about every tag of every list
-// and names all that have a newer release with other numbers in the suffix.
+// and names all that have a newer release or a later build with other numbers
+// in the suffix.
 func TestRecordedListsWithOtherSuffixNumbers(t *testing.T) {
 	t.Parallel()
 
@@ -191,19 +214,36 @@ func TestRecordedListsWithOtherSuffixNumbers(t *testing.T) {
 		after17 = "17.12-alpine3.23 17.12-alpine3.24 17.12-alpine3.25 17.11-alpine3.23 17.11-alpine3.24"
 		after18 = "18.7-alpine3.23 18.7-alpine3.24 18.7-alpine3.25 18.6-alpine3.23 18.6-alpine3.24"
 		onward  = " 18.4-alpine3.22 18.4-alpine3.23 18.4-alpine3.24 18.3-alpine3.22 18.3-alpine3.23 18.2-alpine3.22 18.2-alpine3.23"
+		after29 = "1.29.11-debian-12-r0 1.29.11-debian-12-r1"
+		weekly  = "2.481-jdk17 2.481-jdk21 2.480-jdk17 2.480-jdk21 2.464-jdk17 2.464-jdk21 2.463-jdk17 2.463-jdk21"
 	)
 	want := map[string]string{
-		"postgres:17.10-alpine3.22":            after17,
-		"postgres:17.9-alpine3.22":             after17,
-		"postgres:18.0-alpine3.21":             after18 + onward,
-		"postgres:18.1-alpine3.21":             after18 + onward,
-		"postgres:18.0-alpine3.22":             after18,
-		"postgres:18.1-alpine3.22":             after18,
-		"postgres:18.2-alpine3.22":             after18,
-		"postgres:18.3-alpine3.22":             after18,
-		"postgres:18.4-alpine3.22":             after18,
-		"devcontainers-go:1.3.0-1.22":          "1.3.1-1.23",
-		"devcontainers-go:1.3.0-1.22-bookworm": "1.3.1-1.23-bookworm",
+		"postgres:17.10-alpine3.22":                  after17,
+		"postgres:17.9-alpine3.22":                   after17,
+		"postgres:18.0-alpine3.21":                   after18 + onward,
+		"postgres:18.1-alpine3.21":                   after18 + onward,
+		"postgres:18.0-alpine3.22":                   after18,
+		"postgres:18.1-alpine3.22":                   after18,
+		"postgres:18.2-alpine3.22":                   after18,
+		"postgres:18.3-alpine3.22":                   after18,
+		"postgres:18.4-alpine3.22":                   after18,
+		"devcontainers-go:1.3.0-1.22":                "1.3.1-1.23",
+		"devcontainers-go:1.3.0-1.22-bookworm":       "1.3.1-1.23-bookworm",
+		"jenkins-jdk:2.460-jdk11":                    weekly,
+		"jenkins-jdk:2.461-jdk11":                    weekly,
+		"kubectl:1.29.9-debian-12-r2":                after29,
+		"kubectl:1.29.9-debian-12-r3":                after29,
+		"kubectl:1.29.10-debian-12-r2":               after29 + " 1.29.10-debian-12-r3 1.29.10-debian-12-r4",
+		"kubectl:1.29.10-debian-12-r3":               after29 + " 1.29.10-debian-12-r4",
+		"kubectl:1.29.10-debian-12-r4":               after29,
+		"kubectl:1.29.11-debian-12-r0":               "1.29.11-debian-12-r1",
+		"k3s:v1.30.14-k3s1":                          "v1.30.14-k3s2",
+		"k3s:v1.30.14-k3s1-amd64":                    "v1.30.14-k3s2-amd64",
+		"k3s:v1.30.14-k3s1-arm":                      "v1.30.14-k3s2-arm",
+		"k3s:v1.30.14-k3s1-arm64":                    "v1.30.14-k3s2-arm64",
+		"rke2-runtime:v1.30.14-rke2r1":               "v1.30.14-rke2r2",
+		"rke2-runtime:v1.30.14-rke2r1-linux-amd64":   "v1.30.14-rke2r2-linux-amd64",
+		"rke2-runtime:v1.30.14-rke2r1-windows-amd64": "v1.30.14-rke2r2-windows-amd64",
 	}
 	found := map[string]string{}
 	for list, tags := range recordedLists(t) {
@@ -244,14 +284,7 @@ func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 	t.Parallel()
 
 	lists := recordedLists(t)
-	lists["spellings"] = []string{
-		"3.10", "v3.10", "V3.10", "3.10-slim", "v3.10-slim", "3.10-rc1", "3.10-alpine3.22", "3.11", "v3.11", "3.11-slim",
-		"3.10.0", "3.10.2", "v3.10.2", "V3.10.2", "vv3.10.2", "3.10.2-rc1", "3.10.2-slim", "v3.10.2-slim", "3.10.2-slim-arm64", "3.10.2-alpine3.22",
-		"3.10.01", "3.10.x", "3.10.", "3.10.2_", "3.10.1.4", "v3.10.1.4", "3.10.1.4-slim", "3.10.1.4.5", "3.10.01.4",
-		"3.10.2024.01.02.03", "3.10.2024.01.02.03-slim", "3.10.2024.01.02.03-x86_64", "v3.10.2024.01.02.03",
-		"1-3.10", "v2.0-3.10", "2.0.1-3.10-slim", "2.0-3.10.2", "amd64-3.10", "3.10-slim.1", "3.10-slim-1.2",
-		"3.100.1", "3.1.1", "13.10.1", "3.10.1.4.x", "3.10.1.x", "3.10..1.4", "3.10.1.4-", "3.10.1..4",
-	}
+	lists["spellings"] = spellings()
 	shown, narrowed := 0, 0
 	for list, tags := range lists {
 		for _, current := range tags {
@@ -290,6 +323,50 @@ func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 	}
 	if shown == 0 || narrowed == 0 {
 		t.Errorf("%d tags show a move and %d no longer do", shown, narrowed)
+	}
+}
+
+func spellings() []string {
+	return []string{
+		"3.10", "v3.10", "V3.10", "3.10-slim", "v3.10-slim", "3.10-rc1", "3.10-alpine3.22", "3.11", "v3.11", "3.11-slim",
+		"3.10.0", "3.10.2", "v3.10.2", "V3.10.2", "vv3.10.2", "3.10.2-rc1", "3.10.2-slim", "v3.10.2-slim", "3.10.2-slim-arm64", "3.10.2-alpine3.22",
+		"3.10.01", "3.10.x", "3.10.", "3.10.2_", "3.10.1.4", "v3.10.1.4", "3.10.1.4-slim", "3.10.1.4.5", "3.10.01.4",
+		"3.10.2024.01.02.03", "3.10.2024.01.02.03-slim", "3.10.2024.01.02.03-x86_64", "v3.10.2024.01.02.03",
+		"1-3.10", "v2.0-3.10", "2.0.1-3.10-slim", "2.0-3.10.2", "amd64-3.10", "3.10-slim.1", "3.10-slim-1.2",
+		"3.100.1", "3.1.1", "13.10.1", "3.10.1.4.x", "3.10.1.x", "3.10..1.4", "3.10.1.4-", "3.10.1..4",
+		"3.10.5x", "3.10.1.5x", "3.10.4.7.5x", "3.10.5.6x", "3.10.1.2.5.6x", "v3.10.5x", "v3.10.1.2.5x", "3.10.5-slim", "3.10.5",
+	}
+}
+
+// TestOneReadingOfAListShowsTheSameMoves asks about every tag of every
+// recorded list and of the list of spellings, first with every tag alone
+// beside it and then with the whole list.
+func TestOneReadingOfAListShowsTheSameMoves(t *testing.T) {
+	t.Parallel()
+
+	lists := recordedLists(t)
+	lists["spellings"] = spellings()
+	moving, staying := 0, 0
+	for list, tags := range lists {
+		for _, current := range tags {
+			for _, tag := range tags {
+				if alone := []string{tag}; version.ShowsMove(current, alone) != version.ShowsMoveInOneReading(current, alone) {
+					t.Errorf("%s:%s beside %s: it moves: %t", list, current, tag, version.ShowsMove(current, alone))
+				}
+			}
+			moves := version.ShowsMove(current, tags)
+			if moves != version.ShowsMoveInOneReading(current, tags) {
+				t.Errorf("%s:%s: it moves: %t", list, current, moves)
+			}
+			if moves {
+				moving++
+			} else {
+				staying++
+			}
+		}
+	}
+	if moving == 0 || staying == 0 {
+		t.Errorf("%d tags move and %d do not", moving, staying)
 	}
 }
 

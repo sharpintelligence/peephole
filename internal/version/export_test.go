@@ -31,3 +31,9 @@ func ShowedMoveBefore(current, tag string) bool {
 	numbers := strings.TrimSuffix(strings.TrimLeft(current, marks), own.suffix)
 	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || standsBehindVersion(current, own.suffix, tag)
 }
+
+// ShowsMoveInOneReading is what ShowsMove reports, found by reading the list once for all of its tags.
+func ShowsMoveInOneReading(current string, tags []string) bool {
+	own, _, found := lineOf(current)
+	return found && own.count == fewestComponents && movingIn(tags).has(current, own.suffix)
+}

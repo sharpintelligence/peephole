@@ -20,8 +20,9 @@ import (
 const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
-	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 5
+	// QuestionsVersion identifies the wording of the prompts. It is raised with
+	// every change of it, because a replay compares results that have the same.
+	QuestionsVersion = 6
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -36,10 +37,10 @@ const (
 	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
 )
 
-//go:embed questions/v5/*.md.tmpl
+//go:embed questions/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v5/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -157,9 +158,9 @@ type Obstacle struct {
 	Detail string       `json:"detail"`
 }
 
-// Content is something code established about what is inside a new image or action. Text
-// is written by peephole and holds no name from the image. Names come from the
-// image and can be fewer than Total.
+// Content is something code established about a new version, such as what is
+// inside a new image or action. Text is written by peephole and holds no name
+// from strangers. Names can come from them and can be fewer than Total.
 type Content struct {
 	Text  string   `json:"text"`
 	Names []string `json:"names,omitempty"`
@@ -448,8 +449,8 @@ var sectionsOf = map[Question][]Section{
 // repository say, for which the settings of a container mean nothing.
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
-// promptData says with Images, Actions, Modules and Tools what kinds of update
-// there are.
+// promptData says with Images, Actions, Modules, Tools and Packages what kinds
+// of update there are.
 type promptData struct {
 	place
 	nouns
@@ -460,6 +461,7 @@ type promptData struct {
 	Inner      bool
 	Modules    bool
 	Tools      bool
+	Packages   bool
 	Settings   bool
 	NotHere    bool
 	Fence      string
@@ -484,12 +486,13 @@ type promptData struct {
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
 	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
-	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
-	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
-	data.Tools = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun })
-	data.Images = !data.Actions && !data.Modules && !data.Tools || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	has := func(noun string) bool {
+		return slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == noun })
+	}
+	data.Actions, data.Modules, data.Tools, data.Packages = has(actionNoun), has(moduleNoun), has(toolNoun), has(packageNoun)
+	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
-	data.nouns = nounsOf(data.Images, data.Actions, data.Modules, data.Tools)
+	data.nouns = nounsOf(data)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
@@ -570,7 +573,7 @@ func describeNumbered(noun string, numbers []int) string {
 }
 
 func insideName(data promptData) string {
-	if data.Tools {
+	if data.Tools || data.Modules || data.Packages {
 		return "what code found about the updates"
 	}
 	if data.Images {
@@ -580,21 +583,20 @@ func insideName(data promptData) string {
 }
 
 const (
-	imageNoun  = "image"
-	actionNoun = "action"
-	moduleNoun = "module"
-	toolNoun   = "tool"
+	imageNoun   = "image"
+	actionNoun  = "action"
+	moduleNoun  = "module"
+	toolNoun    = "tool"
+	packageNoun = "package"
 )
 
+var nounsByDatasource = map[facts.Datasource]string{
+	facts.GitHubActions: actionNoun, facts.Go: moduleNoun, facts.GitHubReleases: toolNoun, facts.PyPI: packageNoun,
+}
+
 func nounOf(update facts.Update) string {
-	if update.Datasource == facts.GitHubActions {
-		return actionNoun
-	}
-	if update.Datasource == facts.GitHubReleases {
-		return toolNoun
-	}
-	if update.Datasource == facts.Go {
-		return moduleNoun
+	if noun, known := nounsByDatasource[update.Datasource]; known {
+		return noun
 	}
 	return imageNoun
 }
@@ -614,18 +616,21 @@ type nouns struct {
 
 // nounsOf names the kinds of update that there are, in a fixed order. A tool
 // is one whose version a workflow passes to an action.
-func nounsOf(images, actions, modules, tools bool) nouns {
+func nounsOf(data promptData) nouns {
 	var kinds []nouns
-	if images {
+	if data.Images {
 		kinds = append(kinds, nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"})
-	} else if actions {
+	} else if data.Actions {
 		kinds = append(kinds, nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"})
 	}
-	if modules {
+	if data.Modules {
 		kinds = append(kinds, nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"})
 	}
-	if tools {
+	if data.Tools {
 		kinds = append(kinds, nouns{The: "the tool", Runs: "runs the tool", OnlyNames: "a tool and its version", Lists: "the repository of the tool"})
+	}
+	if data.Packages {
+		kinds = append(kinds, nouns{The: "the package", Runs: "uses the package", OnlyNames: "a package and its version", Lists: "pypi.org"})
 	}
 	found := kinds[0]
 	for _, other := range kinds[1:] {

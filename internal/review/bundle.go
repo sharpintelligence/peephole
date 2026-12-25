@@ -319,6 +319,17 @@ func (b Bundle) Obstacles() []Obstacle {
 // update should be made and do not repeat the mentions of the first parts. With more than fits into all parts, all bundles have
 // a gap.
 func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
+	return newBundles(snapshot, material, false)
+}
+
+// NewBundlesWithoutCode is NewBundles for a reviewer that is asked although
+// code may have stopped the update: no prompt says what code has checked or
+// that it found no old pin. It is for the replay. Production never sends these.
+func NewBundlesWithoutCode(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
+	return newBundles(snapshot, material, true)
+}
+
+func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundle, error) {
 	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
@@ -335,7 +346,7 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", countText(material.OtherLines)))
 	}
 	material.OtherLines = []Mention{}
-	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes)}
+	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes), Alone: alone}
 	bundles := make([]Bundle, 0, place.Parts)
 	add := func(material Material, questions []Question) error {
 		place.Part++
@@ -363,8 +374,12 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 }
 
 // place is where a bundle stands among the parts of its review. The parts with
-// release notes come first.
-type place struct{ Part, Parts, NoteParts int }
+// release notes come first. Alone says that the prompts leave out what code
+// has checked.
+type place struct {
+	Part, Parts, NoteParts int
+	Alone                  bool
+}
 
 func newBundle(snapshot facts.Snapshot, material Material, questions []Question, at place) (Bundle, error) {
 	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Part: at.Part, Parts: at.Parts, Facts: snapshot, Material: material}

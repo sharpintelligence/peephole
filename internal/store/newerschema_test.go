@@ -175,7 +175,7 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutHeadings = 17
+	const newestMigrationWithoutHeadings = 18
 	d, databaseURL := openDesk(t)
 	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
 	if err != nil {

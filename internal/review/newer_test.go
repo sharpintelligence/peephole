@@ -35,3 +35,28 @@ func TestANewerReleaseIsNamedWhereTheUpdateIsQuestioned(t *testing.T) {
 		}
 	}
 }
+
+func TestAReleaseWithOtherNumbersInTheSuffixIsNotCalledOneOfTheLine(t *testing.T) {
+	t.Parallel()
+
+	const otherBase, sameBase = "1.2.5-alpine3.23", "1.2.4-alpine3.22"
+	for name, test := range map[string]struct {
+		newer []facts.NewerTag
+		named string
+	}{
+		"only with other numbers":         {[]facts.NewerTag{{Version: otherBase, OtherSuffix: true}}, ""},
+		"behind a release of the line":    {[]facts.NewerTag{{Version: sameBase}, {Version: otherBase, OtherSuffix: true}}, "image 1: " + sameBase},
+		"the same tag as one of the line": {[]facts.NewerTag{{Version: otherBase}}, "image 1: " + otherBase},
+	} {
+		bundle, err := newBundle(facts.Snapshot{Updates: []facts.Update{{Package: "web", NewVersion: "1.2.3-alpine3.22", Release: facts.Release{Newer: test.newer}}}}, review.Material{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, prompt := range bundle.Questions {
+			asked := prompt.Question == review.ShouldExist && test.named != ""
+			if strings.Contains(prompt.Text, "same line") != asked || asked && !strings.Contains(prompt.Text, test.named+"\n") || test.named != "image 1: "+otherBase && strings.Contains(prompt.Text, otherBase) {
+				t.Errorf("%s, %s:\n%s", name, prompt.Question, prompt.Text)
+			}
+		}
+	}
+}

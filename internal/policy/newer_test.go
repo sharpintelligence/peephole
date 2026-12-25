@@ -42,6 +42,71 @@ func TestANewerReleaseOfTheLineHoldsOnceItIsOlderThanTwoSoaks(t *testing.T) {
 	}
 }
 
+func TestAReleaseWithOtherNumbersInTheSuffixHoldsLikeOneOfTheLine(t *testing.T) {
+	t.Parallel()
+
+	const (
+		otherNumbers = "; its suffix has other numbers than 1.2.3-alpine3.22, no release with exactly that suffix is as high, and an update bot that keeps the suffix will not propose it"
+		ofTheLine    = "1.2.4-alpine3.22"
+	)
+	soaked, young := facts.TagDates{FirstSeenAt: now.Add(-14 * day)}, facts.TagDates{AbsentAt: now.Add(-14*day + 1)}
+	seenSince, listedBefore := facts.TagDates{FirstSeenAt: now.Add(-14*day + 1)}, facts.TagDates{AbsentAt: now.Add(-30 * day), FirstSeenAt: now.Add(-time.Minute)}
+	says := func(text, tag string) bool {
+		since := "which was there when peephole first looked"
+		switch tag {
+		case ofTheLine:
+			since = "which "
+		case "1.2.4-alpine3.24":
+			since = "which peephole first saw at " + now.Add(-14*day).UTC().Format(time.RFC3339)
+		case "1.2.5-alpine3.24", "1.2.6-alpine3.23":
+			since = "which peephole first saw at "
+		}
+		return strings.HasPrefix(text, "registry.example/acme/web 1.2.3-alpine3.22: the registry also lists "+tag+", "+since) && strings.HasSuffix(text, otherNumbers) == (tag != ofTheLine)
+	}
+	for name, test := range map[string]struct {
+		newer       []facts.NewerTag
+		held, noted string
+	}{
+		"never dated":                    {[]facts.NewerTag{{Version: "1.2.4-alpine3.23", OtherSuffix: true}}, "1.2.4-alpine3.23", "1.2.4-alpine3.23"},
+		"first seen two soaks ago":       {[]facts.NewerTag{{Version: "1.2.4-alpine3.24", OtherSuffix: true, TagDates: soaked}}, "1.2.4-alpine3.24", "1.2.4-alpine3.24"},
+		"first seen since":               {[]facts.NewerTag{{Version: "1.2.5-alpine3.24", OtherSuffix: true, TagDates: seenSince}}, "", "1.2.5-alpine3.24"},
+		"its line was listed long ago":   {[]facts.NewerTag{{Version: "1.2.6-alpine3.23", OtherSuffix: true, TagDates: listedBefore}}, "", "1.2.6-alpine3.23"},
+		"behind an old one of the line":  {[]facts.NewerTag{{Version: ofTheLine}, {Version: "1.2.5-alpine3.23", OtherSuffix: true}}, ofTheLine, ofTheLine},
+		"behind a young one of the line": {[]facts.NewerTag{{Version: ofTheLine, TagDates: young}, {Version: "1.2.5-alpine3.23", OtherSuffix: true}}, "1.2.5-alpine3.23", ofTheLine},
+		"a young one above an old one":   {[]facts.NewerTag{{Version: "1.2.5-alpine3.24", OtherSuffix: true, TagDates: seenSince}, {Version: "1.2.4-alpine3.23", OtherSuffix: true}}, "1.2.4-alpine3.23", "1.2.5-alpine3.24"},
+	} {
+		for _, kind := range []version.Kind{version.Minor, version.Digest} {
+			snapshot := goodSnapshot()
+			update := &snapshot.Updates[0]
+			update.OldVersion, update.NewVersion, update.Kind, update.Release.Newer = "1.2.2-alpine3.22", "1.2.3-alpine3.22", kind, test.newer
+			scanned(&snapshot)
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			index := slices.IndexFunc(decision.Reasons, func(reason policy.Reason) bool { return reason.Code == policy.NewerRelease })
+			if held := index >= 0; held != (test.held != "") || held && (decision.Outcome != policy.Hold || !says(decision.Reasons[index].Detail, test.held)) || !held && decision.Outcome != policy.Merge {
+				t.Errorf("%s, %s: %+v", name, kind, decision)
+			}
+			if len(decision.Notes) != 1 || !says(decision.Notes[0], test.noted) {
+				t.Errorf("%s, %s: notes = %q", name, kind, decision.Notes)
+			}
+		}
+	}
+	snapshot := goodSnapshot()
+	update := &snapshot.Updates[0]
+	update.OldVersion, update.NewVersion, update.Release.Newer = "17.9-alpine3.22", "17.10-alpine3.22", []facts.NewerTag{{Version: "17.12-alpine3.23", OtherSuffix: true}}
+	scanned(&snapshot)
+	const twoNumbers = "registry.example/acme/web 17.10-alpine3.22: the registry also lists 17.12-alpine3.23, which was there when peephole first looked; its suffix has other numbers than 17.10-alpine3.22, no release with exactly that suffix is as high, and an update bot that keeps the suffix will not propose it, and nothing shows that 17.10-alpine3.22 moves; if it does, name the image in two_number_tags_move"
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !slices.ContainsFunc(decision.Reasons, func(reason policy.Reason) bool {
+		return reason.Code == policy.NewerRelease && reason.Outcome == policy.Hold && reason.Detail == twoNumbers
+	}) {
+		t.Errorf("two numbers: %+v", decision.Reasons)
+	}
+	rules := parse(t, policyText+"\ntwo_number_tags_move: [\"registry.example/acme/*\"]\n")
+	rules.SettleTags(&snapshot)
+	if decision := rules.Evaluate(snapshot, goodVerdict(), now); slices.Contains(codes(decision), policy.NewerRelease) || len(decision.Notes) != 0 {
+		t.Errorf("two numbers that the operator calls moving: %+v", decision)
+	}
+}
+
 func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 	t.Parallel()
 

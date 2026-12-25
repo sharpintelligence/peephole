@@ -7,8 +7,13 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
 - **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
   this checkout. Put worktrees in `.worktrees/<branch>` inside this repo (it's gitignored), never beside
   it or anywhere else.
+<<<<<<< before updating
 - **Do not use `git stash`**: all worktrees share one stash list, so another session can take your
   changes. Make a temporary commit on your own branch instead.
+=======
+- **Use “you” in chat.** Keep the requester's name out of code, comments, docs, commits, PRs, and
+  issues. Refer to them by role when needed and pass this preference on when delegating writing.
+>>>>>>> after updating
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
 - **Doc comments are documentation, not comments**: write them for `go doc`, with `Example` functions.
@@ -26,6 +31,7 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
 - **Keep notes in the issue tracker, not docs.** Docs are for users.
 - **Record decisions that are expensive to reverse as ADRs** in `docs/decisions/` with the `write-adr`
   skill from [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
+<<<<<<< before updating
 - **Every PR gets an independent review** before merge, with the `review-pr` skill from
   [msharp9/sharp-skills](https://github.com/msharp9/sharp-skills).
 
@@ -116,3 +122,6 @@ bd prime                # Refresh Beads context
 
 **Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 <!-- END BEADS CODEX SETUP -->
+=======
+- **Get an independent review** with [`review-pr`](https://github.com/msharp9/sharp-skills) before merging a PR.
+>>>>>>> after updating

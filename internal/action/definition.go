@@ -31,6 +31,8 @@ const (
 	absent         = "(absent)"
 	shownLength    = 80
 	shownBefore    = 20
+
+	tokenDefault = expressionMark + " github.token }}"
 )
 
 var (
@@ -39,6 +41,15 @@ var (
 	plainName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	stepUses    = regexp.MustCompile(`^runs/steps/[0-9]+/uses$`)
 	pathMarks   = strings.NewReplacer("~", "~0", "/", "~1")
+
+	// tokenOrNothing are the defaults that count as no more than tokenDefault:
+	// a runner makes the token of each, or an empty text. They are compared
+	// letter by letter, and a workflow of this repository has a runner compute
+	// each of them. A text that says the same in another way is not on the list.
+	tokenOrNothing = []string{
+		expressionMark + " github.server_url == 'https://github.com' && github.token || '' }}",
+		expressionMark + " github.server_url != 'https://github.com' && github.token || '' }}",
+	}
 
 	// startedFiles are the places where a definition names what runs, which can
 	// hold the version of the action itself.
@@ -116,9 +127,38 @@ func (v value) evaluated() bool {
 
 // noMoreThan reports whether a default hands a program nothing that the old
 // one did not. Two defaults of one step are computed from the same things, so
-// the same text is the same value. What a text means is never asked.
+// the same text is the same value. Apart from that, only a listed text counts,
+// and only against the one text it is listed for.
 func noMoreThan(old, next value) bool {
-	return old.tag == next.tag && old.text == next.text
+	narrowed := old.text == tokenDefault && slices.Contains(tokenOrNothing, next.text)
+	return old.tag == next.tag && (old.text == next.text || narrowed)
+}
+
+// narrowedDefaults returns the inputs of both versions whose default changed
+// to no more than it was. Whoever sets such an input notices nothing, and
+// everybody else gets the earlier value or an empty one. It asks for a program
+// before and after, a known use and unmistakable names, as for a new input.
+func narrowedDefaults(before, after definition, update facts.Update) []string {
+	program := nodeRuntime.MatchString(before[runtimePlace].text) && nodeRuntime.MatchString(after[runtimePlace].text)
+	if update.RunInside() || len(update.Uses) == 0 || !program {
+		return nil
+	}
+	kept := after.unmistakable()
+	var names []string
+	for name := range before.unmistakable() {
+		at := defaultPlace(name)
+		old, existed := before[at]
+		next, exists := after[at]
+		if kept[name] && existed && exists && old.text != next.text && noMoreThan(old, next) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func defaultPlace(input string) string {
+	return place([]string{inputsKey, input, defaultKey})
 }
 
 // unmistakable returns the inputs of which it is known what a program gets:
@@ -151,7 +191,7 @@ func received(before, after definition, update facts.Update) []value {
 	kept := after.declared(inputsKey)
 	var found []value
 	for name := range before.unmistakable() {
-		if old, given := before[place([]string{inputsKey, name, defaultKey})]; given && kept[name] && !set[variable(name)] {
+		if old, given := before[defaultPlace(name)]; given && kept[name] && !set[variable(name)] {
 			found = append(found, old)
 		}
 	}
@@ -210,7 +250,7 @@ func newInputs(before, after definition, update facts.Update) (added, repeating 
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(next)) {
-		if after[place([]string{inputsKey, name, defaultKey})].evaluated() {
+		if after[defaultPlace(name)].evaluated() {
 			repeating = append(repeating, name)
 		} else {
 			added = append(added, name)
@@ -226,11 +266,12 @@ func variable(name string) string {
 }
 
 // comparison is what two definitions differ in. Added and repeating name the
-// new inputs that change nothing. If anything else differs, they are
-// differences as well.
+// new inputs that change nothing, and narrowed the inputs whose default became
+// no more than it was. If anything else differs, they are differences as well.
 type comparison struct {
 	added       []string
 	repeating   []string
+	narrowed    []string
 	differences []string
 }
 
@@ -249,6 +290,11 @@ func compareDefinitions(before, after definition, update facts.Update) compariso
 			}
 		}
 	}
+	found.narrowed = narrowedDefaults(before, after, update)
+	narrowedAt := map[string]bool{}
+	for _, name := range found.narrowed {
+		narrowedAt[defaultPlace(name)] = true
+	}
 	var withheld []string
 	for _, name := range slices.Sorted(maps.Keys(merged(before, after))) {
 		old, existed := before[name]
@@ -259,7 +305,7 @@ func compareDefinitions(before, after definition, update facts.Update) compariso
 		line := fmt.Sprintf("%s: %s -> %s", name, shown(old, existed, next.text), shown(next, exists, old.text))
 		switch {
 		case same || described:
-		case ofNewInput && next.evaluated():
+		case narrowedAt[name], ofNewInput && next.evaluated():
 			withheld = append(withheld, line)
 		case !ofNewInput:
 			found.differences = append(found.differences, line)

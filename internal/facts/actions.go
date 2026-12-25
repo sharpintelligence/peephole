@@ -79,13 +79,15 @@ type ActionDifferenceKind string
 const (
 	InputsAdded          ActionDifferenceKind = "inputs-added"
 	InputsRepeatDefaults ActionDifferenceKind = "inputs-repeat-defaults"
+	DefaultsNarrowed     ActionDifferenceKind = "defaults-narrowed"
 	PermissionsNamed     ActionDifferenceKind = "permissions-named"
 	ActionFilesChanged   ActionDifferenceKind = "files-changed"
 )
 
 var actionSentences = map[ActionDifferenceKind]string{
 	InputsAdded:          "%d inputs are new, and none has to be set",
-	InputsRepeatDefaults: "%d new inputs default to what another input was handed before",
+	InputsRepeatDefaults: "%d new inputs default to what another input was handed before, or to nothing",
+	DefaultsNarrowed:     "%d inputs default to what they did before, or to nothing",
 	PermissionsNamed:     "its documentation names %d permissions that it did not name before",
 	ActionFilesChanged:   "%d files of its repository differ",
 }

@@ -245,6 +245,7 @@ func (e *Enricher) compare(ctx context.Context, update facts.Update, all []facts
 	}{
 		{facts.InputsAdded, compared.added},
 		{facts.InputsRepeatDefaults, compared.repeating},
+		{facts.DefaultsNarrowed, compared.narrowed},
 		{facts.PermissionsNamed, permissions},
 		{facts.ActionFilesChanged, changedFiles(before.files, after.files)},
 	} {

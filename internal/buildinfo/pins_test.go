@@ -26,6 +26,8 @@ var (
 	miseTool  = regexp.MustCompile(`(?m)^([\w-]+) = "([0-9][0-9a-z.-]*)"$`)
 )
 
+var cooldown = regexp.MustCompile(`(?m)^ +default-days: ([0-9]+)$`)
+
 var goImage = regexp.MustCompile(`(?im)^FROM .*\bgolang\b(?::([0-9.]+))?`)
 
 type pin struct {
@@ -68,9 +70,18 @@ func (m manager) versionsIn(text string) map[int]bool {
 	return found
 }
 
+type rule struct {
+	Packages           []string `json:"matchPackageNames"`
+	Schedule           []string `json:"schedule"`
+	UpdateNotScheduled *bool    `json:"updateNotScheduled"`
+}
+
 type settings struct {
-	Enabled  []string  `json:"enabledManagers"`
-	Managers []manager `json:"customManagers"`
+	Enabled      []string  `json:"enabledManagers"`
+	Age          string    `json:"minimumReleaseAge"`
+	ChecksFilter string    `json:"internalChecksFilter"`
+	Rules        []rule    `json:"packageRules"`
+	Managers     []manager `json:"customManagers"`
 }
 
 func renovate(t *testing.T) settings {
@@ -250,4 +261,60 @@ func TestEveryRenovatePatternFindsSomething(t *testing.T) {
 			}
 		}
 	}
+}
+
+func setInOnePlace(t *testing.T, settings ...string) {
+	t.Helper()
+	text, err := os.ReadFile(root + "renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range settings {
+		if places := strings.Count(string(text), `"`+setting+`"`); places != 1 {
+			t.Errorf("renovate.json has %s in %d places, want one: the last rule that matches an update wins", setting, places)
+		}
+	}
+}
+
+func TestRenovateWaitsAsLongAsDependabot(t *testing.T) {
+	t.Parallel()
+
+	known := renovate(t)
+	if known.ChecksFilter != "strict" {
+		t.Errorf("internalChecksFilter is %q: Renovate would open a branch, and CI would run a release, before its age is reached", known.ChecksFilter)
+	}
+	dependabot := filesWithTools(t)[".github/dependabot.yml"]
+	waits := cooldown.FindAllStringSubmatch(dependabot, -1)
+	if ecosystems := strings.Count(dependabot, "package-ecosystem:"); len(waits) == 0 || len(waits) != ecosystems {
+		t.Fatalf("%d of %d ecosystems in dependabot.yml have a cooldown", len(waits), ecosystems)
+	}
+	for _, wait := range waits {
+		if want := wait[1] + " days"; known.Age != want {
+			t.Errorf("Renovate waits %q, Dependabot %q", known.Age, want)
+		}
+	}
+
+	setInOnePlace(t, "minimumReleaseAge", "internalChecksFilter")
+}
+
+func TestRenovateChangesMiseOnceAWeek(t *testing.T) {
+	t.Parallel()
+
+	const name = "jdx/mise"
+	known := renovate(t)
+	if !slices.ContainsFunc(known.Managers, func(candidate manager) bool { return candidate.Tool == name }) {
+		t.Fatalf("no manager in renovate.json updates %s", name)
+	}
+	at := slices.IndexFunc(known.Rules, func(candidate rule) bool { return slices.Contains(candidate.Packages, name) })
+	if at < 0 {
+		t.Fatalf("no rule in renovate.json is for %s", name)
+	}
+	mise := known.Rules[at]
+	if want := []string{"* 0-3 * * 1"}; !slices.Equal(mise.Schedule, want) {
+		t.Errorf("the schedule of %s is %q, want %q", name, mise.Schedule, want)
+	}
+	if mise.UpdateNotScheduled == nil || *mise.UpdateNotScheduled {
+		t.Errorf("Renovate would push each release of %s to an open pull request outside the schedule", name)
+	}
+	setInOnePlace(t, "schedule", "updateNotScheduled")
 }

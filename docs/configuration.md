@@ -363,7 +363,7 @@ With [reviews](runners.md), such a module also needs no release notes in a liste
 
 ## Keep the digest through the soak
 
-A digest soaks from the first time peephole saw its tag serve it, or from the bot's push of the pull request's head if that was earlier. A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and none of the bot's branches.
+A digest soaks from the first time peephole saw its tag serve it, or from the bot's push of the pull request's head if that was earlier. An official image of Docker Hub soaks from the time Docker Hub reports for the push of its tag, if that was earlier still and for as long as the tag serves the digest ([how the soak starts](architecture.md#is-the-content-genuine)). A bot that puts the newest digest into an open pull request starts the soak again with each rebuild, and a tag that is rebuilt more often than the soak lasts never gets through. Configure the bot to leave an open pull request alone. peephole changes no labels and none of the bot's branches.
 
 Both settings also stop the bot from resolving conflicts and from replacing a version that turned out to be bad. A pull request that is stuck, for example on `merge-conflict`, `tag-went-back` or `newer-release`, has to be refreshed or closed by hand. A refreshed digest has its own soak.
 

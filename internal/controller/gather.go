@@ -468,6 +468,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 		if err := g.addSightings(ctx, update); err != nil {
 			return err
 		}
+		addReceipt(update)
 		if err := g.dateNewer(ctx, update); err != nil {
 			return err
 		}
@@ -533,6 +534,17 @@ func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update)
 	release.Content = facts.ContentMatches
 	release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, OtherContent: seen.OtherContent}
 	return nil
+}
+
+// addReceipt dates the pinned digest of an official image of Docker Hub by
+// the registry's own date of its tag. The resolver gives an image a date only
+// from Docker Hub, and only while Docker Hub names the pinned digest for the
+// tag; here the registry must also have served that digest.
+func addReceipt(update *facts.Update) {
+	release := &update.Release
+	if update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero() {
+		release.ReceivedAt = release.PublishedAt
+	}
 }
 
 // dateNewer records the line of the update on the list, and notes what peephole saw of the newer tags before.

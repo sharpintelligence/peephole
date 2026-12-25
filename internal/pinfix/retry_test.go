@@ -34,6 +34,7 @@ func TestTransient(t *testing.T) {
 		"a signature of another kind":          {ErrUnverifiable, false},
 		"no checksum file":                     {ErrNoChecksums, false},
 		"an address that cannot be worked out": {ErrUnplaced, false},
+		"a file too large to read":             {fmt.Errorf("role.yml: %w", ErrTooLarge), false},
 		"an invalid rule":                      {ErrRule, false},
 		"a branch that is not peephole's":      {github.ErrNotOwnBranch, false},
 		"a missing release":                    {github.ErrNotFound, false},
@@ -64,6 +65,9 @@ func TestTransient(t *testing.T) {
 		"a connection that was reset":          {fmt.Errorf("read: %w", syscall.ECONNRESET), true},
 		"a body that ended early":              {fmt.Errorf("download x: %w", io.ErrUnexpectedEOF), true},
 		"a body that ended":                    {io.EOF, false},
+		"a request without an answer":          {fmt.Errorf("download x: %w", &url.Error{Op: "Get", URL: "https://example.com", Err: io.EOF}), true},
+		"a request that failed otherwise":      {&url.Error{Op: "Get", URL: "https://example.com", Err: errors.New("invented")}, false},
+		"a refusal beside a hang-up":           {errors.Join(&url.Error{Op: "Get", URL: "https://example.com", Err: io.EOF}, ErrMismatch), false},
 		"a file too large":                     {errors.New("larger than 5 bytes"), false},
 		"an error nobody listed":               {errors.New("invented"), false},
 	} {
@@ -147,7 +151,7 @@ func TestTransientJudgesWhatRealClientsReturn(t *testing.T) {
 		"a download answers 403":                {serve: afterTheChecksums(answering(http.StatusForbidden)), connect: plain},
 		"a checksum file is cut off":            {serve: cutOff, connect: plain, want: true, is: io.ErrUnexpectedEOF},
 		"a download is cut off":                 {serve: afterTheChecksums(cutOff), connect: plain, want: true, is: io.ErrUnexpectedEOF},
-		"the server hangs up before it answers": {serve: hangUp, connect: plain, is: io.EOF},
+		"the server hangs up before it answers": {serve: hangUp, connect: plain, want: true, is: io.EOF},
 		"a download is larger than the limit": {serve: func(writer http.ResponseWriter, _ *http.Request) {
 			_, _ = writer.Write(make([]byte, maxChecksumFileBytes+1))
 		}, connect: plain},

@@ -1,15 +1,18 @@
 package pinfix
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guard"
 )
 
 type fakeBranches struct {
@@ -381,6 +384,52 @@ func TestProposeTriesAgainByTheKindOfFailure(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// panickingDownloads panics at every download and counts them.
+type panickingDownloads struct {
+	Downloads
+	fetched *int
+}
+
+func (d panickingDownloads) Fetch(context.Context, string, int64) ([]byte, error) {
+	*d.fetched++
+	panic("broken download")
+}
+
+func TestProposeWaitsAfterAPanic(t *testing.T) {
+	t.Parallel()
+	proposer := grypeProposer(t, &fakeBranches{})
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	moment, fetched := start, 0
+	proposer.Now = func() time.Time { return moment }
+	downloads := proposer.Planner.Resolver.Downloads
+	proposer.Planner.Resolver.Downloads = panickingDownloads{Downloads: downloads, fetched: &fetched}
+	var logs bytes.Buffer
+	journal := guard.NewJournal(slog.New(slog.NewTextHandler(&logs, nil)))
+	poll := func() (outcome Outcome, err error) {
+		err = journal.Call(t.Context(), "propose a fix", func() (err error) {
+			outcome, err = proposer.Propose(t.Context(), grypePull())
+			return err
+		})
+		return outcome, err
+	}
+	if _, err := poll(); !errors.Is(err, guard.ErrPanic) || fetched != 1 {
+		t.Fatalf("%d downloads, %v", fetched, err)
+	}
+	for _, at := range []time.Duration{0, RetryTransient, RetryAfter - time.Second} {
+		moment = start.Add(at)
+		if outcome, err := poll(); err != nil || outcome != (Outcome{}) || fetched != 1 {
+			t.Fatalf("after %s: %+v, %d downloads, %v", at, outcome, fetched, err)
+		}
+	}
+	if text := logs.String(); strings.Count(text, "msg=") != 1 || !strings.Contains(text, `cause="broken download"`) || !strings.Contains(text, "panickingDownloads.Fetch") {
+		t.Fatalf("logs %s", text)
+	}
+	moment, proposer.Planner.Resolver.Downloads = start.Add(RetryAfter), downloads
+	if outcome, err := poll(); err != nil || !outcome.Opened {
+		t.Fatalf("not tried again after the wait: %+v, %v", outcome, err)
 	}
 }
 

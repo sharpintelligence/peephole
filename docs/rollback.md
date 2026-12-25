@@ -83,7 +83,7 @@ These codes mean `unknown`:
 | `source-unpinned`, `source-unavailable`, `source-unreadable` | A dependency has no exact version, its lock file does not match, or it cannot be downloaded without credentials or read |
 | `path-unsafe` | A link, a submodule or a path that leaves the repository |
 | `secret-left-out` | A changed file can only be used after decryption or by a plugin |
-| `not-covered` | A changed file did not take part in any rendering. For a kustomization this is tested by rendering without the file. |
+| `not-covered` | A changed file did not take part in any rendering. For a kustomization this is tested by rendering without the file. If kustomize then fails and does not say that this file is missing, it is not known whether the file is read, and the update needs a person (`render-incomplete`). |
 | `version-unclear` | Two versions cannot be compared, or the image comes from another repository |
 
 Each chart is rendered as a first installation and as an upgrade, with its hooks and tests, and the reasons of both count. A chart that generates a password or a name at random differs in every rendering, and is therefore never reversible.

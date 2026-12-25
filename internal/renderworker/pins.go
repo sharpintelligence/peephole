@@ -289,8 +289,10 @@ func isPin(field, before, after string) bool {
 }
 
 // compareKustomizations looks at every changed file below a kustomization
-// that takes part. Whether kustomize reads it is tested by taking it away.
-func compareKustomizations(ctx context.Context, request render.Request, before, after *side, response *render.Response) ([]string, error) {
+// that takes part. Whether kustomize reads it is tested by taking it away. If
+// kustomize then fails and does not say that this file is missing, the test
+// has no result and a reason is raised.
+func compareKustomizations(ctx context.Context, request render.Request, before, after *side, response *render.Response, raise func(facts.RollbackCode, string)) ([]string, error) {
 	isOwn := map[string]bool{}
 	for _, name := range changedFiles(request.Before, request.After) {
 		isOwn[name] = true
@@ -316,6 +318,11 @@ func compareKustomizations(ctx context.Context, request render.Request, before, 
 		readAfter, afterErr := after.reads(ctx, name)
 		if err := errors.Join(beforeErr, afterErr); err != nil {
 			return nil, err
+		}
+		for _, probed := range []*side{before, after} {
+			if probed.doubts[name] != nil {
+				raise(facts.RenderIncomplete, probed.name+" the update: kustomize failed without "+name+" for another reason than the missing file, so it is not known whether the file is read")
+			}
 		}
 		switch {
 		case !readBefore && !readAfter && isOwn[name]:

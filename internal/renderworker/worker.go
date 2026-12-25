@@ -13,7 +13,9 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,6 +42,9 @@ const (
 	healthPath     = "/healthz"
 	outOfMemory    = "out of memory"
 	noAllocation   = "cannot allocate memory"
+	missingFile    = "lstat %s: no such file or directory"
+	missingBase    = "in directory '%s'"
+	missingExit    = 1
 )
 
 var (
@@ -57,6 +62,7 @@ type Worker struct {
 	Limits    sandbox.Limits
 	turn      chan struct{}
 	versions  map[render.Kind]string
+	run       func(context.Context, sandbox.Program, sandbox.Limits) ([]byte, error)
 }
 
 // New returns a Worker that uses the programs at the given paths.
@@ -84,6 +90,13 @@ func (w *Worker) Check(ctx context.Context) ([]string, error) {
 		w.versions[kind] = path.Base(program.Path) + " " + strings.TrimSpace(string(output))
 	}
 	return slices.Sorted(maps.Values(w.versions)), nil
+}
+
+func (w *Worker) start(ctx context.Context, program sandbox.Program) ([]byte, error) {
+	if w.run != nil {
+		return w.run(ctx, program, w.Limits)
+	}
+	return sandbox.Run(ctx, program, w.Limits)
 }
 
 func environment(directory string) []string {
@@ -169,6 +182,11 @@ func (w *Worker) compare(ctx context.Context, request render.Request) (render.Re
 		if err := conclude(ctx, request, before, after, &response); err != nil {
 			return response, failures, err
 		}
+		for _, probed := range []*side{before, after} {
+			for name, doubt := range probed.doubts {
+				failures[probed.name+" without "+name] = doubt
+			}
+		}
 	}
 	slices.SortStableFunc(response.Reasons, func(first, second facts.RollbackReason) int {
 		return strings.Compare(string(first.Code), string(second.Code))
@@ -236,10 +254,12 @@ type side struct {
 	unpacked   int
 	output     []byte
 	rendered   map[string]bool
+	name       string
+	doubts     map[string]error
 }
 
 func (w *Worker) newSide(unit render.Unit, directory string) *side {
-	return &side{worker: w, unit: unit, directory: directory, program: sandbox.Program{Directory: directory, Environment: environment(directory)}}
+	return &side{worker: w, unit: unit, directory: directory, program: sandbox.Program{Directory: directory, Environment: environment(directory)}, name: path.Base(directory), doubts: map[string]error{}}
 }
 
 func (s *side) prepare(source render.Source) error {
@@ -273,7 +293,7 @@ func (s *side) render(ctx context.Context) error {
 		if s.unit.Kind == render.Chart {
 			s.program.Arguments = append(s.helmArguments(), action...)
 		}
-		output, err := sandbox.Run(ctx, s.program, s.worker.Limits)
+		output, err := s.worker.start(ctx, s.program)
 		if err != nil {
 			return err
 		}
@@ -297,11 +317,25 @@ func (s *side) reads(ctx context.Context, name string) (bool, error) {
 	if err := os.Rename(file, file+asideSuffix); err != nil {
 		return false, err
 	}
-	without, err := sandbox.Run(ctx, s.program, s.worker.Limits)
+	without, err := s.worker.start(ctx, s.program)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	if err != nil && !s.missed(name, err) {
+		s.doubts[name] = err
+	}
 	return err != nil || !bytes.Equal(s.output, without), os.Rename(file+asideSuffix, file)
+}
+
+func (s *side) missed(name string, err error) bool {
+	var exit *exec.ExitError
+	directory, resolveErr := filepath.EvalSymlinks(s.directory)
+	if resolveErr != nil || !errors.Is(err, sandbox.ErrFailed) || !errors.As(err, &exit) || exit.ExitCode() != missingExit {
+		return false
+	}
+	file := filepath.Join(directory, name)
+	isKustomization := slices.Contains(render.KustomizationNames, filepath.Base(file))
+	return strings.Contains(err.Error(), fmt.Sprintf(missingFile, file)) || isKustomization && strings.Contains(err.Error(), fmt.Sprintf(missingBase, filepath.Dir(file)))
 }
 
 func (s *side) helmArguments() []string {
@@ -344,7 +378,7 @@ func conclude(ctx context.Context, request render.Request, before, after *side, 
 	if request.Unit.Kind == render.Chart {
 		changed = compareCharts(request, before, after, response, raise)
 	} else {
-		changed, err = compareKustomizations(ctx, request, before, after, response)
+		changed, err = compareKustomizations(ctx, request, before, after, response, raise)
 	}
 	if len(changed) > 0 {
 		raise(facts.FilesChanged, "more than versions and images changed: "+nameSome(changed))

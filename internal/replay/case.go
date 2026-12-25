@@ -32,6 +32,8 @@ import (
 // PolicyName is the policy file next to the cases of a directory.
 const PolicyName = "policy.yaml"
 
+const dockerHubImages = "docker.io/"
+
 var (
 	// ErrCase wraps every problem found in a case.
 	ErrCase = errors.New("invalid case")
@@ -484,6 +486,8 @@ func (r Release) problems(found *problemList) {
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s", r.Package, r.Version)
+	fromHub := strings.HasPrefix(facts.Container.Canonical(r.Package), dockerHubImages)
+	found.require(r.PublishedAt == nil || r.Datasource != facts.Container || fromHub && r.Serves != "", "releases: published_at of %s is only for an image of Docker Hub that serves the pinned digest, because production has no other date", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

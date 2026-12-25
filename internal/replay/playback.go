@@ -224,6 +224,9 @@ func (p *playback) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if _, inFiles := recordedInFiles[update.Datasource]; inFiles {
 		return p.resolver.Resolve(ctx, update, maxAge)
 	}
+	if update.Datasource == facts.Container && release.PublishedAt != nil && release.Serves != update.NewDigest {
+		p.missing = append(p.missing, fmt.Sprintf("releases has a published_at for %s %s, which production gets only while Docker Hub names the pinned digest, and it does not serve that", update.Package, update.NewVersion))
+	}
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,

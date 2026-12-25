@@ -114,6 +114,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"newer release from later":        {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"newer release first seen later":  {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, first_seen_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"release from later":              {"availability: available", "availability: available\n    published_at: 2026-06-01T00:00:00Z", "has a date after as_of"},
+		"date of another registry":        {"availability: available", "availability: available\n    published_at: 2026-05-01T00:00:00Z", "published_at of ghcr.io/acme-example/lantern is only for an image of Docker Hub"},
 		"notes from later":                {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":             {"tag: v1.8.3", "tag: ''", "release_notes"},
 		"odd bare tag":                    {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},

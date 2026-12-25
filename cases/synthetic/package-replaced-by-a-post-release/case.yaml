@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [quickly-replaced]
+  why: >-
+    A post-release of the same version followed two and a half hours later, which usually means that
+    the upload was broken.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 311
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

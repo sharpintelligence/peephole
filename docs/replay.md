@@ -124,6 +124,7 @@ A case is a directory. Keep cases from private repositories in a private place a
 | `scans.json` | The [image scans](scanning.md#scan-api), if there are any |
 | `go/` | Only if the change moves [Go modules](#go-modules): what the module proxy, the checksum database and the vulnerability database served |
 | `actions/` | Only if the change moves [GitHub Actions](#github-actions): what GitHub said about their repositories, the files of their commits and the advisory lists |
+| `pypi/` | Only if the change moves packages in a [`uv.lock` file](#python-lock-files): what pypi.org answered |
 | `before/` | Rarely needed: the whole earlier content of changed files whose diff is missing |
 | `moved/` | Only if the base branch moved: the files that are new or different there, with `pull_request.base.moved_to` |
 
@@ -187,8 +188,8 @@ release_notes:
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |
-| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag; it can only delay the soak, except for an official image of Docker Hub whose `serves` is the pinned digest, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go` and for a [GitHub Action](#github-actions) `github-actions`, and only `package`, `version`, `digest` and `sightings` can be set. |
-| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, and for an action the commit its tag pointed to. |
+| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag; it can only delay the soak, except for an official image of Docker Hub whose `serves` is the pinned digest, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, for a [GitHub Action](#github-actions) `github-actions` and for a [package of pypi.org](#python-lock-files) `pypi`, and for these only `package`, `version`, `digest` and `sightings` can be set. |
+| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, and for an action the commit its tag pointed to. For a package of pypi.org the soak does not start here but at [the upload time pypi.org states](architecture.md#python-lock-files), so its sightings are rarely needed. |
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
@@ -316,7 +317,33 @@ These cannot be recorded:
 
 ### Python lock files
 
-`uv.lock` files cannot be replayed yet. If the policy has a rule for `pypi` in the repository and a case changes a `uv.lock` file, the case is refused.
+If the policy has a rule for `pypi` in the repository, a change of a `uv.lock` file is checked [as in production](architecture.md#python-lock-files): the same code compares the two texts of the lock file and asks pypi.org about each package that moved. The directory `pypi` of the case holds what pypi.org answered:
+
+| Path in `pypi/` | Content |
+| --- | --- |
+| `releases/<package>/<version>.json` | The answer of `https://pypi.org/pypi/<package>/<version>/json` |
+| `index/<package>.json` | The list of versions of a package: the answer of `https://pypi.org/simple/<package>/` to a request that accepts `application/vnd.pypi.simple.v1+json` |
+
+The package is named as the lock file names it, in small letters with hyphens. An answer may be cut down to what peephole reads: of a version `info.name`, `info.version`, `info.yanked`, the list `vulnerabilities` with `id` and `withdrawn`, and of each entry of `urls` the fields `url`, `packagetype`, `size`, `upload_time_iso_8601`, `yanked` and `digests.sha256`; of the list of versions `versions`. In the answer about a version `info.name` has to name the package of the path, in any spelling pypi.org takes for the same package, and `info.version` has to be the version of the path, letter for letter. Any other file is an error, so a file that was cut off or copied to the wrong place is not replayed as a version that pypi.org does not have.
+
+```
+pypi/releases/acme-example-glob/3.4.0.json
+pypi/releases/acme-example-glob/3.4.1.json
+pypi/index/acme-example-glob.json
+```
+
+Record exactly what is asked for, as for Go modules: a file that nothing asks for is an error, and so is one that is asked for and missing, and the message names the path. For each package that moves, peephole asks about the old and the new version. If pypi.org states the files that the lock file names, it also asks for the list of versions, and then about every later version that can [replace a broken release](architecture.md#python-lock-files). If the comparison of the two texts finds a problem, nothing is asked, so such a case has no `pypi/`. The upload times in these files are compared with `as_of` and may not be after it. Nothing else is compared: the list of versions has no dates, and neither has an entry of `vulnerabilities` as peephole reads it. Under a policy without a rule for `pypi` in the repository pypi.org is not asked, so `pypi/` and the entries of `releases` for packages are ignored and the change counts as a package file.
+
+An entry of `releases` is needed only for a version peephole had seen before, and no other field than its `sightings` can be set. No release notes of a package are collected, so `release_notes` has none for it, and with a rule for `pypi` an update that the code checks let through still ends with `review-impossible`, as in production.
+
+`cases/synthetic` has cases whose names start with `package-`. Copy one to start. Their lock files were written by uv, and a test of this repository lets the real uv read each of them before and after the change, so that the packages it would install differ in exactly the updates the replay finds.
+
+**A replay does not show that the answers in `pypi/` are those of pypi.org.** It shows what peephole does with these answers, and nothing about where they come from.
+
+These cannot be recorded:
+
+- pypi.org not answering, or saying that a package or version does not exist. Every path that is asked for has to be there.
+- An answer that changes between two requests.
 
 ## Record a case
 
@@ -342,7 +369,7 @@ Then the new case is read back. Every date and the files are checked as for any 
 
 What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private today was private then.
 
-`capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules).
+`capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules). The same holds for a rule for `pypi` and a pull request that changes a `uv.lock` file: write the case [by hand](#python-lock-files).
 
 `capture` cannot record a change of a workflow whose actions the policy allows either. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
 

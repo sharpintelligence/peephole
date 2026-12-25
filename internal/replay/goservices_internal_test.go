@@ -15,16 +15,22 @@ import (
 )
 
 const (
-	recordedModule = "github.com/acme-example/quill"
-	recordedList   = "proxy/" + recordedModule + "/@v/list"
-	recordedState  = "vulnerabilities/index/db.json"
-	recordedHashes = recordedModule + " v1.4.3 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" + recordedModule + " v1.4.3/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+	recordedModule  = "github.com/acme-example/quill"
+	recordedList    = "proxy/" + recordedModule + "/@v/list"
+	recordedState   = "vulnerabilities/index/db.json"
+	recordedPackage = "acme-example-glob"
+	recordedRelease = "releases/" + recordedPackage + "/3.4.1.json"
+	recordedIndex   = "index/" + recordedPackage + ".json"
+	saidOfVersions  = `{"versions": ["3.4.0", "3.4.1"]}`
+	saidOfRelease   = `{"info": {"name": "acme-example-glob", "version": "3.4.1"}}`
+	recordedHashes  = recordedModule + " v1.4.3 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n" + recordedModule + " v1.4.3/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
 )
 
 func recordedServices() *playback {
 	return newPlayback(&Case{
 		services: map[string]string{recordedList: "v1.4.2\nv1.4.3\n", recordedState: `{"modified": "2026-03-01T00:00:00Z"}`},
 		sums:     map[module.Version]string{{Path: recordedModule, Version: "v1.4.3"}: recordedHashes},
+		packages: map[string]string{recordedRelease: saidOfRelease, recordedIndex: saidOfVersions},
 	})
 }
 
@@ -38,17 +44,25 @@ func TestTheServicesAnswerOnlyWithWhatTheCaseRecords(t *testing.T) {
 		failure error
 		lacks   string
 	}{
-		"list of versions":             {address: serviceScheme + proxyHost + "/" + recordedModule + "/@v/list", want: "v1.4.2\nv1.4.3\n", used: "go/" + recordedList},
-		"state of the vulnerabilities": {address: serviceScheme + vulnerabilityHost + "/index/db.json", want: `{"modified": "2026-03-01T00:00:00Z"}`, used: "go/" + recordedState},
-		"hashes of a version":          {address: serviceScheme + checksumHost + "/lookup/" + recordedModule + "@v1.4.3", want: "0\n" + recordedHashes, used: "go/sums " + recordedModule + "@v1.4.3"},
-		"newest state of the log":      {address: serviceScheme + checksumHost + "/latest", want: "go.sum database tree\n0\n"},
-		"file that is not recorded":    {address: serviceScheme + proxyHost + "/" + recordedModule + "/@v/v1.4.3.mod", failure: errNotRecorded, lacks: "go/proxy/" + recordedModule + "/@v/v1.4.3.mod is asked for and not there"},
-		"entry that is not recorded":   {address: serviceScheme + vulnerabilityHost + "/ID/GO-0000-0002.json", failure: errNotRecorded, lacks: "go/vulnerabilities/ID/GO-0000-0002.json is asked for and not there"},
-		"hashes that are not recorded": {address: serviceScheme + checksumHost + "/lookup/" + recordedModule + "@v1.4.4", lacks: "go/sums has no hashes of " + recordedModule + "@v1.4.4"},
-		"what the log does not have":   {address: serviceScheme + checksumHost + "/tile/8/0/001"},
-		"the list on another service":  {address: serviceScheme + vulnerabilityHost + "/" + recordedModule + "/@v/list", failure: errNotRecorded, lacks: "go/vulnerabilities/" + recordedModule + "/@v/list is asked for and not there"},
-		"the real proxy":               {address: "https://proxy.golang.org/" + recordedModule + "/@v/list", failure: errNoNetwork},
-		"any other host":               {address: "https://example.com/", failure: errNoNetwork},
+		"list of versions":               {address: serviceScheme + proxyHost + "/" + recordedModule + "/@v/list", want: "v1.4.2\nv1.4.3\n", used: "go/" + recordedList},
+		"state of the vulnerabilities":   {address: serviceScheme + vulnerabilityHost + "/index/db.json", want: `{"modified": "2026-03-01T00:00:00Z"}`, used: "go/" + recordedState},
+		"hashes of a version":            {address: serviceScheme + checksumHost + "/lookup/" + recordedModule + "@v1.4.3", want: "0\n" + recordedHashes, used: "go/sums " + recordedModule + "@v1.4.3"},
+		"newest state of the log":        {address: serviceScheme + checksumHost + "/latest", want: "go.sum database tree\n0\n"},
+		"file that is not recorded":      {address: serviceScheme + proxyHost + "/" + recordedModule + "/@v/v1.4.3.mod", failure: errNotRecorded, lacks: "go/proxy/" + recordedModule + "/@v/v1.4.3.mod is asked for and not there"},
+		"entry that is not recorded":     {address: serviceScheme + vulnerabilityHost + "/ID/GO-0000-0002.json", failure: errNotRecorded, lacks: "go/vulnerabilities/ID/GO-0000-0002.json is asked for and not there"},
+		"hashes that are not recorded":   {address: serviceScheme + checksumHost + "/lookup/" + recordedModule + "@v1.4.4", lacks: "go/sums has no hashes of " + recordedModule + "@v1.4.4"},
+		"what the log does not have":     {address: serviceScheme + checksumHost + "/tile/8/0/001"},
+		"the list on another service":    {address: serviceScheme + vulnerabilityHost + "/" + recordedModule + "/@v/list", failure: errNotRecorded, lacks: "go/vulnerabilities/" + recordedModule + "/@v/list is asked for and not there"},
+		"version of a package":           {address: "https://pypi.org/pypi/" + recordedPackage + "/3.4.1/json", want: saidOfRelease, used: "pypi/" + recordedRelease},
+		"versions of a package":          {address: "https://pypi.org/simple/" + recordedPackage + "/", want: saidOfVersions, used: "pypi/" + recordedIndex},
+		"version that is not recorded":   {address: "https://pypi.org/pypi/" + recordedPackage + "/3.4.2/json", failure: errNotRecorded, lacks: "pypi/releases/" + recordedPackage + "/3.4.2.json is asked for and not there"},
+		"another page of pypi.org":       {address: "https://pypi.org/project/" + recordedPackage + "/", failure: errNotRecorded, lacks: "pypi.org is asked for /project/" + recordedPackage + "/, which no case holds"},
+		"versions without the slash":     {address: "https://pypi.org/simple/" + recordedPackage, failure: errNotRecorded, lacks: "pypi.org is asked for /simple/" + recordedPackage + ", which no case holds"},
+		"the name of a recorded version": {address: "https://pypi.org/" + recordedRelease, failure: errNotRecorded, lacks: "pypi.org is asked for /" + recordedRelease + ", which no case holds"},
+		"the name of a recorded list":    {address: "https://pypi.org/" + recordedIndex, failure: errNotRecorded, lacks: "pypi.org is asked for /" + recordedIndex + ", which no case holds"},
+		"a file of a release":            {address: "https://files.pythonhosted.org/packages/acme_example_glob-3.4.1-py3-none-any.whl", failure: errNoNetwork},
+		"the real proxy":                 {address: "https://proxy.golang.org/" + recordedModule + "/@v/list", failure: errNoNetwork},
+		"any other host":                 {address: "https://example.com/", failure: errNoNetwork},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

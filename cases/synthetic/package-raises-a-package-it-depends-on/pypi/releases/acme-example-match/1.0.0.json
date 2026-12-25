@@ -1,0 +1,32 @@
+{
+  "info": {
+    "name": "acme-example-match",
+    "version": "1.0.0",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "digests": {
+        "sha256": "8b07d3ebaef21c93db6737c902040941b584f25fa3dd6fb6deff5ab295db9475"
+      },
+      "filename": "acme_example_match-1.0.0.tar.gz",
+      "packagetype": "sdist",
+      "size": 271,
+      "upload_time_iso_8601": "2026-01-06T10:00:00.250000Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_match-1.0.0.tar.gz",
+      "yanked": false
+    },
+    {
+      "digests": {
+        "sha256": "87c0f77a213851fc54407cc88966e59bd518058d9e5c8067b64033474060d409"
+      },
+      "filename": "acme_example_match-1.0.0-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "size": 971,
+      "upload_time_iso_8601": "2026-01-06T10:00:00.250000Z",
+      "url": "https://files.pythonhosted.org/packages/acme_example_match-1.0.0-py3-none-any.whl",
+      "yanked": false
+    }
+  ],
+  "vulnerabilities": []
+}

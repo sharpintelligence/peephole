@@ -3,4 +3,4 @@ worker:
   image:
     registry: ghcr.io
     repository: acme-example/lantern
-    tag: v1.8.2@sha256:73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
+    tag: v1.8.2

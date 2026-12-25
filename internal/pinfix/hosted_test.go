@@ -100,7 +100,10 @@ func TestNotesSum(t *testing.T) {
 		"after a tab":               helmNewAMD64 + "\t" + helmAMD64,
 		"beside an address that only begins the same": helmLine + "\n" + helmAMD64 + ".asc " + other,
 		"beside a longer run of hex":                  helmLine + " " + other + other,
-		"beside the address inside another":           helmLine + " https://evil.example/?u=" + helmAMD64,
+		"beside the address inside another":           helmLine + "\nhttps://evil.example/?u=" + helmAMD64 + "&x=1 " + other,
+		"beside the address before more of a path":    helmLine + "\n" + helmAMD64 + "-extra " + other,
+		"beside a sum inside a longer word":           helmLine + " x" + other + "y",
+		"beside its own checksum files":               helmLine + " " + helmAMD64 + ".sha256",
 	} {
 		if sum, err := NotesSum(body, helmAMD64); err != nil || sum != helmNewAMD64 {
 			t.Errorf("%s: NotesSum = %q, %v", name, sum, err)
@@ -124,6 +127,27 @@ func TestNotesSum(t *testing.T) {
 		"a comma after the address":         helmAMD64 + ", " + helmNewAMD64,
 		"a full stop after the address":     helmAMD64 + ". " + helmNewAMD64,
 		"another file for the same version": strings.ReplaceAll(helmLine, "amd64", "arm64"),
+		"another line in backticks":         helmLine + "\n`" + helmAMD64 + "` " + other,
+		"another line in a table":           helmLine + "\n|" + helmAMD64 + "|" + other + "|",
+		"another line with a comma":         helmLine + "\n" + helmAMD64 + ", " + other,
+		"another line with a colon":         helmLine + "\n" + helmAMD64 + ": " + other,
+		"another line after a colon":        helmLine + "\namd64:" + helmAMD64 + " " + other,
+		"another line in square brackets":   helmLine + "\n[" + helmAMD64 + "] " + other,
+		"another line with a full stop":     helmLine + "\n" + helmAMD64 + ". " + other,
+		"another line with a dash":          helmLine + "\n" + helmAMD64 + "- " + other,
+		"another line with a query":         helmLine + "\n" + helmAMD64 + "?x=1 " + other,
+		"another line with a fragment":      helmLine + "\n" + helmAMD64 + "#x " + other,
+		"a no-break space":                  helmLine + "\n" + helmAMD64 + "\u00a0" + other,
+		"only a sum inside a longer word":   "(" + helmAMD64 + ")x" + helmNewAMD64 + "y",
+		"the sum after a line separator":    "- [x](" + helmAMD64 + ")\u2028" + helmNewAMD64,
+		"the sum after a next line":         "- [x](" + helmAMD64 + ")\u0085" + helmNewAMD64,
+		"the sum after a form feed":         "- [x](" + helmAMD64 + ")\f" + helmNewAMD64,
+		"the sum after a vertical tab":      "- [x](" + helmAMD64 + ")\v" + helmNewAMD64,
+		"a letter that is not ASCII":        helmLine + " caf\u00e9",
+		"two downloads with one sum":        "- " + helmAMD64 + " " + helmARM64 + " " + helmNewAMD64,
+		"the address inside another too":    helmLine + " https://evil.example/?u=" + helmAMD64,
+		"another address on the line":       helmLine + " [docs](HTTP://helm.sh/docs)",
+		"a signature on the line":           helmLine + " " + helmAMD64 + ".asc",
 	} {
 		if sum, err := NotesSum(body, helmAMD64); !errors.Is(err, ErrNotes) {
 			t.Errorf("%s: NotesSum = %q, %v", name, sum, err)
@@ -186,7 +210,7 @@ func helmStale() Stale {
 func TestPlanNoFixForHelmWhileItsSignaturesCannotBeVerified(t *testing.T) {
 	t.Parallel()
 	planner := Planner{Files: helmFiles(t), Resolver: helmResolver(t, helmReleases(t)), Prefix: "agent/peephole/"}
-	if proposal, _, err := planner.Plan(t.Context(), grypePull()); !errors.Is(err, ErrUnverifiable) || !strings.Contains(err.Error(), "helm-v4.3.3-linux-amd64.tar.gz.asc") {
+	if proposal, _, err := planner.Plan(t.Context(), grypePull()); !errors.Is(err, ErrHostedSignature) || !strings.Contains(err.Error(), "the project publishes the signature helm-v4.3.3-linux-amd64.tar.gz.asc, and no signature is verified for a download outside GitHub") {
 		t.Fatalf("planned %+v, %v", proposal.Changes, err)
 	}
 }
@@ -312,14 +336,41 @@ func TestResolveHostedRefuses(t *testing.T) {
 			files(resolver)[helmAMD64+".sha256"] = []byte(helmOldAMD64 + "\n")
 			delete(files(resolver), helmAMD64+".sha256sum")
 		}, ErrMismatch, "name the old sum"},
-		"a GPG signature for the file":             {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.asc"), ErrUnverifiable, ".tar.gz.asc"},
-		"a GPG signature for a checksum file":      {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sha256sum.asc"), ErrUnverifiable, ""},
-		"a signature named in capitals":            {attach(newTag, "HELM-v4.3.3-linux-amd64.tar.gz.SHA256.SIG"), ErrUnverifiable, ""},
-		"a Sigstore bundle for the file":           {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sigstore.json"), ErrUnverifiable, ""},
-		"a Sigstore bundle for a checksum file":    {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sha256.sigstore"), ErrUnverifiable, ""},
-		"a signature that the new release lacks":   {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.asc"), ErrSignature, "the release of the old version has helm-v4.3.2-linux-amd64.tar.gz.asc"},
-		"a bundle that the new release lacks":      {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.sha256sum.sigstore.json"), ErrSignature, ""},
-		"a signature for the other architecture":   {attach(newTag, "helm-v4.3.3-linux-arm64.tar.gz.asc"), ErrUnverifiable, "line 35"},
+		"a GPG signature for the file":           {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.asc"), ErrHostedSignature, ".tar.gz.asc"},
+		"a GPG signature for a checksum file":    {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sha256sum.asc"), ErrHostedSignature, ""},
+		"a signature named in capitals":          {attach(newTag, "HELM-v4.3.3-linux-amd64.tar.gz.SHA256.SIG"), ErrHostedSignature, ""},
+		"a Sigstore bundle for the file":         {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sigstore.json"), ErrHostedSignature, ""},
+		"a Sigstore bundle for a checksum file":  {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sha256.sigstore"), ErrHostedSignature, ""},
+		"a signature that the new release lacks": {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.asc"), ErrSignature, "the release of the old version has helm-v4.3.2-linux-amd64.tar.gz.asc"},
+		"a bundle that the new release lacks":    {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.sha256sum.sigstore.json"), ErrSignature, ""},
+		"a GPG signature for all checksums":      {attach(newTag, "SHA256SUMS.asc"), ErrHostedSignature, "the signature SHA256SUMS.asc"},
+		"a bundle for all checksums":             {attach(newTag, "helm_4.3.3_Checksums.txt.sigstore.json"), ErrHostedSignature, ""},
+		"an old signature for all checksums":     {attach(oldTag, "checksums.txt.sig"), ErrSignature, "the release of the old version has checksums.txt.sig"},
+		"a checksum file for all downloads":      {attach(newTag, "SHA256SUMS"), ErrCombined, "release v4.3.3 of helm/helm has SHA256SUMS"},
+		"an old checksum file for all downloads": {attach(oldTag, "helm_4.3.2_checksums.txt"), ErrCombined, "release v4.3.2 of helm/helm has helm_4.3.2_checksums.txt"},
+		"a signed checksum file for all downloads": {func(resolver *Resolver, stale *Stale) {
+			attach(newTag, "sha256sums.txt")(resolver, stale)
+			attach(newTag, "sha256sums.txt.asc")(resolver, stale)
+		}, ErrCombined, ""},
+		"a GPG signature beside the download": {func(resolver *Resolver, _ *Stale) {
+			files(resolver)[helmAMD64+".asc"] = []byte("signature")
+		}, ErrHostedSignature, "the project publishes the signature " + helmAMD64 + ".asc"},
+		"a GPG signature beside a checksum file": {func(resolver *Resolver, _ *Stale) {
+			files(resolver)[helmARM64+".sha256sum.asc"] = []byte("signature")
+		}, ErrHostedSignature, "line 35"},
+		"a Sigstore bundle beside the download": {func(resolver *Resolver, _ *Stale) {
+			files(resolver)[helmAMD64+".sigstore.json"] = []byte("{}")
+		}, ErrHostedSignature, ".tar.gz.sigstore.json"},
+		"a signature beside the old download only": {func(resolver *Resolver, stale *Stale) {
+			files(resolver)[stale.Pins[0].Previous+".sha256.minisig"] = []byte("signature")
+		}, ErrSignature, "has no signature beside it, and the old version has https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256.minisig"},
+		"a host that does not say whether a signature exists": {func(resolver *Resolver, _ *Stale) {
+			resolver.Downloads.(recordedDownloads).broken[helmAMD64+".sig"] = true
+		}, nil, "download " + helmAMD64 + ".sig: "},
+		"a host that does not say whether an old signature exists": {func(resolver *Resolver, stale *Stale) {
+			resolver.Downloads.(recordedDownloads).broken[stale.Pins[0].Previous+".sha256sum.pem"] = true
+		}, nil, "helm-v4.3.2-linux-amd64.tar.gz.sha256sum.pem: "},
+		"a signature for the other architecture":   {attach(newTag, "helm-v4.3.3-linux-arm64.tar.gz.asc"), ErrHostedSignature, "line 35"},
 		"an old signature of another architecture": {attach(oldTag, "helm-v4.3.2-linux-arm64.tar.gz.asc"), ErrSignature, "line 35"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -357,17 +408,17 @@ func TestHostedProposalText(t *testing.T) {
 	for _, want := range []string{
 		"| `Dockerfile` | 29 | [`helm-v4.3.3-linux-amd64.tar.gz`](" + helmAMD64 + ") | `" + helmOldAMD64 + "` | `" + helmNewAMD64 + "` |",
 		"- `helm-v4.3.3-linux-amd64.tar.gz` from `get.helm.sh`, the host that the configuration lists for `helm/helm`, matches\n",
-		"  - the checksum file [`helm-v4.3.3-linux-amd64.tar.gz.sha256`](" + helmAMD64 + ".sha256) on that host, not signed\n",
+		"  - the checksum file [`helm-v4.3.3-linux-amd64.tar.gz.sha256`](" + helmAMD64 + ".sha256) on that host, with no signature beside it\n",
 		"  - the [`notes of release v4.3.3`](https://github.com/helm/helm/releases/tag/v4.3.3) of `helm/helm`, which name the address of the file with this sum\n",
 		"  - the SHA-256 of the downloaded file\n",
-		"\n**A download from outside GitHub is not signed.** Its new checksum rests on two places agreeing: the host, where the checksum file and the download are both from, and the notes of the project's release on GitHub",
+		"\n**No signature covers a download from outside GitHub.** peephole found none in the project's releases or beside the file on its host, so the new checksum rests on two places agreeing: the host, where the checksum file and the download are both from, and the notes of the project's release on GitHub, which everyone who can edit the release can change and which can carry the titles of merged changes.\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}
 	}
 	message := proposal.Message()
-	if want := "Pin the checksums of HELM_VERSION 4.3.3\n\nThe update moved HELM_VERSION from 4.3.2 to 4.3.3 in Dockerfile and left its SHA-256 pins behind. The new ones are the ones that the notes of helm/helm v4.3.3 name for the files on get.helm.sh, which the configuration lists for that repository. Nothing is signed. They match the checksum files on that host and the downloaded files.\n"; message != want {
+	if want := "Pin the checksums of HELM_VERSION 4.3.3\n\nThe update moved HELM_VERSION from 4.3.2 to 4.3.3 in Dockerfile and left its SHA-256 pins behind. The new ones are the ones that the notes of helm/helm v4.3.3 name for the files on get.helm.sh, which the configuration lists for that repository. No signature was found for them, in the project's releases or beside the files. They match the checksum files on that host and the downloaded files.\n"; message != want {
 		t.Errorf("message = %q", message)
 	}
 	preview := proposal.Preview()

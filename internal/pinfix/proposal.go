@@ -205,7 +205,7 @@ func plainSource(resolution Resolution) string {
 	text := fmt.Sprintf("The update moved %s from %s to %s in %s and left its SHA-256 pins behind. ", stale.Variable, stale.From, stale.To, stale.Path)
 	switch {
 	case first.Host != "":
-		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. Nothing is signed. They match the checksum files on that host and the downloaded files.",
+		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. No signature was found for them, in the project's releases or beside the files. They match the checksum files on that host and the downloaded files.",
 			first.Download.Repository, first.Download.Tag, first.Host)
 	case first.Signer != nil:
 		text += fmt.Sprintf("The new ones come from %s of %s %s, whose Sigstore bundle verifies against %s, and match the downloaded files.",
@@ -244,7 +244,7 @@ func (p Proposal) Body() string {
 		body.WriteString("\n**A checksum file is not signed.** Its project publishes no signature for it, so the new checksums rest on the checksum file and the downloaded file agreeing, both from the same release.\n")
 	}
 	if hosted {
-		body.WriteString("\n**A download from outside GitHub is not signed.** Its new checksum rests on two places agreeing: the host, where the checksum file and the download are both from, and the notes of the project's release on GitHub, which everyone who can edit the release can change.\n")
+		body.WriteString("\n**No signature covers a download from outside GitHub.** peephole found none in the project's releases or beside the file on its host, so the new checksum rests on two places agreeing: the host, where the checksum file and the download are both from, and the notes of the project's release on GitHub, which everyone who can edit the release can change and which can carry the titles of merged changes.\n")
 	}
 	fmt.Fprintf(&body, "\npeephole wrote this fix and never approves or merges it. A person reviews and merges it, and then closes #%d.\n", p.Pull.Number)
 	return body.String()
@@ -254,7 +254,7 @@ func describeEvidence(evidence Evidence) string {
 	var text strings.Builder
 	if evidence.Host != "" {
 		fmt.Fprintf(&text, "- %s from %s, the host that the configuration lists for %s, matches\n", code(evidence.Download.Asset), code(evidence.Host), code(evidence.Download.Repository))
-		fmt.Fprintf(&text, "  - the checksum file %s on that host, not signed\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit))
+		fmt.Fprintf(&text, "  - the checksum file %s on that host, with no signature beside it\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit))
 		fmt.Fprintf(&text, "  - the %s of %s, which name the address of the file with this sum\n", safetext.Link("notes of release "+evidence.Download.Tag, evidence.Notes, valueLimit), code(evidence.Download.Repository))
 		text.WriteString("  - the SHA-256 of the downloaded file\n")
 		return text.String()

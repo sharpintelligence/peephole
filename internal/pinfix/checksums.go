@@ -1,11 +1,11 @@
 package pinfix
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -25,15 +25,22 @@ var (
 	bundleSuffixes   = []string{".sigstore.json", ".sigstore"}
 	unverifiable     = []string{".sig", ".asc", ".gpg", ".pem", ".minisig"}
 
-	hostName     = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
-	hostedPath   = regexp.MustCompile(`^(?:/[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*)+$`)
-	plainVersion = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
-	hexRun       = regexp.MustCompile(`[0-9a-fA-F]+`)
+	hostName      = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
+	hostedPath    = regexp.MustCompile(`^(?:/[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*)+$`)
+	plainVersion  = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	words         = regexp.MustCompile(`[0-9A-Za-z]+`)
+	anyCaseSHA256 = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	anyAddress    = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s()<>"]*`)
 
 	// ErrNoChecksums means that the release has no single checksum file for the download.
 	ErrNoChecksums = errors.New("no checksum file")
 	// ErrUnverifiable means that the checksum file is signed in a way peephole cannot check.
 	ErrUnverifiable = errors.New("the checksum file has a signature peephole cannot verify")
+	// ErrHostedSignature means that the project signs a download outside GitHub.
+	ErrHostedSignature = errors.New("no signature is verified for a download outside GitHub")
+	// ErrCombined means that a release of a project with a download host has a
+	// checksum file for all its downloads.
+	ErrCombined = errors.New("a checksum file for all downloads is not compared for a download outside GitHub")
 	// ErrHost means that a configured download host cannot be used.
 	ErrHost = errors.New("invalid download host")
 	// ErrNotes means that release notes do not state one SHA-256 for a download.
@@ -204,19 +211,29 @@ func ParseHosted(address string) (host, file string, err error) {
 }
 
 // NotesSum finds the SHA-256 that release notes state for a download. A line
-// names the download when it holds the exact address with nothing before or
-// after that could belong to an address. Every such line must hold one
-// SHA-256 in lowercase hex, and all must hold the same.
+// names the download when it holds the exact address between brackets, quotes
+// or blanks. Such a line must be plain ASCII, name no other address than a
+// checksum file of the download, and hold one SHA-256 in lowercase hex that
+// stands apart from letters and digits; all such lines must hold the same.
+// The address inside a longer address is passed over, and the address written
+// in any other way is refused.
 func NotesSum(body, address string) (string, error) {
 	found := ""
 	for line := range strings.SplitSeq(strings.NewReplacer("\r\n", lineBreak, "\r", lineBreak).Replace(body), lineBreak) {
-		if !namesAddress(line, address) {
+		named, err := namesAddress(line, address)
+		if err != nil {
+			return "", err
+		}
+		if !named {
 			continue
 		}
+		if err := onlyNames(line, address); err != nil {
+			return "", err
+		}
 		sums := map[string]bool{}
-		for _, run := range hexRun.FindAllString(line, -1) {
-			if len(run) == sha256.Size*2 {
-				sums[run] = true
+		for _, word := range words.FindAllString(line, -1) {
+			if anyCaseSHA256.MatchString(word) {
+				sums[word] = true
 			}
 		}
 		if len(sums) != 1 {
@@ -235,18 +252,45 @@ func NotesSum(body, address string) (string, error) {
 	return found, nil
 }
 
-func namesAddress(line, address string) bool {
+func namesAddress(line, address string) (bool, error) {
 	const before, after = "(<\" \t", ")>\" \t"
+	named := false
 	for offset := 0; ; {
 		index := strings.Index(line[offset:], address)
 		if index < 0 {
-			return false
+			return named, nil
 		}
 		start := offset + index
 		end := start + len(address)
-		if (start == 0 || strings.IndexByte(before, line[start-1]) >= 0) && (end == len(line) || strings.IndexByte(after, line[end]) >= 0) {
-			return true
-		}
 		offset = start + 1
+		if start > 0 && continuesAddress(line[start-1], "?#") || end < len(line) && continuesAddress(line[end], "") && (letterOrDigit(line[end]) || end+1 < len(line) && continuesAddress(line[end+1], "")) {
+			continue
+		}
+		if (start > 0 && strings.IndexByte(before, line[start-1]) < 0) || (end < len(line) && strings.IndexByte(after, line[end]) < 0) {
+			return false, fmt.Errorf("%w: a line holds %s in a form that is not compared", ErrNotes, address)
+		}
+		named = true
 	}
+}
+
+func continuesAddress(char byte, more string) bool {
+	return letterOrDigit(char) || strings.IndexByte("/._+~-%=&@"+more, char) >= 0
+}
+
+func letterOrDigit(char byte) bool {
+	return char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9'
+}
+
+func onlyNames(line, address string) error {
+	for index := range len(line) {
+		if char := line[index]; char != '\t' && char < ' ' || char >= 0x7f {
+			return fmt.Errorf("%w: a line that names %s holds a character that is not plain text", ErrNotes, address)
+		}
+	}
+	for _, other := range anyAddress.FindAllString(line, -1) {
+		if other != address && !slices.Contains(ownSuffixes, strings.TrimPrefix(other, address)) {
+			return fmt.Errorf("%w: a line names %s together with another address", ErrNotes, address)
+		}
+	}
+	return nil
 }

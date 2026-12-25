@@ -218,18 +218,19 @@ func (r *reader) underImage() bool {
 }
 
 // charts notes a mapping that installs a chart: one with a chart and its
-// version, or an entry of a list of charts.
+// version, an entry of a list of charts, or any named dependency. One that is
+// vendored has no repository.
 func (r *reader) charts(values map[string]*yaml.Node, isObject bool) {
 	has := func(key string) bool { return values[key] != nil }
-	name := chartKey
-	if has(nameKey) && has(versionKey) && (has(repositoryKey) || has(repoKey)) {
+	name, isDependency := chartKey, has(nameKey) && r.inDependencies()
+	if isDependency || has(nameKey) && has(versionKey) && (has(repositoryKey) || has(repoKey)) {
 		name = nameKey
 	} else if !has(chartKey) || !has(versionKey) && !has(revisionKey) {
 		name = ""
 	}
 	if name != "" {
 		found := installation{name: values[name].Value}
-		if name == nameKey && r.inDependencies() {
+		if isDependency {
 			found.key = found.name
 			if has(aliasKey) && values[aliasKey].Value != "" {
 				found.key = values[aliasKey].Value

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -72,15 +73,19 @@ func TestAWeekThatBreaksWhilePublishedLeavesTheOthers(t *testing.T) {
 	}
 }
 
-// TestABrokenReportDoesNotEndTheProcess runs a scheduler without a publisher.
+// TestABrokenReportDoesNotEndTheProcess runs a scheduler without a publisher
+// for one tick and a half on a simulated clock.
 func TestABrokenReportDoesNotEndTheProcess(t *testing.T) {
 	t.Parallel()
 
-	var log bytes.Buffer
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	(&report.Scheduler{Logger: slog.New(slog.NewTextHandler(&log, nil)), Tick: time.Millisecond}).Run(ctx)
-	if strings.Count(log.String(), "weekly report") < 2 {
-		t.Errorf("log = %s", log.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const tick = time.Minute
+		var log bytes.Buffer
+		ctx, cancel := context.WithTimeout(t.Context(), tick+tick/2)
+		defer cancel()
+		(&report.Scheduler{Logger: slog.New(slog.NewTextHandler(&log, nil)), Tick: tick}).Run(ctx)
+		if strings.Count(log.String(), "weekly report") != 2 {
+			t.Errorf("log = %s", log.String())
+		}
+	})
 }

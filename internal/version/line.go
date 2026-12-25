@@ -25,6 +25,8 @@ var digits = regexp.MustCompile(`\d+`)
 
 var twoNumbersOrMore = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
 
+var pieces = regexp.MustCompile(`[^-+._]+`)
+
 const anyNumber = "0"
 
 // line is what versions of the same release line share: how they start, how
@@ -138,18 +140,21 @@ func NewerInLine(current string, tags []string) []string {
 	return highestFirst(above(own, from, tags))
 }
 
-// NewerWithOtherSuffixNumbers returns the tags that are a higher release than
-// current and differ from its line only in the numbers of the suffix, such as
-// 1.2.4-alpine3.23 for 1.2.3-alpine3.22, if no tag of the line itself is as
-// high. So the line ended there and went on with other numbers. The words of
-// the suffix and what stands between them have to be the same, and Classify
-// has to call the tag an update: no number of the suffix is lower, except for
-// a build revision, which may start again. The same release with other
-// numbers, such as 1.2.3-alpine3.23, is not newer, and nothing is newer than a
-// pre-release. A tag of two numbers has nothing newer where NewerInLine has
-// nothing for it because of another tag. The highest release comes first, and of one
-// release the suffix with the lowest numbers. All tags of the image have to be
-// given at once.
+// NewerWithOtherSuffixNumbers returns the tags that are newer than current
+// and differ from its line only in the numbers of the suffix. There are two
+// kinds. One is a higher release, such as 1.2.4-alpine3.23 for
+// 1.2.3-alpine3.22, if no tag of the line itself is as high. So the line ended
+// there and went on with other numbers. The other is a later build of the
+// release of current, such as 1.2.3-r6 for 1.2.3-r5, if no tag of the line is
+// higher: the same numbers, and a suffix in which only build revisions differ.
+// The words of the suffix and what stands between them have to be the same,
+// and Classify has to call the tag an update: no number of the suffix is
+// lower, except for a build revision, which may start again. The same release
+// with any other number changed, such as 1.2.3-alpine3.23, is not newer, and
+// nothing is newer than a pre-release. A tag of two numbers has nothing newer
+// where NewerInLine has nothing for it because of another tag. The highest
+// release comes first, and of one release the suffix with the lowest numbers.
+// All tags of the image have to be given at once.
 func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 	own, from, found := lineOf(current)
 	if !found || from.Prerelease() || showsMove(current, own, from, tags) {
@@ -166,10 +171,14 @@ func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 				highest = parsed
 			}
 		case other.withAnyNumbers() == shape && Classify(current, tag) != Unknown:
-			others = append(others, release{tag, parsed})
+			others = append(others, release{tag, parsed, other})
 		}
 	}
-	others = slices.DeleteFunc(others, func(other release) bool { return other.parsed.Compare(highest) <= 0 })
+	laterBuilds := own.withAnyBuild()
+	others = slices.DeleteFunc(others, func(other release) bool {
+		order := other.parsed.Compare(highest)
+		return order < 0 || order == 0 && (from.Compare(highest) < 0 || other.line.withAnyBuild() != laterBuilds)
+	})
 	slices.SortFunc(others, func(first, second release) int {
 		return cmp.Or(second.parsed.Compare(first.parsed), first.parsed.compareSuffix(second.parsed), strings.Compare(first.tag, second.tag))
 	})
@@ -179,6 +188,18 @@ func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
 // withAnyNumbers is the line without the numbers of its suffix.
 func (l line) withAnyNumbers() line {
 	l.suffix = digits.ReplaceAllString(l.suffix, anyNumber)
+	return l
+}
+
+// withAnyBuild is the line without the numbers of the build revisions in its
+// suffix, such as that of r5 or k3s1. Every other character stays.
+func (l line) withAnyBuild() line {
+	l.suffix = pieces.ReplaceAllStringFunc(l.suffix, func(piece string) string {
+		if match := revision.FindStringSubmatch(piece); match != nil {
+			return match[1] + anyNumber
+		}
+		return piece
+	})
 	return l
 }
 
@@ -226,13 +247,14 @@ func (l line) longer(current Version) line {
 type release struct {
 	tag    string
 	parsed Version
+	line   line
 }
 
 func above(wanted line, from Version, tags []string) []release {
 	var higher []release
 	for _, tag := range tags {
 		if other, parsed, valid := lineOf(tag); valid && other == wanted && parsed.Compare(from) > 0 {
-			higher = append(higher, release{tag, parsed})
+			higher = append(higher, release{tag, parsed, other})
 		}
 	}
 	return higher

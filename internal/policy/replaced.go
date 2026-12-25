@@ -80,7 +80,7 @@ func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) 
 		text += ", once it has soaked"
 	}
 	if highest.OtherSuffix {
-		text += "; " + otherSuffix(update)
+		text += "; " + otherSuffix(update, highest)
 	}
 	return text
 }

@@ -148,8 +148,8 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 	}
 }
 
-// keepOtherSuffixes adds the higher releases whose suffix has other numbers,
-// behind those of the line, and their lines. A tag of two numbers with a
+// keepOtherSuffixes adds the higher releases and the later builds whose suffix
+// has other numbers, behind those of the line, and their lines. A tag of two numbers with a
 // longer release has none, whether it moves with that or is apart from it.
 func keepOtherSuffixes(current string, listed []string, release *facts.Release) {
 	if !release.TagsListed {

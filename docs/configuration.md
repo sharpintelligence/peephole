@@ -145,6 +145,24 @@ The database, or whatever answered in its place, returned a record that is in it
 
 The `ERROR` record is logged once for each key and each version asked for, with the record that came back in `proof`. After 16 versions since the start, one record with the message `further records of another version are not logged` follows, and the warnings of later ones end in `the log has the proof of earlier ones only`.
 
+#### When the Go vulnerability database went back
+
+The table `vulnerability_database_states` holds the time of the last change of the [Go vulnerability database](architecture.md#go-modules) in the newest state that peephole has used. The time only moves forward. If the database gives an earlier one, every Go update is held with the reason `the Go vulnerability database is older than the one that answered before`, and the warning `facts are incomplete` has both times in `error`.
+
+Usually an older copy answered, and the hold ends by itself when a current one does. A restart does not end it. If it lasts, compare the time in `https://vuln.go.dev/index/db.json`, fetched from another network, with the saved one:
+
+```sql
+SELECT address, modified, saved_at FROM vulnerability_database_states;
+```
+
+If the other network gets the saved time or a later one, peephole is served an old copy: look for a cache or proxy in between. Only if the database itself has gone back for good, delete the saved time:
+
+```sql
+DELETE FROM vulnerability_database_states WHERE address = 'https://vuln.go.dev';
+```
+
+peephole then accepts whatever state the database gives next, as it did at its first start, and an old copy can lack the newest vulnerabilities. No restart is needed.
+
 1. Keep the log records with the proof.
 2. Rule out a cause of your own: something between peephole and the checksum database that answers one address with the content of another, such as a cache.
 3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).

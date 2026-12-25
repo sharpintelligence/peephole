@@ -200,7 +200,9 @@ The database is asked at every check, and says when it last changed. That can be
 - the database gives no time of its last change, or one in the future,
 - the newest entry in its list of modules is not of that time, so the list is of another state,
 - an entry that is opened is of another time than the list gives for it,
-- or the time is earlier than one this peephole has used since it started, so an older copy answered.
+- or the time is earlier than the newest one peephole has used, so an older copy answered. That time is in peephole's own database, so it also counts after a restart and for every replica.
+
+If peephole cannot read or save that time, the updates are left unscanned as well. What to do if the database really went back is described [with peephole's database](configuration.md#when-the-go-vulnerability-database-went-back).
 
 **A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every module that moves. It reads them for a module whose path begins with `github.com/owner/name`, from the GitHub releases of that repository. On github.com that is where the go command itself fetches such a module, so nothing is looked up or guessed. With a `github.api_url` other than `https://api.github.com`, such as GitHub Enterprise Server, `owner/name` is another repository, which anyone on that server could have created, so no release notes of a module are read there. A module in a directory of the repository, such as `github.com/acme/lib/sub`, has its own tags, `sub/v1.2.3`, and only releases on those tags count. A major version at the end of the path (`/v2`) belongs to neither the repository nor the directory.
 

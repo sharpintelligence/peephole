@@ -255,17 +255,44 @@ The branch matters because **GitHub shows a commit that exists only in a fork as
 
 The soak starts when peephole first saw the tag point to this commit, or at the date of the GitHub release if that is later. A release that was replaced within 72 hours by another patch release is treated as for every other update.
 
-**What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a pinned action inside, a name. Only this may differ:
+**What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a name, and an action inside that is not pinned as described [below](#pins-inside-a-composite-action). Only this may differ:
 
 - the description of the action, or of an input or output that both versions declare,
 - new inputs of an action that runs on Node.js before and after, if nothing else differs. Such an input must be optional, have a plain name (letters, digits, `-` and `_`) and no `${{` in its default. The variable a runner makes of its name must not be the one of another input, or of anything your workflow sets,
-- the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner.
+- the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner,
+- the commit of an action that a composite action pins in one of its own steps, if that pin is checked as an update of its own.
 
 A new input of a Docker or composite action always needs a person, because the image or a step may already read it. An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
 
-As a consequence, actions that name the version of the tool they install as a default, and composite actions that move an inner pin, always need a person.
+As a consequence, actions that name the version of the tool they install as a default always need a person.
 
-A reviewer gets as facts: the new inputs, what each workflow sets, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
+### Pins inside a composite action
+
+A composite action often runs other actions, and a new version of it often does nothing but move one of them:
+
+```yaml
+runs:
+  using: composite
+  steps:
+    - uses: acme/attest@89abcdef0123456789abcdef0123456789abcdef # v2.0.1
+```
+
+peephole reads the steps of such a definition as it reads the steps of a workflow. A moved pin counts under the same conditions: the same action before and after, a full commit hash, a full version and nothing else in the comment behind it, and no step key peephole does not know. That list is the one for workflows, so a step with `shell` or `working-directory` beside `uses` does not count. The definition may have no anchor, alias or merge key.
+
+**Each such pin becomes an update of its own**, listed as `acme/attest inside acme/tools`. Every check on this page that looks at an action looks at it too: its tag, its branch, the old version, a moved tag, the repository behind the name, the soak, the advisories and its own definition. It needs [a rule of its own](configuration.md#policyyaml), and `never_approve_packages` applies to it. The action around it is then compared with these pins put into its old definition, and everything else must still be the same. So the change can be approved only if the action around it and every pin inside pass.
+
+Still for a person, with the reason `action-differs` for the action around it:
+
+- a pin that does not meet the conditions above, such as a tag, a branch, a `docker://` image, a missing version comment or another action in its place,
+- a step that was added or removed, and anything else that differs beside the pin,
+- more than 10 moved pins in one action,
+- a pin that an inner action moves in turn. Only one level is followed.
+
+An inner action is never allowed a new input: any difference in its own definition apart from descriptions and its own version needs a person, because it is the action around it that sets its inputs, not your workflow. That also holds for an action that a step of your workflow names and another updated action runs inside.
+
+If two updated actions move the same inner pin, it is one update, listed inside the first of them. If a step of your workflow moves it too, it is the update of that step. Either way the update counts for every workflow that reaches the pin: its rule must allow the workflows of each action that moves it, together with the workflows that name it. No file of your repository names an inner action, so nothing is searched for its old version, and a merge of it is not remembered as [a merge of that update](merging.md): another action can bring the same pin again.
+
+A reviewer gets as facts: the new inputs, what each workflow sets, for an action inside another the step that runs it, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
 
 **Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so GitHub is not told which ones you use. It also asks which repository each listed name leads to today, so an entry under an earlier name of an action counts. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. An entry whose versions cannot be read counts as new. Without an answer the update is held.
 
@@ -301,6 +328,7 @@ A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, ha
 ### Actions and Go modules
 
 - **An action** is compared by the version in its comment, such as `v5.6.0`. Tags such as `v5` and `v5.6` move and are no release. A tag that its publisher marks as a pre-release on GitHub is none either. If the line has any release on GitHub, a tag without one is no release: often its release failed, and the next number replaced it. A `v` in front does not matter, so `1.2.5` is newer than `v1.2.4`. [`two_number_tags_move`](configuration.md#policyyaml) is never needed for an action, because a comment such as `# v4.1` [needs a person](#github-actions) anyway. Its age counts from the date of the release on GitHub. A tag without a release has none.
+- **An action inside another** is never held for a newer release, and a missing list of its tags does not hold either. The action around it chose the version, and an update bot cannot change that. A release that was replaced quickly, a pre-release and a new advisory hold it as they hold every action.
 - **A Go module** is held only if `go.mod` requires it without `// indirect` and no other module of the same change requires exactly the new version. Otherwise that module, or the others in the build, chose the version. It is the lowest they accept, so it is nearly always behind the newest one, and an update bot cannot change that. Modules that require each other do not count as chosen by one another. A module that [is never built](configuration.md#modules-that-are-not-built) does not count either, and a version that its author retracted is not newer. Neither is one whose own `go.mod` names another path, because the module was renamed and the go command refuses it. A version without a tag has no line. The age of a newer version counts from the date its publisher gives it.
 
 Such a date is only a claim. For a Go module it is the date of the commit, which can be months before its tag. The time a registry received the content is no claim, but a tag can be older or younger than its content. So what peephole saw limits both: a release is never older than the last list without it, and never younger than the first list with it. At the first look at a line only the second limit exists, so a release dated in the future counts as new then and holds after two soaks. For the advice which version to take instead it does not count: that release has to soak first.

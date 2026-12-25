@@ -58,3 +58,46 @@ func TestLongListsFromActionsAreReported(t *testing.T) {
 		}
 	}
 }
+
+func TestAnActionInsideAnotherIsToldApart(t *testing.T) {
+	t.Parallel()
+
+	outer := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4", NewDigest: "new", Files: []string{"ci.yml"}}
+	inner := facts.Update{
+		Datasource: facts.GitHubActions, Package: "acme/attest", OldVersion: "v2.0.0", OldDigest: "a", NewVersion: "v2.0.1", NewDigest: "b", Files: []string{"ci.yml"},
+		Release: facts.Release{Newer: []facts.NewerTag{{Version: "v2.0.2"}}}, Inside: &facts.InnerUse{Action: "acme/tools", Commit: "new", Step: 2, Line: 14},
+	}
+	const explained, unsearched, exception = `An action that the update lists as "inside" another one`, "It has not searched for an action that is inside another one.", "and apart from the commit of an action that it runs in one of its own steps"
+	for name, test := range map[string]struct {
+		updates []facts.Update
+		line    string
+	}{
+		"beside the action around it":       {[]facts.Update{{Datasource: facts.Container, Package: "web"}, outer, inner}, "action 3: github-actions acme/attest: v2.0.0 a -> v2.0.1 b inside action 2, as step 3 of its definition\n"},
+		"the action around it is not there": {[]facts.Update{inner}, "action 1: github-actions acme/attest: v2.0.0 a -> v2.0.1 b inside acme/tools, as step 3 of its definition\n"},
+		"another commit of the action around it": {
+			[]facts.Update{{Datasource: facts.GitHubActions, Package: "acme/tools", NewDigest: "other"}, inner}, "action 2: github-actions acme/attest: v2.0.0 a -> v2.0.1 b inside acme/tools, as step 3 of its definition\n",
+		},
+		"no action is inside another": {[]facts.Update{outer}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bundle, err := newBundle(facts.Snapshot{Updates: test.updates}, review.Material{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, prompt := range bundle.Questions {
+				text, isInner := prompt.Text, test.line != ""
+				if strings.Contains(text, test.line) != isInner && isInner || strings.Contains(text, explained) != isInner || strings.Contains(text, exception) != isInner {
+					t.Errorf("%s:\n%s", prompt.Question, text)
+				}
+				if searched := strings.Contains(text, unsearched); searched != (isInner && prompt.Question == review.CompanionPins) {
+					t.Errorf("%s says what was searched: %t", prompt.Question, searched)
+				}
+				if strings.Contains(text, "v2.0.2") || strings.Contains(text, " in ci.yml\n") == isInner && len(test.updates) == 1 {
+					t.Errorf("%s:\n%s", prompt.Question, text)
+				}
+			}
+		})
+	}
+}

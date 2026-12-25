@@ -105,7 +105,7 @@ func (c *Controller) afterRequests(ctx context.Context, decision policy.Decision
 		}
 		notMerged = last.ID
 	}
-	for _, update := range snapshot.Updates {
+	for _, update := range facts.NamedByChange(snapshot.Updates) {
 		number, unsettled, err := c.options.Merging.Log.MergedBefore(ctx, snapshot.Subject, update)
 		switch {
 		case err != nil:
@@ -168,7 +168,7 @@ func (c *Controller) ask(ctx context.Context, made conclusion) (conclusion, erro
 		return made, errors.New("there is no comment that shows the approval, so nothing was asked")
 	}
 	log := []any{"repository", subject.Repository, "number", subject.Number, "head", request.HeadSHA, "base", request.BaseSHA, "decision", made.number, "migration", request.Migration}
-	attempt, err := c.options.Merging.Log.AuthoriseMerge(ctx, made.lease, made.number, subject.BaseBranch, request, made.snapshot.Updates, made.notMerged)
+	attempt, err := c.options.Merging.Log.AuthoriseMerge(ctx, made.lease, made.number, subject.BaseBranch, request, facts.NamedByChange(made.snapshot.Updates), made.notMerged)
 	if errors.Is(err, store.ErrUnsettled) {
 		c.options.Logger.InfoContext(ctx, "merge not asked for yet", append(log, "reason", err.Error())...)
 		return made, nil

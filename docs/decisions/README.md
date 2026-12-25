@@ -14,6 +14,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0006](0006-plain-http-reaches-a-report-webhook-only-inside-the-cluster.md) | Plain http reaches a report webhook only inside the cluster | Accepted | 2026-12-23 |
 | [0007](0007-lock-files-are-compared-with-the-registry.md) | Lock files are compared with their old text and with the registry | Proposed | 2026-12-24 |
 | [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) | A download host belongs to a project when configuration names it and the project's release notes name the file | Accepted | 2026-12-24 |
+| [0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md) | A pin inside a composite action is an update of its own | Accepted | 2026-12-24 |
 
 ## When to write one
 

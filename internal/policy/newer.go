@@ -25,7 +25,8 @@ func (p *Policy) SettleTags(snapshot *facts.Snapshot) {
 // proposes a release and the soak together. Before that, a bot that waits could
 // not have done better: nearly every release of a busy project has a successor
 // that is older than the soak. If nobody knows since when it is there, it is
-// old. A module whose version others choose does not count.
+// old. A module whose version others choose does not count, and neither does
+// an action that another one pins inside: the bot cannot propose a newer one.
 func (e examination) newerRelease() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {

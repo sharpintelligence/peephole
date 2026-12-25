@@ -21,7 +21,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 4
+	QuestionsVersion = 5
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -36,10 +36,10 @@ const (
 	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
 )
 
-//go:embed questions/v4/*.md.tmpl
+//go:embed questions/v5/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v4/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v5/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -438,6 +438,7 @@ type promptData struct {
 	Newer      string
 	Images     bool
 	Actions    bool
+	Inner      bool
 	Modules    bool
 	Settings   bool
 	NotHere    bool
@@ -466,6 +467,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
 	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
 	data.Images = !data.Actions && !data.Modules || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
 	data.nouns = nounsOf(data.Images, data.Actions, data.Modules)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
@@ -601,17 +603,34 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for index, update := range snapshot.Updates {
-		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", nounOf(update), index+1, update.Datasource, update.Package,
-			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
+		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s %s\n", nounOf(update), index+1, update.Datasource, update.Package,
+			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, placeOf(snapshot, update))
 	}
 	return text.String()
 }
 
-// describeNewer names the newest release of the line of each update that is not at it.
+// placeOf says where an update stands: in files of the repository, or inside
+// another action of the same change.
+func placeOf(snapshot facts.Snapshot, update facts.Update) string {
+	inner := update.Inside
+	if inner == nil {
+		return "in " + strings.Join(update.Files, ", ")
+	}
+	around := inner.Action
+	if index := slices.IndexFunc(snapshot.Updates, func(other facts.Update) bool {
+		return other.Inside == nil && other.Package == inner.Action && other.NewDigest == inner.Commit
+	}); index >= 0 {
+		around = fmt.Sprintf("%s %d", nounOf(snapshot.Updates[index]), index+1)
+	}
+	return fmt.Sprintf("inside %s, as step %d of its definition", around, inner.Step+1)
+}
+
+// describeNewer names the newest release of the line of each update that is
+// not at it. An action inside another is left out: nobody here can move it.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
-		if len(update.Release.Newer) > 0 {
+		if len(update.Release.Newer) > 0 && update.Inside == nil {
 			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
 		}
 	}

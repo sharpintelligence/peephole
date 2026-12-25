@@ -47,3 +47,22 @@ func TestRenderActions(t *testing.T) {
 		t.Errorf("the lists are not limited:\n%s", text)
 	}
 }
+
+func TestAnActionInsideAnotherSaysWhichOne(t *testing.T) {
+	t.Parallel()
+
+	outer := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", OldVersion: "v1.2.3", NewVersion: "v1.2.4", NewDigest: "new", Kind: "patch", Action: &facts.ActionChange{Branch: "main"}}
+	inner := facts.Update{
+		Datasource: facts.GitHubActions, Package: "acme/attest", OldVersion: "v2.0.0", NewVersion: "v2.0.1", NewDigest: "inner", Kind: "patch",
+		Action: &facts.ActionChange{Branch: "main"}, Inside: &facts.InnerUse{Action: "acme/tools` @maintainer", Commit: "new", Step: 2},
+	}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Updates: []facts.Update{outer, inner}}).Numbered(1)
+	for _, want := range []string{
+		"- `acme/tools` `v1.2.3` to `v1.2.4` (github-actions, patch, ", "- `acme/attest` inside `acme/tools' @maintainer` `v2.0.0` to `v2.0.1` (github-actions, patch, ",
+		"- `acme/tools`, commit `new` on branch `main`\n", "- `acme/attest` inside `acme/tools' @maintainer`, commit `inner` on branch `main`\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in\n%s", want, text)
+		}
+	}
+}

@@ -225,7 +225,7 @@ Most pull requests of an update bot move at least one module of another host, so
 - is on a host that is an IP address, has no dot, or ends in `.internal`, `.local`, `.lan`, `.corp`, `.home`, `.intranet`, `.localdomain`, `.localhost` or `.private`,
 - or is the module of the repository itself.
 
-If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module, and the `package-file` reason for `go.mod`, `go.sum`, `go.work` and `go.work.sum` says that a rule with `datasources: [go]` turns the check on.
+If one is anywhere in the graph, the pull request needs a person. peephole cannot recognise other private modules, so **list them before a rule names `go`**. Until a rule does, no service is asked about any module, and the `package-file` reason for `go.mod`, `go.sum`, `go.work` and `go.work.sum` says that a rule with `datasources: [go]` turns the check on, and to list private modules first.
 
 These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a graph of more than 10,000 modules; a `go.mod` file of a module of more than 1 MB; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll. If one says that a version does not exist, a person is needed, and peephole asks again at the next poll, because a very new version can be missing for a while.
 

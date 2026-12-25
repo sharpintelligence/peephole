@@ -421,7 +421,7 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 		anyPackageFile = "no check covers package manifests and lock files yet"
 		questions      = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
 		lockFile       = "no check covers this lock file yet: " + questions
-		goModule       = "not checked, because no rule for this repository names go: a rule with datasources: [go] turns on the check of go.mod and go.sum"
+		goModule       = "not checked, because no rule for this repository names go: a rule with datasources: [go] turns on the check of go.mod and go.sum; list private modules in go.private_modules first"
 		pythonLock     = "not checked, because no rule for this repository names pypi: a rule with datasources: [pypi] turns its check on. Until then " + questions
 	)
 	for wording, files := range map[string][]string{
@@ -436,7 +436,7 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 			"Podfile.lock", "stack.yaml.lock", "mise.lock", "flake.lock", ".terraform.lock.hcl",
 		},
 		goModule: {"go.mod", "go.sum", "services/api/go.sum"},
-		goModule + ", but a repository with a go.work file needs a person all the same": {"go.work", "tools/go.work.sum"},
+		goModule + "; a repository with a go.work file needs a person all the same": {"go.work", "tools/go.work.sum"},
 		pythonLock: {"uv.lock", "services/api/uv.lock"},
 	} {
 		for _, file := range files {

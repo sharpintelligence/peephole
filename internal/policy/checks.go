@@ -200,7 +200,7 @@ var (
 
 const (
 	lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
-	goCheck           = "turns on the check of go.mod and go.sum"
+	goCheck           = "turns on the check of go.mod and go.sum; list private modules in go.private_modules first"
 )
 
 // checksByRule has the files whose check runs only where a rule names the
@@ -211,8 +211,8 @@ var checksByRule = map[string]struct {
 }{
 	"go.mod":      {facts.Go, goCheck},
 	"go.sum":      {facts.Go, goCheck},
-	"go.work":     {facts.Go, goCheck + ", but a repository with a go.work file needs a person all the same"},
-	"go.work.sum": {facts.Go, goCheck + ", but a repository with a go.work file needs a person all the same"},
+	"go.work":     {facts.Go, goCheck + "; a repository with a go.work file needs a person all the same"},
+	"go.work.sum": {facts.Go, goCheck + "; a repository with a go.work file needs a person all the same"},
 	"uv.lock":     {facts.PyPI, "turns its check on. Until then " + lockFileQuestions},
 }
 

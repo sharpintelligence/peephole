@@ -37,13 +37,15 @@ const (
 	listShared   = 5 * time.Minute
 	maxKeptBytes = 64 << 20
 
-	isMirror    = "the registry is a mirror, which lists only a part of what it serves"
-	isPartial   = "the list lacks the tag that the registry has just served"
-	isTooSlow   = "the list took too long"
-	isTooLong   = "the list is too long"
-	isUnusable  = "the registry gave no usable list"
-	isTooMany   = "the list has too many newer releases"
-	isNotGiving = "the registry does not give a list"
+	isMirror     = "the registry is a mirror, which lists only a part of what it serves"
+	isPartial    = "the list lacks the tag that the registry has just served"
+	isTooSlow    = "the list took too long"
+	isTooLong    = "the list is too long"
+	isUnusable   = "the registry gave no usable list"
+	isTooMany    = "the list has too many newer releases"
+	isNotGiving  = "the registry does not give a list"
+	isNotServed  = "the list names a tag that the registry does not serve"
+	isUncompared = "the registry does not let the content of two of its tags be compared"
 )
 
 // mirrors are public pull-through caches. They list what they have fetched so far.
@@ -102,6 +104,9 @@ func (m *manifestReader) addNewer(ctx context.Context, current string, maxAge ti
 		return failure
 	}
 	keepNewer(current, list.tags, release)
+	if err := m.tellApart(ctx, current, list.tags, release); err != nil {
+		return err
+	}
 	if !datesUploads(m.image.registry) {
 		return nil
 	}
@@ -136,6 +141,48 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 	for _, name := range names {
 		release.Newer = append(release.Newer, facts.NewerTag{Version: name})
 	}
+}
+
+// tellApart settles what the list cannot: whether a tag of two numbers moves
+// with the highest tag that has one number more. It does if both serve the
+// same content. Otherwise that tag, the others like it and the higher releases
+// of the line are newer. A list that names a tag the registry does not serve
+// is not complete, and content that cannot be compared says nothing.
+func (m *manifestReader) tellApart(ctx context.Context, current string, listed []string, release *facts.Release) error {
+	longer := version.LongerRelease(current, listed)
+	if !release.TagsListed || longer == "" {
+		return nil
+	}
+	header, _, err := m.read(ctx, http.MethodHead, longer)
+	if errors.Is(err, errMissing) {
+		unlist(release, isNotServed)
+		return nil
+	}
+	same := false
+	if err == nil {
+		same, err = m.sameContent(ctx, release.ServedDigest, header.Get(digestHeader))
+	}
+	names := version.NewerBeside(current, listed)
+	switch {
+	case errors.Is(err, errMissing), errors.Is(err, errUnsupported):
+		unlist(release, isUncompared)
+	case err != nil:
+		return err
+	case same:
+	case len(names) > maxNewer:
+		unlist(release, isTooMany)
+	default:
+		release.ApartFrom = longer
+		release.LineTags = append(release.LineTags, version.InLine(longer, listed)...)
+		for _, name := range names {
+			release.Newer = append(release.Newer, facts.NewerTag{Version: name})
+		}
+	}
+	return nil
+}
+
+func unlist(release *facts.Release, why string) {
+	release.TagsListed, release.TagsUnlisted, release.LineTags, release.Newer = false, why, nil, nil
 }
 
 // list returns the list of the image, from an answer no older than maxAge. It

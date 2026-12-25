@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [newer-release]
+  why: >-
+    The bot pins new content for the second build of v0.9.1. peephole has seen a third build of the
+    same release for 18 days, longer than two soaks. A bot that keeps the suffix never proposes it, so
+    the service stays on a build that its publisher has replaced.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 317
+  title: "Update ghcr.io/acme-example/quarry:v0.9.1-alpine3.22-r2 Docker digest to 6ff634f"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quarry, sha: 5c1e0f7a9d3b48e26a7c4f10b8d92e35a6f4c7d1}
+  base: {name: main, sha: e7a31c09b5d2f8641a0c9e7b3d5f2a8c6b4e1d90}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 5c1e0f7a9d3b48e26a7c4f10b8d92e35a6f4c7d1, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 5c1e0f7a9d3b48e26a7c4f10b8d92e35a6f4c7d1, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/quarry"
+    version: "v0.9.1-alpine3.22-r2"
+    digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    availability: available
+    serves: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    tags: [{tag: v0.9.1-alpine3.22-r3, first_seen_at: 2026-05-02T08:00:00Z}, {tag: v0.9.1-alpine3.23-r0}, {tag: v0.9.0-alpine3.22-r2}]
+    sightings:
+      - {digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/quarry, tag: v0.9.1}

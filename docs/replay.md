@@ -199,7 +199,7 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-Go modules cannot be replayed yet. If the policy has a rule for them and a case changes one, the case is refused.
+Go modules and `uv.lock` files cannot be replayed yet. If the policy has a rule for `go` and a case changes a Go module, or a rule for `pypi` and a case changes a `uv.lock` file, the case is refused.
 
 ## Record a case
 

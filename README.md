@@ -10,7 +10,7 @@ Reviews dependency update pull requests and decides which are safe to merge.
 
 Early, and in shadow mode by default. `peephole serve` watches repositories, checks every open pull request of the update bot, records a decision with its evidence, and can report it in one comment. It merges nothing unless you [switch merging on](docs/merging.md), and then it asks doorstep to do it. If you [switch fixes on](docs/fixes.md), it opens pull requests from branches of its own for updates that left a checksum behind, for a person to merge.
 
-Container images pinned by tag and digest in deployment manifests, Compose files and Dockerfiles can be approved, and Go modules and GitHub Actions pinned by commit if a rule names them. Changes to other package manifests and lock files, chart versions, anything else in CI workflows, secrets and everything else go to a person, because no check covers them yet.
+Container images pinned by tag and digest in deployment manifests, Compose files and Dockerfiles can be approved, and Go modules and GitHub Actions pinned by commit if a rule names them. The packages that a `uv.lock` file moves are compared with pypi.org if a rule names them, and still go to a person wherever a reviewer is asked, because their release notes are not collected yet. Changes to other package manifests and lock files, chart versions, anything else in CI workflows, secrets and everything else go to a person, because no check covers them yet.
 
 A [runner](docs/runners.md) can have any program or model review an update. Until one is connected, every decision is "hold" or "needs a person". The comment lists each reason, so you can see what else stands in the way.
 

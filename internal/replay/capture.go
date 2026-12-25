@@ -103,7 +103,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment)
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -501,6 +501,10 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 	}
 	if update.Datasource == facts.Helm {
 		r.gap("the default images of the chart %s are not recorded; add chart with those of the old and the new version", name)
+	}
+	if release.ApartFrom != "" {
+		r.gap("%s does not serve the content of %s today; add that to tags and as apart_from if it was so then", name, release.ApartFrom)
+		release.ApartFrom = ""
 	}
 	if len(release.Newer) > 0 {
 		r.gap("the registry has %s today, which is newer than %s; add it to tags if it was there", release.Newer[0].Version, name)

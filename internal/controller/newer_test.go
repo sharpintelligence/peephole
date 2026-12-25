@@ -122,3 +122,52 @@ func TestALineIsRememberedForTheNextUpdate(t *testing.T) {
 		t.Errorf("a newer release that was always there: %+v", got)
 	}
 }
+
+// TestATagOfTwoNumbersIsHeldOnlyWhileItIsApartFromItsLongerRelease has a
+// publisher who pushes 3.10.1 before 3.10 follows, or instead of it.
+func TestATagOfTwoNumbersIsHeldOnlyWhileItIsApartFromItsLongerRelease(t *testing.T) {
+	t.Parallel()
+
+	story := newTagStory(t)
+	story.Push(newBuild, "3.10")
+	for path, text := range story.gitHub.contents {
+		story.gitHub.contents[path] = strings.NewReplacer(":1.2.3@", ":3.10@", ":"+webTag+"@", ":3.10@").Replace(text)
+	}
+	story.gitHub.pulls[0].Title = "Update web to 3.10"
+	type dates struct {
+		first  time.Time
+		absent *time.Time
+	}
+	var seen []dates
+	for _, step := range []struct {
+		name, longer string
+		held         bool
+	}{
+		{"no longer release", "", false},
+		{"a longer release with other content", nextBuild, true},
+		{"the same content", newBuild, false},
+		{"other content again", nextBuild, true},
+	} {
+		if step.longer != "" {
+			story.Push(step.longer, "3.10.1")
+		}
+		if got := story.poll(); strings.Contains(got.codes, string(policy.NewerRelease)) != step.held {
+			t.Errorf("%s: %+v", step.name, got)
+		}
+		if step.held {
+			var at dates
+			if err := story.pool.QueryRow(t.Context(), `SELECT first_seen_at, absent_at FROM listed_tags WHERE tag = '3.10.1'`).Scan(&at.first, &at.absent); err != nil {
+				t.Fatal(err)
+			}
+			seen = append(seen, at)
+		}
+		story.passed += upstream.PollAnswerAge
+	}
+	if len(seen) != 2 || !seen[0].first.Equal(seen[1].first) || seen[0].absent != nil || seen[1].absent != nil {
+		t.Errorf("what peephole saw of the longer release changed: %+v", seen)
+	}
+	var detail string
+	if err := story.pool.QueryRow(t.Context(), `SELECT reason->>'detail' FROM decisions, jsonb_array_elements(reasons) AS reason WHERE reason->>'code' = $1 ORDER BY id DESC LIMIT 1`, policy.NewerRelease).Scan(&detail); err != nil || !strings.Contains(detail, "3.10 does not serve the content of 3.10.1, so it does not move with it") {
+		t.Errorf("detail = %q, %v", detail, err)
+	}
+}

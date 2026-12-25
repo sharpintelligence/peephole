@@ -2,6 +2,7 @@ package gomodule
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	goversion "go/version"
 	"maps"
@@ -115,16 +116,12 @@ func (a analysis) readDependency(ctx context.Context, version module.Version, su
 	if want == "" {
 		return dependency{}, refuse("go.sum has no hash of the go.mod file of %s, which the build reads", version)
 	}
-	content, err := a.client.ModuleFile(ctx, version)
+	content, err := a.client.moduleFile(ctx, version, want)
+	if errors.Is(err, errOtherModuleFile) {
+		return dependency{}, refuse("the go.mod file of %s is not the one go.sum names", version)
+	}
 	if err != nil {
 		return dependency{}, fmt.Errorf("read the go.mod file of %s: %w", version, err)
-	}
-	got, err := hashModuleFile(content)
-	if err != nil {
-		return dependency{}, err
-	}
-	if got != want {
-		return dependency{}, refuse("the go.mod file of %s is not the one go.sum names", version)
 	}
 	return parseDependency(version, content)
 }

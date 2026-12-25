@@ -1,4 +1,4 @@
-# 0009: Release notes come from a host other than GitHub only when the policy names it
+# 0010: Release notes come from a host other than GitHub only when the policy names it
 
 - Status: Accepted
 - Date: 2026-12-24

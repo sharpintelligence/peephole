@@ -3,9 +3,12 @@ package pinfix
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/safetext"
 )
@@ -48,30 +51,43 @@ type Planner struct {
 	Rules    map[string][]Rule
 }
 
-type format struct {
-	find    func(before, after []byte) ([]Stale, error)
-	rewrite func(content []byte, sums map[int]string) ([]byte, error)
+// RulesFor returns the rules configured for a repository, whose name is
+// compared without regard to case.
+func RulesFor(rules map[string][]Rule, repository string) []Rule {
+	var found []Rule
+	for _, configured := range slices.Sorted(maps.Keys(rules)) {
+		if strings.EqualFold(configured, repository) {
+			found = append(found, rules[configured]...)
+		}
+	}
+	return found
 }
 
-func (p Planner) format(repository, name string) (format, bool) {
+// LeftBehind compares one modified file before and after an update and
+// returns each version that moved while every SHA-256 paired with it stayed.
+// A Dockerfile is read by Find. A YAML file is read by FindYAML, with the
+// rules that name it, and only when a line the patch adds mentions a version.
+// Any other file has none.
+func LeftBehind(name, patch string, before, after []byte, rules []Rule) ([]Stale, error) {
 	switch {
+	case !reads(name, patch):
+		return nil, nil
 	case Dockerfile(name):
-		return format{find: func(before, after []byte) ([]Stale, error) { return Find(name, before, after) }, rewrite: Rewrite}, true
-	case YAMLFile(name):
-		var rules []Rule
-		for configured, listed := range p.Rules {
-			if !strings.EqualFold(configured, repository) {
-				continue
-			}
-			for _, rule := range listed {
-				if rule.File == name {
-					rules = append(rules, rule)
-				}
-			}
-		}
-		return format{find: func(before, after []byte) ([]Stale, error) { return FindYAML(name, before, after, rules) }, rewrite: RewriteYAML}, true
+		return Find(name, before, after)
 	}
-	return format{}, false
+	rules = slices.DeleteFunc(slices.Clone(rules), func(rule Rule) bool { return rule.File != name })
+	return FindYAML(name, before, after, rules)
+}
+
+func reads(name, patch string) bool {
+	return Dockerfile(name) || YAMLFile(name) && addsVersion(patch)
+}
+
+func rewrite(name string, content []byte, sums map[int]string) ([]byte, error) {
+	if Dockerfile(name) {
+		return Rewrite(content, sums)
+	}
+	return RewriteYAML(content, sums)
 }
 
 // Change is one file the fix rewrites.
@@ -106,8 +122,7 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	proposal := Proposal{Pull: pull, Branch: Branch(p.Prefix, pull.Number)}
 	var base []github.TreeEntry
 	for _, file := range comparison.Files {
-		kind, known := p.format(pull.Repository, file.Path)
-		if file.Status != modifiedStatus || !known || YAMLFile(file.Path) && !addsVersion(file.Patch) {
+		if file.Status != modifiedStatus || !reads(file.Path, file.Patch) {
 			continue
 		}
 		if base == nil {
@@ -115,7 +130,7 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 				return Proposal{}, false, err
 			}
 		}
-		change, resolutions, err := p.planFile(ctx, pull, kind, file.Path, file.SHA, base)
+		change, resolutions, err := p.planFile(ctx, pull, file, base)
 		if err != nil {
 			return Proposal{}, false, err
 		}
@@ -126,7 +141,8 @@ func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	return proposal, len(proposal.Changes) > 0, nil
 }
 
-func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, headBlob string, base []github.TreeEntry) (Change, []Resolution, error) {
+func (p Planner) planFile(ctx context.Context, pull Pull, file change.File, base []github.TreeEntry) (Change, []Resolution, error) {
+	path := file.Path
 	entry, found := entryAt(base, path)
 	if !found || !entry.Regular() {
 		return Change{}, nil, nil
@@ -135,11 +151,11 @@ func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, hea
 	if err != nil {
 		return Change{}, nil, err
 	}
-	after, err := p.Files.Blob(ctx, pull.Repository, headBlob)
+	after, err := p.Files.Blob(ctx, pull.Repository, file.SHA)
 	if err != nil {
 		return Change{}, nil, err
 	}
-	stale, err := kind.find(before, after)
+	stale, err := LeftBehind(path, file.Patch, before, after, RulesFor(p.Rules, pull.Repository))
 	if err != nil || len(stale) == 0 {
 		return Change{}, nil, err
 	}
@@ -159,7 +175,7 @@ func (p Planner) planFile(ctx context.Context, pull Pull, kind format, path, hea
 		}
 		resolutions = append(resolutions, resolution)
 	}
-	fixed, err := kind.rewrite(after, sums)
+	fixed, err := rewrite(path, after, sums)
 	if err != nil {
 		return Change{}, nil, err
 	}

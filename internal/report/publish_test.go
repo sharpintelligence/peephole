@@ -497,12 +497,14 @@ func TestAttemptsUsedUpWhileTheReportIsBuiltAreNotExceeded(t *testing.T) {
 	}
 }
 
-func TestATokenFileWithoutATokenUsesUpNoAttempt(t *testing.T) {
+func TestAnUnusableTokenFileUsesUpNoAttempt(t *testing.T) {
 	t.Parallel()
 
 	for name, prepare := range map[string]func(path string) error{
-		"missing": func(string) error { return nil },
-		"empty":   func(path string) error { return os.WriteFile(path, []byte("\n"), 0o600) },
+		"missing":           func(string) error { return nil },
+		"empty":             func(path string) error { return os.WriteFile(path, []byte("\n"), 0o600) },
+		"two lines":         func(path string) error { return os.WriteFile(path, []byte("first\nsecond\n"), 0o600) },
+		"control character": func(path string) error { return os.WriteFile(path, []byte("first\x00second"), 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -516,8 +518,12 @@ func TestATokenFileWithoutATokenUsesUpNoAttempt(t *testing.T) {
 			publisher, counter := newPublisher(database, "me", nil, webhook), &buildCounter{}
 			for range 8 {
 				endWebhookDelay(t, database)
-				if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err == nil || !strings.Contains(err.Error(), "token") {
+				err := publisher.Publish(t.Context(), weekFiftyOne, counter.build)
+				if err == nil || !strings.Contains(err.Error(), "token") {
 					t.Fatalf("the unusable token file must be reported: %v", err)
+				}
+				if strings.Contains(err.Error(), "first") || strings.Contains(err.Error(), "second") {
+					t.Fatalf("the error holds the token: %v", err)
 				}
 			}
 			if err := publisher.Publish(t.Context(), weekFiftyOne, counter.build); err != nil || counter.calls.Load() != 8 {

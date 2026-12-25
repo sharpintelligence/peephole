@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/privatehttp"
@@ -487,6 +488,9 @@ func (w *Webhook) Prepare(ctx context.Context, report Report, note IssueNote) (*
 		token := strings.TrimSpace(string(content))
 		if token == "" {
 			return nil, errors.New("the webhook token file is empty")
+		}
+		if strings.ContainsFunc(token, unicode.IsControl) {
+			return nil, errors.New("the webhook token holds a line break or another control character")
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 	}

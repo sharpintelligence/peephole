@@ -237,6 +237,10 @@ func replayCapture(ctx context.Context, args []string, stdout, stderr io.Writer)
 		request.Expect.Objections = append(request.Expect.Objections, objection)
 		return err
 	})
+	flags.Func("private-module", "", func(pattern string) error {
+		request.PrivateModules = append(request.PrivateModules, pattern)
+		return gomodule.ValidatePattern(pattern)
+	})
 	flags.StringVar(&request.Expect.Why, "why", "", "")
 	flags.StringVar(&request.Scans, "scans", "", "")
 	flags.StringVar(&request.Output, "output", "", "")

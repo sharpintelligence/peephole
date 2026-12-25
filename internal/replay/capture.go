@@ -43,15 +43,17 @@ var ErrCapture = errors.New("cannot record this pull request")
 // Commit defaults to the current head, and At to the last moment at which
 // that commit was the head of the open pull request. Policy says where the
 // releases of images are published, and Scans names a file with the image scans.
+// PrivateModules holds patterns as in GOPRIVATE of modules nobody is asked about.
 type CaptureRequest struct {
-	Repository string
-	Number     int
-	Commit     string
-	At         time.Time
-	Expect     Expectation
-	Scans      string
-	Policy     *policy.Policy
-	Output     string
+	Repository     string
+	Number         int
+	Commit         string
+	At             time.Time
+	Expect         Expectation
+	Scans          string
+	Policy         *policy.Policy
+	Output         string
+	PrivateModules []string
 }
 
 // Complete reports whether the request says everything a case needs.
@@ -111,7 +113,7 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.modules = newModuleRecorder(origin, r.moment, r.gap)
+	r.modules = newModuleRecorder(origin, request.PrivateModules, r.moment, r.gap)
 	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
@@ -330,11 +332,11 @@ func (r *recorder) recordScans(path string) error {
 	return nil
 }
 
-// missScans says that no scan is recorded, unless only Go modules move, which
+// missScans says that no scan is recorded, if an update needs one. Go modules
 // are looked up in the vulnerability database instead.
 func (r *recorder) missScans(snapshot facts.Snapshot) {
-	needsNone := len(snapshot.Updates) > 0 && !slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
-	if len(r.scans) == 0 && !needsNone {
+	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
+	if len(r.scans) == 0 && needed {
 		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 	}
 }

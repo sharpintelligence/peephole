@@ -52,10 +52,10 @@ type moduleRecorder struct {
 	failures []error
 }
 
-func newModuleRecorder(origin Origin, moment func() time.Time, gap func(string, ...any)) *moduleRecorder {
+func newModuleRecorder(origin Origin, private []string, moment func() time.Time, gap func(string, ...any)) *moduleRecorder {
 	r := &moduleRecorder{http: origin.HTTP, moment: moment, gap: gap, answers: map[string][]byte{}, files: map[string][]byte{}, lookedUp: map[module.Version]bool{}}
 	client := &http.Client{Transport: r}
-	r.modules = gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: origin.ChecksumKeys})
+	r.modules = gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: origin.ChecksumKeys, Private: private})
 	r.vulnerabilities = &govulndb.Enricher{HTTP: client, Database: govulndb.PublicDatabase, Now: moment}
 	return r
 }

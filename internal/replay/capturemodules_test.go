@@ -2,6 +2,7 @@ package replay_test
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -388,6 +389,53 @@ func TestCaptureRefusesModulesWhoseServicesACaseCannotHold(t *testing.T) {
 				t.Errorf("error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestCaptureOfModulesWithoutAnUpdateAsksForNoScan(t *testing.T) {
+	t.Parallel()
+
+	answers := newRecordedModules(t)
+	files := map[string]string{}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		files[name] = string(readFile(t, filepath.Join(syntheticCases, retractedCase, "files", name)))
+	}
+	files["tools/go.mod"] = "module example.com/tools\n\ngo 1.24\n"
+	patches := map[string]string{}
+	for _, changed := range answers[comparisonOfHead].(object)["files"].(list) {
+		patches[changed.(object)["filename"].(string)] = changed.(object)["patch"].(string)
+	}
+	before := maps.Clone(files)
+	before["go.mod"] = strings.Replace(files["go.mod"], "v1.4.3", "v1.4.2", 1)
+	answers.serve(t, before, files, patches)
+	recorded, _, err := captureModules(t, answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasGap(recorded, "no image scan") {
+		t.Errorf("gaps = %q", recorded.Gaps)
+	}
+	rehearsal, err := replay.Rehearse(t.Context(), recorded, modulePolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rehearsal.Snapshot.Updates) != 0 || slices.Contains(rehearsal.Codes(), policy.AdvisoriesUnscanned) {
+		t.Errorf("updates = %+v, codes = %v", rehearsal.Snapshot.Updates, rehearsal.Codes())
+	}
+}
+
+func TestCaptureAsksNobodyAboutPrivateModules(t *testing.T) {
+	t.Parallel()
+
+	answers := newRecordedModules(t)
+	maps.DeleteFunc(answers, func(path string, _ any) bool { return strings.HasPrefix(path, quillProxy) || path == checksumLog })
+	_, err := capture(t, answers, func(r *replay.CaptureRequest) {
+		withModules(r)
+		r.Policy = modulePolicy(t)
+		r.PrivateModules = []string{"github.com/acme-example/*"}
+	})
+	if !errors.Is(err, replay.ErrCapture) || strings.Contains(err.Error(), "answered 404") || !strings.Contains(err.Error(), quill+"/@v/v1.4.2.mod is asked for and not there") {
+		t.Errorf("error = %v", err)
 	}
 }
 

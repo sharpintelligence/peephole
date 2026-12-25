@@ -380,7 +380,7 @@ If the policy has a rule for Go modules in the repository and the pull request c
 
 It stops and leaves no case if a service does not answer, does not have something it is asked for, or if the publisher dated the version the change moves to after the moment, because a case cannot hold that. It also stops for a pull request on another GitHub than github.com if a module that moves has a path on `github.com`.
 
-**The names of the modules in the graph are sent to these services**, except the modules of the repository's owner and names that the public internet does not have. `capture` does not read [`go.private_modules`](configuration.md#configyaml), so do not use it for a repository with other private modules.
+**The names of the modules in the graph are sent to these services**, except the modules of the repository's owner and names that the public internet does not have. `capture` does not read [`go.private_modules`](configuration.md#configyaml), so name every other private module with `--private-module`. It takes one pattern as in `go.private_modules` and can be repeated. No service is asked about a module that matches. If the graph has one that only the pattern keeps private, `capture` stops and leaves no case, because a replay does not know the pattern.
 
 ### What capture refuses
 

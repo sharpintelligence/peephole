@@ -48,11 +48,39 @@ var (
 
 func compare(t *testing.T, worker *renderworker.Worker, unit render.Unit, before, after files) render.Response {
 	t.Helper()
-	response, err := worker.Compare(t.Context(), render.Request{Unit: unit, Before: before.source(), After: after.source()})
+	return compareSources(t, worker, render.Request{Unit: unit, Before: before.source(), After: after.source()})
+}
+
+func compareSources(t *testing.T, worker *renderworker.Worker, request render.Request) render.Response {
+	t.Helper()
+	response, failures, err := worker.CompareAndTell(t.Context(), request)
+	for version, failure := range failures {
+		if failure != nil {
+			t.Logf("%s the update: %v", version, failure)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	return response
+}
+
+func TestOnlyTheTestsSeeWhatAProgramWrote(t *testing.T) {
+	t.Parallel()
+
+	failing := chart.with(files{"deploy/web/templates/web.yaml": `{{ fail "written by the chart" }}`})
+	response, failures, err := newWorker(t).CompareAndTell(t.Context(), render.Request{Unit: chartUnit, Before: failing.source(), After: failing.source()})
+	if err != nil || len(failures) != 2 || len(response.Reasons) != 2 {
+		t.Fatalf("response = %+v, failures = %v, %v", response, failures, err)
+	}
+	for version, failure := range failures {
+		if !errors.Is(failure, sandbox.ErrFailed) || !strings.Contains(failure.Error(), "exit status 1") || !strings.Contains(failure.Error(), "written by the chart") {
+			t.Errorf("%s the update: %v", version, failure)
+		}
+	}
+	if encoded, err := json.Marshal(response); err != nil || bytes.Contains(encoded, []byte("written by the chart")) || bytes.Contains(encoded, []byte("exit status")) {
+		t.Errorf("the answer holds what the program wrote: %s, %v", encoded, err)
+	}
 }
 
 func TestCharts(t *testing.T) {
@@ -323,9 +351,9 @@ func TestRemoteBases(t *testing.T) {
 			t.Parallel()
 
 			unit := render.Unit{Kind: render.Kustomization, Directory: "."}
-			response, err := newWorker(t).Compare(t.Context(), render.Request{Unit: unit, Before: source(entry("a"), content("web:1.2.3", "")), After: test.after})
-			if got := codes(response); err != nil || !slices.Equal(got, test.want) {
-				t.Errorf("codes = %v, want %v, %v\n%+v", got, test.want, err, response)
+			response := compareSources(t, newWorker(t), render.Request{Unit: unit, Before: source(entry("a"), content("web:1.2.3", "")), After: test.after})
+			if got := codes(response); !slices.Equal(got, test.want) {
+				t.Errorf("codes = %v, want %v\n%+v", got, test.want, response)
 			}
 		})
 	}

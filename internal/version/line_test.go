@@ -90,6 +90,14 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"pause", "3.10.1", "3.10.2"},
 		{"rockylinux", "9.3", ""},
 		{"rockylinux", "9.8", ""},
+		{"jenkins", "2.440", ""},
+		{"jenkins", "2.440-jdk21-preview", ""},
+		{"jenkins", "2.440-slim-jdk21-preview", ""},
+		{"erlang", "18.2", ""},
+		{"erlang", "18.2-slim", ""},
+		{"erlang", "18.3-slim", ""},
+		{"envoy", "v1.31-latest", ""},
+		{"envoy", "v1.33-latest", ""},
 	} {
 		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
 		if err != nil {
@@ -269,6 +277,10 @@ func TestRecordedListsWithLongerReleases(t *testing.T) {
 		{"lambda-python", "3.12", "", nil},
 		{"devcontainers-python", "3.12", "", nil},
 		{"devcontainers-go", "1.22", "", nil},
+		{"jenkins", "2.440-jdk21-preview", "", nil},
+		{"erlang", "18.2-slim", "", nil},
+		{"erlang", "18.3-slim", "18.3.4-slim", []string{"18.3.4-slim"}},
+		{"envoy", "v1.31-latest", "", nil},
 	} {
 		content, err := os.ReadFile(filepath.Join("testdata", test.list+".txt"))
 		if err != nil {

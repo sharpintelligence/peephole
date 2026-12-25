@@ -25,7 +25,7 @@ func written(t *testing.T, material review.Material, updates ...facts.Update) ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.Questions) != len(review.Questions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != 4 {
+	if len(bundle.Questions) != len(review.Questions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != 5 {
 		t.Fatalf("%d prompts of version %d, obstacles %+v", len(bundle.Questions), bundle.QuestionsVersion, bundle.Obstacles())
 	}
 	own := map[review.Question]string{}

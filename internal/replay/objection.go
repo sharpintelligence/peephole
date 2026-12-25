@@ -81,6 +81,19 @@ func objectsToEverything(report review.Report) bool {
 	return len(report.Answers) > 1
 }
 
+// onlyUnsure reports whether a verdict speaks against a merge in no answer
+// and says in at least one that it does not know.
+func onlyUnsure(report review.Report) bool {
+	unsure := false
+	for question, answer := range report.Answers {
+		if answer.Reply == question.SpeaksAgainst() {
+			return false
+		}
+		unsure = unsure || answer.Reply == review.Unknown
+	}
+	return unsure
+}
+
 // shownIn reports whether the reviewer can see a source in the prompt of the
 // question it is for.
 func (o Objection) shownIn(bundle review.Bundle, source string) bool {

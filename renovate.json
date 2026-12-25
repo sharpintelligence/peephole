@@ -2,7 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "enabledManagers": [
     "copier",
-    "custom.regex"
+    "custom.regex",
+    "mise"
   ],
   "customManagers": [
     {
@@ -61,17 +62,43 @@
     },
     {
       "customType": "regex",
-      "description": "uv for the tests, in the Dockerfile and for mise",
+      "description": "uv for the tests in the Dockerfile, named as in mise.toml so that one pull request updates both",
       "managerFilePatterns": [
-        "/^Dockerfile$/",
-        "/^mise\\.toml$/"
+        "/^Dockerfile$/"
       ],
       "matchStrings": [
-        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$",
-        "(?m)^uv = \"(?<currentValue>[0-9.]+)\"$"
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$"
       ],
       "datasourceTemplate": "github-releases",
-      "depNameTemplate": "astral-sh/uv"
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "description": "golangci-lint in CI, named as in mise.toml so that one pull request updates both",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?m)uses: golangci/golangci-lint-action@.*\\n +with:\\n +version: v(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "golangci-lint",
+      "packageNameTemplate": "golangci/golangci-lint",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "mise in CI",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?m)uses: jdx/mise-action@.*\\n +with:\\n +version: (?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "jdx/mise",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ]
 }

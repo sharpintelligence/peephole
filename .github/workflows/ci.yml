@@ -47,6 +47,8 @@ jobs:
       PEEPHOLE_SYFT: ${{ github.workspace }}/bin/scan-tools/syft
       PEEPHOLE_UV: ${{ github.workspace }}/bin/lock-tools/uv
       PEEPHOLE_TEST_REQUIRE_UV: "true"
+      PEEPHOLE_GPG: /usr/bin/gpg
+      PEEPHOLE_GPGV: /usr/bin/gpgv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

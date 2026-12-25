@@ -25,6 +25,18 @@ type fakeBranches struct {
 	message string
 	opened  []string
 	body    string
+
+	heads   int
+	retired []retirement
+	ignored bool
+}
+
+type retirement struct {
+	branch string
+	number int
+	mark   string
+	reason string
+	closed bool
 }
 
 func (b *fakeBranches) fail(step string) error {
@@ -37,7 +49,24 @@ func (b *fakeBranches) fail(step string) error {
 	return errors.New(step + " failed")
 }
 
+func (b *fakeBranches) Retire(_ context.Context, _, branch string, number int, mark, reason string, closed bool) (bool, error) {
+	if err := b.fail("retire"); err != nil {
+		return false, err
+	}
+	if b.ignored {
+		return false, nil
+	}
+	b.retired = append(b.retired, retirement{branch, number, mark, reason, closed})
+	for index := range b.pulls {
+		if b.pulls[index].Number == number {
+			b.pulls[index].Description, b.pulls[index].Open = mark+"\n\n"+reason, !closed
+		}
+	}
+	return true, nil
+}
+
 func (b *fakeBranches) Head(context.Context, string, string) (github.BranchHead, bool, error) {
+	b.heads++
 	return b.head, b.exists, b.fail("head")
 }
 
@@ -61,12 +90,27 @@ func (b *fakeBranches) Open(_ context.Context, _, branch, base, title, body stri
 	return github.ProposedPull{Number: 48, URL: "https://github.com/acme/shop/pull/48", Open: true}, nil
 }
 
+type fakeReader struct {
+	pull  github.PullRequest
+	err   error
+	reads int
+}
+
+func (r *fakeReader) PullRequest(_ context.Context, repository string, number int) (github.PullRequest, error) {
+	r.reads++
+	if repository != "acme/shop" || number != r.pull.Number {
+		return github.PullRequest{}, fmt.Errorf("read %s#%d", repository, number)
+	}
+	return r.pull, r.err
+}
+
 func grypeProposer(t *testing.T, branches *fakeBranches) *Proposer {
 	t.Helper()
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	return &Proposer{
 		Planner: Planner{Files: grypeFiles(t), Resolver: grypeResolver(t), Prefix: "agent/peephole/"}, Branches: branches,
-		Now: func() time.Time { return now },
+		Reader: &fakeReader{pull: github.PullRequest{Number: 47, Open: true, HeadSHA: pullHead}},
+		Now:    func() time.Time { return now },
 	}
 }
 

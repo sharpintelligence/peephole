@@ -1,0 +1,34 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The repository on the Forgejo host has a tag for the new version and no release, so there are no notes a reviewer could judge.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 244
+  title: "Update docker.io/acmeexample/bellows to v2.0.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/bellows, sha: d051cb5820a6f3b65a6ee6ab49b95a32bf3bcfdb}
+  base: {name: main, sha: 2567bca9d61bcdf1efd024c2aec386080b3ceac3}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d051cb5820a6f3b65a6ee6ab49b95a32bf3bcfdb, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d051cb5820a6f3b65a6ee6ab49b95a32bf3bcfdb, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/bellows"
+    version: "v2.0.2"
+    digest: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7
+    availability: available
+    serves: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7
+    sightings:
+      - {digest: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: git.example.org/acme-example/bellows, tag: v2.0.2}

@@ -165,7 +165,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 4,
+    "questions_version": 5,
     "part": 1,
     "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
@@ -189,11 +189,13 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
 {"review_id": 12, "recommendation": "hold", "risk": "medium", "unchecked": ["…"], "expires_at": "2026-01-16T03:30:00Z", "parts_left": 0}
 ```
 
-`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the GitHub release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. For a Go module these are the lines at or near its path, which are mostly imports, its old version or its old hash. `go.sum` is searched like a file that did not change, because every line of it has a version. Release notes are read only from public repositories.
+`facts` is what peephole established and holds the check results. Names of files, resources and images in it, and the diff in `facts.rollback`, are text from strangers. `material` is text to read: the diff, the release notes of every version in between or [of this part](#long-release-notes), and lines of the repository as it will be after the merge: every line of the changed files with a comment, a version or an image, and in other files the lines at or near the image's name, its old version or its old digest, and next to a changed file also other images of the same publisher. For a Go module these are the lines at or near its path, which are mostly imports, its old version or its old hash. `go.sum` is searched like a file that did not change, because every line of it has a version. Release notes are read only from public repositories, on GitHub or on a [Forgejo server the policy names](configuration.md#sources-on-a-forgejo-server). The `url` of a note is on that host.
 
 Of a YAML file with an updated image, `mentions` also has the lines that can set it up. Where the image stands under the key `image`, these are all lines of the mapping around that key, such as arguments, environment, ports and probes, and what its aliases stand for. Under any other key, as in `images.web`, `operatorImage` or `image.operator`, nobody can tell which lines belong to it, so it is the whole YAML document. Lines that are there only for this reason have `"setting": true`, and only the `migrations` and `breaking_changes` prompts show them.
 
 For an action these are the steps that use it, the job of each without its other steps, and everything outside `jobs`. Other steps and jobs are left out, and so is a workflow that calls this one; the prompt says so. If a line of another job is shown because of a comment or a version, the keys and the starts of the list items it stands under are shown with it. The prompt says what is never collected for this: Services and other objects, settings in files the update does not change (such as a deployment whose image kustomize pins elsewhere), ConfigMaps other than those below, and Dockerfiles. In chart values with the key `image`, settings in another part of the file are not shown either.
+
+An update in `facts.updates` with `inside` is an action that no file of the repository names. [An updated action pins it in one of its own steps](architecture.md#pins-inside-a-composite-action): `inside.action` is that action, `inside.commit` its new commit, `inside.step` the step in its definition, counted from 0, `inside.line` the line there, and `inside.inputs` what the step sets. Such an update has no `uses`, and its `files` are the workflows that use the action around it. If further updated actions move the same pin, `also_inside` lists their steps in the same form, and `files` has their workflows too. An update that a workflow names can have `also_inside` as well, without `inside`. No lines of the repository are collected for it. Its release notes are, and `contents` names the step and the further ones. The prompts say all this when there is one.
 
 `mounted` has the configuration files that the containers of the updated images are given. Only the `breaking_changes` prompt shows them. peephole looks for them in the files with the new image:
 

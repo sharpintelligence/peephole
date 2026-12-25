@@ -20,10 +20,12 @@ var (
 	sha256Hex     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	checksumEntry = regexp.MustCompile(`^([0-9a-fA-F]{64})(?:\s+\*?(\S.*))?$`)
 
-	combinedSuffixes = []string{"checksums.txt", "sha256sums", "sha256sums.txt"}
-	ownSuffixes      = []string{".sha256", ".sha256sum"}
-	bundleSuffixes   = []string{".sigstore.json", ".sigstore"}
-	unverifiable     = []string{".sig", ".asc", ".gpg", ".pem", ".minisig"}
+	combinedSuffixes  = []string{"checksums.txt", "sha256sums", "sha256sums.txt"}
+	ownSuffixes       = []string{".sha256", ".sha256sum"}
+	bundleSuffixes    = []string{".sigstore.json", ".sigstore"}
+	openPGPSuffixes   = []string{".sig", ".asc", ".gpg"}
+	otherSignatures   = []string{".pem", ".minisig"}
+	signatureSuffixes = slices.Concat(openPGPSuffixes, otherSignatures, bundleSuffixes)
 
 	hostName      = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
 	hostedPath    = regexp.MustCompile(`^(?:/[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*)+$`)
@@ -34,7 +36,8 @@ var (
 
 	// ErrNoChecksums means that the release has no single checksum file for the download.
 	ErrNoChecksums = errors.New("no checksum file")
-	// ErrUnverifiable means that the checksum file is signed in a way peephole cannot check.
+	// ErrUnverifiable means that the checksum file is signed in a way peephole
+	// cannot check, or with keys that the configuration does not list.
 	ErrUnverifiable = errors.New("the checksum file has a signature peephole cannot verify")
 	// ErrHostedSignature means that the project signs a download outside GitHub.
 	ErrHostedSignature = errors.New("no signature is verified for a download outside GitHub")
@@ -79,18 +82,26 @@ func ParseDownload(address string) (Download, error) {
 }
 
 // Sources are the files of a release that vouch for one download: its
-// checksum file and, if the project signs it, a Sigstore bundle for that file.
+// checksum file and, if the project signs it, a Sigstore bundle for that file
+// and every file beside it that is named like an OpenPGP signature for it.
 // Own says that the checksum file is for this download alone.
 type Sources struct {
-	Checksums github.Asset
-	Bundle    *github.Asset
-	Own       bool
+	Checksums  github.Asset
+	Bundle     *github.Asset
+	Signatures []github.Asset
+	Own        bool
+}
+
+// Signed reports whether the release has a signature for the checksum file.
+func (s Sources) Signed() bool {
+	return s.Bundle != nil || len(s.Signatures) > 0
 }
 
 // FindSources picks the checksum file for asset among the files of its release.
 // A file for all downloads, such as checksums.txt, comes first; a file for
 // this download alone counts only if there is none. More than one candidate
-// is refused, and so is a signature that is not a Sigstore bundle.
+// is refused. Without a Sigstore bundle, so is a signature of a kind that is
+// neither a bundle nor OpenPGP.
 func FindSources(assets []github.Asset, asset string) (Sources, error) {
 	var combined, own []github.Asset
 	byName := map[string]github.Asset{}
@@ -112,13 +123,18 @@ func FindSources(assets []github.Asset, asset string) (Sources, error) {
 		return Sources{}, fmt.Errorf("%w for %s: %d candidates", ErrNoChecksums, asset, len(chosen))
 	}
 	sources := Sources{Checksums: chosen[0], Own: len(combined) == 0}
+	for _, suffix := range openPGPSuffixes {
+		if signature, found := byName[sources.Checksums.Name+suffix]; found {
+			sources.Signatures = append(sources.Signatures, signature)
+		}
+	}
 	for _, suffix := range bundleSuffixes {
 		if bundle, found := byName[sources.Checksums.Name+suffix]; found {
 			sources.Bundle = &bundle
 			return sources, nil
 		}
 	}
-	for _, suffix := range unverifiable {
+	for _, suffix := range otherSignatures {
 		if _, found := byName[sources.Checksums.Name+suffix]; found {
 			return Sources{}, fmt.Errorf("%w: %s%s", ErrUnverifiable, sources.Checksums.Name, suffix)
 		}

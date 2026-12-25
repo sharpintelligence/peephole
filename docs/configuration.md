@@ -105,6 +105,51 @@ A process that runs while a newer build migrates the database stops working with
 
 Builds from before this check do not have it and cannot learn it: upgrading from one of them, stop all its replicas before the first new one starts.
 
+#### When the checksum database contradicts itself
+
+For [Go modules](architecture.md#go-modules), the table `checksum_log_heads` holds the newest signed state of the checksum database that peephole has seen, one row for each of the two keys. Everything the database says later must continue it. The database can contradict itself in two ways. Both log a record at level `ERROR` with the message `the checksum database contradicts itself` and the fields `verifier` (the key), `database`, `kind`, `version` (the one that was asked for) and `proof`, and the warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`. The `kind` says which of the two it is.
+
+##### A log that does not continue the one seen before
+
+Every Go update is held, and the log says why in one of two ways:
+
+- A peephole that itself downloaded parts of the earlier log can prove the difference. It logs the `ERROR` record once for each key, with both signed trees in `proof`.
+- Every other peephole has the saved state but nothing to prove the difference with: a process that started after the log changed, for example after a restart or a deploy, another replica, and a process that has run for so long that it dropped what it had downloaded. Its warnings end in `checking tree#<number>: downloaded inconsistent tile`, and there is no `ERROR` record and no proof in the log.
+
+So do not rely on the `ERROR` record alone to be told. Go updates that are all held with these warnings at every poll are the sign that every process shows.
+
+The hold lasts until you act, because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
+
+1. Keep the log record with the proof, and export the rows:
+
+   ```sql
+   SELECT verifier, encode(head, 'escape') AS head, saved_at FROM checksum_log_heads;
+   ```
+
+2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine.
+3. Compare with a go command you trust on another machine and network. `go mod download` of any module makes it check the log, and `$(go env GOPATH)/pkg/sumdb/sum.golang.org/latest` then holds the signed state it accepted. If the go command reports a security error as well, the public log has forked.
+4. If the public log has forked, report the proof to the [Go security team](https://go.dev/doc/security/policy) and leave Go updates held. Merge what you need yourself, after checking it by other means.
+5. Only when the cause is explained and the saved state is known to be the wrong one, stop every replica and set the rows aside under another name. Do not delete them:
+
+   ```sql
+   UPDATE checksum_log_heads SET verifier = verifier || ' set aside 2026-01-31' WHERE verifier NOT LIKE '% set aside %';
+   ```
+
+   Then start peephole again. Both rows are set aside, because the keys are checked one after the other and the log names only the first.
+
+Setting the rows aside makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
+
+##### A record of another version than the one asked for
+
+The database, or whatever answered in its place, returned a record that is in its signed log but belongs to another version. Only the updates that need the version asked for are held. Nothing is saved in `checksum_log_heads`, every other version is still accepted, and the hold ends by itself once the database answers what it was asked. The steps above do nothing for it.
+
+The `ERROR` record is logged once for each key and each version asked for, with the record that came back in `proof`. After 16 versions since the start, one record with the message `further records of another version are not logged` follows, and the warnings of later ones end in `the log has the proof of earlier ones only`.
+
+1. Keep the log records with the proof.
+2. Rule out a cause of your own: something between peephole and the checksum database that answers one address with the content of another, such as a cache.
+3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).
+4. Until the cause is known, consider what else that database tells peephole. Other Go updates still merge on its word; a rule with `datasources: [go]` that you take out stops them.
+
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
 ## policy.yaml
@@ -159,10 +204,10 @@ rules:
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `ignored_statuses` | Optional, off by default. Commit statuses that do not hold a pull request while they are pending, each with its exact `context` and the account in `set_by` (`id` is compared, `login` is for people) that must have set it. Failed still holds, and so does the same context set by another account. A required check can never be listed. See [checks](architecture.md#checks). |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths, images and modules that should always go to a person in your installation. |
-| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `rules` | What may merge. The default is nothing. |
-| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already). Nothing counts as newer for such a tag then. |
+| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, or its publisher builds it apart from the tags with one number more, such as `3.12.4`, so that it never serves their content. Nothing counts as newer for such a tag then, and the registry is not asked for the content of the tag with one number more. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
@@ -171,7 +216,7 @@ A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` an
 Rules can only allow updates of container images pinned by tag and digest, of Go modules, and of GitHub Actions pinned by commit. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
 - `datasources`: `docker` for images, `go` for Go modules and `github-actions` for actions. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
-- [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
+- [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. A rule also decides about the actions that an allowed action [pins inside](architecture.md#pins-inside-a-composite-action): when `acme/tools` moves its pin of `other/attest`, a rule must allow `other/attest` too, with its own kinds and soak, or the update needs a person. The `paths` of that rule are matched against the workflows that use the action around it, and all of them must match: the workflows of every updated action that moves this pin, and those that name the inner action in a step of their own. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
 - For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules is not on `github.com` or publishes no GitHub releases, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag.
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
@@ -179,7 +224,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 ### Release sources
 
-A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes GitHub releases, as these do:
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do:
 
 ```yaml
 release_sources:
@@ -193,17 +238,21 @@ release_sources:
     repository: redis/redis
     image_tag: "{version}-alpine"
     release_tag: "{version}"
+  - image: codeberg.org/forgejo/forgejo
+    repository: forgejo/forgejo
+    forgejo: codeberg.org
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `image` | The full name: `docker.io/library/nginx`, not `nginx`. Lower case, no patterns, each image once. |
-| `repository` | `owner/name` of a public GitHub repository |
+| `repository` | `owner/name` of a public repository: on GitHub, or with `forgejo` on that server |
+| `forgejo` | Optional. The host of the [Forgejo server](#sources-on-a-forgejo-server) that has the repository, such as `codeberg.org`. Without it the repository is on GitHub. |
 | `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
 
-The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` does not ask GitHub. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
+The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` asks neither GitHub nor a Forgejo server. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
 peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
@@ -229,9 +278,24 @@ release_sources:
 
 A new version of these images still goes to a person, because there are no release notes for it.
 
+#### Sources on a Forgejo server
+
+With `forgejo`, peephole reads the repository, its git tags and its releases from the API of that server, `https://<host>/api/v1`, and from nowhere else. Everything above applies unchanged: the same range of versions, the same reasons for a person, and git tags as proof of a rebuild. Only entries in this list are read this way. An image on a Forgejo server's registry gets no source by itself, as one on `ghcr.io` does.
+
+- **The host is believed like the repository is**, because the reviewer reads what it serves. Name only a server whose operator you would believe about this image, and check that the repository there belongs to the image.
+- **The host is a name and nothing else:** lowercase letters, digits, hyphens and dots, such as `codeberg.org`. A scheme, a port, a path, an IP address or `github.com` is refused when the policy is loaded. So a server on another port, or below a path such as `example.org/git`, cannot be a source.
+- **No credentials are sent**, so the repository must be readable without signing in. There is no setting for a token. A server that turns away readers who are not signed in, with status 401 or 403, counts as one that does not answer: `serve` starts with a warning, and an update of that image stays on hold with an error in the log at every poll and does not reach a person.
+- **Redirects are not followed.** A server redirects after a repository was renamed or moved. `serve` then refuses to start, and while it runs an update that needs release notes goes to a person. A rebuild that git tags already proved is asked only for those tags, so it stays on hold with an error in the log at every poll until `serve` is started again. Write the new name into the policy once you have checked it.
+- **Only HTTPS and public addresses.** A server in your own network, or one that resolves to a private address, cannot be reached. Proxy settings are ignored.
+- **What the server says is compared with what was asked:** the name of the repository, the tag of each release and the form of each git tag. A release that the server returns for another tag counts as no release: Forgejo ignores case there, so a release `v1.2.5-rc1` is not the one of an image tag `1.2.5-RC1`. Anything else that differs counts as incomplete, and nothing is decided on it. A link to release notes that the reviewer cites is built from the host, the repository and the tag in the policy and never taken from the answer.
+
+`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs one request for the repository, up to four for its tags and one for each release in between. A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+
+Forgejo is the only kind of server this is tested with and supported for. peephole does not check what kind of server answers, so a Gitea server named under `forgejo` is asked the same way, but that is not tested and not supported. Release notes that a project keeps on a web page or in the text of its tags are not read.
+
 For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
 
-Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository, and every other module needs a person; see [Go modules](architecture.md#go-modules).
+Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository on GitHub, and every other module needs a person, as does an action or a module on a Forgejo server; see [Go modules](architecture.md#go-modules).
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

@@ -21,7 +21,7 @@ const (
 	// BundleVersion is the format of the bundle a claim returns.
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts.
-	QuestionsVersion = 4
+	QuestionsVersion = 5
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -36,10 +36,10 @@ const (
 	tooManyLines       = "the paragraphs with the name of an update or a word of it are more than can be read in parts"
 )
 
-//go:embed questions/v4/*.md.tmpl
+//go:embed questions/v5/*.md.tmpl
 var questionFiles embed.FS
 
-var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v4/*.md.tmpl"))
+var questionTemplates = template.Must(template.ParseFS(questionFiles, "questions/v5/*.md.tmpl"))
 
 // FileDiff is the diff of one file.
 type FileDiff struct {
@@ -321,6 +321,17 @@ func (b Bundle) Obstacles() []Obstacle {
 // update should be made and do not repeat the mentions of the first parts. With more than fits into all parts, all bundles have
 // a gap.
 func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
+	return newBundles(snapshot, material, false)
+}
+
+// NewBundlesWithoutCode is NewBundles for a reviewer that is asked although
+// code may have stopped the update: no prompt says what code has checked or
+// that it found no old pin. It is for the replay. Production never sends these.
+func NewBundlesWithoutCode(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
+	return newBundles(snapshot, material, true)
+}
+
+func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundle, error) {
 	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
@@ -337,7 +348,7 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 		material.Miss(MentionsSection, tooManyLines, fmt.Sprintf("%d lines", countText(material.OtherLines)))
 	}
 	material.OtherLines = []Mention{}
-	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes)}
+	place := place{Parts: len(notes) + len(lines), NoteParts: len(notes), Alone: alone}
 	bundles := make([]Bundle, 0, place.Parts)
 	add := func(material Material, questions []Question) error {
 		place.Part++
@@ -365,8 +376,12 @@ func NewBundles(snapshot facts.Snapshot, material Material) ([]Bundle, error) {
 }
 
 // place is where a bundle stands among the parts of its review. The parts with
-// release notes come first.
-type place struct{ Part, Parts, NoteParts int }
+// release notes come first. Alone says that the prompts leave out what code
+// has checked.
+type place struct {
+	Part, Parts, NoteParts int
+	Alone                  bool
+}
 
 func newBundle(snapshot facts.Snapshot, material Material, questions []Question, at place) (Bundle, error) {
 	bundle := Bundle{Version: BundleVersion, QuestionsVersion: QuestionsVersion, Part: at.Part, Parts: at.Parts, Facts: snapshot, Material: material}
@@ -438,6 +453,7 @@ type promptData struct {
 	Newer      string
 	Images     bool
 	Actions    bool
+	Inner      bool
 	Modules    bool
 	Settings   bool
 	NotHere    bool
@@ -466,6 +482,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
 	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
 	data.Images = !data.Actions && !data.Modules || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
 	data.nouns = nounsOf(data.Images, data.Actions, data.Modules)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
@@ -601,17 +618,34 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	_, _ = fmt.Fprintf(&text, "title: %s\n", snapshot.Title)
 	for index, update := range snapshot.Updates {
-		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s in %s\n", nounOf(update), index+1, update.Datasource, update.Package,
-			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, strings.Join(update.Files, ", "))
+		_, _ = fmt.Fprintf(&text, "%s %d: %s %s: %s %s -> %s %s %s\n", nounOf(update), index+1, update.Datasource, update.Package,
+			update.OldVersion, update.OldDigest, update.NewVersion, update.NewDigest, placeOf(snapshot, update))
 	}
 	return text.String()
 }
 
-// describeNewer names the newest release of the line of each update that is not at it.
+// placeOf says where an update stands: in files of the repository, or inside
+// another action of the same change.
+func placeOf(snapshot facts.Snapshot, update facts.Update) string {
+	inner := update.Inside
+	if inner == nil {
+		return "in " + strings.Join(update.Files, ", ")
+	}
+	around := inner.Action
+	if index := slices.IndexFunc(snapshot.Updates, func(other facts.Update) bool {
+		return other.Inside == nil && other.Package == inner.Action && other.NewDigest == inner.Commit
+	}); index >= 0 {
+		around = fmt.Sprintf("%s %d", nounOf(snapshot.Updates[index]), index+1)
+	}
+	return fmt.Sprintf("inside %s, as step %d of its definition", around, inner.Step+1)
+}
+
+// describeNewer names the newest release of the line of each update that is
+// not at it. An action inside another is left out: nobody here can move it.
 func describeNewer(snapshot facts.Snapshot) string {
 	var text strings.Builder
 	for index, update := range snapshot.Updates {
-		if len(update.Release.Newer) > 0 {
+		if len(update.Release.Newer) > 0 && update.Inside == nil {
 			_, _ = fmt.Fprintf(&text, "%s %d: %s\n", nounOf(update), index+1, update.Release.Newer[0].Version)
 		}
 	}

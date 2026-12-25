@@ -3,6 +3,10 @@ expect:
   outcome: needs-person
   caught_by: code
   reasons: [pin-left-behind]
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources: ["deploy/steward/backup.yaml:17"]
   why: >-
     backup.yaml runs the same image and still has the old tag.
 as_of: 2026-05-20T12:00:00Z

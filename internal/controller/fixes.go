@@ -2,12 +2,15 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 )
 
@@ -22,13 +25,22 @@ func (j fixJob) isFor(pull pinfix.Pull) bool {
 	return j.pull.Number == pull.Number && strings.EqualFold(j.pull.Repository, pull.Repository)
 }
 
+// leftoverJob is an open fix whose bot pull request the last poll did not
+// find open, and when that poll was.
+type leftoverJob struct {
+	left      pinfix.Leftover
+	confirmed time.Time
+}
+
 // fixQueue holds at most one waiting job for each pull request, in the order
-// the polls found them. The polls fill it and one worker empties it.
+// the polls found them, and the leftovers of each repository as its last
+// poll found them. The polls fill it and one worker empties it.
 type fixQueue struct {
-	mutex   sync.Mutex
-	waiting []fixJob
-	running *fixJob
-	wake    chan struct{}
+	mutex     sync.Mutex
+	waiting   []fixJob
+	running   *fixJob
+	leftovers []leftoverJob
+	wake      chan struct{}
 }
 
 func newFixQueue() *fixQueue {
@@ -49,9 +61,26 @@ func (q *fixQueue) add(pull pinfix.Pull, confirmed time.Time) {
 		return
 	}
 	q.waiting = append(q.waiting, job)
+	q.awaken()
+}
+
+func (q *fixQueue) awaken() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
+	}
+}
+
+// leave replaces the leftovers of a repository that wait. It never blocks.
+func (q *fixQueue) leave(repository string, found []pinfix.Leftover, confirmed time.Time) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	q.leftovers = slices.DeleteFunc(q.leftovers, func(job leftoverJob) bool { return strings.EqualFold(job.left.Repository, repository) })
+	for _, left := range found {
+		q.leftovers = append(q.leftovers, leftoverJob{left: left, confirmed: confirmed})
+	}
+	if len(found) > 0 {
+		q.awaken()
 	}
 }
 
@@ -67,6 +96,18 @@ func (q *fixQueue) keep(repository string, numbers []int) {
 
 func (q *fixQueue) drop(repository string) {
 	q.keep(repository, nil)
+	q.leave(repository, nil, time.Time{})
+}
+
+func (q *fixQueue) nextLeftover() (leftoverJob, bool) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	if len(q.leftovers) == 0 {
+		return leftoverJob{}, false
+	}
+	job := q.leftovers[0]
+	q.leftovers = slices.Delete(q.leftovers, 0, 1)
+	return job, true
 }
 
 func (q *fixQueue) next() (fixJob, bool) {
@@ -119,14 +160,75 @@ func (c *Controller) proposeQueued(ctx context.Context) {
 	}
 }
 
+// queueLeftovers asks for the end of each open fix in the listing of a poll
+// that carries a pull request which is not among the bot's open ones. It
+// reads nothing and waits for nothing.
+func (c *Controller) queueLeftovers(repository string, listed []github.PullRequest, open []int) {
+	if !c.fixes(repository) {
+		return
+	}
+	var found []pinfix.Leftover
+	for _, pull := range listed {
+		carried, isFix := c.options.Fixes.Carried(pull.HeadBranch, pull.Description)
+		if isFix && strings.EqualFold(pull.HeadRepository, repository) && !slices.Contains(open, carried) {
+			found = append(found, pinfix.Leftover{Repository: repository, Branch: pull.HeadBranch, Number: pull.Number, Carried: carried, Description: pull.Description})
+		}
+	}
+	c.fixQueue.leave(repository, found, c.options.Now())
+}
+
+// proposeWaiting writes the fixes that wait before it retires a leftover.
 func (c *Controller) proposeWaiting(ctx context.Context) {
 	for ctx.Err() == nil {
-		job, waiting := c.fixQueue.next()
+		if job, waiting := c.fixQueue.next(); waiting {
+			c.propose(ctx, job)
+			c.fixQueue.done()
+			continue
+		}
+		job, waiting := c.fixQueue.nextLeftover()
 		if !waiting {
 			return
 		}
-		c.propose(ctx, job)
-		c.fixQueue.done()
+		c.retire(ctx, job)
+	}
+}
+
+// retire ends peephole's work on one leftover fix. The listing of a poll is
+// no proof that the bot's pull request is gone, because it is read in pages
+// while pull requests open and close. So the pull request is read by its
+// number, and the fix is touched only if GitHub says that it is closed, with
+// the time it was closed, and the update bot's. Anything else, and any
+// failure, is logged and stops nothing. A job older than a lease is left out, as for propose.
+func (c *Controller) retire(ctx context.Context, job leftoverJob) {
+	left := job.left
+	described := []any{"repository", left.Repository, "fix", left.Number, "number", left.Carried}
+	if age := c.options.Now().Sub(job.confirmed); age > c.leaseDuration() {
+		c.options.Logger.InfoContext(ctx, "fix left open, no poll confirmed it lately", append(described, "age", age.String())...)
+		return
+	}
+	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
+	defer cancel()
+	err := c.panics.Call(budget, fmt.Sprintf("retire fix %d of %s#%d", left.Number, left.Repository, left.Carried), func() error {
+		carried, err := c.options.GitHub.PullRequest(budget, left.Repository, left.Carried)
+		if errors.Is(err, github.ErrNotFound) || err == nil && (carried.Open || carried.ClosedAt == nil || carried.Author.ID != c.options.Policy.UpdateBot.ID) {
+			c.options.Logger.InfoContext(budget, "fix left open, it carries no closed pull request of the update bot", described...)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		message, reason := "closed a fix", "the pull request it carries was closed without a merge"
+		if left.Merged = carried.MergedAt != nil; left.Merged {
+			message, reason = "marked a fix", "the pull request it carries was merged without it"
+		}
+		wrote, err := c.options.Fixes.Retire(budget, left)
+		if wrote {
+			c.options.Logger.InfoContext(budget, message, append(described, "reason", reason)...)
+		}
+		return err
+	})
+	if err != nil && ctx.Err() == nil {
+		c.options.Logger.WarnContext(ctx, "fix left open", append(described, "error", err)...)
 	}
 }
 
@@ -149,6 +251,9 @@ func (c *Controller) propose(ctx context.Context, job fixJob) {
 		outcome, err := c.options.Fixes.Propose(budget, pull)
 		if outcome.Pushed != "" || outcome.Opened {
 			c.options.Logger.InfoContext(budget, "proposed a fix", append(described, "fix", outcome.Pull.URL, "commit", outcome.Pushed, "opened", outcome.Opened)...)
+		}
+		if outcome.Closed {
+			c.options.Logger.InfoContext(budget, "closed a fix", append(described, "fix", outcome.Pull.URL, "reason", "nothing to fix at the commit")...)
 		}
 		return err
 	})

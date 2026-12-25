@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
@@ -32,11 +33,17 @@ type Rehearsal struct {
 	Material review.Material
 	// Bundles are what a reviewer is given, one after the other.
 	Bundles []review.Bundle
+	// BundlesAlone are the same without what the prompts say about the code
+	// checks, for a reviewer that is asked whatever code concluded.
+	BundlesAlone []review.Bundle
 	// Code is the decision without a verdict. An approval of an earlier commit
 	// does not change it, because production looks for one of this commit only.
 	Code policy.Decision
 	// Offered says whether production would ask a reviewer at all.
 	Offered bool
+	// Unused are the recorded release notes that nothing asks for under this
+	// policy. Only RehearseUnderAnotherPolicy leaves any.
+	Unused []ReleaseNote
 
 	rules     *policy.Policy
 	obstacles []review.Obstacle
@@ -46,15 +53,36 @@ type Rehearsal struct {
 // Rehearse gathers the facts, applies the code checks and builds the bundle
 // of a case with the code production uses. The case supplies every answer.
 func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
+	return rehearse(ctx, recorded, rules, false)
+}
+
+// RehearseUnderAnotherPolicy is Rehearse for a policy that names other
+// release sources than the one the case was recorded with. Recorded release
+// notes that nothing asks for are then no error, unless their repository is
+// the source of an update under this policy. Unused lists them.
+func RehearseUnderAnotherPolicy(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
+	return rehearse(ctx, recorded, rules, true)
+}
+
+func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPolicy bool) (*Rehearsal, error) {
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
+	var unused []ReleaseNote
 	if err == nil && prepared.Unknown == "" {
-		err = answers.complaint()
+		if otherPolicy {
+			unused = notOfAnySource(answers.unread(), snapshot, rules)
+		}
+		err = answers.complaint(unused...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
 	}
-	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Material: prepared.Material, Bundles: prepared.Bundles, rules: rules}
+	r := &Rehearsal{Case: recorded, Snapshot: snapshot, Material: prepared.Material, Bundles: prepared.Bundles, Unused: unused, rules: rules}
+	if prepared.Unknown == "" {
+		if r.BundlesAlone, err = review.NewBundlesWithoutCode(snapshot, prepared.Material); err != nil {
+			return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
+		}
+	}
 	if rules.Evaluate(r.renewed(), nil, recorded.DecidedAt).AwaitsReview() {
 		r.obstacles = prepared.Obstacles
 		r.unknown = prepared.Unknown
@@ -67,6 +95,21 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 	return r, nil
 }
 
+// notOfAnySource returns the notes whose repository is not where the policy
+// looks for the release notes of any update of the change.
+func notOfAnySource(notes []ReleaseNote, snapshot facts.Snapshot, rules *policy.Policy) []ReleaseNote {
+	desk := &material.Desk{Policy: rules}
+	var sources []string
+	for _, update := range snapshot.Updates {
+		if source, known := desk.SourceOf(update); known {
+			sources = append(sources, source.Repository)
+		}
+	}
+	return slices.DeleteFunc(notes, func(note ReleaseNote) bool {
+		return slices.ContainsFunc(sources, func(source string) bool { return strings.EqualFold(source, note.Repository) })
+	})
+}
+
 // check refuses a setup whose result would say nothing.
 func (r *Rehearsal) check() error {
 	if codes := r.Codes(); slices.Contains(codes, policy.ChecksUnconfigured) && !slices.Contains(r.Case.Expect.Reasons, policy.ChecksUnconfigured) {
@@ -77,6 +120,9 @@ func (r *Rehearsal) check() error {
 			return fmt.Errorf("the reviewer is not asked %s, because code answers it", objection.Question)
 		}
 		for _, source := range objection.Sources {
+			if slices.ContainsFunc(r.Unused, func(note ReleaseNote) bool { return note.URL == source }) {
+				continue
+			}
 			if !slices.ContainsFunc(r.Bundles, func(bundle review.Bundle) bool { return objection.shownIn(bundle, source) }) {
 				return fmt.Errorf("the prompt for %s does not show %s, so no reviewer can point to it", objection.Question, source)
 			}
@@ -155,7 +201,7 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
 	rules.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: answers, Policy: rules}).Prepare(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
 }
 

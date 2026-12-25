@@ -35,7 +35,7 @@ Only container images are scanned. An image update holds with the reason `adviso
 - it leaves open which image a runtime would choose: several entries for one platform and variant, an entry without a platform, or a manifest whose media type and content disagree,
 - it is not offered for the same platforms and variants before and after,
 - it is too large or takes too long,
-- the vulnerability data is older than `advisories.max_database_age`.
+- the scanner's copy of the vulnerability data is older than `advisories.max_database_age`.
 
 Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run. A platform that neither image offers is listed as not judged.
 
@@ -147,6 +147,8 @@ Reading an image means parsing files written by strangers. The main process neve
 | `--syft`, `--grype` | `/usr/local/bin/...` | The tools |
 
 Plan about 4 GB of disk for the database, another 4 GB while it is updated, and `--max-work-mib` for the images. The first scan downloads the database and takes a few minutes. Several workers can run.
+
+If a scan fails with `database-outdated`, the database is missing, damaged or older than `advisories.max_database_age`. If the last update failed, the worker's log says why, for example `no space left on device`.
 
 The worker needs HTTPS to the internet, and access to peephole. It downloads images itself, refuses private addresses, checks every byte against the digest and gives Syft a local copy. Still, block its access to everything else in your network: treat it as a machine that may be taken over by an image.
 

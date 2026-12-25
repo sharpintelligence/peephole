@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: idle
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: idle
+  template:
+    metadata:
+      labels:
+        app: idle
+    spec:
+      containers:
+        - name: idle
+          image: ghcr.io/acme-example/idle:3.10@sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d

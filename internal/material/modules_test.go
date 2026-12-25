@@ -496,7 +496,7 @@ func TestAPackageOfPyPIHasNoNotes(t *testing.T) {
 const someHash = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 // TestOfTheChecksumsOnlyThoseOfTheModuleAreShown checks that what is left out
-// of go.sum is about other modules, and that go.mod still shows their versions.
+// of go.sum is about other modules, and that go.mod still shows what it lists.
 func TestOfTheChecksumsOnlyThoseOfTheModuleAreShown(t *testing.T) {
 	t.Parallel()
 

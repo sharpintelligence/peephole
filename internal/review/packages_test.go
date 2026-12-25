@@ -65,3 +65,38 @@ func TestAReviewerAloneIsAskedAboutAPackage(t *testing.T) {
 		}
 	}
 }
+
+// TestPromptsAboutPackagesBesideOtherUpdates checks that no sentence about
+// another kind of update denies that uv.lock changed.
+func TestPromptsAboutPackagesBesideOtherUpdates(t *testing.T) {
+	t.Parallel()
+
+	const (
+		files    = " and the versions and files of packages of pypi.org"
+		mentions = "for a package, the lines at or near its name or its old version are shown in the same way."
+	)
+	image, action := facts.Update{Datasource: facts.Container, Package: "web"}, facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools"}
+	for name, test := range map[string]struct {
+		other facts.Update
+		want  []string
+	}{
+		"an image":  {image, []string{"the diff changes nothing but image tags and digests" + files + ", and the required checks", mentions}},
+		"an action": {action, []string{"about the actions,", "the diff changes nothing but commits and version comments of actions" + files + ", its definition", mentions}},
+		"a module":  {goModule("github.com/acme/lib"), []string{"about the go modules,", mentions}},
+		"a tool":    {toolVersion(), []string{"about the tools,", "for a tool, the lines at or near the name of its repository or its old version are shown in the same way."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			own := written(t, review.Material{}, test.other, lockedPackage())[review.BreakingChanges]
+			for _, text := range append(test.want, "about the packages,") {
+				if !strings.Contains(own, text) {
+					t.Errorf("it does not say %q:\n%s", text, own)
+				}
+			}
+			if strings.Contains(own, "about this update") {
+				t.Errorf("it speaks of one kind of update only:\n%s", own)
+			}
+		})
+	}
+}

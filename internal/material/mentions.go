@@ -170,9 +170,9 @@ func onlyHashes(name string, updates []facts.Update) bool {
 }
 
 // withoutOtherModules leaves out the lines of a go.sum file that name an updated
-// module only as a part of the path or the version of another one. Those are
-// about the other module, which go.mod lists with its version. A line stays if
-// it names an update that is no module. The second result is false for a file
+// module only as a part of the path or the version of another one. Those hold
+// nothing but a version and a hash of the other module, which go.mod need not
+// list. A line stays if it names an update that is no module. The second result is false for a file
 // with a line that the go command does not write: that is searched like any other.
 func withoutOtherModules(lines []string, named namedLines, updates []facts.Update) (namedLines, bool) {
 	modules := map[string]bool{}

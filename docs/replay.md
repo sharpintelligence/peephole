@@ -324,7 +324,7 @@ If the policy has a rule for `pypi` in the repository, a change of a `uv.lock` f
 | `releases/<package>/<version>.json` | The answer of `https://pypi.org/pypi/<package>/<version>/json` |
 | `index/<package>.json` | The list of versions of a package: the answer of `https://pypi.org/simple/<package>/` to a request that accepts `application/vnd.pypi.simple.v1+json` |
 
-The package is named as the lock file names it, in small letters with hyphens. An answer may be cut down to what peephole reads: of a version `info.name`, `info.version`, `info.yanked`, the list `vulnerabilities` with `id` and `withdrawn`, and of each entry of `urls` the fields `url`, `packagetype`, `size`, `upload_time_iso_8601`, `yanked` and `digests.sha256`; of the list of versions `versions`.
+The package is named as the lock file names it, in small letters with hyphens. An answer may be cut down to what peephole reads: of a version `info.name`, `info.version`, `info.yanked`, the list `vulnerabilities` with `id` and `withdrawn`, and of each entry of `urls` the fields `url`, `packagetype`, `size`, `upload_time_iso_8601`, `yanked` and `digests.sha256`; of the list of versions `versions`. In the answer about a version `info.name` has to name the package of the path, in any spelling pypi.org takes for the same package, and `info.version` has to be the version of the path, letter for letter. Any other file is an error, so a file that was cut off or copied to the wrong place is not replayed as a version that pypi.org does not have.
 
 ```
 pypi/releases/acme-example-glob/3.4.0.json

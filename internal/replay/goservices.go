@@ -142,7 +142,11 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 	case vulnerabilityHost:
 		content, err = s.file(GoName, vulnerabilityDirectory+path)
 	case pypi.Host:
-		content, err = s.file(PyPIName, packageFile(request))
+		if name, held := packageFile(request); held {
+			content, err = s.file(PyPIName, name)
+		} else {
+			err = s.answers.lacks("%s is asked for %s, which no case holds", pypi.Host, request.URL.Path)
+		}
 	case checksumHost:
 		content, err = s.signed(request)
 	default:

@@ -43,7 +43,7 @@ func TestAPackageCaseRecordsExactlyWhatPyPIIsAsked(t *testing.T) {
 		"old version not recorded":                           {packageCase, []change{{file: globAnswers + "3.4.0.json"}}, globAnswers + "3.4.0.json is asked for and not there"},
 		"list of versions not recorded":                      {packageCase, []change{{file: globVersions}}, globVersions + " is asked for and not there"},
 		"later version not recorded":                         {replacedPackage, []change{{file: globAnswers + "3.4.2.json"}}, globAnswers + "3.4.2.json is asked for and not there"},
-		"version nobody asks about":                          {packageCase, []change{{file: globAnswers + "3.3.9.json", replacement: emptyAnswer}}, "nothing asks for " + globAnswers + "3.3.9.json"},
+		"version nobody asks about":                          {packageCase, []change{{file: globAnswers + "3.3.9.json", replacement: `{"info": {"name": "` + glob + `", "version": "3.3.9"}}`}}, "nothing asks for " + globAnswers + "3.3.9.json"},
 		"list of a package that does not move":               {packageCase, []change{{file: "pypi/index/acme-example-brace.json", replacement: emptyAnswer}}, "nothing asks for pypi/index/acme-example-brace.json"},
 		"sightings of a version the change does not move to": {packageCase, []change{{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + ", version: 3.4.9}"}}, "the change does not move to " + glob + " 3.4.9"},
 		"answers about a lock file that was not compared":    {otherIndexCase, []change{{file: globVersions, replacement: emptyAnswer}}, "nothing asks for " + globVersions},
@@ -76,6 +76,10 @@ func TestLoadRefusesAnswersThatPyPIDoesNotGiveOrThatAreFromLater(t *testing.T) {
 	}{
 		"file uploaded after the case":       {packageCase, change{globAnswers + "3.4.1.json", uploadOfTheNew, afterTheCase}, globAnswers + "3.4.1.json: has a date after as_of"},
 		"answer that is no JSON":             {packageCase, change{file: globAnswers + "3.4.1.json", replacement: "soon"}, globAnswers + "3.4.1.json: invalid character"},
+		"answer about nothing":               {packageCase, change{file: globAnswers + "3.4.1.json", replacement: emptyAnswer}, globAnswers + "3.4.1.json: is not the answer about the package and version of its path"},
+		"answer about another version":       {packageCase, change{globAnswers + "3.4.1.json", `"version": "3.4.1"`, `"version": "3.4.2"`}, globAnswers + "3.4.1.json: is not the answer about the package and version of its path"},
+		"answer about another package":       {packageCase, change{globAnswers + "3.4.0.json", `"name": "` + glob + `"`, `"name": "acme-example-brace"`}, globAnswers + "3.4.0.json: is not the answer about the package and version of its path"},
+		"answer with the version as 3.4.01":  {packageCase, change{globAnswers + "3.4.1.json", `"version": "3.4.1"`, `"version": "3.4.01"`}, globAnswers + "3.4.1.json: is not the answer about the package and version of its path"},
 		"list of versions that is no JSON":   {packageCase, change{file: globVersions, replacement: "[]"}, globVersions + ": json:"},
 		"file of no answer":                  {packageCase, change{file: "pypi/notes.txt", replacement: "x"}, "pypi/notes.txt: does not belong to a case"},
 		"file of a release":                  {packageCase, change{file: globAnswers + "acme_example_glob-3.4.1.tar.gz", replacement: "x"}, ".tar.gz: does not belong to a case"},
@@ -110,6 +114,22 @@ func TestAnUploadTimeThatCannotBeReadIsNoDateOfACase(t *testing.T) {
 	edit(t, filepath.Join(directory, replay.CaseName), "reasons: [review-impossible]", "reasons: [content-mismatch, soaking]")
 	if err := os.Remove(filepath.Join(directory, globVersions)); err != nil {
 		t.Fatal(err)
+	}
+	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+	if !rehearsal.CodeAsExpected() || rehearsal.CodeOutcome() != policy.NeedsPerson {
+		t.Errorf("outcome = %s for %v", rehearsal.CodeOutcome(), rehearsal.Codes())
+	}
+}
+
+// TestAnAnswerMayNameItsPackageAsThePublisherWritesIt gives the package the
+// spelling of its publisher in the answers of pypi.org, which is the same
+// package as the one of the path.
+func TestAnAnswerMayNameItsPackageAsThePublisherWritesIt(t *testing.T) {
+	t.Parallel()
+
+	directory := copyCase(t, packageCase)
+	for _, answer := range []string{"3.4.0.json", "3.4.1.json"} {
+		edit(t, filepath.Join(directory, globAnswers+answer), `"name": "`+glob+`"`, `"name": "Acme_Example.Glob"`)
 	}
 	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
 	if !rehearsal.CodeAsExpected() || rehearsal.CodeOutcome() != policy.NeedsPerson {

@@ -2,6 +2,7 @@ package replay
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
 // Names inside the directory PyPIName of a case.
@@ -30,17 +33,16 @@ var (
 
 // packageFile names the file below PyPIName that holds the answer of pypi.org
 // to a request: about one version of a package, or the list of its versions.
-// Any other request gets its own path, which no case can hold.
-func packageFile(request *http.Request) string {
-	path := strings.TrimPrefix(request.URL.Path, "/")
-	parts := strings.Split(path, "/")
+// No file holds the answer to any other request.
+func packageFile(request *http.Request) (name string, held bool) {
+	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/"), "/")
 	switch {
 	case len(parts) == releasePathParts && parts[0] == "pypi" && parts[3] == "json":
-		return packageReleases + parts[1] + "/" + parts[2] + answerSuffix
+		return packageReleases + parts[1] + "/" + parts[2] + answerSuffix, true
 	case len(parts) == indexPathParts+1 && parts[0] == "simple" && parts[2] == "":
-		return packageIndex + parts[1] + answerSuffix
+		return packageIndex + parts[1] + answerSuffix, true
 	default:
-		return path
+		return "", false
 	}
 }
 
@@ -56,13 +58,20 @@ func (p *playback) unaskedPackages() []string {
 }
 
 type datedRelease struct {
+	Info struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"info"`
 	Files []struct {
 		Uploaded string `json:"upload_time_iso_8601"`
 	} `json:"urls"`
 }
 
+var errAnotherRelease = errors.New("is not the answer about the package and version of its path")
+
 // readPackages checks the files below PyPIName: only the two kinds of answer
-// that pypi.org is asked for, each of them JSON, and no file of a release
+// that pypi.org is asked for, each of them JSON, an answer about a version
+// naming the package and the version of its path, and no file of a release
 // uploaded after asOf. An upload time that cannot be read is no date: the
 // client leaves such a file out.
 func readPackages(files map[string]string, asOf time.Time) error {
@@ -72,6 +81,11 @@ func readPackages(files map[string]string, asOf time.Time) error {
 		case releaseAnswer.MatchString(name):
 			var release datedRelease
 			if err = json.Unmarshal([]byte(files[name]), &release); err != nil {
+				break
+			}
+			parts := strings.Split(strings.TrimSuffix(name, answerSuffix), "/")
+			if !facts.PyPI.SamePackage(release.Info.Name, parts[1]) || release.Info.Version != parts[2] {
+				err = errAnotherRelease
 				break
 			}
 			for _, file := range release.Files {

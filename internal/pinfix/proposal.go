@@ -202,14 +202,18 @@ func (p Proposal) Message() string {
 
 func plainSource(resolution Resolution) string {
 	stale, first := resolution.Stale, resolution.Evidence[0]
-	text := fmt.Sprintf("The update moved %s from %s to %s in %s and left its SHA-256 pins behind. The new ones come from %s of %s %s",
-		stale.Variable, stale.From, stale.To, stale.Path, first.Checksums.Name, first.Download.Repository, first.Download.Tag)
-	if first.Signer != nil {
-		text += ", whose Sigstore bundle verifies against " + first.Signer.Workflow
-	} else {
-		text += ", which is not signed"
+	text := fmt.Sprintf("The update moved %s from %s to %s in %s and left its SHA-256 pins behind. ", stale.Variable, stale.From, stale.To, stale.Path)
+	switch {
+	case first.Host != "":
+		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. No signature was found for them, in the project's releases or beside the files. They match the checksum files on that host and the downloaded files.",
+			first.Download.Repository, first.Download.Tag, first.Host)
+	case first.Signer != nil:
+		text += fmt.Sprintf("The new ones come from %s of %s %s, whose Sigstore bundle verifies against %s, and match the downloaded files.",
+			first.Checksums.Name, first.Download.Repository, first.Download.Tag, first.Signer.Workflow)
+	default:
+		text += fmt.Sprintf("The new ones come from %s of %s %s, which is not signed, and match the downloaded files.", first.Checksums.Name, first.Download.Repository, first.Download.Tag)
 	}
-	return safetext.Line(text+", and match the downloaded files.", maxMessageLine)
+	return safetext.Line(text, maxMessageLine)
 }
 
 // Body is the description of the fix's pull request.
@@ -229,14 +233,18 @@ func (p Proposal) Body() string {
 			body.WriteString(describeEvidence(evidence))
 		}
 	}
-	unsigned := false
+	unsigned, hosted := false, false
 	for _, resolution := range p.Resolutions {
 		for _, evidence := range resolution.Evidence {
-			unsigned = unsigned || evidence.Signer == nil
+			unsigned = unsigned || evidence.Signer == nil && evidence.Host == ""
+			hosted = hosted || evidence.Host != ""
 		}
 	}
 	if unsigned {
 		body.WriteString("\n**A checksum file is not signed.** Its project publishes no signature for it, so the new checksums rest on the checksum file and the downloaded file agreeing, both from the same release.\n")
+	}
+	if hosted {
+		body.WriteString("\n**No signature covers a download from outside GitHub.** peephole found none in the project's releases or beside the file on its host, so the new checksum rests on two places agreeing: the host, where the checksum file and the download are both from, and the notes of the project's release on GitHub, which everyone who can edit the release can change and which can carry the titles of merged changes.\n")
 	}
 	fmt.Fprintf(&body, "\npeephole wrote this fix and never approves or merges it. A person reviews and merges it, and then closes #%d.\n", p.Pull.Number)
 	return body.String()
@@ -244,6 +252,13 @@ func (p Proposal) Body() string {
 
 func describeEvidence(evidence Evidence) string {
 	var text strings.Builder
+	if evidence.Host != "" {
+		fmt.Fprintf(&text, "- %s from %s, the host that the configuration lists for %s, matches\n", code(evidence.Download.Asset), code(evidence.Host), code(evidence.Download.Repository))
+		fmt.Fprintf(&text, "  - the checksum file %s on that host, with no signature beside it\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit))
+		fmt.Fprintf(&text, "  - the %s of %s, which name the address of the file with this sum\n", safetext.Link("notes of release "+evidence.Download.Tag, evidence.Notes, valueLimit), code(evidence.Download.Repository))
+		text.WriteString("  - the SHA-256 of the downloaded file\n")
+		return text.String()
+	}
 	fmt.Fprintf(&text, "- %s of release %s of %s matches\n", code(evidence.Download.Asset), code(evidence.Download.Tag), code(evidence.Download.Repository))
 	signature := "not signed"
 	if evidence.Signer != nil {

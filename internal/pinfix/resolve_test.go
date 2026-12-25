@@ -44,12 +44,16 @@ func (r recordedReleases) DefaultBranch(context.Context, string, string) (string
 type recordedDownloads struct {
 	files   map[string][]byte
 	digests map[string]string
+	broken  map[string]bool
 }
 
 func (d recordedDownloads) Fetch(_ context.Context, address string, limit int64) ([]byte, error) {
 	content, found := d.files[address]
-	if !found || int64(len(content)) > limit {
-		return nil, fmt.Errorf("no file at %s", address)
+	switch {
+	case d.broken[address] || int64(len(content)) > limit:
+		return nil, fmt.Errorf("%s answered 500", address)
+	case !found:
+		return nil, fmt.Errorf("no file at %s: %w", address, ErrAbsent)
 	}
 	return content, nil
 }
@@ -69,14 +73,11 @@ func grypeRelease(t *testing.T) github.Release {
 
 func recordedRelease(t *testing.T, name string) github.Release {
 	t.Helper()
-	var release struct {
-		Tag    string         `json:"tag_name"`
-		Assets []github.Asset `json:"assets"`
-	}
+	var release github.Release
 	if err := json.Unmarshal(recorded(t, name), &release); err != nil {
 		t.Fatal(err)
 	}
-	return github.Release{Tag: release.Tag, Assets: release.Assets}
+	return release
 }
 
 func grypeReleases(t *testing.T) map[string]github.Release {
@@ -333,8 +334,12 @@ func TestResolveRefuses(t *testing.T) {
 func TestHTTPDownloads(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/missing" {
+		switch request.URL.Path {
+		case "/missing":
 			writer.WriteHeader(http.StatusNotFound)
+			return
+		case "/refused":
+			writer.WriteHeader(http.StatusForbidden)
 			return
 		}
 		_, _ = io.WriteString(writer, "hello\n")
@@ -355,8 +360,8 @@ func TestHTTPDownloads(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"a file too large":       func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/file", 5); return err },
 		"a digest too large":     func() error { _, err := downloads.Digest(t.Context(), server.URL+"/file", 5); return err },
-		"a missing file":         func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/missing", 6); return err },
-		"a missing digest":       func() error { _, err := downloads.Digest(t.Context(), server.URL+"/missing", 6); return err },
+		"a refused file":         func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/refused", 6); return err },
+		"a refused digest":       func() error { _, err := downloads.Digest(t.Context(), server.URL+"/refused", 6); return err },
 		"an invalid address":     func() error { _, err := downloads.Fetch(t.Context(), "://", 6); return err },
 		"an unreachable address": func() error { _, err := downloads.Fetch(t.Context(), "http://127.0.0.1:1/x", 6); return err },
 		"a cancelled fetch": func() error {
@@ -367,8 +372,14 @@ func TestHTTPDownloads(t *testing.T) {
 		},
 		"a fetch with no content": func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/file", -1); return err },
 	} {
-		if err := call(); err == nil {
-			t.Errorf("%s: no error", name)
+		if err := call(); err == nil || errors.Is(err, ErrAbsent) {
+			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if _, err := downloads.Fetch(t.Context(), server.URL+"/missing", 6); !errors.Is(err, ErrAbsent) || err.Error() != "answered 404" {
+		t.Errorf("a missing file: %v", err)
+	}
+	if _, err := downloads.Digest(t.Context(), server.URL+"/missing", 6); !errors.Is(err, ErrAbsent) {
+		t.Errorf("a missing digest: %v", err)
 	}
 }

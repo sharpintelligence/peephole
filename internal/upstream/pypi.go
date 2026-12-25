@@ -23,6 +23,10 @@ const (
 // a comparison that failed and no answer to wait for.
 var errNotPublished = errors.New("pypi.org does not have the version")
 
+// errNoUpload means that pypi.org lists a later version and does not say when
+// a file of it was uploaded, so nobody can tell how soon it followed.
+var errNoUpload = errors.New("pypi.org states no file with an upload time")
+
 // WithPackages lets the resolver look up packages of pypi.org. Without it they are unsupported.
 func (r *Resolver) WithPackages(client *pypi.Client) *Resolver {
 	r.packages = client
@@ -34,7 +38,8 @@ func (r *Resolver) WithPackages(client *pypi.Client) *Resolver {
 // file may name fewer files than pypi.org has, never one it lacks. The soak
 // starts at the latest upload of a named file, by the clock of pypi.org. A
 // later version of the same line that was first uploaded soon after this one
-// was replaces it.
+// was replaces it. A later version that pypi.org lists and cannot be asked
+// about, or that has no file, fails the lookup: it is asked about again.
 func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (facts.Release, error) {
 	release := facts.Release{Source: pypi.PageOf(update.Package, update.NewVersion)}
 	published, err := r.packages.Release(ctx, update.Package, update.NewVersion)
@@ -83,13 +88,14 @@ func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (fact
 	first, _ := published.FirstUploaded()
 	for _, follower := range followers {
 		other, err := r.packages.Release(ctx, update.Package, follower)
-		if errors.Is(err, pypi.ErrMissing) || errors.Is(err, pypi.ErrAnother) {
-			continue
-		}
 		if err != nil {
-			return release, err
+			return release, fmt.Errorf("the later version %s: %w", follower, err)
 		}
-		if at, known := other.FirstUploaded(); known && at.Sub(first) <= quickReplacement {
+		at, known := other.FirstUploaded()
+		if !known {
+			return release, fmt.Errorf("the later version %s: %w", follower, errNoUpload)
+		}
+		if at.Sub(first) <= quickReplacement {
 			release.SupersededBy, release.SupersededAt = follower, &at
 		}
 	}

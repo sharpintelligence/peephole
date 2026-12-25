@@ -162,8 +162,16 @@ func TestPackagesOfPyPI(t *testing.T) {
 		}, good, wheelUploaded},
 		{"a later version without a file", func(index *pypitest.Index, _ *facts.Update) {
 			index.Publish(lockedPackage, "3.4.2", pypitest.Release{})
-		}, good, wheelUploaded},
-		{"a later version that is listed and not there", func(index *pypitest.Index, _ *facts.Update) { index.List(lockedPackage, "3.4.2") }, good, wheelUploaded},
+		}, down, ""},
+		{"a later version that is listed and not there", func(index *pypitest.Index, _ *facts.Update) { index.List(lockedPackage, "3.4.2") }, down, ""},
+		{"a later version that answers about another version", func(index *pypitest.Index, _ *facts.Update) {
+			index.Publish(lockedPackage, "3.4.2", pypitest.Release{NamedAs: "3.4.2.0"})
+		}, down, ""},
+		{"a quick patch after a later version that is not there", func(index *pypitest.Index, _ *facts.Update) {
+			index.List(lockedPackage, "3.4.2")
+			follow(index, "3.4.3", "2026-03-02T12:00:00.000000Z")
+		}, down, ""},
+		{"a later version of the next line that is not there", func(index *pypitest.Index, _ *facts.Update) { index.List(lockedPackage, "3.5.0") }, good, wheelUploaded},
 		{"a later version cannot be asked about", func(index *pypitest.Index, _ *facts.Update) {
 			follow(index, "3.4.2", "2026-03-02T12:00:00.000000Z")
 			index.Answer("/pypi/acme-example-glob/3.4.2/json", http.StatusBadGateway, "")

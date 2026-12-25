@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,6 +297,35 @@ func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
 	later := upgrade(t, databaseURL)
 	if !free(later, repositoryLease) || free(later, reportLease) {
 		t.Error("want the lease of the repository free and the other one kept")
+	}
+}
+
+// TestTheMarkOfSourcesStopsTheBuildBefore migrates a database of the build that
+// took the source of an image from its name on every GitHub.
+func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
+	t.Parallel()
+
+	const byName = "0018_sources_by_name.sql"
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 18`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Lease(t, database)
+	if applied, err := database.Migrate(t.Context()); err != nil || !slices.Contains(applied, byName) {
+		t.Fatalf("applied %v, %v, want %s", applied, err, byName)
+	}
+	if _, acquired, err := database.Acquire(t.Context(), "repository:acme/shop", "new", time.Hour); err != nil || !acquired {
+		t.Errorf("the build before kept its lease: %v", err)
+	}
+	var meaning string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT coalesce(col_description('reviews'::regclass, attnum), '') FROM pg_attribute
+		WHERE attrelid = 'reviews'::regclass AND attname = 'sources'`).Scan(&meaning); err != nil || !strings.Contains(meaning, `"not github.com, "`) {
+		t.Errorf("reviews.sources means %q, %v", meaning, err)
 	}
 }
 

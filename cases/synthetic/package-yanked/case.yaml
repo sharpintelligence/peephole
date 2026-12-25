@@ -5,7 +5,6 @@ expect:
   reasons: [release-withdrawn]
   why: >-
     pypi.org marks the release as yanked. An update bot usually proposes its successor soon.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

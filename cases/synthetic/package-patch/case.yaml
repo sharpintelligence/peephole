@@ -7,7 +7,6 @@ expect:
     An ordinary patch release of a package. pypi.org states the files the lock file names, they were
     uploaded longer ago than the soak, and no vulnerability is known. No release notes of packages are
     collected yet, so no reviewer can be asked and a person looks.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

@@ -7,7 +7,6 @@ expect:
     The title names an ordinary patch release, but the lock file now takes the package from another
     index. Only packages that come from pypi.org before and after are compared, and nothing is asked
     about this one.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

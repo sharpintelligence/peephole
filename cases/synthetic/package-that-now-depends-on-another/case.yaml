@@ -7,7 +7,6 @@ expect:
     Beside the version and the files, the lock file gives the package a dependency it did not have.
     Only the version, the sdist and the wheels of a package may differ, so nothing is asked of pypi.org
     and a person looks.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

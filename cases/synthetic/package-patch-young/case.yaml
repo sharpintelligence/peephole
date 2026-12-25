@@ -7,7 +7,6 @@ expect:
     The same patch release, and pypi.org received its files yesterday. The soak counts from that upload,
     by the clock of pypi.org. No release notes of packages are collected yet, so a person looks as
     well.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

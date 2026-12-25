@@ -5,7 +5,6 @@ expect:
   reasons: [quickly-replaced]
   why: >-
     The next patch release followed twenty hours later, which usually means that this one is broken.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

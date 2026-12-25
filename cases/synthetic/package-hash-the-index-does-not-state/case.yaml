@@ -6,7 +6,6 @@ expect:
   why: >-
     The lock file names the wheel of the release with a hash that pypi.org does not state for it. The
     version and the address are right, so only the comparison with the index shows it.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

@@ -7,7 +7,6 @@ expect:
     A patch release of a package, and with it a minor release of a package that only it depends on.
     Both are compared with pypi.org and both have soaked. No release notes of packages are collected
     yet, so a person looks.
-
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot

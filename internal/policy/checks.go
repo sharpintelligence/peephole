@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -197,7 +198,23 @@ var (
 	}
 )
 
-const lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+const (
+	lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+	goCheck           = "turns on the check of go.mod and go.sum"
+)
+
+// checksByRule has the files whose check runs only where a rule names the
+// datasource, and what such a rule brings.
+var checksByRule = map[string]struct {
+	datasource facts.Datasource
+	effect     string
+}{
+	"go.mod":      {facts.Go, goCheck},
+	"go.sum":      {facts.Go, goCheck},
+	"go.work":     {facts.Go, goCheck + ", but a repository with a go.work file needs a person all the same"},
+	"go.work.sum": {facts.Go, goCheck + ", but a repository with a go.work file needs a person all the same"},
+	"uv.lock":     {facts.PyPI, "turns its check on. Until then " + lockFileQuestions},
+}
 
 func one(failed bool, format string, values ...any) []string {
 	if !failed {
@@ -302,6 +319,10 @@ func (e examination) packageFile() []string {
 	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
 	var found []string
 	for _, file := range matchingPaths(unread, slices.Concat(packageFiles, lockFiles)) {
+		if check, exists := checksByRule[path.Base(file)]; exists && !e.policy.Names(e.snapshot.Subject.Repository, check.datasource) {
+			found = append(found, fmt.Sprintf("%s: not checked, because no rule for this repository names %s: a rule with datasources: [%s] %s", file, check.datasource, check.datasource, check.effect))
+			continue
+		}
 		if len(matchingPaths([]string{file}, lockFiles)) == 0 {
 			found = append(found, uncovered([]string{file}, "package manifests and lock files")...)
 			continue

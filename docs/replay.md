@@ -122,6 +122,7 @@ A case is a directory. Keep cases from private repositories in a private place a
 | `change.diff` | The diff from the base to the head commit, as `git -c core.quotePath=false diff base...head` writes it |
 | `files/` or `files.tar.gz` | The whole repository at the head commit |
 | `scans.json` | The [image scans](scanning.md#scan-api), if there are any |
+| `go/` | Only if the change moves [Go modules](#go-modules): what the module proxy, the checksum database and the vulnerability database served |
 | `before/` | Rarely needed: the whole earlier content of changed files whose diff is missing |
 | `moved/` | Only if the base branch moved: the files that are new or different there, with `pull_request.base.moved_to` |
 
@@ -185,8 +186,8 @@ release_notes:
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |
-| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already): each with `tag`, if peephole once saw the registry without it `absent_at`, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). |
-| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`. The soak starts here, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. |
+| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already): each with `tag`, if peephole once saw the registry without it `absent_at`, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, and only `package`, `version`, `digest` and `sightings` can be set. |
+| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`. The soak starts here, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`. |
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
@@ -199,7 +200,44 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-Go modules cannot be replayed yet. If the policy has a rule for them and a case changes one, the case is refused.
+### Go modules
+
+If the policy has a rule for Go modules in the repository, a change of `go.mod` or `go.sum` is checked [as in production](architecture.md#go-modules): by the same code, which asks three services. The directory `go` of the case holds what they served, each in its own layout:
+
+| Path in `go/` | Content |
+| --- | --- |
+| `proxy/<module>/@v/list` | The versions of a module, as `https://proxy.golang.org/<module>/@v/list` serves them |
+| `proxy/<module>/@v/<version>.info` | The date of a version, as the proxy serves it |
+| `proxy/<module>/@v/<version>.mod` | The `go.mod` file of a version |
+| `sums` | What the checksum database has, written as the lines of a `go.sum` file. Each version needs both of its lines: the hash of its content and the hash of its `go.mod` file. |
+| `vulnerabilities/index/db.json`, `vulnerabilities/index/modules.json` | The state and the list of modules of `https://vuln.go.dev`. The list may be cut down to the modules of the case, as long as its newest entry has the date in `db.json`. |
+| `vulnerabilities/ID/<id>.json` | Each entry that the list names for a module the change moves |
+
+Capital letters in a module path or version are written as the proxy writes them, such as `!azure` for `Azure`.
+
+```
+go/proxy/github.com/acme-example/quill/@v/list
+go/proxy/github.com/acme-example/quill/@v/v1.4.2.mod
+go/proxy/github.com/acme-example/quill/@v/v1.4.3.mod
+go/proxy/github.com/acme-example/quill/@v/v1.4.3.info
+go/sums
+go/vulnerabilities/index/db.json
+go/vulnerabilities/index/modules.json
+```
+
+Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. No date in these files may be after `as_of`. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
+
+An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
+
+`cases/synthetic` has cases whose names start with `module-`. Copy one to start. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
+
+**A replay does not show that the hashes in `go/sums` are those of the real checksum database.** The checksum database of a replay is a log of the recorded hashes, signed with a key that is made for that replay and kept nowhere. peephole verifies it exactly as it verifies the real one, so the replay shows what peephole does with these hashes, and nothing about where they come from.
+
+These cannot be recorded:
+
+- A service that does not answer, or that says a module or version does not exist. Every path that is asked for has to be there.
+- A checksum database that changes or contradicts itself between two lookups.
+- [`go.private_modules`](configuration.md#configyaml) of `config.yaml`, which a replay does not read. Only the built-in rules for private modules apply: the modules of the repository's owner and names that the public internet does not have.
 
 ## Record a case
 
@@ -224,6 +262,8 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
 
 What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private today was private then.
+
+`capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules).
 
 `capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
 

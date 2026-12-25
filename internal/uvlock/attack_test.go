@@ -19,10 +19,13 @@ const (
 	otherHash    = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	globWheel    = publicIndex + "/packages/acme_example_glob-3.4.1-py3-none-any.whl"
 	changedWheel = otherHost + "/changed/acme_example_glob-3.4.1-py3-none-any.whl"
+	alike        = "acme-example-g1ob"
+	alikeWheel   = otherHost + "/alike/acme_example_g1ob-3.4.1-py3-none-any.whl"
 	renamedSdist = otherHost + "/renamed/acme_example_fast-1.0.0.tar.gz"
 	globMoves    = "glob 3.4.0->3.4.1 direct"
 	notHarmless  = "only the version, the sdist and the wheels"
 	notWritten   = "uv does not write"
+	wrongName    = "is not named acme_example_glob-3.4.1- and its tags"
 	noWheelNamed = "the old version has a wheel for cp39-abi3-win_amd64"
 )
 
@@ -155,12 +158,14 @@ func verdictOf(t *testing.T, changed project) (verdict, []string, error) {
 }
 
 // onlyElsewhere returns the files that the other host has and the index does
-// not: a wheel of glob 3.4.1 with other content, and the source archive of
-// fast 1.1.0 under the name of another version.
+// not: a wheel of glob 3.4.1 with other content, a wheel of a project whose
+// name only looks like glob, and the source archive of fast 1.1.0 under the
+// name of another version.
 func onlyElsewhere(t *testing.T) map[string][]byte {
 	t.Helper()
 	return map[string][]byte{
 		changedWheel: wheel(t, glob, "3.4.1", anyPlatform, []string{"acme-example-unwanted; python_version < '3'"}),
+		alikeWheel:   wheel(t, alike, "3.4.1", anyPlatform, nil),
 		renamedSdist: filesOf(t, fast+" 1.1.0")[0].content,
 	}
 }
@@ -217,6 +222,18 @@ func attacks() []attack {
 			line := lineOf(t, lock, globWheel)
 			return swap(t, lock, line, line+line)
 		}},
+		{threat: "T2", uv: onlyLocks, fails: "404 Not Found", name: "a wheel under another spelling of its name, which the index does not have", index: true, change: replace(globWheel, publicIndex+"/packages/Acme.Example_Glob-3.4.1-py3-none-any.whl")},
+		{threat: "T2", uv: refuses, name: "a wheel whose name is written with hyphens, which the index does not have", index: true, change: replace(globWheel, publicIndex+"/packages/acme-example-glob-3.4.1-py3-none-any.whl")},
+		{threat: "T2", uv: accepts, name: "the wheel of a project whose name only looks alike, with its hash", problem: wrongName, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			sum := sha256.Sum256(onlyElsewhere(t)[alikeWheel])
+			lock = inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
+			return swap(t, lock, globWheel, alikeWheel)
+		}},
+		{threat: "T2", uv: refuses, name: "the wheel of another project", moved: []string{glob + " 3.4.1", brace + " 2.1.0"}, problem: wrongName, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			return swap(t, lock, lineOf(t, lock, globWheel), lineOf(t, lock, "acme_example_brace-2.1.0-py3-none-any.whl"))
+		}},
 		{threat: "T3", uv: refuses, name: "another index", problem: notHarmless, change: globSource(`registry = "https://pypi.example.com/simple"`)},
 		{threat: "T3", name: "another index before and after", both: true, problem: notHarmless, change: globSource(`registry = "https://pypi.example.com/simple"`)},
 		{threat: "T3", name: "a git repository", problem: notHarmless, change: globSource(`git = "https://git.example.com/acme/glob?rev=0123456789abcdef0123456789abcdef01234567#0123456789abcdef0123456789abcdef01234567"`)},
@@ -231,6 +248,11 @@ func attacks() []attack {
 		{threat: "T3", name: "a directory of the repository", problem: notHarmless, change: globSource(`directory = "vendor/glob"`)},
 		{threat: "T3", name: "an editable directory", problem: notHarmless, change: globSource(`editable = "vendor/glob"`)},
 		{threat: "T4", name: "a version that its wheel does not have", uv: refuses, problem: "is not named acme_example_glob-3.4.2-", change: replace(`version = "3.4.1"`, `version = "3.4.2"`)},
+		{threat: "T4", uv: refuses, name: "the wheel of another version", problem: wrongName, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			return swap(t, lock, lineOf(t, lock, globWheel), lineOf(t, lockOf(t, attacked, oldLocked...), "acme_example_glob-3.4.0-py3-none-any.whl"))
+		}},
+		{threat: "T4", uv: onlyLocks, fails: "404 Not Found", name: "a wheel whose version is written with a zero at its end", problem: wrongName, change: replace(globWheel, publicIndex+"/packages/acme_example_glob-3.4.1.0-py3-none-any.whl")},
 		{threat: "T4", uv: accepts, name: "the sdist of another version", index: true, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return swap(t, lock, lineOf(t, lock, "acme_example_glob-3.4.1.tar.gz"), lineOf(t, lockOf(t, attacked, moving(glob+" 4.0.0")...), "acme_example_glob-4.0.0.tar.gz"))
@@ -270,6 +292,7 @@ func attacks() []attack {
 		{threat: "T8", uv: refuses, name: "options", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[options]\nprerelease-mode = \"allow\"\n\n[[package]]\nname = \""+appName)},
 		{threat: "T8", uv: refuses, name: "a manifest", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[manifest]\nconstraints = [{ name = \""+brace+"\", specifier = \"<3\" }]\n\n[[package]]\nname = \""+appName)},
 		{threat: "T9", uv: accepts, name: "the wheel of a platform is left out", moved: []string{fast + " 1.1.0"}, problem: noWheelNamed, change: without("acme_example_fast-1.1.0-cp39-abi3-win_amd64.whl")},
+		{threat: "T9", uv: accepts, name: "the wheel of a platform has its tags in capital letters", moved: []string{fast + " 1.1.0"}, problem: noWheelNamed, change: replace("acme_example_fast-1.1.0-cp39-abi3-win_amd64.whl", "acme_example_fast-1.1.0-cp39-abi3-WIN_AMD64.whl")},
 		{threat: "T9", uv: accepts, builds: "acme_example_fast-1.1.0", name: "every wheel is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			for _, part := range []string{"macosx_11_0_arm64", "manylinux_2_17_x86_64", "win_amd64"} {

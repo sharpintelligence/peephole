@@ -111,6 +111,8 @@ type LeftBehind struct {
 	Lines    []int  `json:"lines"`
 }
 
+const botSuffix = "[bot]"
+
 // CheckState is the normalised state of a check.
 type CheckState string
 
@@ -126,12 +128,23 @@ const (
 // does not say which application reported it. CreatorID is the account that
 // set a commit status, as GitHub reports it, and 0 for anything else or when
 // GitHub does not say; an App that sets a status appears as its bot account.
+// AppSlug and Explanation are set for a failed check only: the name GitHub
+// gives the application of a check run, and what whoever reported the failure
+// wrote about it. That text is evidence for people, never a fact.
 type Check struct {
-	Name      string     `json:"name"`
-	AppID     int64      `json:"app_id,omitempty"`
-	CreatorID int64      `json:"creator_id,omitempty"`
-	State     CheckState `json:"state"`
-	URL       string     `json:"url,omitempty"`
+	Name        string     `json:"name"`
+	AppID       int64      `json:"app_id,omitempty"`
+	AppSlug     string     `json:"app_slug,omitempty"`
+	CreatorID   int64      `json:"creator_id,omitempty"`
+	State       CheckState `json:"state"`
+	URL         string     `json:"url,omitempty"`
+	Explanation string     `json:"unverified_explanation,omitempty"`
+}
+
+// ReportedBy reports whether GitHub names the account as the one that set the
+// commit status, or as the bot account of the application of the check run.
+func (c Check) ReportedBy(account Account) bool {
+	return c.CreatorID != 0 && c.CreatorID == account.ID || c.AppSlug != "" && c.AppSlug+botSuffix == account.Login
 }
 
 // Datasource names where a package is published.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/safetext"
 )
 
 // BranchCreated is the action of the push that created a branch.
@@ -29,6 +30,7 @@ const (
 	statusPending        = "pending"
 	workflowCheckPrefix  = "workflow: "
 	maxChecksInOneAnswer = 1000
+	explanationLimit     = 300
 )
 
 // PullRequest is the part of a pull request peephole uses. MergeCommit is the
@@ -278,19 +280,25 @@ type checkRunsResponse struct {
 		StartedAt  time.Time `json:"started_at"`
 		FinishedAt time.Time `json:"completed_at"`
 		App        *struct {
-			ID int64 `json:"id"`
+			ID   int64  `json:"id"`
+			Slug string `json:"slug"`
 		} `json:"app"`
+		Output struct {
+			Title   string `json:"title"`
+			Summary string `json:"summary"`
+		} `json:"output"`
 	} `json:"check_runs"`
 }
 
 type statusesResponse struct {
 	TotalCount int `json:"total_count"`
 	Statuses   []struct {
-		ID        int64     `json:"id"`
-		Context   string    `json:"context"`
-		State     string    `json:"state"`
-		URL       string    `json:"target_url"`
-		CreatedAt time.Time `json:"created_at"`
+		ID          int64     `json:"id"`
+		Context     string    `json:"context"`
+		State       string    `json:"state"`
+		Description string    `json:"description"`
+		URL         string    `json:"target_url"`
+		CreatedAt   time.Time `json:"created_at"`
 	} `json:"statuses"`
 }
 
@@ -367,6 +375,12 @@ func (c *Client) checkRuns(ctx context.Context, repository, sha string) ([]Timed
 			if run.App != nil {
 				check.AppID = run.App.ID
 			}
+			if check.State == facts.CheckFailed {
+				check.Explanation = explanation(run.Output.Title, run.Output.Summary)
+				if run.App != nil {
+					check.AppSlug = run.App.Slug
+				}
+			}
 			checks = append(checks, check)
 		}
 		return false
@@ -386,10 +400,14 @@ func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedC
 		total = page.TotalCount
 		for _, status := range page.Statuses {
 			ids = append(ids, status.ID)
-			checks = append(checks, TimedCheck{
+			check := TimedCheck{
 				Check:     facts.Check{Name: status.Context, State: statusState(status.State), URL: status.URL},
 				StartedAt: status.CreatedAt, FinishedAt: status.CreatedAt,
-			})
+			}
+			if check.State == facts.CheckFailed {
+				check.Explanation = explanation(status.Description)
+			}
+			checks = append(checks, check)
 		}
 		return false
 	})
@@ -399,12 +417,23 @@ func (c *Client) statuses(ctx context.Context, repository, sha string) ([]TimedC
 	if err := complete(checks, total); err != nil {
 		return nil, err
 	}
-	if slices.ContainsFunc(checks, func(check TimedCheck) bool { return check.State == facts.CheckPending }) {
-		if err := c.creators(ctx, repository, sha, checks, ids); err != nil {
+	pending := slices.ContainsFunc(checks, func(check TimedCheck) bool { return check.State == facts.CheckPending })
+	if pending || slices.ContainsFunc(checks, needsCreator) {
+		if err := c.creators(ctx, repository, sha, checks, ids); err != nil && pending {
 			return nil, err
 		}
 	}
 	return checks, nil
+}
+
+func needsCreator(check TimedCheck) bool {
+	return check.State == facts.CheckPending || check.Explanation != ""
+}
+
+// explanation joins what was written about a failure into one short line.
+func explanation(parts ...string) string {
+	parts = slices.DeleteFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" })
+	return safetext.Line(strings.Join(parts, ": "), explanationLimit)
 }
 
 type statusListEntry struct {
@@ -414,13 +443,15 @@ type statusListEntry struct {
 	} `json:"creator"`
 }
 
-// creators finds out who set each pending status. The combined status of a
-// commit does not say; the list of its statuses does, as the account that
-// created each one, where an App appears as its bot account. Both answers
-// carry the id of a status, so the account is the one of exactly the status
-// that was judged, even if another has been set since. A status that the list
-// does not hold, or that has no creator, stays unknown, which holds a pull
-// request.
+// creators finds out who set each status that is pending, or that failed with
+// an explanation. The combined status of a commit does not say; the list of
+// its statuses does, as the account that created each one, where an App appears
+// as its bot account. Both answers carry the id of a status, so the account is
+// the one of exactly the status that was judged, even if another has been set
+// since. A status that the list does not hold, or that has no creator, stays
+// unknown. That holds a pull request while the status is pending. A failed one
+// holds it anyway, and only its explanation is not shown, so there an error is
+// no reason to forget the checks.
 func (c *Client) creators(ctx context.Context, repository, sha string, checks []TimedCheck, ids []int64) error {
 	creators := map[int64]int64{}
 	address := c.endpoint(paged(nil), repositoryEndpoint(repository, "commits", sha, "statuses")...)
@@ -436,7 +467,7 @@ func (c *Client) creators(ctx context.Context, repository, sha string, checks []
 		return err
 	}
 	for index := range checks {
-		if checks[index].State == facts.CheckPending {
+		if needsCreator(checks[index]) {
 			checks[index].CreatorID = creators[ids[index]]
 		}
 	}

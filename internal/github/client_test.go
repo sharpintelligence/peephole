@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -322,6 +323,57 @@ func TestChecks(t *testing.T) {
 		if check.State != want[check.Name] {
 			t.Errorf("%s = %s, want %s", check.Name, check.State, want[check.Name])
 		}
+	}
+}
+
+func TestOnlyAFailedCheckIsExplained(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix   = "/repos/acme/shop/commits/" + head
+		app      = `"app":{"id":2740,"slug":"renovate"}`
+		statuses = prefix + "/statuses"
+	)
+	long := strings.Repeat("x", 400)
+	answers := func() routes {
+		return routes{
+			prefix + "/check-runs": `{"total_count":5,"check_runs":[
+				{"name":"both","status":"completed","conclusion":"failure",` + app + `,"output":{"title":"Lock file","summary":"go.sum\n\nwas not updated"}},
+				{"name":"nothing","status":"completed","conclusion":"failure",` + app + `,"output":{"title":null,"summary":null}},
+				{"name":"long","status":"completed","conclusion":"failure","output":{"title":" ","summary":"` + long + `"}},
+				{"name":"passed","status":"completed","conclusion":"success",` + app + `,"output":{"title":"Fine","summary":"All good"}},
+				{"name":"running","status":"in_progress",` + app + `,"output":{"title":"Soon","summary":null}}]}`,
+			prefix + "/status": `{"total_count":3,"statuses":[
+				{"id":7,"context":"artifacts","state":"failure","description":"Artifact file update failure"},
+				{"id":8,"context":"quiet","state":"error","description":null},
+				{"id":9,"context":"good","state":"success","description":"Up to date"}]}`,
+			statuses:                        `[{"id":7,"creator":{"id":29139614}},{"id":8,"creator":{"id":29139614}},{"id":9,"creator":{"id":29139614}}]`,
+			"/repos/acme/shop/actions/runs": `{"total_count":0,"workflow_runs":[]}`,
+		}
+	}
+	want := []facts.Check{
+		{Name: "both", AppID: 2740, AppSlug: "renovate", State: facts.CheckFailed, Explanation: "Lock file: go.sum was not updated"},
+		{Name: "nothing", AppID: 2740, AppSlug: "renovate", State: facts.CheckFailed},
+		{Name: "long", State: facts.CheckFailed, Explanation: long[:300] + "…"},
+		{Name: "passed", AppID: 2740, State: facts.CheckPassed},
+		{Name: "running", AppID: 2740, State: facts.CheckPending},
+		{Name: "artifacts", CreatorID: 29139614, State: facts.CheckFailed, Explanation: "Artifact file update failure"},
+		{Name: "quiet", State: facts.CheckFailed},
+		{Name: "good", State: facts.CheckPassed},
+	}
+	if checks, err := newClient(t, answers()).Checks(t.Context(), repository, head); err != nil || !slices.Equal(checks, want) {
+		t.Errorf("checks = %+v, %v\nwant %+v", checks, err, want)
+	}
+
+	unknown := answers()
+	delete(unknown, statuses)
+	want[5].CreatorID = 0
+	if checks, err := newClient(t, unknown).Checks(t.Context(), repository, head); err != nil || !slices.Equal(checks, want) {
+		t.Errorf("without the creators: checks = %+v, %v\nwant %+v", checks, err, want)
+	}
+	unknown[prefix+"/status"] = strings.Replace(unknown[prefix+"/status"], `"state":"success"`, `"state":"pending"`, 1)
+	if _, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("a pending status without the creators: %v, want ErrNotFound", err)
 	}
 }
 

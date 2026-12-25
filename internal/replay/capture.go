@@ -300,7 +300,7 @@ func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) err
 			continue
 		case check.FinishedAt.After(r.document.AsOf):
 			r.gap("the check %s finished later, so it is recorded as pending", check.Name)
-			check.State = facts.CheckPending
+			check.State, check.AppSlug, check.Explanation = facts.CheckPending, "", ""
 		}
 		r.document.Checks = append(r.document.Checks, Check(check.Check))
 	}

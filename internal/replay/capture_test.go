@@ -329,6 +329,17 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 			nil, func(r *replay.CaptureRequest) { r.At = time.Date(2026, 5, 2, 12, 3, 0, 0, time.UTC) },
 			"the check test finished later", func(c *replay.Case) bool { return c.Checks[0].State == facts.CheckPending },
 		},
+		"failure that finished later": {
+			func(r recordedGitHub) {
+				failed := checkRun("test", "2026-05-02T12:00:00Z", "2026-05-02T12:05:00Z")
+				failed["conclusion"], failed["output"] = "failure", object{"title": "A failure from later"}
+				failed["app"] = object{"id": 15368, "slug": "acme-ci"}
+				r["/repos/acme/shop/commits/"+headCommit+"/check-runs"] = object{"total_count": 1, "check_runs": list{failed}}
+			}, func(r *replay.CaptureRequest) { r.At = time.Date(2026, 5, 2, 12, 3, 0, 0, time.UTC) },
+			"the check test finished later", func(c *replay.Case) bool {
+				return c.Checks[0] == replay.Check{Name: "test", AppID: 15368, State: facts.CheckPending}
+			},
+		},
 		"base changed later": {
 			func(r recordedGitHub) {
 				r["/repos/acme/shop/issues/7/events"] = list{object{"event": "base_ref_changed", "created_at": "2026-05-06T13:00:00Z"}}

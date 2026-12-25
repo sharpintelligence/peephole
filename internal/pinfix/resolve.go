@@ -65,8 +65,8 @@ type Resolver struct {
 }
 
 // Evidence is where the new SHA-256 of one pin comes from. Signer is nil if
-// the project signs its checksum file with no Sigstore bundle, and Keys is
-// empty if no OpenPGP signature was verified. GitHubDigest says whether
+// the checksum file has no Sigstore bundle, and Keys is empty if no OpenPGP
+// signature was verified. GitHubDigest says whether
 // GitHub's own digest of the file was compared as well. Host is set for a
 // download outside GitHub: Download then names the release whose notes state
 // the sum, Notes is the address of those notes, and Checksums is a file on

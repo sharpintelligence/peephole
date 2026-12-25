@@ -199,7 +199,8 @@ func innerPins(update facts.Update, before, after side) []change.ActionPin {
 
 // withCheckedPins returns the old definition with the inner pins put in that
 // are updates of the change, so that checks look at each of them. A pin without
-// such an update stays a difference.
+// such an update stays a difference. If the result cannot be read, it is
+// nothing, and everything differs.
 func withCheckedPins(update facts.Update, before, after side, all []facts.Update) definition {
 	pins := slices.DeleteFunc(innerPins(update, before, after), func(pin change.ActionPin) bool {
 		wanted := facts.UpdateKey{Datasource: facts.GitHubActions, Package: pin.Name, OldVersion: pin.OldVersion, NewVersion: pin.NewVersion, OldDigest: pin.OldDigest, NewDigest: pin.NewDigest}
@@ -208,10 +209,7 @@ func withCheckedPins(update facts.Update, before, after side, all []facts.Update
 	if len(pins) == 0 {
 		return before.definition
 	}
-	patched, readable := readDefinition(definitions[0], change.WithActionPins(before.content, pins))
-	if !readable {
-		return before.definition
-	}
+	patched, _ := readDefinition(definitions[0], change.WithActionPins(before.content, pins))
 	return patched
 }
 

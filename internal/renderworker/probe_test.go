@@ -25,8 +25,10 @@ import (
 
 const (
 	unreadFile  = "k/extra.yaml"
+	unreadBase  = "k/other/kustomization.yaml"
 	readFile    = "k/web.yaml"
 	missingText = "lstat {here}/k/extra.yaml: no such file or directory"
+	missingBase = "unable to find one of 'kustomization.yaml', 'kustomization.yml' or 'Kustomization' in directory '{here}/k/other'"
 )
 
 var (
@@ -35,6 +37,7 @@ var (
 		"k/kustomization.yaml": "resources: [web.yaml]\n",
 		readFile:               "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {template: {spec: {containers: [{name: web, image: 'web:1.0.0'}]}}}\n",
 		unreadFile:             "image: 'web:1.0.0'\n",
+		unreadBase:             "images: [{name: web, newTag: 1.0.0}]\n",
 	}
 	toolText = []string{"exit status", "signal:", "lstat"}
 )
@@ -42,7 +45,7 @@ var (
 type runner = func(context.Context, sandbox.Program, sandbox.Limits) ([]byte, error)
 
 func newImage(file string) files {
-	return files{file: strings.Replace(probed[file], "web:1.0.0", "web:1.0.1", 1)}
+	return files{file: strings.Replace(probed[file], "1.0.0", "1.0.1", 1)}
 }
 
 func takenAway(t *testing.T, directory string) string {
@@ -197,25 +200,34 @@ func TestOnlyAMessageAboutTheMissingFileShowsThatItIsRead(t *testing.T) {
 	for name, test := range map[string]struct {
 		end     func(context.Context) error
 		message string
+		file    string
 		isDoubt bool
 	}{
-		"the file is missing":                  {exitOne, missingText, false},
-		"another exit status":                  {exitTwo, missingText, true},
-		"killed":                               {killed, missingText, true},
-		"the path inside the repository":       {exitOne, "lstat k/extra.yaml: no such file or directory", true},
-		"the path of the other version":        {exitOne, strings.Replace(missingText, "{here}", "{there}", 1), true},
-		"another file":                         {exitOne, strings.Replace(missingText, "extra", "other", 1), true},
-		"a message cut before the path ends":   {exitOne, "lstat {here}/k/ext", true},
-		"other letters":                        {exitOne, strings.ToUpper(missingText), true},
-		"no kustomization, but another file":   {exitOne, "unable to find one of 'kustomization.yaml', 'kustomization.yml' or 'Kustomization' in directory '{here}/k'", true},
-		"no message":                           {exitOne, "", true},
-		"what the repository can write itself": {exitOne, "lstat /tmp/peephole-render-1/after/k/extra.yaml: no such file or directory", true},
+		"the file is missing":                  {exitOne, missingText, unreadFile, false},
+		"another exit status":                  {exitTwo, missingText, unreadFile, true},
+		"killed":                               {killed, missingText, unreadFile, true},
+		"the path inside the repository":       {exitOne, "lstat k/extra.yaml: no such file or directory", unreadFile, true},
+		"the path of the other version":        {exitOne, strings.Replace(missingText, "{here}", "{there}", 1), unreadFile, true},
+		"another file":                         {exitOne, strings.Replace(missingText, "extra", "other", 1), unreadFile, true},
+		"a message cut before the path ends":   {exitOne, "lstat {here}/k/ext", unreadFile, true},
+		"a message cut inside the path":        {exitOne, "lstat {here}/k/\n[...]\nextra.yaml: no such file or directory", unreadFile, true},
+		"other letters":                        {exitOne, strings.ToUpper(missingText), unreadFile, true},
+		"no kustomization, but another file":   {exitOne, strings.TrimSuffix(missingBase, "/other'") + "'", unreadFile, true},
+		"no message":                           {exitOne, "", unreadFile, true},
+		"what the repository can write itself": {exitOne, "lstat /tmp/peephole-render-1/after/k/extra.yaml: no such file or directory", unreadFile, true},
+		"the kustomization is missing":         {exitOne, missingBase, unreadBase, false},
+		"no kustomization one directory up":    {exitOne, strings.TrimSuffix(missingBase, "/other'") + "'", unreadBase, true},
+		"no kustomization one directory down":  {exitOne, strings.TrimSuffix(missingBase, "'") + "/more'", unreadBase, true},
+		"no kustomization beside it":           {exitOne, strings.TrimSuffix(missingBase, "'") + "2'", unreadBase, true},
+		"no kustomization, the other version":  {exitOne, strings.Replace(missingBase, "{here}", "{there}", 1), unreadBase, true},
+		"no kustomization, another status":     {exitTwo, missingBase, unreadBase, true},
+		"the kustomization as a missing file":  {exitOne, strings.Replace(missingText, "extra.yaml", "other/kustomization.yaml", 1), unreadBase, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			worker := newWorker(t)
-			worker.RunWith(failingWithout(t, unreadFile, "", func(ctx context.Context, program sandbox.Program, _ sandbox.Limits) ([]byte, error) {
+			worker.RunWith(failingWithout(t, test.file, "", func(ctx context.Context, program sandbox.Program, _ sandbox.Limits) ([]byte, error) {
 				here, err := filepath.EvalSymlinks(program.Directory)
 				if err != nil {
 					return nil, err
@@ -231,10 +243,10 @@ func TestOnlyAMessageAboutTheMissingFileShowsThatItIsRead(t *testing.T) {
 				return nil, fmt.Errorf("%w: %w: %s", sandbox.ErrFailed, exit, strings.NewReplacer("{here}", here, "{there}", there).Replace(test.message))
 			}))
 			if test.isDoubt {
-				judgeDoubt(t, worker, newImage(unreadFile), unreadFile, []string{"before", "after"}, sandbox.ErrFailed)
+				judgeDoubt(t, worker, newImage(test.file), test.file, []string{"before", "after"}, sandbox.ErrFailed)
 				return
 			}
-			response := compare(t, worker, probedUnit, probed, probed.with(newImage(unreadFile)))
+			response := compare(t, worker, probedUnit, probed, probed.with(newImage(test.file)))
 			if len(response.Reasons) > 0 || !response.Complete || len(response.Unused) > 0 {
 				t.Errorf("response = %+v, want no reasons and nothing unused", response)
 			}
@@ -249,28 +261,62 @@ func TestKustomizeSaysWhichFileItMisses(t *testing.T) {
 		return "apiVersion: v1\nkind: " + kind + "\nmetadata: {name: " + name + "}\n"
 	}
 	before := files{
-		"apps/web/kustomization.yaml":  "resources: [web.yaml, ../base]\ncomponents: [../part]\npatches: [{path: patch.yaml}]\nconfigMapGenerator: [{name: settings, files: [settings.txt]}]\n",
+		"apps/web/kustomization.yaml": strings.Join([]string{
+			"resources: [web.yaml, ../base]",
+			"components: [../part]",
+			"patches: [{path: patch.yaml}]",
+			"patchesStrategicMerge: [merge.yaml]",
+			"patchesJson6902: [{target: {group: apps, version: v1, kind: Deployment, name: web}, path: steps.yaml}]",
+			"configMapGenerator: [{name: settings, files: [settings.txt], envs: [settings.env]}]",
+			"secretGenerator: [{name: keys, files: [key.txt]}]",
+			"replacements: [{path: replacement.yaml}]",
+			"crds: [types.yaml]",
+			"configurations: [fields.yaml]",
+			"openapi: {path: schema.yaml}",
+			"transformers: [labels.yaml]",
+			"generators: [more.yaml]",
+		}, "\n") + "\n",
 		"apps/web/web.yaml":            probed[readFile],
 		"apps/web/patch.yaml":          "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, labels: {part: shop}}\n",
+		"apps/web/merge.yaml":          "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, labels: {merged: shop}}\n",
+		"apps/web/steps.yaml":          "- {op: add, path: /metadata/annotations, value: {step: one}}\n",
 		"apps/web/settings.txt":        "a",
+		"apps/web/settings.env":        "A=b\n",
+		"apps/web/key.txt":             "a",
+		"apps/web/replacement.yaml":    "source: {kind: Deployment, name: web, fieldPath: metadata.name}\ntargets: [{select: {kind: Service, name: web}, fieldPaths: [metadata.labels.owner], options: {create: true}}]\n",
+		"apps/web/types.yaml":          "shop.example/v1.Thing:\n  Schema: {type: object}\n",
+		"apps/web/fields.yaml":         "images: [{path: spec/image, kind: Thing}]\n",
+		"apps/web/schema.yaml":         "definitions: {}\n",
+		"apps/web/labels.yaml":         "apiVersion: builtin\nkind: LabelTransformer\nmetadata: {name: labels}\nlabels: {team: shop}\nfieldSpecs: [{path: metadata/labels, create: true}]\n",
+		"apps/web/more.yaml":           "apiVersion: builtin\nkind: ConfigMapGenerator\nmetadata: {name: more}\nliterals: [a=b]\n",
 		"apps/base/kustomization.yml":  "resources: [service.yaml]\n",
 		"apps/base/service.yaml":       object("Service", "web"),
 		"apps/part/kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nresources: [account.yaml]\n",
 		"apps/part/account.yaml":       object("ServiceAccount", "web"),
 	}
 	for name, file := range map[string]string{
-		"resource":                 "apps/web/web.yaml",
-		"kustomization":            "apps/web/kustomization.yaml",
-		"patch":                    "apps/web/patch.yaml",
-		"file of a generator":      "apps/web/settings.txt",
-		"kustomization of a base":  "apps/base/kustomization.yml",
-		"resource of a base":       "apps/base/service.yaml",
-		"kustomization of a part":  "apps/part/kustomization.yaml",
-		"resource of a component":  "apps/part/account.yaml",
-		"file that nothing names":  "apps/web/notes.yaml",
-		"file beside a base":       "apps/base/notes.yaml",
-		"file beside a component":  "apps/part/notes.yaml",
-		"file outside all of them": "apps/notes.yaml",
+		"resource":                   "apps/web/web.yaml",
+		"kustomization":              "apps/web/kustomization.yaml",
+		"patch":                      "apps/web/patch.yaml",
+		"strategic merge patch":      "apps/web/merge.yaml",
+		"JSON patch":                 "apps/web/steps.yaml",
+		"file of a generator":        "apps/web/settings.txt",
+		"variables of a generator":   "apps/web/settings.env",
+		"file of a second generator": "apps/web/key.txt",
+		"replacement":                "apps/web/replacement.yaml",
+		"definitions of resources":   "apps/web/types.yaml",
+		"configuration":              "apps/web/fields.yaml",
+		"schema":                     "apps/web/schema.yaml",
+		"transformer":                "apps/web/labels.yaml",
+		"generator":                  "apps/web/more.yaml",
+		"kustomization of a base":    "apps/base/kustomization.yml",
+		"resource of a base":         "apps/base/service.yaml",
+		"kustomization of a part":    "apps/part/kustomization.yaml",
+		"resource of a component":    "apps/part/account.yaml",
+		"file that nothing names":    "apps/web/notes.yaml",
+		"file beside a base":         "apps/base/notes.yaml",
+		"file beside a component":    "apps/part/notes.yaml",
+		"file outside all of them":   "apps/notes.yaml",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -283,6 +329,33 @@ func TestKustomizeSaysWhichFileItMisses(t *testing.T) {
 			}
 			if slices.Contains(response.Unused, file) == isRead {
 				t.Errorf("unused = %v, read = %t", response.Unused, isRead)
+			}
+		})
+	}
+}
+
+func TestALongMessageStillSaysWhichFileItMisses(t *testing.T) {
+	t.Parallel()
+
+	for name, count := range map[string]int{
+		"longer than its first part that is kept": 150,
+		"longer than all that is kept":            600,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var patches []string
+			start := files{readFile: probed[readFile]}
+			for index := range count {
+				patch := fmt.Sprintf("strategic-merge-patch-%03d.yaml", index)
+				patches = append(patches, patch)
+				start["k/"+patch] = probed[readFile]
+			}
+			start["k/kustomization.yaml"] = "resources: [web.yaml]\npatchesStrategicMerge: [" + strings.Join(patches, ", ") + "]\n"
+			file := "k/" + patches[count-1]
+			response := compare(t, newWorker(t), probedUnit, start, start.with(files{file: strings.Replace(start[file], "1.0.0", "1.0.1", 1)}))
+			if len(response.Reasons) > 0 || !response.Complete || len(response.Unused) > 0 {
+				t.Errorf("response = %+v, want no reasons and nothing unused", response)
 			}
 		})
 	}

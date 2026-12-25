@@ -201,6 +201,8 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
+A case that changes a workflow is refused if the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action): a replay cannot judge those yet. With a rule for actions the workflow is checked as [GitHub Actions](#github-actions) describes. Without either rule the case is replayed, and its workflow is a change that no check reads.
+
 ### Go modules
 
 If the policy has a rule for Go modules in the repository, a change of `go.mod` or `go.sum` is checked [as in production](architecture.md#go-modules): by the same code, which asks three services. The directory `go` of the case holds what they served, each in its own layout:

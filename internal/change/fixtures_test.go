@@ -198,6 +198,35 @@ jobs:
       - run: echo ${{ needs.publish.outputs.address }}
 `
 
+// toolWorkflow passes the version of a tool to an action that stays, and
+// toolWithAction to one that moves with it.
+const (
+	toolWorkflow = `
+name: Release
+"on": {push: {tags: ["v*"]}}
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: acme/setup-tool@<acme/setup-tool:v4.0.0> # v4.0.0
+        with:
+          Tool-Version: v1.2.3
+          cache: true
+      - run: tool sign
+`
+	toolWithAction = `
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install
+        uses: Acme/Setup-Tool@<Acme/Setup-Tool:v1.2.3> # v1.2.3
+        with: {cache: true, tool-version: 'v1.2.3'}
+`
+)
+
 type source struct {
 	path   string
 	before string
@@ -222,6 +251,8 @@ func genuineChanges() map[string]source {
 		"shared settings":                      bumped("deploy/web.yaml", sharedSettings),
 		"docker":                               bumped("images/web/Dockerfile", dockerfile),
 		"workflow":                             bumped(".github/workflows/ci.yml", workflow),
+		"tool version in a workflow":           bumped(".github/workflows/release.yml", toolWorkflow),
+		"tool version with its action":         bumped(".github/workflows/release.yml", toolWithAction),
 	}
 }
 

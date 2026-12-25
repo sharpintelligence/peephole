@@ -380,6 +380,7 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 	t.Parallel()
 
 	without := policyWith(t, "acme/shop:", "acme/other:")
+	tools := policyWith(t, "[docker]", "[docker, github-releases]")
 	for name, test := range map[string]struct {
 		rules            *policy.Policy
 		from             string
@@ -389,6 +390,7 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		"no required checks":         {without, plainCase, "why:", "why:", "names no required check for acme/shop"},
 		"line nobody is shown":       {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "README.md:3", "does not show README.md:3"},
 		"note of another question":   {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "https://github.com/acme-example/steward/releases/tag/v2.6.1", "does not show https://"},
+		"tool versions":              {tools, "clean-image-patch", "why:", "why:", "whose tool versions the policy allows and a replay cannot judge yet"},
 		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -396,6 +398,10 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 
 			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			if test.rules == tools {
+				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
+				write(t, filepath.Join(directory, "files/.github/workflows/ci.yml"), "b\n")
+			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
 				t.Fatal(err)

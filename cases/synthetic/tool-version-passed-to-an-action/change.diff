@@ -1,0 +1,11 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 5c1d2e3..9a8b7c6 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -15,5 +15,5 @@ jobs:
+       - name: Install the signer
+         uses: acme-example/quill-installer@8d1c0b7a6e5f4d3c2b1a09f8e7d6c5b4a3f2e1d0 # v4.1.2
+         with:
+-          quill-release: v3.1.4
++          quill-release: v3.1.7
+       - run: quill sign --yes "ghcr.io/acme/shop@${DIGEST}"

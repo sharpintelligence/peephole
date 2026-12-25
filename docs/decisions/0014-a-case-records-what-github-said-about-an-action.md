@@ -1,4 +1,4 @@
-# 0013: A replay case records what GitHub said about an action as facts in its own layout
+# 0014: A replay case records what GitHub said about an action as facts in its own layout
 
 - Status: Accepted
 - Date: 2026-12-25

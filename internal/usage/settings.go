@@ -19,7 +19,8 @@ const imageKey = "image"
 // ports and probes, and what its aliases stand for. Under any other key nobody
 // can tell which lines belong to the image, so it is the whole document. The
 // lines are for reading: nothing is concluded from them. For an action see
-// workflow.
+// workflow. For the version of a tool they are the lines of the steps that use
+// the action which gets that version, at any commit.
 func Settings(file string, content []byte, update facts.Update) []int {
 	if !change.IsYAML(file) || !change.LinesAgree(content) {
 		return nil
@@ -27,9 +28,16 @@ func Settings(file string, content []byte, update facts.Update) []int {
 	found := &settings{
 		layout: layoutOf(content), image: search{image: facts.Container.Canonical(update.Package)}, taken: map[*yaml.Node]bool{}, lines: map[int]bool{},
 	}
-	if update.Datasource == facts.GitHubActions {
+	if update.Datasource == facts.GitHubActions || update.Tool != nil {
+		named := func(uses string) bool { return uses == update.Package+"@"+update.NewDigest }
+		if tool := update.Tool; tool != nil {
+			named = func(uses string) bool {
+				name, _, pinned := strings.Cut(uses, "@")
+				return pinned && strings.EqualFold(name, tool.Action)
+			}
+		}
 		for _, document := range found.documents {
-			found.takeWorkflow(document.Content[0], update.Package+"@"+update.NewDigest)
+			found.takeWorkflow(document.Content[0], named)
 		}
 		return found.sorted()
 	}

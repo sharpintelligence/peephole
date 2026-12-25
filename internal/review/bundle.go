@@ -448,8 +448,8 @@ var sectionsOf = map[Question][]Section{
 // repository say, for which the settings of a container mean nothing.
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
-// promptData says with Images, Actions and Modules what kinds of update there
-// are.
+// promptData says with Images, Actions, Modules and Tools what kinds of update
+// there are.
 type promptData struct {
 	place
 	nouns
@@ -459,6 +459,7 @@ type promptData struct {
 	Actions    bool
 	Inner      bool
 	Modules    bool
+	Tools      bool
 	Settings   bool
 	NotHere    bool
 	Fence      string
@@ -485,9 +486,10 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
 	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
 	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
-	data.Images = !data.Actions && !data.Modules || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	data.Tools = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun })
+	data.Images = !data.Actions && !data.Modules && !data.Tools || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
-	data.nouns = nounsOf(data.Images, data.Actions, data.Modules)
+	data.nouns = nounsOf(data.Images, data.Actions, data.Modules, data.Tools)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
@@ -568,6 +570,9 @@ func describeNumbered(noun string, numbers []int) string {
 }
 
 func insideName(data promptData) string {
+	if data.Tools {
+		return "what code found about the updates"
+	}
 	if data.Images {
 		return "what is inside the images"
 	}
@@ -578,11 +583,15 @@ const (
 	imageNoun  = "image"
 	actionNoun = "action"
 	moduleNoun = "module"
+	toolNoun   = "tool"
 )
 
 func nounOf(update facts.Update) string {
 	if update.Datasource == facts.GitHubActions {
 		return actionNoun
+	}
+	if update.Datasource == facts.GitHubReleases {
+		return toolNoun
 	}
 	if update.Datasource == facts.Go {
 		return moduleNoun
@@ -603,17 +612,24 @@ type nouns struct {
 	Lists string
 }
 
-func nounsOf(images, actions, modules bool) nouns {
-	module := nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"}
-	found := nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"}
-	switch {
-	case images:
-		found = nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"}
-	case !actions:
-		return module
+// nounsOf names the kinds of update that there are, in a fixed order. A tool
+// is one whose version a workflow passes to an action.
+func nounsOf(images, actions, modules, tools bool) nouns {
+	var kinds []nouns
+	if images {
+		kinds = append(kinds, nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"})
+	} else if actions {
+		kinds = append(kinds, nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"})
 	}
 	if modules {
-		found = nouns{The: found.The + " or " + module.The, Runs: found.Runs + " or " + module.Runs, OnlyNames: found.OnlyNames + ", or " + module.OnlyNames, Lists: found.Lists + " or " + module.Lists}
+		kinds = append(kinds, nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"})
+	}
+	if tools {
+		kinds = append(kinds, nouns{The: "the tool", Runs: "runs the tool", OnlyNames: "a tool and its version", Lists: "the repository of the tool"})
+	}
+	found := kinds[0]
+	for _, other := range kinds[1:] {
+		found = nouns{The: found.The + " or " + other.The, Runs: found.Runs + " or " + other.Runs, OnlyNames: found.OnlyNames + ", or " + other.OnlyNames, Lists: found.Lists + " or " + other.Lists}
 	}
 	return found
 }
@@ -628,10 +644,19 @@ func describeUpdates(snapshot facts.Snapshot) string {
 	return text.String()
 }
 
-// placeOf says where an update stands: in files of the repository, or inside
-// another action of the same change.
+// placeOf says where an update stands: in files of the repository, inside
+// another action of the same change, or for the version of a tool in the input
+// of an action that carries it.
 func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 	inner := update.Inside
+	if tool := update.Tool; tool != nil {
+		var places []string
+		for _, use := range update.Uses {
+			places = append(places, use.Place())
+		}
+		return fmt.Sprintf("in %s, as the input %s of the action %s at %s; its release has the tag %s",
+			strings.Join(update.Files, ", "), tool.Input, tool.Action, strings.Join(places, ", "), tool.Tag(update.NewVersion))
+	}
 	if inner == nil {
 		return "in " + strings.Join(update.Files, ", ")
 	}

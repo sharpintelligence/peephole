@@ -75,6 +75,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 		}
 	}
 	text.WriteString(renderActions(snapshot.Updates))
+	text.WriteString(renderTools(snapshot.Updates))
 	if len(snapshot.Removed) > 0 {
 		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
 	}
@@ -157,7 +158,7 @@ func describe(update facts.Update) string {
 	if update.NotBuilt {
 		dated += ", not built"
 	}
-	return fmt.Sprintf("%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+	return fmt.Sprintf("%s%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), passedTo(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }
 
 // inside names the action that pins this one in one of its own steps.

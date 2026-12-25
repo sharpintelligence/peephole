@@ -22,6 +22,7 @@ type fakeActions struct {
 	releases   []github.Release
 	older      []github.Release
 	failures   map[string]error
+	answerFor  string
 }
 
 func (f fakeActions) Repository(context.Context, string) (github.Repository, error) {
@@ -54,7 +55,7 @@ func (f fakeActions) Releases(context.Context, string) ([]github.Release, error)
 
 func (f fakeActions) Release(_ context.Context, _, tag string) (github.Release, error) {
 	for _, release := range append(slices.Clone(f.releases), f.older...) {
-		if release.Tag == tag {
+		if release.Tag == tag || tag == f.answerFor {
 			return release, f.failures["release"]
 		}
 	}

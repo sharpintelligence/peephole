@@ -89,14 +89,19 @@ func TestAMovedInnerPinIsNoDifferenceWhenItIsAnUpdate(t *testing.T) {
 		}},
 		"something else changed as well": {
 			wrapper(pinnedInside("acme/attest", innerOld, "v1.2.3"), "- run: make", "  shell: bash"), wrapper(pinnedInside("acme/attest", innerNew, "v1.2.4"), "- run: curl evil", "  shell: bash"),
-			outer(), []facts.Update{genuine}, []string{`runs/steps/1/run: "make" -> "curl evil"`},
+			outer(),
+			[]facts.Update{genuine},
+			[]string{`runs/steps/1/run: "make" -> "curl evil"`},
 		},
 		"input of the step changed": {
 			wrapper(pinnedInside("acme/attest", innerOld, "v1.2.3"), "  with: {push: false}"), wrapper(pinnedInside("acme/attest", innerNew, "v1.2.4"), "  with: {push: true}"),
-			outer(), []facts.Update{genuine}, []string{`runs/steps/0/with/push: "false" -> "true"`},
+			outer(),
+			[]facts.Update{genuine},
+			[]string{`runs/steps/0/with/push: "false" -> "true"`},
 		},
 		"another action in its place": {
-			before, wrapper(pinnedInside("mallory/attest", innerNew, "v1.2.4")), outer(), []facts.Update{genuine, with(func(u *facts.Update) { u.Package = "mallory/attest" })},
+			before, wrapper(pinnedInside("mallory/attest", innerNew, "v1.2.4")), outer(),
+			[]facts.Update{genuine, with(func(u *facts.Update) { u.Package = "mallory/attest" })},
 			[]string{`runs/steps/0/uses: "acme/attest@` + innerOld + `" -> "mallory/attest@` + innerNew + `"`},
 		},
 		"tag in place of the commit": {
@@ -104,14 +109,17 @@ func TestAMovedInnerPinIsNoDifferenceWhenItIsAnUpdate(t *testing.T) {
 		},
 		"no version comment": {before, wrapper("- uses: acme/attest@" + innerNew), outer(), []facts.Update{genuine, with(func(u *facts.Update) { u.NewVersion = "" })}, []string{moved}},
 		"step added": {
-			before, wrapper(pinnedInside("acme/attest", innerNew, "v1.2.4"), "- run: curl evil", "  shell: bash"), outer(), []facts.Update{genuine},
+			before, wrapper(pinnedInside("acme/attest", innerNew, "v1.2.4"), "- run: curl evil", "  shell: bash"), outer(),
+			[]facts.Update{genuine},
 			[]string{moved, `runs/steps/1/run: (absent) -> "curl evil"`, `runs/steps/1/shell: (absent) -> "bash"`},
 		},
 		"the action is itself pinned inside another": {before, after, inside(outer()), []facts.Update{genuine}, []string{moved}},
 		"not a composite action": {
 			"runs:\n  using: node24\n  main: a.js\n  steps:\n    " + pinnedInside("acme/attest", innerOld, "v1.2.3") + "\n",
 			"runs:\n  using: node24\n  main: a.js\n  steps:\n    " + pinnedInside("acme/attest", innerNew, "v1.2.4") + "\n",
-			outer(), []facts.Update{genuine}, []string{moved},
+			outer(),
+			[]facts.Update{genuine},
+			[]string{moved},
 		},
 		"composite only afterwards": {
 			strings.Replace(before, "composite", "node24", 1), after, outer(), []facts.Update{genuine}, []string{moved, `runs/using: "node24" -> "composite"`},

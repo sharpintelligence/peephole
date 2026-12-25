@@ -98,7 +98,7 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 // notOfAnySource returns the notes whose repository is not where the policy
 // looks for the release notes of any update of the change.
 func notOfAnySource(notes []ReleaseNote, snapshot facts.Snapshot, rules *policy.Policy) []ReleaseNote {
-	desk := &material.Desk{Policy: rules}
+	desk := &material.Desk{Policy: rules, GitHubCom: true}
 	var sources []string
 	for _, update := range snapshot.Updates {
 		if source, known := desk.SourceOf(update); known {
@@ -201,7 +201,7 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
 	rules.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules}).Prepare(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules, GitHubCom: true}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
 }
 

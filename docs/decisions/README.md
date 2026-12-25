@@ -19,7 +19,8 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) | OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto | Accepted | 2026-12-25 |
 | [0012](0012-a-case-records-what-the-go-services-served.md) | A replay case records what the Go services served, and its checksum log is signed for the run | Accepted | 2026-12-25 |
 | [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action is judged by the releases of a repository the policy names | Accepted | 2026-12-25 |
-| [0014](0014-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md) | A default that a runner computes is accepted only as the same text or a listed text | Accepted | 2026-12-25 |
+| [0014](0014-a-case-records-what-github-said-about-an-action.md) | A replay case records what GitHub said about an action as facts in its own layout | Accepted | 2026-12-25 |
+| [0015](0015-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md) | A default that a runner computes is accepted only as the same text or a listed text | Accepted | 2026-12-25 |
 
 ## When to write one
 

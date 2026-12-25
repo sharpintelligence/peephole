@@ -1,4 +1,4 @@
-# 0014: A default that a runner computes is accepted only as the same text or a listed text
+# 0015: A default that a runner computes is accepted only as the same text or a listed text
 
 - Status: Accepted
 - Date: 2026-12-25

@@ -157,6 +157,10 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		_ = json.NewEncoder(writer).Encode(references)
 		return
 	}
+	if log, isLog := r[checksumLog].(http.Handler); isLog && (strings.HasPrefix(request.URL.Path, "/lookup/") || strings.HasPrefix(request.URL.Path, "/tile/")) {
+		log.ServeHTTP(writer, request)
+		return
+	}
 	answer, found := r[request.URL.Path]
 	if !found && strings.HasSuffix(request.URL.Path, "/tags/list") {
 		answer, found = object{"tags": list{"v1.2.4", "v2.0.1"}}, true
@@ -238,8 +242,9 @@ func captureFrom(t *testing.T, address string, answers recordedGitHub, change fu
 	if change != nil {
 		change(&request)
 	}
+	keys, _ := answers[checksumKeys].([]string)
 	recorded, err := replay.Capture(t.Context(), replay.Origin{
-		GitHub: client, HTTP: &http.Client{Transport: everywhere{server}}, DockerHub: upstream.DockerHub, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
+		GitHub: client, HTTP: &http.Client{Transport: everywhere{server}}, DockerHub: upstream.DockerHub, ChecksumKeys: keys, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
 	}, request)
 	if _, statErr := os.Stat(request.Output); err != nil && statErr == nil {
 		entries, _ := os.ReadDir(request.Output)
@@ -507,9 +512,6 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 			comparison := r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)
 			comparison["commits"].(list)[0].(object)["parents"] = list{object{"sha": mergeBase}, object{"sha": baseTip}}
 		}, nil, "contains a merge"},
-		"Go modules under a rule for them": {func(r recordedGitHub) {
-			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "tools/go.sum"
-		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, go]") }, "it changes Go modules, and capture cannot record"},
 		"a lock file of uv under a rule for its packages": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "services/api/uv.lock"
 		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, pypi]") }, "it changes a uv.lock file, and capture cannot record what pypi.org said"},

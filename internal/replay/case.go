@@ -186,6 +186,7 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	}
 	wanted := map[string]bool{}
 	hasChart := slices.ContainsFunc(c.Releases, func(release Release) bool { return release.Chart != nil })
+	hasModule := slices.ContainsFunc(c.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) })
 	var changed []string
 	for _, file := range c.changed {
 		wanted[file.Path] = true
@@ -198,7 +199,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 			}
 		}
 	}
-	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool { return wanted[path] || hasChart && chartimage.Beside(path, changed) }); err != nil {
+	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool {
+		return wanted[path] || hasModule && gomodule.Reads(path) || hasChart && chartimage.Beside(path, changed)
+	}); err != nil {
 		return err
 	}
 	if err := c.matchFiles(recorded); err != nil {

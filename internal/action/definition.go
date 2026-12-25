@@ -19,6 +19,7 @@ const (
 	publisherImage = imagePrefix + "ghcr.io/"
 	expressionMark = "${{"
 	descriptionKey = "description"
+	defaultKey     = "default"
 	inputsKey      = "inputs"
 	outputsKey     = "outputs"
 	imagePlace     = "runs/image"
@@ -107,9 +108,60 @@ func (d definition) declared(kind string) map[string]bool {
 	return names
 }
 
+// evaluated reports whether a runner computes the value, from what it knows
+// about the workflow and its token.
+func (v value) evaluated() bool {
+	return strings.Contains(v.text, expressionMark)
+}
+
+// noMoreThan reports whether a default hands a program nothing that the old
+// one did not. Two defaults of one step are computed from the same things, so
+// the same text is the same value. What a text means is never asked.
+func noMoreThan(old, next value) bool {
+	return old.tag == next.tag && old.text == next.text
+}
+
+// unmistakable returns the inputs of which it is known what a program gets:
+// the name is plain, and no other input has its variable.
+func (d definition) unmistakable() map[string]bool {
+	names := d.declared(inputsKey)
+	sharing := map[string]int{}
+	for name := range names {
+		sharing[variable(name)]++
+	}
+	maps.DeleteFunc(names, func(name string, _ bool) bool {
+		return !plainName.MatchString(name) || sharing[variable(name)] > 1
+	})
+	return names
+}
+
+// received returns the defaults that the old version was handed for certain:
+// those of unmistakable inputs that the new version still declares and that no
+// use sets. Without a known use there is none.
+func received(before, after definition, update facts.Update) []value {
+	if len(update.Uses) == 0 {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, use := range update.Uses {
+		for _, name := range use.Inputs {
+			set[variable(name)] = true
+		}
+	}
+	kept := after.declared(inputsKey)
+	var found []value
+	for name := range before.unmistakable() {
+		if old, given := before[place([]string{inputsKey, name, defaultKey})]; given && kept[name] && !set[variable(name)] {
+			found = append(found, old)
+		}
+	}
+	return found
+}
+
 // harmless reports whether a value may belong to a new input: nobody has to set
-// the input, and it takes nothing from the workflow by itself.
-func (v value) harmless() bool {
+// the input, and it takes nothing from the workflow that the old version was
+// not handed already.
+func (v value) harmless(received []value) bool {
 	if len(v.path) == inputDepth {
 		return v.tag == nullTag
 	}
@@ -121,21 +173,22 @@ func (v value) harmless() bool {
 		return true
 	case "required":
 		return v.text == falseValue
-	case "default":
-		return !strings.Contains(v.text, expressionMark)
+	case defaultKey:
+		return !v.evaluated() || slices.ContainsFunc(received, func(old value) bool { return noMoreThan(old, v) })
 	default:
 		return false
 	}
 }
 
 // newInputs returns the new inputs that change nothing for who does not set
-// them. Only a program is free to ignore an input: the steps of a composite
-// action and the arguments of an image may already read it. An action that
-// another one pins inside has none, because nobody knows what that one sets,
-// also if a workflow names it as well.
-func newInputs(before, after definition, update facts.Update) []string {
+// them, and apart from them those whose default a runner computes: each of
+// these repeats what the old version was handed. Only a program is free to
+// ignore an input: the steps of a composite action and the arguments of an
+// image may already read it. An action that another one pins inside has none,
+// because nobody knows what that one sets, also if a workflow names it as well.
+func newInputs(before, after definition, update facts.Update) (added, repeating []string) {
 	if update.RunInside() || !nodeRuntime.MatchString(after[runtimePlace].text) {
-		return nil
+		return nil, nil
 	}
 	old, next := before.declared(inputsKey), after.declared(inputsKey)
 	taken := map[string]int{}
@@ -150,12 +203,20 @@ func newInputs(before, after definition, update facts.Update) []string {
 	maps.DeleteFunc(next, func(name string, _ bool) bool {
 		return old[name] || !plainName.MatchString(name) || taken[variable(name)] > 1
 	})
+	handed := received(before, after, update)
 	for _, value := range after {
-		if len(value.path) >= inputDepth && value.path[0] == inputsKey && !value.harmless() {
+		if len(value.path) >= inputDepth && value.path[0] == inputsKey && !value.harmless(handed) {
 			delete(next, value.path[1])
 		}
 	}
-	return slices.Sorted(maps.Keys(next))
+	for _, name := range slices.Sorted(maps.Keys(next)) {
+		if after[place([]string{inputsKey, name, defaultKey})].evaluated() {
+			repeating = append(repeating, name)
+		} else {
+			added = append(added, name)
+		}
+	}
+	return added, repeating
 }
 
 // variable is the name under which a runner hands an input to a program. Two
@@ -164,38 +225,53 @@ func variable(name string) string {
 	return strings.ReplaceAll(strings.ToUpper(name), " ", "_")
 }
 
-// compareDefinitions returns the names of new inputs that change nothing, and
-// every other difference. If there is one, these inputs are differences as well.
-func compareDefinitions(before, after definition, update facts.Update) (added, differences []string) {
-	added = newInputs(before, after, update)
+// comparison is what two definitions differ in. Added and repeating name the
+// new inputs that change nothing. If anything else differs, they are
+// differences as well.
+type comparison struct {
+	added       []string
+	repeating   []string
+	differences []string
+}
+
+func compareDefinitions(before, after definition, update facts.Update) comparison {
+	var found comparison
+	found.added, found.repeating = newInputs(before, after, update)
+	accepted := slices.Sorted(slices.Values(slices.Concat(found.added, found.repeating)))
 	for _, kind := range []string{inputsKey, outputsKey} {
 		old, next := before.declared(kind), after.declared(kind)
 		for _, name := range missingFrom(next, old) {
-			differences = append(differences, kind+"/"+name+" is gone")
+			found.differences = append(found.differences, kind+"/"+name+" is gone")
 		}
 		for _, name := range missingFrom(old, next) {
-			if kind != inputsKey || !slices.Contains(added, name) {
-				differences = append(differences, kind+"/"+name+" is new")
+			if kind != inputsKey || !slices.Contains(accepted, name) {
+				found.differences = append(found.differences, kind+"/"+name+" is new")
 			}
 		}
 	}
+	var withheld []string
 	for _, name := range slices.Sorted(maps.Keys(merged(before, after))) {
 		old, existed := before[name]
 		next, exists := after[name]
 		same := existed && exists && old.tag == next.tag && (old.text == next.text || movedWithVersion(name, old.text, next.text, update))
 		described := (!existed || old.isDescription()) && (!exists || next.isDescription())
-		accepted := exists && len(next.path) >= inputDepth && next.path[0] == inputsKey && slices.Contains(added, next.path[1])
-		if !same && !described && !accepted {
-			differences = append(differences, fmt.Sprintf("%s: %s -> %s", name, shown(old, existed, next.text), shown(next, exists, old.text)))
+		ofNewInput := exists && len(next.path) >= inputDepth && next.path[0] == inputsKey && slices.Contains(accepted, next.path[1])
+		line := fmt.Sprintf("%s: %s -> %s", name, shown(old, existed, next.text), shown(next, exists, old.text))
+		switch {
+		case same || described:
+		case ofNewInput && next.evaluated():
+			withheld = append(withheld, line)
+		case !ofNewInput:
+			found.differences = append(found.differences, line)
 		}
 	}
-	if len(differences) > 0 {
-		for _, name := range added {
-			differences = append(differences, "new input "+name)
-		}
-		added = nil
+	if len(found.differences) == 0 {
+		return found
 	}
-	return added, differences
+	for _, name := range accepted {
+		found.differences = append(found.differences, "new input "+name)
+	}
+	return comparison{differences: append(found.differences, withheld...)}
 }
 
 func missingFrom(names, wanted map[string]bool) []string {

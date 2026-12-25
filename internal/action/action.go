@@ -232,17 +232,22 @@ func (e *Enricher) compare(ctx context.Context, update facts.Update, all []facts
 	if reason := cmp.Or(before.unreadable, after.unreadable); reason != "" {
 		return facts.ActionChange{Unreadable: reason}, nil
 	}
-	added, differs := compareDefinitions(withCheckedPins(update, before, after, all), after.definition, update)
+	compared := compareDefinitions(withCheckedPins(update, before, after, all), after.definition, update)
 	if before.builtFrom != after.builtFrom {
-		differs = append(differs, "the file it builds its image from has other content")
+		compared.differences = append(compared.differences, "the file it builds its image from has other content")
 	}
-	found := facts.ActionChange{Differs: differs, Loads: after.definition.loads()}
+	found := facts.ActionChange{Differs: compared.differences, Loads: after.definition.loads()}
 	found.Movable = slices.DeleteFunc(slices.Clone(found.Loads), pinnedLoad.MatchString)
 	permissions := slices.DeleteFunc(slices.Sorted(maps.Keys(after.permissions)), func(name string) bool { return before.permissions[name] })
 	for _, difference := range []struct {
 		kind  facts.ActionDifferenceKind
 		names []string
-	}{{facts.InputsAdded, added}, {facts.PermissionsNamed, permissions}, {facts.ActionFilesChanged, changedFiles(before.files, after.files)}} {
+	}{
+		{facts.InputsAdded, compared.added},
+		{facts.InputsRepeatDefaults, compared.repeating},
+		{facts.PermissionsNamed, permissions},
+		{facts.ActionFilesChanged, changedFiles(before.files, after.files)},
+	} {
 		if total := len(difference.names); total > 0 {
 			found.Differences = append(found.Differences, facts.ActionDifference{Kind: difference.kind, Names: difference.names[:min(total, namesShown)], Total: total})
 		}

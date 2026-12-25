@@ -2,6 +2,7 @@ package pinfix
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,7 +12,8 @@ import (
 )
 
 // RetryAfter is how long a pull request's commit is left alone after no fix
-// could be worked out for it, so that its downloads are not fetched every poll.
+// could be worked out for it, so that its downloads are not fetched every
+// poll. A failure that is Transient is tried again sooner: see RetryTransient.
 const RetryAfter = 6 * time.Hour
 
 // Branches writes peephole's own branches and opens pull requests from them.
@@ -20,6 +22,12 @@ type Branches interface {
 	Pulls(ctx context.Context, repository, branch string) ([]github.ProposedPull, error)
 	Push(ctx context.Context, repository, branch, parent string, files []github.NewFile, message string, replace bool) (string, error)
 	Open(ctx context.Context, repository, branch, base, title, body string) (github.ProposedPull, error)
+	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
+}
+
+// Reader reads a pull request as it is now.
+type Reader interface {
+	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 }
 
 // Outcome says what Propose did. Pull is the fix's pull request, if there is one.
@@ -27,23 +35,39 @@ type Outcome struct {
 	Pull   github.ProposedPull
 	Pushed string
 	Opened bool
+	Closed bool
 }
 
 // Proposer opens a pull request with the fix for an update, on a branch of
 // its own that carries the bot's commits unchanged. It never writes to the
-// bot's branch, and it leaves a fix alone that a person closed.
+// bot's branch. It closes or marks a fix that the bot's pull request left
+// behind, once, and leaves a fix alone that is closed or that it marked.
+// Reader tells it, before it closes a fix for a commit with nothing to fix,
+// whether the bot's pull request is still at that commit.
 type Proposer struct {
 	Planner  Planner
 	Branches Branches
+	Reader   Reader
 	Now      func() time.Time
 
 	mutex sync.Mutex
-	tried map[string]time.Time
+	tried map[string]attempt
+}
+
+// attempt is the last failure for one commit of a pull request, how long that
+// commit is left alone after it, and how many transient failures led to it.
+type attempt struct {
+	at       time.Time
+	wait     time.Duration
+	failures int
 }
 
 // Propose works out and opens the fix for pull, or brings an open fix up to
-// the pull request's commit. It does nothing for a pull request that needs
-// no fix, or that comes from one of peephole's own branches.
+// the pull request's commit. An open fix is closed, with the reason in its
+// description, when it finds nothing to fix at that commit and the pull
+// request is still open at it. It does nothing for a pull request that needs
+// no fix, or that comes from one of peephole's own branches, or whose fix is
+// closed or carries StaleMark.
 func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 	if strings.HasPrefix(pull.HeadBranch, p.Planner.Prefix) {
 		return Outcome{}, nil
@@ -58,7 +82,7 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 		return Outcome{}, err
 	}
 	outcome, settled := current(pulls)
-	if settled {
+	if settled || retired(outcome.Pull.Description) {
 		return outcome, nil
 	}
 	head, exists, err := p.Branches.Head(ctx, pull.Repository, branch)
@@ -70,18 +94,29 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 		return outcome, nil
 	}
 	outcome, err = p.write(ctx, pull, outcome, exists, upToDate)
-	if err != nil || outcome == (Outcome{}) {
-		p.remember(key)
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+	case err != nil || outcome == (Outcome{}):
+		p.remember(key, err)
+	default:
+		p.forget(key)
 	}
 	return outcome, err
 }
 
 // write plans the fix and writes what is missing of it. Its downloads are
-// large, so a commit for which it fails is not tried again at once.
+// large, so a commit for which it fails is not tried again at once: after
+// RetryTransient and then at doubling intervals if the failure is Transient,
+// and after RetryAfter for anything else.
 func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists, upToDate bool) (Outcome, error) {
 	proposal, needed, err := p.Planner.Plan(ctx, pull)
-	if err != nil || !needed {
+	switch {
+	case err != nil:
 		return Outcome{}, err
+	case !needed && outcome.Pull.Open:
+		return p.closeOutdated(ctx, pull, outcome)
+	case !needed:
+		return Outcome{}, nil
 	}
 	if !upToDate {
 		if outcome.Pushed, err = p.Branches.Push(ctx, pull.Repository, proposal.Branch, pull.HeadSHA, proposal.Files(), proposal.Message(), exists); err != nil {
@@ -117,20 +152,44 @@ func current(pulls []github.ProposedPull) (Outcome, bool) {
 func (p *Proposer) recentlyTried(key string) bool {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	at, tried := p.tried[key]
-	return tried && p.Now().Sub(at) < RetryAfter
+	last, tried := p.tried[key]
+	return tried && p.Now().Sub(last.at) < last.wait
 }
 
-func (p *Proposer) remember(key string) {
+// remember keeps an attempt for RetryAfter longer than its wait, so that the
+// next failure of the same commit finds how many came before it.
+func (p *Proposer) remember(key string, err error) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
+	now := p.Now()
 	if p.tried == nil {
-		p.tried = map[string]time.Time{}
+		p.tried = map[string]attempt{}
 	}
-	for known, at := range p.tried {
-		if p.Now().Sub(at) >= RetryAfter {
+	for known, last := range p.tried {
+		if now.Sub(last.at) >= last.wait+RetryAfter {
 			delete(p.tried, known)
 		}
 	}
-	p.tried[key] = p.Now()
+	p.tried[key] = p.tried[key].next(now, err)
+}
+
+func (p *Proposer) forget(key string) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	delete(p.tried, key)
+}
+
+func (a attempt) next(now time.Time, err error) attempt {
+	var limited *github.RateLimitError
+	switch {
+	case !Transient(err):
+		return attempt{at: now, wait: RetryAfter}
+	case errors.As(err, &limited):
+		return attempt{at: now, wait: min(max(limited.Until.Sub(now), RetryTransient), RetryAfter), failures: a.failures}
+	}
+	following := attempt{at: now, wait: min(RetryTransient<<a.failures, RetryAfter), failures: a.failures}
+	if following.wait < RetryAfter {
+		following.failures++
+	}
+	return following
 }

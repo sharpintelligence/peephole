@@ -188,7 +188,7 @@ func (p *playback) Resolve(_ context.Context, update facts.Update, _ time.Durati
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,
 		Content: upstream.CompareDigest(update.NewDigest, release.Serves), ServedDigest: release.Serves, Gone: release.Gone,
-		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release),
+		Withdrawn: release.Withdrawn, SupersededBy: release.SupersededBy, TagsUnlisted: release.TagsUnlisted, TagsListed: release.TagsUnlisted == "" && listsTags(update, release.Availability), Newer: newerTags(release), ApartFrom: release.ApartFrom,
 	}, nil
 }
 
@@ -210,14 +210,19 @@ func listsTags(update facts.Update, availability facts.Availability) bool {
 	return update.NamesRelease() && availability == facts.Available
 }
 
+// newerTags reads the tags like production does. Whether a version of two
+// numbers served the content of its longer release only the case can say.
 func newerTags(release Release) []facts.NewerTag {
-	var names []string
 	others := map[string]OtherTag{}
 	for _, other := range release.Tags {
-		names, others[other.Tag] = append(names, other.Tag), other
+		others[other.Tag] = other
+	}
+	names := version.NewerInLine(release.Version, release.tagNames())
+	if release.ApartFrom != "" {
+		names = version.NewerBeside(release.Version, release.tagNames())
 	}
 	var found []facts.NewerTag
-	for _, name := range version.NewerInLine(release.Version, names) {
+	for _, name := range names {
 		found = append(found, facts.NewerTag{Version: name, UploadedAt: others[name].UploadedAt, TagDates: facts.TagDates{AbsentAt: others[name].AbsentAt}})
 	}
 	return found
@@ -267,8 +272,8 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Public(_ context.Context, _, source string) (bool, error) {
-	return !slices.Contains(p.recorded.PrivateSources, source), nil
+func (p *playback) Repository(_ context.Context, _, source string) (github.Repository, error) {
+	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
 func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]github.Tag, error) {
@@ -295,6 +300,26 @@ func (p *playback) Release(_ context.Context, _, source, tag string) (github.Rel
 		}
 	}
 	return github.Release{}, github.ErrNotFound
+}
+
+// forge answers for the release sources on Forgejo hosts from the same case,
+// which names their repositories with the host in front.
+type forge struct {
+	answers *playback
+}
+
+func (f forge) Repository(ctx context.Context, host, name string) (github.Repository, error) {
+	found, err := f.answers.Repository(ctx, "", host+"/"+name)
+	found.FullName = name
+	return found, err
+}
+
+func (f forge) Tags(ctx context.Context, host, name, prefix string) ([]github.Tag, error) {
+	return f.answers.Tags(ctx, "", host+"/"+name, prefix)
+}
+
+func (f forge) Release(ctx context.Context, host, name, tag string) (github.Release, error) {
+	return f.answers.Release(ctx, "", host+"/"+name, tag)
 }
 
 func (p *playback) BranchHead(context.Context, string, string) (string, error) {

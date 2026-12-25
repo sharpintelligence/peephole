@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,8 @@ var ErrRule = errors.New("invalid pin rule")
 // env block of a workflow. Version and each key of Checksums are paths of
 // mapping keys from the top of the file, joined with dots. Each checksum's
 // value is the address of its download, in which {version} is the only
-// variable.
+// variable: a file of a GitHub release, or a file on another host, which
+// Resolver.Hosts must then name.
 type Rule struct {
 	File      string            `yaml:"file"`
 	Version   string            `yaml:"version"`
@@ -28,7 +30,7 @@ type Rule struct {
 }
 
 // Validate refuses a rule that does not name one YAML file, one version and
-// at least one checksum with the address of a file of a GitHub release.
+// at least one checksum with the address of a download.
 func (r Rule) Validate() error {
 	clean := path.Clean(r.File)
 	switch {
@@ -61,7 +63,22 @@ func fillTemplate(template, version string) (string, error) {
 	}
 	address := strings.ReplaceAll(template, versionPlaceholder, version)
 	if _, err := ParseDownload(address); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrRule, err)
+		if host, _, hosted := ParseHosted(address); hosted != nil || !strings.HasPrefix(template, "https://"+host+"/") {
+			return "", fmt.Errorf("%w: %w", ErrRule, err)
+		}
 	}
 	return address, nil
+}
+
+// Hosts lists the hosts other than GitHub that the addresses of a valid rule
+// name, in order.
+func (r Rule) Hosts() []string {
+	var hosts []string
+	for _, template := range r.Checksums {
+		if host, _, err := ParseHosted(strings.ReplaceAll(template, versionPlaceholder, "0")); err == nil {
+			hosts = append(hosts, host)
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
 }

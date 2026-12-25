@@ -404,19 +404,38 @@ func TestWhatIsGoneIsOnlyAFact(t *testing.T) {
 func TestNoPackageFileCanBeApproved(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{
-		"package.json", "a/package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.jsonc", "go.mod", "go.sum", "go.work",
-		"native/Cargo.toml", "native/Cargo.lock", "pyproject.toml", "uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
-		"requirements/base.txt", "constraints.txt", "environment.yml", "Gemfile.lock", "composer.lock", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "packages.lock.json",
-		"mix.lock", "pubspec.yaml", "Package.resolved", "Podfile.lock", "ansible/requirements.yml", ".pre-commit-config.yaml", "mise.toml", ".tool-versions", "flake.lock", ".terraform.lock.hcl", "main.tf",
+	const (
+		anyPackageFile = "no check covers package manifests and lock files yet"
+		lockFile       = "no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+	)
+	for wording, files := range map[string][]string{
+		anyPackageFile: {
+			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "go.mod", "go.sum", "go.work", "go.work.sum", "services/api/go.sum", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
+			"requirements/base.txt", "constraints.txt", "environment.yml", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "pubspec.yaml", "ansible/requirements.yml",
+			".pre-commit-config.yaml", "mise.toml", ".tool-versions", "vendor/modules.txt", "flake.nix", "main.tf", "Gemfile", "PYPROJECT.TOML",
+		},
+		lockFile: {
+			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "native/Cargo.lock", "uv.lock", "services/api/uv.lock",
+			"UV.LOCK", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json", "mix.lock", "pubspec.lock", "Package.resolved",
+			"Podfile.lock", "stack.yaml.lock", "mise.lock", "flake.lock", ".terraform.lock.hcl",
+		},
 	} {
-		snapshot := goodSnapshot()
-		snapshot.Files = []string{file}
-		snapshot.Updates[0].Files = []string{file}
-		everywhere := strings.ReplaceAll(policyText, `paths: ["deploy/**", "images/**"]`, `paths: ["**"]`)
-		decision := parse(t, everywhere).Evaluate(snapshot, goodVerdict(), now)
-		if got := codes(decision); decision.Outcome != policy.NeedsPerson || !slices.Equal(got, []policy.Code{policy.PackageFile}) {
-			t.Errorf("%s: outcome = %s because of %v", file, decision.Outcome, got)
+		for _, file := range files {
+			t.Run(file, func(t *testing.T) {
+				t.Parallel()
+
+				snapshot := goodSnapshot()
+				snapshot.Files = []string{file}
+				snapshot.Updates[0].Files = []string{file}
+				everywhere := strings.ReplaceAll(policyText, `paths: ["deploy/**", "images/**"]`, `paths: ["**"]`)
+				decision := parse(t, everywhere).Evaluate(snapshot, goodVerdict(), now)
+				if got := codes(decision); decision.Outcome != policy.NeedsPerson || !slices.Equal(got, []policy.Code{policy.PackageFile}) {
+					t.Fatalf("outcome = %s because of %v", decision.Outcome, got)
+				}
+				if got, want := decision.Reasons[0].Detail, file+": "+wording; got != want {
+					t.Errorf("detail = %q, want %q", got, want)
+				}
+			})
 		}
 	}
 }
@@ -627,6 +646,32 @@ const moduleRules = policyText + `
 const unbuiltRules = moduleRules + `
 unbuilt_modules_need_no_rule: [Acme/Shop]
 `
+
+func TestNeverBuilt(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		rules      string
+		repository string
+		notBuilt   bool
+		want       bool
+	}{
+		"listed":                 {unbuiltRules, "acme/shop", true, true},
+		"listed in another case": {unbuiltRules, "ACME/shop", true, true},
+		"built":                  {unbuiltRules, "acme/shop", false, false},
+		"another repository":     {unbuiltRules, "acme/other", true, false},
+		"a longer name":          {unbuiltRules, "acme/shop-2", true, false},
+		"nothing listed":         {moduleRules, "acme/shop", true, false},
+	} {
+		rules, err := policy.Parse([]byte(test.rules))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rules.NeverBuilt(test.repository, facts.Update{Datasource: facts.Go, NotBuilt: test.notBuilt}); got != test.want {
+			t.Errorf("%s: never built = %t", name, got)
+		}
+	}
+}
 
 func moduleSnapshot() facts.Snapshot {
 	snapshot := goodSnapshot()

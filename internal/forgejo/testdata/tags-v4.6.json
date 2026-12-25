@@ -1,0 +1,6 @@
+[
+  {"ref": "refs/tags/v4.6", "object": {"type": "tag", "sha": "4f028feac5f1377e9c1face697975c1925fbb85f"}},
+  {"ref": "refs/tags/v4.6.1", "object": {"type": "tag", "sha": "06b5c7b635de27ded8e77ffcf131f8d68f63ca9e"}},
+  {"ref": "refs/tags/v4.6.2", "object": {"type": "tag", "sha": "827d80efc9a5b6a95d1bed84bf9bc4e2e96fc214"}},
+  {"ref": "refs/tags/v4.6.3", "object": {"type": "commit", "sha": "5fe4613813898374834e20842bfb80088835db15"}}
+]

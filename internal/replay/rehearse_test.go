@@ -40,6 +40,20 @@ func syntheticPolicy(t *testing.T) *policy.Policy {
 	return rules
 }
 
+// policyWith is the policy of the synthetic cases with one text replaced.
+func policyWith(t *testing.T, old, replacement string) *policy.Policy {
+	t.Helper()
+	text := string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName)))
+	if !strings.Contains(text, old) {
+		t.Fatalf("the policy does not have %q", old)
+	}
+	rules, err := policy.Parse([]byte(strings.Replace(text, old, replacement, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
 func TestTheBundleGivesNothingAway(t *testing.T) {
 	t.Parallel()
 
@@ -449,4 +463,56 @@ func TestWhatUpstreamLacksSendsTheUpdateToAPerson(t *testing.T) {
 func pushedWhenFirstSeen(t *testing.T, directory string) {
 	t.Helper()
 	edit(t, filepath.Join(directory, replay.CaseName), "at: 2026-05-10T09:00:00Z, action: branch_creation", "at: 2026-05-19T08:00:00Z, action: branch_creation")
+}
+
+func TestASourceOnAForgejoHostIsPlayedBackByItsHost(t *testing.T) {
+	t.Parallel()
+
+	const released, tagged = "clean-image-released-on-a-forgejo-host", "image-tagged-without-a-release-on-a-forgejo-host"
+	onGitHub := policyWith(t, ", forgejo: git.example.org}", "}")
+	for name, test := range map[string]struct {
+		from             string
+		old, replacement string
+		rules            *policy.Policy
+		notes            int
+		want             string
+	}{
+		"notes under the host":             {released, "", "", syntheticPolicy(t), 1, ""},
+		"tag without a release":            {tagged, "", "", syntheticPolicy(t), 0, "no release for the new version"},
+		"notes without the host":           {released, "repository: git.example.org/", "repository: ", syntheticPolicy(t), 0, "nothing asks for the release notes of acme-example/bellows v2.0.2"},
+		"notes on another host":            {released, "repository: git.example.org/", "repository: git.example.net/", syntheticPolicy(t), 0, "nothing asks for the release notes of git.example.net/acme-example/bellows v2.0.2"},
+		"host in the case, not the policy": {released, "", "", onGitHub, 0, "nothing asks for the release notes of git.example.org/acme-example/bellows v2.0.2"},
+		"not public on that host":          {tagged, "bare_tags:", "private_sources: [git.example.org/acme-example/bellows]\nbare_tags:", syntheticPolicy(t), 0, "is not public"},
+		"not public on GitHub only":        {tagged, "bare_tags:", "private_sources: [acme-example/bellows]\nbare_tags:", syntheticPolicy(t), 0, "no release for the new version"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, test.from)
+			if test.old != "" {
+				edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
+			}
+			loaded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, test.rules)
+			switch {
+			case err != nil:
+				if test.want == "" || !strings.Contains(err.Error(), test.want) {
+					t.Errorf("error = %v, want %q", err, test.want)
+				}
+			case test.want == "":
+				notes := rehearsal.Material.ReleaseNotes
+				if !rehearsal.Offered || len(notes) != test.notes || notes[0].URL != "https://git.example.org/acme-example/bellows/releases/tag/v2.0.2" {
+					t.Errorf("offered = %t, notes = %+v, reasons = %+v", rehearsal.Offered, notes, rehearsal.Code.Reasons)
+				}
+			default:
+				reasons := rehearsal.Code.Reasons
+				if rehearsal.Offered || rehearsal.CodeOutcome() != policy.NeedsPerson || !strings.Contains(reasons[len(reasons)-1].Detail, test.want) {
+					t.Errorf("offered = %t, reasons = %+v, want %q", rehearsal.Offered, reasons, test.want)
+				}
+			}
+		})
+	}
 }

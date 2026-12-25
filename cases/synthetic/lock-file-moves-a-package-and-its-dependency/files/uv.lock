@@ -1,0 +1,47 @@
+version = 1
+revision = 3
+requires-python = ">=3.13"
+
+[[package]]
+name = "acme-example-braces"
+version = "1.1.13"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/43/86792cc58cfa18ca76544e5ba793fb429b2abc11a165ddb353e227e0bdfc/acme_example_braces-1.1.13.tar.gz", hash = "sha256:a1d126eb22c970ceb51e8608ab7a3967ef874f169099c6f7a9b8a7aae66531fa", size = 85594, upload-time = "2026-05-04T16:11:02.418Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c5/00/ab93a382a2a270207e17f4e11620256f2359a957274940e33f496f14f1ba/acme_example_braces-1.1.13-py3-none-any.whl", hash = "sha256:829acbf282694dc98065824db26381bbb65f80967a90789653e4e9c945500f6b", size = 68843, upload-time = "2026-05-04T16:11:02.418Z" },
+]
+
+[[package]]
+name = "acme-example-glob"
+version = "3.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "acme-example-braces" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ae/7b/e319caa416d41b7f3aa9684082699c04be87de1402ee207b6b372f75533d/acme_example_glob-3.4.1.tar.gz", hash = "sha256:1a6b7228f77b817e30c420984a2d61dba37106c468975312eeeece0b26b94298", size = 97368, upload-time = "2026-05-04T16:32:45.870Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/49/ea/4beeba0eaac9bc2d75a873d7bd5d7b333f07363852699629563e6886effe/acme_example_glob-3.4.1-py3-none-any.whl", hash = "sha256:ed934e4bb00f9b4da187ecfd4f78b2a69e58c71f89ae3c642433eb3fc787c255", size = 21733, upload-time = "2026-05-04T16:32:45.870Z" },
+]
+
+[[package]]
+name = "acme-example-server"
+version = "2.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "acme-example-glob" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9b/82/75169c9bc2ae447efd9ba945b93255df7323317f43843c5a8876888c9c92/acme_example_server-2.7.0.tar.gz", hash = "sha256:ad01c07122bba52ed4a00cb43fd8021b572baff63145428b49abb987070fc7b0", size = 22288, upload-time = "2026-02-03T08:15:30.221Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/75/75/a643885ab0604d42ae73135cdb2236331452f467592ae5c13db1db44c82b/acme_example_server-2.7.0-py3-none-any.whl", hash = "sha256:f775e92a2668cfe04f5f10ed8ffc1699db23e6e46a5fbc71546712b0c19ba6dd", size = 41149, upload-time = "2026-02-03T08:15:30.221Z" },
+]
+
+[[package]]
+name = "kitchen"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "acme-example-server" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "acme-example-server", specifier = ">=2.7" }]

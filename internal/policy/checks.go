@@ -3,12 +3,19 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/pathglob"
+	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/version"
+)
+
+const (
+	leftBehindValueLimit = 80
+	maxLeftBehindLines   = 10
 )
 
 // Code names a compiled reason to refuse. Codes are stable: the decision log and reports use them.
@@ -167,21 +174,29 @@ var (
 		"**/*.sops.*", "**/*.sops", "**/.sops.yaml", "**/.sops.yml", "**/*.enc", "**/*.enc.*", "**/*.encrypted", "**/*.age", "**/*.gpg",
 		"**/*.asc", "**/*.pem", "**/*.key", "**/*sealedsecret*", "**/*sealed-secret*", "**/*vault.yml", "**/*vault.yaml", "**/.env", "**/.env.*",
 	}
-	// packageFiles name what package managers read. Every other file that is
-	// not YAML or a Dockerfile needs a person as well; this list gives these
-	// a clear reason and covers those that are YAML.
+	// packageFiles and lockFiles name what package managers read. Every other
+	// file that is not YAML or a Dockerfile needs a person as well; these lists
+	// give them a clear reason and cover those that are YAML. lockFiles holds
+	// the lock files that no check reads; go.sum has a check and is not among them.
 	packageFiles = []string{
-		"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/yarn.lock", "**/.yarnrc*",
-		"**/bun.lock*", "**/deno.json*", "**/deno.lock", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml", "**/cargo.lock",
-		"**/pyproject.toml", "**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile", "**/pipfile.lock", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
-		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/pixi.lock", "**/meta.yaml",
-		"**/gemfile", "**/gemfile.lock", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml", "**/gradle.lockfile",
-		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/packages.lock.json", "**/directory.packages.props", "**/mix.exs", "**/mix.lock",
-		"**/pubspec.yaml", "**/pubspec.lock", "**/package.swift", "**/package.resolved", "**/podfile", "**/podfile.lock", "**/cabal.project*", "**/stack.yaml.lock",
-		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/mise.lock", "**/.tool-versions",
-		"**/vendor/modules.txt", "**/flake.nix", "**/flake.lock", "**/.terraform.lock.hcl", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+		"**/package.json", "**/pnpm-workspace.yaml", "**/.pnpmfile.cjs", "**/.yarnrc*",
+		"**/deno.json*", "**/go.mod", "**/go.sum", "**/go.work", "**/go.work.sum", "**/cargo.toml",
+		"**/pyproject.toml", "**/pipfile", "**/*requirements*.txt", "**/*requirements*.in", "**/requirements/**",
+		"**/*constraints*.txt", "**/setup.py", "**/setup.cfg", "**/environment.yml", "**/environment.yaml", "**/conda*.yml", "**/conda*.yaml", "**/pixi.toml", "**/meta.yaml",
+		"**/gemfile", "**/*.gemspec", "**/composer.json", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/*.versions.toml",
+		"**/gradle-wrapper.properties", "**/*.csproj", "**/*.fsproj", "**/packages.config", "**/directory.packages.props", "**/mix.exs",
+		"**/pubspec.yaml", "**/package.swift", "**/podfile", "**/cabal.project*",
+		"**/galaxy.yml", "**/galaxy.yaml", "**/requirements.yml", "**/requirements.yaml", "**/.pre-commit-config.yaml", "**/prek.toml", "**/mise.toml", "**/.mise.toml", "**/.tool-versions",
+		"**/vendor/modules.txt", "**/flake.nix", "**/*.tf", "**/*.tofu", "**/conanfile*", "**/vcpkg.json",
+	}
+	lockFiles = []string{
+		"**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock*", "**/deno.lock", "**/cargo.lock",
+		"**/uv.lock", "**/poetry.lock", "**/pdm.lock", "**/pipfile.lock", "**/pixi.lock", "**/gemfile.lock", "**/composer.lock", "**/gradle.lockfile", "**/packages.lock.json",
+		"**/mix.lock", "**/pubspec.lock", "**/package.resolved", "**/podfile.lock", "**/stack.yaml.lock", "**/mise.lock", "**/flake.lock", "**/.terraform.lock.hcl",
 	}
 )
+
+const lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
 
 func one(failed bool, format string, values ...any) []string {
 	if !failed {
@@ -284,7 +299,17 @@ func (e examination) secretChange() []string {
 
 func (e examination) packageFile() []string {
 	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
-	return uncovered(matchingPaths(unread, packageFiles), "package manifests and lock files")
+	var found []string
+	for _, file := range matchingPaths(unread, slices.Concat(packageFiles, lockFiles)) {
+		if len(matchingPaths([]string{file}, lockFiles)) == 0 {
+			found = append(found, uncovered([]string{file}, "package manifests and lock files")...)
+			continue
+		}
+		for _, reason := range uncovered([]string{file}, "this lock file") {
+			found = append(found, reason+": "+lockFileQuestions)
+		}
+	}
+	return found
 }
 
 func (e examination) neverApprovePath() []string {
@@ -306,7 +331,29 @@ func (e examination) unexpectedChange() []string {
 	for _, changed := range e.snapshot.Unexpected {
 		found = append(found, changed.Path+": no check covers this change yet: "+changed.Text)
 	}
+	for _, left := range e.snapshot.LeftBehind {
+		unexpected := slices.ContainsFunc(e.snapshot.Unexpected, func(changed facts.Line) bool { return changed.Path == left.Path })
+		if unexpected && len(left.Lines) > 0 {
+			found = append(found, fmt.Sprintf("%s: %s went from %s to %s, and the SHA-256 paired with it on %s did not change",
+				left.Path, safetext.Line(left.Variable, leftBehindValueLimit), safetext.Line(left.From, leftBehindValueLimit), safetext.Line(left.To, leftBehindValueLimit), lineNumbers(left.Lines)))
+		}
+	}
 	return found
+}
+
+func lineNumbers(lines []int) string {
+	listed := make([]string, min(len(lines), maxLeftBehindLines))
+	for index := range listed {
+		listed[index] = strconv.Itoa(lines[index])
+	}
+	switch more := len(lines) - len(listed); {
+	case more > 0:
+		return fmt.Sprintf("lines %s and %d more", strings.Join(listed, ", "), more)
+	case len(listed) == 1:
+		return "line " + listed[0]
+	default:
+		return "lines " + strings.Join(listed[:len(listed)-1], ", ") + " and " + listed[len(listed)-1]
+	}
 }
 
 func (e examination) noUpdate() []string {
@@ -338,10 +385,15 @@ func (e examination) notAllowed() []string {
 	return found
 }
 
-// neverBuilt reports whether no code of the update can get into the build. Only
-// the operator knows that the repository's build does not add missing hashes.
 func (e examination) neverBuilt(update facts.Update) bool {
-	return update.NotBuilt && slices.ContainsFunc(e.policy.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, e.snapshot.Subject.Repository) })
+	return e.policy.NeverBuilt(e.snapshot.Subject.Repository, update)
+}
+
+// NeverBuilt reports whether no code of the update can get into the build of
+// a repository. Only the operator knows that its build does not add missing
+// hashes, so the repository must be listed.
+func (p *Policy) NeverBuilt(repository string, update facts.Update) bool {
+	return update.NotBuilt && slices.ContainsFunc(p.UnbuiltPass, func(name string) bool { return strings.EqualFold(name, repository) })
 }
 
 func (e examination) applicableChecks() []RequiredCheck {
@@ -465,6 +517,12 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 	return longest
 }
 
+// describe names an update. An action that no file of the repository names is
+// told apart by the action that pins it inside.
 func describe(update facts.Update) string {
-	return strings.TrimSpace(update.Package + " " + update.NewVersion)
+	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
+	if update.Inside != nil {
+		name += " inside " + update.Inside.Action
+	}
+	return name
 }

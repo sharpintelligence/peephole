@@ -1,0 +1,9 @@
+lantern:
+  replicas: 2
+  image:
+    repository: ghcr.io/acme-example/lantern
+    tag: v1.8.3@sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    digest: ""
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080

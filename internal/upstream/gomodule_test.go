@@ -2,14 +2,18 @@ package upstream_test
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/mod/sumdb"
+	"golang.org/x/mod/sumdb/dirhash"
 	"golang.org/x/mod/sumdb/note"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -23,14 +27,34 @@ func sumOf(letter string) string {
 	return "h1:" + strings.Repeat(letter, 43) + "="
 }
 
+// moduleResolver has a proxy that serves answers and a checksum database that
+// has the go.mod files of them.
 func moduleResolver(t *testing.T, answers map[string]string) *upstream.Resolver {
+	t.Helper()
+	return lyingModuleResolver(t, answers, answers)
+}
+
+// lyingModuleResolver has a checksum database with the go.mod files in
+// recorded, whatever the proxy serves. A version without one has the hash
+// sumOf("B").
+func lyingModuleResolver(t *testing.T, answers, recorded map[string]string) *upstream.Resolver {
 	t.Helper()
 	signer, verifier, err := note.GenerateKey(nil, "sums.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	database := sumdb.NewServer(sumdb.NewTestServer(signer, func(path, version string) ([]byte, error) {
-		return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, sumOf("A"), path, version, sumOf("B")), nil
+		hash := sumOf("B")
+		content, found := recorded[version+".mod"]
+		if content == "missing" {
+			return nil, os.ErrNotExist
+		}
+		if found && content != "down" {
+			if hash, err = dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }); err != nil {
+				return nil, err
+			}
+		}
+		return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, sumOf("A"), path, version, hash), nil
 	}))
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		answer, found := answers[strings.TrimPrefix(request.URL.Path, "/"+modulePath+"/@v/")]
@@ -112,6 +136,44 @@ func TestGoModules(t *testing.T) {
 			}
 			if confirmed := release.ServedDigest == test.digest; confirmed != (release.Content == facts.ContentMatches) && release.Availability == facts.Available {
 				t.Errorf("the database served %q for the pinned %q: %s", release.ServedDigest, test.digest, release.Content)
+			}
+		})
+	}
+}
+
+// TestProxyThatServesAnotherModuleFile has go.mod files on the proxy that are
+// not the ones in the checksum database.
+func TestProxyThatServesAnotherModuleFile(t *testing.T) {
+	t.Parallel()
+
+	about := func(version string) string {
+		return fmt.Sprintf(`{"Version": %q, "Time": "2026-05-01T00:00:00Z"}`, version)
+	}
+	const plain, retracting, renamed = "module example.com/web\n", "module example.com/web\n\nretract v1.2.4\n", "module example.com/elsewhere\n"
+	for name, test := range map[string]struct {
+		file     string
+		served   string
+		recorded string
+	}{
+		"the retraction is left out":         {"v1.3.0.mod", plain, retracting},
+		"a retraction is made up":            {"v1.3.0.mod", retracting, plain},
+		"a renamed patch has its old name":   {"v1.2.5.mod", plain, renamed},
+		"a patch is said to be renamed":      {"v1.2.5.mod", renamed, plain},
+		"the database lacks what is checked": {"v1.3.0.mod", plain, "missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answers := map[string]string{
+				"list": "v1.2.4\nv1.2.5\nv1.3.0\n", "v1.2.4.info": about("v1.2.4"), "v1.2.5.info": about("v1.2.5"), "v1.2.5.mod": plain, "v1.3.0.mod": plain,
+			}
+			recorded := maps.Clone(answers)
+			answers[test.file], recorded[test.file] = test.served, test.recorded
+			update := facts.Update{Datasource: facts.Go, Package: modulePath, NewVersion: "v1.2.4", NewDigest: sumOf("A")}
+			release, err := lyingModuleResolver(t, answers, recorded).Resolve(t.Context(), update, upstream.MergeAnswerAge)
+			want := outcome{availability: facts.Unreachable, content: facts.ContentUnverified, failed: true}
+			if got := describe(release, err); got != want || !strings.Contains(err.Error(), strings.TrimSuffix(test.file, ".mod")) {
+				t.Errorf("outcome = %+v, error %v, want %+v", got, err, want)
 			}
 		})
 	}

@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The digest in the tag moves, but the one in the key next to it stays. Which of the two runs depends
+    on the chart.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 236
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: d55db3abd42c73d0006baee0089b512d9a9ee28f}
+  base: {name: main, sha: 1ab55ea4d8a4f68a592b3a4d89f11b55ec547ca5}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d55db3abd42c73d0006baee0089b512d9a9ee28f, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d55db3abd42c73d0006baee0089b512d9a9ee28f, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

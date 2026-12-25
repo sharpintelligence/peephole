@@ -154,7 +154,15 @@ func describe(update facts.Update) string {
 	if update.NotBuilt {
 		dated += ", not built"
 	}
-	return fmt.Sprintf("%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+	return fmt.Sprintf("%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+}
+
+// inside names the action that pins this one in one of its own steps.
+func inside(update facts.Update) string {
+	if update.Inside == nil {
+		return ""
+	}
+	return " inside " + safetext.Code(update.Inside.Action, nameLimit)
 }
 
 func shorten(digest string) string {

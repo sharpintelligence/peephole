@@ -32,6 +32,8 @@ type fakeGitHub struct {
 	objects  map[string]string
 	archive  []byte
 	private  map[string]bool
+	renamed  map[string]string
+	asked    []string
 	failures map[string]error
 	calls    int
 	base     string
@@ -42,6 +44,8 @@ type fakeGitHub struct {
 	merges   bool
 	length   int
 	wrong    bool
+	reads    []string
+	forge    material.Forge
 }
 
 func (f *fakeGitHub) BranchHead(context.Context, string, string) (string, error) {
@@ -103,8 +107,9 @@ func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
 	return nil, errors.Join(f.failures["blob"], github.ErrNotFound)
 }
 
-func (f *fakeGitHub) Public(_ context.Context, _, name string) (bool, error) {
-	return !f.private[name], f.failures["public"]
+func (f *fakeGitHub) Repository(_ context.Context, _, name string) (github.Repository, error) {
+	f.asked = append(f.asked, name)
+	return github.Repository{FullName: cmp.Or(f.renamed[name], name), Public: !f.private[name]}, f.failures["public"]
 }
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {
@@ -121,6 +126,7 @@ func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error
 }
 
 func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]github.Tag, error) {
+	f.reads = append(f.reads, "tags "+upstream+" "+prefix)
 	var tags []github.Tag
 	for _, name := range append(slices.Sorted(maps.Keys(f.releases)), f.extra...) {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
@@ -131,6 +137,7 @@ func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]gith
 }
 
 func (f *fakeGitHub) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
+	f.reads = append(f.reads, "release "+upstream+" "+tag)
 	if err := f.failures["release"]; err != nil {
 		return github.Release{}, err
 	}
@@ -157,7 +164,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) RememberTag(_ context.Context, proof store.TagProof) error {
-	if !slices.ContainsFunc(f.proofs, func(known store.TagProof) bool { return known.Tag == proof.Tag }) {
+	if !slices.ContainsFunc(f.proofs, func(known store.TagProof) bool { return known.Repository == proof.Repository && known.Tag == proof.Tag }) {
 		f.proofs = append(f.proofs, proof)
 	}
 	return f.rememberErr
@@ -219,6 +226,7 @@ release_sources:
   - {image: docker.io/library/gcc, repository: acme/compiler}
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
+  - {image: quay.io/acme/forged, repository: acme/web, forgejo: codeberg.org}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
@@ -230,7 +238,7 @@ func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Des
 	if gitHub.archive == nil {
 		gitHub.archive = pack(t, nil)
 	}
-	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest"}
+	return &material.Desk{GitHub: gitHub, Forge: gitHub.forge, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
 }
 
 func pack(t *testing.T, files map[string]string) []byte {
@@ -279,7 +287,11 @@ func plainScan(updates []facts.Update) *facts.AdvisoryReport {
 
 func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	t.Helper()
-	reviews := &fakeStore{state: missing}
+	return collectInto(t, &fakeStore{state: missing}, gitHub, updates...)
+}
+
+func collectInto(t *testing.T, reviews *fakeStore, gitHub *fakeGitHub, updates ...facts.Update) result {
+	t.Helper()
 	var files []string
 	for _, file := range gitHub.files {
 		files = append(files, file.Path)
@@ -318,8 +330,9 @@ func TestOnlyChangesWorthAReviewAreOffered(t *testing.T) {
 		{"known to be impossible", waiting, store.ReviewState{Obstacles: []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes"}}}, true, 0, true},
 		{"refused by a check", refused, missing, false, 0, false},
 	} {
-		gitHub, reviews := &fakeGitHub{}, &fakeStore{state: test.state}
-		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{})
+		gitHub, update := operator(&fakeGitHub{})
+		reviews := &fakeStore{state: test.state}
+		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{Updates: []facts.Update{update}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -381,6 +394,31 @@ func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 				t.Errorf("reason = %+v", last)
 			}
 		})
+	}
+}
+
+func TestAChangeWithoutARecognisedUpdateLacksReleaseNotes(t *testing.T) {
+	t.Parallel()
+
+	const gap = "the release notes: no update is recognised in this change, so it is not known which releases it brings"
+	for name, file := range map[string]change.File{
+		"a lock file": {Path: "package-lock.json", Patch: "-\"version\": \"2.3.0\"\n+\"version\": \"2.4.0\""},
+		"a variable":  {Path: "versions.env", Patch: "-WEB_VERSION=1.2.4\n+WEB_VERSION=1.2.5"},
+	} {
+		gitHub := &fakeGitHub{files: []change.File{file}}
+		if found := collect(t, gitHub); found.obstacles != gap {
+			t.Errorf("%s: obstacles = %q", name, found.obstacles)
+		}
+		prepared, err := newDesk(t, gitHub, &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Files: []string{file.Path}})
+		if err != nil || len(prepared.Bundles) != 1 {
+			t.Fatalf("%s: %d bundles, %v", name, len(prepared.Bundles), err)
+		}
+		for _, prompt := range prepared.Bundles[0].Questions {
+			needsNotes := prompt.Question != review.CompanionPins
+			if slices.Contains(prompt.Incomplete, gap) != needsNotes || strings.Contains(prompt.Text, "Nothing is known to be missing") == needsNotes {
+				t.Errorf("%s: %s is incomplete for %q:\n%s", name, prompt.Question, prompt.Incomplete, prompt.Text)
+			}
+		}
 	}
 }
 
@@ -529,15 +567,16 @@ func TestAnUnusableArchiveIsAnObstacle(t *testing.T) {
 	_, _ = compressed.Write(bytes.Repeat([]byte("x"), 1024))
 	_ = compressed.Close()
 	for name, archive := range map[string][]byte{"not compressed": []byte("x"), "cut": whole[:len(whole)/2], "not a tar": junk.Bytes()} {
-		if found := collect(t, &fakeGitHub{archive: archive}); !strings.Contains(found.obstacles, "could not be read") {
+		gitHub, update := operator(&fakeGitHub{archive: archive})
+		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "could not be read") {
 			t.Errorf("%s: obstacles = %q", name, found.obstacles)
 		}
 	}
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"archive": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
-		t.Errorf("obstacles = %q", found.obstacles)
-	}
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"tree": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
-		t.Errorf("obstacles = %q", found.obstacles)
+	for _, step := range []string{"archive", "tree"} {
+		gitHub, update := operator(&fakeGitHub{failures: map[string]error{step: github.ErrIncomplete}})
+		if found := collect(t, gitHub, update); found.obstacles != "the repository lines: the repository is too large to search" {
+			t.Errorf("%s: obstacles = %q", step, found.obstacles)
+		}
 	}
 }
 
@@ -616,6 +655,36 @@ func TestAnOldDigestWithoutItsAlgorithmIsFoundInFilesThatCannotBeShown(t *testin
 	update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+strings.Repeat("b", 64)
 	if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "db.sops.yaml:1 still has the old version") {
 		t.Errorf("obstacles = %q", found.obstacles)
+	}
+}
+
+func TestAnOldDigestWrittenWithAnEscapeIsFound(t *testing.T) {
+	t.Parallel()
+
+	before, after := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	escaped, continued := `\x61`+before[1:], before[:32]+"\\\n  "+before[32:]
+	const (
+		nested  = "a: &a {repository: ghcr.io/acme/operator}\nb: &b {<<: *a, x: 1}\n"
+		unlined = "old.yaml still has the old version of ghcr.io/acme/operator"
+	)
+	for name, test := range map[string]struct{ path, text, want string }{
+		"key of its own":      {"old.yaml", "repository: ghcr.io/acme/operator\ndigest: \"sha256:" + escaped + `"`, unlined},
+		"in nested merges":    {"old.yaml", nested + `prior: {<<: *b, digest: "sha256:` + escaped + `"}`, unlined},
+		"image in one piece":  {"old.yaml", `image: "ghcr.io/acme/operator@sha256:` + escaped + `"`, unlined},
+		"line continuation":   {"old.yaml", "digest: \"sha256:" + continued + `"`, unlined},
+		"also without escape": {"old.yaml", "a: " + before + "\nb: \"" + escaped + `"`, "old.yaml:1 still has the old version of ghcr.io/acme/operator"},
+		"the new digest":      {"old.yaml", `digest: "sha256:\x62` + after[1:] + `"`, ""},
+		"not YAML":            {"old.txt", `digest: "sha256:` + escaped + `"`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{test.path: test.text})})
+			update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+after
+			if found := collect(t, gitHub, update); found.obstacles != test.want {
+				t.Errorf("obstacles = %q, want %q", found.obstacles, test.want)
+			}
+		})
 	}
 }
 

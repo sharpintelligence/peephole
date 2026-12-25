@@ -12,6 +12,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0004](0004-a-pushed-pin-dates-its-digest.md) | The first push of a pinned digest can start its soak | Accepted | 2026-12-21 |
 | [0005](0005-yaml-checksums-paired-by-structure-or-rule.md) | A checksum in YAML belongs to a version by its mapping or by a rule in configuration | Accepted | 2026-12-21 |
 | [0006](0006-plain-http-reaches-a-report-webhook-only-inside-the-cluster.md) | Plain http reaches a report webhook only inside the cluster | Accepted | 2026-12-23 |
+| [0007](0007-lock-files-are-compared-with-the-registry.md) | Lock files are compared with their old text and with the registry | Proposed | 2026-12-24 |
 | [0008](0008-release-notes-from-hosts-the-policy-names.md) | Release notes come from a host other than GitHub only when the policy names it | Accepted | 2026-12-24 |
 
 ## When to write one

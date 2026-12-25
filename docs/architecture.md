@@ -73,12 +73,12 @@ Three kinds of updates: **Go modules** and **GitHub Actions pinned by commit**, 
 This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
-- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
+- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
-Support for a lock file format can come back on its own, with its own threat analysis.
+Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). It is not built: every lock file other than `go.sum` still needs a person.
 
 ## What changed
 

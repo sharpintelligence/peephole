@@ -172,6 +172,23 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 	}
 }
 
+// TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
+// shown line of a document as a source.
+func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutHeadings = 18
+	d, databaseURL := openDesk(t)
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 // waitForLock returns once someone has the lock of the migrations in this
 // mode, or waits for it.
 func waitForLock(t *testing.T, pool *pgxpool.Pool, mode string, granted bool) {
@@ -305,10 +322,10 @@ func TestAnUpgradeHandsOverTheRepositories(t *testing.T) {
 func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	t.Parallel()
 
-	const byName = "0019_sources_by_name.sql"
+	const byName = "0020_sources_by_name.sql"
 	database, databaseURL := storetest.OpenWithURL(t)
 	pool := storetest.Pool(t, databaseURL)
-	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 19`); err != nil {
+	if _, err := pool.Exec(t.Context(), `DELETE FROM schema_migrations WHERE number >= 20`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `COMMENT ON COLUMN reviews.sources IS NULL`); err != nil {

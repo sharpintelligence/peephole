@@ -90,6 +90,26 @@ func readIn(bundles []review.Bundle, question review.Question) map[string]string
 	return places
 }
 
+// withoutHeading returns the place of a line that is shown without the nearest
+// heading above it.
+func withoutHeading(files map[string][]string, shown []review.Mention) string {
+	for _, line := range shown {
+		if !strings.HasSuffix(line.Path, ".md") {
+			continue
+		}
+		above := line.Line
+		for above > 0 && !strings.HasPrefix(files[line.Path][above-1], "# ") {
+			above--
+		}
+		if above > 0 && !slices.ContainsFunc(shown, func(other review.Mention) bool {
+			return other.Path == line.Path && other.Line == above && other.Heading
+		}) {
+			return fmt.Sprintf("%s:%d", line.Path, line.Line)
+		}
+	}
+	return ""
+}
+
 func shownTwice(lines []review.Mention) string {
 	seen := map[string]bool{}
 	for _, line := range lines {
@@ -114,7 +134,7 @@ func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 		random := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // an invented repository needs no secret numbers
 		files, texts := map[string][]string{}, map[string]string{"compose.yaml": compose}
 		for index := range 1 + random.IntN(12) {
-			path := fmt.Sprintf("d%d/file.txt", index)
+			path := fmt.Sprintf("d%d/file%s", index, []string{".txt", ".md"}[index%2])
 			files[path] = inventedFile(random, 1+random.IntN(700))
 			texts[path] = strings.Join(files[path], "\n")
 		}
@@ -131,6 +151,13 @@ func TestEveryLineAroundANameIsReadInSomePart(t *testing.T) {
 		for _, bundle := range bundles {
 			if twice := shownTwice(slices.Concat(bundle.Material.Mentions, bundle.Material.OtherLines)); twice != "" {
 				t.Fatalf("seed %d, part %d of %d: %s is shown twice", seed, bundle.Part, len(bundles), twice)
+			}
+			paragraphs := bundle.Material.OtherLines
+			if len(found.OtherLines) == 0 {
+				paragraphs = bundle.Material.Mentions
+			}
+			if place := withoutHeading(files, paragraphs); place != "" {
+				t.Fatalf("seed %d, part %d of %d: %s has no heading", seed, bundle.Part, len(bundles), place)
 			}
 		}
 		shown := readIn(bundles, review.ShouldExist)

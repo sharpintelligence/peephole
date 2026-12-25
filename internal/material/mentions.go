@@ -268,12 +268,13 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsSettings, name)
 		settings = settings[:maxMentionsPerFile]
 	}
-	paragraphs, goesOn := wanted.paragraphsWith(lines, named)
+	titles := wanted.headingsOf(name, lines)
+	paragraphs, goesOn := wanted.paragraphsWith(lines, named, titles)
 	if change.IsWorkflow(name) {
 		paragraphs = inPlace(content, paragraphs)
 	}
 	mention := func(index int) review.Mention {
-		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r"))}
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.at(index), Title: titles.besides(index)}
 		_, line.Setting = slices.BinarySearch(settings, index)
 		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
 			line.Text, line.More.Within = clip(line.Text), true
@@ -317,9 +318,10 @@ func blocksOf(lines []string) []block {
 }
 
 // paragraphsWith returns the lines of every paragraph in which something is
-// named, each with the paragraph before it, which often introduces a list, in
-// order, and where a paragraph goes on that is too long to show.
-func (n needles) paragraphsWith(lines []string, named namedLines) (shown []int, goesOn map[int]review.More) {
+// named, each with the paragraph before it, which often introduces a list, and
+// the nearest heading above both, in order. It also returns where a paragraph
+// goes on that is too long to show.
+func (n needles) paragraphsWith(lines []string, named namedLines, titles headings) (shown []int, goesOn map[int]review.More) {
 	blocks := blocksOf(lines)
 	goesOn = map[int]review.More{}
 	next := 0
@@ -346,6 +348,10 @@ func (n needles) paragraphsWith(lines []string, named namedLines) (shown []int, 
 		}
 		if first > around.first {
 			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
+		}
+		if title := titles.above(first); title >= next && title < first {
+			goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
+			show(title, title)
 		}
 		show(first, last)
 	}

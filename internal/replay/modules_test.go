@@ -385,18 +385,20 @@ func proxyWithDates(t *testing.T, proxy string) string {
 	if err := os.CopyFS(directory, os.DirFS(proxy)); err != nil {
 		t.Fatal(err)
 	}
+	var undated []string
 	err := filepath.WalkDir(directory, func(path string, _ fs.DirEntry, err error) error {
-		version, isModuleFile := strings.CutSuffix(path, ".mod")
-		if err != nil || !isModuleFile {
-			return err
+		if version, isModuleFile := strings.CutSuffix(path, ".mod"); isModuleFile {
+			if _, missing := os.Stat(version + ".info"); missing != nil {
+				undated = append(undated, version)
+			}
 		}
-		if _, err := os.Stat(version + ".info"); err == nil {
-			return nil
-		}
-		return os.WriteFile(version+".info", fmt.Appendf(nil, `{"Version": %q}`, filepath.Base(version)), 0o600)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, version := range undated {
+		write(t, version+".info", fmt.Sprintf(`{"Version": %q}`, filepath.Base(version)))
 	}
 	return directory
 }

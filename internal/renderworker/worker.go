@@ -318,13 +318,14 @@ func (s *side) reads(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	without, err := s.worker.start(ctx, s.program)
+	restoreErr := os.Rename(file+asideSuffix, file)
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, errors.Join(ctx.Err(), restoreErr)
 	}
 	if err != nil && !s.missed(name, err) {
 		s.doubts[name] = err
 	}
-	return err != nil || !bytes.Equal(s.output, without), os.Rename(file+asideSuffix, file)
+	return err != nil || !bytes.Equal(s.output, without), restoreErr
 }
 
 func (s *side) missed(name string, err error) bool {

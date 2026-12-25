@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -185,6 +186,47 @@ func TestAProbeThatFailsForAnotherReasonNeedsAPerson(t *testing.T) {
 			}
 			worker.RunWith(failingWithout(t, test.file, version, test.fail))
 			judgeDoubt(t, worker, newImage(test.file), test.file, test.versions, test.want)
+		})
+	}
+}
+
+func TestAProbePutsTheFileBack(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		end  func(context.CancelFunc) error
+		want error
+	}{
+		"kustomize succeeds": {func(context.CancelFunc) error { return nil }, nil},
+		"kustomize fails":    {func(context.CancelFunc) error { return sandbox.ErrFailed }, nil},
+		"the request is cancelled": {func(cancel context.CancelFunc) error {
+			cancel()
+			return sandbox.ErrFailed
+		}, context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			directory := filepath.Join(t.TempDir(), "after")
+			worker := renderworker.New("", "")
+			worker.RunWith(func(context.Context, sandbox.Program, sandbox.Limits) ([]byte, error) {
+				if file := takenAway(t, directory); file != unreadFile {
+					t.Errorf("kustomize runs without %q, want %q", file, unreadFile)
+				}
+				return nil, test.end(cancel)
+			})
+			if _, err := worker.ReadsIn(ctx, directory, probedUnit, probed.source(), unreadFile); !errors.Is(err, test.want) {
+				t.Errorf("error = %v, want %v", err, test.want)
+			}
+			if file := takenAway(t, directory); file != "" {
+				t.Errorf("%s was not put back", file)
+			}
+			content, err := os.ReadFile(filepath.Join(directory, unreadFile))
+			if err != nil || string(content) != probed[unreadFile] {
+				t.Errorf("content = %q, error = %v", content, err)
+			}
 		})
 	}
 }

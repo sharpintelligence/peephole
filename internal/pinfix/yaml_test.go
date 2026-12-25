@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,8 +209,14 @@ func TestRewriteYAMLChangesOnlyTheChecksum(t *testing.T) {
 
 func TestValidateRules(t *testing.T) {
 	t.Parallel()
-	if err := grypeRule().Validate(); err != nil {
+	if err := grypeRule().Validate(); err != nil || len(grypeRule().Hosts()) != 0 {
 		t.Fatal(err)
+	}
+	elsewhere := Rule{File: "x.yml", Version: "v", Checksums: map[string]string{
+		"a": "https://get.example/{version}/r-amd64", "b": "https://get.example/{version}/r-arm64", "c": "https://dl.example/r-{version}", "d": grypeTemplate,
+	}}
+	if err := elsewhere.Validate(); err != nil || !slices.Equal(elsewhere.Hosts(), []string{"dl.example", "get.example"}) {
+		t.Fatalf("hosts = %v, %v", elsewhere.Hosts(), err)
 	}
 	for name, rule := range map[string]Rule{
 		"no file":          {Version: "v", Checksums: map[string]string{"s": grypeTemplate}},
@@ -222,7 +229,9 @@ func TestValidateRules(t *testing.T) {
 		"the version key":  {File: "x.yml", Version: "v", Checksums: map[string]string{"v": grypeTemplate}},
 		"no {version}":     {File: "x.yml", Version: "v", Checksums: map[string]string{"s": "https://github.com/o/r/releases/download/v1/r"}},
 		"another variable": {File: "x.yml", Version: "v", Checksums: map[string]string{"s": grypeTemplate + "${ARCH}"}},
-		"elsewhere":        {File: "x.yml", Version: "v", Checksums: map[string]string{"s": "https://get.example/{version}/r"}},
+		"plain http":       {File: "x.yml", Version: "v", Checksums: map[string]string{"s": "http://get.example/{version}/r"}},
+		"a moving host":    {File: "x.yml", Version: "v", Checksums: map[string]string{"s": "https://v{version}.get.example/r"}},
+		"a query":          {File: "x.yml", Version: "v", Checksums: map[string]string{"s": "https://get.example/r?version={version}"}},
 	} {
 		if err := rule.Validate(); !errors.Is(err, ErrRule) {
 			t.Errorf("%s: %v", name, err)

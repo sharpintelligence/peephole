@@ -1,0 +1,13 @@
+diff --git a/Dockerfile b/Dockerfile
+index ddc6819..393ea78 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,7 +1,7 @@
+ FROM ghcr.io/acme-example/toolbox:v3.2.0@sha256:dd221319b058fd80bf9028981e5d9e892d6102c48eec8b71b97863739a176874
+ 
+ # renovate: datasource=github-releases depName=acme-example/lantern
+-ARG LANTERN_VERSION=1.8.2
++ARG LANTERN_VERSION=1.8.3
+ # renovate: datasource=github-releases depName=acme-example/compass
+ ARG COMPASS_VERSION=0.14.0
+ ARG TARGETARCH

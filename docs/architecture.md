@@ -11,7 +11,7 @@ peephole is one process with a Postgres database. Every few minutes it lists the
 
 There are three outcomes. **merge** means that nothing objects. **hold** can end by itself, for example when the soak is over. **needs-person** cannot. Both the code checks and a reviewer's verdict are required; the log and the comment also show what the code checks alone concluded. [ADR 0001](decisions/0001-two-key-approval.md) explains why.
 
-peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse. It never writes to the update bot's branches. If you [switch fixes on](fixes.md), it pushes fixes to branches of its own and opens pull requests from them, which only a person merges.
+peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to merge what it approves, and doorstep checks for itself. Missing data is always a reason to refuse. It never writes to the update bot's branches. If you [switch fixes on](fixes.md), it pushes fixes to branches of its own and opens pull requests from them, which only a person merges. It works fixes out beside the polls, so they delay neither a decision nor a merge.
 
 ## Packages
 
@@ -39,7 +39,7 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `material` | Collects the diff, release notes and mentions for that bundle |
 | `runnerapi` | HTTP interface for runners |
 | `merger` | Asks doorstep to [merge](merging.md) and sorts its answers |
-| `pinfix` | Finds checksums an update left behind, works out the new ones from the release's signed checksum file, and proposes the [fix](fixes.md) |
+| `pinfix` | Finds checksums an update left behind, works out the new ones from the checksum file its project published, and proposes the [fix](fixes.md) |
 | `runner` | Reference runner behind `peephole run-reviewer` |
 | `replay` | Recorded updates, and the scores of code checks and reviewers on them |
 | `store` | Postgres: leases, soak ledger, image scans, snapshots, decision log, runner tokens, reviews and verdicts. All writes go through one function, which refuses when a newer build has [migrated the database](configuration.md#database) |
@@ -72,12 +72,14 @@ Three kinds of updates: **Go modules** and **GitHub Actions pinned by commit**, 
 This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
-- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome.
+- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
-Support for a lock file format can come back on its own, with its own threat analysis.
+One such line gets a reason that says more. Where only the values of versions changed in a Dockerfile or a YAML file, and every SHA-256 that the same file pairs with one of them stayed, the `unexpected-change` reason names the version and the lines of those checksums. The update goes to a person all the same. The pairing is the one of a [fix](fixes.md#what-it-fixes).
+
+Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). It is not built: every lock file other than `go.sum` still needs a person.
 
 ## What changed
 
@@ -176,13 +178,42 @@ If `go.sum` has the hash of the content although `go.mod` does not require the m
 
 **`go.sum`** may only have lines the go command writes, each once. A new hash must be one the new build uses, and the hash of a version cannot change. Every new hash is compared with the [checksum database](https://sum.golang.org), not only with the proxy. The answer must be in the database's signed log, signed with both keys the go command has built in, and the log must continue the one peephole saw before. Its newest state is kept in the database. Hashes that were there before and are no longer needed may stay or go.
 
-**When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held. Retractions are read from the version the go command takes as the latest. The proxy could hide one by leaving that version out of its list.
+**When the checksum database contradicts itself.** It can do so in two ways, and they hold different things.
+
+A log that does not continue the one peephole saw before means that nothing the database says counts. Every Go update is held, also after a restart, because peephole never replaces or deletes the state it saved. This does not end by itself. A peephole that had downloaded parts of the earlier log logs one error for each key with the complete proof: the two signed trees and the hashes that show that one does not continue the other. Any other peephole holds the updates as well, but has no proof to log.
+
+A signed record of another version than the one asked for holds only the updates that need the version asked for. Nothing is saved, so every other version is still accepted from the same database, and the hold ends when the database answers what it was asked. The go command does the same: it fails the one command. peephole logs one error with the record for each key and each version that was asked for, for at most 16 versions since it started; one more error then says that further ones are not logged.
+
+[What to do](configuration.md#when-the-checksum-database-contradicts-itself) in either case is described with the database.
+
+**When** a version was published is known only from its publisher, because the proxy passes on the date of the commit. The soak therefore starts when peephole first saw the version, or at the publisher's date if that is later. A version that its author retracted is held. Retractions are read from the `go.mod` file of the version the go command takes as the latest. That file, and every other `go.mod` file that `go.sum` does not name, is compared with the checksum database before it is used: the one that decides whether `+incompatible` versions count, and those of later patch releases, which show a renamed module. If the proxy serves another file, or the checksum database does not have the version, the update is held and asked about again at the next poll. That can last for good: the proxy lists a version of which it has the `go.mod` file, while the checksum database records one only if it can also read the whole content, and a version it refuses never gets there. Such an update stays held at every poll and does not become one that needs a person, so merge it yourself if you want it. The go command fails on such a version in the same way. The proxy could still hide a retraction by leaving that version out of its list.
 
 If another patch release followed within 72 hours by the publisher's dates, the version may have been broken. It is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. Waiting longer would change nothing, because an update bot rarely raises an indirect module further. The reason says which version followed and when, whether today's version is older than both, which known vulnerabilities the later one fixes, and why the version was retracted, if it was. If the proxy lists a higher release of the same line, it also names the highest one as the version to take instead, with the command for it if `go.mod` requires the module without `// indirect`. It says when that release is not known to be older than the soak, because it has to soak too. When today's version is older than both, staying there is no better: the fault can be as old as that. peephole does not know what the later release fixed, apart from known vulnerabilities, so this is advice and changes no decision.
 
 **Known vulnerabilities** come from the [Go vulnerability database](https://vuln.go.dev). peephole downloads its list of affected modules and searches it locally. A vulnerability holds the update if the new version has it and the old one does not. For images only critical or exploited ones do that, but this database has no severity, so each could be critical. Fixes do not make up for it. A vulnerability both versions have does not hold, because the update does not make it worse. Whether your code calls the affected function is not considered.
 
-**A reviewer** is not asked about Go modules yet, because peephole does not collect their release notes. With `reviews.enabled`, such a pull request needs a person for that reason, whatever the code checks say.
+The database is asked at every check, and says when it last changed. That can be weeks ago, because it changes only when an entry does, so no age of it is too old, and `advisories.max_database_age` measures the time since it was asked. What peephole compares instead is whether the answers belong together. The Go updates are left unscanned, which holds them until the next poll, if
+
+- the database gives no time of its last change, or one in the future,
+- the newest entry in its list of modules is not of that time, so the list is of another state,
+- an entry that is opened is of another time than the list gives for it,
+- or the time is earlier than one this peephole has used since it started, so an older copy answered.
+
+**A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every module that moves. It reads them for a module whose path begins with `github.com/owner/name`, from the GitHub releases of that repository. On github.com that is where the go command itself fetches such a module, so nothing is looked up or guessed. With a `github.api_url` other than `https://api.github.com`, such as GitHub Enterprise Server, `owner/name` is another repository, which anyone on that server could have created, so no release notes of a module are read there. A module in a directory of the repository, such as `github.com/acme/lib/sub`, has its own tags, `sub/v1.2.3`, and only releases on those tags count. A major version at the end of the path (`/v2`) belongs to neither the repository nor the directory.
+
+The pull request needs a person, with the reason `review-impossible`, whatever the code checks say, when one of its modules
+
+- is on any other host, such as `golang.org/x/…`, `google.golang.org/…` or `gopkg.in/…`. peephole asks no host where a module lives and has no list of its own;
+- moves from or to a version that is not a plain release: a pre-release, a version without a tag, or one that ends in `+incompatible`;
+- has a tag without a GitHub release between the two versions, a release without notes, or anything else on the [list for release notes](configuration.md#release-sources);
+- is in a repository that is private or gone, or that has another name today. GitHub redirects the old name of a renamed or moved repository, and peephole does not follow that on trust: GitHub must still call the repository what the path calls it;
+- is updated by a peephole that is set up for another GitHub than github.com.
+
+This does not notice an old name that somebody else has registered again after a rename. GitHub then answers with exactly the name that was asked for, and the release notes are the newcomer's, while the proxy and the checksum database go on serving the code of the old versions. The code that is built is still the code the checksum database vouches for; only the notes the reviewer reads are someone else's.
+
+A module that is [never built](configuration.md#modules-that-are-not-built) needs no release notes. The reviewer is told which modules these are and is still asked every question.
+
+Most pull requests of an update bot move at least one module of another host, so most of them still need a person.
 
 **Private modules.** Nobody is asked about a module that
 
@@ -195,7 +226,7 @@ If one is anywhere in the graph, the pull request needs a person. peephole canno
 
 These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod` for a Go version before 1.17; more than one `go.mod` in the repository; a graph of more than 10,000 modules; a `go.mod` file of a module of more than 1 MB; a `go.work` file; a `vendor` directory. If the proxy or a database does not answer, the pull request is held and tried again at the next poll. If one says that a version does not exist, a person is needed, and peephole asks again at the next poll, because a very new version can be missing for a while.
 
-peephole does not check that the result compiles. Your required checks do that.
+peephole does not check that the result compiles. Your required checks do that, and peephole knows only that they passed, not what they run. A reviewer of a module is told that they are expected to build and test the repository and is not asked whether it still compiles. So before you rely on reviews of modules, require a check that builds the code and runs its tests.
 
 ## GitHub Actions
 
@@ -224,17 +255,44 @@ The branch matters because **GitHub shows a commit that exists only in a fork as
 
 The soak starts when peephole first saw the tag point to this commit, or at the date of the GitHub release if that is later. A release that was replaced within 72 hours by another patch release is treated as for every other update.
 
-**What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a pinned action inside, a name. Only this may differ:
+**What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a name, and an action inside that is not pinned as described [below](#pins-inside-a-composite-action). Only this may differ:
 
 - the description of the action, or of an input or output that both versions declare,
 - new inputs of an action that runs on Node.js before and after, if nothing else differs. Such an input must be optional, have a plain name (letters, digits, `-` and `_`) and no `${{` in its default. The variable a runner makes of its name must not be the one of another input, or of anything your workflow sets,
-- the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner.
+- the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner,
+- the commit of an action that a composite action pins in one of its own steps, if that pin is checked as an update of its own.
 
 A new input of a Docker or composite action always needs a person, because the image or a step may already read it. An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
 
-As a consequence, actions that name the version of the tool they install as a default, and composite actions that move an inner pin, always need a person.
+As a consequence, actions that name the version of the tool they install as a default always need a person.
 
-A reviewer gets as facts: the new inputs, what each workflow sets, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
+### Pins inside a composite action
+
+A composite action often runs other actions, and a new version of it often does nothing but move one of them:
+
+```yaml
+runs:
+  using: composite
+  steps:
+    - uses: acme/attest@89abcdef0123456789abcdef0123456789abcdef # v2.0.1
+```
+
+peephole reads the steps of such a definition as it reads the steps of a workflow. A moved pin counts under the same conditions: the same action before and after, a full commit hash, a full version and nothing else in the comment behind it, and no step key peephole does not know. That list is the one for workflows, so a step with `shell` or `working-directory` beside `uses` does not count. The definition may have no anchor, alias or merge key.
+
+**Each such pin becomes an update of its own**, listed as `acme/attest inside acme/tools`. Every check on this page that looks at an action looks at it too: its tag, its branch, the old version, a moved tag, the repository behind the name, the soak, the advisories and its own definition. It needs [a rule of its own](configuration.md#policyyaml), and `never_approve_packages` applies to it. The action around it is then compared with these pins put into its old definition, and everything else must still be the same. So the change can be approved only if the action around it and every pin inside pass.
+
+Still for a person, with the reason `action-differs` for the action around it:
+
+- a pin that does not meet the conditions above, such as a tag, a branch, a `docker://` image, a missing version comment or another action in its place,
+- a step that was added or removed, and anything else that differs beside the pin,
+- more than 10 moved pins in one action,
+- a pin that an inner action moves in turn. Only one level is followed.
+
+An inner action is never allowed a new input: any difference in its own definition apart from descriptions and its own version needs a person, because it is the action around it that sets its inputs, not your workflow. That also holds for an action that a step of your workflow names and another updated action runs inside.
+
+If two updated actions move the same inner pin, it is one update, listed inside the first of them. If a step of your workflow moves it too, it is the update of that step. Either way the update counts for every workflow that reaches the pin: its rule must allow the workflows of each action that moves it, together with the workflows that name it. No file of your repository names an inner action, so nothing is searched for its old version, and a merge of it is not remembered as [a merge of that update](merging.md): another action can bring the same pin again.
+
+A reviewer gets as facts: the new inputs, what each workflow sets, for an action inside another the step that runs it, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
 
 **Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so GitHub is not told which ones you use. It also asks which repository each listed name leads to today, so an entry under an earlier name of an action counts. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. An entry whose versions cannot be read counts as new. Without an answer the update is held.
 
@@ -278,6 +336,7 @@ A bot can pin a new build of `1.2.3` while `1.2.4`, maybe a security release, ha
 ### Actions and Go modules
 
 - **An action** is compared by the version in its comment, such as `v5.6.0`. Tags such as `v5` and `v5.6` move and are no release. A tag that its publisher marks as a pre-release on GitHub is none either. If the line has any release on GitHub, a tag without one is no release: often its release failed, and the next number replaced it. A `v` in front does not matter, so `1.2.5` is newer than `v1.2.4`. [`two_number_tags_move`](configuration.md#policyyaml) is never needed for an action, because a comment such as `# v4.1` [needs a person](#github-actions) anyway. Its age counts from the date of the release on GitHub. A tag without a release has none.
+- **An action inside another** is never held for a newer release, and a missing list of its tags does not hold either. The action around it chose the version, and an update bot cannot change that. A release that was replaced quickly, a pre-release and a new advisory hold it as they hold every action.
 - **A Go module** is held only if `go.mod` requires it without `// indirect` and no other module of the same change requires exactly the new version. Otherwise that module, or the others in the build, chose the version. It is the lowest they accept, so it is nearly always behind the newest one, and an update bot cannot change that. Modules that require each other do not count as chosen by one another. A module that [is never built](configuration.md#modules-that-are-not-built) does not count either, and a version that its author retracted is not newer. Neither is one whose own `go.mod` names another path, because the module was renamed and the go command refuses it. A version without a tag has no line. The age of a newer version counts from the date its publisher gives it.
 
 Such a date is only a claim. For a Go module it is the date of the commit, which can be months before its tag. The time a registry received the content is no claim, but a tag can be older or younger than its content. So what peephole saw limits both: a release is never older than the last list without it, and never younger than the first list with it. At the first look at a line only the second limit exists, so a release dated in the future counts as new then and holds after two soaks. For the advice which version to take instead it does not count: that release has to soak first.

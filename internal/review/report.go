@@ -191,7 +191,7 @@ func (r Report) CheckMaterial(incomplete []string) error {
 // CheckPlaces refuses a verdict that does not hold if it says that a migration
 // does not concern the repository and points to none of the lines its
 // reviewer was shown. A place of more than 10 lines points to none, and a line
-// that only names an image, an action or a step says nothing about how it is used.
+// that only names an image, an action, a step or a Go module says nothing about how it is used.
 func (r Report) CheckPlaces(shown []Mention) error {
 	answer := r.Answers[Migrations]
 	if r.Holds() || answer.Reply != NotHere {
@@ -206,7 +206,7 @@ func (r Report) CheckPlaces(shown []Mention) error {
 			}
 		}
 	}
-	return Refuse(UnsupportedMerge, fmt.Sprintf("%s is answered with %s, which needs a line of the repository as its source that was shown and does more than name an image", Migrations, NotHere))
+	return Refuse(UnsupportedMerge, fmt.Sprintf("%s is answered with %s, which needs a line of the repository as its source that was shown and does more than name an image, an action or a Go module", Migrations, NotHere))
 }
 
 func pointsTo(source string, mention Mention) bool {

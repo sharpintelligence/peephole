@@ -260,8 +260,8 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 	return p.recorded.files.archive, nil
 }
 
-func (p *playback) Public(_ context.Context, _, source string) (bool, error) {
-	return !slices.Contains(p.recorded.PrivateSources, source), nil
+func (p *playback) Repository(_ context.Context, _, source string) (github.Repository, error) {
+	return github.Repository{FullName: source, Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
 func (p *playback) Tags(_ context.Context, _, source, prefix string) ([]github.Tag, error) {

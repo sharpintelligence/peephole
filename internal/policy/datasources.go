@@ -26,7 +26,7 @@ var (
 		return update.Release.RepositoryID != 0 || update.Release.Availability != facts.Available
 	}}
 	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
-	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 }}
+	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 || update.Inside != nil }}
 )
 
 // approvable lists every datasource that a rule can name, with what has to be

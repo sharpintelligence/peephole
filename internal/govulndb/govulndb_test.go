@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,27 +14,90 @@ import (
 	"github.com/sharpintelligence/peephole/internal/govulndb"
 )
 
-const web = "example.com/web"
+const (
+	web      = "example.com/web"
+	noAnswer = "the Go vulnerability database did not answer"
+)
 
-var now = time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+var (
+	now     = time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	changed = now.Add(-8 * 24 * time.Hour)
+)
 
 func affecting(events string) string {
 	return fmt.Sprintf(`{"id": "GO-1", "affected": [{"package": {"name": "example.com/other"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}]}, {"package": {"name": %q}, "ranges": [{"type": "SEMVER", "events": [%s] }]}]}`, web, events)
 }
 
-func newDatabase(t *testing.T, answers map[string]string) (*govulndb.Enricher, *[]string) {
+func modified(at time.Time) string {
+	return fmt.Sprintf(`"modified": %q`, at.Format(time.RFC3339))
+}
+
+// dated says when an entry last changed.
+func dated(entry string, at time.Time) string {
+	return strings.Replace(entry, "{", "{"+modified(at)+", ", 1)
+}
+
+// published is a database whose three kinds of answers can be of different
+// states. It has one entry about the module, listed twice, and an older one.
+func published(state, index, entryState time.Time, entry string) map[string]string {
+	return map[string]string{
+		"/index/db.json": "{" + modified(state) + "}",
+		"/index/modules.json": fmt.Sprintf(`[{"path": %q, "vulns": [{"id": "GO-1", %s}, {"id": "GO-1", %s}]}, {"path": "example.com/unrelated", "vulns": [{"id": "GO-2", %s}]}]`,
+			web, modified(index), modified(index), modified(index.Add(-time.Hour))),
+		"/ID/GO-1.json": dated(entry, entryState),
+	}
+}
+
+func unchanged(entry string) map[string]string {
+	return published(changed, changed, changed, entry)
+}
+
+func without(answers map[string]string, path string) map[string]string {
+	delete(answers, path)
+	return answers
+}
+
+func with(answers map[string]string, path, answer string) map[string]string {
+	answers[path] = answer
+	return answers
+}
+
+// source is a database whose answers a test can replace between two polls.
+type source struct {
+	mutex   sync.Mutex
+	answers map[string]string
+	asked   []string
+}
+
+func (s *source) answer(path string) (string, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.asked = append(s.asked, path)
+	answer, found := s.answers[path]
+	return answer, found
+}
+
+// replace gives the database other answers and returns what it was asked so far.
+func (s *source) replace(answers map[string]string) []string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	asked := s.asked
+	s.answers, s.asked = answers, nil
+	return asked
+}
+
+func newDatabase(t *testing.T, answers map[string]string) (*govulndb.Enricher, *source) {
 	t.Helper()
-	var asked []string
+	database := &source{answers: answers}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		asked = append(asked, request.URL.Path)
-		answer, found := answers[request.URL.Path]
+		answer, found := database.answer(request.URL.Path)
 		if !found {
 			writer.WriteHeader(http.StatusNotFound)
 		}
 		_, _ = fmt.Fprint(writer, answer)
 	}))
 	t.Cleanup(server.Close)
-	return &govulndb.Enricher{HTTP: server.Client(), Database: server.URL, Now: func() time.Time { return now }}, &asked
+	return &govulndb.Enricher{HTTP: server.Client(), Database: server.URL, Now: func() time.Time { return now }}, database
 }
 
 func moving(module, from, to string) facts.Update {
@@ -75,10 +139,7 @@ func TestEnrich(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			database, asked := newDatabase(t, map[string]string{
-				"/index/modules.json": `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}, {"id": "GO-1"}]}, {"path": "example.com/unrelated", "vulns": [{"id": "GO-2"}]}]`,
-				"/ID/GO-1.json":       test.entry,
-			})
+			database, source := newDatabase(t, unchanged(test.entry))
 			snapshot := facts.Snapshot{Updates: []facts.Update{moving(web, test.from, test.to), moving("example.com/secret", "v1.0.0", "v1.1.0")}}
 			if err := database.Enrich(t.Context(), &snapshot); err != nil {
 				t.Fatal(err)
@@ -93,7 +154,7 @@ func TestEnrich(t *testing.T) {
 				t.Fatalf("report = %+v", snapshot.Advisories)
 			}
 			report, found := snapshot.Advisories.For(snapshot.Updates[0])
-			if !found || !slices.Equal(identifiers(report.Introduced), want(test.introduced)) || !slices.Equal(identifiers(report.Fixed), want(test.fixed)) || !report.DataFrom.Equal(now) || report.Scanner == "" {
+			if !found || !slices.Equal(identifiers(report.Introduced), want(test.introduced)) || !slices.Equal(identifiers(report.Fixed), want(test.fixed)) || !report.DataFrom.Equal(now) || !report.ScannedAt.Equal(now) || report.Scanner == "" {
 				t.Errorf("report = %+v", report)
 			}
 			for _, advisory := range report.Introduced {
@@ -101,8 +162,8 @@ func TestEnrich(t *testing.T) {
 					t.Errorf("advisory = %+v", advisory)
 				}
 			}
-			if !slices.Equal(*asked, []string{"/index/modules.json", "/ID/GO-1.json"}) {
-				t.Errorf("the database was asked %q", *asked)
+			if asked := source.replace(nil); !slices.Equal(asked, []string{"/index/db.json", "/index/modules.json", "/ID/GO-1.json"}) {
+				t.Errorf("the database was asked %q", asked)
 			}
 		})
 	}
@@ -121,7 +182,7 @@ func TestWhatTheSuccessorFixes(t *testing.T) {
 		"fixed by the update": {`{"introduced": "0"}, {"fixed": "1.3.0"}`, "v1.3.1", nil},
 		"no successor":        {`{"introduced": "0"}, {"fixed": "1.3.1"}`, "", nil},
 	} {
-		database, _ := newDatabase(t, map[string]string{"/index/modules.json": `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}]}]`, "/ID/GO-1.json": affecting(test.events)})
+		database, _ := newDatabase(t, unchanged(affecting(test.events)))
 		update := moving(web, "v1.2.3", "v1.3.0")
 		update.Release.SupersededBy = test.successor
 		snapshot := facts.Snapshot{Updates: []facts.Update{update}}
@@ -138,12 +199,15 @@ func TestOtherUpdatesAreLeftAlone(t *testing.T) {
 	t.Parallel()
 
 	image := facts.Update{Datasource: facts.Container, Package: "web"}
-	database, asked := newDatabase(t, map[string]string{"/index/modules.json": `[{"path": "example.com/web"}]`})
+	database, source := newDatabase(t, unchanged(affecting(`{"introduced": "0"}`)))
 	snapshot := facts.Snapshot{Updates: []facts.Update{image}}
-	if err := database.Enrich(t.Context(), &snapshot); err != nil || snapshot.Advisories != nil || len(*asked) > 0 {
-		t.Errorf("report %v, error %v, asked %q", snapshot.Advisories, err, *asked)
+	if err := database.Enrich(t.Context(), &snapshot); err != nil || snapshot.Advisories != nil {
+		t.Errorf("report %v, error %v", snapshot.Advisories, err)
 	}
-	snapshot.Updates = append(snapshot.Updates, moving(web, "v1.0.0", "v1.1.0"))
+	if asked := source.replace(unchanged(affecting(`{"introduced": "0"}`))); len(asked) > 0 {
+		t.Errorf("the database was asked %q without a module", asked)
+	}
+	snapshot.Updates = append(snapshot.Updates, moving("example.com/unknown", "v1.0.0", "v1.1.0"))
 	snapshot.Advisories = &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: facts.Update{Package: "other"}.Key()}}}
 	if err := database.Enrich(t.Context(), &snapshot); err != nil {
 		t.Fatal(err)
@@ -156,18 +220,21 @@ func TestOtherUpdatesAreLeftAlone(t *testing.T) {
 func TestFailuresLeaveTheModulesUnscanned(t *testing.T) {
 	t.Parallel()
 
-	const index = `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}]}]`
+	entry := affecting(`{"introduced": "0"}`)
 	for name, answers := range map[string]map[string]string{
-		"no index":        nil,
-		"empty index":     {"/index/modules.json": "[]"},
-		"malformed index": {"/index/modules.json": "nonsense"},
-		"no entry":        {"/index/modules.json": index},
-		"another entry":   {"/index/modules.json": index, "/ID/GO-1.json": `{"id": "GO-2"}`},
+		"nothing":         nil,
+		"no state":        without(unchanged(entry), "/index/db.json"),
+		"malformed state": with(unchanged(entry), "/index/db.json", "nonsense"),
+		"no index":        without(unchanged(entry), "/index/modules.json"),
+		"empty index":     with(unchanged(entry), "/index/modules.json", "[]"),
+		"malformed index": with(unchanged(entry), "/index/modules.json", "nonsense"),
+		"no entry":        without(unchanged(entry), "/ID/GO-1.json"),
+		"another entry":   with(unchanged(entry), "/ID/GO-1.json", dated(`{"id": "GO-2"}`, changed)),
 	} {
 		database, _ := newDatabase(t, answers)
 		snapshot := facts.Snapshot{Updates: []facts.Update{moving(web, "v1.0.0", "v1.1.0")}}
 		err := database.Enrich(t.Context(), &snapshot)
-		if entry, found := snapshot.Advisories.For(snapshot.Updates[0]); err == nil || !found || entry.Unscanned == "" || entry.Final {
+		if entry, found := snapshot.Advisories.For(snapshot.Updates[0]); err == nil || !found || entry.Unscanned != noAnswer || entry.Final {
 			t.Errorf("%s: entry %+v, error %v", name, entry, err)
 		}
 	}
@@ -179,5 +246,73 @@ func TestFailuresLeaveTheModulesUnscanned(t *testing.T) {
 	}
 	if (&govulndb.Enricher{}).Name() == "" {
 		t.Error("the scan has no name")
+	}
+}
+
+// TestAnswersThatDoNotBelongTogether asks one database several times. The
+// time it gives is that of its last change, which can be long ago, so nothing
+// is too old; but its answers must be of one state, and never of an older one
+// than before.
+func TestAnswersThatDoNotBelongTogether(t *testing.T) {
+	t.Parallel()
+
+	const (
+		undated    = "the Go vulnerability database does not say when it last changed"
+		fromFuture = "the Go vulnerability database says that it last changed in the future"
+		mixedIndex = "the list of modules of the Go vulnerability database is of another state than the database says it has"
+		mixedEntry = "an entry of the Go vulnerability database is of another state than its list of modules"
+		rolledBack = "the Go vulnerability database is older than the one that answered before"
+	)
+	entry := affecting(`{"introduced": "1.3.0"}`)
+	later, future := changed.Add(3*24*time.Hour), now.Add(facts.ClockTolerance+time.Minute)
+	type poll struct {
+		answers map[string]string
+		reason  string
+		asked   int
+	}
+	scanned := func(state time.Time) poll { return poll{published(state, state, state, entry), "", 3} }
+	for name, polls := range map[string][]poll{
+		"the same state twice":            {scanned(changed), scanned(changed)},
+		"a newer state":                   {scanned(changed), scanned(later)},
+		"unchanged for a year":            {scanned(now.Add(-365 * 24 * time.Hour))},
+		"changed just now":                {scanned(now)},
+		"a clock that is a little ahead":  {scanned(now.Add(facts.ClockTolerance - time.Minute))},
+		"no date":                         {{with(unchanged(entry), "/index/db.json", "{}"), undated, 1}},
+		"no date at all":                  {{with(unchanged(entry), "/index/db.json", "{"+modified(time.Time{})+"}"), undated, 1}},
+		"from the future":                 {{published(future, future, future, entry), fromFuture, 1}, scanned(changed)},
+		"index newer than the database":   {{published(changed, later, later, entry), mixedIndex, 2}},
+		"index older than the database":   {{published(later, changed, changed, entry), mixedIndex, 2}, scanned(later)},
+		"index without dates":             {{with(unchanged(entry), "/index/modules.json", `[{"path": "example.com/web", "vulns": [{"id": "GO-1"}]}]`), mixedIndex, 2}},
+		"entry newer than the index":      {{published(changed, changed, later, entry), mixedEntry, 3}, scanned(later)},
+		"entry older than the index":      {{published(later, later, changed, entry), mixedEntry, 3}, scanned(changed)},
+		"entry without a date":            {{with(unchanged(entry), "/ID/GO-1.json", entry), mixedEntry, 3}},
+		"an older state after a newer":    {scanned(later), {unchanged(entry), rolledBack, 1}, scanned(later)},
+		"a newer state that was not used": {{published(later, changed, changed, entry), mixedIndex, 2}, scanned(changed)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database, source := newDatabase(t, nil)
+			for number, poll := range polls {
+				source.replace(poll.answers)
+				snapshot := facts.Snapshot{Updates: []facts.Update{moving(web, "v1.2.3", "v1.3.0"), moving("example.com/other", "v1.0.0", "v1.1.0")}}
+				err := database.Enrich(t.Context(), &snapshot)
+				if asked := source.replace(nil); len(asked) != poll.asked {
+					t.Errorf("poll %d: the database was asked %q", number, asked)
+				}
+				for _, update := range snapshot.Updates {
+					report, found := snapshot.Advisories.For(update)
+					if !found || report.Unscanned != poll.reason || report.Final {
+						t.Fatalf("poll %d: %s: report %+v, error %v, want %q", number, update.Package, report, err, poll.reason)
+					}
+					if scanned := poll.reason == ""; scanned != (err == nil) || scanned != report.DataFrom.Equal(now) || scanned != report.ScannedAt.Equal(now) || scanned != (report.Scanner != "") {
+						t.Errorf("poll %d: %s: report %+v, error %v", number, update.Package, report, err)
+					}
+				}
+				if report, _ := snapshot.Advisories.For(snapshot.Updates[0]); poll.reason == "" && !slices.Equal(identifiers(report.Introduced), []string{"GO-1"}) {
+					t.Errorf("poll %d: introduced %v", number, report.Introduced)
+				}
+			}
+		})
 	}
 }

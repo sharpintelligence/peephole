@@ -531,16 +531,18 @@ func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Si
 	return ledger.Sightings(ctx, update)
 }
 
-// Public implements material.GitHub.
-func (r *recorder) Public(ctx context.Context, repository, source string) (bool, error) {
-	public, err := r.origin.GitHub.Public(ctx, repository, source)
+// Repository implements material.GitHub. Of the answer a case keeps only
+// whether the source is public, and the replay gives it the name that was
+// asked for.
+func (r *recorder) Repository(ctx context.Context, repository, source string) (github.Repository, error) {
+	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
-		return false, err
+		return github.Repository{}, err
 	}
-	if !public && !slices.Contains(r.document.PrivateSources, source) {
+	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {
 		r.document.PrivateSources = append(r.document.PrivateSources, source)
 	}
-	return public, nil
+	return github.Repository{FullName: source, Public: found.Public}, nil
 }
 
 // Tags leaves out the tags whose release came later.

@@ -33,6 +33,9 @@ func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
 	found := Sightings{FirstSeenAt: known.FirstSeenAt, LastSeenAt: known.LastSeenAt, PushedAt: known.PushedAt, ReplacedUnseen: true}
 	for _, entry := range entries {
 		later := entry.LastSeenAt.After(known.LastSeenAt)
+		if entry.Content != pinned && entry.LastSeenAt.After(found.OtherAnswerAt) {
+			found.OtherAnswerAt = entry.LastSeenAt
+		}
 		switch entry.Content {
 		case pinned:
 			found.ReplacedUnseen = found.ReplacedUnseen && pinned != replaced

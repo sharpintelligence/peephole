@@ -445,10 +445,15 @@ func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapsh
 	return err
 }
 
-// addPinDates dates the pinned image digest of each update by the first push
-// of the head commit by the author of the pull request. Only GitHub's record of
+// addPinDates dates what the change itself pins by content, an image digest or
+// the commit of an action that one of its workflows uses, by the first push of
+// the head commit by the author of the pull request. Only GitHub's record of
 // the push counts, never a date in a commit. A commit pushed before a rebase
-// counts for nothing, because it is not the head.
+// counts for nothing, because it is not the head. An action that only another
+// action pins inside is not dated: the bot never named it. Neither is an
+// action whose tag was seen without the pinned commit, gone or on another
+// commit, at or after that push: the commit was named then, but the version
+// was seen not to be out.
 func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 	var pinnedAt time.Time
 	for _, push := range snapshot.Pushes {
@@ -457,10 +462,23 @@ func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 		}
 	}
 	for index := range snapshot.Updates {
-		if update := snapshot.Updates[index]; update.Datasource == facts.Container && update.NewDigest != "" {
+		if update := snapshot.Updates[index]; pinsContent(update) && !withdrawnSince(update, pinnedAt) {
 			snapshot.Updates[index].Release.PinnedAt = pinnedAt
 		}
 	}
+}
+
+func pinsContent(update facts.Update) bool {
+	if update.NewDigest == "" {
+		return false
+	}
+	usedByTheChange := update.Datasource == facts.GitHubActions && update.Inside == nil && len(update.Uses) > 0
+	return update.Datasource == facts.Container || usedByTheChange
+}
+
+func withdrawnSince(update facts.Update, pinnedAt time.Time) bool {
+	other := update.Release.OtherAnswerAt
+	return update.Datasource == facts.GitHubActions && !other.IsZero() && !other.Before(pinnedAt)
 }
 
 func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -511,7 +529,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if err := g.identify(ctx, update); err != nil {
 		return err
 	}
-	if release.ServedDigest == "" && release.Availability != facts.Missing {
+	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NoCommit {
 		return nil
 	}
 	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
@@ -534,7 +552,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt}
 	}
 	return nil
 }

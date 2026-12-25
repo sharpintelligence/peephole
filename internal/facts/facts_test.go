@@ -17,6 +17,7 @@ func TestSoakStart(t *testing.T) {
 	}
 	before, after := seen.AddDate(0, 0, -5), seen.AddDate(0, 0, 5)
 	pushed := before.AddDate(0, 0, 2)
+	longBefore := before.AddDate(0, 0, -5)
 	for name, test := range map[string]struct {
 		release facts.Release
 		want    time.Time
@@ -32,6 +33,8 @@ func TestSoakStart(t *testing.T) {
 		"pinned before it was seen":             {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before}), before},
 		"pinned after it was seen":              {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: after}), seen},
 		"pinned before it was pushed":           {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), PushedAt: &before}), before},
+		"pinned before it was published":        {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before, PublishedAt: &after}), after},
+		"pinned after it was published":         {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before, PublishedAt: &longBefore}), before},
 		"pinned, never seen":                    {confirmed(facts.Release{PinnedAt: before}), time.Time{}},
 		"pinned, other content":                 {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen, PinnedAt: before}, time.Time{}},
 		"uploaded long before it was seen":      {confirmed(facts.Release{FirstSeenAt: seen, UploadedAt: &before}), before},

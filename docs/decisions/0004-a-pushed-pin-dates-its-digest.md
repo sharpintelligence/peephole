@@ -1,4 +1,4 @@
-# 0004: What can start the soak of a pinned digest
+# 0004: What can start the soak of a pinned digest or of the pinned commit of an action
 
 - Status: Accepted
 - Date: 2026-12-25
@@ -9,21 +9,27 @@ The soak of an image digest counted from the first time peephole saw the registr
 
 The bot's push is not the beginning either. In shadow mode a base image from the official library of Docker Hub was held although the registry had received the content of its tag five days before the bot proposed it, and still served it. A person who looks at the registry counts from that day, and peephole counted five days more.
 
-A digest is a SHA-256 of the content, so nobody can write it before the content exists. GitHub records every push to a branch with its own clock, the account that pushed and the commit it pushed (the branch's activity, which peephole already reads for `foreign-push`). A commit carries an author and a committer date too, but whoever makes the commit writes them.
+The commit of an action soaked like a digest before either decision: from the first time peephole saw the tag point to it, or from the date of the GitHub release if that was later. In a shadow run with a new database, two open action updates soaked again from peephole's first look, while a digest update next to them kept the soak it had from the bot's push. So after a new database or an outage every open action update started again.
+
+A digest is a SHA-256 of the content, and the commit of an action is a hash of its files and its history, so nobody can write either before the content exists. GitHub records every push to a branch with its own clock, the account that pushed and the commit it pushed (the branch's activity, which peephole already reads for `foreign-push`). A commit carries an author and a committer date too, but whoever makes the commit writes them.
 
 Docker Hub says for every tag which digest it has and when the tag was last pushed (`tag_last_pushed`), by its own clock. peephole already reads both, and until now the time could only delay a soak. A repository on Docker Hub can be private, and its owner can open it later. The official library (`docker.io/library`) is published by Docker Hub alone and is public. Other registries report no time for a tag: the registries of Google date the upload of content, which can be long before a tag names it, and an image configuration carries a creation date that its publisher writes.
 
 ## Decision
 
-The soak of a pinned digest starts at the earliest of three moments, and never before a date the registry reports:
+The soak of a pinned digest, and of the commit of an action that the change itself pins, starts at the earliest of three moments, and never before a date the registry or GitHub reports for the release:
 
-1. The first time peephole saw the registry serve the content.
+1. The first time peephole saw the registry serve the content or the tag point to the commit.
 2. The first push of the pull request's head commit that GitHub recorded for the account that opened the pull request.
 3. For an official image of Docker Hub only: the time Docker Hub reports for the last push of the tag.
 
 For the push of the pin:
 
-- Only image digests are dated this way. The commit of an action, or the version of a Go module, can exist long before its release.
+- Two kinds of pin are dated this way: the digest of an image, and the commit of an action in a workflow that the pull request changes.
+- For an action the push proves that the commit existed and that the bot named it for this version. It does not prove that the tag pointed to the commit then. The date of the GitHub release, where there is one, still delays the start, and the checks that the tag points to the commit now, that peephole never saw it on another commit and that the commit is on a branch of the action are unchanged.
+- For an action the push does not count when peephole itself saw the tag without the pinned commit, gone or on another commit, at or after the push. The version was then seen not to be out after the commit was named, so the soak starts at the first sighting, as it did before this decision. A repository that was not public under its name then (private, deleted or renamed) is such an answer and is recorded as the tag gone. So is a tag that GitHub answered for and that named no commit: one on a tree or a file, or one behind too many annotated tags. A lookup that GitHub did not answer is none, because the publisher does not decide it. The tag of an image may move on to a rebuild, so for a digest such an answer changes nothing.
+- The commit of an action that only another action pins in one of its own steps ([0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md)) is not dated by the push. The bot never named it; peephole read it from the definition of the action around it. It soaks from the first sighting.
+- The version of a Go module is not dated by the push. `go.mod` names a version and not its content, and the commit behind a version can exist long before its release.
 - The account is the one that opened the pull request. A pull request that the update bot did not open needs a person anyway (`foreign-author`), and the date only tells that person how long the content has been out.
 - Only a push of exactly the head commit counts. A commit that a rebase replaced, a push by another account and a push that GitHub dates after the time of the check date nothing.
 
@@ -36,7 +42,7 @@ For the time of Docker Hub:
 
 For all three:
 
-- The content must still be confirmed by the registry: without a sighting the soak has not started, whatever the push or the date says.
+- The content must still be confirmed by the registry, or by the tag in the action's repository: without a sighting the soak has not started, whatever the push or the date says.
 - Dates written into a commit, the pull request, the release or the image are never used.
 
 ## Options considered
@@ -60,6 +66,7 @@ Pros:
 
 Cons:
 - A push proves that somebody had the content, not that the registry served it publicly. An attacker who controls both the bot's account and the publisher could pin content first and publish it a soak later. A registry date (Docker Hub's push time) still delays the start; other registries report none.
+- For an action the gap is wider where the version has no GitHub release. A publisher can show a tag for a moment, remove it and set it again a soak later. This takes the publisher alone: the bot that pinned the commit in between was honest. It works only while peephole has no answer for the version between the push and the first sighting of the pinned commit, because it was not running, had a new database or polled too late. peephole then sees a tag that points to the pinned commit and a push that is old enough, and takes the time since the bot named the commit for the time the version has been out. An answer without the pinned commit at or after the push makes the push count for nothing. The commit must still be on a branch of the action, and a tag that peephole saw on another commit needs a person.
 - A rebase by the bot starts the date again, so a branch that is rebased often gains nothing.
 - Content that was out for days before the bot proposed it still waits a full soak from the push.
 
@@ -108,13 +115,27 @@ Cons:
 - A tag that moves on loses the date. An official image that is rebuilt while its update is open waits from the pin or the sighting again, although its soak may have ended by the registry's time.
 - The rule names one registry and one namespace in code, without a setting to switch it off.
 
-Options B and F were chosen. B removes the false wait for updates that predate peephole's first look with facts that cost nothing to read and that a recorded case can replay, and it adds no date anybody writes. Its cost is that a push by the bot's own account now counts as evidence of time, which matters only together with a compromised publisher. F removes the wait that B leaves for content that was out before the bot proposed it, where a registry states the time of the tag itself and no publisher decides who can pull. Its cost is that Docker Hub's statement about its own tag is believed. E was rejected for private repositories that are opened later, and D because none of its dates says since when a tag has offered the content.
+### G. Count from GitHub's record of the push of the tag in the action's repository
+
+Pros:
+- Dates the tag itself, with GitHub's clock: the one thing the push of the pull request cannot show for an action.
+- Needs nothing from the bot's account.
+
+Cons:
+- One more request for every action update, to a repository that belongs to somebody else, and it is not established that GitHub serves the activity of a foreign repository's tags to every reader.
+- Does nothing for image digests, so it could only come on top of option B.
+- A tag that was deleted and set again has several records, which must be read correctly to mean anything.
+
+Options B and F were chosen, B for image digests and for the commits of actions that the change itself pins. B removes the false wait for updates that predate peephole's first look, and the wait after a new database, with facts that cost nothing to read and that a recorded case can replay, and it adds no date anybody writes. Its cost is that a push by the bot's own account now counts as evidence of time, which matters only together with a compromised publisher. For an action without a release that evidence is about the commit and not about the tag, and there a compromised publisher is enough: it can withdraw the tag after an honest bot pinned the commit and set it again later. This was accepted for the time in which peephole has no answer for the version between the push and its first sighting, which is the time the decision exists for: before peephole watched the repository, during an outage and after a new database. Where peephole did look and the tag was not on the pinned commit, the push is not used. F removes the wait that B leaves for content that was out before the bot proposed it, where a registry states the time of the tag itself and no publisher decides who can pull. Its cost is that Docker Hub's statement about its own tag is believed. E was rejected for private repositories that are opened later, and D because none of its dates says since when a tag has offered the content. G was not taken up: it needs a request that B does not, and it is not established that GitHub answers it.
 
 ## Consequences
 
-- Updates that were open when peephole started soak from the bot's push, and an official image of Docker Hub soaks from the registry's time of its tag. The comment shows the dates the soak rests on: the registry's time where it counts, the pin and the sighting.
+- Updates that were open when peephole started, or when it lost its database, soak from the bot's push, and an official image of Docker Hub soaks from the registry's time of its tag. The comment shows the dates the soak rests on: the registry's time where it counts, the pin and the sighting.
 - The bot's account is part of what the soak rests on; a stolen bot token together with a compromised publisher could shorten a soak by the time between pinning and publishing.
 - Docker Hub's tag API is part of what the soak of an official image rests on. Whoever can make it name a digest for a tag with an early time, while the registry serves that digest for the tag, shortens the soak of that image. Both are Docker Hub.
+- For an action without a GitHub release, the soak can count time in which the tag did not exist or was not public, and the publisher alone can bring that about while peephole does not look. The release date, peephole's own answers for the version since the push, the check that peephole never saw the tag on another commit, and the branch check stand against that.
+- An action update whose tag peephole saw gone or elsewhere since the push soaks from the first sighting, also after the tag is back. So does one whose repository peephole saw private, gone or under another name since the push.
 - A rebased branch soaks from the rebase, unless the registry's time counts.
+- A pin inside a composite action and a Go module soak again from the first sighting after a new database. That is a hold, never an approval.
 - The soak of an official image can restart when its tag moves on before the merge.
 - The same update can soak for different times on Docker Hub and on a mirror of it, because only the name `docker.io/library` counts.

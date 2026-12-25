@@ -14,6 +14,26 @@ func TestTheFirstPushOfTheHeadDatesThePin(t *testing.T) {
 	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
 	bot, person := facts.Account{ID: 4242}, facts.Account{ID: 7}
 	at := func(days int) time.Time { return now.AddDate(0, 0, -days) }
+	uses, inside := []facts.ActionUse{{Path: ".github/workflows/ci.yml", Line: 6}}, &facts.InnerUse{Action: "acme/outer", Commit: "4567def"}
+	updates := []struct {
+		name   string
+		update facts.Update
+		dated  bool
+	}{
+		{"image digest", facts.Update{Datasource: facts.Container, NewDigest: "sha256:pinned"}, true},
+		{"image tag", facts.Update{Datasource: facts.Container, NewVersion: "1.2.4"}, false},
+		{"action in a workflow", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses}, true},
+		{"action in a workflow and inside another", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, AlsoInside: []facts.InnerUse{*inside}}, true},
+		{"action inside another only", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Inside: inside}, false},
+		{"action that no workflow is seen to use", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc"}, false},
+		{"action without a commit", facts.Update{Datasource: facts.GitHubActions, NewVersion: "v1.2.4", Uses: uses}, false},
+		{"action whose tag was gone or elsewhere before the push", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(30)}}}, true},
+		{"action whose tag was gone or elsewhere after the push", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, false},
+		{"image digest whose tag served other content after the push", facts.Update{Datasource: facts.Container, NewDigest: "sha256:pinned", Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, true},
+		{"Go module", facts.Update{Datasource: facts.Go, NewVersion: "v1.2.4", NewDigest: "h1:hash"}, false},
+		{"version of a tool", facts.Update{Datasource: facts.GitHubReleases, NewVersion: "v1.2.4", Uses: uses}, false},
+		{"package of a lock file", facts.Update{Datasource: facts.PyPI, NewVersion: "1.2.4", NewDigest: "sha256:locked"}, false},
+	}
 	for name, test := range map[string]struct {
 		pushes []facts.Push
 		want   time.Time
@@ -26,13 +46,25 @@ func TestTheFirstPushOfTheHeadDatesThePin(t *testing.T) {
 		"no push of the head":         {[]facts.Push{{Actor: bot, After: earlier, At: at(10)}}, time.Time{}},
 		"no push history":             {nil, time.Time{}},
 	} {
-		snapshot := facts.Snapshot{
-			Subject: facts.Subject{HeadSHA: head}, Author: bot, Pushes: test.pushes,
-			Updates: []facts.Update{{Datasource: facts.Container, NewDigest: "sha256:pinned"}, {Datasource: facts.Container, NewVersion: "1.2.4"}, {Datasource: facts.GitHubActions, NewDigest: "0123abc"}, {Datasource: facts.GitHubReleases, NewVersion: "v1.2.4"}},
-		}
-		addPinDates(&snapshot, now)
-		if pinned := snapshot.Updates[0].Release.PinnedAt; !pinned.Equal(test.want) || !snapshot.Updates[1].Release.PinnedAt.IsZero() || !snapshot.Updates[2].Release.PinnedAt.IsZero() || !snapshot.Updates[3].Release.PinnedAt.IsZero() {
-			t.Errorf("%s: pinned at %v, want %v and nothing for a tag, an action or the version of a tool", name, pinned, test.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := facts.Snapshot{Subject: facts.Subject{HeadSHA: head}, Author: bot, Pushes: test.pushes}
+			var dated []bool
+			for _, update := range updates {
+				snapshot.Updates = append(snapshot.Updates, update.update)
+				dated = append(dated, update.dated)
+			}
+			addPinDates(&snapshot, now)
+			for index, update := range snapshot.Updates {
+				want := time.Time{}
+				if dated[index] {
+					want = test.want
+				}
+				if pinned := update.Release.PinnedAt; !pinned.Equal(want) {
+					t.Errorf("%s: pinned at %v, want %v", updates[index].name, pinned, want)
+				}
+			}
+		})
 	}
 }

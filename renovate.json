@@ -113,6 +113,88 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "jdx/mise",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "golang images in the Dockerfile, named like go in mise.toml so that one pull request updates both",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "golang:(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "go",
+      "packageNameTemplate": "golang"
+    },
+    {
+      "customType": "regex",
+      "description": "govulncheck in the justfile",
+      "managerFilePatterns": [
+        "/^justfile$/"
+      ],
+      "matchStrings": [
+        "(?m)^govulncheck_version := \"v(?<currentValue>[0-9.]+)\"$"
+      ],
+      "datasourceTemplate": "go",
+      "depNameTemplate": "govulncheck",
+      "packageNameTemplate": "golang.org/x/vuln",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "cosign in the release workflow",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/release\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?m)^ *cosign-release: v(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cosign",
+      "packageNameTemplate": "sigstore/cosign",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "gitleaks image in CI, looked up on Docker Hub, which has the same digests and says when a tag was pushed",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "ghcr\\.io/gitleaks/gitleaks:(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "gitleaks",
+      "packageNameTemplate": "zricethezav/gitleaks"
+    },
+    {
+      "customType": "regex",
+      "description": "Postgres image of the tests in CI and the justfile, looked up on Docker Hub, which says when a tag was pushed",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/",
+        "/^justfile$/"
+      ],
+      "matchStrings": [
+        "mirror\\.gcr\\.io/library/postgres:(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "postgres",
+      "packageNameTemplate": "postgres"
+    },
+    {
+      "customType": "regex",
+      "description": "buildkit image in the workflows, looked up on Docker Hub, which says when a tag was pushed",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/",
+        "/^\\.github/workflows/release\\.yml$/"
+      ],
+      "matchStrings": [
+        "mirror\\.gcr\\.io/moby/buildkit:(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "buildkit",
+      "packageNameTemplate": "moby/buildkit"
     }
   ]
 }

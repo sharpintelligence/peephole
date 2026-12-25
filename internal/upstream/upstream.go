@@ -1,6 +1,6 @@
 // Package upstream asks the registry of an image, chart, Go module, GitHub
-// Action or package of pypi.org what it says about one version: when it was
-// published, whether it was withdrawn or quickly replaced, and whether the
+// Action, tool or package of pypi.org what it says about one version: when it
+// was published, whether it was withdrawn or quickly replaced, and whether the
 // pinned content is what it published.
 package upstream
 
@@ -140,6 +140,9 @@ func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.
 	}
 	if update.Datasource == facts.GitHubActions && r.actions != nil {
 		return r.action(ctx, update)
+	}
+	if update.Datasource == facts.GitHubReleases && update.Tool != nil && r.actions != nil {
+		return r.tool(ctx, update)
 	}
 	if update.Datasource == facts.Go && r.modules != nil {
 		return r.goModule(ctx, update)

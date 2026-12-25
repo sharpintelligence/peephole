@@ -75,6 +75,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 		}
 	}
 	text.WriteString(renderActions(snapshot.Updates))
+	text.WriteString(renderTools(snapshot.Updates))
 	if len(snapshot.Removed) > 0 {
 		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
 	}
@@ -148,7 +149,10 @@ func describe(update facts.Update) string {
 	if pinned := update.Release.PinnedAt; !update.Release.FirstSeenAt.IsZero() && !pinned.IsZero() && pinned.Before(update.Release.FirstSeenAt) {
 		dated = "pinned " + pinned.UTC().Format(time.DateOnly) + ", " + dated
 	}
-	if update.Release.PublishedAt != nil {
+	switch {
+	case update.Release.SoaksFromReceipt():
+		dated = "its registry received it " + update.Release.ReceivedAt.UTC().Format(time.DateOnly) + " and the soak counts from then, " + dated
+	case update.Release.PublishedAt != nil:
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}
 	if update.Release.UploadedAt != nil {
@@ -158,7 +162,7 @@ func describe(update facts.Update) string {
 		dated += ", not built"
 	}
 	dated += lockAdvice(update)
-	return fmt.Sprintf("%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+	return fmt.Sprintf("%s%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), passedTo(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }
 
 // lockAdvice says who names a package of a lock file, and which other packages

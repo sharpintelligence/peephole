@@ -24,10 +24,11 @@ func renderAdvisories(report *facts.AdvisoryReport) string {
 		return slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return scan.Update.Datasource != datasource })
 	}
 	images := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool {
-		return scan.Update.Datasource == facts.Go || scan.Update.Datasource == facts.PyPI || ofAction(scan)
+		return scan.Update.Datasource == facts.Go || scan.Update.Datasource == facts.PyPI || ofAction(scan) || ofTool(scan)
 	})
 	actions := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofAction(scan) })
-	return renderImages(images) + renderLookups(moduleHeading, from(facts.Go)) + renderLookups(packageHeading, from(facts.PyPI)) + renderActionAdvisories(actions)
+	tools := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofTool(scan) })
+	return renderImages(images) + renderLookups(moduleHeading, from(facts.Go)) + renderLookups(packageHeading, from(facts.PyPI)) + renderActionAdvisories(actions) + renderToolAdvisories(tools)
 }
 
 // writeAdded names the packages that are new in a rebuild.

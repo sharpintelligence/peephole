@@ -194,6 +194,9 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
 	}
+	if rules.Names(pull.Repository, facts.GitHubReleases) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
+		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
+	}
 	modules, err := newGoClients(answers)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err

@@ -154,10 +154,18 @@ func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
 	return ReleaseSource{}, false
 }
 
-// ReleaseSourcesDigest identifies the list of sources, so that reviews made
-// with another list can be told apart.
+// ReleaseSourcesDigest identifies the list of sources and the list of inputs
+// that name the version of a tool, so that reviews made with other lists can be
+// told apart. A policy without such inputs has the digest of its sources alone.
 func (p *Policy) ReleaseSourcesDigest() (string, error) {
-	encoded, err := json.Marshal(p.ReleaseSources)
+	var lists any = p.ReleaseSources
+	if tools := p.Tools(); len(tools) > 0 {
+		lists = struct {
+			ReleaseSources []ReleaseSource `json:"release_sources"`
+			ToolInputs     []ToolInput     `json:"tool_inputs"`
+		}{p.ReleaseSources, tools}
+	}
+	encoded, err := json.Marshal(lists)
 	if err != nil {
 		return "", err
 	}

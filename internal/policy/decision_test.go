@@ -314,6 +314,18 @@ func TestEvaluateSoak(t *testing.T) {
 			s.Updates[0].Package, s.Updates[0].Files = "registry.example/slow/tool", []string{"slow/a.yaml"}
 		}, true},
 		{"longest soak when no rule matches", 10 * day, func(s *facts.Snapshot) { s.Updates[0].Kind = version.Major }, true},
+		{"its registry received it a soak ago", day, func(s *facts.Snapshot) {
+			s.Updates[0].Release.PublishedAt, s.Updates[0].Release.ReceivedAt = pointer(now.Add(-7*day)), pointer(now.Add(-7*day))
+		}, false},
+		{"its registry received it a second later", day, func(s *facts.Snapshot) {
+			s.Updates[0].Release.PublishedAt, s.Updates[0].Release.ReceivedAt = pointer(now.Add(-7*day+time.Second)), pointer(now.Add(-7*day+time.Second))
+		}, true},
+		{"its registry dates it and nothing says that it may", day, func(s *facts.Snapshot) {
+			s.Updates[0].Release.PublishedAt = pointer(now.Add(-30 * day))
+		}, true},
+		{"its registry received it before the tag moved on", day, func(s *facts.Snapshot) {
+			s.Updates[0].Release.Content, s.Updates[0].Release.ReceivedAt = facts.ContentMoved, pointer(now.Add(-30*day))
+		}, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -834,7 +846,7 @@ func TestPyPIIsOffUntilARuleNamesIt(t *testing.T) {
 	if parse(t, policyText).Names("acme/shop", facts.PyPI) || !parse(t, policyText+lockRule).Names("acme/shop", facts.PyPI) {
 		t.Error("the datasources of the rules are read wrongly")
 	}
-	if _, err := policy.Parse([]byte(policyText + strings.Replace(lockRule, "[pypi]", "[npm]", 1))); err == nil || !strings.Contains(err.Error(), `datasource "npm" cannot be approved, only docker, github-actions, go, pypi can`) {
+	if _, err := policy.Parse([]byte(policyText + strings.Replace(lockRule, "[pypi]", "[npm]", 1))); err == nil || !strings.Contains(err.Error(), `datasource "npm" cannot be approved, only docker, github-actions, github-releases, go, pypi can`) {
 		t.Errorf("err = %v", err)
 	}
 }

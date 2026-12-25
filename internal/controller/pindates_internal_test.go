@@ -28,11 +28,11 @@ func TestTheFirstPushOfTheHeadDatesThePin(t *testing.T) {
 	} {
 		snapshot := facts.Snapshot{
 			Subject: facts.Subject{HeadSHA: head}, Author: bot, Pushes: test.pushes,
-			Updates: []facts.Update{{Datasource: facts.Container, NewDigest: "sha256:pinned"}, {Datasource: facts.Container, NewVersion: "1.2.4"}, {Datasource: facts.GitHubActions, NewDigest: "0123abc"}},
+			Updates: []facts.Update{{Datasource: facts.Container, NewDigest: "sha256:pinned"}, {Datasource: facts.Container, NewVersion: "1.2.4"}, {Datasource: facts.GitHubActions, NewDigest: "0123abc"}, {Datasource: facts.GitHubReleases, NewVersion: "v1.2.4"}},
 		}
 		addPinDates(&snapshot, now)
-		if pinned := snapshot.Updates[0].Release.PinnedAt; !pinned.Equal(test.want) || !snapshot.Updates[1].Release.PinnedAt.IsZero() || !snapshot.Updates[2].Release.PinnedAt.IsZero() {
-			t.Errorf("%s: pinned at %v, want %v and nothing for a tag or an action", name, pinned, test.want)
+		if pinned := snapshot.Updates[0].Release.PinnedAt; !pinned.Equal(test.want) || !snapshot.Updates[1].Release.PinnedAt.IsZero() || !snapshot.Updates[2].Release.PinnedAt.IsZero() || !snapshot.Updates[3].Release.PinnedAt.IsZero() {
+			t.Errorf("%s: pinned at %v, want %v and nothing for a tag, an action or the version of a tool", name, pinned, test.want)
 		}
 	}
 }

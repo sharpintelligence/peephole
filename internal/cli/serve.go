@@ -114,7 +114,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			[]controller.Enricher{
 				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
 				&pypi.Enricher{Client: packages, Now: time.Now},
-				definitions, &action.Advisories{Database: actions, Now: time.Now},
+				definitions, &action.Advisories{Database: actions, Now: time.Now}, &action.ToolAdvisories{GitHub: actions, Now: time.Now},
 				&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
 			},
 			enrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),

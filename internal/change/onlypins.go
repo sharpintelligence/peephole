@@ -32,7 +32,9 @@ var (
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
 	// goImport is a line of Go that imports one package or opens a list of
 	// imports, with any comment behind it.
-	goImport = regexp.MustCompile("^(?:import\\s*\\(|(?:import\\s+)?(?:(?:[\\pL_][\\pL\\pN_]*|\\.)\\s+)?(?:\"[^\"]*\"|`[^`]*`))\\s*;?\\s*(?://.*|/\\*.*)?$")
+	// plainVersion is a value that is a version and nothing else.
+	plainVersion = regexp.MustCompile(`^v?[0-9]+(?:\.[0-9]+)+$`)
+	goImport     = regexp.MustCompile("^(?:import\\s*\\(|(?:import\\s+)?(?:(?:[\\pL_][\\pL\\pN_]*|\\.)\\s+)?(?:\"[^\"]*\"|`[^`]*`))\\s*;?\\s*(?://.*|/\\*.*)?$")
 )
 
 // OnlyPins reports whether a line of a file is empty or says nothing but which
@@ -53,11 +55,24 @@ func OnlyPins(line string) bool {
 
 // SaysNothing reports whether a line of a file is no proof for how anything is used.
 // In a workflow that is also what every step has: a name, an id, or a key
-// whose value stands on other lines. For a Go module it is every line of
+// whose value stands on other lines, and a line that gives one key nothing but
+// a version, as the input does that carries the version of a tool. For a Go module it is every line of
 // go.mod, go.sum, go.work, go.work.sum and vendor/modules.txt, and a line of
 // Go that only imports a package.
 func SaysNothing(filePath, line string) bool {
-	return OnlyPins(line) || IsWorkflow(filePath) && onlyLabels(line) || onlyNamesModules(filePath, line)
+	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line)
+}
+
+// onlyAVersion reports whether a line is one key with a version and nothing
+// else. It says which version of something runs, and not how it is used.
+func onlyAVersion(line string) bool {
+	var document yaml.Node
+	if yaml.Unmarshal([]byte(strings.TrimSpace(line)), &document) != nil || len(document.Content) == 0 || !commentsAreVersions(&document) {
+		return false
+	}
+	node := document.Content[0]
+	const keyAndValue = 2
+	return node.Kind == yaml.MappingNode && len(node.Content) == keyAndValue && node.Content[1].Kind == yaml.ScalarNode && plainVersion.MatchString(node.Content[1].Value)
 }
 
 func onlyNamesModules(filePath, line string) bool {

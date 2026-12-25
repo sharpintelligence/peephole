@@ -163,3 +163,31 @@ func TestAdvisoriesAreAskedForByEcosystem(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestRepositoryAdvisories asks for what a repository published about itself,
+// over more than one page. A refused request is an error and never an empty list.
+func TestRepositoryAdvisories(t *testing.T) {
+	t.Parallel()
+
+	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		query := request.URL.Query()
+		if request.URL.Path != "/repos/up/tool/security-advisories" || query.Get("state") != "published" && !query.Has("page") {
+			t.Errorf("asked for %s", request.URL)
+		}
+		routes{
+			"/repos/up/tool/security-advisories":   `2|[{"ghsa_id":"GHSA-1","cve_id":"CVE-1","html_url":"https://github.com/up/tool/security/advisories/GHSA-1","severity":"high","state":"published","vulnerabilities":[{"package":{"ecosystem":"go","name":"up/tool"},"vulnerable_version_range":"<= 1.2.3","patched_versions":"1.2.4"}]}]`,
+			"/repos/up/tool/security-advisories#2": `[{"ghsa_id":"GHSA-2","withdrawn_at":"2026-01-01T00:00:00Z"}]`,
+		}.ServeHTTP(writer, request)
+	}))
+	found, err := client.Upstream(repository).RepositoryAdvisories(t.Context(), "up/tool")
+	if err != nil || len(found) != 2 || found[0].ID != "GHSA-1" || found[0].CVE != "CVE-1" || found[0].Severity != "high" || found[0].Vulnerabilities[0].Range != "<= 1.2.3" || found[1].WithdrawnAt == nil {
+		t.Errorf("advisories = %+v, %v", found, err)
+	}
+	none, err := newClient(t, routes{"/repos/up/tool/security-advisories": `[]`}).Upstream(repository).RepositoryAdvisories(t.Context(), "up/tool")
+	if err != nil || none == nil || len(none) != 0 {
+		t.Errorf("a repository without advisories: %+v, %v", none, err)
+	}
+	if refused, err := newClient(t, routes{}).Upstream(repository).RepositoryAdvisories(t.Context(), "up/tool"); !errors.Is(err, github.ErrNotFound) || refused != nil {
+		t.Errorf("a refused request: %+v, %v", refused, err)
+	}
+}

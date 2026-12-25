@@ -1,6 +1,7 @@
 package review_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -44,6 +45,30 @@ func TestALineThatOnlyNamesAModuleIsNoProof(t *testing.T) {
 		}}
 		if err := report.CheckPlaces(shown); (err == nil) != accepted {
 			t.Errorf("%s: %v", source, err)
+		}
+	}
+}
+
+func TestALineOfAWorkflowThatOnlyGivesAVersionIsNoProof(t *testing.T) {
+	t.Parallel()
+
+	const workflow = ".github/workflows/ci.yml"
+	shown := []review.Mention{
+		{Path: workflow, Line: 8, Text: "tool-version: v1.2.4"},
+		{Path: workflow, Line: 12, Text: "python-version: 3.12"},
+		{Path: workflow, Line: 13, Text: "store: postgres"},
+		{Path: "deploy/values.yaml", Line: 2, Text: "version: 1.2.4"},
+	}
+	for source, accepted := range map[string]bool{workflow + ":8": false, workflow + ":12": false, workflow + ":8-12": false, workflow + ":13": true, workflow + ":12-13": true, "deploy/values.yaml:2": true} {
+		report := review.Report{Recommendation: review.Approve, Answers: map[review.Question]review.Answer{
+			review.Migrations: {Reply: review.NotHere, Claims: []review.Claim{{Text: "x", Sources: []string{source}}}},
+		}}
+		err := report.CheckPlaces(shown)
+		if (err == nil) != accepted {
+			t.Errorf("%s: %v", source, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "or give a version in a workflow") {
+			t.Errorf("%s: the refusal does not say that a version is not enough: %v", source, err)
 		}
 	}
 }

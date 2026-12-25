@@ -13,6 +13,7 @@ const (
 	contentsSame     = "image %d: the scanner found no difference in packages or programs"
 	contentsBalance  = "image %d: vulnerabilities: %s"
 	actionPlaces     = "action %d: it is used in %d places here"
+	actionInside     = "action %d: no file here names it; another action of this update runs it in %d of its own steps"
 	actionLoads      = "action %d: it runs %d other actions or images"
 	actionMovable    = "action %d: %d of them are not pinned to their content, so they can change at any time"
 	actionSame       = "action %d: no file of its repository differs"
@@ -77,17 +78,24 @@ func addActionContents(material *review.Material, number int, update facts.Updat
 	}
 	var places []string
 	for _, use := range update.Uses {
-		inputs := "no input"
-		if len(use.Inputs) > 0 {
-			inputs = strings.Join(use.Inputs, " and ")
-		}
-		places = append(places, use.Place()+" sets "+inputs)
+		places = append(places, use.Place()+" sets "+inputsSet(use.Inputs))
 	}
-	add(fmt.Sprintf(actionPlaces, number, len(places)), places, len(places))
+	if inner := update.Inside; inner != nil {
+		add(fmt.Sprintf(actionInside, number, 1), []string{inner.Place() + " sets " + inputsSet(inner.Inputs)}, 1)
+	} else {
+		add(fmt.Sprintf(actionPlaces, number, len(places)), places, len(places))
+	}
 	if len(action.Loads) > 0 {
 		add(fmt.Sprintf(actionLoads, number, len(action.Loads)), action.Loads, len(action.Loads))
 	}
 	if len(action.Movable) > 0 {
 		add(fmt.Sprintf(actionMovable, number, len(action.Movable)), action.Movable, len(action.Movable))
 	}
+}
+
+func inputsSet(names []string) string {
+	if len(names) == 0 {
+		return "no input"
+	}
+	return strings.Join(names, " and ")
 }

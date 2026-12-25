@@ -1,0 +1,6 @@
+{{template "rules" .}}
+Question: does something else in this repository have to change together with this update, and was it left behind?
+
+{{if .Images}}Code has searched for images that still have the old version or digest: written in one piece, under every spelling of the name, and in YAML also with name and tag as separate keys of one mapping. It found none. It cannot recognise a tag that is kept apart from its image name in another way, such as a variable or a template. {{end}}{{if .Actions}}Code has searched for actions that still have the old commit or the old tag, and found none. It cannot recognise another action of the same project that has to have the same version, or a tool whose version an input of the action sets. {{if .Inner}}It has not searched for an action that is inside another one. {{end}}{{end}}Look for those, and for what only a reader can see: a chart, operator, plugin or client of the same project with its own version, a checksum or test that names the old version, or a comment that says what must move together.
+Answer "yes" if something was left behind, and give its path:line. Answer "no" if everything that belongs together moved, or if the lines shown have nothing to do with this version.
+{{template "update" .}}{{template "diff" .}}{{template "mentions" .}}{{template "answer" .}}

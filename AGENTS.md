@@ -7,6 +7,8 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
 - **Work in a git worktree on its own branch** and open a PR for every change. Other sessions may share
   this checkout. Put worktrees in `.worktrees/<branch>` inside this repo (it's gitignored), never beside
   it or anywhere else.
+- **Do not use `git stash`**: all worktrees share one stash list, so another session can take your
+  changes. Make a temporary commit on your own branch instead.
 - **No comments in code.** Names and structure carry the meaning. A comment is only for something the
   code can't say, such as a workaround for an upstream bug, and has to justify itself.
 - **Doc comments are documentation, not comments**: write them for `go doc`, with `Example` functions.
@@ -16,6 +18,8 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
   kind of entry in a JSON document. A replica of the build before only stops when it sees a migration it
   does not know. Without one it goes on and reads the new data wrongly. `COMMENT ON COLUMN` with the new
   meaning is enough. Never change a migration that is on `main`.
+- **Take migration and ADR numbers late**: when you merge `main` into your branch before merging the pull
+  request, give your migration and ADR the next free numbers. Never renumber a migration that is on `main`.
 - **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
   `uvx prek autoupdate --freeze`.
 - **Keep notes in the issue tracker, not docs.** Docs are for users.

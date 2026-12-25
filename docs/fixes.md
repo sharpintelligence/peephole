@@ -193,10 +193,10 @@ fixes:
 | Field | Meaning |
 | --- | --- |
 | the key | The GitHub repository of the project that publishes the download, not the repository peephole watches. Capitals do not matter. |
-| `file` | A file on peephole's disk with the project's public keys: exactly one block of ASCII armor, from `-----BEGIN PGP PUBLIC KEY BLOCK-----` to its end, and nothing else. It may hold more keys than are listed. |
+| `file` | A file on peephole's disk with the project's public keys: exactly one block of ASCII armor, from `-----BEGIN PGP PUBLIC KEY BLOCK-----` to its end, and nothing else. It may hold more keys than are listed. A listed key needs its own signature over its user ID, which `gpg --export` always writes. |
 | `fingerprints` | The primary keys in the file that may sign, each by its full fingerprint of 40 hex digits, without blanks. A key ID or the fingerprint of a subkey is refused. |
 
-The list is for the whole installation. peephole reads each file once, when `serve` starts, and does not start if a file cannot be read or lacks a listed key. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
+The list is for the whole installation. peephole reads each file once, when `serve` starts with `fixes.enabled: true`, and does not start if a file cannot be read or lacks a listed key. `config validate` does not read the files, and neither does `serve` while fixes are off, so a mistake in a file shows when fixes are switched on. `preview-fix --config` reads them too. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
 
 **Get the key** from where the project publishes it, and compare its fingerprint with one the project states somewhere else, such as its documentation or its website over HTTPS:
 
@@ -208,15 +208,16 @@ gpg --armor --export <fingerprint> > tool.asc        # becomes one block
 
 With keys listed for a project, all of this holds in place of the condition on an OpenPGP signature [above](#what-it-fixes):
 
-- The release has a signature for its checksum file: an OpenPGP signature or a Sigstore bundle. Listing keys says that the project signs, so a release with neither gets no fix.
+- The release has an OpenPGP signature for its checksum file. Listing keys says that the project signs with them, so a release without one gets no fix, also when a Sigstore bundle beside the checksum file verifies. For a project that has moved from OpenPGP to Sigstore, remove its entry.
 - Every file named `<checksum file>.asc`, `.sig` or `.gpg` verifies over the checksum file, also when a Sigstore bundle beside it verifies. A `.sig` that is something else, such as a signature of cosign, does not verify, so the release gets no fix.
-- A release without an OpenPGP signature gets no fix if the release of the old version had one.
 - The signature file is one detached signature over binary data, as `gpg --detach-sign` writes it, with or without `--armor`, and nothing else: no clearsigned file, no signature over text (`--textmode`), no second signature.
 - It is hashed with SHA-256, SHA-384 or SHA-512.
 - It is made by a listed primary key or by a signing subkey of one, and both are RSA of at least 2048 bits or Ed25519, in the key format of version 4. Other kinds, such as ECDSA, DSA or a version 6 key, get no fix, and a listed key of such a kind stops the start.
 - **The key is valid now.** A signing key or primary key that has expired or is revoked means no fix, also for a signature that was made while the key was valid: the time in a signature is written by whoever signs. A signature that has expired, is dated in the future or is older than its key means no fix too.
 
 When a project's key expires, its fixes stop and the log says `key expired`. Projects usually extend the expiry and publish the key again: get it, check that the fingerprint is the same, replace the file and restart. A key that the project replaced has a new fingerprint, which belongs in the configuration only after the same comparison as for the first.
+
+**A signature does not name its release.** It shows that the holder of the key signed these sums at some time, not that they are the sums of this version. Where the names of a project's files carry the version, a checksum file of another release lists no sum for the download and gets no fix. Where they do not, whoever can change the project's releases can put the signed files of an older release into a new one, and the fix then pins the older file.
 
 The pull request names the fingerprint the signature verified against and the repository it is listed for. The other conditions stay: the sum must still be the one in the downloaded file, and in GitHub's digest where GitHub has one.
 

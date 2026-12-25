@@ -3,6 +3,7 @@ package pinfix
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,9 +129,9 @@ func TestResolveRefusesOpenPGPSignatures(t *testing.T) {
 		"a signature of minisign beside a good one": {func() Resolver {
 			return keyedRelease(sharedEd25519(), armoredAsset, github.Asset{Name: "checksums.txt.minisig"})
 		}, ErrUnverifiable, "checksums.txt.minisig"},
-		"keys and no signature":                    {func() Resolver { return keyedRelease(sharedEd25519()) }, ErrSignature, "fixes.keys lists keys for o/r, and release v2 has no signature for checksums.txt"},
+		"keys and no signature":                    {func() Resolver { return keyedRelease(sharedEd25519()) }, ErrSignature, "fixes.keys lists keys for o/r, and release v2 has no OpenPGP signature for checksums.txt"},
 		"an old signature and none now":            {func() Resolver { return oldRelease(without(keyedRelease(sharedEd25519())), armoredAsset) }, ErrSignature, "the release of the old version v1 has checksums.txt.asc"},
-		"an old signature and none now, with keys": {func() Resolver { return oldRelease(keyedRelease(sharedEd25519()), armoredAsset) }, ErrSignature, "has no signature for checksums.txt"},
+		"an old signature and none now, with keys": {func() Resolver { return oldRelease(keyedRelease(sharedEd25519()), armoredAsset) }, ErrSignature, "has no OpenPGP signature for checksums.txt"},
 		"an old signature that cannot be verified and none now": {func() Resolver {
 			return oldRelease(without(keyedRelease(sharedEd25519())), github.Asset{Name: "checksums.txt.minisig"})
 		}, ErrSignature, "the release of the old version v1 cannot be compared"},
@@ -193,33 +194,30 @@ func TestASigstoreBundleBesideAnOpenPGPSignature(t *testing.T) {
 	}
 	bundleOnly := grypeResolver(t)
 	bundleOnly.Keys = signedGrype(t, sharedEd25519()).Keys
-	if evidence, err := plan(bundleOnly); err != nil || evidence[0].Signer == nil || len(evidence[0].Keys) != 0 {
-		t.Fatalf("with keys and a project that only ever published a bundle: %+v, %v", evidence, err)
+	if _, err := plan(bundleOnly); !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), "fixes.keys lists keys for anchore/grype, and release v0.124.0 has no OpenPGP signature for "+grypeChecksums) {
+		t.Fatalf("with keys and only a bundle that verifies: %v", err)
 	}
-	old := func(change func([]github.Asset) []github.Asset) Resolver {
-		resolver := grypeResolver(t)
-		resolver.Keys = signedGrype(t, sharedEd25519()).Keys
-		releases := resolver.Releases.(recordedReleases).releases
-		release := releases["anchore/grype@v0.122.1"]
-		release.Assets = change(release.Assets)
-		releases["anchore/grype@v0.122.1"] = release
-		return resolver
-	}
-	dropped := old(func(assets []github.Asset) []github.Asset {
-		return append(assets, github.Asset{Name: "grype_0.122.1_checksums.txt.asc"})
-	})
-	if _, err := plan(dropped); !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), "the checksum file has no OpenPGP signature, and the release of the old version v0.122.1 has grype_0.122.1_checksums.txt.asc") {
-		t.Fatalf("with keys, a bundle, and an OpenPGP signature that only the old release has: %v", err)
-	}
-	dropped.Keys = nil
+	dropped := grypeResolver(t)
+	releases := dropped.Releases.(recordedReleases).releases
+	release := releases["anchore/grype@v0.122.1"]
+	release.Assets = append(slices.Clone(release.Assets), github.Asset{Name: "grype_0.122.1_checksums.txt.asc"})
+	releases["anchore/grype@v0.122.1"] = release
 	if _, err := plan(dropped); err != nil {
-		t.Fatalf("without keys the bundle decides, as before: %v", err)
+		t.Fatalf("without keys the bundle decides, as before, also after a release with an OpenPGP signature: %v", err)
 	}
-	incomparable := old(func(assets []github.Asset) []github.Asset {
-		return append(assets, github.Asset{Name: "SHA256SUMS"})
-	})
-	if _, err := plan(incomparable); !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), "the release of the old version v0.122.1 cannot be compared") {
-		t.Fatalf("with keys and an old release with two checksum files: %v", err)
+	var oldSums strings.Builder
+	for index, asset := range release.Assets {
+		if asset.Name == "grype_0.122.1_checksums.txt" {
+			release.Assets[index].URL = sumsAddress
+		}
+		if sum, digested := strings.CutPrefix(asset.Digest, digestPrefix); digested {
+			oldSums.WriteString(sum + "  " + asset.Name + "\n")
+		}
+		release.Assets[index].Digest = ""
+	}
+	dropped.Downloads.(recordedDownloads).files[sumsAddress] = []byte(oldSums.String())
+	if _, err := plan(dropped); err != nil {
+		t.Fatalf("without keys the old checksum file confirms the pinned sum, also with an OpenPGP signature beside it: %v", err)
 	}
 }
 

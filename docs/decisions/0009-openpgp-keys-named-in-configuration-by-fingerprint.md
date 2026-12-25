@@ -15,11 +15,11 @@ So two things have to be decided: which keys count for a project, and what verif
 
 peephole verifies a detached OpenPGP signature of a checksum file against keys that `fixes.keys` names for the upstream repository, with the `openpgp` package of [go-crypto](https://github.com/ProtonMail/go-crypto).
 
-- `fixes.keys` is one list for the installation. Its key is the GitHub repository of the project that publishes the download. Its value is a local file of public keys in ASCII armor and the full fingerprints of the primary keys in that file that count. The files are read once, at start. A file that cannot be read, or that lacks a listed primary key, stops the start.
+- `fixes.keys` is one list for the installation. Its key is the GitHub repository of the project that publishes the download. Its value is a local file of public keys in ASCII armor and the full fingerprints of the primary keys in that file that count. The files are read once, when `serve` starts with fixes switched on. A file that cannot be read, or that lacks a listed primary key, stops that start.
 - Nothing about the keys is fetched from the network, and nothing comes from the watched repository, the release or the host.
 - One shape of signature is accepted, and everything else means no fix: a file that is exactly one detached version 4 signature packet over binary data, with or without ASCII armor, hashed with SHA-256, SHA-384 or SHA-512, made by a version 4 key that is RSA of at least 2048 bits or Ed25519. That key is a listed primary key or a signing subkey bound to one, and the primary key is of an accepted kind too. Widening this list is a change of this decision.
 - A key is judged at the time of the fix, whenever the signature was made: a signing key or its primary key that is expired or revoked now means no fix. So does a signature that is expired, dated in the future or older than its key.
-- With keys listed for a repository, every OpenPGP signature found for the checksum file must verify, also when a Sigstore bundle beside it verifies. A release with neither means no fix, and so does a release without an OpenPGP signature after one that had it.
+- With keys listed for a repository, the checksum file must have an OpenPGP signature, and every one found for it must verify, also when a Sigstore bundle beside it verifies. A release without an OpenPGP signature means no fix, with or without a bundle.
 - Without keys for a repository nothing is verified: an OpenPGP signature means no fix, unless a Sigstore bundle is beside it, which then decides alone.
 - A verified signature is one more key. The sum must still be the one in the downloaded file and in GitHub's digest where GitHub has one.
 - The pull request names the fingerprint of the listed primary key and the repository it is listed for, and never the key's user ID.
@@ -164,7 +164,9 @@ For the source of keys, option A was chosen: it is the only one in which no part
 ## Consequences
 
 - Projects that sign their checksum file with OpenPGP get a fix once the operator lists their keys, and the fix rests on a verified signature and on the comparison with the download.
-- Listing keys for a project is a statement that it signs: from then on a release of that project without a signature gets no fix.
+- Listing keys for a project is a statement that it signs with them: from then on a release of that project without an OpenPGP signature gets no fix, also when a Sigstore bundle verifies. Whether the old release had such a signature is not asked, because whoever publishes a release can also change the files of an older one. A project that moves from OpenPGP to Sigstore gets no fix until its entry is removed.
+- A detached signature covers the bytes of the checksum file and nothing else, so it does not say which release it is for. Where a project's file names carry no version, whoever can change its releases can put the checksum file, signature and download of an older signed release into a new one, and the fix pins the older file under the new version. File names with the version in them prevent this, because the older checksum file then lists no sum for the download. A Sigstore bundle is tied to the release's tag unless it was signed on the default branch.
+- `config validate` and a `serve` with fixes switched off do not read the key files, so a missing file or fingerprint shows when fixes are switched on.
 - Whoever can change the configuration or the key files decides whose signatures count, as they already decide which hosts belong to which project.
 - An expired or revoked key, a rotated key and a kind of key or signature outside the list all show as fixes that stop, with the reason in the log.
 - Keys change only with a restart.

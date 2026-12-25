@@ -157,8 +157,8 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 	}
 	keys, listed := r.Keys[strings.ToLower(download.Repository)]
 	switch {
-	case listed && !sources.Signed():
-		return Evidence{}, fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
+	case listed && len(sources.Signatures) == 0:
+		return Evidence{}, fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
 	case !listed && sources.Bundle == nil && len(sources.Signatures) > 0:
 		return Evidence{}, fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
 	case !listed:
@@ -409,16 +409,12 @@ func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum s
 	return nil
 }
 
-// signedAsBefore refuses a checksum file that lacks a kind of signature
-// which the release of the old version had for its own, so that removing a
-// signature cannot pass for a project that never signs. An unsigned file is
-// compared with any signature of the old release, and a file with only a
-// Sigstore bundle with the OpenPGP signatures of the old release, which count
-// when the configuration lists keys for the project. A file with a verifiable
-// OpenPGP signature is not compared.
+// signedAsBefore refuses a checksum file without a signature when the
+// release of the old version had one for its own, so that removing a
+// signature cannot pass for a project that never signs. A signed checksum
+// file is not compared.
 func (r Resolver) signedAsBefore(ctx context.Context, credentialRepository string, previous Download, sources Sources, releases map[Download]github.Release) error {
-	_, listed := r.Keys[strings.ToLower(previous.Repository)]
-	if len(sources.Signatures) > 0 || sources.Bundle != nil && !listed {
+	if sources.Signed() {
 		return nil
 	}
 	release, err := r.release(ctx, credentialRepository, previous, releases)
@@ -430,8 +426,8 @@ func (r Resolver) signedAsBefore(ctx context.Context, credentialRepository strin
 	case err != nil:
 		return fmt.Errorf("%w: the release of the old version %s cannot be compared: %w", ErrSignature, previous.Tag, err)
 	case len(before.Signatures) > 0:
-		return fmt.Errorf("%w: the checksum file has no OpenPGP signature, and the release of the old version %s has %s", ErrSignature, previous.Tag, before.Signatures[0].Name)
-	case sources.Bundle == nil && before.Bundle != nil:
+		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s has %s", ErrSignature, previous.Tag, before.Signatures[0].Name)
+	case before.Bundle != nil:
 		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s has %s", ErrSignature, previous.Tag, before.Bundle.Name)
 	}
 	return nil

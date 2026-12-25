@@ -315,7 +315,7 @@ The value is text and pins nothing, and the workflow does not say whose releases
 **What counts as such an update.** In one step, the value of a listed input goes from one version to another. Everything else must hold, or the line needs a person:
 
 - the step names the action by a full commit hash before and after, and it is the same action. Its commit may move in the same change, which is [the update of the action](#github-actions) and is checked as that;
-- both values are three numbers, such as `v3.1.7` or `2026.12.17`: no suffix, no range, no word such as `latest`, no `${{ }}`;
+- both values are three numbers, such as `v3.1.7` or `2026.12.17`: no suffix, no range, no word such as `latest`, no `${{ }}`, and no number with a zero in front, as in `2026.05.2`, because peephole cannot tell which releases are newer than such a version;
 - both have a `v` or neither has, and both are written the same way: plain, in single quotes or in double quotes;
 - the inputs of the step are the same ones in the same order, and no two of them differ only by case;
 - the step has no key peephole does not know, as for an action.

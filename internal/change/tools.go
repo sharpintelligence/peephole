@@ -17,9 +17,10 @@ const (
 )
 
 // toolVersion is all that the value of an input may be: three numbers, with or
-// without a v. A suffix, a range or a word could mean a release that no check
-// can name.
-var toolVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
+// without a v, none with a zero in front. A suffix, a range or a word could
+// mean a release that no check can name, and a version with a number such as
+// 05 has no line of releases, so nothing would look for a newer one.
+var toolVersion = regexp.MustCompile(`^v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$`)
 
 // ToolInput says that the input Input of the action Action names a release of
 // Repository on GitHub, whose tags follow ReleaseTag. Action and Input are in

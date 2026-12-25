@@ -19,7 +19,8 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
   does not know. Without one it goes on and reads the new data wrongly. `COMMENT ON COLUMN` with the new
   meaning is enough. Never change a migration that is on `main`.
 - **Take migration and ADR numbers late**: when you merge `main` into your branch before merging the pull
-  request, give your migration and ADR the next free numbers. Never renumber a migration that is on `main`.
+  request, give your migration and ADR the next free numbers and update every reference to them, for an
+  ADR also its title and its row in the index. Never renumber a migration or ADR that is on `main`.
 - **Pin third-party code by commit SHA** with the version in a trailing comment; update prek revs with
   `uvx prek autoupdate --freeze`.
 - **Keep notes in the issue tracker, not docs.** Docs are for users.

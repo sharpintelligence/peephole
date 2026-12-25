@@ -43,7 +43,7 @@ comments:
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
 | `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
 | `report.*` | off | The weekly report: an issue and a webhook, `https` or `http` to a cluster Service. See [the weekly report](report.md). |
-| `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server |
+| `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server. With any other address, [images on `ghcr.io`](#release-sources) and [Go modules](architecture.md#go-modules) have no release notes by their name. |
 
 ### GitHub credentials
 
@@ -224,7 +224,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 ### Release sources
 
-A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the GitHub repository with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do:
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the repository on github.com with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do:
 
 ```yaml
 release_sources:
@@ -251,6 +251,8 @@ release_sources:
 | `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
+
+With a `github.api_url` other than `https://api.github.com`, such as GitHub Enterprise Server or a proxy, an image on `ghcr.io` has no source by its name. On that server `owner/name` is another repository, which anyone there could have created, so neither its release notes nor its git tags are used. An update of such an image needs a person, unless newer packages explain a rebuild. To have it reviewed, name its repository in this list. It is read from the GitHub at `github.api_url` too, so name one there that you trust, or one on a Forgejo server. Open reviews and approvals from before `github.api_url` changed between github.com and another address are void when `serve` next starts.
 
 The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` asks neither GitHub nor a Forgejo server. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
@@ -280,7 +282,7 @@ A new version of these images still goes to a person, because there are no relea
 
 #### Sources on a Forgejo server
 
-With `forgejo`, peephole reads the repository, its git tags and its releases from the API of that server, `https://<host>/api/v1`, and from nowhere else. Everything above applies unchanged: the same range of versions, the same reasons for a person, and git tags as proof of a rebuild. Only entries in this list are read this way. An image on a Forgejo server's registry gets no source by itself, as one on `ghcr.io` does.
+With `forgejo`, peephole reads the repository, its git tags and its releases from the API of that server, `https://<host>/api/v1`, and from nowhere else. Everything above applies unchanged: the same range of versions, the same reasons for a person, and git tags as proof of a rebuild. Only entries in this list are read this way. An image on a Forgejo server's registry gets no source by itself, as one on `ghcr.io` does on github.com.
 
 - **The host is believed like the repository is**, because the reviewer reads what it serves. Name only a server whose operator you would believe about this image, and check that the repository there belongs to the image.
 - **The host is a name and nothing else:** lowercase letters, digits, hyphens and dots, such as `codeberg.org`. A scheme, a port, a path, an IP address or `github.com` is refused when the policy is loaded. So a server on another port, or below a path such as `example.org/git`, cannot be a source.

@@ -58,6 +58,30 @@ func (t tools) dockerfile() string {
 	return strings.Join(lines, "\n")
 }
 
+func downloads(version string, stages, count, size int) string {
+	var text strings.Builder
+	text.WriteString("FROM registry.example/base:3.20.1@sha256:" + sum("1") + "\n" + strings.Repeat("ARG LANTERN_VERSION="+version+"\n", stages))
+	for index := range count {
+		fmt.Fprintf(&text, "ADD --checksum=sha256:%s %s${LANTERN_VERSION}/lantern-%d.tar.gz /lantern-%d.tar.gz\n", sum("c"), lanternRelease, index, index)
+	}
+	if size > text.Len() {
+		text.WriteString("# " + strings.Repeat("-", size-text.Len()-3) + "\n")
+	}
+	return text.String()
+}
+
+func manyVersions(version string, count int) string {
+	var text strings.Builder
+	text.WriteString("FROM registry.example/base:3.20.1@sha256:" + sum("1") + "\n")
+	for index := range count {
+		fmt.Fprintf(&text, "ARG TOOL%d_VERSION=%s\n", index, version)
+	}
+	for index := range count {
+		fmt.Fprintf(&text, "ADD --checksum=sha256:%s https://github.com/acme/tool/releases/download/v${TOOL%d_VERSION}/tool.tar.gz /tool-%d.tar.gz\n", sum("c"), index, index)
+	}
+	return text.String()
+}
+
 func roleText(version string) string {
 	return "lantern_version: \"" + version + "\"\nlantern_url: \"" + lanternRelease + "{{ lantern_version }}/lantern_linux_amd64.tar.gz\"\nlantern_sha256: \"" + sum("c") + "\"\nlantern_port: 8080\n"
 }
@@ -145,21 +169,37 @@ func TestAVersionWhoseChecksumsStayedIsNamedAndDecidesNothing(t *testing.T) {
 		"two versions": {
 			edits: []edit{moved(func(t *tools) { t.lantern, t.compass = "2.5.0", "0.10.0" })}, want: []string{compass, lantern},
 		},
-		"a version and one of its checksums":          {edits: []edit{moved(func(t *tools) { t.lantern, t.lanternSum = "2.5.0", "e" })}},
-		"only a checksum":                             {edits: []edit{moved(func(t *tools) { t.lanternSum = "e" })}},
-		"a version that no download names":            {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: strings.Replace(before.dockerfile(), "BUILD_VERSION=7", "BUILD_VERSION=8", 1)}}},
-		"a version with two values":                   {edits: []edit{{path: toolsDockerfile, before: twice, after: strings.Replace(twice, "=2.4.0", "=2.5.0", 1)}}},
-		"a version and the image of the same file":    {edits: []edit{moved(func(t *tools) { t.lantern, t.base = "2.5.0", "3.20.2" })}},
-		"a version and a line that was added":         {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: moved(func(t *tools) { t.lantern = "2.5.0" }).after + "USER 1000\n"}}},
-		"a file whose mode changed with the version":  {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: moved(func(t *tools) { t.lantern = "2.5.0" }).after, beforeMode: "100755"}}},
-		"a file that is new":                          {edits: []edit{{path: toolsDockerfile, after: before.dockerfile()}}},
-		"the defaults of a role":                      {edits: []edit{{path: roleDefaults, before: roleText("2.4.0"), after: roleText("2.5.0")}}, want: []string{roleDefaults + ": lantern_version went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 3 did not change"}},
-		"another key of a role":                       {edits: []edit{{path: roleDefaults, before: roleText("2.4.0"), after: strings.Replace(roleText("2.4.0"), "8080", "8081", 1)}}},
-		"the env of a workflow without a rule":        {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}},
-		"the env of a workflow with a rule":           {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}, rules: lanternRule("Acme/Shop"), want: []string{releaseWorkflow + ": LANTERN_VERSION went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 4 did not change"}},
-		"a rule of another repository":                {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}, rules: lanternRule("acme/other")},
-		"a rule whose checksum is not in the file":    {edits: []edit{{path: releaseWorkflow, before: strings.Replace(workflowText("2.4.0"), "LANTERN_SHA256", "LANTERN_SUM", 1), after: strings.Replace(workflowText("2.5.0"), "LANTERN_SHA256", "LANTERN_SUM", 1)}}, rules: lanternRule(repository)},
-		"a version with its checksum in another file": {edits: []edit{{path: releaseWorkflow, before: inputText("2.4.0"), after: inputText("2.5.0")}}},
+		"a version and one of its checksums": {edits: []edit{moved(func(t *tools) { t.lantern, t.lanternSum = "2.5.0", "e" })}},
+		"only a checksum":                    {edits: []edit{moved(func(t *tools) { t.lanternSum = "e" })}},
+		"a version that no download names":   {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: strings.Replace(before.dockerfile(), "BUILD_VERSION=7", "BUILD_VERSION=8", 1)}}},
+		"a version declared in three stages": {
+			edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 3, 1, 0), after: downloads("2.5.0", 3, 1, 0)}},
+			want:  []string{toolsDockerfile + ": LANTERN_VERSION went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 5 did not change"},
+		},
+		"a version with as many checksums as are kept": {
+			edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 1, 100, 0), after: downloads("2.5.0", 1, 100, 0)}},
+			want:  []string{toolsDockerfile + ": LANTERN_VERSION went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on lines 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 90 more did not change"},
+		},
+		"a version with more checksums than are kept": {edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 1, 101, 0), after: downloads("2.5.0", 1, 101, 0)}}},
+		"a file as large as is read for this": {
+			edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 1, 1, 256<<10), after: downloads("2.5.0", 1, 1, 256<<10)}},
+			want:  []string{toolsDockerfile + ": LANTERN_VERSION went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 3 did not change"},
+		},
+		"a file larger than is read for this":          {edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 1, 1, 256<<10+1), after: downloads("2.5.0", 1, 1, 256<<10+1)}}},
+		"thousands of repeated versions and checksums": {edits: []edit{{path: toolsDockerfile, before: downloads("2.4.0", 1000, 1000, 0), after: downloads("2.5.0", 1000, 1000, 0)}}},
+		"more versions than are read":                  {edits: []edit{{path: toolsDockerfile, before: manyVersions("1", 26), after: manyVersions("2", 26)}}},
+		"a version with two values":                    {edits: []edit{{path: toolsDockerfile, before: twice, after: strings.Replace(twice, "=2.4.0", "=2.5.0", 1)}}},
+		"a version and the image of the same file":     {edits: []edit{moved(func(t *tools) { t.lantern, t.base = "2.5.0", "3.20.2" })}},
+		"a version and a line that was added":          {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: moved(func(t *tools) { t.lantern = "2.5.0" }).after + "USER 1000\n"}}},
+		"a file whose mode changed with the version":   {edits: []edit{{path: toolsDockerfile, before: before.dockerfile(), after: moved(func(t *tools) { t.lantern = "2.5.0" }).after, beforeMode: "100755"}}},
+		"a file that is new":                           {edits: []edit{{path: toolsDockerfile, after: before.dockerfile()}}},
+		"the defaults of a role":                       {edits: []edit{{path: roleDefaults, before: roleText("2.4.0"), after: roleText("2.5.0")}}, want: []string{roleDefaults + ": lantern_version went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 3 did not change"}},
+		"another key of a role":                        {edits: []edit{{path: roleDefaults, before: roleText("2.4.0"), after: strings.Replace(roleText("2.4.0"), "8080", "8081", 1)}}},
+		"the env of a workflow without a rule":         {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}},
+		"the env of a workflow with a rule":            {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}, rules: lanternRule("Acme/Shop"), want: []string{releaseWorkflow + ": LANTERN_VERSION went from 2.4.0 to 2.5.0, and the SHA-256 paired with it on line 4 did not change"}},
+		"a rule of another repository":                 {edits: []edit{{path: releaseWorkflow, before: workflowText("2.4.0"), after: workflowText("2.5.0")}}, rules: lanternRule("acme/other")},
+		"a rule whose checksum is not in the file":     {edits: []edit{{path: releaseWorkflow, before: strings.Replace(workflowText("2.4.0"), "LANTERN_SHA256", "LANTERN_SUM", 1), after: strings.Replace(workflowText("2.5.0"), "LANTERN_SHA256", "LANTERN_SUM", 1)}}, rules: lanternRule(repository)},
+		"a version with its checksum in another file":  {edits: []edit{{path: releaseWorkflow, before: inputText("2.4.0"), after: inputText("2.5.0")}}},
 		"two files, one of them with checksums": {
 			edits: []edit{moved(func(t *tools) { t.lantern = "2.5.0" }), {path: releaseWorkflow, before: inputText("2.4.0"), after: inputText("2.5.0")}}, want: []string{lantern},
 		},
@@ -183,6 +223,9 @@ func TestAVersionWhoseChecksumsStayedIsNamedAndDecidesNothing(t *testing.T) {
 			alone := change.Analyze(files)
 			if !reflect.DeepEqual(snapshot.Unexpected, alone.Unexpected) || !reflect.DeepEqual(snapshot.Incomplete, alone.Incomplete) || len(snapshot.Updates) != len(alone.Updates) {
 				t.Errorf("gathered %+v, %v and %d updates\nthe change alone says %+v, %v and %d updates", snapshot.Unexpected, snapshot.Incomplete, len(snapshot.Updates), alone.Unexpected, alone.Incomplete, len(alone.Updates))
+			}
+			if len(snapshot.LeftBehind) != len(test.want) {
+				t.Errorf("%d versions with checksums left behind, want %d", len(snapshot.LeftBehind), len(test.want))
 			}
 			if reads := 2 * len(slices.DeleteFunc(files, func(file change.File) bool { return !file.Regular })); gitHub.contentReads != reads {
 				t.Errorf("%d reads of content, want %d", gitHub.contentReads, reads)

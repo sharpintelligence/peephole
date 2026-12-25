@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,77 @@ func TestLeftBehindReadsAnyTextWithoutFailing(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestLeftBehindIsBoundedByTheFile(t *testing.T) {
+	t.Parallel()
+	add := func(address string) string {
+		return "ADD --checksum=sha256:" + oldAMD64 + " https://github.com/acme/tool/releases/download/" + address + " /tool\n"
+	}
+	repeat := func(count int, line func(int) string) string {
+		var text strings.Builder
+		for index := range count {
+			text.WriteString(line(index))
+		}
+		return text.String()
+	}
+	argument := func(index int) string { return fmt.Sprintf("ARG TOOL%d_VERSION=1\n", index) }
+	download := func(index int) string { return add(fmt.Sprintf("v${TOOL%d_VERSION}/tool", index)) }
+	key := func(index int) string {
+		return fmt.Sprintf("tool%d_version: 1\ntool%d_url: https://github.com/acme/tool/releases/download/v{{ tool%d_version }}/tool\ntool%d_sha256: %s\n", index, index, index, index, oldAMD64)
+	}
+	stages := "ARG TOOL_VERSION=1\nFROM a\nARG TOOL_VERSION=1\nFROM b\nARG TOOL_VERSION=1\n" + add("v${TOOL_VERSION}/tool")
+	repeated := repeat(3000, func(int) string { return "ARG TOOL_VERSION=1\n" }) + repeat(3000, func(index int) string { return add(fmt.Sprintf("v$TOOL_VERSION/tool-%d", index)) })
+	both := "ARG A_VERSION=1\nARG B_VERSION=1\n" + add("v$A_VERSION/$B_VERSION/${A_VERSION}") + add("v$B_VERSION/tool")
+	swollen := "ARG TOOL_VERSION=1\n" + add(strings.Repeat("$TOOL_VERSION", 2000))
+	exact := "ARG TOOL_VERSION=1\n" + add(strings.Repeat("$TOOL_VERSION", 2))
+	role := "tool_version: 1\ntool_url: https://github.com/acme/tool/releases/download/" + strings.Repeat("{{ tool_version }}", 2000) + "\ntool_sha256: " + oldAMD64 + "\n"
+	moveAll := func(text string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(text, "VERSION=1\n", "VERSION=2\n"), "version: 1\n", "version: 2\n")
+	}
+	grow := func(length int) func(string) string {
+		return func(text string) string {
+			return strings.ReplaceAll(moveAll(text), "=2\n", "="+strings.Repeat("9", length)+"\n")
+		}
+	}
+	const addressBefore = len("https://github.com/acme/tool/releases/download/") + 2*len("$TOOL_VERSION")
+	for name, test := range map[string]struct {
+		file, before string
+		move         func(string) string
+		pins         []int
+		unplaced     bool
+	}{
+		"an argument declared in three stages":      {file: "Dockerfile", before: stages, move: moveAll, pins: []int{1}},
+		"thousands of repeated arguments and lines": {file: "Dockerfile", before: repeated, move: moveAll, pins: []int{3000}},
+		"a line that names two arguments":           {file: "Dockerfile", before: both, move: moveAll, pins: []int{1, 2}},
+		"as many arguments as are read":             {file: "Dockerfile", before: repeat(25, argument) + repeat(25, download), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
+		"more arguments than are read":              {file: "Dockerfile", before: repeat(26, argument) + repeat(26, download), move: moveAll, unplaced: true},
+		"as many keys as are read":                  {file: "role.yml", before: repeat(25, key), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
+		"more keys than are read":                   {file: "role.yml", before: repeat(26, key), move: moveAll, unplaced: true},
+		"an address as long as is read":             {file: "Dockerfile", before: exact, move: grow((4096 - addressBefore) / 2), pins: []int{1}},
+		"an address longer than is read":            {file: "Dockerfile", before: exact, move: grow((4096-addressBefore)/2 + 1), unplaced: true},
+		"an argument that swells its address":       {file: "Dockerfile", before: swollen, move: grow(1 << 16), unplaced: true},
+		"a key that swells its address": {file: "role.yml", before: role, move: func(text string) string {
+			return strings.Replace(text, ": 1\n", ": "+strings.Repeat("9", 1<<16)+"\n", 1)
+		}, unplaced: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			found, err := LeftBehind(test.file, "+version", []byte(test.before), []byte(test.move(test.before)), nil)
+			if test.unplaced {
+				if !errors.Is(err, ErrUnplaced) || found != nil {
+					t.Fatalf("found %d, %v", len(found), err)
+				}
+				return
+			}
+			var pins []int
+			for _, stale := range found {
+				pins = append(pins, len(stale.Pins))
+			}
+			if err != nil || !reflect.DeepEqual(pins, test.pins) {
+				t.Fatalf("pins %v, %v", pins, err)
+			}
+		})
 	}
 }

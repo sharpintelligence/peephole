@@ -23,6 +23,8 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
+	maxLeftBehindBytes = 256 << 10
+	maxLeftBehindLines = 100
 	theRepository      = "(repository)"
 )
 
@@ -273,11 +275,15 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 
 // leftBehind names the versions that moved while the checksums paired with
 // them stayed, in files with a line that no check covers. It reads only what
-// was read already, and a file it cannot place has none.
+// was read already. A file it cannot place or of more than 256 KiB has none,
+// and so has a version with more than 100 checksums.
 func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
 	var found []facts.LeftBehind
 	for _, file := range files {
-		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+			continue
+		}
+		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
 			continue
 		}
 		moved, err := pinfix.LeftBehind(file.Path, file.Patch, file.Before, file.After, rules)
@@ -285,6 +291,9 @@ func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rul
 			continue
 		}
 		for _, stale := range moved {
+			if len(stale.Pins) > maxLeftBehindLines {
+				continue
+			}
 			left := facts.LeftBehind{Path: stale.Path, Variable: stale.Variable, From: stale.From, To: stale.To}
 			for _, pin := range stale.Pins {
 				left.Lines = append(left.Lines, pin.Line)

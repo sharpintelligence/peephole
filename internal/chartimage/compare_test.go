@@ -245,6 +245,7 @@ func TestATagWithoutANameWhereChartsShareADirectory(t *testing.T) {
 		"moved below its alias":        {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lamp: {image: {tag: 3.2.0}}"}, ""},
 		"alias, at the top level":      {[]string{"dependencies: [" + aliased + ", " + crds + "]", "image: {tag: 3.1.0}"}, ""},
 		"the alias below the other":    {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lantern-crds: {lamp: {image: {tag: 3.1.0}}}"}, ""},
+		"the name as the alias":        {[]string{"dependencies: [" + aliased + ", " + crds + "]", "lantern: &all {image: {tag: 3.1.0}}\nlamp: *all"}, ""},
 		"the alias in a text":          {[]string{"dependencies: [" + aliased + ", " + crds + "]", "values: |\n  lamp: {image: {tag: 3.1.0}}\n"}, ""},
 		"the alias is another's name":  {[]string{"dependencies: [" + aliased + ", {name: lamp, version: 1.0.0}]", belowAlias}, ""},
 		"the alias is another's too":   {[]string{"dependencies: [" + aliased + ", {name: other, alias: lamp, version: 1.0.0}]", belowAlias}, ""},
@@ -288,6 +289,7 @@ func TestATagWithoutANameWhereTheOnlyChartHasAnAlias(t *testing.T) {
 		"below the chart's own name":    {"lantern: {image: {tag: 3.1.0}}", "", "3.2.0"},
 		"below both, one moved":         {"lantern: {image: {tag: 3.1.0}}\nlamp: {image: {tag: 3.2.0}}", "", "3.2.0"},
 		"below the name, as the alias":  {"lantern: &all {image: {tag: 3.1.0}}\nlamp: *all", found, "3.1.0"},
+		"below neither, as the alias":   {"shared: &all {image: {tag: 3.1.0}}\nlamp: *all", "", "3.1.0"},
 		"below the name, merged":        {"lantern: {image: &image {tag: 3.1.0}}\nlamp: {image: {<<: *image}}", found, "3.1.0"},
 		"below the name, only the text": {"lantern: {image: {tag: &tag 3.1.0}}\nlamp: {image: {tag: *tag}}", found + ", 2.yaml:2 3.1.0 appVersion 3.1.0>3.2.0", "3.1.0"},
 	} {

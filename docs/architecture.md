@@ -145,6 +145,7 @@ Not reported:
 - anything, if more than one application in the directory installs this chart, such as staging beside production, because they can be at different versions,
 - items of a list without a name, a digest under a key of its own, tags under other keys such as `imageTag`, `parameters` of an Application,
 - images of charts inside the chart, and values in another directory,
+- a tag without an image name whose mapping reaches the chart only through a YAML anchor, as in `shared: &all {image: {tag: 1.2.3}}` with `lantern: *all`, unless the mapping itself stands in one of the places above where such a tag counts,
 - an image with a tag in the new chart where the old one had none.
 
 Values in a text block are read, but not a text inside such a text.

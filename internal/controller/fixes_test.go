@@ -5,32 +5,118 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
+	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/store"
 )
 
+// fakeFixes answers every proposal alike. Each of the first proposals, as
+// many as blocking says, tells that it began and then waits until it is
+// released or cancelled. With lingering, a cancelled one returns only when
+// that is closed.
 type fakeFixes struct {
-	mutex   sync.Mutex
-	asked   []pinfix.Pull
-	outcome pinfix.Outcome
-	err     error
-	panics  bool
+	mutex     sync.Mutex
+	asked     []pinfix.Pull
+	cancelled int
+	blocking  int
+	outcome   pinfix.Outcome
+	err       error
+	panics    bool
+	started   chan int
+	release   chan struct{}
+	lingering chan struct{}
 }
 
-func (f *fakeFixes) Propose(_ context.Context, pull pinfix.Pull) (pinfix.Outcome, error) {
+func blockingFixes(proposals int) *fakeFixes {
+	return &fakeFixes{blocking: proposals, started: make(chan int), release: make(chan struct{})}
+}
+
+func (f *fakeFixes) begin(pull pinfix.Pull) (blocks bool) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	f.asked = append(f.asked, pull)
+	if f.blocking == 0 {
+		return false
+	}
+	f.blocking--
+	return true
+}
+
+func (f *fakeFixes) Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error) {
+	blocks := f.begin(pull)
 	if f.panics {
 		panic("broken fix")
 	}
-	f.asked = append(f.asked, pull)
-	return f.outcome, f.err
+	if !blocks {
+		return f.outcome, f.err
+	}
+	select {
+	case f.started <- pull.Number:
+	case <-ctx.Done():
+	}
+	select {
+	case <-f.release:
+		return f.outcome, f.err
+	case <-ctx.Done():
+		if f.lingering != nil {
+			<-f.lingering
+		}
+		f.mutex.Lock()
+		defer f.mutex.Unlock()
+		f.cancelled++
+		return pinfix.Outcome{}, ctx.Err()
+	}
+}
+
+func (f *fakeFixes) wasCancelled() int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return f.cancelled
+}
+
+func (f *fakeFixes) numbers() []int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	var numbers []int
+	for _, pull := range f.asked {
+		numbers = append(numbers, pull.Number)
+	}
+	return numbers
+}
+
+// working runs the worker beside the test and returns what stops it and
+// waits for its end.
+func working(t *testing.T, watcher *controller.Controller) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		watcher.ProposeQueued(ctx)
+	}()
+	stop = func() {
+		cancel()
+		<-ended
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+func mustPoll(t *testing.T, watcher *controller.Controller) {
+	t.Helper()
+	if err := watcher.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFixesAreProposedOnlyForTheBotsOwnWork(t *testing.T) {
@@ -41,9 +127,12 @@ func TestFixesAreProposedOnlyForTheBotsOwnWork(t *testing.T) {
 	var logs bytes.Buffer
 	f.options.Fixes, f.options.FixRepositories = fixes, []string{"Acme/Shop"}
 	f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
+	watcher := controller.New(f.options)
+	mustPoll(t, watcher)
+	if len(fixes.asked) != 0 {
+		t.Fatalf("the poll itself asked %+v", fixes.asked)
 	}
+	watcher.ProposeWaiting(t.Context())
 	want := pinfix.Pull{Repository: repository, Number: 7, Title: "Update web to v1.2.4", HeadSHA: head, HeadBranch: "bot/web", BaseSHA: "base", BaseBranch: "main"}
 	if len(fixes.asked) != 1 || fixes.asked[0] != want {
 		t.Fatalf("asked %+v", fixes.asked)
@@ -51,11 +140,15 @@ func TestFixesAreProposedOnlyForTheBotsOwnWork(t *testing.T) {
 	if !strings.Contains(logs.String(), "proposed a fix") || !strings.Contains(logs.String(), "https://github.com/acme/shop/pull/9") {
 		t.Errorf("logs = %s", logs.String())
 	}
+	watcher.ProposeWaiting(t.Context())
+	if len(fixes.asked) != 1 {
+		t.Fatalf("asked again without a poll: %+v", fixes.asked)
+	}
 
 	f.gitHub.pushes = append([]facts.Push{{Actor: facts.Account{ID: 777, Login: "person"}, After: head}}, f.gitHub.pushes...)
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	watcher = controller.New(f.options)
+	mustPoll(t, watcher)
+	watcher.ProposeWaiting(t.Context())
 	if len(fixes.asked) != 1 {
 		t.Fatalf("a branch somebody else pushed to was carried: %+v", fixes.asked)
 	}
@@ -66,35 +159,265 @@ func TestFixesAreOffUnlessTheRepositoryIsListed(t *testing.T) {
 
 	f := newFixture(t)
 	fixes := &fakeFixes{}
-	f.options.Fixes, f.options.FixRepositories = fixes, []string{"acme/other"}
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
+	for name, listed := range map[string]struct {
+		fixes        controller.Fixes
+		repositories []string
+	}{"another repository": {fixes, []string{"acme/other"}}, "no fixes": {nil, []string{repository}}} {
+		f.options.Fixes, f.options.FixRepositories = listed.fixes, listed.repositories
+		watcher := controller.New(f.options)
+		mustPoll(t, watcher)
+		watcher.ProposeWaiting(t.Context())
+		if len(fixes.asked) != 0 {
+			t.Fatalf("%s: asked %+v", name, fixes.asked)
+		}
 	}
-	f.options.Fixes, f.options.FixRepositories = nil, []string{repository}
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(fixes.asked) != 0 {
-		t.Fatalf("asked %+v", fixes.asked)
+}
+
+func TestFixesAreProposedInTheOrderOfThePoll(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.twoPulls()
+	third := f.gitHub.pulls[0]
+	third.Number = 3
+	f.gitHub.pulls = append(f.gitHub.pulls, third)
+	fixes := &fakeFixes{}
+	f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+	watcher := controller.New(f.options)
+	mustPoll(t, watcher)
+	watcher.ProposeWaiting(t.Context())
+	if got := fixes.numbers(); !slices.Equal(got, []int{7, 9, 3}) {
+		t.Fatalf("asked for %v", got)
 	}
 }
 
 func TestAFailedFixStopsNothing(t *testing.T) {
 	t.Parallel()
 
-	for name, fixes := range map[string]*fakeFixes{"an error": {err: errors.New("no checksum file")}, "a panic": {panics: true}} {
+	for name, test := range map[string]struct {
+		fixes *fakeFixes
+		want  string
+	}{
+		"an error":             {&fakeFixes{err: errors.New("no checksum file")}, "transient=false"},
+		"an error that passes": {&fakeFixes{err: &github.StatusError{Status: http.StatusBadGateway}}, "transient=true"},
+		"a panic":              {&fakeFixes{panics: true}, "transient=false"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			f.twoPulls()
 			var logs bytes.Buffer
-			f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+			f.options.Fixes, f.options.FixRepositories = test.fixes, []string{repository}
 			f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-			if err := controller.New(f.options).Poll(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if len(f.decisions(t)) != 1 || !strings.Contains(logs.String(), "no fix proposed") {
+			watcher := controller.New(f.options)
+			mustPoll(t, watcher)
+			watcher.ProposeWaiting(t.Context())
+			if len(f.decisions(t)) != 2 || strings.Count(logs.String(), "no fix proposed") != 2 || strings.Count(logs.String(), test.want) != 2 {
 				t.Fatalf("decisions %+v, logs %s", f.decisions(t), logs.String())
 			}
+			if got := test.fixes.numbers(); !slices.Equal(got, []int{7, 9}) {
+				t.Fatalf("asked for %v", got)
+			}
 		})
+	}
+}
+
+func TestAFixThatTakesLongHoldsNeitherThePollNorTheMerge(t *testing.T) {
+	t.Parallel()
+
+	m := newMerging(t)
+	fixes := blockingFixes(1)
+	m.options.Fixes, m.options.FixRepositories = fixes, []string{repository}
+	watcher := controller.New(m.options)
+	stop := working(t, watcher)
+	mustPoll(t, watcher)
+	if number := <-fixes.started; number != 7 {
+		t.Fatalf("a fix for %d began", number)
+	}
+	if asked := m.doorstep.Asked(); len(asked) != 1 || m.requests(t) != "merged:merged" || m.latest(t).outcome != policy.Merge {
+		t.Fatalf("while the fix is worked out: asked %+v, requests %s, decision %+v", asked, m.requests(t), m.latest(t))
+	}
+	fixes.release <- struct{}{}
+	stop()
+	if got := fixes.numbers(); !slices.Equal(got, []int{7}) || fixes.wasCancelled() != 0 {
+		t.Fatalf("asked for %v, cancelled %d", got, fixes.wasCancelled())
+	}
+}
+
+func TestPollsWhileAFixIsWorkedOutAskOncePerCommit(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.twoPulls()
+	fixes := blockingFixes(3)
+	f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+	watcher := controller.New(f.options)
+	stop := working(t, watcher)
+	mustPoll(t, watcher)
+	if number := <-fixes.started; number != 7 {
+		t.Fatalf("a fix for %d began", number)
+	}
+	mustPoll(t, watcher)
+	mustPoll(t, watcher)
+	fixes.release <- struct{}{}
+	if number := <-fixes.started; number != 9 {
+		t.Fatalf("a fix for %d began", number)
+	}
+	mustPoll(t, watcher)
+	fixes.release <- struct{}{}
+	if number := <-fixes.started; number != 7 {
+		t.Fatalf("a fix for %d began after the first one ended and a poll asked again", number)
+	}
+	fixes.release <- struct{}{}
+	stop()
+	if got := fixes.numbers(); !slices.Equal(got, []int{7, 9, 7}) {
+		t.Fatalf("asked for %v", got)
+	}
+}
+
+func TestAFixThatIsNoLongerWantedLeavesTheQueue(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(t *testing.T, f *fixture){
+		"the pull request was closed": func(_ *testing.T, f *fixture) {
+			f.gitHub.pulls = slices.DeleteFunc(f.gitHub.pulls, func(pull github.PullRequest) bool { return pull.Number == 9 })
+		},
+		"a person pushed to the branch": func(_ *testing.T, f *fixture) {
+			f.gitHub.pushes = append([]facts.Push{{Actor: facts.Account{ID: 777, Login: "person"}, After: head}}, f.gitHub.pushes...)
+		},
+		"another replica has the repository": func(t *testing.T, f *fixture) {
+			t.Helper()
+			if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the lease is lost before the poll writes": func(t *testing.T, f *fixture) {
+			t.Helper()
+			f.gitHub.afterList = func() {
+				if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+		"the lease is lost during the poll": func(t *testing.T, f *fixture) {
+			t.Helper()
+			reads := f.gitHub.reads
+			f.gitHub.afterRead = func(read int, _ *github.PullRequest) {
+				if read == reads+1 {
+					if _, err := f.pool.Exec(t.Context(), `UPDATE leases SET owner = 'other'`); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.twoPulls()
+			fixes := blockingFixes(1)
+			f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+			watcher := controller.New(f.options)
+			stop := working(t, watcher)
+			mustPoll(t, watcher)
+			if number := <-fixes.started; number != 7 {
+				t.Fatalf("a fix for %d began", number)
+			}
+			change(t, f)
+			_ = watcher.Poll(t.Context())
+			fixes.release <- struct{}{}
+			stop()
+			watcher.ProposeWaiting(t.Context())
+			if got := fixes.numbers(); !slices.Equal(got, []int{7}) || fixes.wasCancelled() != 0 {
+				t.Fatalf("asked for %v, cancelled %d", got, fixes.wasCancelled())
+			}
+		})
+	}
+}
+
+func TestAFixWaitsNoLongerThanALeaseLasts(t *testing.T) {
+	t.Parallel()
+
+	const interval = time.Minute
+	lease := interval + controller.LeaseReserve
+	for name, test := range map[string]struct {
+		polls   []time.Duration
+		at      time.Duration
+		failing bool
+		asked   int
+	}{
+		"at once":                                {polls: []time.Duration{0}, asked: 1},
+		"as old as a lease":                      {polls: []time.Duration{0}, at: lease, asked: 1},
+		"older than a lease":                     {polls: []time.Duration{0}, at: lease + time.Second},
+		"confirmed again by a later poll":        {polls: []time.Duration{0, 8 * time.Minute}, at: 8*time.Minute + lease, asked: 1},
+		"older than a lease after the last poll": {polls: []time.Duration{0, 8 * time.Minute}, at: 8*time.Minute + lease + time.Second},
+		"left over after polls that failed":      {polls: []time.Duration{0, lease + time.Second}, at: lease + time.Second, failing: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			fixes := &fakeFixes{}
+			var logs bytes.Buffer
+			var passed time.Duration
+			start := time.Now()
+			f.options.Fixes, f.options.FixRepositories, f.options.Interval = fixes, []string{repository}, interval
+			f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			f.options.Now = func() time.Time { return start.Add(passed) }
+			watcher := controller.New(f.options)
+			for index, at := range test.polls {
+				passed = at
+				if index > 0 && test.failing {
+					f.gitHub.failures["list"] = errDown
+				}
+				if err := watcher.Poll(t.Context()); (err != nil) != (index > 0 && test.failing) {
+					t.Fatalf("poll %d: %v", index, err)
+				}
+			}
+			passed = test.at
+			watcher.ProposeWaiting(t.Context())
+			if len(fixes.asked) != test.asked || strings.Contains(logs.String(), "fix left out") != (test.asked == 0) || strings.Contains(logs.String(), "no fix proposed") {
+				t.Fatalf("asked %+v, logs %s", fixes.asked, logs.String())
+			}
+			watcher.ProposeWaiting(t.Context())
+			if len(fixes.asked) != test.asked {
+				t.Fatalf("a job that was left out came back: %+v", fixes.asked)
+			}
+		})
+	}
+}
+
+func TestRunEndsWhileAFixIsWorkedOut(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fixes := blockingFixes(1)
+	fixes.lingering = make(chan struct{})
+	var log lockedLog
+	f.options.Fixes, f.options.FixRepositories, f.options.Interval = fixes, []string{repository}, time.Hour
+	f.options.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		controller.New(f.options).Run(ctx)
+	}()
+	<-fixes.started
+	cancel()
+	select {
+	case <-ended:
+		t.Fatal("Run ended while a fix was still worked out")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(fixes.lingering)
+	<-ended
+	var leases int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM leases`).Scan(&leases); err != nil || leases != 0 {
+		t.Errorf("%d leases are left, %v", leases, err)
+	}
+	if text := log.text.String(); fixes.wasCancelled() != 1 || strings.Contains(text, "no fix proposed") || strings.Contains(text, "level=WARN") {
+		t.Errorf("cancelled %d, log:\n%s", fixes.wasCancelled(), text)
+	}
+	if err := f.database.Release(t.Context(), store.Lease{Name: store.RepositoryLease + repository, Owner: f.options.Owner}); err != nil {
+		t.Errorf("release after the end: %v", err)
 	}
 }

@@ -8,8 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -62,6 +61,7 @@ type Reviews interface {
 }
 
 // Fixes opens pull requests that fix an update, beside the update bot's own.
+// Propose is called beside the polls, for one pull request at a time.
 type Fixes interface {
 	Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error)
 }
@@ -69,7 +69,10 @@ type Fixes interface {
 // Options configure a Controller. Enrichers may be empty and Reviews may be
 // nil. Without Modules, changes of Go modules go to a person. Without Merging
 // nothing is ever merged. Without Fixes, or for repositories not in
-// FixRepositories, no fix is proposed.
+// FixRepositories, no fix is proposed. Fixes are worked off beside the polls
+// by Run, so that neither a decision nor a merge waits for one.
+// PinRules only word the reason for a version whose checksums stayed, also
+// when no fix is proposed.
 type Options struct {
 	GitHub          GitHub
 	Releases        Releases
@@ -82,6 +85,7 @@ type Options struct {
 	Merging         *Merging
 	Fixes           Fixes
 	FixRepositories []string
+	PinRules        map[string][]pinfix.Rule
 	Enrichers       []Enricher
 	Repositories    []string
 	Interval        time.Duration
@@ -95,10 +99,12 @@ type Options struct {
 }
 
 // Controller runs the polling loop. It remembers which pull requests are
-// broken in case their hold could not be recorded.
+// broken in case their hold could not be recorded, and which wait for a fix
+// to be proposed.
 type Controller struct {
 	options  Options
 	panics   *guard.Journal
+	fixQueue *fixQueue
 	broken   map[string]bool
 	gatherer gatherer
 	measured measurements
@@ -118,12 +124,13 @@ type measurements struct {
 func New(options Options) *Controller {
 	registry := options.Metrics
 	return &Controller{
-		options: options,
-		panics:  guard.NewJournal(options.Logger),
-		broken:  map[string]bool{},
+		options:  options,
+		panics:   guard.NewJournal(options.Logger),
+		fixQueue: newFixQueue(),
+		broken:   map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store,
-			enrichers: options.Enrichers, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
+			enrichers: options.Enrichers, pinRules: options.PinRules, logger: options.Logger, now: options.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 		},
 		measured: measurements{
 			polls:     registry.NewCounter("peephole_polls_total", "Polls of a repository by result.", "repository", "result"),
@@ -137,8 +144,11 @@ func New(options Options) *Controller {
 	}
 }
 
-// Run polls until ctx ends. After GitHub's rate limit is reached it waits for the reset.
+// Run polls until ctx ends, and proposes fixes beside the polls. After
+// GitHub's rate limit is reached it waits for the reset.
 func (c *Controller) Run(ctx context.Context) {
+	var proposing sync.WaitGroup
+	proposing.Go(func() { c.proposeQueued(ctx) })
 	for {
 		pause := c.options.Interval
 		var limited *github.RateLimitError
@@ -149,6 +159,7 @@ func (c *Controller) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			proposing.Wait()
 			c.releaseAll(ctx)
 			return
 		case <-timer.C:
@@ -244,10 +255,14 @@ func pollOutcome(err error) string {
 }
 
 func (c *Controller) acquire(ctx context.Context, repository string) (store.Lease, bool, error) {
-	return c.options.Store.Acquire(ctx, store.RepositoryLease+repository, c.options.Owner, c.options.Interval+leaseReserve)
+	return c.options.Store.Acquire(ctx, store.RepositoryLease+repository, c.options.Owner, c.leaseDuration())
 }
 
-func (c *Controller) pollRepository(ctx context.Context, repository string) (string, error) {
+func (c *Controller) leaseDuration() time.Duration {
+	return c.options.Interval + leaseReserve
+}
+
+func (c *Controller) pollRepository(ctx context.Context, repository string) (result string, err error) {
 	lease, held, err := c.acquire(ctx, repository)
 	if err != nil || !held {
 		c.forget(repository)
@@ -258,6 +273,11 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	if !held {
 		return resultElsewhere, nil
 	}
+	defer func() {
+		if errors.Is(err, store.ErrLeaseLost) {
+			c.forget(repository)
+		}
+	}()
 	pulls, err := c.options.GitHub.OpenPullRequests(ctx, repository)
 	if err != nil {
 		return resultFailed, err
@@ -282,6 +302,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 	}
 	counts := map[policy.Outcome]int{policy.Merge: 0, policy.Hold: 0, policy.NeedsPerson: 0}
 	silent, isCounted := 0, true
+	var awaitingFix []int
 	var failures []error
 	if settling != nil {
 		failures = append(failures, settling)
@@ -292,18 +313,19 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 			silent++
 		}
 		isCounted = isCounted && !made.uncounted
+		if made.awaitsFix {
+			awaitingFix = append(awaitingFix, pull.Number)
+		}
 		if err == nil {
 			counts[made.decision.Outcome]++
 			continue
 		}
 		failures = append(failures, fmt.Errorf("pull request %d: %w", pull.Number, err))
-		if errors.Is(err, store.ErrLeaseLost) {
-			c.forget(repository)
-		}
 		if mustStop(ctx, err) || errors.Is(err, store.ErrLeaseLost) {
 			return resultFailed, errors.Join(failures...)
 		}
 	}
+	c.fixQueue.keep(repository, awaitingFix)
 	for outcome, count := range counts {
 		c.measured.outcomes.Set(float64(count), repository, string(outcome))
 	}
@@ -317,8 +339,10 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (str
 }
 
 // forget ends what this replica exports about a repository that it does not
-// know to be its own. Another one may have newer values.
+// know to be its own, and the fixes it meant to propose there. Another one
+// may have newer values.
 func (c *Controller) forget(repository string) {
+	c.fixQueue.drop(repository)
 	c.measured.silent.Remove(repository)
 	for _, outcome := range []policy.Outcome{policy.Merge, policy.Hold, policy.NeedsPerson} {
 		c.measured.outcomes.Remove(repository, string(outcome))
@@ -327,7 +351,8 @@ func (c *Controller) forget(repository string) {
 
 // conclusion is a recorded decision and what is left to do about it. It is
 // silent if reviewers keep ending without a verdict. If it is uncounted,
-// nobody knows, and what was said about that before stays.
+// nobody knows, and what was said about that before stays. If it awaits a
+// fix, one is queued.
 type conclusion struct {
 	lease     store.Lease
 	notMerged int64
@@ -337,6 +362,7 @@ type conclusion struct {
 	recorded  bool
 	silent    bool
 	uncounted bool
+	awaitsFix bool
 	previous  store.Comment
 	text      comment.Text
 }
@@ -344,43 +370,21 @@ type conclusion struct {
 // examine decides on one pull request and then publishes the decision. If
 // deciding panics, the pull request is held, and an approval from before no
 // longer is the latest decision. If publishing fails, the decision stands and
-// the next poll publishes again.
+// the next poll publishes again. A fix is only queued, so the merge request
+// does not wait for it.
 func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (conclusion, error) {
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 	made, err := c.examineOnce(budget, lease, describePull(repository, listed), upstream.PollAnswerAge)
-	if err == nil {
-		c.propose(ctx, made)
-	}
-	if err != nil || made.decision.Outcome != policy.Merge || !c.merges(repository) {
+	if err != nil {
 		return made, err
 	}
-	return c.merge(ctx, lease, made, listed)
-}
-
-// propose asks for a fix of a change that only the update bot made. A fix
-// that fails is logged and stops nothing else.
-func (c *Controller) propose(ctx context.Context, made conclusion) {
-	subject := made.decision.Subject
-	if c.options.Fixes == nil || !made.decision.Carriable() || !slices.ContainsFunc(c.options.FixRepositories, func(name string) bool { return strings.EqualFold(name, subject.Repository) }) {
-		return
+	awaitsFix := c.queueFix(made)
+	if made.decision.Outcome == policy.Merge && c.merges(repository) {
+		made, err = c.merge(ctx, lease, made, listed)
 	}
-	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
-	defer cancel()
-	err := c.guarded(budget, "propose a fix for", subject, func() error {
-		outcome, err := c.options.Fixes.Propose(budget, pinfix.Pull{
-			Repository: subject.Repository, Number: subject.Number, URL: made.snapshot.URL, Title: made.snapshot.Title, HeadSHA: subject.HeadSHA,
-			HeadBranch: made.snapshot.HeadBranch, BaseSHA: made.snapshot.BaseSHA, BaseBranch: subject.BaseBranch,
-		})
-		if outcome.Pushed != "" || outcome.Opened {
-			c.options.Logger.InfoContext(budget, "proposed a fix", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA,
-				"fix", outcome.Pull.URL, "commit", outcome.Pushed, "opened", outcome.Opened)
-		}
-		return err
-	})
-	if err != nil {
-		c.options.Logger.WarnContext(ctx, "no fix proposed", "repository", subject.Repository, "number", subject.Number, "head", subject.HeadSHA, "error", err)
-	}
+	made.awaitsFix = awaitsFix
+	return made, err
 }
 
 func (c *Controller) examineOnce(ctx context.Context, lease store.Lease, known facts.Snapshot, maxAge time.Duration) (conclusion, error) {

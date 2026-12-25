@@ -104,7 +104,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	watcher := controller.New(controller.Options{
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
-		Fixes: fixes, FixRepositories: settings.FixingRepositories(),
+		Fixes: fixes, FixRepositories: settings.FixingRepositories(), PinRules: settings.Fixes.Pins,
 		Releases: releases, Modules: modules,
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
@@ -184,15 +184,15 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if err != nil {
 		return nil, err
 	}
-	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes.Pins), Branches: branches, Now: time.Now}, nil
+	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes), Branches: branches, Now: time.Now}, nil
 }
 
-func planner(gitHub *github.Client, prefix string, rules map[string][]pinfix.Rule) pinfix.Planner {
+func planner(gitHub *github.Client, prefix string, fixes config.Fixes) pinfix.Planner {
 	downloads := guardedhttp.NewClient()
 	downloads.Timeout = fixDownloadTimeout
 	return pinfix.Planner{
-		Files: gitHub, Prefix: prefix, Rules: rules,
-		Resolver: pinfix.Resolver{Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads}, Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}},
+		Files: gitHub, Prefix: prefix, Rules: fixes.Pins,
+		Resolver: pinfix.Resolver{Hosts: fixes.Hosts, Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads}, Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}},
 	}
 }
 

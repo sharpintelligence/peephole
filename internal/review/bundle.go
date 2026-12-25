@@ -175,7 +175,8 @@ type NotShown struct {
 // update or a word of it stands, and are there only if Mentions have no room
 // for them. Mounted is nil if nobody looked for such files. Rebuilt has the
 // numbers of the images, counted from 1 as in the facts, that have Contents in
-// place of release notes.
+// place of release notes. Unbuilt has the numbers of the Go modules that need
+// no release notes, because no code of them gets into the build.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -187,6 +188,7 @@ type Material struct {
 	Findings     []Finding     `json:"findings"`
 	Contents     []Content     `json:"contents"`
 	Rebuilt      []int         `json:"rebuilt,omitempty"`
+	Unbuilt      []int         `json:"unbuilt,omitempty"`
 }
 
 // Miss records a gap.
@@ -427,13 +429,16 @@ var sectionsOf = map[Question][]Section{
 // repository say, for which the settings of a container mean nothing.
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
-// promptData says with Images and Actions what kinds of update there are.
+// promptData says with Images, Actions and Modules what kinds of update there
+// are.
 type promptData struct {
 	place
+	nouns
 
 	Newer      string
 	Images     bool
 	Actions    bool
+	Modules    bool
 	Settings   bool
 	NotHere    bool
 	Fence      string
@@ -445,6 +450,7 @@ type promptData struct {
 	NotShown   string
 	Cut        bool
 	Rebuilt    string
+	Unbuilt    string
 	Looked     bool
 	Mounted    string
 	Withheld   string
@@ -457,9 +463,10 @@ type promptData struct {
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
 	data := promptData{Fence: rand.Text(), Incomplete: []string{}, Settings: !slices.Contains(withoutSettings, question), NotHere: question == Migrations}
-	isAction := func(update facts.Update) bool { return update.Datasource == facts.GitHubActions }
-	data.Actions = slices.ContainsFunc(snapshot.Updates, isAction)
-	data.Images = !data.Actions || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return !isAction(update) })
+	data.Actions = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == actionNoun })
+	data.Modules = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == moduleNoun })
+	data.Images = !data.Actions && !data.Modules || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == imageNoun })
+	data.nouns = nounsOf(data.Images, data.Actions, data.Modules)
 	var missing strings.Builder
 	miss := func(section Section, reason string) {
 		if entry := sectionNames[section] + ": " + reason; !slices.Contains(data.Incomplete, entry) {
@@ -506,7 +513,8 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
 	data.Missing, _ = fit(missing.String())
-	data.Rebuilt = describeRebuilt(material)
+	data.Rebuilt = describeNumbered(imageNoun, material.Rebuilt)
+	data.Unbuilt = describeNumbered(moduleNoun, material.Unbuilt)
 	data.Newer = describeNewer(snapshot)
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
@@ -529,12 +537,13 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	return data
 }
 
-func describeRebuilt(material Material) string {
-	var images []string
-	for _, number := range material.Rebuilt {
-		images = append(images, fmt.Sprintf("image %d", number))
+// describeNumbered names updates the way the list of updates does.
+func describeNumbered(noun string, numbers []int) string {
+	var named []string
+	for _, number := range numbers {
+		named = append(named, fmt.Sprintf("%s %d", noun, number))
 	}
-	return strings.Join(images, ", ")
+	return strings.Join(named, ", ")
 }
 
 func insideName(data promptData) string {
@@ -544,11 +553,48 @@ func insideName(data promptData) string {
 	return "what is inside the actions"
 }
 
+const (
+	imageNoun  = "image"
+	actionNoun = "action"
+	moduleNoun = "module"
+)
+
 func nounOf(update facts.Update) string {
 	if update.Datasource == facts.GitHubActions {
-		return "action"
+		return actionNoun
 	}
-	return "image"
+	if update.Datasource == facts.Go {
+		return moduleNoun
+	}
+	return imageNoun
+}
+
+// nouns is how a prompt speaks of what is updated. Images and actions come
+// first, as they did before modules were asked about.
+type nouns struct {
+	// The names it, as in "the image".
+	The string
+	// Runs says what its users do with it, as in "runs the image".
+	Runs string
+	// OnlyNames is what a line has that only pins it.
+	OnlyNames string
+	// Lists is who lists its versions.
+	Lists string
+}
+
+func nounsOf(images, actions, modules bool) nouns {
+	module := nouns{The: "the module", Runs: "uses the module", OnlyNames: "a module and its version", Lists: "the module proxy"}
+	found := nouns{The: "the action", Runs: "runs the action", OnlyNames: "an action and its commit", Lists: "the registry"}
+	switch {
+	case images:
+		found = nouns{The: "the image", Runs: "runs the image", OnlyNames: "an image, its tag or its digest", Lists: "the registry"}
+	case !actions:
+		return module
+	}
+	if modules {
+		found = nouns{The: found.The + " or " + module.The, Runs: found.Runs + " or " + module.Runs, OnlyNames: found.OnlyNames + ", or " + module.OnlyNames, Lists: found.Lists + " or " + module.Lists}
+	}
+	return found
 }
 
 func describeUpdates(snapshot facts.Snapshot) string {

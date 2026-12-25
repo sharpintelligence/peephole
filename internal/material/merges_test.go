@@ -19,6 +19,11 @@ func TestAnOldPinInNestedMergesNeedsAPerson(t *testing.T) {
 		"name in another part": {"v.yaml", "a: &a {registry: ghcr.io, repository: acme}\nb: &b {<<: *a, x: 1}\nprior: {<<: *b, name: operator, tag: 1.2.4}", reason},
 		"one level":            {"v.yaml", "a: &a {repository: ghcr.io/acme/operator}\nprior: {<<: *a, tag: 1.2.4}", "still has the old version"},
 		"the new version":      {"v.yaml", nested + "new: {<<: *b, tag: 1.2.5}", ""},
+		"escaped version":      {"v.yaml", nested + `prior: {<<: *b, tag: "1\x2e2.4"}`, reason},
+		"escaped name":         {"v.yaml", "a: &a {repository: \"ghcr.io/acme/oper\\u0061tor\"}\nb: &b {<<: *a, x: 1}\nprior: {<<: *b, tag: 1.2.4}", reason},
+		"both escaped":         {"v.yaml", "a: &a {repository: \"ghcr.io/acme/oper\\u0061tor\"}\nb: &b {<<: *a, x: 1}\nprior: {<<: *b, tag: \"1\\x2e2.4\"}", reason},
+		"version on two lines": {"v.yaml", nested + "prior:\n  <<: *b\n  tag: \"1.2\\\n    .4\"\n", reason},
+		"escaped new version":  {"v.yaml", nested + `new: {<<: *b, tag: "1\x2e2.5"}`, ""},
 		"another image":        {"v.yaml", "a: &a {repository: ghcr.io/acme/web}\nb: &b {<<: *a, x: 1}\nprior: {<<: *b, tag: 1.2.4}", ""},
 		"not YAML":             {"v.txt", nested + "prior: {<<: *b, tag: 1.2.4}", ""},
 	} {

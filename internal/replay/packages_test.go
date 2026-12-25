@@ -251,7 +251,7 @@ func TestUvInstallsWhatThePackageCasesMoveTo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			undo := exec.CommandContext(t.Context(), "git", "apply", "--reverse", diff)
+			undo := exec.CommandContext(t.Context(), "git", "apply", "--reverse", diff) //nolint:gosec // the diff is a file of this repository
 			undo.Dir = repository
 			if output, err := undo.CombinedOutput(); err != nil {
 				t.Fatalf("git apply: %v: %s", err, output)

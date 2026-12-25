@@ -26,6 +26,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/uvlock"
@@ -85,6 +86,8 @@ type recorder struct {
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
 	scans      []Scan
+	packages   *packageRecorder
+	pypi       *pypi.Client
 	failures   []error
 }
 
@@ -106,7 +109,9 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves)
+	r.packages = r.newPackageRecorder()
+	r.pypi = pypi.NewClient(&http.Client{Transport: r.packages})
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves).WithPackages(r.pypi)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -273,9 +278,6 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions; write the case by hand")
 	}
-	if request.Policy.Names(request.Repository, facts.PyPI) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return uvlock.Reads(file.Path) }) {
-		return errors.New("it changes a uv.lock file, and capture cannot record what pypi.org said; write the case by hand")
-	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
@@ -311,6 +313,9 @@ func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) err
 // made then, so its data gets the date of asOf and the difference is a gap.
 func (r *recorder) recordScans(path string) error {
 	if path == "" {
+		if r.changesOnlyPackages() {
+			return nil
+		}
 		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 		return nil
 	}
@@ -328,14 +333,21 @@ func (r *recorder) recordScans(path string) error {
 	return nil
 }
 
+// changesOnlyPackages reports whether pypi.org is asked about everything the
+// change can move, so that there is no image to scan.
+func (r *recorder) changesOnlyPackages() bool {
+	return r.policy.Names(r.document.PullRequest.Repository, facts.PyPI) && !slices.ContainsFunc(r.comparison.Files, func(file change.File) bool { return !uvlock.Reads(file.Path) })
+}
+
 // look lets production code look at the pull request through the recorder.
 func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
+	packages := &pypi.Enricher{Client: r.pypi, Now: r.moment}
 	charts := &chartimage.Enricher{Files: r, Charts: r.sofar(), Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{scanner, charts}, Logger: logger, Now: r.moment,
+		PullRequests: r, Releases: r, Policy: r.policy, Ledger: r, Enrichers: []controller.Enricher{packages, scanner, charts}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
@@ -430,6 +442,7 @@ func (r *recorder) write(directory string) error {
 	for path, content := range r.before {
 		contents[filepath.Join(BeforeName, filepath.FromSlash(path))] = []byte(content)
 	}
+	maps.Copy(contents, r.packages.files())
 	for name, content := range contents {
 		path := filepath.Join(directory, name)
 		if err := os.MkdirAll(filepath.Dir(path), caseDirectoryMode); err != nil {
@@ -502,11 +515,17 @@ func (r *recorder) BranchHead(ctx context.Context, repository, branch string) (s
 }
 
 // Resolve asks the registry and takes back what it can only have said later.
+// The answers of pypi.org are files of the case, and the packageRecorder has
+// taken back what was later before the resolver reads them.
 func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
+	r.packages.moves[update.Package] = update.NewVersion
 	release, err := r.resolver.Resolve(ctx, update, maxAge)
 	if err != nil {
 		r.failures = append(r.failures, err)
 		return release, err
+	}
+	if update.Datasource == facts.PyPI {
+		return release, nil
 	}
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if release.Content == facts.ContentDiffers {

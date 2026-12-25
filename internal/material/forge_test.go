@@ -270,3 +270,19 @@ func TestRequestsToAForgejoHostAreCounted(t *testing.T) {
 		}
 	}
 }
+
+func TestASourceIsReadWhereThePolicySaysItIs(t *testing.T) {
+	t.Parallel()
+
+	gitHub, forge := onForge(&fakeGitHub{private: map[string]bool{"acme/web": true}})
+	desk := newDesk(t, gitHub, &fakeStore{})
+	for _, source := range desk.Policy.ReleaseSources {
+		found, err := desk.Source(t.Context(), "acme/shop", source)
+		if onHost := source.Forgejo != ""; err != nil || found.Public == onHost {
+			t.Errorf("%s: %+v, %v", source.Key(), found, err)
+		}
+	}
+	if !slices.Equal(forge.requests, []string{"repository codeberg.org/acme/web"}) || len(gitHub.asked) != len(desk.Policy.ReleaseSources)-1 {
+		t.Errorf("the Forgejo host was asked %v and GitHub %v", forge.requests, gitHub.asked)
+	}
+}

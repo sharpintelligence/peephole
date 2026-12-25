@@ -64,14 +64,13 @@ func (d *Desk) SourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 type gapWording struct{ unknown, private, unreadable string }
 
 func wordingOf(update facts.Update) gapWording {
-	switch update.Datasource {
-	case facts.Go:
+	if update.Datasource == facts.Go {
 		return gapWording{unknown: moduleElsewhere, private: modulePrivate, unreadable: moduleNotReleased}
-	case facts.PyPI:
-		return gapWording{unknown: packageNotes}
-	default:
-		return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 	}
+	if update.Datasource == facts.PyPI {
+		return gapWording{unknown: packageNotes}
+	}
+	return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 }
 
 func (d *Desk) unknownSource(update facts.Update) string {

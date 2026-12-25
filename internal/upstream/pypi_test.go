@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,7 +208,7 @@ func TestLaterVersionsOfAPackageAreAskedAboutUpToALimit(t *testing.T) {
 		unlisted bool
 		asked    int
 	}{{30, false, 32}, {31, true, 2}} {
-		t.Run(fmt.Sprint(test.later), func(t *testing.T) {
+		t.Run(strconv.Itoa(test.later), func(t *testing.T) {
 			t.Parallel()
 
 			index, resolver, update := packageIndex(t)

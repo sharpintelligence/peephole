@@ -179,7 +179,7 @@ type answer struct {
 }
 
 // New starts an index that stops with the test.
-func New(t testing.TB) *Index {
+func New(t *testing.T) *Index {
 	t.Helper()
 	index := &Index{releases: map[string]Release{}, versions: map[string][]string{}, answers: map[string]answer{}}
 	index.server = httptest.NewServer(http.HandlerFunc(index.serve))

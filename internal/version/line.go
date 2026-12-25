@@ -23,6 +23,8 @@ var onlyNumbers = regexp.MustCompile(`^[vV]?\d+(?:\.\d+)*$`)
 
 var digits = regexp.MustCompile(`\d+`)
 
+var twoNumbersOrMore = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
+
 const anyNumber = "0"
 
 // line is what versions of the same release line share: how they start, how
@@ -123,9 +125,10 @@ func InLines(versions, tags []string) []string {
 // same line, written the same way and with exactly the same suffix, the highest
 // first. The line of 1.2.3 is 1.2. The line of 18.6 is 18. Nothing is newer
 // than 18.6 if a tag ends in it behind another version, such as 2.0-18.6, which
-// shows that it moves, or if a tag is written like it with exactly one number
-// more, such as 18.6.1: then NewerBeside says what is newer. A tag that is
-// written differently is never newer and shows nothing. All tags of the image
+// shows that it moves, or if a tag is written like it with more numbers. With
+// two numbers more or more, such as 18.6.2026.09.29, that shows a move too.
+// With exactly one, such as 18.6.1, NewerBeside says what is newer. A tag that
+// is written differently is never newer and shows nothing. All tags of the image
 // have to be given at once.
 func NewerInLine(current string, tags []string) []string {
 	own, from, found := lineOf(current)
@@ -251,15 +254,28 @@ func names(found []release) []string {
 // showsMove reports whether nothing is newer than a current of two numbers by
 // the list alone. A tag that ends in current behind another version shows that
 // it moves. A tag written like current with exactly one number more leaves it
-// to the content of the two, which LongerRelease is for. A longer tag that is
-// written differently, with another v or suffix, shows nothing.
+// to the content of the two, which LongerRelease is for. A tag written like
+// current with two numbers more or more shows that it moves. A longer tag that
+// is written differently, with another v or suffix, shows nothing.
 func showsMove(current string, own line, from Version, tags []string) bool {
 	if own.count != fewestComponents {
 		return false
 	}
 	return len(above(own.longer(from), from, tags)) > 0 || slices.ContainsFunc(tags, func(tag string) bool {
-		return standsBehindVersion(current, own.suffix, tag)
+		return standsBehindVersion(current, own.suffix, tag) || addsNumbers(current, own.suffix, tag)
 	})
+}
+
+// addsNumbers reports whether a tag is a current of two numbers with two
+// numbers or more behind them, such as 3.12.2026.09.29.02 for 3.12 or
+// 9.8.20260525.0-minimal for 9.8-minimal. The v in front, the two numbers and
+// the suffix are the same character by character. Such a tag is no release of
+// the line of current, and no tag with one number more, whose content would
+// be compared.
+func addsNumbers(current, suffix, tag string) bool {
+	behind, starts := strings.CutPrefix(tag, strings.TrimSuffix(current, suffix)+dot)
+	added, ends := strings.CutSuffix(behind, suffix)
+	return starts && ends && twoNumbersOrMore.MatchString(added)
 }
 
 func standsBehindVersion(current, suffix, tag string) bool {

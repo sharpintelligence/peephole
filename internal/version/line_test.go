@@ -41,7 +41,12 @@ func TestNewerInLine(t *testing.T) {
 		"longer, a pre-release":       {"3.10", []string{"3.10", "3.10.2-rc1", "3.11"}, []string{"3.11"}},
 		"longer with a word":          {"18.6", []string{"18.6.1-beta", "18.7"}, []string{"18.7"}},
 		"longer with a leading zero":  {"3.10", []string{"3.10.01", "3.11"}, []string{"3.11"}},
-		"longer by two numbers":       {"3.25", []string{"3.25.1.4", "3.26"}, []string{"3.26"}},
+		"two numbers more":            {"3.25", []string{"3.25.1.4", "3.26"}, nil},
+		"a date behind it":            {"3.12", []string{"3.12.2026.09.29.02", "3.13"}, nil},
+		"more with the suffix":        {"9.8-minimal", []string{"9.8.20260525.0-minimal", "9.9-minimal"}, nil},
+		"more with the v":             {"v3.25", []string{"v3.25.1.4", "v3.26"}, nil},
+		"more, written differently":   {"3.25", []string{"v3.25.1.4", "3.25.1.4-slim", "3.25.1.4.x", "3.25.1.4.", "3.25..1.4", "3.25.1..4", "3.25.1.4a", "3.26"}, []string{"3.26"}},
+		"more without the suffix":     {"3.25-slim", []string{"3.25.1.4", "v3.25.1.4-slim", "3.25.1.4-slim-arm64", "3.25.1.4-arm64-slim", "3.26-slim"}, []string{"3.26-slim"}},
 		"dates and an architecture":   {"3.12", []string{"3.12.2024.11.22.17-x86_64", "3.13"}, []string{"3.13"}},
 		"anything behind a dot":       {"3.12", []string{"v3.12.x", "3.12.x", "3.12.", "3.13"}, []string{"3.13"}},
 		"behind another version":      {"3.12", []string{"1-3.12", "3.13"}, nil},
@@ -81,8 +86,9 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"postgres", "18.6-alpine", "18.7-alpine"},
 		{"postgres", "18.7", ""},
 		{"postgres", "17.10", "17.12"},
-		{"lambda-python", "3.12", "3.15"},
-		{"lambda-python", "3.13", "3.15"},
+		{"lambda-python", "3.12", ""},
+		{"lambda-python", "3.13", ""},
+		{"lambda-python", "3.14", ""},
 		{"devcontainers-python", "3.12", ""},
 		{"devcontainers-python", "3.13", ""},
 		{"devcontainers-go", "1.22", ""},
@@ -93,7 +99,8 @@ func TestRecordedListsOfTags(t *testing.T) {
 		{"pause", "3.10", ""},
 		{"pause", "3.10.1", "3.10.2"},
 		{"rockylinux", "9.3", ""},
-		{"rockylinux", "9.8", "9.9"},
+		{"rockylinux", "9.8", ""},
+		{"rockylinux", "9.8-minimal", ""},
 		{"jenkins", "2.440", ""},
 		{"jenkins", "2.440-jdk21-preview", "2.442-jdk21-preview"},
 		{"jenkins", "2.440-slim-jdk21-preview", "2.442-slim-jdk21-preview"},
@@ -230,8 +237,9 @@ func recordedLists(t *testing.T) map[string][]string {
 
 // TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves asks about every tag
 // of two numbers in every recorded list and in a list of spellings. A tag
-// shows a move only if it ends in the pin behind another version or if its
-// content is compared, and never if it showed none before.
+// shows a move only if it ends in the pin behind another version, if its
+// content is compared, or if it is the pin with two numbers more or more, and
+// never if it showed none before.
 func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 	t.Parallel()
 
@@ -261,19 +269,21 @@ func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 					continue
 				case !version.ShowedMoveBefore(current, tag):
 					t.Errorf("%s:%s: %s shows a move and showed none before", list, current, tag)
-				case version.LongerRelease(current, alone) != tag && !version.StandsBehindVersion(current, tag):
+				case version.LongerRelease(current, alone) != tag && !version.StandsBehindVersion(current, tag) && !version.AddsNumbers(current, tag):
 					t.Errorf("%s:%s: %s shows a move and is of no named kind", list, current, tag)
 				}
 				moves = true
 				shown++
 			}
-			behind := slices.ContainsFunc(tags, func(tag string) bool { return version.StandsBehindVersion(current, tag) })
+			settled := slices.ContainsFunc(tags, func(tag string) bool {
+				return version.StandsBehindVersion(current, tag) || version.AddsNumbers(current, tag)
+			})
 			switch {
 			case moves != version.ShowsMove(current, tags):
 				t.Errorf("%s:%s: the list shows a move: %t, one of its tags: %t", list, current, !moves, moves)
 			case moves && len(version.NewerInLine(current, tags))+len(version.NewerWithOtherSuffixNumbers(current, tags)) > 0:
 				t.Errorf("%s:%s: it moves and has newer releases", list, current)
-			case moves && !behind && version.LongerRelease(current, tags) == "":
+			case moves && !settled && version.LongerRelease(current, tags) == "":
 				t.Errorf("%s:%s: nothing is newer and no content is compared", list, current)
 			}
 		}

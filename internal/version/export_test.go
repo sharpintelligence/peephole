@@ -15,6 +15,12 @@ func StandsBehindVersion(current, tag string) bool {
 	return found && standsBehindVersion(current, own.suffix, tag)
 }
 
+// AddsNumbers reports whether the tag is current with two numbers or more behind its own.
+func AddsNumbers(current, tag string) bool {
+	own, _, found := lineOf(current)
+	return found && addsNumbers(current, own.suffix, tag)
+}
+
 // ShowedMoveBefore is the rule that took every longer tag for proof of a move,
 // however it was written. What it did not take for proof must never become one.
 func ShowedMoveBefore(current, tag string) bool {

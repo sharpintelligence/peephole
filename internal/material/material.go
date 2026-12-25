@@ -34,6 +34,7 @@ const (
 	searchDiffers   = "the base branch changed what the reviewer was shown, so the change is reviewed again"
 	comparisonEnded = "the images were compared again with another result, so the change is reviewed again"
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
+	noUpdate        = "no update is recognised in this change, so it is not known which releases it brings"
 )
 
 // GitHub is the part of the GitHub client used here.
@@ -230,6 +231,9 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 		return review.Material{}, nil, err
 	}
 	addDiff(&material, comparison.Files)
+	if len(snapshot.Updates) == 0 {
+		material.Miss(review.NotesSection, noUpdate, "")
+	}
 	var same []facts.Update
 	var proofs []store.TagProof
 	for index, update := range snapshot.Updates {

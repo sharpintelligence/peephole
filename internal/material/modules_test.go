@@ -492,3 +492,70 @@ func TestAPackageOfPyPIHasNoNotes(t *testing.T) {
 		t.Errorf("GitHub was asked about %q", gitHub.asked)
 	}
 }
+
+const someHash = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+// TestOfTheChecksumsOnlyThoseOfTheModuleAreShown checks that what is left out
+// of go.sum is about other modules, and that go.mod still shows their versions.
+func TestOfTheChecksumsOnlyThoseOfTheModuleAreShown(t *testing.T) {
+	t.Parallel()
+
+	sum := func(path, version string) string { return path + " " + version + " " + someHash }
+	other, sibling := sum("example.org/other", "v1.2.4"), sum("github.com/acme/lib/sub", "v1.2.4")
+	old, oldFile, now := sum("github.com/acme/lib", "v1.2.4"), sum("github.com/acme/lib", "v1.2.4/go.mod"), sum("github.com/acme/lib", "v1.2.5")
+	client, fork := sum("github.com/acme/web", "v0.1.0"), sum("github.com/fork/lib", "v1.0.0")
+	text := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	module := lib("github.com/acme/lib", "v1.2.4", "v1.2.5")
+	web := image("quay.io/acme/web", "7.0.0", "7.0.1")
+	for name, test := range map[string]struct {
+		updates []facts.Update
+		sums    string
+		want    []string
+	}{
+		"the module alone":                {[]facts.Update{module}, text(other, client, old, oldFile, now, sibling, fork, other), []string{old, oldFile, now}},
+		"a line that is no checksum":      {[]facts.Update{module}, text(other, "held for the importer", old), []string{other, "held for the importer", old}},
+		"an empty line":                   {[]facts.Update{module}, text(other, old, "", now), []string{other, old, now}},
+		"beside an image with its name":   {[]facts.Update{module, web}, text(other, client, old, sibling), []string{client, old}},
+		"only the lines of other modules": {[]facts.Update{module}, text(other, sibling, fork), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			requirements := "module example.org/shop\n\nrequire (\n\tgithub.com/acme/lib v1.2.5\n\tgithub.com/acme/lib/sub v1.2.4\n\tgithub.com/fork/lib v1.0.0\n)\n"
+			files := map[string]string{"go.mod": requirements, "go.sum": test.sums, "tools/go.sum": test.sums}
+			releases := released("v1.2.5")
+			releases["acme/web@v7.0.1"] = "seven"
+			found := collect(t, &fakeGitHub{archive: pack(t, files), files: []change.File{{Path: "go.mod", Patch: "+x"}, {Path: "go.sum", Patch: "+y"}}, releases: releases}, test.updates...)
+			shown := map[string][]string{}
+			for _, line := range found.Mentions {
+				if line.Text != "" {
+					shown[line.Path] = append(shown[line.Path], strings.TrimSpace(line.Text))
+				}
+			}
+			if found.obstacles != "" || !slices.Equal(shown["go.sum"], test.want) || !slices.Equal(shown["tools/go.sum"], test.want) {
+				t.Errorf("obstacles %q, go.sum %q, tools/go.sum %q", found.obstacles, shown["go.sum"], shown["tools/go.sum"])
+			}
+			for _, required := range []string{"github.com/acme/lib v1.2.5", "github.com/acme/lib/sub v1.2.4", "github.com/fork/lib v1.0.0"} {
+				if !slices.Contains(shown["go.mod"], required) {
+					t.Errorf("go.mod does not show %q: %q", required, shown["go.mod"])
+				}
+			}
+		})
+	}
+}
+
+// TestManyChecksumsNeedNoFurtherParts has a module with a name that many others
+// share, whose lines do not fit one prompt.
+func TestManyChecksumsNeedNoFurtherParts(t *testing.T) {
+	t.Parallel()
+
+	var sums strings.Builder
+	_, _ = fmt.Fprintf(&sums, "github.com/acme/lib v1.2.4 %s\n", someHash)
+	for index := range 2000 {
+		_, _ = fmt.Fprintf(&sums, "github.com/acme/lib/service%d v1.2.4 %s\n", index, someHash)
+	}
+	found := collect(t, &fakeGitHub{archive: pack(t, map[string]string{"go.sum": sums.String()}), releases: released("v1.2.5")}, lib("github.com/acme/lib", "v1.2.4", "v1.2.5"))
+	if found.obstacles != "" || len(found.OtherLines) != 0 || len(found.Mentions) != 1 || found.Mentions[0].Line != 1 {
+		t.Errorf("obstacles %q, %d lines, %d other lines", found.obstacles, len(found.Mentions), len(found.OtherLines))
+	}
+}

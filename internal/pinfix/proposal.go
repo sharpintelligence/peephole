@@ -71,7 +71,7 @@ func RulesFor(rules map[string][]Rule, repository string) []Rule {
 
 // LeftBehind compares one modified file before and after an update and
 // returns each version that moved while every SHA-256 paired with it stayed.
-// A Dockerfile is read by Find. A YAML file is read by FindYAML, with the
+// A file that change.IsDockerfile knows is read by Find. A YAML file is read by FindYAML, with the
 // rules that name it, and only when a line the patch adds mentions a version.
 // Any other file has none. A file of more than 256 KiB before or after is
 // ErrTooLarge, unless its changed lines alone show that it has none.
@@ -86,7 +86,7 @@ func LeftBehind(name, patch string, before, after []byte, rules []Rule) ([]Stale
 			return nil, nil
 		}
 		return nil, fmt.Errorf("%s: %w: more than %d bytes", name, ErrTooLarge, maxFileBytes)
-	case Dockerfile(name):
+	case change.IsDockerfile(name):
 		return Find(name, before, after)
 	}
 	return FindYAML(name, before, after, rules)
@@ -103,7 +103,7 @@ func onlyVersionLines(name string, before, after []byte, rules []Rule) bool {
 	holds := func(line string) bool {
 		return len(rules) > 0 || strings.Contains(strings.ToLower(line), versionSuffix)
 	}
-	if Dockerfile(name) {
+	if change.IsDockerfile(name) {
 		holds = argLine.MatchString
 	}
 	for index := range current {
@@ -115,11 +115,11 @@ func onlyVersionLines(name string, before, after []byte, rules []Rule) bool {
 }
 
 func reads(name, patch string) bool {
-	return Dockerfile(name) || YAMLFile(name) && addsVersion(patch)
+	return change.IsDockerfile(name) || YAMLFile(name) && addsVersion(patch)
 }
 
 func rewrite(name string, content []byte, sums map[int]string) ([]byte, error) {
-	if Dockerfile(name) {
+	if change.IsDockerfile(name) {
 		return Rewrite(content, sums)
 	}
 	return RewriteYAML(content, sums)
@@ -268,10 +268,24 @@ func plainSource(resolution Resolution) string {
 	return safetext.Line(text, maxMessageLine)
 }
 
+func carries(number int) string {
+	return fmt.Sprintf("carries #%d unchanged", number)
+}
+
+func carriesAt(pull Pull) string {
+	return fmt.Sprintf("%s, at commit %s,", carries(pull.Number), code(pull.HeadSHA))
+}
+
+// describesAnother reports whether description is one that Body wrote for
+// another commit of pull, or before Body named the commit.
+func describesAnother(description string, pull Pull) bool {
+	return strings.Contains(description, carries(pull.Number)) && !strings.Contains(description, carriesAt(pull))
+}
+
 // Body is the description of the fix's pull request.
 func (p Proposal) Body() string {
 	var body strings.Builder
-	fmt.Fprintf(&body, "This pull request carries #%d unchanged and adds one commit that writes the SHA-256 checksums the update left at the old version.\n\n", p.Pull.Number)
+	fmt.Fprintf(&body, "This pull request %s and adds one commit that writes the SHA-256 checksums the update left at the old version.\n\n", carriesAt(p.Pull))
 	body.WriteString("| File | Line | Download | Old SHA-256 | New SHA-256 |\n| --- | --- | --- | --- | --- |\n")
 	for _, resolution := range p.Resolutions {
 		for _, evidence := range resolution.Evidence {

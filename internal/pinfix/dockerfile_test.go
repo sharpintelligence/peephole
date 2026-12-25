@@ -97,14 +97,32 @@ func TestFindAddressesOfBothVersions(t *testing.T) {
 	}
 }
 
-func TestDockerfile(t *testing.T) {
+func TestAFileIsReadAndRewrittenAsWhatItsNameSays(t *testing.T) {
 	t.Parallel()
-	for name, want := range map[string]bool{
-		"Dockerfile": true, "images/app/Dockerfile": true, "Containerfile": true, "Dockerfile.release": true, "app.Dockerfile": true,
-		"Dockerfile/README.md": false, "dockerfile.md": false, "compose.yaml": false,
+	dockerfile := "ARG V_VERSION=1\nADD --checksum=sha256:" + oldAMD64 + " https://github.com/o/r/releases/download/v${V_VERSION}/r.tgz /r.tgz\n"
+	role := "v_version: \"1\"\nv_url: https://github.com/o/r/releases/download/v{{ v_version }}/r.tgz\nv_sha256: " + oldAMD64 + "\n"
+	for name, want := range map[string]struct{ dockerfile, yaml bool }{
+		"Dockerfile": {dockerfile: true}, "build/Containerfile.release": {dockerfile: true}, "app.Dockerfile": {dockerfile: true},
+		"Dockerfile.yaml": {yaml: true}, "Containerfile.yml": {yaml: true}, "defaults/main.yml": {yaml: true}, "notes.txt": {},
 	} {
-		if got := Dockerfile(name); got != want {
-			t.Errorf("Dockerfile(%q) = %v", name, got)
+		for kind, test := range map[string]struct {
+			before, after string
+			want          bool
+		}{
+			"dockerfile": {dockerfile, strings.Replace(dockerfile, "VERSION=1", "VERSION=2", 1), want.dockerfile},
+			"yaml":       {role, strings.Replace(role, `"1"`, `"2"`, 1), want.yaml},
+		} {
+			stale, err := LeftBehind(name, "+version", []byte(test.before), []byte(test.after), nil)
+			if err != nil || (len(stale) == 1) != test.want {
+				t.Errorf("%s with the text of a %s: %+v, %v", name, kind, stale, err)
+			}
+			if !test.want {
+				continue
+			}
+			fixed, err := rewrite(name, []byte(test.after), map[int]string{stale[0].Pins[0].Line: newAMD64})
+			if err != nil || string(fixed) != strings.Replace(test.after, oldAMD64, newAMD64, 1) {
+				t.Errorf("%s rewritten to %q, %v", name, fixed, err)
+			}
 		}
 	}
 }

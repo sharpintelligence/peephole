@@ -82,20 +82,17 @@ type edit struct {
 	after  string
 }
 
-var (
-	dockerfileName = regexp.MustCompile(`^(?:(?:Dockerfile|Containerfile)(?:\..+)?|.+\.Dockerfile)$`)
-	secretMarker   = regexp.MustCompile(`(?m)ENC\[[A-Z0-9_]+,|\$ANSIBLE_VAULT;|-----BEGIN [A-Z ]+-----|^[+ -]?\s*"?sops"?:\s*\{?\s*$|kind:\s*["']?(?:Sealed)?Secret["']?\s*$|AGE-SECRET-KEY-`)
-)
+var secretMarker = regexp.MustCompile(`(?m)ENC\[[A-Z0-9_]+,|\$ANSIBLE_VAULT;|-----BEGIN [A-Z ]+-----|^[+ -]?\s*"?sops"?:\s*\{?\s*$|kind:\s*["']?(?:Sealed)?Secret["']?\s*$|AGE-SECRET-KEY-`)
 
 func readerFor(file File) (reader, bool) {
-	switch base := path.Base(file.Path); {
+	switch {
 	case file.Status != statusModified:
 		return nil, false
 	case file.Workflow:
 		return workflowReader(file.Tools), true
-	case path.Ext(base) == ".yaml", path.Ext(base) == ".yml":
-		return yamlReaderFor(base), true
-	case dockerfileName.MatchString(base):
+	case IsYAML(file.Path):
+		return yamlReaderFor(path.Base(file.Path)), true
+	case IsDockerfile(file.Path):
 		return readDockerfile, true
 	default:
 		return nil, false

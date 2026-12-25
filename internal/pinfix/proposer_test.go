@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,16 @@ type fakeBranches struct {
 	heads   int
 	retired []retirement
 	ignored bool
+
+	described []description
+}
+
+type description struct {
+	branch string
+	number int
+	mark   string
+	title  string
+	body   string
 }
 
 type retirement struct {
@@ -68,6 +79,22 @@ func (b *fakeBranches) Retire(_ context.Context, _, branch string, number int, m
 	return true, nil
 }
 
+func (b *fakeBranches) Describe(_ context.Context, _, branch string, number int, mark, title, body string) (bool, error) {
+	if err := b.fail("describe"); err != nil {
+		return false, err
+	}
+	if b.ignored {
+		return false, nil
+	}
+	b.described = append(b.described, description{branch, number, mark, title, body})
+	for index := range b.pulls {
+		if b.pulls[index].Number == number {
+			b.pulls[index].Title, b.pulls[index].Description = title, body
+		}
+	}
+	return true, nil
+}
+
 func (b *fakeBranches) Head(context.Context, string, string) (github.BranchHead, bool, error) {
 	b.heads++
 	return b.head, b.exists, b.fail("head")
@@ -82,6 +109,7 @@ func (b *fakeBranches) Push(_ context.Context, _, branch, parent string, files [
 		return "", err
 	}
 	b.pushed, b.files, b.message, b.replace = append(b.pushed, branch+"@"+parent), files, message, replace
+	b.head, b.exists = github.BranchHead{Parents: []string{parent}}, true
 	return "fixcommit", nil
 }
 
@@ -121,7 +149,7 @@ func TestProposeOpensAPullRequestBesideTheBots(t *testing.T) {
 	t.Parallel()
 	branches := &fakeBranches{}
 	outcome, err := grypeProposer(t, branches).Propose(t.Context(), grypePull())
-	if err != nil || !outcome.Opened || outcome.Pushed != "fixcommit" || outcome.Pull.Number != 48 {
+	if err != nil || !outcome.Opened || !outcome.Current || outcome.Pushed != "fixcommit" || outcome.Pull.Number != 48 {
 		t.Fatalf("outcome = %+v, %v", outcome, err)
 	}
 	if len(branches.pushed) != 1 || branches.pushed[0] != "agent/peephole/pins-47@"+pullHead || branches.replace {
@@ -147,23 +175,124 @@ func TestProposeKeepsAnOpenFixAtTheBotsCommit(t *testing.T) {
 		pushed   bool
 		replace  bool
 		opened   bool
+		ended    bool
 	}{
 		"up to date":                {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}, pulls: open}},
 		"the bot pushed again":      {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: open}, pushed: true, replace: true},
 		"the branch lost":           {branches: fakeBranches{pulls: open}, pushed: true},
 		"pushed but never opened":   {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}}, opened: true},
-		"closed by a person":        {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48}}}},
-		"merged":                    {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48, Merged: true}}}},
+		"closed by a person":        {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48}}}, ended: true},
+		"merged":                    {branches: fakeBranches{pulls: []github.ProposedPull{{Number: 48, Merged: true}}}, ended: true},
 		"a merge commit on the fix": {branches: fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead, "other"}}, pulls: open}, pushed: true, replace: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			branches := test.branches
+			branches.pulls = slices.Clone(branches.pulls)
 			outcome, err := grypeProposer(t, &branches).Propose(t.Context(), grypePull())
-			if err != nil || (len(branches.pushed) == 1) != test.pushed || branches.replace != test.replace || (len(branches.opened) == 1) != test.opened || outcome.Opened != test.opened {
+			if err != nil || (len(branches.pushed) == 1) != test.pushed || branches.replace != test.replace || (len(branches.opened) == 1) != test.opened || outcome.Opened != test.opened || outcome.Current == test.ended {
 				t.Fatalf("outcome %+v, %v; pushed %v replace %v opened %v", outcome, err, branches.pushed, branches.replace, branches.opened)
 			}
 		})
+	}
+}
+
+func grypeProposal(t *testing.T, pull Pull) Proposal {
+	t.Helper()
+	proposal, needed, err := grypeProposer(t, &fakeBranches{}).Planner.Plan(t.Context(), pull)
+	if err != nil || !needed {
+		t.Fatalf("planned %v, %v", needed, err)
+	}
+	return proposal
+}
+
+func TestProposeDescribesTheCommitItCarries(t *testing.T) {
+	t.Parallel()
+	proposal := grypeProposal(t, grypePull())
+	previous := proposal
+	previous.Pull.HeadSHA, previous.Pull.Title = "older", "Update dependency anchore/grype to v0.123.0"
+	unnamed := strings.Replace(previous.Body(), ", at commit `older`,", "", 1)
+	want := description{"agent/peephole/pins-47", 48, StaleMark, proposal.Title(), proposal.Body()}
+	for name, test := range map[string]struct {
+		title     string
+		body      string
+		parent    string
+		ignored   bool
+		pushed    bool
+		described bool
+		current   bool
+	}{
+		"rebuilt on a new commit":                        {title: previous.Title(), body: previous.Body(), parent: "older", pushed: true, described: true, current: true},
+		"rebuilt after a person changed the description": {title: "Mine", body: "My notes.", parent: "older", pushed: true, described: true, current: true},
+		"rebuilt with only the title behind":             {title: previous.Title(), body: proposal.Body(), parent: "older", pushed: true, described: true, current: true},
+		"rebuilt and described already":                  {title: proposal.Title(), body: proposal.Body(), parent: "older", pushed: true, current: true},
+		"rebuilt and closed in the meantime":             {title: previous.Title(), body: previous.Body(), parent: "older", ignored: true, pushed: true},
+		"at the commit but described for another":        {title: previous.Title(), body: previous.Body(), parent: pullHead, described: true, current: true},
+		"at the commit, described without one":           {title: previous.Title(), body: unnamed, parent: pullHead, described: true, current: true},
+		"at the commit and described":                    {title: proposal.Title(), body: proposal.Body(), parent: pullHead, current: true},
+		"at the commit with notes around it":             {title: "Mine", body: "My notes.\n\n" + proposal.Body(), parent: pullHead, current: true},
+		"at the commit in the words of a person":         {title: "Mine", body: "My notes.", parent: pullHead, current: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			branches := &fakeBranches{exists: true, head: github.BranchHead{Parents: []string{test.parent}}, ignored: test.ignored, pulls: []github.ProposedPull{{Number: 48, Title: test.title, Description: test.body, Open: true}}}
+			proposer := grypeProposer(t, branches)
+			outcome, err := proposer.Propose(t.Context(), grypePull())
+			if err != nil || (len(branches.pushed) == 1) != test.pushed || outcome.Current != test.current || outcome.Opened || outcome.Closed {
+				t.Fatalf("outcome %+v, %v; pushed %v", outcome, err, branches.pushed)
+			}
+			if !test.described {
+				if len(branches.described) != 0 {
+					t.Fatalf("described %+v", branches.described)
+				}
+				return
+			}
+			if !slices.Equal(branches.described, []description{want}) || outcome.Pull.Title != want.title || outcome.Pull.Description != want.body {
+				t.Fatalf("described %+v, outcome %+v", branches.described, outcome)
+			}
+			again, err := proposer.Propose(t.Context(), grypePull())
+			if err != nil || !again.Current || again.Pushed != "" || len(branches.described) != 1 {
+				t.Fatalf("the next poll: %+v, %v; described %d times", again, err, len(branches.described))
+			}
+		})
+	}
+}
+
+func TestProposeDescribesAgainAfterAFailure(t *testing.T) {
+	t.Parallel()
+	previous := grypeProposal(t, grypePull())
+	previous.Pull.HeadSHA = "older"
+	branches := &fakeBranches{
+		exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: []github.ProposedPull{{Number: 48, Title: previous.Title(), Description: previous.Body(), Open: true}},
+		failing: "describe", err: &github.StatusError{Status: http.StatusBadGateway},
+	}
+	proposer := grypeProposer(t, branches)
+	moment := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	proposer.Now = func() time.Time { return moment }
+	if outcome, err := proposer.Propose(t.Context(), grypePull()); err == nil || outcome.Current || outcome.Pushed == "" {
+		t.Fatalf("a failed description: %+v, %v", outcome, err)
+	}
+	branches.failing = ""
+	if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || outcome != (Outcome{}) {
+		t.Fatalf("tried again at once: %+v, %v", outcome, err)
+	}
+	moment = moment.Add(RetryTransient)
+	outcome, err := proposer.Propose(t.Context(), grypePull())
+	if err != nil || !outcome.Current || len(branches.described) != 1 || len(branches.pushed) != 1 {
+		t.Fatalf("after the wait: %+v, %v; described %d times, pushed %v", outcome, err, len(branches.described), branches.pushed)
+	}
+}
+
+func TestProposeLeavesAFixAtTheBotsCommitThatItWouldNoLongerMake(t *testing.T) {
+	t.Parallel()
+	previous := grypeProposal(t, grypePull())
+	previous.Pull.HeadSHA = "older"
+	branches := &fakeBranches{exists: true, head: github.BranchHead{Parents: []string{pullHead}}, pulls: []github.ProposedPull{{Number: 48, Description: previous.Body(), Open: true}}}
+	proposer := grypeProposer(t, branches)
+	proposer.Planner.Files = fixedFiles(t)
+	outcome, err := proposer.Propose(t.Context(), grypePull())
+	if err != nil || outcome != (Outcome{}) || len(branches.retired)+len(branches.described)+len(branches.pushed) != 0 {
+		t.Fatalf("outcome %+v, %v; branches %+v", outcome, err, branches)
 	}
 }
 
@@ -461,7 +590,7 @@ func TestProposalText(t *testing.T) {
 	}
 	body := proposal.Body()
 	for _, want := range []string{
-		"carries #47 unchanged",
+		"carries #47 unchanged, at commit `" + pullHead + "`, and adds one commit",
 		"| `Dockerfile` | 57 | [`grype_0.124.0_linux_amd64.tar.gz`](" + grypeAMD64 + ") | `" + oldAMD64 + "` | `" + newAMD64 + "` |",
 		"its Sigstore bundle verifies against `https://github.com/anchore/grype/.github/workflows/release.yaml@refs/heads/main`",
 		"GitHub's digest of the file",

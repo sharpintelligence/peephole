@@ -23,6 +23,7 @@ type Branches interface {
 	Pulls(ctx context.Context, repository, branch string) ([]github.ProposedPull, error)
 	Push(ctx context.Context, repository, branch, parent string, files []github.NewFile, message string, replace bool) (string, error)
 	Open(ctx context.Context, repository, branch, base, title, body string) (github.ProposedPull, error)
+	Describe(ctx context.Context, repository, branch string, number int, mark, title, body string) (bool, error)
 	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
 }
 
@@ -31,12 +32,15 @@ type Reader interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
 }
 
-// Outcome says what Propose did. Pull is the fix's pull request, if there is one.
+// Outcome says what Propose did. Pull is the fix's pull request, if there is
+// one. It is Current if it is open, looked after by peephole, and carries the
+// commit that Propose was asked about.
 type Outcome struct {
-	Pull   github.ProposedPull
-	Pushed string
-	Opened bool
-	Closed bool
+	Pull    github.ProposedPull
+	Pushed  string
+	Opened  bool
+	Closed  bool
+	Current bool
 }
 
 // Proposer opens a pull request with the fix for an update, on a branch of
@@ -64,7 +68,9 @@ type attempt struct {
 }
 
 // Propose works out and opens the fix for pull, or brings an open fix up to
-// the pull request's commit. An open fix is closed, with the reason in its
+// the pull request's commit, with its title and description. A description
+// that still tells of another commit, because writing it failed after the
+// branch was moved, is written again. An open fix is closed, with the reason in its
 // description, when it finds nothing to fix at that commit and the pull
 // request is still open at it. It does nothing for a pull request that needs
 // no fix, or that comes from one of peephole's own branches, or whose fix is
@@ -91,7 +97,8 @@ func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
 		return Outcome{}, err
 	}
 	upToDate := exists && len(head.Parents) == 1 && head.Parents[0] == pull.HeadSHA
-	if upToDate && outcome.Pull.Open {
+	if upToDate && outcome.Pull.Open && !describesAnother(outcome.Pull.Description, pull) {
+		outcome.Current = true
 		return outcome, nil
 	}
 	return p.writeOnce(ctx, key, func() (Outcome, error) { return p.write(ctx, pull, outcome, exists, upToDate) })
@@ -122,7 +129,7 @@ func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists
 	switch {
 	case err != nil:
 		return Outcome{}, err
-	case !needed && outcome.Pull.Open:
+	case !needed && outcome.Pull.Open && !upToDate:
 		return p.closeOutdated(ctx, pull, outcome)
 	case !needed:
 		return Outcome{}, nil
@@ -133,9 +140,24 @@ func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists
 		}
 	}
 	if outcome.Pull.Open {
-		return outcome, nil
+		return p.describe(ctx, outcome, proposal)
 	}
 	return p.open(ctx, outcome, proposal)
+}
+
+// describe gives an open fix the title and description of proposal. A fix
+// that was closed or marked in the meantime stays as it is.
+func (p *Proposer) describe(ctx context.Context, outcome Outcome, proposal Proposal) (Outcome, error) {
+	title, body := proposal.Title(), proposal.Body()
+	if outcome.Pull.Title != title || outcome.Pull.Description != body {
+		described, err := p.Branches.Describe(ctx, proposal.Pull.Repository, proposal.Branch, outcome.Pull.Number, StaleMark, title, body)
+		if err != nil || !described {
+			return outcome, err
+		}
+		outcome.Pull.Title, outcome.Pull.Description = title, body
+	}
+	outcome.Current = true
+	return outcome, nil
 }
 
 func (p *Proposer) open(ctx context.Context, outcome Outcome, proposal Proposal) (Outcome, error) {
@@ -143,7 +165,7 @@ func (p *Proposer) open(ctx context.Context, outcome Outcome, proposal Proposal)
 	if err != nil {
 		return outcome, err
 	}
-	outcome.Pull, outcome.Opened = opened, true
+	outcome.Pull, outcome.Opened, outcome.Current = opened, true, true
 	return outcome, nil
 }
 

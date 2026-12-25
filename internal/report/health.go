@@ -15,6 +15,7 @@ const (
 	minimumHourCoverage = 0.97
 	maximumGapHours     = 3
 	staleAfterPolls     = 3
+	pollAllowance       = 10 * time.Minute
 	percent             = 100
 )
 
@@ -119,12 +120,17 @@ func judgePolls(verdict *judgement, options Options, polls store.PollHealth, asO
 	if total := polls.Successes + failures; total > 0 && float64(polls.Successes) < minimumSuccessRate*float64(total) {
 		verdict.note(NotHealthy, "only %.0f%% of the polls of %s succeeded, below %.0f%%", percent*float64(polls.Successes)/float64(total), repository, percent*minimumSuccessRate)
 	}
-	if float64(polls.HoursWithSuccess) < minimumHourCoverage*float64(polls.WindowHours) {
+	if float64(polls.HoursWithSuccess) < minimumHourCoverage*float64(expectedHours(polls.WindowHours, options.PollInterval)) {
 		verdict.note(NotHealthy, "%s had a successful poll in only %d of %d hours", repository, polls.HoursWithSuccess, polls.WindowHours)
 	}
 	if polls.LongestGapHours > maximumGapHours {
 		verdict.note(NotHealthy, "%s had no successful poll for %d hours in a row, more than %d", repository, polls.LongestGapHours, maximumGapHours)
 	}
+}
+
+func expectedHours(window int, interval time.Duration) int {
+	polls := time.Duration(window) * time.Hour / (interval + pollAllowance)
+	return min(window, int(polls))
 }
 
 func judgeDelivery(ctx context.Context, verdict *judgement, options Options, period Period, firstPoll *time.Time) {

@@ -285,7 +285,7 @@ func (d HTTPDownloads) read(ctx context.Context, address string, consume func(io
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("answered %d", response.StatusCode)
+		return &DownloadStatusError{Status: response.StatusCode}
 	}
 	return consume(response.Body)
 }

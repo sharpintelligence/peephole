@@ -1,0 +1,10 @@
+images:
+  source: &source
+    repository: ghcr.io/acme-example/steward
+  defaults: &defaults
+    <<: *source
+    pullPolicy: IfNotPresent
+steward:
+  image:
+    <<: *defaults
+    tag: "v2\x2e6.0"

@@ -223,7 +223,7 @@ func TestAProbePutsTheFileBack(t *testing.T) {
 			if file := takenAway(t, directory); file != "" {
 				t.Errorf("%s was not put back", file)
 			}
-			content, err := os.ReadFile(filepath.Join(directory, unreadFile))
+			content, err := fs.ReadFile(os.DirFS(directory), unreadFile)
 			if err != nil || string(content) != probed[unreadFile] {
 				t.Errorf("content = %q, error = %v", content, err)
 			}

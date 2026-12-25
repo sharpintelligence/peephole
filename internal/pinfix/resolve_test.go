@@ -1,6 +1,7 @@
 package pinfix
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,6 +167,18 @@ func TestPlanTheFixThatWasMadeByHandForGrype(t *testing.T) {
 	evidence := proposal.Resolutions[0].Evidence
 	if len(evidence) != 2 || evidence[0].Signer == nil || !evidence[0].GitHubDigest || evidence[1].New != newARM64 {
 		t.Fatalf("evidence = %+v", evidence)
+	}
+}
+
+func TestPlanRefusesAFileOverTheLimit(t *testing.T) {
+	t.Parallel()
+	files := grypeFiles(t)
+	for name, content := range files.files {
+		files.files[name] = append(content, bytes.Repeat([]byte("#"), maxFileBytes)...)
+	}
+	proposal, needed, err := Planner{Files: files, Resolver: grypeResolver(t)}.Plan(t.Context(), grypePull())
+	if !errors.Is(err, ErrTooLarge) || needed || len(proposal.Changes) != 0 || !strings.Contains(err.Error(), "Dockerfile") {
+		t.Fatalf("needed %v, proposal %+v, %v", needed, proposal, err)
 	}
 }
 

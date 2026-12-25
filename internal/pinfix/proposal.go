@@ -1,7 +1,9 @@
 package pinfix
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -20,7 +22,11 @@ const (
 	valueLimit     = 200
 	titleSuffix    = ", with its checksums"
 	maxMessageLine = 1000
+	maxFileBytes   = 256 << 10
 )
+
+// ErrTooLarge means that a file is larger than peephole reads for checksums.
+var ErrTooLarge = errors.New("the file is too large to look for checksums in")
 
 // Pull is the update bot's pull request that a fix would carry.
 type Pull struct {
@@ -67,11 +73,16 @@ func RulesFor(rules map[string][]Rule, repository string) []Rule {
 // returns each version that moved while every SHA-256 paired with it stayed.
 // A Dockerfile is read by Find. A YAML file is read by FindYAML, with the
 // rules that name it, and only when a line the patch adds mentions a version.
-// Any other file has none.
+// Any other file has none, and neither has one with lines added or removed. A
+// file of more than 256 KiB before or after is ErrTooLarge.
 func LeftBehind(name, patch string, before, after []byte, rules []Rule) ([]Stale, error) {
 	switch {
 	case !reads(name, patch):
 		return nil, nil
+	case bytes.Count(before, []byte(lineBreak)) != bytes.Count(after, []byte(lineBreak)):
+		return nil, nil
+	case max(len(before), len(after)) > maxFileBytes:
+		return nil, fmt.Errorf("%s: %w: more than %d bytes", name, ErrTooLarge, maxFileBytes)
 	case Dockerfile(name):
 		return Find(name, before, after)
 	}
@@ -113,7 +124,8 @@ func Branch(prefix string, number int) string {
 
 // Plan finds the checksums the pull request left behind and resolves them.
 // It reports false if there are none. A pin that cannot be resolved is an
-// error, because a partial fix would fail as well.
+// error, because a partial fix would fail as well, and so is a file that
+// LeftBehind refuses to read.
 func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
 	comparison, err := p.Files.Compare(ctx, pull.Repository, pull.BaseSHA, pull.HeadSHA)
 	if err != nil {

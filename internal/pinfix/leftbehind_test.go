@@ -69,6 +69,39 @@ func TestLeftBehindReportsWhatItCannotPlace(t *testing.T) {
 	}
 }
 
+func TestLeftBehindReadsNoFileOverTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 256 << 10
+	dockerfile := func(version string) string {
+		return "ARG TOOL_VERSION=" + version + "\nADD --checksum=sha256:" + oldAMD64 + " https://github.com/acme/tool/releases/download/v$TOOL_VERSION/tool /tool\n"
+	}
+	role := func(version string) string {
+		return "tool_version: " + version + "\ntool_url: https://github.com/acme/tool/releases/download/v{{ tool_version }}/tool\ntool_sha256: " + oldAMD64 + "\n"
+	}
+	padded := func(text string, size int) string { return text + "#" + strings.Repeat("x", size-len(text)-1) }
+	for file, text := range map[string]func(string) string{"Dockerfile": dockerfile, "role.yml": role} {
+		for name, test := range map[string]struct {
+			before, after string
+			found         int
+			err           error
+		}{
+			"as large as is read":                 {before: padded(text("1"), limit), after: padded(text("2"), limit), found: 1},
+			"larger than is read":                 {before: padded(text("1"), limit+1), after: padded(text("2"), limit+1), err: ErrTooLarge},
+			"larger than is read before":          {before: padded(text("1"), limit+1), after: padded(text("2"), limit), err: ErrTooLarge},
+			"larger than is read after":           {before: padded(text("1"), limit), after: padded(text("2"), limit+1), err: ErrTooLarge},
+			"larger than is read, with new lines": {before: padded(text("1"), limit+1), after: padded(text("2")+"\n", limit+1)},
+		} {
+			t.Run(file+" "+name, func(t *testing.T) {
+				t.Parallel()
+				found, err := LeftBehind(file, "+version", []byte(test.before), []byte(test.after), nil)
+				if len(found) != test.found || !errors.Is(err, test.err) {
+					t.Fatalf("found %d, %v", len(found), err)
+				}
+			})
+		}
+	}
+}
+
 func TestRulesForARepositoryWhateverItsCase(t *testing.T) {
 	t.Parallel()
 	first, second := grypeRule(), grypeRule()
@@ -155,7 +188,7 @@ func TestLeftBehindIsBoundedByTheFile(t *testing.T) {
 		return fmt.Sprintf("tool%d_version: 1\ntool%d_url: https://github.com/acme/tool/releases/download/v{{ tool%d_version }}/tool\ntool%d_sha256: %s\n", index, index, index, index, oldAMD64)
 	}
 	stages := "ARG TOOL_VERSION=1\nFROM a\nARG TOOL_VERSION=1\nFROM b\nARG TOOL_VERSION=1\n" + add("v${TOOL_VERSION}/tool")
-	repeated := repeat(3000, func(int) string { return "ARG TOOL_VERSION=1\n" }) + repeat(3000, func(index int) string { return add(fmt.Sprintf("v$TOOL_VERSION/tool-%d", index)) })
+	repeated := repeat(1200, func(int) string { return "ARG TOOL_VERSION=1\n" }) + repeat(1200, func(index int) string { return add(fmt.Sprintf("v$TOOL_VERSION/tool-%d", index)) })
 	both := "ARG A_VERSION=1\nARG B_VERSION=1\n" + add("v$A_VERSION/$B_VERSION/${A_VERSION}") + add("v$B_VERSION/tool")
 	swollen := "ARG TOOL_VERSION=1\n" + add(strings.Repeat("$TOOL_VERSION", 2000))
 	exact := "ARG TOOL_VERSION=1\n" + add(strings.Repeat("$TOOL_VERSION", 2))
@@ -175,16 +208,16 @@ func TestLeftBehindIsBoundedByTheFile(t *testing.T) {
 		pins         []int
 		unplaced     bool
 	}{
-		"an argument declared in three stages":      {file: "Dockerfile", before: stages, move: moveAll, pins: []int{1}},
-		"thousands of repeated arguments and lines": {file: "Dockerfile", before: repeated, move: moveAll, pins: []int{3000}},
-		"a line that names two arguments":           {file: "Dockerfile", before: both, move: moveAll, pins: []int{1, 2}},
-		"as many arguments as are read":             {file: "Dockerfile", before: repeat(25, argument) + repeat(25, download), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
-		"more arguments than are read":              {file: "Dockerfile", before: repeat(26, argument) + repeat(26, download), move: moveAll, unplaced: true},
-		"as many keys as are read":                  {file: "role.yml", before: repeat(25, key), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
-		"more keys than are read":                   {file: "role.yml", before: repeat(26, key), move: moveAll, unplaced: true},
-		"an address as long as is read":             {file: "Dockerfile", before: exact, move: grow((4096 - addressBefore) / 2), pins: []int{1}},
-		"an address longer than is read":            {file: "Dockerfile", before: exact, move: grow((4096-addressBefore)/2 + 1), unplaced: true},
-		"an argument that swells its address":       {file: "Dockerfile", before: swollen, move: grow(1 << 16), unplaced: true},
+		"an argument declared in three stages": {file: "Dockerfile", before: stages, move: moveAll, pins: []int{1}},
+		"many repeated arguments and lines":    {file: "Dockerfile", before: repeated, move: moveAll, pins: []int{1200}},
+		"a line that names two arguments":      {file: "Dockerfile", before: both, move: moveAll, pins: []int{1, 2}},
+		"as many arguments as are read":        {file: "Dockerfile", before: repeat(25, argument) + repeat(25, download), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
+		"more arguments than are read":         {file: "Dockerfile", before: repeat(26, argument) + repeat(26, download), move: moveAll, unplaced: true},
+		"as many keys as are read":             {file: "role.yml", before: repeat(25, key), move: moveAll, pins: slices.Repeat([]int{1}, 25)},
+		"more keys than are read":              {file: "role.yml", before: repeat(26, key), move: moveAll, unplaced: true},
+		"an address as long as is read":        {file: "Dockerfile", before: exact, move: grow((4096 - addressBefore) / 2), pins: []int{1}},
+		"an address longer than is read":       {file: "Dockerfile", before: exact, move: grow((4096-addressBefore)/2 + 1), unplaced: true},
+		"an argument that swells its address":  {file: "Dockerfile", before: swollen, move: grow(1 << 16), unplaced: true},
 		"a key that swells its address": {file: "role.yml", before: role, move: func(text string) string {
 			return strings.Replace(text, ": 1\n", ": "+strings.Repeat("9", 1<<16)+"\n", 1)
 		}, unplaced: true},

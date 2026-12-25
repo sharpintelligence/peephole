@@ -34,6 +34,7 @@ func TestTransient(t *testing.T) {
 		"a signature of another kind":          {ErrUnverifiable, false},
 		"no checksum file":                     {ErrNoChecksums, false},
 		"an address that cannot be worked out": {ErrUnplaced, false},
+		"a file too large to read":             {fmt.Errorf("role.yml: %w", ErrTooLarge), false},
 		"an invalid rule":                      {ErrRule, false},
 		"a branch that is not peephole's":      {github.ErrNotOwnBranch, false},
 		"a missing release":                    {github.ErrNotFound, false},

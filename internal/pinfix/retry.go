@@ -36,7 +36,7 @@ func (e *DownloadStatusError) Is(target error) bool {
 }
 
 var refusals = []error{
-	ErrMismatch, ErrSignature, ErrUnverifiable, ErrNoChecksums, ErrUnplaced, ErrRule,
+	ErrMismatch, ErrSignature, ErrUnverifiable, ErrNoChecksums, ErrUnplaced, ErrTooLarge, ErrRule,
 	github.ErrNotOwnBranch, github.ErrNotFound, github.ErrCredentials, guardedhttp.ErrRefused,
 }
 

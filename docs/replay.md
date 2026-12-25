@@ -199,7 +199,7 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-Go modules cannot be replayed yet. If the policy has a rule for them and a case changes one, the case is refused.
+Go modules cannot be replayed yet. If the policy has a rule for them and a case changes one, the case is refused. The same holds for workflows: a case that changes one is refused if the policy has a rule for actions or for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action). Without such a rule the case is replayed, and its workflow is a change that no check reads.
 
 ## Record a case
 

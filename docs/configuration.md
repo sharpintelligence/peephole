@@ -171,6 +171,8 @@ advisories:
   max_database_age: 5d
 release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
+tool_inputs:
+  - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
 rules:
   - name: everyday images
     datasources: [docker]
@@ -196,6 +198,12 @@ rules:
     paths: [".github/workflows/*"]
     kinds: [patch, minor]
     soak: 7d
+  - name: tools that actions install
+    datasources: [github-releases]
+    packages: ["sigstore/cosign"]
+    paths: [".github/workflows/*"]
+    kinds: [patch, minor]
+    soak: 7d
 ```
 
 | Field | Meaning |
@@ -204,19 +212,21 @@ rules:
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `ignored_statuses` | Optional, off by default. Commit statuses that do not hold a pull request while they are pending, each with its exact `context` and the account in `set_by` (`id` is compared, `login` is for people) that must have set it. Failed still holds, and so does the same context set by another account. A required check can never be listed. See [checks](architecture.md#checks). |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths, images and modules that should always go to a person in your installation. |
-| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions), and the advisories of [a tool's repository](architecture.md#a-tool-version-passed-to-an-action), are asked at every check, so for them it is the time since they were asked, not since they last changed. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
+| `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, or its publisher builds it apart from the tags with one number more, such as `3.12.4`, so that it never serves their content. Nothing counts as newer for such a tag then, and the registry is not asked for the content of the tag with one number more. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
-A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module or action changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
+A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module, action or tool version changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-Rules can only allow updates of container images pinned by tag and digest, of Go modules, and of GitHub Actions pinned by commit. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
+Rules can only allow updates of container images pinned by tag and digest, of Go modules, of GitHub Actions pinned by commit, and of the version of a tool that a workflow passes to such an action in an input that `tool_inputs` names. Other package manifests and lock files, chart versions and every other change go to a person, because no check covers them yet; see [what can be approved](architecture.md#what-can-be-approved).
 
-- `datasources`: `docker` for images, `go` for Go modules and `github-actions` for actions. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
+- `datasources`: `docker` for images, `go` for Go modules, `github-actions` for actions and `github-releases` for [tool versions passed to actions](#tool-versions-passed-to-actions). Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
 - [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. A rule also decides about the actions that an allowed action [pins inside](architecture.md#pins-inside-a-composite-action): when `acme/tools` moves its pin of `other/attest`, a rule must allow `other/attest` too, with its own kinds and soak, or the update needs a person. The `paths` of that rule are matched against the workflows that use the action around it, and all of them must match: the workflows of every updated action that moves this pin, and those that name the inner action in a step of their own. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
+- [Tool versions](#tool-versions-passed-to-actions) are off until a rule names `github-releases` and `tool_inputs` lists the input. The package is the repository of the tool, such as `sigstore/cosign`. With such a rule peephole reads the workflows of the repository, so an action that moves in the same file is then refused with `not-allowed` unless a rule for `github-actions` allows it, where it was refused with `workflow-change` before. It needs a person either way. The kind `digest` never applies.
 - For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules is not on `github.com` or publishes no GitHub releases, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag. A patch release of an image whose suffix has a number that rises with it, such as `1.2.3-alpine3.22` to `1.2.4-alpine3.23` or `1.2.3-ls43` to `1.2.4-ls50`, counts as `minor`, unless that number is a build revision such as `-r5`; see [is it newer](architecture.md#is-it-newer).
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
@@ -294,6 +304,44 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 Forgejo is the only kind of server this is tested with and supported for. peephole does not check what kind of server answers, so a Gitea server named under `forgejo` is asked the same way, but that is not tested and not supported. Release notes that a project keeps on a web page or in the text of its tags are not read.
 
 For a new digest under a tag that names no full version, such as `ubuntu:24.04`, `debian:trixie-slim` or `nonroot`, [the two images are compared](scanning.md#new-content-under-the-same-tag), and a person is needed if newer packages of the same distribution release do not explain every difference. If the source has release notes for every version such a tag can mean, the reviewer gets those instead.
+
+### Tool versions passed to actions
+
+Many workflows install a program through an action and name its version in an input:
+
+```yaml
+- uses: sigstore/cosign-installer@<full commit hash> # v4.1.2
+  with:
+    cosign-release: v3.1.7
+```
+
+Nothing in the workflow says which repository releases that program, so you say it:
+
+```yaml
+tool_inputs:
+  - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
+  - {action: jdx/mise-action, input: version, repository: jdx/mise}
+  - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
+  - {action: anchore/sbom-action, input: syft-version, repository: anchore/syft}
+  - {action: acme/setup-cli, input: version, repository: acme/cli, release_tag: "cli/{version}"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `action` | What stands before the `@` in `uses`, in full: `sigstore/cosign-installer`, or `owner/name/path` for an action in a directory. No pattern and no version. Case does not matter. |
+| `input` | The name of one input of that action. Case does not matter. Each input of an action once. |
+| `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the tool |
+| `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default. `{version}` stands for the value of the input without a `v` in front, so `v3.1.7` and `3.1.7` both mean the tag `v3.1.7`. Write `"{version}"` for a repository whose tags have no `v`. One repository has one pattern. |
+
+peephole asks for the release with exactly that tag and tries no other spelling. Without a release under it the update is held with `release-missing`.
+
+**The tie between the input and the repository is believed because you wrote it.** peephole does not check that the action downloads from that repository, or that the input means a version of it at all. Read the action's documentation before you add an entry, and name only an input whose value the action uses as the version of exactly this tool. Nothing in a pull request can add an entry: a comment for the update bot or the bot's description is never read for this.
+
+An entry does nothing without a rule that names `github-releases`. What is then read, what is asked and what stays unseen is described under [a tool version passed to an action](architecture.md#a-tool-version-passed-to-an-action). Release notes are read from the same repository, with the limits [above](#release-sources): more than 12 releases between the old and the new version go to a person.
+
+Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Holds stay. `config validate` does not ask GitHub whether the repositories exist.
+
+**A tool that releases almost daily mostly still needs a person.** Its release is usually [followed by the next one within 72 hours](architecture.md#is-there-a-newer-release-already), which is refused with `quickly-replaced`, and more than 12 releases often lie between two updates. Let your update bot wait before it proposes a release of such a tool, with a minimum release age of a few days, and set [`update_bot_waits`](#policyyaml) to match.
 
 Go modules have no setting here, and `release_sources` is for images only. The release notes of a module whose path begins with `github.com/owner/name` are read from that repository on GitHub, and every other module needs a person, as does an action or a module on a Forgejo server; see [Go modules](architecture.md#go-modules).
 

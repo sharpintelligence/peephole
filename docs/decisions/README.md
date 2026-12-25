@@ -17,6 +17,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md) | A pin inside a composite action is an update of its own | Accepted | 2026-12-24 |
 | [0010](0010-release-notes-from-hosts-the-policy-names.md) | Release notes come from a host other than GitHub only when the policy names it | Accepted | 2026-12-24 |
 | [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) | OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto | Accepted | 2026-12-25 |
+| [0012](0012-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action is judged by the releases of a repository the policy names | Accepted | 2026-12-25 |
 
 ## When to write one
 

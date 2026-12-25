@@ -30,6 +30,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/privatehttp"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/render"
 	"github.com/sharpintelligence/peephole/internal/rendering"
 	"github.com/sharpintelligence/peephole/internal/report"
@@ -98,7 +99,8 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 			return err
 		}
 	}
-	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithActions(actions).WithMovingTags(rules.TagMoves)
+	packages := pypi.NewClient(public)
+	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithPackages(packages).WithActions(actions).WithMovingTags(rules.TagMoves)
 	fixes, err := fixer(settings, gitHub)
 	if err != nil {
 		return err
@@ -111,6 +113,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		Enrichers: slices.Concat(
 			[]controller.Enricher{
 				&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
+				&pypi.Enricher{Client: packages, Now: time.Now},
 				definitions, &action.Advisories{Database: actions, Now: time.Now},
 				&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
 			},

@@ -35,6 +35,7 @@ const (
 	tagsTooMany    = "the source repository has too many tags to find every release"
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
+	packageNotes   = "release notes of a package from pypi.org are not collected yet, so no reviewer can be asked about it"
 
 	sameVersion   = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
 	plainContents = "; inside it the distribution release is the same, no package or program is gone and no package has a new major version"
@@ -63,10 +64,14 @@ func (d *Desk) SourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 type gapWording struct{ unknown, private, unreadable string }
 
 func wordingOf(update facts.Update) gapWording {
-	if update.Datasource == facts.Go {
+	switch update.Datasource {
+	case facts.Go:
 		return gapWording{unknown: moduleElsewhere, private: modulePrivate, unreadable: moduleNotReleased}
+	case facts.PyPI:
+		return gapWording{unknown: packageNotes}
+	default:
+		return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 	}
-	return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 }
 
 func (d *Desk) unknownSource(update facts.Update) string {
@@ -80,7 +85,8 @@ func (d *Desk) unknownSource(update facts.Update) string {
 // path names on github.com, if that is the GitHub that is asked, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
-// never used: whoever publishes the image writes them. A mapping to a Forgejo
+// never used: whoever publishes the image writes them. A package of pypi.org
+// has no source for the same reason: its publisher writes the addresses of its project. A mapping to a Forgejo
 // host is not known where no such host can be read.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {

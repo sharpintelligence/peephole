@@ -9,9 +9,11 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/pypi/pypitest"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -207,5 +209,29 @@ func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	}
 	if got := f.latest(t); got.codeOutcome != policy.Merge {
 		t.Errorf("decision = %+v", got)
+	}
+}
+
+// TestALockFileUpdateIsNotOfferedForReview runs the controller with the desk
+// that collects what a reviewer reads, which has no release notes of a package.
+func TestALockFileUpdateIsNotOfferedForReview(t *testing.T) {
+	t.Parallel()
+
+	f, _ := withLock(t, lockPolicy)
+	database := f.options.Store.(*store.Store)
+	sources := &publishers{}
+	f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "review-impossible verdict-missing" || got.codeOutcome != policy.Merge {
+		t.Errorf("decision = %+v", got)
+	}
+	offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
+	if err != nil || len(offers) != 0 || len(sources.asked) != 0 {
+		t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
+	}
+	if text := f.gitHub.comments[firstComment]; !strings.Contains(text, "release notes of a package from pypi.org are not collected yet") {
+		t.Errorf("the comment does not say why: %s", text)
 	}
 }

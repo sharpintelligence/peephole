@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -379,43 +380,36 @@ func TestCodeMustDoExactlyWhatTheCaseSays(t *testing.T) {
 func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 	t.Parallel()
 
-	modules, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "[docker]", "[docker, go]", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	actions, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "[docker]", "[docker, github-actions]", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	without, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), "acme/shop:", "acme/other:", 1)))
-	if err != nil {
-		t.Fatal(err)
+	changed := func(old, replacement string) *policy.Policy {
+		rules, err := policy.Parse([]byte(strings.Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))), old, replacement, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
 	}
 	for name, test := range map[string]struct {
 		rules            *policy.Policy
 		from             string
 		old, replacement string
+		alsoChanges      string
 		want             string
 	}{
-		"no required checks":         {without, plainCase, "why:", "why:", "names no required check for acme/shop"},
-		"line nobody is shown":       {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "README.md:3", "does not show README.md:3"},
-		"note of another question":   {syntheticPolicy(t), "companion-pin-left-behind", "deploy/steward-crds.sh:3-4", "https://github.com/acme-example/steward/releases/tag/v2.6.1", "does not show https://"},
-		"Go modules":                 {modules, "clean-image-patch", "why:", "why:", "a replay cannot judge yet"},
-		"actions":                    {actions, "clean-image-patch", "why:", "why:", "a replay cannot judge yet"},
-		"question code has answered": {syntheticPolicy(t), "clean-image-digest", "outcome: merge", "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", "not asked migrations"},
+		"no required checks":         {rules: changed("acme/shop:", "acme/other:"), from: plainCase, old: "why:", replacement: "why:", want: "names no required check for acme/shop"},
+		"line nobody is shown":       {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "README.md:3", want: "does not show README.md:3"},
+		"note of another question":   {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "https://github.com/acme-example/steward/releases/tag/v2.6.1", want: "does not show https://"},
+		"Go modules":                 {rules: changed("[docker]", "[docker, go]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: "go.mod", want: "it changes Go modules, which the policy allows and a replay cannot judge yet"},
+		"actions":                    {rules: changed("[docker]", "[docker, github-actions]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: ".github/workflows/ci.yml", want: "it changes a workflow, whose actions the policy allows and a replay cannot judge yet"},
+		"lock file of uv":            {rules: changed("[docker]", "[docker, pypi]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: "services/api/uv.lock", want: "it changes a uv.lock file, whose packages the policy allows and a replay cannot judge yet"},
+		"question code has answered": {rules: syntheticPolicy(t), from: "clean-image-digest", old: "outcome: merge", replacement: "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", want: "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
-			if test.rules == modules {
-				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/go.mod b/go.mod\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
-				write(t, filepath.Join(directory, "files/go.mod"), "b\n")
-			}
-			if test.rules == actions {
-				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n@@ -1 +1 @@\n-a\n+b\ndiff --git")
-				write(t, filepath.Join(directory, "files/.github/workflows/ci.yml"), "b\n")
+			if test.alsoChanges != "" {
+				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n@@ -1 +1 @@\n-a\n+b\ndiff --git", test.alsoChanges))
+				write(t, filepath.Join(directory, "files", test.alsoChanges), "b\n")
 			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {

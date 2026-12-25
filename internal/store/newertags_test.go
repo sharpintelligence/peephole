@@ -160,7 +160,7 @@ func TestTagsWithOtherNumbersInTheSuffixAreDatedInTheirOwnLines(t *testing.T) {
 	lines := func() map[string]string {
 		t.Helper()
 		found := map[string]string{}
-		rows, err := pool.Query(t.Context(), `SELECT package || ' ' || tag, line FROM listed_tags`)
+		rows, err := pool.Query(t.Context(), `SELECT tag, line FROM listed_tags`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestTagsWithOtherNumbersInTheSuffixAreDatedInTheirOwnLines(t *testing.T) {
 		t.Errorf("a line that was never listed says since when its tag is there: %v", first)
 	}
 	filed := lines()
-	if filed["web "+next] == filed["web "+old] || filed["web "+older] != filed["web "+old] {
+	if filed[next] == filed[old] || filed[older] != filed[old] || len(filed) != 3 {
 		t.Errorf("lines = %v", filed)
 	}
 	second := list(image(old), 7*time.Hour, older, old, next, later, latest)
@@ -206,11 +206,11 @@ func TestTagsWithOtherNumbersInTheSuffixAreDatedInTheirOwnLines(t *testing.T) {
 
 	action, module := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.3-node20"}, facts.Update{Datasource: facts.Go, Package: "example.com/web", NewVersion: "v1.2.3-r1"}
 	list(action, 0, "v1.2.3-node20", "1.2.4-node24", "v1.3.0")
-	list(module, 0, "v1.2.3-r1", "v1.2.4-r2", "v1.3.0")
+	list(module, 0, "v1.2.3-r1", "v1.2.4-r2", "v1.4.0")
 	filed = lines()
-	for _, tags := range [][]string{{"acme/tools v1.2.3-node20", "acme/tools 1.2.4-node24", "acme/tools v1.3.0"}, {"example.com/web v1.2.3-r1", "example.com/web v1.2.4-r2", "example.com/web v1.3.0"}} {
-		if own := filed["github-actions:"+tags[0]] + filed["go:"+tags[0]]; own == "" || own != filed["github-actions:"+tags[1]]+filed["go:"+tags[1]] || own != filed["github-actions:"+tags[2]]+filed["go:"+tags[2]] {
-			t.Errorf("an action or a module files a tag elsewhere than in its own line: %v", filed)
+	for _, tags := range [][]string{{"v1.2.3-node20", "1.2.4-node24", "v1.3.0"}, {"v1.2.3-r1", "v1.2.4-r2", "v1.4.0"}} {
+		if own := filed[tags[0]]; own == "" || own != filed[tags[1]] || own != filed[tags[2]] {
+			t.Errorf("an action or a module files %v elsewhere than in its own line: %v", tags, filed)
 		}
 	}
 }
@@ -251,7 +251,7 @@ func TestALineThatIsTooLongLeavesTheOthersTheirDates(t *testing.T) {
 func TestABuildThatTakesEveryNewerTagForOneOfTheLineStops(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutThem = 16
+	const newestMigrationWithoutThem = 17
 	_, databaseURL := storetest.OpenWithURL(t)
 	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutThem)
 	if err != nil {
@@ -280,7 +280,7 @@ func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 6 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 7 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, []string{"1.2.3", "1.2.4", "1.2.5"}, 0)

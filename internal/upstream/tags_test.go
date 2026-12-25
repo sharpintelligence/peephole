@@ -177,6 +177,13 @@ func TestReleasesWithOtherNumbersInTheSuffixCountAsNewerOnes(t *testing.T) {
 			t.Errorf("%d with other numbers: listed = %t, because %q, %d and %d newer, %d to remember", others, release.TagsListed, release.TagsUnlisted, len(inLine), len(beside), len(release.LineTags))
 		}
 	}
+	resolver, update := lister(t, func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"tags": ["1.2.2-alpine3.22", "1.2.4-alpine3.23"]}`)
+	})
+	update.NewVersion = "1.2.3-alpine3.22"
+	if release, _ := resolver.Resolve(t.Context(), update, 0); release.TagsListed || !strings.Contains(release.TagsUnlisted, "lacks the tag") || len(release.Newer) != 0 || release.LineTags != nil {
+		t.Errorf("a list without the served tag: %+v", release)
+	}
 }
 
 func TestTagsThatCannotBeListed(t *testing.T) {

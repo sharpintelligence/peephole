@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,13 +229,8 @@ func TestADeliveryWithoutAnAnswerIsRepeated(t *testing.T) {
 func TestPeepholeIsNotThereYet(t *testing.T) {
 	t.Parallel()
 
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	_ = listener.Close()
-	if _, log, err := deliver(t, "http://"+address, 100*time.Millisecond, hurried); err == nil || strings.Count(log, "trying again") < 2 {
+	const nobodyListens = "http://127.0.0.1:1"
+	if _, log, err := deliver(t, nobodyListens, 100*time.Millisecond, hurried); err == nil || strings.Count(log, "trying again") < 2 || !strings.Contains(log, "connection refused") {
 		t.Errorf("error = %v, log %s", err, log)
 	}
 }

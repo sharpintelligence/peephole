@@ -14,7 +14,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
-	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -98,7 +97,7 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 // notOfAnySource returns the notes whose repository is not where the policy
 // looks for the release notes of any update of the change.
 func notOfAnySource(notes []ReleaseNote, snapshot facts.Snapshot, rules *policy.Policy) []ReleaseNote {
-	desk := &material.Desk{Policy: rules}
+	desk := &material.Desk{Policy: rules, GitHubCom: true}
 	var sources []string
 	for _, update := range snapshot.Updates {
 		if source, known := desk.SourceOf(update); known {
@@ -184,24 +183,26 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if rules.Names(pull.Repository, facts.Go) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) }) {
-		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes Go modules, which the policy allows and a replay cannot judge yet")
-	}
 	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
 	}
+	modules, err := newGoClients(answers)
+	if err != nil {
+		return facts.Snapshot{}, material.Preparation{}, err
+	}
+	answers.modules, answers.asksModules = modules.releases, rules.Names(pull.Repository, facts.Go)
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Ledger: answers, Enrichers: []controller.Enricher{scanner, charts},
-		Logger: logger, Now: func() time.Time { return recorded.AsOf },
+		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers,
+		Enrichers: []controller.Enricher{modules.vulnerabilities, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
 	rules.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules}).Prepare(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules, GitHubCom: true}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
 }
 

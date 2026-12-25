@@ -3,6 +3,8 @@ update_bot: {id: 4242, login: "update-bot[bot]"}
 required_checks:
   acme/shop:
     - {name: test, app_id: 15368}
+  acme/ledger:
+    - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
 release_sources:
   - {image: docker.io/acmeexample/anvil, repository: acme-example/anvil}
@@ -13,4 +15,11 @@ rules:
     packages: ["**"]
     paths: ["**"]
     kinds: [digest, patch, minor]
+    soak: 7d
+  - name: module updates
+    repositories: [acme/ledger]
+    datasources: [go]
+    packages: ["**"]
+    paths: ["**/go.mod", "**/go.sum"]
+    kinds: [patch, minor]
     soak: 7d

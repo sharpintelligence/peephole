@@ -19,6 +19,7 @@ const (
 	BeforeName  = "before"
 	MovedName   = "moved"
 	ScansName   = "scans.json"
+	GoName      = "go"
 	filesName   = "files"
 	archiveName = "files.tar.gz"
 )
@@ -133,7 +134,9 @@ type Check struct {
 // Release is what the registry said about one version the change moves to.
 // Serves is the digest it served for the version, and Gone says what of the
 // pinned content could no longer be pulled. ApartFrom is the tag with one
-// number more whose content a version of two numbers did not serve.
+// number more whose content a version of two numbers did not serve. For a Go
+// module the files below GoName say all of that, and a Release only says what
+// peephole saw before: Package, Version, Digest and Sightings.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`

@@ -186,16 +186,11 @@ func fixer(settings *config.Config, gitHub *github.Client) (controller.Fixes, er
 	if err != nil {
 		return nil, err
 	}
-	return &pinfix.Proposer{Planner: planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes), Branches: branches, Reader: gitHub, Now: time.Now}, nil
-}
-
-func planner(gitHub *github.Client, prefix string, fixes config.Fixes) pinfix.Planner {
-	downloads := guardedhttp.NewClient()
-	downloads.Timeout = fixDownloadTimeout
-	return pinfix.Planner{
-		Files: gitHub, Prefix: prefix, Rules: fixes.Pins,
-		Resolver: pinfix.Resolver{Hosts: fixes.Hosts, Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads}, Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}},
+	planned, err := planner(gitHub, settings.Fixes.BranchPrefix, settings.Fixes)
+	if err != nil {
+		return nil, err
 	}
+	return &pinfix.Proposer{Planner: planned, Branches: branches, Reader: gitHub, Now: time.Now}, nil
 }
 
 func fixCredentials(settings *config.Config) github.Credentials {

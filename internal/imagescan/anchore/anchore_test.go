@@ -19,6 +19,9 @@ import (
 )
 
 const (
+	updateProblem = "unable to update vulnerability database: no space left on device"
+	statusProblem = "database does not exist"
+
 	debianInventory = `{"artifacts": [{"id": "1", "name": "openssl", "version": "3.0", "type": "deb", "foundBy": "dpkg"}], "distro": {"id": "debian"}, "source": {}, "descriptor": {}, "schema": {}}`
 	cleanDebian     = `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [], "distro": {"name": "debian"}}`
 	debianMatch     = `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [
@@ -49,8 +52,8 @@ esac`)
 	made.grype = made.script(t, "grype", `
 case "$1 $2" in
 "version --output") cat "$ANSWERS/grype-version" ;;
-"db update") test -f "$ANSWERS/update" ;;
-"db status") cat "$ANSWERS/status" ;;
+"db update") test -f "$ANSWERS/update" || { test "$3" = --quiet || echo "`+updateProblem+`" >&2; exit 1; } ;;
+"db status") test -f "$ANSWERS/status" || { echo "`+statusProblem+`" >&2; exit 1; }; cat "$ANSWERS/status" ;;
 *) env > "$ANSWERS/environment"; case "$1" in *probe.json) cp "$ANSWERS/probe" "$6"; cp "${1#sbom:}" "$ANSWERS/probed" ;; *) cp "$ANSWERS/matches" "$6" ;; esac ;;
 esac`)
 	return made
@@ -107,6 +110,37 @@ func TestPrepare(t *testing.T) {
 			built, err := newTools(t, test.files).scanner().Prepare(t.Context(), notBefore)
 			if !errors.Is(err, test.want) || (err == nil) == built.IsZero() {
 				t.Errorf("built %v, error %v, want %v", built, err, test.want)
+			}
+		})
+	}
+}
+
+func TestPrepareSaysWhyTheUpdateFailed(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  []string
+	}{
+		"no database": {nil, []string{updateProblem, statusProblem}},
+		"too old":     {map[string]string{"status": `{"built": "2026-04-30T00:00:00Z", "valid": true}`}, []string{updateProblem}},
+		"damaged":     {map[string]string{"status": `{"valid": false}`}, []string{updateProblem}},
+		"no answer":   {map[string]string{"status": ""}, []string{updateProblem}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newTools(t, test.files).scanner().Prepare(t.Context(), time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC))
+			if !errors.Is(err, imagescan.ErrDatabaseOutdated) {
+				t.Fatalf("error = %v, want %v", err, imagescan.ErrDatabaseOutdated)
+			}
+			rest := err.Error()
+			for _, reason := range test.want {
+				_, after, found := strings.Cut(rest, reason)
+				if !found {
+					t.Fatalf("error = %q, want %q in this order", err, test.want)
+				}
+				rest = after
 			}
 		})
 	}

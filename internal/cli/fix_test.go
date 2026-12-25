@@ -144,6 +144,14 @@ func TestPreviewFixReadsTheRulesOfAConfiguration(t *testing.T) {
 	if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, "peephole.yaml")), &stdout, &stderr, testBuild); code != cli.ExitFailure || !strings.Contains(stderr.String(), "scan.yml line 3: the release of the old version cannot be compared: read release") {
 		t.Fatalf("with the rule, the release is looked up: exit %d: %s%s", code, stdout.String(), stderr.String())
 	}
+	keys := "  keys:\n    anchore/grype: {file: " + filepath.Join(directory, "missing.asc") + ", fingerprints: [0123456789ABCDEF0123456789ABCDEF01234567]}\n"
+	if err := os.WriteFile(filepath.Join(directory, "keys.yaml"), []byte(configText(":0", server.URL, "/db", "token_file: /token")+rule+keys), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, "keys.yaml")), &stdout, &stderr, testBuild); code != cli.ExitFailure || !strings.Contains(stderr.String(), "fixes.keys: anchore/grype: ") || !strings.Contains(stderr.String(), "missing.asc") {
+		t.Fatalf("with keys in a file that is not there: exit %d: %s%s", code, stdout.String(), stderr.String())
+	}
 	for _, name := range []string{"bad.yaml", "missing.yaml"} {
 		stderr.Reset()
 		if code := cli.Run(t.Context(), append(args, "--config", filepath.Join(directory, name)), &stdout, &stderr, testBuild); code != cli.ExitFailure {

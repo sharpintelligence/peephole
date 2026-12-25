@@ -74,6 +74,31 @@ func TestAReleaseWithOtherNumbersInTheSuffixIsReplayedBehindThoseOfTheLine(t *te
 	}
 }
 
+// TestOneEntryOfThePolicyDecides replays cases that depend on one entry of the
+// policy with that entry changed, which shows that nothing else decides them.
+func TestOneEntryOfThePolicyDecides(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		old, replacement string
+		want             []policy.Code
+	}{
+		"action-pin-inside-of-a-publisher-no-rule-names": {`packages: ["acme-example/**"]`, `packages: ["**"]`, []policy.Code{}},
+		"action-pin-inside-that-is-never-approved":       {`never_approve_packages: ["acme-example/stamp-tool"]`, "never_approve_packages: []", []policy.Code{}},
+		"action-pin-inside-reached-from-two-workflows":   {`paths: [".github/workflows/build.yml"]`, `paths: [".github/workflows/*"]`, []policy.Code{}},
+		unbuiltCase: {"unbuilt_modules_need_no_rule: [acme/ledger]", "unbuilt_modules_need_no_rule: []", []policy.Code{policy.NotAllowed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rehearsal := rehearse(t, policyWith(t, test.old, test.replacement), syntheticCases, name)[0]
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) {
+				t.Errorf("codes = %v, want %v", codes, test.want)
+			}
+		})
+	}
+}
+
 func TestCodeChecksDoWhatTheSyntheticCasesSay(t *testing.T) {
 	t.Parallel()
 

@@ -1,0 +1,57 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [not-allowed]
+  why: >-
+    Two workflows use the action, so both reach the pin inside it. The rule for the action inside allows
+    it in the workflow that builds and not in the one that releases, which has more to lose. So no rule
+    allows this update, although the action that the workflows name is allowed in both.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/studio
+  number: 321
+  title: "Update acme-example/setup-kiln action to v2.3.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/setup-kiln, sha: c3270682feb40fde0adde8f56d8fc977a220e291}
+  base: {name: main, sha: 1f318fef0fb682276bb0b204da2139a9867e805e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: c3270682feb40fde0adde8f56d8fc977a220e291, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: c3270682feb40fde0adde8f56d8fc977a220e291, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: github-actions
+    package: acme-example/setup-kiln
+    version: v2.3.1
+    sightings:
+      - {digest: 6cd5dc89dc7a22f2576c764b21c69a386fdbc206, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: github-actions
+    package: acme-example/fetch-tool
+    version: v1.0.5
+    sightings:
+      - {digest: b0b55636b062908f311a60cb271ab337c33f9685, first_seen_at: 2026-04-21T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/setup-kiln
+    tag: v2.3.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/setup-kiln/releases/tag/v2.3.1
+    text: |
+      ## Changes
+
+      - Fetch kiln with fetch-tool v1.0.5.
+
+      No inputs or outputs changed.
+  - repository: acme-example/fetch-tool
+    tag: v1.0.5
+    published_at: 2026-04-20T10:00:00Z
+    url: https://github.com/acme-example/fetch-tool/releases/tag/v1.0.5
+    text: |
+      ## Bug fixes
+
+      - Try a download again when the connection is reset.
+
+      No inputs or outputs changed.

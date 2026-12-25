@@ -193,6 +193,7 @@ release_notes:
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
+| `renamed_sources` | Source repositories on GitHub that have another name by now, each with that name: `{acme/lib: acme/new-lib}`. It matters for a [Go module](#go-modules), which then needs a person. The repository of an action says it in [`full_name`](#github-actions). |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
 | `gaps` | Facts that could not be recorded as they were |
 
@@ -232,7 +233,7 @@ go/vulnerabilities/index/modules.json
 
 Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
 
-An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
+An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names. If GitHub calls that repository something else by now, name it in `renamed_sources` and leave its release notes out: peephole [does not read them](architecture.md#go-modules). `module-whose-repository-was-renamed` shows it.
 
 `cases/synthetic` has cases whose names start with `module-`. Copy one to start. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
 
@@ -289,7 +290,7 @@ actions/advisories/malware.json
 Record exactly what is asked for. A `repository.yaml`, a commit or an advisory list that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. These are asked about:
 
 - The repository of every action the change moves, with its old and its new commit.
-- The repository of every action that a composite action [pins inside](architecture.md#pins-inside-a-composite-action) and moves with the update, again with both commits. It has its own release notes and, if peephole had seen it, its own entry in `releases`.
+- The repository of every action that a composite action [pins inside](architecture.md#pins-inside-a-composite-action) and moves with the update, again with both commits. It has its own release notes and, if peephole had seen it, its own entry in `releases`. The cases whose names start with `action-pin-inside-` show one that is refused for each reason of its own.
 - Every repository that an entry of the two advisory lists names, because production asks which repository each name leads to today. One with only `id` and `default_branch` is enough. An entry counts for an action if it names its repository, or a name with the same `id`.
 
 A repository that is not public or does not exist has no directory. Name it in `private_sources`.
@@ -298,7 +299,7 @@ A repository that is not public or does not exist has no directory. Name it in `
 
 The releases and tags of such a repository have one place. Its release notes are in `release_notes` like any others, each for a release that `repository.yaml` lists with the same `published_at`, and an entry of `bare_tags` is one of its `tags` without a release. `published_at` of a release, `published_at`, `updated_at` and `withdrawn_at` of an advisory and the dates of `seen_before` may not be after `as_of`.
 
-An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak and show [a tag that moved](architecture.md#github-actions). The soak starts at the first sighting of the pinned commit, unless the pin dates the commit earlier: without an entry, the first push of the head commit by the author of the pull request, as `pushes` records it, starts the soak, so a case whose push is older than the soak does not wait with `releases: []`. The `published_at` of its release in `repository.yaml` can still delay the start. A sighting that is `missing` or has another commit, with `last_seen_at` at or after that push, takes the date of the push away, and the soak counts from the first sighting again. `action-pinned-before-peephole-looked` and `action-tag-gone-since-the-push` show both. Everything else about an action comes from the files, so no other field can be set. What peephole remembered of other tags cannot be recorded: a newer release counts from the date its publisher gives it.
+An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak and show [a tag that moved](architecture.md#github-actions). The soak starts at the first sighting of the pinned commit, unless the pin dates the commit earlier: without an entry, the first push of the head commit by the author of the pull request, as `pushes` records it, starts the soak, so a case whose push is older than the soak does not wait with `releases: []`. The `published_at` of its release in `repository.yaml` can still delay the start, as in `action-released-after-the-bot-pinned-it`. A sighting that is `missing` or has another commit, with `last_seen_at` at or after that push, takes the date of the push away, and the soak counts from the first sighting again. `action-pinned-before-peephole-looked` and `action-tag-gone-since-the-push` show both. Everything else about an action comes from the files, so no other field can be set. What peephole remembered of other tags cannot be recorded: a newer release counts from the date its publisher gives it.
 
 Under a policy without a rule for actions in the repository GitHub is asked nothing about them, so `actions/` and the entries of `releases` for actions are ignored and the workflow counts as a file that an update may not change.
 
@@ -367,7 +368,7 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
 
-What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private today was private then.
+What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private or has another name today was private or had that name then.
 
 `capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules). The same holds for a rule for `pypi` and a pull request that changes a `uv.lock` file: write the case [by hand](#python-lock-files).
 

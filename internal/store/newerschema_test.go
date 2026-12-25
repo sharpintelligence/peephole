@@ -170,6 +170,23 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 	}
 }
 
+// TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
+// shown line of a document as a source.
+func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutHeadings = 18
+	d, databaseURL := openDesk(t)
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 // waitForLock returns once someone has the lock of the migrations in this
 // mode, or waits for it.
 func waitForLock(t *testing.T, pool *pgxpool.Pool, mode string, granted bool) {

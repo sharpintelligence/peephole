@@ -148,7 +148,10 @@ func describe(update facts.Update) string {
 	if pinned := update.Release.PinnedAt; !update.Release.FirstSeenAt.IsZero() && !pinned.IsZero() && pinned.Before(update.Release.FirstSeenAt) {
 		dated = "pinned " + pinned.UTC().Format(time.DateOnly) + ", " + dated
 	}
-	if update.Release.PublishedAt != nil {
+	switch {
+	case update.Release.SoaksFromReceipt():
+		dated = "its registry received it " + update.Release.ReceivedAt.UTC().Format(time.DateOnly) + " and the soak counts from then, " + dated
+	case update.Release.PublishedAt != nil:
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}
 	if update.NotBuilt {

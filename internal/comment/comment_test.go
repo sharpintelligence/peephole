@@ -33,6 +33,9 @@ func TestRender(t *testing.T) {
 		{Datasource: facts.Container, Package: "web", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaa", NewDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbb", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen}},
 		{Datasource: facts.Go, Package: "new", NewVersion: "v1", Kind: version.Unknown},
 		{Datasource: facts.Container, Package: "base", OldVersion: "8", NewVersion: "8", OldDigest: "sha256:cccccccccccccccccccccccc", NewDigest: "sha256:dddddddddddddddddddddddd", Kind: version.Digest, Release: facts.Release{FirstSeenAt: seen, PinnedAt: published}},
+		{Datasource: facts.Container, Package: "golang", OldVersion: "1.26", NewVersion: "1.26", OldDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeee", NewDigest: "sha256:ffffffffffffffffffffffff", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: seen.AddDate(0, 0, -1), PublishedAt: &published, ReceivedAt: &published}},
+		{Datasource: facts.Container, Package: "alpine", OldVersion: "3.23", NewVersion: "3.23", OldDigest: "sha256:111111111111111111111111", NewDigest: "sha256:222222222222222222222222", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PinnedAt: published.AddDate(0, 0, -1), PublishedAt: &published, ReceivedAt: &published}},
+		{Datasource: facts.Container, Package: "acme/app", OldVersion: "2", NewVersion: "2", OldDigest: "sha256:333333333333333333333333", NewDigest: "sha256:444444444444444444444444", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, FirstSeenAt: seen, PublishedAt: &published}},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
@@ -40,7 +43,10 @@ func TestRender(t *testing.T) {
 		"- `ui` `1.2.3` to `1.2.4` (npm, patch, published 2026-04-28, not built)\n" +
 		"- `web` `sha256:aaaaaaaaaaaa` to `sha256:bbbbbbbbbbbb` (docker, digest, first seen 2026-05-01)\n" +
 		"- `new` `new` to `v1` (go, unknown, not confirmed by its registry)\n" +
-		"- `base` `sha256:cccccccccccc` to `sha256:dddddddddddd` (docker, digest, pinned 2026-04-28, first seen 2026-05-01)\n\n" +
+		"- `base` `sha256:cccccccccccc` to `sha256:dddddddddddd` (docker, digest, pinned 2026-04-28, first seen 2026-05-01)\n" +
+		"- `golang` `sha256:eeeeeeeeeeee` to `sha256:ffffffffffff` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-30, first seen 2026-05-01)\n" +
+		"- `alpine` `sha256:111111111111` to `sha256:222222222222` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-27, first seen 2026-05-01)\n" +
+		"- `acme/app` `sha256:333333333333` to `sha256:444444444444` (docker, digest, published 2026-04-28)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot).Numbered(12); got != want {

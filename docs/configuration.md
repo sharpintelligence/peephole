@@ -107,10 +107,16 @@ Builds from before this check do not have it and cannot learn it: upgrading from
 
 #### When the checksum database contradicts itself
 
-For [Go modules](architecture.md#go-modules), the table `checksum_log_heads` holds the newest signed state of the checksum database that peephole has seen, one row for each of the two keys. Everything the database says later must continue it. If it does not, every Go update is held, and the log says why in one of two ways:
+For [Go modules](architecture.md#go-modules), the table `checksum_log_heads` holds the newest signed state of the checksum database that peephole has seen, one row for each of the two keys. Everything the database says later must continue it. The database can contradict itself in two ways. Both log a record at level `ERROR` with the message `the checksum database contradicts itself` and the fields `verifier` (the key), `database`, `kind`, `version` (the one that was asked for) and `proof`, and the warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`. The `kind` says which of the two it is.
 
-- A running peephole that notices it logs one record at level `ERROR` with the message `the checksum database contradicts itself`. It has the fields `verifier` (the key), `database`, `kind` and `proof`. The warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`.
-- After a restart, peephole has the saved state but not the hashes it had downloaded. The same warnings then end in `checking tree#<number>: downloaded inconsistent tile`, and there is no proof in the log.
+##### A log that does not continue the one seen before
+
+Every Go update is held, and the log says why in one of two ways:
+
+- A peephole that itself downloaded parts of the earlier log can prove the difference. It logs the `ERROR` record once for each key, with both signed trees in `proof`.
+- Every other peephole has the saved state but nothing to prove the difference with: a process that started after the log changed, for example after a restart or a deploy, another replica, and a process that has run for so long that it dropped what it had downloaded. Its warnings end in `checking tree#<number>: downloaded inconsistent tile`, and there is no `ERROR` record and no proof in the log.
+
+So do not rely on the `ERROR` record alone to be told. Go updates that are all held with these warnings at every poll are the sign that every process shows.
 
 The hold lasts until you act, because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
 
@@ -132,6 +138,17 @@ The hold lasts until you act, because peephole never replaces the saved state it
    Then start peephole again. Both rows are set aside, because the keys are checked one after the other and the log names only the first.
 
 Setting the rows aside makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
+
+##### A record of another version than the one asked for
+
+The database, or whatever answered in its place, returned a record that is in its signed log but belongs to another version. Only the updates that need the version asked for are held. Nothing is saved in `checksum_log_heads`, every other version is still accepted, and the hold ends by itself once the database answers what it was asked. The steps above do nothing for it.
+
+The `ERROR` record is logged once for each key and each version asked for, with the record that came back in `proof`. After 16 versions since the start, one record with the message `further records of another version are not logged` follows, and the warnings of later ones end in `the log has the proof of earlier ones only`.
+
+1. Keep the log records with the proof.
+2. Rule out a cause of your own: something between peephole and the checksum database that answers one address with the content of another, such as a cache.
+3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).
+4. Until the cause is known, consider what else that database tells peephole. Other Go updates still merge on its word; a rule with `datasources: [go]` that you take out stops them.
 
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 

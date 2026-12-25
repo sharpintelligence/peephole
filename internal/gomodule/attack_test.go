@@ -521,6 +521,63 @@ func TestDatabaseThatAnswersWithAnotherRecord(t *testing.T) {
 	}
 }
 
+// TestEveryWrongRecordIsEvidence asks about more versions than proofs are
+// logged for, and gets the same record of another version for each.
+func TestEveryWrongRecordIsEvidence(t *testing.T) {
+	t.Parallel()
+
+	const kept, asked = 16, 19
+	var world *internet
+	world = newInternet(t, func(writer http.ResponseWriter, path string) bool {
+		if !strings.HasPrefix(path, "/sums/lookup/example.com/absent@") {
+			return false
+		}
+		world.lookup(t.Context(), writer, "example.com/web@v1.2.3")
+		return true
+	})
+	var log bytes.Buffer
+	options := world.options()
+	options.Keys = options.Keys[:1]
+	options.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	client := gomodule.NewClient(options)
+	for range 2 {
+		for number := range asked {
+			version := fmt.Sprintf("example.com/absent v1.%d.0", number)
+			_, err := client.Hashes(t.Context(), parseVersion(version))
+			if !errors.Is(err, gomodule.ErrMisbehaving) {
+				t.Fatalf("%s: %v", version, err)
+			}
+			if inLog := number < kept; inLog != strings.Contains(err.Error(), "the log has the proof, and") || inLog == strings.Contains(err.Error(), "the proof of earlier ones only") {
+				t.Errorf("%s, of which the proof is logged (%t): %v", version, inLog, err)
+			}
+		}
+	}
+	var proofs, notices []string
+	for _, record := range logged(t, &log) {
+		if record["level"] != "ERROR" {
+			t.Errorf("logged %q", record)
+		}
+		switch {
+		case record["msg"] == gomodule.ErrMisbehaving.Error() && strings.Contains(record["kind"], "another version") && strings.Contains(record["proof"], "example.com/web v1.2.3 h1:"):
+			proofs = append(proofs, record["version"])
+		case strings.Contains(record["msg"], "are not logged") && record["verifier"] != "":
+			notices = append(notices, record["msg"])
+		default:
+			t.Errorf("logged %q", record)
+		}
+	}
+	var want []string
+	for number := range kept {
+		want = append(want, fmt.Sprintf("example.com/absent@v1.%d.0", number))
+	}
+	if !slices.Equal(proofs, want) {
+		t.Errorf("proofs are logged for %q, want %q", proofs, want)
+	}
+	if len(notices) != 1 {
+		t.Errorf("the log says %d times that it stops: %q", len(notices), notices)
+	}
+}
+
 type savedHeads struct {
 	heads    map[string][]byte
 	failure  error

@@ -9,6 +9,12 @@
 // time is no age. It is compared instead: the list of modules and every
 // opened entry must be of the state the database says it has, and that state
 // must not be older than one seen before.
+//
+// Two things are taken for granted about the database. The entry that changed
+// last names an affected module, or else the list of modules would not show
+// the state of the database. And the time of the last change never goes
+// back. If either stops being true, the Go updates stay unscanned, which
+// holds them, until the database changes again or peephole is started again.
 package govulndb
 
 import (

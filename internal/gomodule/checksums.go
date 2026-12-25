@@ -20,11 +20,15 @@ const (
 	otherHistory   = "a log that does not continue the one seen before"
 	otherRecord    = "a record of another version than the one asked for"
 	otherRecordHas = "record does not match lookup"
+	unloggedProofs = "further records of another version are not logged"
+
+	maxReportedRecords = 16
 )
 
-// ErrMisbehaving means that the checksum database signed two things that
-// cannot both be true. The proof is logged, and nothing it says counts until
-// a person has found out why.
+// ErrMisbehaving means that the checksum database signed something that
+// cannot be true: a log that does not continue the one seen before, or a
+// record of another version than the one asked for. The answer does not
+// count, and the proof is logged.
 var ErrMisbehaving = errors.New("the checksum database contradicts itself")
 
 var errNotRemembered = errors.New("not remembered")
@@ -72,23 +76,51 @@ type checksumDatabase struct {
 	logs    []*verifiedLog
 }
 
-// verifiedLog is the log as one key sees it. Reported holds the kinds of
-// contradiction that are in the log of this process already: every lookup
-// after the first finds the same one again, with a newer tree in its proof.
+// verifiedLog is the log as one key sees it. Reported holds the proofs that
+// are in the log of this process already. Another history is one proof: every
+// lookup after the first finds it again, with a newer tree. A record of
+// another version is a proof for each version asked for, up to a number that
+// keeps a database that answers everything wrongly from filling the log.
 type verifiedLog struct {
 	key    string
 	proofs *memory[string]
 
 	mutex    sync.Mutex
 	reported map[string]bool
+	records  int
 }
 
-func (l *verifiedLog) reportsFirst(kind string) bool {
+type report int
+
+const (
+	reportedBefore report = iota
+	reportedNow
+	reportedLast
+	notReported
+)
+
+func (l *verifiedLog) reports(kind string, version module.Version) report {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
-	first := !l.reported[kind]
-	l.reported[kind] = true
-	return first
+	subject := kind
+	if kind == otherRecord {
+		subject += " " + version.String()
+	}
+	switch {
+	case l.reported[subject]:
+		return reportedBefore
+	case kind != otherRecord:
+		l.reported[subject] = true
+		return reportedNow
+	case l.records == maxReportedRecords:
+		return notReported
+	}
+	l.reported[subject] = true
+	l.records++
+	if l.records == maxReportedRecords {
+		return reportedLast
+	}
+	return reportedNow
 }
 
 // name is the key without its long last part, which can contain the separator
@@ -136,13 +168,17 @@ func (c *Client) Hashes(ctx context.Context, version module.Version) (Hashes, er
 }
 
 func (d *checksumDatabase) lookup(ctx context.Context, log *verifiedLog, version module.Version) (Hashes, error) {
-	session := &checksumSession{verifiedLog: log, database: d, context: ctx}
+	session := &checksumSession{verifiedLog: log, database: d, context: ctx, version: version}
 	client := sumdb.NewClient(session)
 	var found Hashes
 	for suffix, hash := range map[string]*string{"": &found.Content, moduleFileSuffix: &found.ModuleFile} {
 		lines, err := client.Lookup(version.Path, version.Version+suffix)
 		if session.contradicted {
-			return Hashes{}, fmt.Errorf("%w about %s: the log has the proof, and docs/configuration.md says what to do", ErrMisbehaving, version)
+			proof := "the log has the proof"
+			if session.unlogged {
+				proof = "the log has the proof of earlier ones only"
+			}
+			return Hashes{}, fmt.Errorf("%w about %s: %s, and docs/configuration.md says what to do", ErrMisbehaving, version, proof)
 		}
 		if session.missing {
 			return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, version)
@@ -163,9 +199,11 @@ type checksumSession struct {
 	*verifiedLog
 	database *checksumDatabase
 	context  context.Context
+	version  module.Version
 	missing  bool
 
 	contradicted bool
+	unlogged     bool
 }
 
 func (s *checksumSession) ReadRemote(path string) ([]byte, error) {
@@ -207,15 +245,23 @@ func (s *checksumSession) Log(string) {}
 
 // SecurityError receives the proof that the database contradicts itself: two
 // signed trees of which one does not continue the other, or a signed record
-// of another version. Whoever has both can show it to anyone, so it is logged
-// in full, once for each kind.
+// of another version. Whoever has it can show it to anyone, so it is logged
+// in full: once for a log with another history, and once for each version
+// that got a wrong record, until the log says that it stops.
 func (s *checksumSession) SecurityError(proof string) {
 	s.contradicted = true
 	kind := otherHistory
 	if strings.Contains(proof, otherRecordHas) {
 		kind = otherRecord
 	}
-	if s.reportsFirst(kind) {
-		s.database.logger.ErrorContext(s.context, ErrMisbehaving.Error(), "verifier", s.name(), "database", s.database.address, "kind", kind, "proof", proof)
+	reported := s.reports(kind, s.version)
+	if reported == notReported {
+		s.unlogged = true
+	}
+	if reported == reportedNow || reported == reportedLast {
+		s.database.logger.ErrorContext(s.context, ErrMisbehaving.Error(), "verifier", s.name(), "database", s.database.address, "kind", kind, "version", s.version.String(), "proof", proof)
+	}
+	if reported == reportedLast {
+		s.database.logger.ErrorContext(s.context, unloggedProofs, "verifier", s.name(), "database", s.database.address)
 	}
 }

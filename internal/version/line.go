@@ -1,6 +1,7 @@
 package version
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -19,6 +20,10 @@ const (
 var leadingZero = regexp.MustCompile(`^[vV]?(?:\d+\.)*0\d`)
 
 var onlyNumbers = regexp.MustCompile(`^[vV]?\d+(?:\.\d+)*$`)
+
+var digits = regexp.MustCompile(`\d+`)
+
+const anyNumber = "0"
 
 // line is what versions of the same release line share: how they start, how
 // many numbers they have, the first of them, and the whole suffix. Versions
@@ -94,9 +99,20 @@ func LineName(text string) string {
 
 // InLine returns the tags in the line of current.
 func InLine(current string, tags []string) []string {
+	return InLines([]string{current}, tags)
+}
+
+// InLines returns the tags in the line of any of the versions.
+func InLines(versions, tags []string) []string {
+	wanted := map[line]bool{}
+	for _, text := range versions {
+		if own, _, found := lineOf(text); found {
+			wanted[own] = true
+		}
+	}
 	var found []string
 	for _, tag := range tags {
-		if SameLine(current, tag) {
+		if own, _, valid := lineOf(tag); valid && wanted[own] {
 			found = append(found, tag)
 		}
 	}
@@ -116,6 +132,50 @@ func NewerInLine(current string, tags []string) []string {
 		return nil
 	}
 	return highestFirst(above(own, from, tags))
+}
+
+// NewerWithOtherSuffixNumbers returns the tags that are a higher release than
+// current and differ from its line only in the numbers of the suffix, such as
+// 1.2.4-alpine3.23 for 1.2.3-alpine3.22, if no tag of the line itself is as
+// high. So the line ended there and went on with other numbers. The words of
+// the suffix and what stands between them have to be the same, and Classify
+// has to call the tag an update: no number of the suffix is lower, except for
+// a build revision, which may start again. The same release with other
+// numbers, such as 1.2.3-alpine3.23, is not newer, and nothing is newer than a
+// pre-release. A tag of two numbers that any tag shows to move has nothing
+// newer, as for NewerInLine. The highest release comes first, and of one
+// release the suffix with the lowest numbers. All tags of the image have to be
+// given at once.
+func NewerWithOtherSuffixNumbers(current string, tags []string) []string {
+	own, from, found := lineOf(current)
+	if !found || from.Prerelease() || own.count == fewestComponents && slices.ContainsFunc(tags, func(tag string) bool { return showsMove(current, own.suffix, tag) }) {
+		return nil
+	}
+	highest := from
+	var others []release
+	for _, tag := range tags {
+		other, parsed, valid := lineOf(tag)
+		switch {
+		case !valid:
+		case other == own:
+			if parsed.Compare(highest) > 0 {
+				highest = parsed
+			}
+		case other.withAnyNumbers() == own.withAnyNumbers() && Classify(current, tag) != Unknown:
+			others = append(others, release{tag, parsed})
+		}
+	}
+	others = slices.DeleteFunc(others, func(other release) bool { return other.parsed.Compare(highest) <= 0 })
+	slices.SortFunc(others, func(first, second release) int {
+		return cmp.Or(second.parsed.Compare(first.parsed), first.parsed.compareSuffix(second.parsed), strings.Compare(first.tag, second.tag))
+	})
+	return names(others)
+}
+
+// withAnyNumbers is the line without the numbers of its suffix.
+func (l line) withAnyNumbers() line {
+	l.suffix = digits.ReplaceAllString(l.suffix, anyNumber)
+	return l
 }
 
 // LongerRelease returns the highest tag that is written like current with
@@ -176,11 +236,15 @@ func above(wanted line, from Version, tags []string) []release {
 
 func highestFirst(found []release) []string {
 	slices.SortStableFunc(found, func(first, second release) int { return second.parsed.Compare(first.parsed) })
-	var names []string
+	return names(found)
+}
+
+func names(found []release) []string {
+	var tags []string
 	for _, other := range found {
-		names = append(names, other.tag)
+		tags = append(tags, other.tag)
 	}
-	return slices.Compact(names)
+	return slices.Compact(tags)
 }
 
 // showsMove reports whether a tag shows that one of two numbers moves. Before

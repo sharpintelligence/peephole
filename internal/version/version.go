@@ -112,6 +112,11 @@ func (v Version) Compare(other Version) int {
 	return slices.Compare(v.numbers, other.numbers)
 }
 
+// compareSuffix orders versions by the numbers of their suffixes.
+func (v Version) compareSuffix(other Version) int {
+	return slices.CompareFunc(v.parts, other.parts, func(first, second part) int { return cmp.Compare(first.number, second.number) })
+}
+
 // SameMinor reports whether both versions share their first two numbers.
 func (v Version) SameMinor(other Version) bool {
 	const shared = minorComponent + 1

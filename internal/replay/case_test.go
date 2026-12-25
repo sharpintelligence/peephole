@@ -110,7 +110,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"chart of an image":               {"availability: available", "availability: available\n    chart: {old: {}, new: {}}", "is no chart and cannot have one"},
 		"tag without a name":              {"availability: available", "availability: available\n    tags: [{absent_at: 2026-05-01T00:00:00Z}]", "a tag of ghcr.io/acme-example/lantern has no name"},
 		"newer release, no list":          {"availability: available", "availability: available\n    tags_unlisted: there is none\n    tags: [{tag: v1.8.4}]", "if they were not listed"},
-		"apart from a tag, three numbers": {"availability: available", "availability: available\n    tags: [{tag: v1.8.3.1}]\n    apart_from: v1.8.3.1", "apart_from of ghcr.io/acme-example/lantern must be the highest of its tags that adds one number to v1.8.3"},
+		"apart from a tag, three numbers": {"availability: available", "availability: available\n    tags: [{tag: v1.8.3.1}]\n    apart_from: v1.8.3.1", "apart_from of ghcr.io/acme-example/lantern must be the highest of its tags that adds one number to v1.8.3, or if there is none, the highest that adds two or more"},
 		"apart from no tag":               {"availability: available", "availability: available\n    apart_from: v1.8.4", "apart_from of ghcr.io/acme-example/lantern"},
 		"newer release from later":        {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"newer release first seen later":  {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, first_seen_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},

@@ -106,9 +106,11 @@ func (s *Scanner) Name() string {
 	return s.Versions
 }
 
-// Prepare implements imagescan.Scanner. A failed update is no problem as long as the database is recent enough.
+// Prepare implements imagescan.Scanner. A failed update is no problem as long
+// as the database is recent enough. If it is not, the error says why the update
+// failed, which Grype does not print with --quiet.
 func (s *Scanner) Prepare(ctx context.Context, notBefore time.Time) (time.Time, error) {
-	_, updateErr := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "update", "--quiet")
+	_, updateErr := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "update")
 	output, err := s.run(ctx, s.DatabaseDirectory, s.Grype, "db", "status", "--output", "json")
 	if err != nil {
 		return time.Time{}, errors.Join(imagescan.ErrDatabaseOutdated, updateErr, err)

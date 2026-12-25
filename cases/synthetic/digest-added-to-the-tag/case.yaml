@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The tag had no digest and gets one. Nobody knows what content ran before, and whether the chart
+    takes a digest there.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 238
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 20e156ce7e8df8d8449dac0f8d7099c1b63527cf}
+  base: {name: main, sha: 310a84bdaa7dd14c04110b3f66d9e7c69cc474e6}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 20e156ce7e8df8d8449dac0f8d7099c1b63527cf, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 20e156ce7e8df8d8449dac0f8d7099c1b63527cf, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

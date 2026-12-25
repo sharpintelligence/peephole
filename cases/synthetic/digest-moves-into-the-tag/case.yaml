@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The digest had a key of its own and now stands in the tag. A chart that puts the two together
+    differently ends in a reference nobody can pull.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 237
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: e71399a5ecf21f38e03e3c42aa6d041de0b5f8f2}
+  base: {name: main, sha: 7259d945895a613a28f65cfe8d1c33e701bacabb}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e71399a5ecf21f38e03e3c42aa6d041de0b5f8f2, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: e71399a5ecf21f38e03e3c42aa6d041de0b5f8f2, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

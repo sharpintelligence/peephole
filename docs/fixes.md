@@ -73,7 +73,7 @@ fixes:
 | `repository` | The GitHub repository whose release notes name the downloads |
 | `tag` | The tag of the release for a version. `{version}` is the only variable; around it letters, digits, dots, dashes, underscores and plus signs. |
 
-The list is for the whole installation, and a host is listed for one repository. A host that several projects share, such as an object store or a content delivery network, can be listed for one of them only: downloads of the others on it get no fix. No signature is verified on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0007](decisions/0007-download-hosts-named-in-configuration-and-in-release-notes.md)):
+The list is for the whole installation, and a host is listed for one repository. A host that several projects share, such as an object store or a content delivery network, can be listed for one of them only: downloads of the others on it get no fix. No signature is verified on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0008](decisions/0008-download-hosts-named-in-configuration-and-in-release-notes.md)):
 
 1. The address is `https://<host>/<path>/<file>` on a listed host, with no port, user, query, fragment or escape. Its path has only letters, digits, dots, dashes, underscores, plus signs and tildes.
 2. The old address is on the same host and differs from the new one only by the version that moved. An address that names two versions that moved gets no fix. Every place where the text of the new version stands in the address is taken for the version, so a short version that also occurs elsewhere in it, such as `4` in `x86_64`, gets no fix. The old and the new version have only letters, digits, dots, dashes, underscores and plus signs.
@@ -105,7 +105,9 @@ peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pi
 - When the bot's pull request gets a new commit, the fix is rebuilt on top of it and its branch is moved.
 - A fix that a person closed is left alone, and so is one that was merged.
 - Push nothing to a fix's branch: when the bot's pull request moves, peephole moves the branch to a new commit, and a commit pushed there by hand is lost. To change a fix, close it and open your own pull request.
-- If no fix can be worked out or written for a commit, for example because a signature does not verify or GitHub refuses the branch, peephole logs why and tries that commit again after six hours.
+- If no fix can be worked out or written for a commit, peephole logs why and tries that commit again later. After a refusal it waits six hours: a signature that does not verify, sources that disagree, GitHub refusing the branch, a release whose files are not there yet, or any failure it does not know. After a failure that can pass by itself it waits ten minutes, then twice as long each time, up to six hours: a timeout, a connection that is refused, reset or cut off in the middle of a file, an answer of 408, 429 or 500 and above, or GitHub's rate limit, where it waits for the reset.
+
+Fixes are worked out one at a time, beside the polls, so a large download delays neither a decision nor a merge.
 
 The fix's pull request is not the bot's, so peephole does not examine it and never asks for its merge. Review it, merge it, and close the bot's.
 

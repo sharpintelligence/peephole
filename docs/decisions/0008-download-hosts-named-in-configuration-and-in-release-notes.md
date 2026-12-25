@@ -1,4 +1,4 @@
-# 0007: A download host belongs to a project when configuration names it and the project's release notes name the file
+# 0008: A download host belongs to a project when configuration names it and the project's release notes name the file
 
 - Status: Accepted
 - Date: 2026-12-24

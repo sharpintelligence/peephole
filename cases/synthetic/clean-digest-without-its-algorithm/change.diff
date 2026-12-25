@@ -1,0 +1,15 @@
+diff --git a/deploy/lantern/values.yaml b/deploy/lantern/values.yaml
+index d786d67..392a365 100644
+--- a/deploy/lantern/values.yaml
++++ b/deploy/lantern/values.yaml
+@@ -3,8 +3,8 @@ lantern:
+   image:
+     registry: ghcr.io
+     repository: acme-example/lantern
+-    tag: v1.8.2
+-    digest: 73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++    tag: v1.8.3
++    digest: d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+     pullPolicy: IfNotPresent
+   service:
+     port: 8080

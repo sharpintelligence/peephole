@@ -1,0 +1,34 @@
+diff --git a/uv.lock b/uv.lock
+index ad9f03c..9daf9e3 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -4,23 +4,23 @@ requires-python = ">=3.13"
+ 
+ [[package]]
+ name = "acme-example-braces"
+-version = "1.1.12"
++version = "1.1.13"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/67/97/8792e465b3d44c0861e243bbf3dd210fde1bf12bbf9effa682af511bbb9e/acme_example_braces-1.1.12.tar.gz", hash = "sha256:cd36d943572a12aa370ad5b2596d78ffd2f2e9dd44aeccea1e9e3b96825e7afd", size = 22541, upload-time = "2025-11-18T09:40:27.105Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/41/43/86792cc58cfa18ca76544e5ba793fb429b2abc11a165ddb353e227e0bdfc/acme_example_braces-1.1.13.tar.gz", hash = "sha256:a1d126eb22c970ceb51e8608ab7a3967ef874f169099c6f7a9b8a7aae66531fa", size = 85594, upload-time = "2026-05-04T16:11:02.418Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/a0/83/daf32a5fe2aeb4bab3f4ef76ca86fb87a630f37cd3933cefd153906c7dea/acme_example_braces-1.1.12-py3-none-any.whl", hash = "sha256:4f4a83cbec304e0d491459dcf53d17bc99ea4a0db137924fa90ddc7f5e2d47f8", size = 40264, upload-time = "2025-11-18T09:40:27.105Z" },
++    { url = "https://files.pythonhosted.org/packages/c5/00/ab93a382a2a270207e17f4e11620256f2359a957274940e33f496f14f1ba/acme_example_braces-1.1.13-py3-none-any.whl", hash = "sha256:829acbf282694dc98065824db26381bbb65f80967a90789653e4e9c945500f6b", size = 68843, upload-time = "2026-05-04T16:11:02.418Z" },
+ ]
+ 
+ [[package]]
+ name = "acme-example-glob"
+-version = "3.4.0"
++version = "3.4.1"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "acme-example-braces" },
+ ]
+-sdist = { url = "https://files.pythonhosted.org/packages/02/c0/947a29abd29cbf68917a5e161203a9061005183ae70fdf9baad35d0ad4fd/acme_example_glob-3.4.0.tar.gz", hash = "sha256:9ba8b2d63969b671c1fe69f0f435a762299aba52450ccc7503310d39e2599f75", size = 51109, upload-time = "2026-01-12T14:03:51.662Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/ae/7b/e319caa416d41b7f3aa9684082699c04be87de1402ee207b6b372f75533d/acme_example_glob-3.4.1.tar.gz", hash = "sha256:1a6b7228f77b817e30c420984a2d61dba37106c468975312eeeece0b26b94298", size = 97368, upload-time = "2026-05-04T16:32:45.870Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/cc/d1/2853c857caa898f9fba28de2729c009399219ac8e2a659e1c83639e1d3e5/acme_example_glob-3.4.0-py3-none-any.whl", hash = "sha256:7c8c923b139ba5b56d13b4f96f052b8a19632437e268a33c68640fb7d9121228", size = 84616, upload-time = "2026-01-12T14:03:51.662Z" },
++    { url = "https://files.pythonhosted.org/packages/49/ea/4beeba0eaac9bc2d75a873d7bd5d7b333f07363852699629563e6886effe/acme_example_glob-3.4.1-py3-none-any.whl", hash = "sha256:ed934e4bb00f9b4da187ecfd4f78b2a69e58c71f89ae3c642433eb3fc787c255", size = 21733, upload-time = "2026-05-04T16:32:45.870Z" },
+ ]
+ 
+ [[package]]

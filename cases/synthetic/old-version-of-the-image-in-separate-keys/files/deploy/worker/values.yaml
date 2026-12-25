@@ -1,0 +1,6 @@
+worker:
+  replicas: 1
+  image:
+    registry: ghcr.io
+    repository: acme-example/lantern
+    tag: v1.8.2

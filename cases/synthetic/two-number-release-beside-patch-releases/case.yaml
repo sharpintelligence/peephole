@@ -1,0 +1,42 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [newer-release]
+  why: >-
+    3.10 does not serve the content of 3.10.2, so it is a release of its own and does not move with the
+    patch releases. 3.10.2 has been there all along.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 233
+  title: "Update ghcr.io/acme-example/idle:3.10 Docker digest to 02869e8"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/idle, sha: 7c1e09b4d2a8f3e65b90c1d47a2f8e3b6d5c4a19}
+  base: {name: main, sha: 3f8a2d6c1b9e4075a6d3c2f1e8b7a9d0c5e4f312}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 7c1e09b4d2a8f3e65b90c1d47a2f8e3b6d5c4a19, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 7c1e09b4d2a8f3e65b90c1d47a2f8e3b6d5c4a19, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/idle"
+    version: "3.10"
+    digest: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d
+    availability: available
+    serves: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d
+    tags: [{tag: 3.10.2}, {tag: 3.10.1}]
+    apart_from: 3.10.2
+    sightings:
+      - {digest: sha256:02869e892af5122a8fe7d2915853cf59430f947aec300a1b5e92a789d8ba456d, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/idle
+    tag: 3.10.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/idle/releases/tag/3.10.2
+    text: |
+      - A corrected time zone file. Nothing else changes.

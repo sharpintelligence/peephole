@@ -65,7 +65,7 @@ func (r *Resolver) container(ctx context.Context, update facts.Update, maxAge ti
 	if err != nil {
 		return release, err
 	}
-	return release, manifests.addNewer(ctx, update.NewVersion, min(maxAge, listShared), &release)
+	return release, manifests.addNewer(ctx, update, min(maxAge, listShared), &release)
 }
 
 func isStatus(err error, status int) bool {

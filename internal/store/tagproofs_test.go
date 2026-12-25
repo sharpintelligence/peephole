@@ -114,7 +114,7 @@ func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 9 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 10 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {

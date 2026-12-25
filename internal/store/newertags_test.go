@@ -1,12 +1,14 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
@@ -67,6 +69,78 @@ func TestWhatWasSeenOfTheTagsOfALine(t *testing.T) {
 	}
 }
 
+func TestTheLongerTagsBesideATagOfTwoNumbersAreALineOfTheirOwn(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	short := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "3.10"}
+	list := func(update facts.Update, apartFrom string, age time.Duration, line ...string) map[string]facts.TagDates {
+		t.Helper()
+		update.Release.ApartFrom = apartFrom
+		seen, err := database.DateTags(t.Context(), update, line, age)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	about := func(at time.Time, ago time.Duration) bool {
+		return !at.IsZero() && (time.Since(at)-ago).Abs() < time.Minute
+	}
+	list(facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "3.9"}, "", 9*time.Hour, "3.9", "3.10")
+	first := list(short, "3.10.1", 8*time.Hour, "3.9", "3.10", "3.11", "3.10.0", "3.10.1")
+	if !about(first["3.11"].AbsentAt, 9*time.Hour) || !first["3.10.1"].AbsentAt.IsZero() || !about(first["3.10.1"].FirstSeenAt, 8*time.Hour) || len(first) != 5 {
+		t.Errorf("a line that was listed before, and longer tags that were not: %v", first)
+	}
+	if moving := list(short, "", 7*time.Hour, "3.9", "3.10", "3.11"); len(moving) != 3 || moving["3.11"] != first["3.11"] {
+		t.Errorf("while it serves the longer release: %v", moving)
+	}
+	again := list(short, "3.10.2", 6*time.Hour, "3.9", "3.10", "3.11", "3.10.0", "3.10.1", "3.10.2")
+	if again["3.10.1"] != first["3.10.1"] || again["3.11"] != first["3.11"] || !about(again["3.10.2"].AbsentAt, 8*time.Hour) || !about(again["3.10.2"].FirstSeenAt, 6*time.Hour) {
+		t.Errorf("apart again, from a release that is new: %v", again)
+	}
+	patch := list(facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "3.10.1"}, "", 5*time.Hour, "3.10.0", "3.10.1", "3.10.2", "3.10.3")
+	if patch["3.10.2"] != again["3.10.2"] || patch["3.10.1"] != first["3.10.1"] || !about(patch["3.10.3"].AbsentAt, 6*time.Hour) {
+		t.Errorf("an update to the longer release shares them: %v", patch)
+	}
+	if later := list(short, "3.10.3", 0, "3.10", "3.11", "3.10.1", "3.10.2", "3.10.3"); later["3.10.3"] != patch["3.10.3"] || later["3.10.2"] != again["3.10.2"] || later["3.11"] != first["3.11"] {
+		t.Errorf("after that update: %v", later)
+	}
+	lines := map[string]string{}
+	rows, err := pool.Query(t.Context(), `SELECT tag, line FROM listed_tags`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tag, line string
+		if err := rows.Scan(&tag, &line); err != nil {
+			t.Fatal(err)
+		}
+		lines[tag] = line
+	}
+	if lines["3.10.2"] != lines["3.10.0"] || lines["3.10.2"] == lines["3.10"] || lines["3.11"] != lines["3.10"] {
+		t.Errorf("lines = %v", lines)
+	}
+}
+
+// TestABuildThatDoesNotCompareTheContentOfTagsStops has the last build that
+// takes any longer tag for proof that a tag of two numbers moves.
+func TestABuildThatDoesNotCompareTheContentOfTagsStops(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutIt = 13
+	_, databaseURL := storetest.OpenWithURL(t)
+	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutIt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(earlier.Close)
+	if _, err := earlier.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "3.10"}, []string{"3.10"}, 0); !errors.Is(err, store.ErrNewerSchema) {
+		t.Errorf("error = %v", err)
+	}
+}
+
 func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 	t.Parallel()
 
@@ -84,7 +158,7 @@ func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 4 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 5 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, []string{"1.2.3", "1.2.4", "1.2.5"}, 0)

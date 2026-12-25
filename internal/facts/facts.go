@@ -270,7 +270,10 @@ const (
 // listed its tags, or the versions of a module, TagsUnlisted why not, and Newer which of them follow the
 // version, the highest first. TagsListedAt is when the list was made, which can
 // be before CheckedAt. TagMoves says that the policy names the image as
-// one whose tags of two numbers move, so that nothing follows it.
+// one whose tags of two numbers move, so that nothing follows it. ApartFrom is
+// set for an image tag of two numbers, such as 3.10, that does not serve the
+// content of the highest tag with one number more: that tag, such as 3.10.2.
+// So the version does not move with it, and Newer has it and the others like it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
 // PinnedAt is set for an image digest only: when GitHub recorded the first
@@ -295,9 +298,10 @@ type Release struct {
 	TagsListedAt time.Time    `json:"tags_listed_at,omitzero"`
 	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
 	TagMoves     bool         `json:"tag_moves,omitempty"`
+	ApartFrom    string       `json:"apart_from,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
 
-	// LineTags is the whole line on the list, for the memory of when each was there.
+	// LineTags is the whole line on the list, and that of ApartFrom, for the memory of when each was there.
 	LineTags []string `json:"-"`
 }
 

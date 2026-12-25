@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	contentsAsked    = "%s %d: code asked %s which known vulnerabilities the old and the new version have: the update fixes %d, adds %d and keeps %d; code did not compare what is inside the two versions"
 	contentsSame     = "image %d: the scanner found no difference in packages or programs"
 	contentsBalance  = "image %d: vulnerabilities: %s"
 	actionPlaces     = "action %d: it is used in %d places here"
@@ -34,9 +35,19 @@ var changeTexts = map[facts.ImageChangeKind]string{
 	facts.SystemUnknown:   "image %d: the distribution is not known, %d time",
 }
 
+// asked names a kind of update of which only the known vulnerabilities are
+// compared, and the database that has them.
+type asked struct{ noun, database string }
+
+var askedAbout = map[facts.Datasource]asked{
+	facts.Go:   {noun: "module", database: "the Go vulnerability database"},
+	facts.PyPI: {noun: "package", database: "pypi.org"},
+}
+
 // addContents tells the reviewer what the scanner found when it compared the
 // old image with the new one. For a rebuild it takes the place of release
-// notes. Whoever publishes the image chooses the names.
+// notes. Whoever publishes the image chooses the names. Other kinds of update
+// are not scanned, and it says what was looked at instead.
 func addContents(material *review.Material, snapshot facts.Snapshot) {
 	for index, update := range snapshot.Updates {
 		if update.Action != nil {
@@ -52,6 +63,10 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 			continue
 		}
 		number := index + 1
+		if about, known := askedAbout[update.Datasource]; known {
+			material.Contents = append(material.Contents, vulnerabilitiesOf(about, number, scan))
+			continue
+		}
 		add := func(text string, names []string, total int) {
 			material.Contents = append(material.Contents, review.Content{Text: text, Names: names, Total: total})
 		}
@@ -71,6 +86,21 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 	}
 }
 
+// vulnerabilitiesOf names the update and every entry of the database about it.
+func vulnerabilitiesOf(about asked, number int, scan facts.UpdateAdvisories) review.Content {
+	names := append([]string{scan.Update.Package}, idsOf(slices.Concat(scan.Fixed, scan.Introduced, scan.Unchanged))...)
+	text := fmt.Sprintf(contentsAsked, about.noun, number, about.database, len(scan.Fixed), len(scan.Introduced), len(scan.Unchanged))
+	return review.Content{Text: text, Names: names, Total: len(names)}
+}
+
+func idsOf(advisories []facts.Advisory) []string {
+	ids := make([]string, len(advisories))
+	for index, advisory := range advisories {
+		ids[index] = advisory.ID
+	}
+	return ids
+}
+
 // addToolContents tells the reviewer what stands in for the content of a
 // tool, whose version pins none, and what nobody looked at. The names of the
 // input, of the action and of the advisories come from the policy, the
@@ -87,10 +117,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if !scanned || scan.Unscanned != "" {
 		return
 	}
-	var names []string
-	for _, advisory := range slices.Concat(scan.Fixed, scan.Unchanged) {
-		names = append(names, advisory.ID)
-	}
+	names := idsOf(slices.Concat(scan.Fixed, scan.Unchanged))
 	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(toolAdvisories, number, len(scan.Fixed), len(scan.Unchanged)), Names: names, Total: len(names)})
 }
 

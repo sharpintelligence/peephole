@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -24,6 +25,7 @@ const (
 
 	sourceUnknown  = "no repository is known that publishes the releases of an image"
 	sourcePrivate  = "the repository that publishes the releases of an image is not public"
+	sourceMoved    = "the repository that publishes the releases of an image answers with a redirect to another place, which is not followed"
 	tagUnreadable  = "the version cannot be read from an image tag"
 	tagNotFull     = "an image has new content under a tag that names no full version, so what changed is not known"
 	releaseAbsent  = "the source repository has no release for the new version"
@@ -72,7 +74,8 @@ func (d *Desk) unknownSource(update facts.Update) string {
 // path names on github.com, if that is the GitHub that is asked, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
-// never used: whoever publishes the image writes them.
+// never used: whoever publishes the image writes them. A mapping to a Forgejo
+// host is not known where no such host can be read.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
@@ -88,7 +91,7 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 		return policy.ReleaseSource{}, false
 	}
 	if source, mapped := d.Policy.ReleaseSource(update.Package); mapped {
-		return source, true
+		return source, source.Forgejo == "" || d.Forge != nil
 	}
 	path, onGitHub := strings.CutPrefix(facts.Container.Canonical(update.Package), gitHubRegistry)
 	const ownerAndName = 2
@@ -151,7 +154,7 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 	var proofs []store.TagProof
 	for index, spelling := range []policy.ReleaseSource{source, source.OtherSpelling()} {
 		for _, prefix := range spelling.ReleasePrefixes(name) {
-			tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+			tags, err := d.upstream(repository, source).tags(ctx, prefix)
 			if errors.Is(err, github.ErrIncomplete) {
 				return nil, nil
 			}
@@ -162,7 +165,7 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 				found, whole := spelling.VersionOfRelease(tag.Name)
 				switch {
 				case found == name && whole && index == 0:
-					proofs = append(proofs, store.TagProof{Repository: source.Repository, Tag: tag.Name, Object: tag.Object})
+					proofs = append(proofs, store.TagProof{Repository: source.Key(), Tag: tag.Name, Object: tag.Object})
 				case found == name && whole:
 				case found == name && !isPrerelease(tag.Name), strings.HasPrefix(found, name+"."):
 					return nil, nil
@@ -177,10 +180,13 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 // module's repository must still have the name its path gives it, so a
 // redirect of GitHub is not followed on trust. That does not notice an old
 // name that somebody else has registered again: GitHub answers for it with
-// exactly that name.
+// exactly that name. A Forgejo host that answers with a redirect is not
+// followed either.
 func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Update, source policy.ReleaseSource) (string, error) {
-	found, err := d.GitHub.Repository(ctx, repository, source.Repository)
+	found, err := d.upstream(repository, source).repository(ctx)
 	switch {
+	case errors.Is(err, forgejo.ErrRedirected):
+		return sourceMoved, nil
 	case errors.Is(err, github.ErrNotFound):
 		return wordingOf(update).private, nil
 	case err != nil:
@@ -244,7 +250,7 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, update fa
 func (d *Desk) addNamedRelease(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, material *review.Material) error {
 	if onlyDigest(update) && source.ReleaseTag == "" {
 		name := strings.TrimPrefix(update.NewVersion, "v")
-		published, err := d.releaseOf(ctx, repository, source.Repository, []string{name, "v" + name})
+		published, err := d.upstream(repository, source).releaseOf(ctx, []string{name, "v" + name})
 		if err != nil {
 			return err
 		}
@@ -326,7 +332,7 @@ func (d *Desk) releasesBetween(ctx context.Context, repository string, source po
 	var suffixed []release
 	plainVersions := map[string]bool{}
 	for _, prefix := range source.ReleasePrefixes(commonStart(before, after)) {
-		tags, err := d.GitHub.Tags(ctx, repository, source.Repository, prefix)
+		tags, err := d.upstream(repository, source).tags(ctx, prefix)
 		if err != nil {
 			return upstreamRange{}, err
 		}
@@ -410,7 +416,7 @@ func commonStart(first, second string) string {
 func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, wanted string, material *review.Material) (newest bool, err error) {
 	longer := slices.ContainsFunc(releases, func(candidate release) bool { return strings.HasPrefix(candidate.name, wanted+".") })
 	for _, candidate := range releases {
-		published, err := d.releaseOf(ctx, repository, source.Repository, candidate.tags)
+		published, err := d.upstream(repository, source).releaseOf(ctx, candidate.tags)
 		if err != nil {
 			return false, err
 		}
@@ -427,9 +433,9 @@ func (d *Desk) addReleases(ctx context.Context, repository string, source policy
 	return newest, nil
 }
 
-func (d *Desk) releaseOf(ctx context.Context, repository, source string, tags []string) (*github.Release, error) {
+func (u upstream) releaseOf(ctx context.Context, tags []string) (*github.Release, error) {
 	for _, tag := range tags {
-		published, err := d.GitHub.Release(ctx, repository, source, tag)
+		published, err := u.release(ctx, tag)
 		if errors.Is(err, github.ErrNotFound) {
 			continue
 		}

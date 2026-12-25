@@ -1,0 +1,3 @@
+services:
+  bellows:
+    image: docker.io/acmeexample/bellows:v2.0.2@sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7

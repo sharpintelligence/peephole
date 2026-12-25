@@ -137,7 +137,7 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 13 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 14 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})

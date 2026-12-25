@@ -44,6 +44,8 @@ type fakeGitHub struct {
 	merges   bool
 	length   int
 	wrong    bool
+	reads    []string
+	forge    material.Forge
 }
 
 func (f *fakeGitHub) BranchHead(context.Context, string, string) (string, error) {
@@ -124,6 +126,7 @@ func (f *fakeGitHub) Archive(_ context.Context, _, commit string) ([]byte, error
 }
 
 func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]github.Tag, error) {
+	f.reads = append(f.reads, "tags "+upstream+" "+prefix)
 	var tags []github.Tag
 	for _, name := range append(slices.Sorted(maps.Keys(f.releases)), f.extra...) {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
@@ -134,6 +137,7 @@ func (f *fakeGitHub) Tags(_ context.Context, _, upstream, prefix string) ([]gith
 }
 
 func (f *fakeGitHub) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
+	f.reads = append(f.reads, "release "+upstream+" "+tag)
 	if err := f.failures["release"]; err != nil {
 		return github.Release{}, err
 	}
@@ -160,7 +164,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) RememberTag(_ context.Context, proof store.TagProof) error {
-	if !slices.ContainsFunc(f.proofs, func(known store.TagProof) bool { return known.Tag == proof.Tag }) {
+	if !slices.ContainsFunc(f.proofs, func(known store.TagProof) bool { return known.Repository == proof.Repository && known.Tag == proof.Tag }) {
 		f.proofs = append(f.proofs, proof)
 	}
 	return f.rememberErr
@@ -222,6 +226,7 @@ release_sources:
   - {image: docker.io/library/gcc, repository: acme/compiler}
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
+  - {image: quay.io/acme/forged, repository: acme/web, forgejo: codeberg.org}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
@@ -233,7 +238,7 @@ func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Des
 	if gitHub.archive == nil {
 		gitHub.archive = pack(t, nil)
 	}
-	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
+	return &material.Desk{GitHub: gitHub, Forge: gitHub.forge, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
 }
 
 func pack(t *testing.T, files map[string]string) []byte {
@@ -282,7 +287,11 @@ func plainScan(updates []facts.Update) *facts.AdvisoryReport {
 
 func collect(t *testing.T, gitHub *fakeGitHub, updates ...facts.Update) result {
 	t.Helper()
-	reviews := &fakeStore{state: missing}
+	return collectInto(t, &fakeStore{state: missing}, gitHub, updates...)
+}
+
+func collectInto(t *testing.T, reviews *fakeStore, gitHub *fakeGitHub, updates ...facts.Update) result {
+	t.Helper()
 	var files []string
 	for _, file := range gitHub.files {
 		files = append(files, file.Path)

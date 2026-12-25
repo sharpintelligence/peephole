@@ -114,6 +114,11 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"notes without a tag":             {"tag: v1.8.3", "tag: ''", "release_notes"},
 		"odd bare tag":                    {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
 		"odd private source":              {"release_notes:", "private_sources: [x]\nrelease_notes:", "private_sources"},
+		"notes on GitHub by its host":     {"repository: acme-example/lantern", "repository: github.com/acme-example/lantern", "release_notes"},
+		"notes on a host with a port":     {"repository: acme-example/lantern", "repository: git.example.org:8443/acme-example/lantern", "release_notes"},
+		"notes below a path of a host":    {"repository: acme-example/lantern", "repository: git.example.org/forge/acme-example/lantern", "release_notes"},
+		"bare tag on an address":          {"release_notes:", "bare_tags: [{repository: 192.0.2.7/acme-example/lantern, tag: v1}]\nrelease_notes:", "bare_tags"},
+		"private source with a scheme":    {"release_notes:", "private_sources: ['https://git.example.org/acme-example/lantern']\nrelease_notes:", "private_sources"},
 		"approval of nothing":             {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {

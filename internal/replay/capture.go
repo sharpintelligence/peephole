@@ -329,12 +329,29 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.policy.SettleTags(&snapshot)
-	prepared, err := (&material.Desk{GitHub: r, Policy: r.policy}).Prepare(ctx, snapshot)
+	prepared, err := (&material.Desk{GitHub: r, Forge: forge{answers: r.sofar()}, Policy: r.policy}).Prepare(ctx, snapshot)
 	if err = errors.Join(append(r.failures, err)...); err != nil {
 		return view{}, err
 	}
+	r.missForgejoSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
+}
+
+// missForgejoSources says which sources were not read. A Forgejo host does not
+// say when the notes of a release were last changed, so none of them is known
+// to be from before asOf. No such host is asked, and production code sees
+// what the replay will: a repository without tags.
+func (r *recorder) missForgejoSources(snapshot facts.Snapshot) {
+	var missed []string
+	for _, update := range snapshot.Updates {
+		source, mapped := r.policy.ReleaseSource(update.Package)
+		if update.Datasource != facts.Container || !mapped || source.Forgejo == "" || slices.Contains(missed, source.Key()) {
+			continue
+		}
+		missed = append(missed, source.Key())
+		r.gap("the releases of %s are on a Forgejo host, which does not say when their notes were last changed, so they are left out; add them to release_notes and bare_tags as they were then", source.Key())
+	}
 }
 
 // sofar is the case as far as it is recorded.

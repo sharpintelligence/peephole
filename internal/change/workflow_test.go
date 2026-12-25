@@ -102,7 +102,11 @@ func TestWorkflowChangesThatNeedAPerson(t *testing.T) {
 		"a job that is no mapping":       {both("jobs: {a: 1}\n# %s %s\n"), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
 		"a step that is no mapping":      {both(steps("- text", "# %s %s")), "      # 1.2.4 1.2.4"},
 		"a line only YAML counts":        {both("a: 1\r" + steps("- uses: acme/tools@<acme/tools:v%s> # v%s")), ""},
-		"a value written over two lines": {both(steps("- uses:", "    acme/tools@<acme/tools:v%s> # v%s", "  with:", "    - a")), ""},
+		"inputs that are a list":         {both(steps("- uses: acme/tools@<acme/tools:v%s> # v%s", "  with:", "    - a")), "line 6: acme/tools is given inputs that are not names with values"},
+		"inputs that are a text":         {both(steps("- uses: acme/tools@<acme/tools:v%s> # v%s", "  with: a")), "line 6: acme/tools is given inputs that are not names with values"},
+		"inputs that are nothing":        {both(steps("- uses: acme/tools@<acme/tools:v%s> # v%s", "  with:")), "line 6: acme/tools is given inputs that are not names with values"},
+		"an input whose name is a list":  {both(steps("- uses: acme/tools@<acme/tools:v%s> # v%s", "  with: {[a]: 1}")), "the file is not a workflow that peephole reads: it must be one valid YAML document with jobs, without anchors, aliases, merge keys and repeated keys"},
+		"a value written over two lines": {both(steps("- uses:", "    acme/tools@<acme/tools:v%s> # v%s")), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

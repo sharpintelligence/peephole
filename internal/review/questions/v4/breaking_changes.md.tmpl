@@ -5,7 +5,7 @@ First find what could break something:
 - In the release notes: removed or renamed options, changed defaults, dropped platforms, new requirements.
 {{if .Images}}- In what code found inside the images: another distribution or release of it, a runtime, database or system library with a new major version, a package or program that is gone. A newer C library can change how a database sorts text. An image that keeps its version has no release notes, so this is all there is.
 {{end}}{{if .Actions}}- In what code found about the actions: a permission that the documentation did not name before and this workflow does not grant. The definition of an action says nothing about what its program does, so read the release notes first.
-{{end}}{{if .Modules}}- In the release notes of a module: functions, types and options that are removed or changed, behaviour or defaults that changed, a higher version of Go that it needs. The required checks do not notice a change of behaviour that no test of this repository looks at.
+{{end}}{{if .Modules}}- In the release notes of a module: functions, types and options that are removed or changed, behaviour or defaults that changed, a higher version of Go that it needs. Checks that build and test this repository do not notice a change of behaviour that no test of it looks at.
 {{end}}
 Then look in the repository lines{{if .Looked}} and the mounted files{{end}} for how each one is used. What is not shown proves nothing.
 A changed default, also something that is now on or off unless it is set, is harmless only if a line shown sets that option itself. Otherwise answer "yes", unless the lines shown rule out that this repository depends on the old default.

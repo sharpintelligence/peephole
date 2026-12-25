@@ -46,7 +46,7 @@ func TestPromptsAboutModulesSayNothingAboutImagesOrActions(t *testing.T) {
 	}
 	wanted := map[review.Question][]string{
 		review.ShouldExist:     {"that the module proxy also lists", "these files name the module or"},
-		review.Migrations:      {"everybody who uses the module", "only names a module and its version is"},
+		review.Migrations:      {"everybody who uses the module", "only names a module and its version is", "no line of go.mod or go.sum is enough, and neither is a line that only imports a package"},
 		review.BreakingChanges: {"uses the module?", "in the release notes of a module:", "a higher version of go", "shows how the module is used"},
 		review.CompanionPins:   {"code has not searched for what an update of a go module leaves behind", "another module of the same project"},
 	}
@@ -58,7 +58,7 @@ func TestPromptsAboutModulesSayNothingAboutImagesOrActions(t *testing.T) {
 		}
 		common := []string{
 			"code has already checked the following about this update", "the public checksum database", "and the required checks of this commit passed.",
-			"whether this repository still compiles", "except in go.sum", "at or near the path of the module",
+			"is expected to require checks that build and test it, so you are not asked whether it still compiles", "code does not know what those checks run", "except in go.sum", "at or near the path of the module",
 		}
 		for _, text := range append(common, wanted[question]...) {
 			if !strings.Contains(own, text) {

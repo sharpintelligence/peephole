@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,7 @@ const (
 	uvVariable      = "PEEPHOLE_UV"
 	requireVariable = "PEEPHOLE_TEST_REQUIRE_UV"
 	publicIndex     = "https://pypi.org"
+	otherHost       = "https://files.example.com"
 	appName         = "acme-example-app"
 	anyPlatform     = "py3-none-any"
 	linux           = "cp39-abi3-manylinux_2_17_x86_64"
@@ -127,15 +129,23 @@ func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
 	return archive.Bytes()
 }
 
+// sourceArchive returns a source archive that builds itself, so that uv needs
+// no build tool from an index.
 func sourceArchive(t *testing.T, name, version string, requires []string) []byte {
 	t.Helper()
-	directory := strings.ReplaceAll(name, "-", "_") + "-" + version + "/"
+	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
+	directory := distribution + "/"
 	quoted, _ := json.Marshal(append([]string{}, requires...))
-	project := "[project]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndependencies = " + string(quoted) + "\n"
+	project := "[project]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndependencies = " + string(quoted) + "\n" +
+		"\n[build-system]\nrequires = []\nbuild-backend = \"backend\"\nbackend-path = [\".\"]\n"
+	backend := "import base64, pathlib\n\n\ndef build_wheel(directory, config_settings=None, metadata_directory=None):\n" +
+		"    name = \"" + distribution + "-" + anyPlatform + ".whl\"\n" +
+		"    pathlib.Path(directory, name).write_bytes(base64.b64decode(\"" + base64.StdEncoding.EncodeToString(wheel(t, name, version, anyPlatform, requires)) + "\"))\n" +
+		"    return name\n"
 	var archive bytes.Buffer
 	compressed := gzip.NewWriter(&archive)
 	writer := tar.NewWriter(compressed)
-	for _, member := range [][2]string{{"PKG-INFO", metadata(name, version, requires)}, {"pyproject.toml", project}} {
+	for _, member := range [][2]string{{"PKG-INFO", metadata(name, version, requires)}, {"pyproject.toml", project}, {"backend.py", backend}} {
 		if err := writer.WriteHeader(&tar.Header{Name: directory + member[0], Mode: 0o644, Size: int64(len(member[1]))}); err != nil {
 			t.Fatal(err)
 		}
@@ -182,9 +192,11 @@ func filesOf(t *testing.T, known string) []served {
 	return files
 }
 
-// index is a made-up index that serves the releases that are out.
+// index is a made-up index that serves the releases that are out. Beside it
+// is another host, which has the same files and changed ones.
 type index struct {
 	server *httptest.Server
+	other  *httptest.Server
 	mutex  sync.Mutex
 	out    []string
 }
@@ -213,6 +225,19 @@ func newIndex(t *testing.T, out ...string) *index {
 		}
 	}))
 	t.Cleanup(created.server.Close)
+	created.other = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if fileName, genuine := strings.CutPrefix(request.URL.Path, "/packages/"); genuine {
+			created.serveFile(t, writer, request, fileName)
+			return
+		}
+		content, exists := onlyElsewhere(t)[otherHost+request.URL.Path]
+		if !exists {
+			http.NotFound(writer, request)
+			return
+		}
+		http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(content))
+	}))
+	t.Cleanup(created.other.Close)
 	return created
 }
 
@@ -288,11 +313,11 @@ func (i *index) serveFile(t *testing.T, writer http.ResponseWriter, request *htt
 	http.NotFound(writer, request)
 }
 
-// local turns a text that names pypi.org into one that names the made-up
-// index, and public does the opposite. uv only ever sees the made-up index,
+// local turns a text that names pypi.org and the other host into one that
+// names the local servers, and public does the opposite for pypi.org. uv only ever sees the made-up index,
 // and the comparison only ever sees pypi.org.
 func (i *index) local(text string) string {
-	return strings.ReplaceAll(text, publicIndex, i.server.URL)
+	return strings.NewReplacer(publicIndex, i.server.URL, otherHost, i.other.URL).Replace(text)
 }
 
 func (i *index) public(text string) string {
@@ -411,7 +436,7 @@ func (p project) installed(t *testing.T) map[string]string {
 }
 
 // accepts reports whether uv takes the lock file for one that fits the
-// project, and would install from it.
+// project, and says that it would install from it. It downloads nothing.
 func (p project) accepts(t *testing.T) error {
 	t.Helper()
 	directory := p.with(t, p.lock).directory
@@ -419,6 +444,14 @@ func (p project) accepts(t *testing.T) error {
 		return err
 	}
 	_, err := p.index.uv(t, directory, "sync", "--locked", "--dry-run")
+	return err
+}
+
+// installs reports whether uv really installs from the lock file, which
+// downloads every file it picks and builds the source archives among them.
+func (p project) installs(t *testing.T) error {
+	t.Helper()
+	_, err := p.index.uv(t, p.with(t, p.lock).directory, "sync", "--locked")
 	return err
 }
 

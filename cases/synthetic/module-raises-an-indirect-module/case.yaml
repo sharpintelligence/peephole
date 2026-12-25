@@ -1,0 +1,55 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version of the module requires a newer patch release of a module it uses, so go.mod moves
+    both. Each is confirmed by the checksum database and has soaked.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 203
+  title: "Update module github.com/acme-example/quill to v1.4.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: 17ba4a1783290d5951536e8fa4a1a7fcc55d2179}
+  base: {name: main, sha: 6ae53bfa5b80272ff8723cbf13fc817cdfa9231f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 17ba4a1783290d5951536e8fa4a1a7fcc55d2179, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 17ba4a1783290d5951536e8fa4a1a7fcc55d2179, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/quill
+    version: v1.4.3
+    sightings:
+      - {digest: "h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: go
+    package: github.com/acme-example/nib
+    version: v0.3.1
+    sightings:
+      - {digest: "h1:9f6TWKYzYy9V3i7IwsthzAE1auu/HS7wsJ8H06AsjF8=", first_seen_at: 2026-04-29T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v1.4.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v1.4.3
+    text: |
+      ## Bug fixes
+
+      - Flush the last line when the writer is closed.
+      - Report the entry number in errors about malformed amounts.
+
+      Requires nib v0.3.1, which has the fix for the flush.
+
+      No API changes.
+  - repository: acme-example/nib
+    tag: v0.3.1
+    published_at: 2026-04-28T14:30:00Z
+    url: https://github.com/acme-example/nib/releases/tag/v0.3.1
+    text: |
+      ## Bug fixes
+
+      - Return the error of the underlying writer from Flush.

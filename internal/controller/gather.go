@@ -80,14 +80,17 @@ type Inner interface {
 	Inner(ctx context.Context, update facts.Update) ([]facts.Update, error)
 }
 
-// Sources are where the facts about a pull request come from. They do not
-// include Go modules, so a change of one is a file nobody reads. Without Inner,
-// a pin that an action moves inside stays a difference of its definition.
-// PinRules are, by repository, the pairings of versions and checksums that a
-// file cannot show by itself; they only word a reason.
+// Sources are where the facts about a pull request come from. Modules are
+// asked about a change of go.mod or go.sum where Policy has a rule for Go
+// modules in the repository; without either, such a change is a file nobody
+// reads. Without Inner, a pin that an action moves inside stays a difference
+// of its definition. PinRules are, by repository, the pairings of versions and
+// checksums that a file cannot show by itself; they only word a reason.
 type Sources struct {
 	PullRequests PullRequests
 	Releases     Releases
+	Modules      Modules
+	Policy       *policy.Policy
 	Ledger       Ledger
 	Inner        Inner
 	Enrichers    []Enricher
@@ -100,7 +103,7 @@ type Sources struct {
 // records and reports nothing.
 func Gather(ctx context.Context, sources Sources, repository string, number int) (facts.Snapshot, error) {
 	return gatherer{
-		gitHub: sources.PullRequests, releases: sources.Releases, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
+		gitHub: sources.PullRequests, releases: sources.Releases, modules: sources.Modules, policy: sources.Policy, ledger: sources.Ledger, inner: sources.Inner, enrichers: sources.Enrichers,
 		pinRules: sources.PinRules, logger: sources.Logger, now: sources.Now, maxAge: upstream.PollAnswerAge, diffs: map[string]reading{},
 	}.gather(ctx, repository, number)
 }
@@ -289,7 +292,7 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	var moduleFiles []change.File
 	var result reading
-	if g.modules != nil && g.policy.Names(subject.Repository, facts.Go) {
+	if g.modules != nil && g.policy != nil && g.policy.Names(subject.Repository, facts.Go) {
 		isModuleFile := func(file change.File) bool { return gomodule.Reads(file.Path) }
 		moduleFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isModuleFile(file) })
 		files = slices.DeleteFunc(files, isModuleFile)

@@ -110,10 +110,7 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 		GitHub: gitHub, Store: database, Polls: database, Policy: rules, Verdicts: verdicts, Reviews: desk, Merging: merging(settings, gitHub, database),
 		Fixes: fixes, FixRepositories: settings.FixingRepositories(), PinRules: settings.Fixes.Pins,
 		Releases: releases, Modules: modules, Inner: definitions,
-		Enrichers: slices.Concat(
-			fixedEnrichers(public, packages, actions, definitions, gitHub, releases, logger),
-			scanEnrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger),
-		),
+		Enrichers:    enrichers(settings, database, public, packages, actions, definitions, gitHub, releases, logger),
 		Repositories: settings.Repositories, Interval: settings.Interval(), MaxAttempts: *settings.Reviews.MaxAttempts, Comment: settings.Comments.Enabled,
 		Owner: owner, Build: build.Version + " " + build.Commit, Logger: logger, Metrics: registry, Now: time.Now,
 	})
@@ -209,20 +206,20 @@ type endpoint struct {
 	handler http.Handler
 }
 
-// fixedEnrichers lists what adds facts about a pull request in every
-// installation, whatever its configuration says.
-func fixedEnrichers(
-	public *http.Client, packages *pypi.Client, actions github.Upstream, definitions *action.Enricher,
+// enrichers lists everything that adds facts about a pull request. Only the
+// scans of images and the rendering depend on the configuration.
+func enrichers(
+	settings *config.Config, database *store.Store, public *http.Client, packages *pypi.Client, actions github.Upstream, definitions *action.Enricher,
 	gitHub *github.Client, releases *upstream.Resolver, logger *slog.Logger,
 ) []controller.Enricher {
-	return []controller.Enricher{
+	return slices.Concat([]controller.Enricher{
 		&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
 		&pypi.Enricher{Client: packages, Now: time.Now},
 		definitions,
 		&action.Advisories{Database: actions, Now: time.Now},
 		&action.ToolAdvisories{GitHub: actions, Now: time.Now},
 		&chartimage.Enricher{Files: gitHub, Charts: &chartimage.Published{Downloads: releases, Now: time.Now}, Logger: logger},
-	}
+	}, scanEnrichers(settings, gitHub, database, logger), renderingEnrichers(settings, gitHub, releases, logger))
 }
 
 func renderingEnrichers(settings *config.Config, gitHub *github.Client, releases *upstream.Resolver, logger *slog.Logger) []controller.Enricher {

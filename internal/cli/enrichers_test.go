@@ -24,16 +24,30 @@ func TestTheReportExpectsAnImageScanExactlyWhenTheControllerHasOne(t *testing.T)
 	}
 }
 
-func TestEveryInstallationHasTheFixedEnrichers(t *testing.T) {
+func TestEveryInstallationHasItsEnrichers(t *testing.T) {
 	t.Parallel()
 
-	var got []string
-	for _, enricher := range fixedEnrichers(nil, nil, github.Upstream{}, &action.Enricher{}, nil, nil, nil) {
-		got = append(got, fmt.Sprintf("%T", enricher))
-	}
-	slices.Sort(got)
-	want := []string{"*action.Advisories", "*action.Enricher", "*action.ToolAdvisories", "*chartimage.Enricher", "*govulndb.Enricher", "*pypi.Enricher"}
-	if !slices.Equal(got, want) {
-		t.Errorf("enrichers = %q, want %q", got, want)
+	fixed := []string{"*action.Advisories", "*action.Enricher", "*action.ToolAdvisories", "*chartimage.Enricher", "*govulndb.Enricher", "*pypi.Enricher"}
+	for name, test := range map[string]struct {
+		settings config.Config
+		more     []string
+	}{
+		"nothing configured": {},
+		"image scans":        {config.Config{Scan: &config.Scan{}}, []string{"*advisory.Enricher"}},
+		"rendering":          {config.Config{Rendering: &config.Rendering{}}, []string{"*rendering.Enricher"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+			for _, enricher := range enrichers(&test.settings, nil, nil, nil, github.Upstream{}, &action.Enricher{}, nil, nil, nil) {
+				got = append(got, fmt.Sprintf("%T", enricher))
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(slices.Concat(fixed, test.more)))
+			if !slices.Equal(got, want) {
+				t.Errorf("enrichers = %q, want %q", got, want)
+			}
+		})
 	}
 }

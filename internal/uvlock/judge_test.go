@@ -19,8 +19,8 @@ func summary(result uvlock.Result) []string {
 		if moved.Direct {
 			line += " direct"
 		}
-		for _, required := range moved.Requires {
-			line += " requires " + strings.TrimPrefix(required, prefix)
+		if len(moved.Requires) > 0 {
+			line += " requires " + strings.ReplaceAll(strings.Join(moved.Requires, " "), prefix, "")
 		}
 		lines = append(lines, line)
 	}

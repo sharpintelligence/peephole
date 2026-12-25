@@ -85,11 +85,12 @@ func split(known string) (name, version string) {
 }
 
 func metadata(name, version string, requires []string) string {
-	text := "Metadata-Version: 2.2\nName: " + name + "\nVersion: " + version + "\n"
+	var text strings.Builder
+	text.WriteString("Metadata-Version: 2.2\nName: " + name + "\nVersion: " + version + "\n")
 	for _, required := range requires {
-		text += "Requires-Dist: " + required + "\n"
+		text.WriteString("Requires-Dist: " + required + "\n")
 	}
-	return text
+	return text.String()
 }
 
 func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
@@ -142,18 +143,17 @@ func sourceArchive(t *testing.T, name, version string, requires []string) []byte
 	return archive.Bytes()
 }
 
-// built returns the files of every release, made once for all tests.
-var built = sync.OnceValue(func() map[string][]served {
-	return map[string][]served{}
-})
-
-var building sync.Mutex
+// built holds the files of every release, made once for all tests.
+var (
+	built    = map[string][]served{}
+	building sync.Mutex
+)
 
 func filesOf(t *testing.T, known string) []served {
 	t.Helper()
 	building.Lock()
 	defer building.Unlock()
-	if files, made := built()[known]; made {
+	if files, made := built[known]; made {
 		return files
 	}
 	name, version := split(known)
@@ -169,7 +169,7 @@ func filesOf(t *testing.T, known string) []served {
 		sum := sha256.Sum256(files[index].content)
 		files[index].Hashes, files[index].Size, files[index].Uploaded = map[string]string{"sha256": hex.EncodeToString(sum[:])}, len(files[index].content), described.uploaded
 	}
-	built()[known] = files
+	built[known] = files
 	return files
 }
 
@@ -180,14 +180,17 @@ type index struct {
 	out    []string
 }
 
+// newIndexOf describes an index that nobody can ask.
+func newIndexOf(t *testing.T, out ...string) *index {
+	t.Helper()
+	created := &index{}
+	created.publish(t, out...)
+	return created
+}
+
 func newIndex(t *testing.T, out ...string) *index {
 	t.Helper()
-	created := &index{out: out}
-	for _, known := range out {
-		if _, exists := published[known]; !exists {
-			t.Fatalf("%s is not in the made-up index", known)
-		}
-	}
+	created := newIndexOf(t, out...)
 	created.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Cache-Control", "no-store")
 		parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
@@ -447,11 +450,11 @@ func edges(requires []string) string {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	text := ""
+	var text strings.Builder
 	for _, name := range names {
-		text += "    { name = \"" + name + "\" },\n"
+		text.WriteString("    { name = \"" + name + "\" },\n")
 	}
-	return text
+	return text.String()
 }
 
 // lockOf writes the lock file of a project the way uv does, for the releases
@@ -460,8 +463,7 @@ func lockOf(t *testing.T, requires []string, locked ...string) string {
 	t.Helper()
 	text := "version = 1\nrevision = 5\nrequires-python = \">=3.9\"\n\n[[package]]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n" +
 		"dependencies = [\n" + edges(requires) + "]\n\n[package.metadata]\nrequires-dist = [\n" + edges(requires) + "]\n"
-	slices.Sort(locked)
-	for _, known := range locked {
+	for _, known := range slices.Sorted(slices.Values(locked)) {
 		name, version := split(known)
 		described, exists := published[known]
 		if !exists {

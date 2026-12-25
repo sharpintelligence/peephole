@@ -22,13 +22,12 @@ const (
 	indent  = "    "
 	closing = "]"
 
-	blockHeader   = "[[package]]"
-	versionKey    = "version"
-	sourceKey     = "source"
-	sdistKey      = "sdist"
-	wheelsKey     = "wheels"
-	versionPrefix = versionKey + ` = "`
-	maxProblems   = 10
+	blockHeader = "[[package]]"
+	versionKey  = "version"
+	sourceKey   = "source"
+	sdistKey    = "sdist"
+	wheelsKey   = "wheels"
+	maxProblems = 10
 )
 
 var (

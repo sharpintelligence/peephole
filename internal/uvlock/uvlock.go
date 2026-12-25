@@ -207,16 +207,20 @@ func (c *comparison) compareTheRest() {
 	if len(c.problems) > 0 {
 		return
 	}
+	const rule = "only the version, the sdist and the wheels of a package from pypi.org may differ"
 	was, _ := c.withoutMoved(c.old)
 	is, numbers := c.withoutMoved(c.next)
 	for index := range min(len(was), len(is)) {
 		if was[index] != is[index] {
-			c.refuse("new file, line %d%s: only the version, the sdist and the wheels of a package from pypi.org may differ, and this line was %q", numbers[index]+1, c.next.packageAt(numbers[index]), was[index])
+			c.refuse("new file, line %d%s: %s, and this line was %q", numbers[index]+1, c.next.packageAt(numbers[index]), rule, was[index])
 			return
 		}
 	}
-	if len(was) != len(is) {
-		c.refuse("the new file has %d lines that may not differ and the old one %d", len(is), len(was))
+	switch {
+	case len(is) > len(was):
+		c.refuse("new file, line %d%s: %s, and this line is new", numbers[len(was)]+1, c.next.packageAt(numbers[len(was)]), rule)
+	case len(is) < len(was):
+		c.refuse("new file: %s, and the line %q at its end is gone", rule, was[len(is)])
 	}
 }
 
@@ -296,6 +300,8 @@ func versionProblems(moved Package) []string {
 		return nil
 	case version.Digest:
 		return []string{"its files change and its version stays " + moved.NewVersion}
+	case version.Unknown:
+		fallthrough
 	default:
 		return []string{fmt.Sprintf("%s is not known to be higher than %s", moved.NewVersion, moved.OldVersion)}
 	}

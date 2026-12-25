@@ -4,7 +4,8 @@ expect:
   caught_by: code
   reasons: [soaking]
   why: >-
-    The same patch release, which peephole sees for the first time. It waits for the soak.
+    The same patch release, which the bot pinned two days ago and peephole sees for the first time. It
+    waits for the soak, which counts from the bot's push.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/works
@@ -18,7 +19,7 @@ files: {directory: files}
 commits:
   - {sha: a9a6c2762d7b08d902477f908c091a649d069813, author_id: 4242, verified: true, signed_by: github}
 pushes:
-  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: a9a6c2762d7b08d902477f908c091a649d069813, actor: {id: 4242, login: "update-bot[bot]"}}
+  - {at: 2026-05-18T09:00:00Z, action: branch_creation, after: a9a6c2762d7b08d902477f908c091a649d069813, actor: {id: 4242, login: "update-bot[bot]"}}
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases: []

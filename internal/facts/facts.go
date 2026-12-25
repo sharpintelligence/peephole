@@ -306,8 +306,15 @@ const (
 // So the version does not move with it, and Newer has it and the others like it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
-// PinnedAt is set for an image digest only: when GitHub recorded the first
-// push of exactly the head commit by the author of the pull request.
+// PinnedAt is set only for content that the change itself pins, an image
+// digest or the commit of an action that one of its workflows uses: when
+// GitHub recorded the first push of exactly the head commit by the author of
+// the pull request. For an action it says that the commit existed and that the
+// author named it then, not that the tag pointed to it, and it is left out
+// when the tag was seen without this commit at or after that push. NoCommit
+// says that GitHub answered for an action and named no commit for the version:
+// the repository was not public under its name, or the tag pointed to
+// something that is no commit. The ledger keeps that as the version missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
@@ -340,6 +347,7 @@ type Release struct {
 	// LineTags is the whole line on the list, that of ApartFrom, and those of the newer tags with other
 	// numbers in the suffix, for the memory of when each was there.
 	LineTags []string `json:"-"`
+	NoCommit bool     `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
@@ -402,7 +410,10 @@ func (n NewerTag) SeenSince() time.Time {
 // never seen there. PushedAt is the latest push of it the registry reported.
 // ReplacedUnseen means that the content the update replaces was never seen for
 // this version, and OtherContent that the version was also seen with content
-// that is not the pinned one. The others are set only for ContentMoved: MovedAt is when
+// that is not the pinned one. OtherAnswerAt is the last time the registry
+// answered for this version with anything but the pinned content, also that it
+// did not have the version, whether before or after it served the pinned
+// content. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
@@ -415,6 +426,7 @@ type Sightings struct {
 	WentBack       bool       `json:"went_back,omitempty"`
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 	OtherContent   bool       `json:"other_content,omitempty"`
+	OtherAnswerAt  time.Time  `json:"other_answer_at,omitzero"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it
@@ -437,7 +449,8 @@ func (r Release) OldestAnswer() time.Time {
 // SoakStart is when the soak began: the first time the content was known, and
 // never before a date the registry reports or the publisher claims. The
 // content was known when the registry was seen to serve it or, if that was
-// earlier, when it was pinned or when the registry received it. Where the
+// earlier, when the change pinned the digest of the image or the commit of
+// the action, or when the registry received it. Where the
 // registry says by its own clock when it received the files of a package, in
 // UploadedAt, that time alone stands for the first time the content was known.
 // The soak keeps running when the version moves on to other content, but then

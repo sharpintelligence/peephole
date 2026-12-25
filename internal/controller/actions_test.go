@@ -2,6 +2,8 @@ package controller_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -29,20 +32,32 @@ type actionHost struct {
 	definitions map[string]string
 	ownCommits  []string
 	releases    []github.Release
+	published   map[string]time.Time
 	advisories  string
 	id          int64
 	calls       int
+	private     bool
+	deleted     bool
+	renamed     bool
+	tagFailure  error
 }
 
 func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
 	h.calls++
-	if name != "acme/tools" {
+	if name != "acme/tools" || h.deleted {
 		return github.Repository{}, github.ErrNotFound
 	}
-	return github.Repository{ID: h.id, FullName: "acme/tools", DefaultBranch: "main", Public: true}, nil
+	fullName := "acme/tools"
+	if h.renamed {
+		fullName = "acme/instruments"
+	}
+	return github.Repository{ID: h.id, FullName: fullName, DefaultBranch: "main", Public: !h.private}, nil
 }
 
 func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error) {
+	if h.tagFailure != nil {
+		return "", h.tagFailure
+	}
 	if commit, found := h.tags[tag]; found {
 		return commit, nil
 	}
@@ -79,8 +94,12 @@ func (h *actionHost) Releases(context.Context, string) ([]github.Release, error)
 	return h.releases, nil
 }
 
-func (h *actionHost) Release(context.Context, string, string) (github.Release, error) {
-	return github.Release{}, github.ErrNotFound
+func (h *actionHost) Release(_ context.Context, _, tag string) (github.Release, error) {
+	at, found := h.published[tag]
+	if !found {
+		return github.Release{}, github.ErrNotFound
+	}
+	return github.Release{Tag: tag, PublishedAt: &at}, nil
 }
 
 func (h *actionHost) Advisories(_ context.Context, _, kind string) ([]github.GlobalAdvisory, error) {
@@ -215,6 +234,181 @@ func TestActionUpdatesThatTheCodeRefuses(t *testing.T) {
 			}
 			if got := f.latest(t); got.codes != test.codes || got.codeOutcome == policy.Merge {
 				t.Errorf("got %+v, want %s", got, test.codes)
+			}
+		})
+	}
+}
+
+func TestTheFirstPushOfTheHeadStartsTheSoakOfAnAction(t *testing.T) {
+	t.Parallel()
+
+	const day = 24 * time.Hour
+	started := time.Now()
+	pushed, released := started.Add(-10*day), started.Add(-2*day)
+	const (
+		over        = ""
+		fromNow     = "now"
+		fromRelease = "release"
+		notStarted  = "never"
+	)
+	person := facts.Account{ID: 777, Login: "person"}
+	for name, test := range map[string]struct {
+		change func(*testing.T, *fixture, *actionHost)
+		codes  string
+		since  string
+	}{
+		"the bot pushed the head ten days ago": {func(*testing.T, *fixture, *actionHost) {}, "verdict-missing", over},
+		"the release was published after the push": {func(_ *testing.T, _ *fixture, h *actionHost) {
+			h.published = map[string]time.Time{"v1.2.4": released}
+		}, "soaking verdict-missing", fromRelease},
+		"the release was published before the push": {func(_ *testing.T, _ *fixture, h *actionHost) {
+			h.published = map[string]time.Time{"v1.2.4": pushed.Add(-day)}
+		}, "verdict-missing", over},
+		"somebody else pushed the head": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.pushes[0].Actor = person
+		}, "foreign-push soaking verdict-missing", fromNow},
+		"the bot rebased today": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.pushes = []facts.Push{{Actor: f.gitHub.pushes[0].Actor, Action: "force_push", After: head, At: started}, {Actor: f.gitHub.pushes[0].Actor, Action: "branch_creation", After: otherCommit, At: pushed}}
+		}, "soaking verdict-missing", fromNow},
+		"GitHub dates the push after the check": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.pushes[0].At = started.Add(day)
+		}, "soaking verdict-missing", fromNow},
+		"the tag points to another commit": {func(_ *testing.T, _ *fixture, h *actionHost) {
+			h.tags["v1.2.4"] = otherCommit
+		}, "content-mismatch soaking verdict-missing", notStarted},
+		"the tag moved after it was seen": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			f.poll(t)
+			h.tags["v1.2.4"] = otherCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "content-mismatch soaking tag-moved verdict-missing", notStarted},
+		"the tag is gone": {func(_ *testing.T, _ *fixture, h *actionHost) {
+			delete(h.tags, "v1.2.4")
+		}, "release-missing soaking verdict-missing", notStarted},
+		"the tag was gone after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			delete(h.tags, "v1.2.4")
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the tag was on another commit after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tags["v1.2.4"] = otherCommit
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking tag-moved verdict-missing", fromNow},
+		"the tag was seen, was gone and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			f.poll(t)
+			delete(h.tags, "v1.2.4")
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the tag of a release was gone after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.published = map[string]time.Time{"v1.2.4": released}
+			delete(h.tags, "v1.2.4")
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository was private after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.private = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository is private", got)
+			}
+			h.private = false
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository was deleted after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.deleted = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository is deleted", got)
+			}
+			h.deleted = false
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository had another name after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.renamed = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository has another name", got)
+			}
+			h.renamed = false
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the tag pointed to a tree after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tagFailure = fmt.Errorf("read tag: %w: it points to a %q", github.ErrIncomplete, "tree")
+			if got := f.poll(t); got.codeOutcome != policy.Hold || !strings.Contains(got.codes, "registry-unreachable") {
+				t.Fatalf("got %+v while the tag points to a tree", got)
+			}
+			h.tagFailure = nil
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"GitHub did not answer for the tag after the push": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tagFailure = errors.New("GitHub is down")
+			if got := f.poll(t); got.codeOutcome != policy.Hold || !strings.Contains(got.codes, "registry-unreachable") {
+				t.Fatalf("got %+v while GitHub does not answer", got)
+			}
+			h.tagFailure = nil
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "verdict-missing", over},
+		"the commit is on no branch of the action": {func(_ *testing.T, _ *fixture, h *actionHost) {
+			h.ownCommits = []string{oldCommit}
+		}, "commit-not-on-branch verdict-missing", over},
+		"the same version with another commit": {func(_ *testing.T, f *fixture, _ *actionHost) {
+			f.gitHub.contents["fork "+workflowPath] = pinned(oldCommit, "v1.2.4")
+		}, "not-allowed old-version-wrong tag-moved verdict-missing", over},
+		"a major tag, which is no update": {func(_ *testing.T, f *fixture, h *actionHost) {
+			h.tags = map[string]string{"v1": newCommit}
+			f.gitHub.contents = map[string]string{"fork " + workflowPath: pinned(oldCommit, "v1"), head + " " + workflowPath: pinned(newCommit, "v1")}
+		}, "no-update unexpected-change verdict-missing", over},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newActionFixture(t)
+			f.gitHub.pushes[0].At = pushed
+			test.change(t, f, host)
+			got := f.poll(t)
+			if got.codes != test.codes || (got.codeOutcome == policy.Merge) != (test.codes == "verdict-missing") {
+				t.Fatalf("got %+v, want %s", got, test.codes)
+			}
+			soaking := f.details(t, policy.Soaking)
+			if test.since == over {
+				if len(soaking) != 0 {
+					t.Errorf("soaking = %q, want a soak that is over", soaking)
+				}
+				return
+			}
+			if len(soaking) != 1 {
+				t.Fatalf("soaking = %q", soaking)
+			}
+			if test.since == notStarted {
+				if !strings.HasSuffix(soaking[0], "starts when the registry serves this content") {
+					t.Errorf("soaking = %q, want a soak that has not started", soaking)
+				}
+				return
+			}
+			_, text, _ := strings.Cut(soaking[0], " until ")
+			until, err := time.Parse(time.RFC3339, text)
+			if err != nil {
+				t.Fatalf("soaking = %q: %v", soaking, err)
+			}
+			from := until.Add(-7 * day)
+			if test.since == fromRelease && !from.Equal(released.UTC().Truncate(time.Second)) {
+				t.Errorf("soak from %v, want the release at %v", from, released)
+			}
+			if test.since == fromNow && (from.Before(started.Add(-time.Minute)) || from.After(time.Now().Add(time.Minute))) {
+				t.Errorf("soak from %v, want the first sighting after %v", from, started)
 			}
 		})
 	}

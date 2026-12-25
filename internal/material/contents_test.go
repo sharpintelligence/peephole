@@ -30,7 +30,13 @@ func TestADatabaseThatWasAskedIsNoImageScan(t *testing.T) {
 	}{
 		"a module": {module, facts.UpdateAdvisories{Fixed: advisories("GO-1", "GO-2"), Introduced: advisories("GO-3"), Unchanged: advisories("GO-4")}, []review.Content{{
 			Text:  "module 1: code asked the Go vulnerability database which known vulnerabilities the old and the new version have: the update fixes 2, adds 1 and keeps 1; code did not compare what is inside the two versions",
-			Names: []string{"github.com/acme/lib", "GO-1", "GO-2", "GO-3", "GO-4"}, Total: 5,
+			Names: []string{"github.com/acme/lib"}, Total: 1,
+		}, {
+			Text: "module 1: the known vulnerabilities that the update fixes", Names: []string{"GO-1", "GO-2"}, Total: 2,
+		}, {
+			Text: "module 1: the known vulnerabilities that the update adds", Names: []string{"GO-3"}, Total: 1,
+		}, {
+			Text: "module 1: the known vulnerabilities that the update keeps", Names: []string{"GO-4"}, Total: 1,
 		}}},
 		"a package without any": {locked, facts.UpdateAdvisories{}, []review.Content{{
 			Text:  "package 1: code asked pypi.org which known vulnerabilities the old and the new version have: the update fixes 0, adds 0 and keeps 0; code did not compare what is inside the two versions",

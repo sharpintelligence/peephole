@@ -11,6 +11,9 @@ import (
 
 const (
 	contentsAsked    = "%s %d: code asked %s which known vulnerabilities the old and the new version have: the update fixes %d, adds %d and keeps %d; code did not compare what is inside the two versions"
+	advisoriesFixed  = "%s %d: the known vulnerabilities that the update fixes"
+	advisoriesAdded  = "%s %d: the known vulnerabilities that the update adds"
+	advisoriesKept   = "%s %d: the known vulnerabilities that the update keeps"
 	contentsSame     = "image %d: the scanner found no difference in packages or programs"
 	contentsBalance  = "image %d: vulnerabilities: %s"
 	actionPlaces     = "action %d: it is used in %d places here"
@@ -64,7 +67,7 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 		}
 		number := index + 1
 		if about, known := askedAbout[update.Datasource]; known {
-			material.Contents = append(material.Contents, vulnerabilitiesOf(about, number, scan))
+			material.Contents = append(material.Contents, vulnerabilitiesOf(about, number, scan)...)
 			continue
 		}
 		add := func(text string, names []string, total int) {
@@ -87,10 +90,24 @@ func addContents(material *review.Material, snapshot facts.Snapshot) {
 }
 
 // vulnerabilitiesOf names the update and every entry of the database about it.
-func vulnerabilitiesOf(about asked, number int, scan facts.UpdateAdvisories) review.Content {
-	names := append([]string{scan.Update.Package}, idsOf(slices.Concat(scan.Fixed, scan.Introduced, scan.Unchanged))...)
+func vulnerabilitiesOf(about asked, number int, scan facts.UpdateAdvisories) []review.Content {
 	text := fmt.Sprintf(contentsAsked, about.noun, number, about.database, len(scan.Fixed), len(scan.Introduced), len(scan.Unchanged))
-	return review.Content{Text: text, Names: names, Total: len(names)}
+	return append([]review.Content{{Text: text, Names: []string{scan.Update.Package}, Total: 1}}, listed(about.noun, number, scan)...)
+}
+
+// listed keeps apart what the update fixes, adds and keeps, because an ID alone
+// does not say which of them it is.
+func listed(noun string, number int, scan facts.UpdateAdvisories) []review.Content {
+	var contents []review.Content
+	for _, group := range []struct {
+		text       string
+		advisories []facts.Advisory
+	}{{advisoriesFixed, scan.Fixed}, {advisoriesAdded, scan.Introduced}, {advisoriesKept, scan.Unchanged}} {
+		if len(group.advisories) > 0 {
+			contents = append(contents, review.Content{Text: fmt.Sprintf(group.text, noun, number), Names: idsOf(group.advisories), Total: len(group.advisories)})
+		}
+	}
+	return contents
 }
 
 func idsOf(advisories []facts.Advisory) []string {
@@ -117,8 +134,8 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if !scanned || scan.Unscanned != "" {
 		return
 	}
-	names := idsOf(slices.Concat(scan.Fixed, scan.Unchanged))
-	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(toolAdvisories, number, len(scan.Fixed), len(scan.Unchanged)), Names: names, Total: len(names)})
+	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(toolAdvisories, number, len(scan.Fixed), len(scan.Unchanged))})
+	material.Contents = append(material.Contents, listed("tool", number, scan)...)
 }
 
 // addActionContents tells the reviewer how two versions of an action differ.

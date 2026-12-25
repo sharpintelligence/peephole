@@ -2,7 +2,6 @@ package change
 
 import (
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,9 +82,7 @@ func toolProblem(from, to place, input string, old, next *yaml.Node) string {
 		return fmt.Sprintf("%s goes to an action that is not named by its full commit hash before and after", input)
 	case before[1] != after[1]:
 		return fmt.Sprintf("%s went to %s before and goes to %s now", input, before[1], after[1])
-	case path.Clean(after[1]) != after[1]:
-		return fmt.Sprintf("%s is not something that can be used here", after[1])
-	case sameInputTwice(to.owner[withKey], input):
+	case sameInputTwice(from.owner[withKey], input) || sameInputTwice(to.owner[withKey], input):
 		return fmt.Sprintf("the step sets %s twice in different letters", input)
 	}
 	for _, value := range []*yaml.Node{old, next} {

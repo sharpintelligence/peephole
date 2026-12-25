@@ -311,10 +311,13 @@ const (
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
 // author named it then, not that the tag pointed to it, and it is left out
-// when the tag was seen without this commit at or after that push. NoCommit
-// says that GitHub answered for an action and named no commit for the version:
-// the repository was not public under its name, or the tag pointed to
-// something that is no commit. The ledger keeps that as the version missing.
+// when the tag was seen without this commit at or after that push. NotServed
+// says that the registry answered and served nothing for the version without
+// saying that it does not have it. For an action GitHub named no commit: the
+// repository was not public under its name, or the tag pointed to something
+// that is no commit. For an image the registry refused to say what the tag
+// serves to somebody without an account. The ledger keeps that as the version
+// missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
@@ -346,8 +349,8 @@ type Release struct {
 
 	// LineTags is the whole line on the list, that of ApartFrom, and those of the newer tags with other
 	// numbers in the suffix, for the memory of when each was there.
-	LineTags []string `json:"-"`
-	NoCommit bool     `json:"-"`
+	LineTags  []string `json:"-"`
+	NotServed bool     `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,

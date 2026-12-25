@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,23 @@ func absentAction(t *testing.T) absence {
 }
 
 func absentRelease(f *fixture) absence {
+	return awayRelease(f, facts.Release{Availability: facts.Missing}, nil)
+}
+
+func awayRelease(f *fixture, away facts.Release, err error) absence {
 	there := f.releases.release
-	return absence{f, func() { f.releases.release = facts.Release{Availability: facts.Missing, CheckedAt: there.CheckedAt} }, func() { f.releases.release = there }}
+	away.CheckedAt = there.CheckedAt
+	return absence{f, func() { f.releases.release, f.releases.err = away, err }, func() { f.releases.release, f.releases.err = there, nil }}
+}
+
+func absentImage(t *testing.T) absence {
+	t.Helper()
+	return absentRelease(newFixture(t))
+}
+
+func refusedImage(t *testing.T) absence {
+	t.Helper()
+	return awayRelease(newFixture(t), facts.Release{Availability: facts.Unsupported, Content: facts.ContentUnverified, NotServed: true}, nil)
 }
 
 func absentOfficialImage(t *testing.T) absence {
@@ -65,14 +81,19 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 		version func(*testing.T) absence
 		pinned  time.Duration
 		atFirst string
+		away    policy.Code
 	}{
-		"action":                                    {absentAction, 0, "soaking verdict-missing"},
-		"action that the bot pinned before":         {absentAction, 10 * day, "verdict-missing"},
-		"action that the bot pinned in between":     {absentAction, 4 * day, "soaking verdict-missing"},
-		"official image that its registry dates":    {absentOfficialImage, 0, "verdict-missing"},
-		"official image that the bot pinned before": {absentOfficialImage, 10 * day, "verdict-missing"},
-		"module":       {absentModule, 0, "soaking verdict-missing"},
-		"tool version": {absentTool, 0, "soaking verdict-missing"},
+		"action":                                    {absentAction, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"action that the bot pinned before":         {absentAction, 10 * day, "verdict-missing", policy.ReleaseMissing},
+		"action that the bot pinned in between":     {absentAction, 4 * day, "soaking verdict-missing", policy.ReleaseMissing},
+		"official image that its registry dates":    {absentOfficialImage, 0, "verdict-missing", policy.ReleaseMissing},
+		"official image that the bot pinned before": {absentOfficialImage, 10 * day, "verdict-missing", policy.ReleaseMissing},
+		"image of another registry":                 {absentImage, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"image that the bot pinned before":          {absentImage, 10 * day, "verdict-missing", policy.ReleaseMissing},
+		"image that its registry refused":           {refusedImage, 0, "soaking verdict-missing", policy.ContentUnverified},
+		"refused image that the bot pinned before":  {refusedImage, 10 * day, "verdict-missing", policy.ContentUnverified},
+		"module":       {absentModule, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"tool version": {absentTool, 0, "soaking verdict-missing", policy.ReleaseMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -88,7 +109,7 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 			version.aged(t, day)
 			version.gone()
 			for range 2 {
-				if got := version.poll(t); !strings.Contains(got.codes, string(policy.ReleaseMissing)) || got.codeOutcome == policy.Merge {
+				if got := version.poll(t); !strings.Contains(got.codes, string(test.away)) || got.codeOutcome == policy.Merge {
 					t.Fatalf("while it is gone: %+v", got)
 				}
 				version.aged(t, 3*day)
@@ -117,6 +138,46 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 			version.back()
 			if got := version.poll(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
 				t.Errorf("a soak after it was back: %+v", got)
+			}
+		})
+	}
+}
+
+// TestAnImageThatWasOutOfReachKeepsItsSoak sees an image serve the pinned
+// content, then for most of a soak only answers that are not recorded as a
+// gap, and then the content again.
+func TestAnImageThatWasOutOfReachKeepsItsSoak(t *testing.T) {
+	t.Parallel()
+
+	const day = 24 * time.Hour
+	for name, test := range map[string]struct {
+		away facts.Release
+		err  error
+		code policy.Code
+	}{
+		"registry that does not answer": {facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified}, errors.New("down"), policy.RegistryUnreachable},
+		"tag on other content while the pinned content cannot be pulled": {facts.Release{
+			Availability: facts.Available, Content: facts.ContentDiffers, ServedDigest: "sha256:" + strings.Repeat("c", 64), Gone: "the pinned content can no longer be pulled from the registry", TagsListed: true,
+		}, nil, policy.ContentGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			version := awayRelease(newFixture(t), test.away, test.err)
+			if got := version.poll(t); got.codes != "soaking verdict-missing" {
+				t.Fatalf("at first: %+v", got)
+			}
+			version.aged(t, day)
+			version.gone()
+			for range 2 {
+				if got := version.poll(t); !strings.Contains(got.codes, string(test.code)) || got.codeOutcome == policy.Merge {
+					t.Fatalf("while it is out of reach: %+v", got)
+				}
+				version.aged(t, 3*day)
+			}
+			version.back()
+			if got := version.poll(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+				t.Errorf("when it is back: %+v, want the soak from the first sighting", got)
 			}
 		})
 	}

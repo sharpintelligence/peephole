@@ -56,7 +56,7 @@ func (m *manifestReader) ask(ctx context.Context, method, path, formats string, 
 		answered, body, err = m.resolver.fetchUpTo(ctx, method, address, header, limit)
 	}
 	if isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) {
-		return nil, nil, fmt.Errorf("%w: access denied", errUnsupported)
+		return nil, nil, errDenied
 	}
 	return answered, body, err
 }

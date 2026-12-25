@@ -318,8 +318,9 @@ func TestOnlyChangesWorthAReviewAreOffered(t *testing.T) {
 		{"known to be impossible", waiting, store.ReviewState{Obstacles: []review.Obstacle{{Kind: review.IncompleteMaterial, Detail: "no notes"}}}, true, 0, true},
 		{"refused by a check", refused, missing, false, 0, false},
 	} {
-		gitHub, reviews := &fakeGitHub{}, &fakeStore{state: test.state}
-		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{})
+		gitHub, update := operator(&fakeGitHub{})
+		reviews := &fakeStore{state: test.state}
+		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, test.decision, facts.Snapshot{Updates: []facts.Update{update}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -381,6 +382,31 @@ func TestReleaseNotesThatCannotBeComplete(t *testing.T) {
 				t.Errorf("reason = %+v", last)
 			}
 		})
+	}
+}
+
+func TestAChangeWithoutARecognisedUpdateLacksReleaseNotes(t *testing.T) {
+	t.Parallel()
+
+	const gap = "the release notes: no update is recognised in this change, so it is not known which releases it brings"
+	for name, file := range map[string]change.File{
+		"a lock file": {Path: "package-lock.json", Patch: "-\"version\": \"2.3.0\"\n+\"version\": \"2.4.0\""},
+		"a variable":  {Path: "versions.env", Patch: "-WEB_VERSION=1.2.4\n+WEB_VERSION=1.2.5"},
+	} {
+		gitHub := &fakeGitHub{files: []change.File{file}}
+		if found := collect(t, gitHub); found.obstacles != gap {
+			t.Errorf("%s: obstacles = %q", name, found.obstacles)
+		}
+		prepared, err := newDesk(t, gitHub, &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Files: []string{file.Path}})
+		if err != nil || len(prepared.Bundles) != 1 {
+			t.Fatalf("%s: %d bundles, %v", name, len(prepared.Bundles), err)
+		}
+		for _, prompt := range prepared.Bundles[0].Questions {
+			needsNotes := prompt.Question != review.CompanionPins
+			if slices.Contains(prompt.Incomplete, gap) != needsNotes || strings.Contains(prompt.Text, "Nothing is known to be missing") == needsNotes {
+				t.Errorf("%s: %s is incomplete for %q:\n%s", name, prompt.Question, prompt.Incomplete, prompt.Text)
+			}
+		}
 	}
 }
 
@@ -529,15 +555,16 @@ func TestAnUnusableArchiveIsAnObstacle(t *testing.T) {
 	_, _ = compressed.Write(bytes.Repeat([]byte("x"), 1024))
 	_ = compressed.Close()
 	for name, archive := range map[string][]byte{"not compressed": []byte("x"), "cut": whole[:len(whole)/2], "not a tar": junk.Bytes()} {
-		if found := collect(t, &fakeGitHub{archive: archive}); !strings.Contains(found.obstacles, "could not be read") {
+		gitHub, update := operator(&fakeGitHub{archive: archive})
+		if found := collect(t, gitHub, update); !strings.Contains(found.obstacles, "could not be read") {
 			t.Errorf("%s: obstacles = %q", name, found.obstacles)
 		}
 	}
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"archive": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
-		t.Errorf("obstacles = %q", found.obstacles)
-	}
-	if found := collect(t, &fakeGitHub{failures: map[string]error{"tree": github.ErrIncomplete}}); found.obstacles != "the repository lines: the repository is too large to search" {
-		t.Errorf("obstacles = %q", found.obstacles)
+	for _, step := range []string{"archive", "tree"} {
+		gitHub, update := operator(&fakeGitHub{failures: map[string]error{step: github.ErrIncomplete}})
+		if found := collect(t, gitHub, update); found.obstacles != "the repository lines: the repository is too large to search" {
+			t.Errorf("%s: obstacles = %q", step, found.obstacles)
+		}
 	}
 }
 

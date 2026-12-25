@@ -147,6 +147,9 @@ const (
 // the two commits. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
+// AlsoInside are the steps of further updated actions that move the same pin,
+// for an update of the repository's own files every such step; Files has the
+// files of those actions too.
 // StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
@@ -166,6 +169,7 @@ type Update struct {
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Inside     *InnerUse     `json:"inside,omitempty"`
+	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`

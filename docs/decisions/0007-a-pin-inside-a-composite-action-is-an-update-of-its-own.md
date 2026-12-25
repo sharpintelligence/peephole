@@ -16,7 +16,8 @@ A pin that a composite action moves in one of its own steps is an update of the 
 - The steps of the definition are read with the reader for workflow steps, under the same conditions: the same action, a full commit hash, a full version and nothing else in the comment, only known step keys.
 - Each such pin is an update with a field `inside` that names the action around it. Every check for an action applies to it. It must match a `github-actions` rule of its own, with that rule's kinds and soak, and `never_approve_packages` applies.
 - The action around it is compared with these pins put into its old definition. Only a pin whose update is among the updates of the change is put in. Everything else that differs needs a person as before.
-- One level is followed. An inner action that moves a pin of its own needs a person, and so does any new input of an inner action.
+- One level is followed. An inner action that moves a pin of its own needs a person, and so does any new input of an inner action, also of one that a workflow names as well.
+- A pin that several updated actions move, or that a workflow moves too, is one update. Its files are the workflows of all of them, and a rule must allow every one. The further steps stand in a field `also_inside`.
 - An inner update is never held for `newer-release` or `tags-unlisted`.
 - An inner update is not written to the merge log and not searched for in the repository.
 

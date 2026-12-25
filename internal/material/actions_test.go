@@ -251,6 +251,12 @@ func TestAnActionInsideAnotherLeavesNothingBehindHere(t *testing.T) {
 	}; !slices.Equal(contents, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(contents, "\n"), strings.Join(want, "\n"))
 	}
+	twice := attestInside()
+	twice.AlsoInside = []facts.InnerUse{{Action: "acme/other", Step: 0, Inputs: []string{"push"}}, {Action: "acme/third", Step: 4}}
+	further := collect(t, releases(t), outer, twice).Contents
+	if last := further[len(further)-1]; last.Text != "action 2: 2 further steps of other actions of this update run it as well" || !slices.Equal(last.Names, []string{"step 1 of acme/other sets push", "step 5 of acme/third sets no input"}) || last.Total != 2 {
+		t.Errorf("further steps = %+v", last)
+	}
 	named := attestInside()
 	named.Inside = nil
 	if found := collect(t, releases(t), outer, named); !strings.Contains(found.obstacles, "other.yml:2 still has the old version of acme/attest") || !strings.Contains(found.obstacles, "docs/use.md:1 still has the old version of acme/attest") {

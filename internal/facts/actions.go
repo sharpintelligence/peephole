@@ -34,6 +34,12 @@ func (u InnerUse) Place() string {
 	return fmt.Sprintf("step %d of %s", u.Step+1, u.Action)
 }
 
+// RunInside reports whether a step of an updated action runs the action of
+// this update, whether or not a file of the repository names it as well.
+func (u Update) RunInside() bool {
+	return u.Inside != nil || len(u.AlsoInside) > 0
+}
+
 // NamedByChange returns the updates that the files of the repository name,
 // without the actions that only another action pins inside.
 func NamedByChange(updates []Update) []Update {

@@ -417,6 +417,76 @@ func TestTwoActionsThatMoveTheSameInnerPin(t *testing.T) {
 	}
 }
 
+const releasePath = ".github/workflows/release.yml"
+
+func oneStep(uses string) string {
+	return "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: " + uses + "\n"
+}
+
+// TestAnInnerPinBehindTwoWorkflowsIsJudgedForBoth has one workflow that uses
+// the action around the pin, and another that reaches the same pin through a
+// second action or names it in a step. It is one update, and it runs in both.
+func TestAnInnerPinBehindTwoWorkflowsIsJudgedForBoth(t *testing.T) {
+	t.Parallel()
+
+	const both = workflowPath + ", " + releasePath
+	sub, step := wrapperName+"/sub", innerName
+	for name, test := range map[string]struct {
+		other    [2]string
+		paths    string
+		newInput bool
+		codes    string
+		detail   string
+	}{
+		"two actions, a rule for every workflow": {[2]string{sub + "@" + oldCommit + " # v1.2.3", sub + "@" + newCommit + " # v1.2.4"}, "**", false, "verdict-missing", ""},
+		"two actions, a rule for the workflow of the first": {
+			[2]string{sub + "@" + oldCommit + " # v1.2.3", sub + "@" + newCommit + " # v1.2.4"},
+			releasePath, false,
+			"not-allowed verdict-missing", "no rule allows acme/attest v2.0.1 inside acme/tools in " + releasePath + ", " + workflowPath,
+		},
+		"a step and an action, a rule for every workflow": {[2]string{step + "@" + innerOld + " # v2.0.0", step + "@" + innerNew + " # v2.0.1"}, "**", false, "verdict-missing", ""},
+		"a step and an action, a rule for the workflow of the step": {
+			[2]string{step + "@" + innerOld + " # v2.0.0", step + "@" + innerNew + " # v2.0.1"},
+			workflowPath, false,
+			"not-allowed verdict-missing", "no rule allows acme/attest v2.0.1 in " + both,
+		},
+		"a step and an action, and a new input": {
+			[2]string{step + "@" + innerOld + " # v2.0.0", step + "@" + innerNew + " # v2.0.1"},
+			"**", true,
+			"action-differs verdict-missing", "acme/attest v2.0.1: inputs/extra is new",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, hosts := newInnerFixture(t)
+			f.rules(t, strings.Replace(innerPolicy, `packages: ["**"], paths: ["**"]`, `packages: ["acme/tools", "acme/tools/sub"], paths: ["**"]`, 1)+
+				`  - {name: inner, datasources: [github-actions], packages: ["acme/attest"], paths: ["`+test.paths+`"], kinds: [patch], soak: 7d}`+"\n")
+			f.gitHub.pulls[0].Title, f.gitHub.pulls[0].ChangedFiles = "Update actions", 2
+			f.gitHub.comparison.Files = append(f.gitHub.comparison.Files, f.gitHub.comparison.Files[0])
+			f.gitHub.comparison.Files[1].Path, f.gitHub.comparison.Files[1].SHA = releasePath, head+" "+releasePath
+			f.gitHub.contents = map[string]string{
+				"fork " + workflowPath: oneStep(test.other[0]), head + " " + workflowPath: oneStep(test.other[1]),
+				"fork " + releasePath: oneStep(wrapperName + "@" + oldCommit + " # v1.2.3"), head + " " + releasePath: oneStep(wrapperName + "@" + newCommit + " # v1.2.4"),
+			}
+			files := hosts.repositories[wrapperName].files
+			files[oldCommit]["sub/action.yml"], files[newCommit]["sub/action.yml"] = wrapping(attestAt(innerOld, "v2.0.0")), wrapping(attestAt(innerNew, "v2.0.1"))
+			if test.newInput {
+				hosts.repositories[innerName].files[innerNew] = only("inputs: {extra: {description: d}}\n" + programOnly)
+			}
+			f.soaked(t)
+			f.read(hosts)
+			got := f.poll(t)
+			if got.codes != test.codes || (got.codeOutcome == policy.Merge) != (test.detail == "") {
+				t.Fatalf("decision = %+v, updates %s", got, named(f.stored(t)))
+			}
+			if detail := strings.Join(append(f.details(t, policy.NotAllowed), f.details(t, policy.ActionDiffers)...), "\n"); detail != test.detail {
+				t.Errorf("detail\n%s\nwant\n%s", detail, test.detail)
+			}
+		})
+	}
+}
+
 // loggedUpdates notes which updates the merge log is asked about and given.
 type loggedUpdates struct {
 	*store.Store

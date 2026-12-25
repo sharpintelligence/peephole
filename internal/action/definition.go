@@ -131,9 +131,10 @@ func (v value) harmless() bool {
 // newInputs returns the new inputs that change nothing for who does not set
 // them. Only a program is free to ignore an input: the steps of a composite
 // action and the arguments of an image may already read it. An action that
-// another one pins inside has none, because nobody knows what that one sets.
+// another one pins inside has none, because nobody knows what that one sets,
+// also if a workflow names it as well.
 func newInputs(before, after definition, update facts.Update) []string {
-	if update.Inside != nil || !nodeRuntime.MatchString(after[runtimePlace].text) {
+	if update.RunInside() || !nodeRuntime.MatchString(after[runtimePlace].text) {
 		return nil
 	}
 	old, next := before.declared(inputsKey), after.declared(inputsKey)

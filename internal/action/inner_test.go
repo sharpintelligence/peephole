@@ -147,6 +147,11 @@ func TestANewInputOfAnInnerActionIsADifference(t *testing.T) {
 	if got := differsWith(t, before, after, inner); !slices.Equal(got, []string{"inputs/extra is new"}) {
 		t.Errorf("an action inside another: %v", got)
 	}
+	both := outer()
+	both.AlsoInside = []facts.InnerUse{{Action: "acme/wrapper", Commit: "x", Inputs: []string{"extra"}}}
+	if got := differsWith(t, before, after, both); !slices.Equal(got, []string{"inputs/extra is new"}) {
+		t.Errorf("an action that a workflow uses and another action runs: %v", got)
+	}
 }
 
 func TestInnerPinsBecomeUpdates(t *testing.T) {

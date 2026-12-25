@@ -220,9 +220,11 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 }
 
 // addInner adds the actions that the updated actions pin inside. One that the
-// change updates anyway stays as it is, and so does the first of two that are
-// the same. Nothing is added beyond the number of updates that are looked up:
-// a pin without an update stays a difference of the action around it.
+// change updates anyway stays that update, and so does the first of two that
+// are the same: it gets the files of the action around the other one and the
+// step there, so that rules are matched against every workflow that runs it.
+// Nothing is added beyond the number of updates that are looked up: a pin
+// without an update stays a difference of the action around it.
 func (g gatherer) addInner(ctx context.Context, _ github.PullRequest, snapshot *facts.Snapshot) error {
 	if g.inner == nil || len(snapshot.Updates) > maxUpdates {
 		return nil
@@ -236,13 +238,30 @@ func (g gatherer) addInner(ctx context.Context, _ github.PullRequest, snapshot *
 			return fmt.Errorf("read the pins inside %s: %w", update.Package, err)
 		}
 		for _, inner := range found {
-			known := slices.ContainsFunc(snapshot.Updates, func(other facts.Update) bool { return other.Key() == inner.Key() })
-			if !known && len(snapshot.Updates) < maxUpdates {
+			known := slices.IndexFunc(snapshot.Updates, func(other facts.Update) bool { return other.Key() == inner.Key() })
+			switch {
+			case known >= 0:
+				alsoInside(&snapshot.Updates[known], inner)
+			case len(snapshot.Updates) < maxUpdates:
 				snapshot.Updates = append(snapshot.Updates, inner)
 			}
 		}
 	}
 	return nil
+}
+
+// alsoInside notes on a known update that one more action moves the same pin.
+func alsoInside(known *facts.Update, inner facts.Update) {
+	files := slices.Clone(known.Files)
+	for _, file := range inner.Files {
+		if !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	known.Files = files
+	if inner.Inside != nil {
+		known.AlsoInside = append(slices.Clone(known.AlsoInside), *inner.Inside)
+	}
 }
 
 // analyze reads the files that must be read in full and works out the

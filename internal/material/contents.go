@@ -14,6 +14,7 @@ const (
 	contentsBalance  = "image %d: vulnerabilities: %s"
 	actionPlaces     = "action %d: it is used in %d places here"
 	actionInside     = "action %d: no file here names it; another action of this update runs it in %d of its own steps"
+	actionAlsoInside = "action %d: %d further steps of other actions of this update run it as well"
 	actionLoads      = "action %d: it runs %d other actions or images"
 	actionMovable    = "action %d: %d of them are not pinned to their content, so they can change at any time"
 	actionSame       = "action %d: no file of its repository differs"
@@ -84,6 +85,13 @@ func addActionContents(material *review.Material, number int, update facts.Updat
 		add(fmt.Sprintf(actionInside, number, 1), []string{inner.Place() + " sets " + inputsSet(inner.Inputs)}, 1)
 	} else {
 		add(fmt.Sprintf(actionPlaces, number, len(places)), places, len(places))
+	}
+	if further := update.AlsoInside; len(further) > 0 {
+		var steps []string
+		for _, inner := range further {
+			steps = append(steps, inner.Place()+" sets "+inputsSet(inner.Inputs))
+		}
+		add(fmt.Sprintf(actionAlsoInside, number, len(steps)), steps, len(steps))
 	}
 	if len(action.Loads) > 0 {
 		add(fmt.Sprintf(actionLoads, number, len(action.Loads)), action.Loads, len(action.Loads))

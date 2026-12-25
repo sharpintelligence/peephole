@@ -32,6 +32,11 @@ func TestAnActionInsideAnother(t *testing.T) {
 	if !inner.ChosenByOthers() || outer.ChosenByOthers() || !module.ChosenByOthers() {
 		t.Error("it is not told who chooses a version")
 	}
+	both := outer
+	both.AlsoInside = []facts.InnerUse{{Action: "acme/wrapper"}}
+	if !inner.RunInside() || !both.RunInside() || outer.RunInside() || both.ChosenByOthers() {
+		t.Error("it is not told which action another one runs")
+	}
 	named := facts.NamedByChange([]facts.Update{outer, inner, module})
 	if len(named) != 2 || named[0].Package != "acme/tools" || named[1].Package != "example.com/a" || facts.NamedByChange(nil) != nil {
 		t.Errorf("named = %+v", named)

@@ -257,9 +257,9 @@ Still for a person, with the reason `action-differs` for the action around it:
 - more than 10 moved pins in one action,
 - a pin that an inner action moves in turn. Only one level is followed.
 
-An inner action is never allowed a new input: any difference in its own definition apart from descriptions and its own version needs a person, because it is the action around it that sets its inputs, not your workflow.
+An inner action is never allowed a new input: any difference in its own definition apart from descriptions and its own version needs a person, because it is the action around it that sets its inputs, not your workflow. That also holds for an action that a step of your workflow names and another updated action runs inside.
 
-If two updated actions move the same inner pin, it is checked once. If a step of your workflow moves it too, it is the update of that step and nothing more. No file of your repository names an inner action, so nothing is searched for its old version, and a merge of it is not remembered as [a merge of that update](merging.md): another action can bring the same pin again.
+If two updated actions move the same inner pin, it is one update, listed inside the first of them. If a step of your workflow moves it too, it is the update of that step. Either way the update counts for every workflow that reaches the pin: its rule must allow the workflows of each action that moves it, together with the workflows that name it. No file of your repository names an inner action, so nothing is searched for its old version, and a merge of it is not remembered as [a merge of that update](merging.md): another action can bring the same pin again.
 
 A reviewer gets as facts: the new inputs, what each workflow sets, for an action inside another the step that runs it, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
 

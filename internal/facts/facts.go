@@ -312,8 +312,9 @@ type Release struct {
 // the same major and minor version with the same suffix. With OtherSuffix it
 // is a tag of an image whose suffix has the same words and other numbers, such
 // as 1.2.4-alpine3.23 for 1.2.3-alpine3.22, and no release of the line is as
-// high. PublishedAt is the date that its publisher or GitHub gives, if there
-// is one. UploadedAt is when the registry received the content the tag has
+// high. The line of such a tag is listed only while it holds one, so nothing
+// says when the tag was last missing, and its AbsentAt says nothing.
+// PublishedAt is the date that its publisher or GitHub gives, if there is one. UploadedAt is when the registry received the content the tag has
 // now, by its own clock, for the registries whose list of tags says so.
 type NewerTag struct {
 	Version     string     `json:"version"`
@@ -334,18 +335,32 @@ type TagDates struct {
 // nobody knows. The date of a publisher is only a claim, and the content of a
 // tag can be older than the tag, so what peephole saw limits both on both
 // sides: the tag was not there before the last list without it, and it was
-// there when peephole first saw it.
+// there when peephole first saw it. A tag with OtherSuffix that has no other
+// date counts from when peephole first saw it.
 func (n NewerTag) Since() time.Time {
-	since := n.AbsentAt
+	var since time.Time
+	if !n.OtherSuffix {
+		since = n.AbsentAt
+	}
 	for _, date := range []*time.Time{n.PublishedAt, n.UploadedAt} {
 		if date != nil && date.After(since) {
 			since = *date
 		}
 	}
-	if !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
+	if n.OtherSuffix && since.IsZero() || !n.FirstSeenAt.IsZero() && since.After(n.FirstSeenAt) {
 		since = n.FirstSeenAt
 	}
 	return since
+}
+
+// SeenSince returns since when the tag is there by what peephole saw alone:
+// the last list without it, or for a tag with OtherSuffix the first list with
+// it. It is zero if peephole saw neither.
+func (n NewerTag) SeenSince() time.Time {
+	if n.OtherSuffix {
+		return n.FirstSeenAt
+	}
+	return n.AbsentAt
 }
 
 // Sightings is what peephole itself saw a registry serve for a version.

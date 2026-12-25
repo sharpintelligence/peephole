@@ -31,8 +31,9 @@ const (
 // another update of the line can have a lower version. A tag of an image that
 // is in another line, that of the release the version is apart from or of a
 // suffix with other numbers, belongs to that line, the one an update to it
-// has, and that line has to be given whole too. Of a line that is too long
-// nothing is recorded or returned.
+// has, and that line has to be given whole too. A line that is given only at
+// some polls has gaps, so for its tags only the first list with each says
+// something. Of a line that is too long nothing is recorded or returned.
 func (s *Store) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
 	seen := map[string]facts.TagDates{}
 	name := clean(update.Datasource.Canonical(update.Package))

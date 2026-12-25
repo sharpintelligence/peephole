@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -48,13 +49,13 @@ func rehearse(t *testing.T, rules *policy.Policy, directory string, names ...str
 func TestAReleaseWithOtherNumbersInTheSuffixIsReplayedBehindThoseOfTheLine(t *testing.T) {
 	t.Parallel()
 
-	const tags, held = "tags: [{tag: v0.9.2-alpine3.23}, {tag: v0.9.0-alpine3.22}]", "rebuild-of-a-release-that-only-a-newer-base-continues"
+	const tags, held = "tags: [{tag: v0.9.2-alpine3.23, first_seen_at: 2026-05-02T08:00:00Z}, {tag: v0.9.0-alpine3.22}]", "rebuild-of-a-release-that-only-a-newer-base-continues"
 	for name, test := range map[string]struct {
 		tags  string
 		want  []facts.NewerTag
 		noted string
 	}{
-		"only with other numbers":      {tags, []facts.NewerTag{{Version: "v0.9.2-alpine3.23", OtherSuffix: true}}, "an update bot that keeps the suffix will not propose it"},
+		"only with other numbers":      {tags, []facts.NewerTag{{Version: "v0.9.2-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: time.Date(2026, 5, 2, 8, 0, 0, 0, time.UTC)}}}, "the registry also lists v0.9.2-alpine3.23, which peephole first saw at 2026-05-02T08:00:00Z; its suffix has other numbers than v0.9.1-alpine3.22, no release with exactly that suffix is as high, and an update bot that keeps the suffix will not propose it"},
 		"behind a release of the line": {"tags: [{tag: v0.9.3-alpine3.23}, {tag: v0.9.3-alpine3.24}, {tag: v0.9.2-alpine3.22}]", []facts.NewerTag{{Version: "v0.9.2-alpine3.22"}, {Version: "v0.9.3-alpine3.23", OtherSuffix: true}, {Version: "v0.9.3-alpine3.24", OtherSuffix: true}}, "the registry also lists v0.9.2-alpine3.22, which was there when peephole first looked"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -61,7 +61,7 @@ func (e examination) couldBeProposed(update facts.Update, newer facts.NewerTag) 
 // hasSoaked goes only by what peephole saw, because it is for advice to take
 // the newer release, and a publisher can claim any date.
 func (e examination) hasSoaked(update facts.Update, newer facts.NewerTag) bool {
-	return !e.now.Before(newer.AbsentAt.Add(e.soakFor(update)))
+	return !e.now.Before(newer.SeenSince().Add(e.soakFor(update)))
 }
 
 // alsoListed says what was seen. That a tag of two numbers is a release is only
@@ -75,7 +75,7 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 		since = ", and its publisher dates it " + timestamp(at)
 	case newer.UploadedAt != nil && at.Equal(*newer.UploadedAt):
 		since = ", which it received at " + timestamp(at)
-	case at.Equal(newer.AbsentAt):
+	case !newer.OtherSuffix && at.Equal(newer.AbsentAt):
 		since = ", which appeared after " + timestamp(at)
 	default:
 		since = ", which peephole first saw at " + timestamp(at)

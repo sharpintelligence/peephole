@@ -72,9 +72,9 @@ func (e examination) versionToTake(update facts.Update, highest facts.NewerTag) 
 		text += fmt.Sprintf(" (go get %s@%s)", update.Package, highest.Version)
 	}
 	switch {
-	case highest.AbsentAt.IsZero() && highest.PublishedAt != nil:
+	case highest.SeenSince().IsZero() && highest.PublishedAt != nil:
 		text += "; its publisher dates it " + timestamp(*highest.PublishedAt) + ", and it has to soak too"
-	case highest.AbsentAt.IsZero():
+	case highest.SeenSince().IsZero():
 		text += "; its age is not known, and it has to soak too"
 	case !e.hasSoaked(update, highest):
 		text += ", once it has soaked"

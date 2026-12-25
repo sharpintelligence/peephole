@@ -22,6 +22,7 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `change` | Reads the changed files: image and chart updates, and everything else that changed |
 | `gomodule` | Works out which Go modules a change moves, and checks their hashes |
 | `govulndb` | Compares known vulnerabilities of Go modules |
+| `uvlock` | Compares two versions of a `uv.lock` file as text. Nothing uses it yet |
 | `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories |
 | `upstream` | Asks registries about an image, chart, Go module or action |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
@@ -77,7 +78,7 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 - Encrypted secrets, and CI workflows apart from the pins of actions. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
-Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). It is not built: every lock file other than `go.sum` still needs a person.
+Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). Only its comparison of the old text with the new text is built, and nothing uses it yet: every lock file other than `go.sum` still needs a person.
 
 ## What changed
 

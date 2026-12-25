@@ -461,27 +461,28 @@ func edges(requires []string) string {
 // it is told to lock. TestWrittenLikeUv holds it to that.
 func lockOf(t *testing.T, requires []string, locked ...string) string {
 	t.Helper()
-	text := "version = 1\nrevision = 5\nrequires-python = \">=3.9\"\n\n[[package]]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n" +
-		"dependencies = [\n" + edges(requires) + "]\n\n[package.metadata]\nrequires-dist = [\n" + edges(requires) + "]\n"
+	var text strings.Builder
+	text.WriteString("version = 1\nrevision = 5\nrequires-python = \">=3.9\"\n\n[[package]]\nname = \"" + appName + "\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n" +
+		"dependencies = [\n" + edges(requires) + "]\n\n[package.metadata]\nrequires-dist = [\n" + edges(requires) + "]\n")
 	for _, known := range slices.Sorted(slices.Values(locked)) {
 		name, version := split(known)
 		described, exists := published[known]
 		if !exists {
 			t.Fatalf("%s is not in the made-up index", known)
 		}
-		text += "\n[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\nsource = { registry = \"" + publicIndex + "/simple\" }\n"
+		text.WriteString("\n[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\nsource = { registry = \"" + publicIndex + "/simple\" }\n")
 		if len(described.requires) > 0 {
-			text += "dependencies = [\n" + edges(described.requires) + "]\n"
+			text.WriteString("dependencies = [\n" + edges(described.requires) + "]\n")
 		}
 		files := filesOf(t, known)
-		text += "sdist = " + fileEntry(t, files[0]) + "\n"
+		text.WriteString("sdist = " + fileEntry(t, files[0]) + "\n")
 		if len(files) > 1 {
-			text += "wheels = [\n"
+			text.WriteString("wheels = [\n")
 			for _, file := range files[1:] {
-				text += "    " + fileEntry(t, file) + ",\n"
+				text.WriteString("    " + fileEntry(t, file) + ",\n")
 			}
-			text += "]\n"
+			text.WriteString("]\n")
 		}
 	}
-	return text
+	return text.String()
 }

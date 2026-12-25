@@ -58,6 +58,20 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "anchore/grype",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "uv for the tests, in the Dockerfile and for mise",
+      "managerFilePatterns": [
+        "/^Dockerfile$/",
+        "/^mise\\.toml$/"
+      ],
+      "matchStrings": [
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$",
+        "(?m)^uv = \"(?<currentValue>[0-9.]+)\"$"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "astral-sh/uv"
     }
   ]
 }

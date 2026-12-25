@@ -28,6 +28,14 @@ just render-tools    # prints the export line to run next
 
 Tests that send image files through the real Syft are skipped unless `PEEPHOLE_SYFT` is set (`just scan-tools` on Linux, or any Syft of the version in the `Dockerfile`).
 
+Tests that let the real uv judge the comparison of `uv.lock` files are skipped unless `PEEPHOLE_UV` is set. They run uv against a made-up index on a local test server and need a Python interpreter on the machine, which uv finds but never downloads. `mise install` gets the pinned uv for any system, and `just lock-tools` the one for Linux that CI uses:
+
+```sh
+export PEEPHOLE_UV="$(mise which uv)"
+```
+
+uv is a tool of the tests only. No image contains it.
+
 `go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
 
 CI also runs `just vuln`, a 95% coverage gate and an image build.
@@ -75,3 +83,5 @@ done
 ## Updating the pinned tools
 
 helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version is released (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the two `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). For the tools released on GitHub, `peephole preview-fix --repository sharpintelligence/peephole --number <pull request>` prints those values, checked against the signed checksum file and the downloads ([fixes](docs/fixes.md)). Syft is also pinned in the release workflow, and Renovate updates both.
+
+uv is pinned in the same way in the `Dockerfile`, with the checksums of the `.sha256` files of its release, and in `mise.toml`. Renovate moves both, and a person then runs `mise lock` to renew `mise.lock`.

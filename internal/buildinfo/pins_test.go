@@ -16,6 +16,9 @@ const root = "../../"
 // ARG HELM_VERSION=4.3.3 and syft-version: v1.57.2.
 var pinnedTool = regexp.MustCompile(`(?i)\b([a-z0-9]+)[-_]version\s*[:=]\s*["']?v?([0-9][0-9a-z.-]*)`)
 
+// miseTool finds a tool in mise.toml, as in uv = "0.13.5".
+var miseTool = regexp.MustCompile(`(?m)^([a-z0-9-]+) = "([0-9][0-9a-z.-]*)"$`)
+
 type manager struct {
 	Files    []string `json:"managerFilePatterns"`
 	Versions []string `json:"matchStrings"`
@@ -119,5 +122,39 @@ func TestEveryRenovatePatternFindsSomething(t *testing.T) {
 				t.Errorf("%s: %s finds nothing", known.Tool, pattern)
 			}
 		}
+	}
+}
+
+// TestToolsPinnedForMiseAgree holds a tool that mise installs to the version
+// that another file pins, and to a pattern that lets Renovate move both.
+func TestToolsPinnedForMiseAgree(t *testing.T) {
+	t.Parallel()
+
+	const settings = "mise.toml"
+	known, files, elsewhere := managers(t), filesWithTools(t), map[string]string{}
+	for _, text := range files {
+		for _, match := range pinnedTool.FindAllStringSubmatch(text, -1) {
+			elsewhere[strings.ToLower(match[1])] = match[2]
+		}
+	}
+	twice := 0
+	for _, place := range miseTool.FindAllStringSubmatchIndex(files[settings], -1) {
+		tool, version := files[settings][place[2]:place[3]], files[settings][place[4]:place[5]]
+		other, pinned := elsewhere[tool]
+		if !pinned {
+			continue
+		}
+		twice++
+		if other != version {
+			t.Errorf("%s has %s %s, another file has %s", settings, tool, version, other)
+		}
+		if !slices.ContainsFunc(known, func(candidate manager) bool {
+			return filepath.Base(candidate.Tool) == tool && candidate.manages(settings) && candidate.versionsIn(files[settings])[place[4]]
+		}) {
+			t.Errorf("%s: no pattern in renovate.json finds %s %s", settings, tool, version)
+		}
+	}
+	if twice == 0 {
+		t.Error("no tool is pinned for mise and in another file")
 	}
 }

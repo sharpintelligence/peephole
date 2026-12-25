@@ -34,20 +34,53 @@ func TestArchiveKeepsTheRedirectAddressOutOfErrors(t *testing.T) {
 	}
 }
 
-func TestPublic(t *testing.T) {
+func TestRepositorySaysWhetherEveryoneCanReadIt(t *testing.T) {
 	t.Parallel()
 
 	client := newClient(t, routes{
-		"/repos/acme/open": `{"private": false, "visibility": "public"}`, "/repos/acme/closed": `{"private": true, "visibility": "private"}`,
+		"/repos/acme/open": `{"private": false, "visibility": "public", "full_name": "acme/open"}`, "/repos/acme/closed": `{"private": true, "visibility": "private"}`,
 		"/repos/acme/internal": `{"private": false, "visibility": "internal"}`, "/repos/acme/odd": `{}`,
 	})
 	for name, want := range map[string]bool{"acme/open": true, "acme/closed": false, "acme/internal": false, "acme/odd": false} {
-		if public, err := client.Public(t.Context(), "acme/shop", name); err != nil || public != want {
-			t.Errorf("%s: public = %t, %v", name, public, err)
+		if found, err := client.Repository(t.Context(), "acme/shop", name); err != nil || found.Public != want || want && found.FullName != name {
+			t.Errorf("%s: repository = %+v, %v", name, found, err)
 		}
 	}
-	if _, err := client.Public(t.Context(), "acme/shop", "acme/absent"); !errors.Is(err, github.ErrNotFound) {
+	if _, err := client.Repository(t.Context(), "acme/shop", "acme/absent"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// TestARenamedRepositoryNeverHasTheNameThatWasAskedFor answers like GitHub
+// does for a name that was given up: with a redirect to the repository that
+// had it. Whether the client follows it or not, the answer names another
+// repository, so nobody takes it for the one that was asked for.
+func TestARenamedRepositoryNeverHasTheNameThatWasAskedFor(t *testing.T) {
+	t.Parallel()
+
+	for name, destination := range map[string]string{"followed": "/repositories/7", "to nowhere": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				switch {
+				case request.URL.Path == "/repositories/7":
+					_, _ = writer.Write([]byte(`{"id": 7, "full_name": "later/lib", "private": false, "visibility": "public"}`))
+				case destination != "":
+					http.Redirect(writer, request, destination, http.StatusMovedPermanently)
+				default:
+					writer.WriteHeader(http.StatusMovedPermanently)
+					_, _ = writer.Write([]byte(`{"message": "Moved Permanently", "url": "https://api.example/repositories/7"}`))
+				}
+			}))
+			found, err := client.Repository(t.Context(), "acme/shop", "acme/lib")
+			if err != nil || strings.EqualFold(found.FullName, "acme/lib") {
+				t.Errorf("repository = %+v, %v", found, err)
+			}
+			if followed := destination != ""; found.Public != followed {
+				t.Errorf("public = %t", found.Public)
+			}
+		})
 	}
 }
 

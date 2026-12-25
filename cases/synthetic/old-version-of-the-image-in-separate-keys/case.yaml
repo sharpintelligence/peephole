@@ -1,0 +1,45 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [pin-left-behind]
+  why: >-
+    The worker runs the same image and still has the old version. Its registry, repository and tag
+    stand in keys of their own, so the name is nowhere in one piece.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 242
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: 9fde5cfd1e80f43ebc7e96673039aefffbc4e0c2}
+  base: {name: main, sha: 26f0fe26936ebfb3790a0ea829401dc26077cf7e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 9fde5cfd1e80f43ebc7e96673039aefffbc4e0c2, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 9fde5cfd1e80f43ebc7e96673039aefffbc4e0c2, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/lantern
+    tag: v1.8.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/lantern/releases/tag/v1.8.3
+    text: |
+      ## Bug fixes
+
+      - Close idle connections when the server shuts down.
+      - Correct a spelling mistake in the help text.
+
+      No configuration, storage or API changes.

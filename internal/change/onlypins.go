@@ -1,6 +1,7 @@
 package change
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +14,15 @@ const (
 	emptyTag      = "!!null"
 )
 
+const (
+	goSourceExtension = ".go"
+	vendoredModules   = "vendor/modules.txt"
+)
+
+// moduleLists are the files in which the go command keeps which modules and
+// versions are used. No line of them says how a module is used.
+var moduleLists = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}
+
 // labelKeys name a step without saying what it does.
 var labelKeys = []string{nameKey, "id"}
 
@@ -20,6 +30,9 @@ var (
 	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
 	// versionComment is a comment that repeats the version or talks to the update bot.
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
+	// goImport is a line of Go that imports one package or opens a list of
+	// imports, with any comment behind it.
+	goImport = regexp.MustCompile("^(?:import\\s*\\(|(?:import\\s+)?(?:(?:[\\pL_][\\pL\\pN_]*|\\.)\\s+)?(?:\"[^\"]*\"|`[^`]*`))\\s*;?\\s*(?://.*|/\\*.*)?$")
 )
 
 // OnlyPins reports whether a line of a file is empty or says nothing but which
@@ -40,9 +53,18 @@ func OnlyPins(line string) bool {
 
 // SaysNothing reports whether a line of a file is no proof for how anything is used.
 // In a workflow that is also what every step has: a name, an id, or a key
-// whose value stands on other lines.
+// whose value stands on other lines. For a Go module it is every line of
+// go.mod, go.sum, go.work, go.work.sum and vendor/modules.txt, and a line of
+// Go that only imports a package.
 func SaysNothing(filePath, line string) bool {
-	return OnlyPins(line) || IsWorkflow(filePath) && onlyLabels(line)
+	return OnlyPins(line) || IsWorkflow(filePath) && onlyLabels(line) || onlyNamesModules(filePath, line)
+}
+
+func onlyNamesModules(filePath, line string) bool {
+	if slices.Contains(moduleLists, path.Base(filePath)) || filePath == vendoredModules || strings.HasSuffix(filePath, "/"+vendoredModules) {
+		return true
+	}
+	return path.Ext(filePath) == goSourceExtension && goImport.MatchString(strings.TrimSpace(line))
 }
 
 func onlyLabels(line string) bool {

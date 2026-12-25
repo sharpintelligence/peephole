@@ -137,9 +137,10 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts, Go modules, actions and the releases of a
-// tool that a workflow passes to an action are read from a change. The others
-// name the ecosystems of packages inside an image, for advisories.
+// Datasources. Only images, charts, Go modules, actions, the releases of a
+// tool that a workflow passes to an action and the packages of pypi.org that a
+// uv.lock file names are read from a change. The others name the ecosystems of
+// packages inside an image, for advisories, and so does PyPI.
 const (
 	Container      Datasource = "docker"
 	GitHub         Datasource = "github"
@@ -158,7 +159,12 @@ const (
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
 // its version. Raised means that another module of the change requires exactly
-// this version. Uses and Action are set for GitHub
+// this version. For a package of pypi.org, Indirect means that only other
+// packages name it and the project itself does not, Requires names the other
+// packages of the change that it depends on, and both are advice that decides
+// nothing; LockedFiles are the addresses of the files the lock file names for
+// the new version, and NewDigest stands for everything the lock file says
+// about them. Uses and Action are set for GitHub
 // Actions: where the change uses it, and what its repository says about
 // the two commits. Tool is set for the version of a tool that a workflow passes
 // to an action as an input; its Package is the repository that releases the
@@ -184,12 +190,15 @@ type Update struct {
 	NotBuilt   bool          `json:"not_built,omitempty"`
 	Indirect   bool          `json:"indirect,omitempty"`
 	Raised     bool          `json:"raised,omitempty"`
+	Requires   []string      `json:"requires,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Inside     *InnerUse     `json:"inside,omitempty"`
 	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
 	Tool       *ToolInput    `json:"tool_input,omitempty"`
+
+	LockedFiles []string `json:"locked_files,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
@@ -279,6 +288,9 @@ const (
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
 // have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
+// UploadedAt is set for a package of pypi.org only: the latest time at which
+// the index received one of the files the lock file names, by the index's
+// clock. The soak starts there.
 // SupersededBy is a version that followed quickly, at SupersededAt.
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
@@ -307,6 +319,7 @@ type Release struct {
 	Source            string       `json:"source,omitempty"`
 	PublishedAt       *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt         *time.Time   `json:"claimed_at,omitempty"`
+	UploadedAt        *time.Time   `json:"uploaded_at,omitempty"`
 	PinnedAt          time.Time    `json:"pinned_at,omitzero"`
 	ReceivedAt        *time.Time   `json:"received_at,omitempty"`
 	Sightings
@@ -424,21 +437,30 @@ func (r Release) OldestAnswer() time.Time {
 // SoakStart is when the soak began: the first time the content was known, and
 // never before a date the registry reports or the publisher claims. The
 // content was known when the registry was seen to serve it or, if that was
-// earlier, when it was pinned or when the registry received it. The soak keeps
-// running when the version moves on to other content, but then no longer from
-// the date of the registry, which is about what the tag serves now. It
-// reports false until the content is confirmed, which only a registry that has
-// it can do.
+// earlier, when it was pinned or when the registry received it. Where the
+// registry says by its own clock when it received the files of a package, in
+// UploadedAt, that time alone stands for the first time the content was known.
+// The soak keeps running when the version moves on to other content, but then
+// no longer from the date of the registry in ReceivedAt, which is about what
+// the tag serves now. It reports false until the content is confirmed, which
+// only a registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
+	if r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
-	start = r.FirstSeenAt
-	if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
-		start = r.PinnedAt
-	}
-	if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
-		start = *r.ReceivedAt
+	switch {
+	case r.UploadedAt != nil:
+		start = *r.UploadedAt
+	case r.FirstSeenAt.IsZero():
+		return time.Time{}, false
+	default:
+		start = r.FirstSeenAt
+		if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
+			start = r.PinnedAt
+		}
+		if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
+			start = *r.ReceivedAt
+		}
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {

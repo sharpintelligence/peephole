@@ -694,6 +694,163 @@ func moduleSnapshot() facts.Snapshot {
 	return snapshot
 }
 
+// lockRule allows the packages of pypi.org that a uv.lock file moves.
+const lockRule = `
+  - name: python packages
+    datasources: [pypi]
+    packages: ["**"]
+    paths: ["**/uv.lock"]
+    kinds: [patch, minor]
+    soak: 7d
+`
+
+// lockSnapshot has a package that pypi.org received 20 days ago and that
+// peephole saw for the first time just now.
+func lockSnapshot() facts.Snapshot {
+	snapshot := goodSnapshot()
+	uploaded := now.Add(-20 * day)
+	snapshot.Title, snapshot.Files, snapshot.PackageFiles = "Lock file maintenance", []string{"uv.lock"}, []string{"uv.lock"}
+	snapshot.Updates[0] = facts.Update{
+		Datasource: facts.PyPI, Package: "acme-example-glob", OldVersion: "3.4.0", NewVersion: "3.4.1", NewDigest: "sha256:named", Kind: version.Patch,
+		Files: []string{"uv.lock"}, LockedFiles: []string{"https://files.pythonhosted.org/packages/acme_example_glob-3.4.1-py3-none-any.whl"}, Indirect: true,
+		Release: facts.Release{
+			Availability: facts.Available, Content: facts.ContentMatches, ServedDigest: "sha256:named", CheckedAt: now, UploadedAt: &uploaded,
+			Sightings: facts.Sightings{FirstSeenAt: now, LastSeenAt: now},
+		},
+	}
+	scanned(&snapshot)
+	return snapshot
+}
+
+func TestPackagesALockFileMoves(t *testing.T) {
+	t.Parallel()
+
+	const name = "acme-example-glob 3.4.1"
+	release := func(edit func(*facts.Release)) func(*facts.Snapshot) {
+		return func(s *facts.Snapshot) { edit(&s.Updates[0].Release) }
+	}
+	for _, test := range []struct {
+		name    string
+		rules   string
+		edit    func(*facts.Snapshot)
+		outcome policy.Outcome
+		want    []string
+	}{
+		{"an old release that peephole sees for the first time", lockRule, func(*facts.Snapshot) {}, policy.Merge, nil},
+		{"a package the project names itself", lockRule, func(s *facts.Snapshot) {
+			s.Updates[0].Indirect, s.Updates[0].Requires = false, []string{"acme-example-brace"}
+		}, policy.Merge, nil},
+		{"no rule names pypi", "", func(*facts.Snapshot) {}, policy.NeedsPerson, []string{"not-allowed (needs-person): no rule allows " + name + " in uv.lock"}},
+		{"a rule for another lock file", strings.Replace(lockRule, "**/uv.lock", "services/**", 1), func(*facts.Snapshot) {}, policy.NeedsPerson, []string{"not-allowed (needs-person): no rule allows " + name + " in uv.lock"}},
+		{"a rule for other packages", strings.Replace(lockRule, `"**"`, "acme-example-brace", 1), func(*facts.Snapshot) {}, policy.NeedsPerson, []string{"not-allowed (needs-person): no rule allows " + name + " in uv.lock"}},
+		{"a rule that names the package in another spelling", strings.Replace(lockRule, `"**"`, "Acme_Example.Glob", 1), func(*facts.Snapshot) {}, policy.Merge, nil},
+		{"a major version", lockRule, func(s *facts.Snapshot) {
+			s.Updates[0].NewVersion, s.Updates[0].Kind = "4.0.0", version.Major
+			scanned(s)
+		}, policy.NeedsPerson, []string{"not-allowed (needs-person): no rule allows acme-example-glob 4.0.0 in uv.lock"}},
+		{"a second package that no rule allows", strings.Replace(lockRule, `"**"`, "acme-example-glob", 1), func(s *facts.Snapshot) {
+			other := s.Updates[0]
+			other.Package = "acme-example-brace"
+			s.Updates = append(s.Updates, other)
+			scanned(s)
+		}, policy.NeedsPerson, []string{"not-allowed (needs-person): no rule allows acme-example-brace 3.4.1 in uv.lock"}},
+		{"a protected package", lockRule, func(s *facts.Snapshot) { s.Updates[0].Package = "guard"; scanned(s) }, policy.NeedsPerson, []string{"never-approve-package (needs-person): guard"}},
+		{"the lock file was not compared", lockRule, func(s *facts.Snapshot) { s.PackageFiles = nil }, policy.NeedsPerson, []string{
+			"package-file (needs-person): uv.lock: no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities",
+		}},
+		{"the manifest changes too", lockRule, func(s *facts.Snapshot) { s.Files = append(s.Files, "pyproject.toml") }, policy.NeedsPerson, []string{"package-file (needs-person): pyproject.toml: no check covers package manifests and lock files yet"}},
+
+		{"uploaded six days ago", lockRule, release(func(r *facts.Release) { r.UploadedAt = pointer(now.Add(-6 * day)) }), policy.Hold, []string{"soaking (hold): " + name + " until 2026-05-21T12:00:00Z"}},
+		{"uploaded six days ago, seen long before", lockRule, release(func(r *facts.Release) {
+			r.UploadedAt, r.FirstSeenAt = pointer(now.Add(-6*day)), now.Add(-30*day)
+		}), policy.Hold, []string{"soaking (hold): " + name + " until 2026-05-21T12:00:00Z"}},
+		{"uploaded seven days ago", lockRule, release(func(r *facts.Release) { r.UploadedAt = pointer(now.Add(-7 * day)) }), policy.Merge, nil},
+		{"files that pypi.org does not state", lockRule, release(func(r *facts.Release) {
+			r.Content, r.UploadedAt, r.FirstSeenAt = facts.ContentDiffers, nil, time.Time{}
+		}), policy.NeedsPerson, []string{
+			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version, and peephole never saw it there",
+			"soaking (hold): " + name + ": starts when the registry serves this content",
+		}},
+		{"a version that pypi.org does not have", lockRule, release(func(r *facts.Release) {
+			*r = facts.Release{Availability: facts.Missing, Content: facts.ContentDiffers, CheckedAt: now}
+		}), policy.NeedsPerson, []string{
+			"release-missing (hold): " + name + ": the registry does not have this version",
+			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version, and peephole never saw it there",
+			"soaking (hold): " + name + ": starts when the registry serves this content",
+		}},
+		{"pypi.org did not answer", lockRule, release(func(r *facts.Release) {
+			*r = facts.Release{Availability: facts.Unreachable, Content: facts.ContentUnverified, CheckedAt: now}
+		}), policy.Hold, []string{
+			"registry-unreachable (hold): " + name + ": the registry did not answer",
+			"soaking (hold): " + name + ": starts when the registry serves this content",
+		}},
+		{"no client for pypi.org", lockRule, release(func(r *facts.Release) {
+			*r = facts.Release{Availability: facts.Unsupported, Content: facts.ContentUnverified, CheckedAt: now}
+		}), policy.NeedsPerson, []string{
+			"content-unverified (needs-person): " + name + ": nothing to compare the pinned content with",
+			"soaking (hold): " + name + ": starts when the registry serves this content",
+		}},
+		{"yanked", lockRule, release(func(r *facts.Release) { r.Withdrawn = "yanked on pypi.org" }), policy.Hold, []string{"release-withdrawn (hold): " + name + ": yanked on pypi.org"}},
+		{"followed quickly while it soaks", lockRule, release(func(r *facts.Release) {
+			r.UploadedAt, r.SupersededBy, r.SupersededAt = pointer(now.Add(-2*day)), "3.4.1.post1", pointer(now.Add(-day))
+		}), policy.Hold, []string{
+			"release-superseded (hold): " + name + " was followed within days by 3.4.1.post1, so it may have been replaced because it was broken; today's version 3.4.0 is older than both",
+			"soaking (hold): " + name + " until 2026-05-25T12:00:00Z",
+		}},
+		{"followed quickly, after the soak", lockRule, release(func(r *facts.Release) { r.SupersededBy, r.SupersededAt = "3.4.2", pointer(now.Add(-19*day)) }), policy.NeedsPerson, []string{
+			"quickly-replaced (needs-person): " + name + " was followed within days by 3.4.2, so it may have been replaced because it was broken; today's version 3.4.0 is older than both",
+		}},
+		{"more later versions than are asked about", lockRule, release(func(r *facts.Release) {
+			r.TagsUnlisted = "pypi.org lists more later versions of its line than are asked about"
+		}), policy.Hold, []string{
+			"evidence-missing (hold): " + name + ": there is no comparison with the later versions of its line, of which the index lists more than are asked about",
+		}},
+
+		{"a new vulnerability, whatever its severity", lockRule, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Introduced = []facts.Advisory{{ID: "PYSEC-2026-1", Severity: facts.Unrated, Package: "acme-example-glob"}}
+		}, policy.Hold, []string{"advisory-introduced (hold): " + name + ": new is PYSEC-2026-1 (unknown) in acme-example-glob"}},
+		{"a vulnerability of both versions", lockRule, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unchanged = []facts.Advisory{{ID: "PYSEC-2026-1", Severity: facts.Unrated, Package: "acme-example-glob"}}
+		}, policy.Merge, nil},
+		{"no list of vulnerabilities", lockRule, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0] = facts.UpdateAdvisories{Update: s.Updates[0].Key(), Unscanned: "pypi.org gave no list of known vulnerabilities"}
+		}, policy.Hold, []string{"advisories-unscanned (hold): " + name + ": pypi.org gave no list of known vulnerabilities"}},
+		{"the old version is gone from pypi.org", lockRule, func(s *facts.Snapshot) {
+			s.Advisories.Updates[0] = facts.UpdateAdvisories{Update: s.Updates[0].Key(), Unscanned: "pypi.org does not have version 3.4.0", Final: true}
+		}, policy.NeedsPerson, []string{"scan-impossible (needs-person): " + name + ": pypi.org does not have version 3.4.0"}},
+		{"nobody looked the vulnerabilities up", lockRule, func(s *facts.Snapshot) { s.Advisories = nil }, policy.Hold, []string{
+			"advisories-unscanned (hold): " + name + ": no advisory scan covers this update",
+			"evidence-missing (hold): " + name + ": there is no lookup of its known vulnerabilities",
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := lockSnapshot()
+			test.edit(&snapshot)
+			decision := parse(t, policyText+test.rules).Evaluate(snapshot, goodVerdict(), now)
+			var got []string
+			for _, reason := range decision.Reasons {
+				got = append(got, string(reason.Code)+" ("+string(reason.Outcome)+"): "+reason.Detail)
+			}
+			if !slices.Equal(got, test.want) || decision.Outcome != test.outcome || decision.CodeOutcome != test.outcome {
+				t.Errorf("%s and by the code checks %s, want %s, because of\n%s\nwant\n%s", decision.Outcome, decision.CodeOutcome, test.outcome, strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestPyPIIsOffUntilARuleNamesIt(t *testing.T) {
+	t.Parallel()
+
+	if parse(t, policyText).Names("acme/shop", facts.PyPI) || !parse(t, policyText+lockRule).Names("acme/shop", facts.PyPI) {
+		t.Error("the datasources of the rules are read wrongly")
+	}
+	if _, err := policy.Parse([]byte(policyText + strings.Replace(lockRule, "[pypi]", "[npm]", 1))); err == nil || !strings.Contains(err.Error(), `datasource "npm" cannot be approved, only docker, github-actions, github-releases, go, pypi can`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestModuleUpdates(t *testing.T) {
 	t.Parallel()
 

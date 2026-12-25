@@ -242,6 +242,10 @@ These cannot be recorded:
 - A checksum database that changes or contradicts itself between two lookups.
 - [`go.private_modules`](configuration.md#configyaml) of `config.yaml`, which a replay does not read. Only the built-in rules for private modules apply: the modules of the repository's owner and names that the public internet does not have.
 
+### Python lock files
+
+`uv.lock` files cannot be replayed yet. If the policy has a rule for `pypi` in the repository and a case changes a `uv.lock` file, the case is refused.
+
 ## Record a case
 
 ```sh

@@ -22,9 +22,10 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `change` | Reads the changed files: image and chart updates, the pins of actions and the tool versions passed to them, and everything else that changed |
 | `gomodule` | Works out which Go modules a change moves, and checks their hashes |
 | `govulndb` | Compares known vulnerabilities of Go modules |
-| `uvlock` | Compares two versions of a `uv.lock` file as text. Nothing uses it yet |
+| `uvlock` | Compares two versions of a `uv.lock` file as text and lists the packages that moved |
+| `pypi` | Asks pypi.org about the files, the versions and the known vulnerabilities of a package |
 | `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories and those of a tool that an action installs |
-| `upstream` | Asks registries about an image, chart, Go module, action or the release of a tool |
+| `upstream` | Asks registries about an image, chart, Go module, action, the release of a tool or a package of pypi.org |
 | `guardedhttp` | HTTPS client that refuses private addresses, for hosts named in a pull request |
 | `advisory` | Compares the packages and vulnerabilities of the old and the new image |
 | `imagescan`, `imagescan/anchore` | The scan API, the worker and the scanner it runs |
@@ -65,7 +66,7 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Four kinds of updates: **Go modules**, **GitHub Actions pinned by commit** and **the version of a tool that a workflow passes to an action**, each only if a rule names them, as described in [Go modules](#go-modules), [GitHub Actions](#github-actions) and [a tool version passed to an action](#a-tool-version-passed-to-an-action), and **container images pinned by tag and digest** in files known to deploy or build something:
+Five kinds of updates: **Go modules**, **GitHub Actions pinned by commit**, **the version of a tool that a workflow passes to an action** and **packages of pypi.org in a `uv.lock` file**, each only if a rule names them, as described in [Go modules](#go-modules), [GitHub Actions](#github-actions), [a tool version passed to an action](#a-tool-version-passed-to-an-action) and [Python lock files](#python-lock-files), and **container images pinned by tag and digest** in files known to deploy or build something:
 
 - Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
 - `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
@@ -74,14 +75,14 @@ Four kinds of updates: **Go modules**, **GitHub Actions pinned by commit** and *
 This is a compiled-in list of what the checks can judge. Everything else goes to a person because no check covers it yet, not because of whose it is. peephole and its merger get no special treatment: the running version judges its own update like any other.
 
 
-- **Package manifests and lock files of every other language.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
+- **Every other package manifest and lock file.** They decide what is installed in ways that differ by tool and version, and a small mistake in reading them lets code through unseen. For these pull requests the log holds the files, the reasons and the bot's own description, marked as unverified. Nothing in that description influences the outcome. For a lock file the reason says what a person has to see: which packages it moves, also those the title does not name, where each comes from, how old each release is and whether it has known vulnerabilities. Who depends on a moved package tells whether the update follows from another one.
 - **Chart versions.** They are recognised and looked up, but a chart version has no content to compare. peephole does [look for images that stayed behind](#images-next-to-a-chart).
 - Encrypted secrets, and CI workflows apart from the pins of actions and the tool versions passed to them. Well-known ones are named as such. Pipelines of a CI system peephole does not know are YAML of an unknown kind, so they go to a person too.
 - Any other file or line, and added, removed, renamed or copied files.
 
 One such line gets a reason that says more. Where only the values of versions changed in a Dockerfile or a YAML file, and every SHA-256 that the same file pairs with one of them stayed, the `unexpected-change` reason names the version and the lines of those checksums. The update goes to a person all the same. The pairing is the one of a [fix](fixes.md#what-it-fixes).
 
-Support for a lock file format can come back on its own, with its own threat analysis. A design for `uv.lock` is recorded in [ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md). Only its comparison of the old text with the new text is built, and nothing uses it yet: every lock file other than `go.sum` still needs a person.
+Support for a lock file format comes one format at a time, each with its own threat analysis and its own list of differences that are known to be harmless ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). `uv.lock` is the first, see [Python lock files](#python-lock-files). Every other lock file apart from `go.sum` needs a person.
 
 ## What changed
 
@@ -230,6 +231,54 @@ These need a person as well: `replace` and `exclude`, also if unchanged; `go.mod
 
 peephole does not check that the result compiles. Your required checks do that, and peephole knows only that they passed, not what they run. A reviewer of a module is told that they are expected to build and test the repository and is not asked whether it still compiles. So before you rely on reviews of modules, require a check that builds the code and runs its tests.
 
+## Python lock files
+
+Off until a rule names `pypi`. Then peephole compares a changed `uv.lock` with its old text and with what [pypi.org](https://pypi.org) states about the releases it names ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). It runs no package manager, and never downloads, builds or runs a package. The only other input is what pypi.org answers about a release.
+
+**Only the version and the files of a package may change.** Both texts must consist of the lines uv writes; this is no TOML reader, and any other line needs a person. In a `[[package]]` block whose name and whose source, `https://pypi.org/simple`, are the same before and after, the `version` line, the `sdist` line and the lines inside `wheels` may differ. With those taken out, both texts must be equal, character by character.
+
+| What happens in the lock file | Result |
+| --- | --- |
+| A package of pypi.org moves to a higher version of plain numbers, such as `3.4.0` to `3.4.1` | An update. `kinds` applies. |
+| A lower version, or one that is not plain numbers: a pre-release, post-release, development release, epoch or local version | A person |
+| A package is added or removed, or a name has two blocks | A person |
+| A package from another index, git, a URL or a path changes | A person. Nobody is asked about it. |
+| An edge, marker, extra or group changes, or a line above the packages such as `requires-python` | A person |
+| The new block has no wheel with the tags of a wheel the old block names, such as `cp313-cp313-win_amd64`, or one of the two names no wheel at all | A person: the source archive would be built there, which runs code no check covers |
+| More than 20 packages move, or the file is larger than 8 MiB | A person |
+
+The pull request must change nothing but one `uv.lock`. A person is needed if it also changes `pyproject.toml` or any other file, if it changes several `uv.lock` files, adds or removes one, or if the file is a link, a submodule or has another mode. The reason names the package and the line.
+
+**Every package that moves is an update of its own**, with its own rule, soak, vulnerability check and bad-release check, whatever the title says and whether the project names the package or only other packages depend on it. A package nobody named is still installed and can be imported.
+
+**The files are compared with pypi.org.** For each package that moved, peephole asks `https://pypi.org/pypi/<name>/<version>/json` about the old and the new version, and `https://pypi.org/simple/<name>/` for the list of versions. The host is fixed in the code. Every file the new block names must be a file of exactly that release, with the same address, SHA-256, size and upload time. The lock file may name fewer files than pypi.org has, never one it lacks. Otherwise a person is needed, with the reason `content-mismatch`. The lock file's own hashes and dates prove nothing; they only have to be the ones pypi.org states.
+
+If pypi.org does not answer, the pull request is held and tried again at the next poll. If it says that the version does not exist, or answers about a version that is written differently, a person is needed, with the reasons `release-missing` and `content-mismatch`, and peephole asks again at every poll.
+
+**The soak starts when pypi.org received the files**: at the latest upload time among the files the new block names. That time comes from pypi.org's clock, not from the publisher, and not from the lock file. So a release that has been out for months does not wait again after the bot proposes it, and a wheel that was added to an old release soaks from its own upload. This differs from Go modules and from images, where the soak never starts before peephole or GitHub saw the content, except for an [official image of Docker Hub](#is-the-content-genuine).
+
+**A yanked release** is held, with the reason `release-withdrawn`, also if only one of the named files was yanked.
+
+**A release that was replaced quickly** may have been broken. Later versions are the post-releases of the new version, written as `3.4.1.post1`, and the higher versions of plain numbers with the same first two numbers. peephole asks about each of them. If one was first uploaded within 72 hours of the new version, the update is held while it soaks, with the reason `release-superseded`, and needs a person afterwards, with the reason `quickly-replaced`. If pypi.org lists more than 30 such versions, they are not asked about and the update is held, with the reason `evidence-missing`. If pypi.org lists such a version and then does not have it, answers about another one, or states no file of it, nobody can tell how soon it followed: the update is held as if pypi.org had not answered, and peephole asks again at the next poll.
+
+**Known vulnerabilities** are the `vulnerabilities` list in the same answers of pypi.org. One that the new version has and the old one lacks holds the update, whatever its severity, because none is read. One that both have does not hold. An entry marked as withdrawn is ignored. A missing or unreadable list holds the update. If pypi.org no longer has the old version, the two cannot be compared and a person is needed, with the reason `scan-impossible`.
+
+**A reviewer cannot be asked yet.** No release notes of packages are collected: the addresses of a project on pypi.org are written by its publisher. With `reviews.enabled`, every such pull request therefore needs a person, with the reason `review-impossible`, whatever the code checks say. [Merging](merging.md) needs reviews, so peephole merges no lock file update yet. What you get is the report: the comment and the log say which packages moved, that their files are the ones pypi.org published, how old they are and what is known against them.
+
+**The comment** also says for each package whether the project names it itself or only other packages do, and which other moved package it depends on. This is read from the edges that did not change. It is advice and changes no outcome.
+
+**What is sent to pypi.org** are the names and versions of the packages that moved, and only of those whose source is pypi.org before and after. Nothing is sent for a lock file that failed the comparison with its old text, and nothing until a rule names `pypi`.
+
+**What peephole cannot see:**
+
+- Whether the repository installs from the lock file. `uv sync` without `--locked` or `--frozen`, `pip install` and `--upgrade` ignore it.
+- Which file a platform picks. A platform that had a wheel before has one with the same tags afterwards. A platform that no wheel of the old block fits built the old source archive and builds the new one.
+- Whether the new versions fit each other's requirements, and whether the result installs and works. The edges did not change; your required checks have to install the packages and run the tests.
+- Whether your code uses the package or the vulnerable part of it.
+- Malware that the `vulnerabilities` list does not carry. pypi.org usually removes such a release, and then the comparison fails and a person is needed.
+
+A new uv version that writes a line peephole does not know sends every lock file to a person until peephole follows.
+
 ## GitHub Actions
 
 A workflow runs with the token and the secrets of the repository, and an action is code that runs in it. So only two changes of a workflow can be approved. One is [the version of a tool in an input that the policy names](#a-tool-version-passed-to-an-action). The other is described here: in a `uses:` of a step, **another full commit hash of the action that already stands there, together with the version in the comment behind it**.
@@ -353,7 +402,7 @@ Each kind of update has a compiled-in list of what must be known about it, for e
 
 ## Is it newer
 
-A Go module must have a higher version, in the order the go command uses. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. If another number of the suffix rises with the version, the update is at least `minor`: `1.2.3-alpine3.22` to `1.2.4-alpine3.23` also changes the base, as `1.2.3-alpine3.22` to `1.2.3-alpine3.23` does, so a rule that allows only `patch` does not cover it. A tag does not say what a number in its suffix stands for, so this goes for every such number that is not a build revision (`-r0`, `-k3s1`, `-rke2r1`) or the number of a pre-release: `1.2.3-ls43` to `1.2.4-ls50` and `1.2.3-20240101` to `1.2.4-20240301` are `minor` too, while `1.2.3-r4` to `1.2.4-r5` is `patch`. A rule for an image that counts its builds or writes a date in the suffix needs `minor` to cover its patch releases. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
+A Go module must have a higher version, in the order the go command uses. A package in a `uv.lock` file must have a higher version of plain numbers. Any other update must be provably newer, or be new content under the same tag (`digest`). Versions are ordered by their numbers. If these are equal, the numbers in the suffix decide, so `-r5` to `-r4` and `-rc.2` to `-rc.1` are not updates. When the version number rises, the words of the suffix must stay the same and their numbers must not fall, except for a build revision (`-r0`, `-k3s1`) or the number of a pre-release, which may start again. If another number of the suffix rises with the version, the update is at least `minor`: `1.2.3-alpine3.22` to `1.2.4-alpine3.23` also changes the base, as `1.2.3-alpine3.22` to `1.2.3-alpine3.23` does, so a rule that allows only `patch` does not cover it. A tag does not say what a number in its suffix stands for, so this goes for every such number that is not a build revision (`-r0`, `-k3s1`, `-rke2r1`) or the number of a pre-release: `1.2.3-ls43` to `1.2.4-ls50` and `1.2.3-20240101` to `1.2.4-20240301` are `minor` too, while `1.2.3-r4` to `1.2.4-r5` is `patch`. A rule for an image that counts its builds or writes a date in the suffix needs `minor` to cover its patch releases. What cannot be ordered needs a person: another flavour, a commit hash, build metadata after `+`, or a tag with more or fewer numbers than before, such as `1.2` to `1.2.1`.
 
 ## Is there a newer release already
 
@@ -425,7 +474,7 @@ The soak starts the first time the content was known, and never before the time 
 - When GitHub recorded the first push of the pull request's head commit by the account that opened it. A digest cannot be written before its content exists, so the push dates the content. The date in a commit does not count, and neither does an earlier commit that a rebase replaced. So updates that were already open when peephole starts for the first time soak from the bot's push, not from peephole's first look.
 - For an official image of Docker Hub, such as `golang` or `docker.io/library/alpine`: the time Docker Hub reports for the last push of the tag. It counts only while Docker Hub names exactly the pinned digest for the tag and the registry serves that digest. So a base image that was rebuilt a week before the bot proposed it has soaked for that week. The comment then says `its registry received it` with the date, next to the dates of the pin and of the first look.
 
-For every other image Docker Hub's time can only delay the soak. The owner of a repository can push to it while it is private and open it later, so the time says nothing about when anybody could pull the content. Other registries report no time. For [Go modules](#go-modules), [actions](#github-actions) and [tool versions](#a-tool-version-passed-to-an-action) see above.
+For every other image Docker Hub's time can only delay the soak. The owner of a repository can push to it while it is private and open it later, so the time says nothing about when anybody could pull the content. Other registries report no time. For [Go modules](#go-modules), [Python lock files](#python-lock-files), [actions](#github-actions) and [tool versions](#a-tool-version-passed-to-an-action) see above.
 
 A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again, and so does a new push of the same content to Docker Hub. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still delays the soak then, but it no longer starts it: the soak of an official image whose tag moved on counts from the pin or the first look.
 
@@ -453,7 +502,7 @@ The bot can also replace the digest in the pull request while it soaks. See [how
 
 ## Known vulnerabilities
 
-Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, actions with [GitHub's advisory database](#github-actions), and a tool that an action installs with [the advisories of its own repository](#a-tool-version-passed-to-an-action).
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, packages of a `uv.lock` file with the [list pypi.org gives](#python-lock-files), actions with [GitHub's advisory database](#github-actions), and a tool that an action installs with [the advisories of its own repository](#a-tool-version-passed-to-an-action).
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

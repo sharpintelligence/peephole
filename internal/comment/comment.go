@@ -155,10 +155,30 @@ func describe(update facts.Update) string {
 	case update.Release.PublishedAt != nil:
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}
+	if update.Release.UploadedAt != nil {
+		dated = "uploaded " + update.Release.UploadedAt.UTC().Format(time.DateOnly)
+	}
 	if update.NotBuilt {
 		dated += ", not built"
 	}
+	dated += lockAdvice(update)
 	return fmt.Sprintf("%s%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), passedTo(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+}
+
+// lockAdvice says who names a package of a lock file, and which other packages
+// of the change it depends on. It is advice and decides nothing.
+func lockAdvice(update facts.Update) string {
+	if update.Datasource != facts.PyPI {
+		return ""
+	}
+	advice := ", the project names it"
+	if update.Indirect {
+		advice = ", only other packages name it"
+	}
+	if len(update.Requires) > 0 {
+		advice += ", depends on " + safetext.Code(strings.Join(update.Requires, ", "), nameLimit) + ", which moves too"
+	}
+	return advice
 }
 
 // inside names the action that pins this one in one of its own steps.

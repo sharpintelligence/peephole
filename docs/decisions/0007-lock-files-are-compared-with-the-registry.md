@@ -1,7 +1,7 @@
 # 0007: Lock files are compared with their old text and with the registry
 
-- Status: Proposed
-- Date: 2026-12-24
+- Status: Accepted
+- Date: 2026-12-25
 
 ## Context
 
@@ -65,22 +65,22 @@ Each format gets its own list and its own judge. A format without one keeps the 
 
 Putting these into the old text must give the new text exactly, character by character.
 
-**Against the index.** For each moved package, peephole asks pypi.org for the old and the new version, and its index API for the list of versions. Only the `versions` list of that answer is used: its files carry no version, and none is read out of a file name. The host is fixed in the code; it is no setting and no environment variable, and tests replace it through an unexported seam. Every file the new block names must be a file of exactly that release of that package, with exactly the same URL, SHA-256 and size, and with the upload time the index gives, cut to the lock's precision. The lock may name fewer files than the index, never one the index lacks, and none twice. Which wheels it must name follows from the old block, as described below. The release and each named file must not be yanked.
+**Against the index.** For each moved package, peephole asks pypi.org for the old and the new version, and its index API for the list of versions. Only the `versions` list of that answer is used: its files carry no version, and none is read out of a file name. The host is fixed in the code; it is no setting and no environment variable, and tests reach a stand-in through the HTTP client they pass in. The answer about a version must name that package and exactly that version, written as the lock file writes it. Every file the new block names must be a file of exactly that release of that package, with exactly the same URL, SHA-256 and size, and with the upload time the index gives, cut to the lock's precision. The lock may name fewer files than the index, never one the index lacks, and none twice. Which wheels it must name follows from the old block, as described below. A yanked release, or a yanked file among the named ones, holds the update with `release-withdrawn`, as a retracted Go module does. The reason says so in fixed words; the reason a publisher gives for a yank is not repeated.
 
 **Each moved package:**
 
-- The version must be higher, and both versions must be plain numbers separated by dots. Pre-releases, post-releases, development releases, epochs and local versions need a person. `kinds` applies as for other updates.
+- The version must be higher, and both versions must be plain numbers separated by dots, at most four of them. Pre-releases, post-releases, development releases, epochs and local versions need a person. `kinds` applies as for other updates.
 - **Every wheel of the old block must have its counterpart in the new block.** The tags of a wheel are what follows the name and the version in its file name, such as `cp313-cp313-win_amd64.whl`. For every wheel the old block names, the new block must name a wheel with the same tags, compared as text, and both blocks must name at least one wheel. Otherwise a person is needed, also where the new release has no such wheel. A wheel with tags the old block lacks is accepted, because it is compared with the index like every other file. A block with only an sdist runs build code, with build dependencies no lock names and no check covers. Without this rule a changed lock could keep the sdist and leave out the wheels a platform uses, and uv would build the sdist there (T9).
 - A rule must match it: `datasources: [pypi]`, the package, the kind and the path of the lock file. Nothing is allowed without a rule, also for a package that only other packages depend on: it is installed and imported like any other. Python lock files stay off until a rule names `pypi`.
 - **The soak starts at the latest upload time the index gives for the files the new block names.** The lock's own `upload-time` never counts. If the time of one named file is missing or unreadable, the soak has not started. A wheel that is added to an old release therefore soaks from its own upload.
-- **Known vulnerabilities** are the `vulnerabilities` list of the same answers. An entry marked as withdrawn is ignored. One that the new version has and the old one lacks holds the update; one that both have does not; no severity is read. A missing or unreadable list holds.
-- **A bad release.** If a later version of the same minor line, taken from the index API's list and asked about one by one, was first uploaded within 72 hours of this one, by the index's times, the update is held while it soaks (`release-superseded`) and needs a person afterwards (`quickly-replaced`), as for Go modules.
+- **Known vulnerabilities** are the `vulnerabilities` list of the same answers. An entry marked as withdrawn is ignored. One that the new version has and the old one lacks holds the update; one that both have does not; no severity is read. A missing or unreadable list holds. If pypi.org does not have the old version, the two lists cannot be compared and a person is needed (`scan-impossible`).
+- **A bad release.** Later versions are taken from the index API's list: the post-releases of the new version, matched as the exact text of the version, `.post` and digits, and the higher versions of plain numbers with the same first two numbers. Every other way to write a version is left out, so no version grammar is read. Each is asked about. If one was first uploaded within 72 hours of this one, by the index's times, the update is held while it soaks (`release-superseded`) and needs a person afterwards (`quickly-replaced`), as for Go modules. A post-release counts because it is the usual sign of a broken upload, and counting it can only add a hold. Beyond 30 later versions none is asked about and the update is held (`evidence-missing`). A later version that the list names and that the index then does not have, answers about under another version, or states no file of, is not skipped: the lookup fails, the update is held as for an index that did not answer, and it is asked again at the next poll.
 
-**If pypi.org does not answer**, the pull request is held and tried again at the next poll. **If it says that a version does not exist**, a person is needed, and peephole asks again at the next poll.
+**If pypi.org does not answer**, the pull request is held and tried again at the next poll. **If it says that a version does not exist**, a person is needed, and peephole asks again at the next poll. The lock file then names files the index does not have, which is the failed comparison: the reasons are `release-missing` and `content-mismatch`, the second of which needs a person, and no reason of its own exists for it.
 
 **A person is needed for** an added or removed block; a wheel of the old block without its counterpart in the new one; a name with two blocks, in either text; a changed block with any other source, before or after; any change to an edge, marker, extra, group, `[package.metadata]` or top-level line; `pyproject.toml` or any other file in the same pull request; several `uv.lock` files; a link, a submodule or a changed file mode.
 
-**Names leave peephole** only for blocks whose source is pypi.org before and after. A block from another index is never asked about.
+**Names leave peephole** only for blocks whose source is pypi.org before and after. A block from another index is never asked about. If the comparison of the two texts or the files of the pull request speak against the lock file in any way, no package of it becomes an update and nothing is asked.
 
 **Advice that changes no outcome.** The comment says whether a moved package is named by the project itself or only by other packages, and that one moved package depends on another where the unchanged edges say so.
 
@@ -101,6 +101,7 @@ The tests run the real uv, pinned like every other tool, against an invented ind
 - Every lock that uv writes for an upgrade of existing packages is accepted.
 - For every accepted pair, `uv export --frozen` before and after differ in exactly the updates peephole lists.
 - An attack table has at least one case for each of T1 to T9, and each is refused. Where uv accepts the changed lock, the test asserts that too, so a change in uv's behaviour is noticed.
+- For what the index says about a release, a lock file that uv wrote is carried through a stand-in for the answers of pypi.org and through the compiled checks: young, yanked, newly vulnerable and quickly replaced releases.
 - The soak has a case of its own: an old release, one named wheel uploaded the day before, held as soaking.
 
 ## Options considered

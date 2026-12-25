@@ -64,7 +64,7 @@ func TestTheReviewerLearnsWhatDiffersInAnAction(t *testing.T) {
 	t.Parallel()
 
 	update := tools()
-	update.Action.Differences = []facts.ActionDifference{{Kind: facts.InputsAdded, Names: []string{"c"}, Total: 1}}
+	update.Action.Differences = []facts.ActionDifference{{Kind: facts.InputsAdded, Names: []string{"c"}, Total: 1}, {Kind: facts.InputsRepeatDefaults, Names: []string{"d"}, Total: 1}, {Kind: facts.DefaultsNarrowed, Names: []string{"e"}, Total: 1}}
 	update.Action.Loads, update.Action.Movable = []string{"x/y@v1", "z"}, []string{"x/y@v1"}
 	describe := func(found result) []string {
 		var lines []string
@@ -75,7 +75,8 @@ func TestTheReviewerLearnsWhatDiffersInAnAction(t *testing.T) {
 	}
 	const places = "action 1: it is used in 2 places here [ci.yml:7 sets a and b ci.yml:9 sets no input] 2"
 	if got, want := describe(collect(t, publisher(t, nil), update)), []string{
-		"action 1: 1 inputs are new, and none has to be set [c] 1", places,
+		"action 1: 1 inputs are new, and none has to be set [c] 1", "action 1: 1 new inputs default to what another input was handed before, or to nothing [d] 1",
+		"action 1: 1 inputs default to what they did before, or to nothing [e] 1", places,
 		"action 1: it runs 2 other actions or images [x/y@v1 z] 2", "action 1: 1 of them are not pinned to their content, so they can change at any time [x/y@v1] 1",
 	}; !slices.Equal(got, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

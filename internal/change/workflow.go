@@ -157,6 +157,9 @@ func movedAction(from, to place, oldLines, nextLines []string) (pin, string) {
 			return refuse("%s is used with %q, which peephole does not know", name, key)
 		}
 	}
+	if !namesInputs(to.owner[withKey]) {
+		return refuse("%s is given inputs that are not names with values", name)
+	}
 	value := replacing(from.value, to.value)
 	comment := edit{line: value.line, column: commentColumn(from.value) + len(oldComment[1]), before: oldComment[2], after: nextComment[2]}
 	return pin{
@@ -202,9 +205,16 @@ func commentColumn(value *yaml.Node) int {
 	return start + len([]rune(value.Value)) + quotes
 }
 
+// namesInputs reports whether it is known which inputs a step sets: it has no
+// "with", or one that gives each name a value. A name is always a text,
+// because no workflow is read that has another kind of key.
+func namesInputs(given *yaml.Node) bool {
+	return given == nil || given.Kind == yaml.MappingNode
+}
+
 func inputsOf(found place) []string {
 	given := found.owner[withKey]
-	if given == nil || given.Kind != yaml.MappingNode {
+	if given == nil {
 		return nil
 	}
 	var names []string

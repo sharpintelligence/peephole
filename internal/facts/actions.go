@@ -77,15 +77,19 @@ type ActionDifferenceKind string
 
 // Kinds of difference that refuse nothing.
 const (
-	InputsAdded        ActionDifferenceKind = "inputs-added"
-	PermissionsNamed   ActionDifferenceKind = "permissions-named"
-	ActionFilesChanged ActionDifferenceKind = "files-changed"
+	InputsAdded          ActionDifferenceKind = "inputs-added"
+	InputsRepeatDefaults ActionDifferenceKind = "inputs-repeat-defaults"
+	DefaultsNarrowed     ActionDifferenceKind = "defaults-narrowed"
+	PermissionsNamed     ActionDifferenceKind = "permissions-named"
+	ActionFilesChanged   ActionDifferenceKind = "files-changed"
 )
 
 var actionSentences = map[ActionDifferenceKind]string{
-	InputsAdded:        "%d inputs are new, and none has to be set",
-	PermissionsNamed:   "its documentation names %d permissions that it did not name before",
-	ActionFilesChanged: "%d files of its repository differ",
+	InputsAdded:          "%d inputs are new, and none has to be set",
+	InputsRepeatDefaults: "%d new inputs default to what another input was handed before, or to nothing",
+	DefaultsNarrowed:     "%d inputs default to what they did before, or to nothing",
+	PermissionsNamed:     "its documentation names %d permissions that it did not name before",
+	ActionFilesChanged:   "%d files of its repository differ",
 }
 
 // ActionDifference is one difference. Names come from the repository of the

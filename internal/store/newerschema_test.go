@@ -346,6 +346,23 @@ func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	}
 }
 
+func TestTheMeaningOfASnapshotKeepsEveryKind(t *testing.T) {
+	t.Parallel()
+
+	_, databaseURL := storetest.OpenWithURL(t)
+	var meaning string
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `
+		SELECT coalesce(col_description('heads'::regclass, attnum), '') FROM pg_attribute
+		WHERE attrelid = 'heads'::regclass AND attname = 'snapshot'`).Scan(&meaning); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"inside", "apart_from", "other_suffix", "tool_input", "locked_files", "inputs-repeat-defaults", "defaults-narrowed"} {
+		if !strings.Contains(meaning, kind) {
+			t.Errorf("heads.snapshot says nothing about %s: %q", kind, meaning)
+		}
+	}
+}
+
 func TestAStartWithoutMigrationsWaitsForNobody(t *testing.T) {
 	t.Parallel()
 

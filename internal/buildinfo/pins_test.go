@@ -263,6 +263,19 @@ func TestEveryRenovatePatternFindsSomething(t *testing.T) {
 	}
 }
 
+func setInOnePlace(t *testing.T, settings ...string) {
+	t.Helper()
+	text, err := os.ReadFile(root + "renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range settings {
+		if places := strings.Count(string(text), `"`+setting+`"`); places != 1 {
+			t.Errorf("renovate.json has %s in %d places, want one: the last rule that matches an update wins", setting, places)
+		}
+	}
+}
+
 func TestRenovateWaitsAsLongAsDependabot(t *testing.T) {
 	t.Parallel()
 
@@ -281,15 +294,7 @@ func TestRenovateWaitsAsLongAsDependabot(t *testing.T) {
 		}
 	}
 
-	text, err := os.ReadFile(root + "renovate.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, setting := range []string{"minimumReleaseAge", "internalChecksFilter"} {
-		if places := strings.Count(string(text), setting); places != 1 {
-			t.Errorf("renovate.json has %s in %d places, want one that holds for every update", setting, places)
-		}
-	}
+	setInOnePlace(t, "minimumReleaseAge", "internalChecksFilter")
 }
 
 func TestRenovateChangesMiseOnceAWeek(t *testing.T) {
@@ -311,4 +316,5 @@ func TestRenovateChangesMiseOnceAWeek(t *testing.T) {
 	if mise.UpdateNotScheduled == nil || *mise.UpdateNotScheduled {
 		t.Errorf("Renovate would push each release of %s to an open pull request outside the schedule", name)
 	}
+	setInOnePlace(t, "schedule", "updateNotScheduled")
 }

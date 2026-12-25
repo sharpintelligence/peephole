@@ -1,6 +1,7 @@
-// Package upstream asks the registry of an image, chart, Go module or GitHub Action what it says about
-// one version: when it was published, whether it was withdrawn or quickly
-// replaced, and whether the pinned content is what it published.
+// Package upstream asks the registry of an image, chart, Go module, GitHub
+// Action or package of pypi.org what it says about one version: when it was
+// published, whether it was withdrawn or quickly replaced, and whether the
+// pinned content is what it published.
 package upstream
 
 import (
@@ -17,6 +18,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
 
@@ -49,6 +51,7 @@ type Resolver struct {
 	dockerHub string
 	actions   Actions
 	modules   *gomodule.Client
+	packages  *pypi.Client
 	moves     func(facts.Update) bool
 	now       func() time.Time
 
@@ -81,6 +84,8 @@ func (r *Resolver) WithMovingTags(moves func(facts.Update) bool) *Resolver {
 // than maxAge. The returned release always says how far the lookup got; the
 // error is for the operator's log. Sightings are left for the caller, who has
 // to record ServedDigest. It is set even if a later step of the lookup failed.
+// A version that pypi.org does not have is missing and differs from what the
+// lock file names, and that answer is not remembered, so that every poll asks again.
 func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	key := cacheKey(update)
 	r.mutex.Lock()
@@ -100,6 +105,8 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 		release.Availability = facts.Available
 		r.remember(key, release)
 		return release, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+	case errors.Is(err, errNotPublished):
+		return facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentDiffers, CheckedAt: asked}, nil
 	case errors.Is(err, errMissing):
 		release = facts.Release{Availability: facts.Missing, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked}
 	case errors.Is(err, errUnsupported):
@@ -136,6 +143,9 @@ func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.
 	}
 	if update.Datasource == facts.Go && r.modules != nil {
 		return r.goModule(ctx, update)
+	}
+	if update.Datasource == facts.PyPI && r.packages != nil {
+		return r.pythonPackage(ctx, update)
 	}
 	return facts.Release{}, errUnsupported
 }

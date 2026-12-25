@@ -136,8 +136,9 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts, Go modules and actions are read from a change. The others
-// name the ecosystems of packages inside an image, for advisories.
+// Datasources. Only images, charts, Go modules, actions and the packages of
+// pypi.org that a uv.lock file names are read from a change. The others name
+// the ecosystems of packages inside an image, for advisories, and so does PyPI.
 const (
 	Container     Datasource = "docker"
 	GitHub        Datasource = "github"
@@ -155,7 +156,12 @@ const (
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
 // its version. Raised means that another module of the change requires exactly
-// this version. Uses and Action are set for GitHub
+// this version. For a package of pypi.org, Indirect means that only other
+// packages name it and the project itself does not, Requires names the other
+// packages of the change that it depends on, and both are advice that decides
+// nothing; LockedFiles are the addresses of the files the lock file names for
+// the new version, and NewDigest stands for everything the lock file says
+// about them. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
 // the two commits. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
@@ -179,11 +185,14 @@ type Update struct {
 	NotBuilt   bool          `json:"not_built,omitempty"`
 	Indirect   bool          `json:"indirect,omitempty"`
 	Raised     bool          `json:"raised,omitempty"`
+	Requires   []string      `json:"requires,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
 	Inside     *InnerUse     `json:"inside,omitempty"`
 	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+
+	LockedFiles []string `json:"locked_files,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
@@ -263,6 +272,9 @@ const (
 // Release is what the registry says about the new version. PublishedAt is set
 // only when the registry's own clock produced it; a date the publisher could
 // have chosen is kept in ClaimedAt, which can delay the soak and never shorten it.
+// UploadedAt is set for a package of pypi.org only: the latest time at which
+// the index received one of the files the lock file names, by the index's
+// clock. The soak starts there.
 // SupersededBy is a version that followed quickly, at SupersededAt.
 // CheckedAt is when the registry was asked, and ServedDigest what it served
 // for the version then. Gone says what can no longer be pulled of pinned
@@ -285,6 +297,7 @@ type Release struct {
 	Source            string       `json:"source,omitempty"`
 	PublishedAt       *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt         *time.Time   `json:"claimed_at,omitempty"`
+	UploadedAt        *time.Time   `json:"uploaded_at,omitempty"`
 	PinnedAt          time.Time    `json:"pinned_at,omitzero"`
 	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
@@ -382,16 +395,24 @@ func (r Release) OldestAnswer() time.Time {
 // SoakStart is when the soak began: the latest of the registry's publish dates,
 // the date the publisher claims and the first time the content was known,
 // which is when it was seen to serve it or, if that was earlier, when it was
-// pinned. It keeps running when the version moves on to other content. It
-// reports false until the content is confirmed, which only a registry that has
-// it can do.
+// pinned. Where the registry says by its own clock when it received the
+// content, in UploadedAt, that time stands in place of the first time the
+// content was known. It keeps running when the version moves on to other
+// content. It reports false until the content is confirmed, which only a
+// registry that has it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {
+	if r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
-	start = r.FirstSeenAt
-	if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
+	switch {
+	case r.UploadedAt != nil:
+		start = *r.UploadedAt
+	case r.FirstSeenAt.IsZero():
+		return time.Time{}, false
+	case !r.PinnedAt.IsZero() && r.PinnedAt.Before(r.FirstSeenAt):
 		start = r.PinnedAt
+	default:
+		start = r.FirstSeenAt
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {

@@ -41,6 +41,7 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	release := facts.Release{Source: gitHubPages + name + "/releases/tag/" + tag}
 	repository, err := r.actions.Repository(ctx, name)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !action.Usable(repository, name) {
+		release.NotServed = true
 		return release, fmt.Errorf("%w: %s is not a public repository of this name", errUnsupported, name)
 	}
 	if err != nil {
@@ -59,6 +60,7 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	}
 	commit, err := r.actions.TagCommit(ctx, name, tag)
 	if err != nil {
+		release.NotServed = errors.Is(err, github.ErrIncomplete)
 		return release, actionError(err)
 	}
 	release.ServedDigest = releaseFingerprint(commit, published.Assets)

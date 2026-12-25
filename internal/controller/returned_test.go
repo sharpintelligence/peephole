@@ -2,11 +2,13 @@ package controller_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
@@ -67,6 +69,19 @@ func absentTool(t *testing.T) absence {
 	return absence{f, func() { host.releases = nil; f.ask(host) }, func() { host.releases = releases; f.ask(host) }}
 }
 
+func hiddenTool(t *testing.T) absence {
+	t.Helper()
+	f, host := newToolFixture(t)
+	return absence{f, func() { host.away = true; f.ask(host) }, func() { host.away = false; f.ask(host) }}
+}
+
+func untaggedTool(t *testing.T) absence {
+	t.Helper()
+	f, host := newToolFixture(t)
+	noCommit := fmt.Errorf("read tag: %w: it points to a %q", github.ErrIncomplete, "tree")
+	return absence{f, func() { host.noCommit = noCommit; f.ask(host) }, func() { host.noCommit = nil; f.ask(host) }}
+}
+
 // TestAVersionThatWasGoneSoaksFromItsReturn sees a version serve the pinned
 // content, then not at all for most of a soak, and then again.
 func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
@@ -94,6 +109,8 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 		"refused image that the bot pinned before":  {refusedImage, 10 * day, "verdict-missing", policy.ContentUnverified},
 		"module":       {absentModule, 0, "soaking verdict-missing", policy.ReleaseMissing},
 		"tool version": {absentTool, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"tool version whose repository was not public": {hiddenTool, 0, "soaking verdict-missing", policy.ContentUnverified},
+		"tool version whose tag named no commit":       {untaggedTool, 0, "soaking verdict-missing", policy.RegistryUnreachable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

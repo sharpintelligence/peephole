@@ -315,7 +315,8 @@ const (
 // says that the registry answered and served nothing for the version without
 // saying that it does not have it. For an action GitHub named no commit: the
 // repository was not public under its name, or the tag pointed to something
-// that is no commit. For an image the registry refused to say what the tag
+// that is no commit. The same two answers count for the repository and the
+// release tag of a tool. For an image the registry refused to say what the tag
 // serves to somebody without an account. The ledger keeps that as the version
 // missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry

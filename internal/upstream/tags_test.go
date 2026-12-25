@@ -469,7 +469,7 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfItsLongerRelease(t *testing.T)
 			if release.TagsListed != (test.unlisted == "" && !test.failed) || !strings.Contains(release.TagsUnlisted, test.unlisted) || release.TagsUnlisted != "" && test.unlisted == "" {
 				t.Errorf("listed = %t, because %q", release.TagsListed, release.TagsUnlisted)
 			}
-			if wantsLine := isApart; slices.Contains(release.LineTags, "3.10.1") != wantsLine || slices.Contains(release.LineTags, "3.11") != (release.TagsListed) || slices.Contains(release.LineTags, "3.11.4") {
+			if slices.Contains(release.LineTags, "3.10.1") != isApart || slices.Contains(release.LineTags, "3.11") != release.TagsListed || slices.Contains(release.LineTags, "3.11.4") {
 				t.Errorf("the tags to remember are %v", release.LineTags)
 			}
 			if made := registry.Requests(); asked != nil && !slices.Equal(made, asked) {

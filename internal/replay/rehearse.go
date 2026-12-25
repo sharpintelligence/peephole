@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
@@ -187,24 +188,24 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
-		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
-	}
 	if rules.Names(pull.Repository, facts.GitHubReleases) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
 	}
-	recordedServices, err := newClients(answers)
+	modules, err := newGoClients(answers)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
-	answers.services = recordedServices.releases
-	answers.asks = map[facts.Datasource]bool{facts.Go: rules.Names(pull.Repository, facts.Go), facts.PyPI: rules.Names(pull.Repository, facts.PyPI)}
+	answers.resolver, answers.asksModules, answers.asksActions = modules.releases, rules.Names(pull.Repository, facts.Go), rules.Names(pull.Repository, facts.GitHubActions)
+	answers.asksPackages = rules.Names(pull.Repository, facts.PyPI)
 	logger := slog.New(slog.DiscardHandler)
+	gitHub := actionAnswers{answers: answers}
+	definitions := &action.Enricher{GitHub: gitHub}
+	advisories := &action.Advisories{Database: gitHub, Now: func() time.Time { return recorded.AsOf }}
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Modules: recordedServices.modules, Policy: rules, Ledger: answers,
-		Enrichers: []controller.Enricher{recordedServices.vulnerabilities, recordedServices.packages, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
+		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers, Inner: definitions,
+		Enrichers: []controller.Enricher{modules.vulnerabilities, modules.packages, definitions, advisories, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err

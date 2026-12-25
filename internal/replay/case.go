@@ -42,6 +42,15 @@ var (
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
+// recordedInFiles names, for the datasources whose answers are files of the
+// case, what an update of it moves and the directory of those files. A release
+// of one only says what peephole saw before.
+var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
+	facts.Go:            {"a Go module", GoName},
+	facts.GitHubActions: {"a GitHub Action", ActionsName},
+	facts.PyPI:          {"a package of pypi.org", PyPIName},
+}
+
 // saysNothing are reasons about a missing or unfinished input. They would hold
 // any update, so a case cannot rest on them alone.
 var saysNothing = []policy.Code{
@@ -68,6 +77,10 @@ type Case struct {
 	services map[string]string
 	sums     map[module.Version]string
 	packages map[string]string
+	// actionFiles are the files below ActionsName by their path there, and
+	// actions what they say.
+	actionFiles map[string]string
+	actions     actionRecords
 }
 
 // LoadAll reads the cases below a directory, or only the named ones.
@@ -164,6 +177,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	if err := c.readServices(directory); err != nil {
 		return err
 	}
+	if err := c.readActions(directory); err != nil {
+		return err
+	}
 	recorded, err := readFiles(filepath.Join(directory, BeforeName))
 	if err != nil {
 		return err
@@ -201,6 +217,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	}
 	if len(c.services) > 0 {
 		parts = append(parts, []byte(fmt.Sprint(c.services)))
+	}
+	if len(c.actionFiles) > 0 {
+		parts = append(parts, []byte(fmt.Sprint(c.actionFiles)))
 	}
 	if len(c.packages) > 0 {
 		parts = append(parts, []byte(PyPIName), []byte(fmt.Sprint(c.packages)))
@@ -251,7 +270,7 @@ func (c *Case) refuseStrangeFiles(directory string) error {
 	if err != nil {
 		return err
 	}
-	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, PyPIName, c.Files.Directory, c.Files.Archive}
+	known := []string{CaseName, DiffName, BeforeName, MovedName, ScansName, GoName, ActionsName, PyPIName, c.Files.Directory, c.Files.Archive}
 	for _, entry := range entries {
 		if !slices.Contains(known, entry.Name()) {
 			return fmt.Errorf("%s does not belong to a case", entry.Name())
@@ -450,10 +469,10 @@ func (c *Case) historyProblems(found *problemList) {
 }
 
 func (r Release) problems(found *problemList) {
-	if answered, served := answeredBy[r.Datasource]; served {
+	if files, inFiles := recordedInFiles[r.Datasource]; inFiles {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
-		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", answered.kind)
-		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, answered.kind, answered.directory)
+		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
 		return
 	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
@@ -464,13 +483,6 @@ func (r Release) problems(found *problemList) {
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s", r.Package, r.Version)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
-}
-
-// answeredBy names, for each datasource whose services a case records, what
-// it has and the directory of the case that holds their answers.
-var answeredBy = map[facts.Datasource]struct{ kind, directory string }{
-	facts.Go:   {"a Go module", GoName},
-	facts.PyPI: {"a package of pypi.org", PyPIName},
 }
 
 func (r Release) tagNames() []string {

@@ -61,48 +61,50 @@ const (
 
 var errNoNetwork = errors.New("a replay reaches no network")
 
-// services answers for the module proxy, the checksum database and the
+// goServices answers for the module proxy, the checksum database and the
 // vulnerability database of Go, and for pypi.org, from the files of a case.
 // The proxy, the vulnerability database and pypi.org serve their files byte
-// for byte. The checksum database is a log of the recorded hashes that is
-// signed with a key made for this one replay, so the client verifies it like
-// the real one. Nothing else is answered, and nothing that is not recorded
-// exists or is missing: asking for it fails.
-type services struct {
+// for byte. The checksum
+// database is a log of the recorded hashes that is signed with a key made for
+// this one replay, so the client verifies it like the real one. Nothing else
+// is answered, and nothing that is not recorded exists or is missing: asking
+// for it fails.
+type goServices struct {
 	answers *playback
 	log     http.Handler
 }
 
-// clients are the production clients of the services, which ask services
-// instead of the network.
-type clients struct {
+// goClients are the production clients of the services, which ask goServices
+// instead of the network. Releases also looks up actions, in what the case
+// records of their repositories.
+type goClients struct {
 	modules         *gomodule.Client
 	releases        *upstream.Resolver
 	vulnerabilities *govulndb.Enricher
 	packages        *pypi.Enricher
 }
 
-func newClients(answers *playback) (clients, error) {
+func newGoClients(answers *playback) (goClients, error) {
 	signer, verifier, err := note.GenerateKey(rand.Reader, checksumHost)
 	if err != nil {
-		return clients{}, err
+		return goClients{}, err
 	}
-	recorded := &services{answers: answers}
-	recorded.log = sumdb.NewServer(sumdb.NewTestServer(signer, recorded.hashes))
-	client := &http.Client{Transport: recorded}
+	services := &goServices{answers: answers}
+	services.log = sumdb.NewServer(sumdb.NewTestServer(signer, services.hashes))
+	client := &http.Client{Transport: services}
 	now := func() time.Time { return answers.recorded.AsOf }
 	modules := gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: serviceScheme + proxyHost, ChecksumDatabase: serviceScheme + checksumHost, Keys: []string{verifier}})
 	packages := pypi.NewClient(client)
-	return clients{
+	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, Now: now},
 		packages:        &pypi.Enricher{Client: packages, Now: now},
 	}, nil
 }
 
 // hashes returns the record of the log for one version.
-func (s *services) hashes(path, version string) ([]byte, error) {
+func (s *goServices) hashes(path, version string) ([]byte, error) {
 	subject := module.Version{Path: path, Version: version}
 	lines, recorded := s.answers.recorded.sums[subject]
 	if !recorded {
@@ -114,7 +116,7 @@ func (s *services) hashes(path, version string) ([]byte, error) {
 
 // file returns a recorded file of the services for Go modules, or of
 // pypi.org.
-func (s *services) file(directory, name string) ([]byte, error) {
+func (s *goServices) file(directory, name string) ([]byte, error) {
 	files := s.answers.recorded.services
 	if directory == PyPIName {
 		files = s.answers.recorded.packages
@@ -130,7 +132,7 @@ func (s *services) file(directory, name string) ([]byte, error) {
 // RoundTrip implements http.RoundTripper. An answer other than the recorded
 // content is an error and never a status, because the clients take some
 // statuses for a fact about a module.
-func (s *services) RoundTrip(request *http.Request) (*http.Response, error) {
+func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 	var content []byte
 	var err error
 	path := strings.TrimPrefix(request.URL.Path, "/")
@@ -158,7 +160,7 @@ func (s *services) RoundTrip(request *http.Request) (*http.Response, error) {
 // signed returns what the checksum log answers. The log is made for tests
 // and panics when it is asked for more than it has, which a client that
 // verifies it never does.
-func (s *services) signed(request *http.Request) (content []byte, err error) {
+func (s *goServices) signed(request *http.Request) (content []byte, err error) {
 	defer func() {
 		if failure := recover(); failure != nil {
 			err = fmt.Errorf("the checksum log of the replay cannot answer %s: %v", request.URL.Path, failure)

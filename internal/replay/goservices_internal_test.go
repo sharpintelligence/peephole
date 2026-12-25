@@ -66,7 +66,7 @@ func TestTheServicesAnswerOnlyWithWhatTheCaseRecords(t *testing.T) {
 			t.Parallel()
 
 			answers := recordedServices()
-			clients, err := newClients(answers)
+			clients, err := newGoClients(answers)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,7 +111,7 @@ func TestEveryReplaySignsItsLogWithAKeyOfItsOwn(t *testing.T) {
 
 	lookup := func(t *testing.T) string {
 		t.Helper()
-		clients, err := newClients(recordedServices())
+		clients, err := newGoClients(recordedServices())
 		if err != nil {
 			t.Fatal(err)
 		}

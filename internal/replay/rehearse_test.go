@@ -390,7 +390,6 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		"no required checks":         {rules: policyWith(t, "acme/shop:", "acme/other:"), from: plainCase, old: "why:", replacement: "why:", want: "names no required check for acme/shop"},
 		"line nobody is shown":       {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "README.md:3", want: "does not show README.md:3"},
 		"note of another question":   {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "https://github.com/acme-example/steward/releases/tag/v2.6.1", want: "does not show https://"},
-		"actions":                    {rules: policyWith(t, "[docker]", "[docker, github-actions]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: ".github/workflows/ci.yml", want: "it changes a workflow, whose actions the policy allows and a replay cannot judge yet"},
 		"tool versions":              {rules: policyWith(t, "[docker]", "[docker, github-releases]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: ".github/workflows/ci.yml", want: "it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet"},
 		"question code has answered": {rules: syntheticPolicy(t), from: "clean-image-digest", old: "outcome: merge", replacement: "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", want: "not asked migrations"},
 	} {

@@ -23,8 +23,10 @@ vet:
 lint:
     golangci-lint run
 
+# this repository's workflows, and those of the synthetic cases, which GitHub would have to accept
 lint-actions:
     actionlint
+    find cases/synthetic -path '*/files/.github/workflows/*' -type f \( -name '*.yml' -o -name '*.yaml' \) -exec actionlint {} +
 
 tidy-check:
     go mod tidy -diff

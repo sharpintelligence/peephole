@@ -1,0 +1,10 @@
+id: 7101
+default_branch: main
+tags:
+  - {name: v2.3.0, commit: bf47416e34aca7c17013082fe3e7a4d80e3b746c}
+  - {name: v2.3.1, commit: 6cd5dc89dc7a22f2576c764b21c69a386fdbc206}
+branches:
+  - {name: main, head: b66891ada4708eb91d5a661eded6a9d80fbebe8e}
+releases:
+  - {tag: v2.3.1, published_at: 2026-05-01T10:00:00Z}
+  - {tag: v2.3.0, published_at: 2026-04-02T10:00:00Z}

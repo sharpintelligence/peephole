@@ -7,6 +7,8 @@ required_checks:
     - {name: test, app_id: 15368}
   acme/vault:
     - {name: test, app_id: 15368}
+  acme/works:
+    - {name: test, app_id: 15368}
   acme/depot:
     - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
@@ -35,6 +37,13 @@ rules:
     packages: ["**"]
     paths: ["**"]
     kinds: [digest, patch]
+    soak: 7d
+  - name: action updates
+    repositories: [acme/works]
+    datasources: [github-actions]
+    packages: ["acme-example/**"]
+    paths: [".github/workflows/*"]
+    kinds: [patch, minor]
     soak: 7d
   - name: package updates
     repositories: [acme/depot]

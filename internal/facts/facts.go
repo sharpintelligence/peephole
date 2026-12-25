@@ -136,28 +136,32 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts, Go modules and actions are read from a change. The others
+// Datasources. Only images, charts, Go modules, actions and the releases of a
+// tool that a workflow passes to an action are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
-	Container     Datasource = "docker"
-	GitHub        Datasource = "github"
-	GitHubActions Datasource = "github-actions"
-	Go            Datasource = "go"
-	Helm          Datasource = "helm"
-	NPM           Datasource = "npm"
-	PyPI          Datasource = "pypi"
-	Crates        Datasource = "crate"
-	Unrecognised  Datasource = "unknown"
+	Container      Datasource = "docker"
+	GitHub         Datasource = "github"
+	GitHubActions  Datasource = "github-actions"
+	GitHubReleases Datasource = "github-releases"
+	Go             Datasource = "go"
+	Helm           Datasource = "helm"
+	NPM            Datasource = "npm"
+	PyPI           Datasource = "pypi"
+	Crates         Datasource = "crate"
+	Unrecognised   Datasource = "unknown"
 )
 
-// Update is one image, chart, module or action version the change moves to. NotBuilt
+// Update is one image, chart, module, action or tool version the change moves to. NotBuilt
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
 // its version. Raised means that another module of the change requires exactly
 // this version. Uses and Action are set for GitHub
-// Actions only: where the change uses it, and what its repository says about
-// the two commits. Inside is set for an action that no file of the repository
+// Actions: where the change uses it, and what its repository says about
+// the two commits. Tool is set for the version of a tool that a workflow passes
+// to an action as an input; its Package is the repository that releases the
+// tool, and its Uses are the lines of the input. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -184,16 +188,17 @@ type Update struct {
 	Inside     *InnerUse     `json:"inside,omitempty"`
 	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+	Tool       *ToolInput    `json:"tool_input,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
 }
 
-// Line names the line of the new version. For an action a v in front is an
-// accident of the publisher and makes no other line.
+// Line names the line of the new version. For an action and for a tool a v in
+// front is an accident of the publisher or of the input and makes no other line.
 func (u Update) Line() string {
-	if u.Datasource == GitHubActions {
+	if u.Datasource == GitHubActions || u.Datasource == GitHubReleases {
 		return version.LineName(version.WithoutMark(u.NewVersion))
 	}
 	return version.LineName(u.NewVersion)
@@ -211,7 +216,7 @@ func (u Update) ChosenByOthers() bool {
 // that a higher one of the same line is a newer release. Charts are not looked
 // at, and a Go module without a tag has no line.
 func (u Update) NamesRelease() bool {
-	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
+	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == GitHubReleases || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
 	return tagged && version.HasLine(u.NewVersion)
 }
 

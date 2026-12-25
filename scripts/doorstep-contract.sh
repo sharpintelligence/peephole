@@ -8,7 +8,7 @@ image=${POSTGRES_IMAGE:?set POSTGRES_IMAGE}
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 database=peephole-contract-$$
-trap 'docker rm -f "$database" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+trap 'docker rm -f -v "$database" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 git clone -q --no-checkout "$source" "$work/doorstep"
 git -C "$work/doorstep" fetch -q origin "$version"

@@ -502,3 +502,11 @@ func (r Release) SoaksFromReceipt() bool {
 	start, started := r.SoakStart()
 	return started && r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && start.Equal(*r.ReceivedAt)
 }
+
+// SoaksFromReturn reports whether the soak starts exactly at ReturnedAt: the
+// version was gone for a time, and nothing dates the content later than the
+// first time it was seen back.
+func (r Release) SoaksFromReturn() bool {
+	start, started := r.SoakStart()
+	return started && r.UploadedAt == nil && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
+}

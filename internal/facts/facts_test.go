@@ -58,6 +58,16 @@ func TestSoakStart(t *testing.T) {
 		"received before a push before the pin": {confirmed(facts.Release{FirstSeenAt: seen, ReceivedAt: &before, PushedAt: &pushed}), pushed},
 		"received before the publisher's date":  {confirmed(facts.Release{FirstSeenAt: seen, ReceivedAt: &before, ClaimedAt: &after}), after},
 		"received at no time":                   {confirmed(facts.Release{FirstSeenAt: seen, ReceivedAt: &time.Time{}}), seen},
+		"gone and back":                         {confirmed(facts.Release{Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, pinned earlier":         {confirmed(facts.Release{PinnedAt: longBefore, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, pinned in the gap":      {confirmed(facts.Release{PinnedAt: pushed, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, received earlier":       {confirmed(facts.Release{PublishedAt: &longBefore, ReceivedAt: &longBefore, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, received in the gap":    {confirmed(facts.Release{PublishedAt: &pushed, ReceivedAt: &pushed, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, published later":        {confirmed(facts.Release{PublishedAt: &after, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), after},
+		"gone and back, pushed later":           {confirmed(facts.Release{Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen, PushedAt: &after}}), after},
+		"gone and back, the tag moved on":       {facts.Release{Availability: facts.Available, Content: facts.ContentMoved, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, seen},
+		"gone and back, uploaded":               {confirmed(facts.Release{UploadedAt: &before, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), before},
+		"gone and back, other content":          {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, time.Time{}},
 	} {
 		if got, started := test.release.SoakStart(); !got.Equal(test.want) || started == test.want.IsZero() {
 			t.Errorf("%s: soak starts at %v (%t), want %v", name, got, started, test.want)
@@ -84,9 +94,37 @@ func TestSoaksFromReceipt(t *testing.T) {
 		"never seen":                  {facts.Release{Content: facts.ContentMatches, ReceivedAt: &before}, false},
 		"the tag moved on":            {facts.Release{Content: facts.ContentMoved, FirstSeenAt: seen, ReceivedAt: &before}, false},
 		"the tag moved on, seen then": {facts.Release{Content: facts.ContentMoved, FirstSeenAt: before, ReceivedAt: &before}, false},
+		"gone and back since":         {facts.Release{Content: facts.ContentMatches, PublishedAt: &before, ReceivedAt: &before, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, false},
+		"gone and back before":        {facts.Release{Content: facts.ContentMatches, PublishedAt: &after, ReceivedAt: &after, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, true},
 	} {
 		if got := test.release.SoaksFromReceipt(); got != test.want {
 			t.Errorf("%s: SoaksFromReceipt() = %t, want %t", name, got, test.want)
+		}
+	}
+}
+
+func TestSoaksFromReturn(t *testing.T) {
+	t.Parallel()
+
+	seen := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	before, after := seen.AddDate(0, 0, -5), seen.AddDate(0, 0, 5)
+	gone := facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}
+	for name, test := range map[string]struct {
+		release facts.Release
+		want    bool
+	}{
+		"gone and back":             {facts.Release{Content: facts.ContentMatches, Sightings: gone}, true},
+		"pinned before":             {facts.Release{Content: facts.ContentMatches, PinnedAt: before.AddDate(0, 0, -1), Sightings: gone}, true},
+		"received before":           {facts.Release{Content: facts.ContentMatches, PublishedAt: &before, ReceivedAt: &before, Sightings: gone}, true},
+		"the tag moved on since":    {facts.Release{Content: facts.ContentMoved, Sightings: gone}, true},
+		"published since":           {facts.Release{Content: facts.ContentMatches, PublishedAt: &after, Sightings: gone}, false},
+		"never missing":             {facts.Release{Content: facts.ContentMatches, Sightings: facts.Sightings{FirstSeenAt: seen}}, false},
+		"other content":             {facts.Release{Content: facts.ContentDiffers, Sightings: gone}, false},
+		"uploaded then":             {facts.Release{Content: facts.ContentMatches, UploadedAt: &seen, Sightings: gone}, false},
+		"never missing, never seen": {facts.Release{Content: facts.ContentMatches}, false},
+	} {
+		if got := test.release.SoaksFromReturn(); got != test.want {
+			t.Errorf("%s: SoaksFromReturn() = %t, want %t", name, got, test.want)
 		}
 	}
 }

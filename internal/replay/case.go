@@ -389,6 +389,8 @@ func (c *Case) problems() []string {
 		for _, seen := range release.Sightings {
 			ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(c.AsOf) && (seen.PushedAt == nil || !seen.PushedAt.After(seen.LastSeenAt))
 			found.require(ordered && seen.Digest != "", "releases: a sighting of %s needs digest, first_seen_at and last_seen_at, in order and not after as_of", release.Package)
+			back := seen.ReturnedAt == nil || seen.Digest != facts.VersionMissing && !seen.ReturnedAt.Before(seen.FirstSeenAt) && !seen.ReturnedAt.After(seen.LastSeenAt)
+			found.require(back, "releases: a sighting of %s has a returned_at that is not between first_seen_at and last_seen_at, or says that a missing version returned", release.Package)
 		}
 	}
 	for _, note := range c.ReleaseNotes {

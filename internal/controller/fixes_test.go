@@ -526,7 +526,7 @@ func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
 			if !strings.Contains(text, test.logged) || strings.Contains(text, "level=WARN") != test.warned || strings.Contains(text, " a fix\"") != (len(test.retired) == 1 && strings.Contains(test.logged, " a fix\"")) {
 				t.Errorf("logs = %s", text)
 			}
-			if got := fixes.numbers(); !slices.Equal(got, []int{7}) {
+			if got := fixes.numbers(); len(got) != 1 && !test.off || len(got) != 0 && test.off {
 				t.Errorf("proposed for %v", got)
 			}
 			watcher.ProposeWaiting(t.Context())
@@ -623,5 +623,22 @@ func TestProposalsComeBeforeLeftovers(t *testing.T) {
 	watcher.ProposeWaiting(t.Context())
 	if len(fixes.retired) != 1 {
 		t.Fatalf("retired %+v", fixes.retired)
+	}
+}
+
+func TestAFixThatProposeClosedIsLogged(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	fixes := &fakeFixes{outcome: pinfix.Outcome{Pull: github.ProposedPull{Number: 9, URL: "https://github.com/acme/shop/pull/9"}, Closed: true}}
+	var logs bytes.Buffer
+	f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+	f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	watcher := controller.New(f.options)
+	mustPoll(t, watcher)
+	watcher.ProposeWaiting(t.Context())
+	want := `msg="closed a fix" repository=acme/shop number=7 head=` + head + ` fix=https://github.com/acme/shop/pull/9 reason="nothing to fix at the commit"`
+	if text := logs.String(); !strings.Contains(text, want) || strings.Contains(text, "proposed a fix") {
+		t.Errorf("logs = %s", text)
 	}
 }

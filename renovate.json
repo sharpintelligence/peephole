@@ -194,7 +194,8 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "buildkit",
-      "packageNameTemplate": "moby/buildkit"
+      "packageNameTemplate": "moby/buildkit",
+      "versioningTemplate": "regex:^buildx-stable-(?<major>\\d+)$"
     }
   ]
 }

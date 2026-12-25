@@ -38,6 +38,10 @@ var (
 
 var cooldown = regexp.MustCompile(`(?m)^ +default-days: ([0-9]+)$`)
 
+// numberedTag matches the tags that Renovate's versioning for images can read,
+// as 18-alpine and v8.30.1.
+var numberedTag = regexp.MustCompile(`^v?[0-9]+(?:\.[0-9]+)*\w*(?:-.*)?$`)
+
 var goImage = regexp.MustCompile(`(?im)^FROM .*\bgolang\b(?::([0-9.]+))?`)
 
 type pin struct {
@@ -59,6 +63,7 @@ type manager struct {
 	Tool     string   `json:"depNameTemplate"`
 	Package  string   `json:"packageNameTemplate"`
 	Source   string   `json:"datasourceTemplate"`
+	Scheme   string   `json:"versioningTemplate"`
 }
 
 // manages follows Renovate: a file pattern between slashes is an expression,
@@ -283,6 +288,71 @@ func TestRenovateReadsTheAgeOfImagesFromDockerHub(t *testing.T) {
 	}
 	if images == 0 {
 		t.Error("no pattern in renovate.json is for an image")
+	}
+}
+
+// readsTag tells if Renovate can read the tag as a version. It asks for the date
+// of a tag only then.
+func (m manager) readsTag(tag string) bool {
+	if m.Scheme == "" {
+		return numberedTag.MatchString(tag)
+	}
+	expression, isExpression := strings.CutPrefix(m.Scheme, "regex:")
+	return isExpression && regexp.MustCompile(expression).MatchString(tag)
+}
+
+func TestRenovateReadsTheTagOfEveryImage(t *testing.T) {
+	t.Parallel()
+
+	files, tags := filesWithTools(t), 0
+	for _, known := range renovate(t).Managers {
+		if known.Source != "docker" {
+			continue
+		}
+		for path, text := range files {
+			if !known.manages(path) {
+				continue
+			}
+			places := known.versionsIn(text)
+			for _, image := range pinnedImage.FindAllStringSubmatchIndex(text, -1) {
+				if !places[image[4]] {
+					continue
+				}
+				tags++
+				if tag := text[image[4]:image[5]]; !known.readsTag(tag) {
+					t.Errorf("%s: Renovate cannot read %s of %s as a version with versioningTemplate %q, gets no date for it and holds its updates for good", path, tag, known.Tool, known.Scheme)
+				}
+			}
+		}
+	}
+	if tags == 0 {
+		t.Error("no pattern in renovate.json finds the tag of an image")
+	}
+}
+
+func TestReadsTag(t *testing.T) {
+	t.Parallel()
+
+	const buildx = `regex:^buildx-stable-(?<major>\d+)$`
+	for name, test := range map[string]struct {
+		scheme, tag string
+		want        bool
+	}{
+		"number and variant":         {tag: "18-alpine", want: true},
+		"release":                    {tag: "v8.30.1", want: true},
+		"word":                       {tag: "nonroot"},
+		"word before the number":     {tag: "buildx-stable-1"},
+		"expression":                 {scheme: buildx, tag: "buildx-stable-1", want: true},
+		"expression, other tag":      {scheme: buildx, tag: "latest"},
+		"scheme the test is not for": {scheme: "loose", tag: "buildx-stable-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := (manager{Scheme: test.scheme}).readsTag(test.tag); got != test.want {
+				t.Errorf("reads %s with %q: %t, want %t", test.tag, test.scheme, got, test.want)
+			}
+		})
 	}
 }
 

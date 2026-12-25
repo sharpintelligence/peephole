@@ -52,6 +52,8 @@ type Package struct {
 }
 
 // Result is what a comparison found. Moved is empty when there is a problem.
+// Problems repeat text of both files, which a stranger may have written: at
+// most ten of them, each cut to a few hundred bytes and none of them escaped.
 type Result struct {
 	Moved    []Package
 	Problems []string
@@ -85,7 +87,7 @@ func Compare(before, after []byte) Result {
 	old, problems := read("old file", before)
 	next, more := read("new file", after)
 	if problems = append(problems, more...); len(problems) > 0 {
-		return Result{Problems: problems}
+		return Result{Problems: problems[:min(len(problems), maxProblems)]}
 	}
 	comparison := comparison{old: old, next: next}
 	if comparison.sameBlocks() {
@@ -114,7 +116,7 @@ type comparison struct {
 
 func (c *comparison) refuse(format string, values ...any) {
 	if len(c.problems) < maxProblems {
-		c.problems = append(c.problems, fmt.Sprintf(format, values...))
+		c.problems = append(c.problems, bounded(fmt.Sprintf(format, values...)))
 	}
 }
 
@@ -327,14 +329,15 @@ func tagsOf(name, release string, files []File) (tags, problems []string) {
 	prefix := strings.ReplaceAll(name, "-", "_") + "-" + release + "-"
 	urls := map[string]bool{}
 	for _, file := range files {
-		switch found, isWheel := strings.CutPrefix(path.Base(file.URL), prefix); {
+		named := file.URL[strings.LastIndexByte(file.URL, '/')+1:]
+		switch found, isWheel := strings.CutPrefix(named, prefix); {
 		case file.URL == "":
 			problems = append(problems, "a file is not written as uv writes a file of pypi.org")
 		case urls[file.URL]:
 			problems = append(problems, file.URL+" is named twice")
 		case !file.Wheel:
 		case !isWheel || !strings.HasSuffix(found, wheelSuffix):
-			problems = append(problems, fmt.Sprintf("the wheel %s is not named %s and its tags", path.Base(file.URL), prefix))
+			problems = append(problems, fmt.Sprintf("the wheel %s is not named %s and its tags", named, prefix))
 		case slices.Contains(tags, found):
 			problems = append(problems, "two wheels are for "+strings.TrimSuffix(found, wheelSuffix))
 		default:

@@ -71,6 +71,26 @@ func lineOf(t *testing.T, lock, part string) string {
 	return ""
 }
 
+// inLine changes the one line that has a part.
+func inLine(part, old, replacement string) func(*testing.T, string) string {
+	return func(t *testing.T, lock string) string {
+		t.Helper()
+		line := lineOf(t, lock, part)
+		return swap(t, lock, line, swap(t, line, old, replacement))
+	}
+}
+
+// hashOf returns the hash that a line states for a file.
+func hashOf(t *testing.T, line string) string {
+	t.Helper()
+	const kind = "sha256:"
+	_, hash, found := strings.Cut(line, kind)
+	if !found || len(hash) < len(otherHash) {
+		t.Fatalf("no hash is in %q", line)
+	}
+	return kind + hash[:len(otherHash)]
+}
+
 func sourceOf(source string) string {
 	return "source = { " + source + " }"
 }
@@ -138,12 +158,10 @@ func attacks() []attack {
 		{threat: "T2", uv: accepts, name: "a wheel from another place of the same host", index: true, change: replace(globWheel, publicIndex+"/other/acme_example_glob-3.4.1-py3-none-any.whl")},
 		{threat: "T2", uv: accepts, name: "a hash of other content", index: true, change: func(t *testing.T, lock string) string {
 			t.Helper()
-			line := lineOf(t, lock, globWheel)
-			hash := line[strings.Index(line, "sha256:")+len("sha256:"):][:len(otherHash)]
-			return swap(t, lock, line, swap(t, line, hash, otherHash))
+			return inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+otherHash)(t, lock)
 		}},
-		{threat: "T2", uv: accepts, name: "another size", index: true, change: replace("size = 927,", "size = 928,")},
-		{threat: "T2", uv: accepts, name: "another upload time", index: true, change: replace(`3.4.1-py3-none-any.whl", hash = "sha256:71e3127255578ae9dd3c462aa52a6a7efbdcad5958d3b87cc9ed6b7691515391", size = 927, upload-time = "2026-03-01T09:30:15.123Z"`, `3.4.1-py3-none-any.whl", hash = "sha256:71e3127255578ae9dd3c462aa52a6a7efbdcad5958d3b87cc9ed6b7691515391", size = 927, upload-time = "2025-03-01T09:30:15.123Z"`)},
+		{threat: "T2", uv: accepts, name: "another size", index: true, change: inLine(globWheel, ", upload-time", "0, upload-time")},
+		{threat: "T2", uv: accepts, name: "another upload time", index: true, change: inLine(globWheel, `upload-time = "2026-`, `upload-time = "2025-`)},
 		{threat: "T2", name: "a wheel without encryption", problem: "not written as uv writes a file of pypi.org", change: replace(globWheel, "http://pypi.org/packages/acme_example_glob-3.4.1-py3-none-any.whl")},
 		{threat: "T2", name: "a wheel named twice", problem: "is named twice", change: func(t *testing.T, lock string) string {
 			t.Helper()

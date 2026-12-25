@@ -1,12 +1,12 @@
 package uvlock_test
 
 import (
-	"bytes"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
@@ -132,15 +132,24 @@ func TestLinesThatUvDoesNotWrite(t *testing.T) {
 		{"an sdist above the edges", newFile, inBlock(match, func(t *testing.T, block string) string {
 			t.Helper()
 			line := lineOf(t, block, "sdist = ")
-			moved := swap(t, swap(t, block, line, ""), "dependencies = [", line+"dependencies = [")
-			return strings.Replace(moved, "size = 971", "size = 972", 1)
+			return swap(t, swap(t, block, line, ""), "dependencies = [", swap(t, line, ", upload-time", "0, upload-time")+"dependencies = [")
 		}), "its sdist is not written directly above its wheels"},
-		{"a file with another key", newFile, inBlock(glob, once(`size = 927, upload-time`, `size = 927, yanked = "no", upload-time`)), "a file is not written as uv writes a file of pypi.org"},
-		{"a file without its upload time", newFile, inBlock(glob, once(`size = 927, upload-time = "2026-03-01T09:30:15.123Z" }`, `size = 927 }`)), "a file is not written as uv writes a file of pypi.org"},
-		{"an upload time with a zero at its end", newFile, inBlock(glob, once(`size = 927, upload-time = "2026-03-01T09:30:15.123Z"`, `size = 927, upload-time = "2026-03-01T09:30:15.120Z"`)), "a file is not written as uv writes a file of pypi.org"},
-		{"an upload time in another zone", newFile, inBlock(glob, once(`size = 927, upload-time = "2026-03-01T09:30:15.123Z"`, `size = 927, upload-time = "2026-03-01T09:30:15.123+01:00"`)), "a file is not written as uv writes a file of pypi.org"},
-		{"a hash of another kind", newFile, inBlock(glob, once(`hash = "sha256:71e3127255578ae9dd3c462aa52a6a7efbdcad5958d3b87cc9ed6b7691515391", size = 927`, `hash = "md5:71e3127255578ae9dd3c462aa52a6a7e", size = 927`)), "a file is not written as uv writes a file of pypi.org"},
+		{"a file with another key", newFile, inLine(globWheel, `, upload-time`, `, yanked = "no", upload-time`), "a file is not written as uv writes a file of pypi.org"},
+		{"a file without its upload time", newFile, inLine(globWheel, `, upload-time = "2026-03-01T09:30:15.123Z" }`, ` }`), "a file is not written as uv writes a file of pypi.org"},
+		{"an upload time with a zero at its end", newFile, inLine(globWheel, `15.123Z"`, `15.120Z"`), "a file is not written as uv writes a file of pypi.org"},
+		{"an upload time in another zone", newFile, inLine(globWheel, `15.123Z"`, `15.123+01:00"`), "a file is not written as uv writes a file of pypi.org"},
+		{"a hash of another kind", newFile, func(t *testing.T, lock string) string {
+			t.Helper()
+			hash := hashOf(t, lineOf(t, lock, globWheel))
+			return inLine(globWheel, hash, "md5:"+hash[len(hash)-32:])(t, lock)
+		}, "a file is not written as uv writes a file of pypi.org"},
 		{"an address with a question", newFile, inBlock(glob, once(`py3-none-any.whl"`, `py3-none-any.whl?acme_example_glob-3.4.1-py3-none-any.whl"`)), "a file is not written as uv writes a file of pypi.org"},
+		{"an address that ends with a slash", newFile, inLine(globWheel, `py3-none-any.whl"`, `py3-none-any.whl/"`), "a file is not written as uv writes a file of pypi.org"},
+		{"an address that ends with two slashes", newFile, inLine(globWheel, `py3-none-any.whl"`, `py3-none-any.whl//"`), "a file is not written as uv writes a file of pypi.org"},
+		{"an address with an empty part", newFile, inLine(globWheel, `/packages/`, `/packages//`), "a file is not written as uv writes a file of pypi.org"},
+		{"an address that steps up", newFile, inLine(globWheel, `/packages/`, `/packages/acme.exe/../`), "a file is not written as uv writes a file of pypi.org"},
+		{"an address of a host alone", newFile, inLine(globWheel, globWheel, "https://acme_example_glob-3.4.1-py3-none-any.whl"), "a file is not written as uv writes a file of pypi.org"},
+		{"an sdist whose address ends with a slash", newFile, inLine(globSdist, `.tar.gz"`, `.tar.gz/"`), "a file is not written as uv writes a file of pypi.org"},
 		{"a wheel under its old kind of name", newFile, inBlock(glob, once("acme_example_glob-3.4.1-py3", "Acme-Example-Glob-3.4.1-py3")), "the wheel Acme-Example-Glob-3.4.1-py3-none-any.whl is not named acme_example_glob-3.4.1- and its tags"},
 		{"an old wheel under its old kind of name", oldFile, inBlock(glob, once("acme_example_glob-3.4.0-py3", "Acme-Example-Glob-3.4.0-py3")), "the wheel Acme-Example-Glob-3.4.0-py3-none-any.whl is not named acme_example_glob-3.4.0- and its tags"},
 		{"an sdist in the list of wheels", newFile, inBlock(glob, once("acme_example_glob-3.4.1-py3-none-any.whl", "acme_example_glob-3.4.1-py3-none-any.tar.gz")), "is not named acme_example_glob-3.4.1- and its tags"},
@@ -286,9 +295,58 @@ func TestManyProblems(t *testing.T) {
 	t.Parallel()
 
 	before, after := pair(t)
-	result := uvlock.Compare([]byte(before), bytes.ReplaceAll([]byte(after), []byte("\n"), []byte("\r\n")))
-	if len(result.Problems) != 10 {
-		t.Errorf("%d problems are reported: %q", len(result.Problems), result.Problems)
+	otherEnds := func(lock string) string { return strings.ReplaceAll(lock, "\n", "\r\n") }
+	unfinished := "wheels = [\n" + strings.Repeat("?\n", 12)
+	for name, changed := range map[string][2]string{
+		"the new file":             {before, otherEnds(after)},
+		"both files":               {otherEnds(before), otherEnds(after)},
+		"a list that does not end": {before, unfinished},
+	} {
+		if result := uvlock.Compare([]byte(changed[0]), []byte(changed[1])); len(result.Problems) != 10 || len(result.Moved) > 0 {
+			t.Errorf("%s: %d problems are reported: %q", name, len(result.Problems), result.Problems)
+		}
+	}
+}
+
+func TestLongProblems(t *testing.T) {
+	t.Parallel()
+
+	before, after := pair(t)
+	long := strings.Repeat("é", 1<<20)
+	tests := []struct {
+		name   string
+		side   side
+		change func(*testing.T, string) string
+		start  string
+	}{
+		{"a long table", bothFiles, atEnd("[" + long + "\n"), "old file, line 61 (package acme-example-match): uv does not write the table [éé"},
+		{"a long version", newFile, inBlock(glob, once(`version = "3.4.1"`, `version = "`+strings.Repeat("@", 1<<20)+`"`)), "new file, line 41 (package acme-example-glob): 3.4.0 or @@"},
+		{"a long line that changes", oldFile, once("revision = 5", `revision = "`+strings.Repeat("@", 1<<20)+`"`), `new file, line 2: only the version, the sdist and the wheels of a package from pypi.org may differ, and this line was "revision = \"@@`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			old, next := before, after
+			if test.side != newFile {
+				old = test.change(t, old)
+			}
+			if test.side != oldFile {
+				next = test.change(t, next)
+			}
+			result := uvlock.Compare([]byte(old), []byte(next))
+			if len(result.Problems) == 0 || len(result.Moved) > 0 {
+				t.Fatalf("result = %+v, want a problem", result)
+			}
+			for _, problem := range result.Problems {
+				if len(problem) > 410 || !utf8.ValidString(problem) {
+					t.Errorf("a problem of %d bytes is reported", len(problem))
+				}
+			}
+			if first := result.Problems[0]; !strings.HasPrefix(first, test.start) || !strings.HasSuffix(first, "…") {
+				t.Errorf("problem = %.200q, want it to start with %q and to be cut", first, test.start)
+			}
+		})
 	}
 }
 

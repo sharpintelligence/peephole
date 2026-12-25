@@ -18,7 +18,8 @@ const (
 	tables  = `\[` + table + `(?:, ` + table + `)*\]`
 	name    = `[a-z0-9]+(?:-[a-z0-9]+)*`
 	stamp   = `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{0,2}[1-9])?Z`
-	file    = `\{ url = "(https://[A-Za-z0-9._/-]+)", hash = "sha256:([0-9a-f]{64})", size = (` + number + `), upload-time = "(` + stamp + `)" \}`
+	address = `https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+`
+	file    = `\{ url = "(` + address + `)", hash = "sha256:([0-9a-f]{64})", size = (` + number + `), upload-time = "(` + stamp + `)" \}`
 	indent  = "    "
 	closing = "]"
 
@@ -28,6 +29,8 @@ const (
 	sdistKey    = "sdist"
 	wheelsKey   = "wheels"
 	maxProblems = 10
+	maxProblem  = 400
+	cut         = "…"
 )
 
 var (
@@ -128,7 +131,15 @@ func (r *reader) refuse(index int, format string, values ...any) {
 	if r.place != above && len(r.blocks) > 0 && r.current().name != "" {
 		where += " (package " + r.current().name + ")"
 	}
-	r.problems = append(r.problems, where+": "+fmt.Sprintf(format, values...))
+	r.problems = append(r.problems, bounded(where+": "+fmt.Sprintf(format, values...)))
+}
+
+// bounded cuts a problem that repeats a long line of a lock file.
+func bounded(problem string) string {
+	if len(problem) <= maxProblem {
+		return problem
+	}
+	return strings.ToValidUTF8(problem[:maxProblem], "") + cut
 }
 
 func (r *reader) current() *block {

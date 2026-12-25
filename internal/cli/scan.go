@@ -119,7 +119,7 @@ func newWorker(ctx context.Context, settings workerSettings, logger *slog.Logger
 			return nil, err
 		}
 	}
-	scanner, err := anchore.New(ctx, settings.syft, settings.grype, database)
+	scanner, err := anchore.New(ctx, settings.syft, settings.grype, database, logger)
 	if err != nil {
 		return nil, err
 	}

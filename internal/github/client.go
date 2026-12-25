@@ -40,6 +40,9 @@ var (
 	ErrIncomplete = errors.New("incomplete data from GitHub")
 	// ErrNotFound means the resource does not exist or is not visible.
 	ErrNotFound = errors.New("not found on GitHub")
+	// ErrUnexplained means that the checks are complete, but not who set the
+	// statuses that failed. It comes with the checks.
+	ErrUnexplained = errors.New("who set the failed statuses is not known")
 	// ErrRewritten means that a branch does not contain a commit it had.
 	ErrRewritten = errors.New("the branch was rewritten")
 

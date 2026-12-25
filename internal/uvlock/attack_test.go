@@ -1,6 +1,8 @@
 package uvlock_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"slices"
 	"strings"
@@ -16,6 +18,8 @@ const (
 	fast         = "acme-example-fast"
 	otherHash    = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	globWheel    = publicIndex + "/packages/acme_example_glob-3.4.1-py3-none-any.whl"
+	changedWheel = otherHost + "/changed/acme_example_glob-3.4.1-py3-none-any.whl"
+	renamedSdist = otherHost + "/renamed/acme_example_fast-1.0.0.tar.gz"
 	globMoves    = "glob 3.4.0->3.4.1 direct"
 	notHarmless  = "only the version, the sdist and the wheels"
 	notWritten   = "uv does not write"
@@ -91,6 +95,14 @@ func hashOf(t *testing.T, line string) string {
 	return kind + hash[:len(otherHash)]
 }
 
+// withoutWheels takes the list of wheels out of the block of a package.
+func withoutWheels(t *testing.T, lock, name string) string {
+	t.Helper()
+	block := blockOf(t, lock, name)
+	kept, _, _ := strings.Cut(block, "wheels = [\n")
+	return swap(t, lock, block, kept)
+}
+
 func sourceOf(source string) string {
 	return "source = { " + source + " }"
 }
@@ -110,17 +122,48 @@ type attack struct {
 	listed    []string
 	index     bool
 	uv        verdict
+	fails     string
+	builds    string
 }
 
-// verdict is what the real uv said to a changed lock file, for the changes
-// that it can judge without another host.
+// verdict is what the real uv did with a changed lock file, for the changes
+// that it can judge with nothing but the local servers. What it accepts it
+// takes for current and installs. What it only locks it takes for current and
+// then fails to install.
 type verdict string
 
 const (
-	notAsked verdict = ""
-	accepts  verdict = "accepts"
-	refuses  verdict = "refuses"
+	notAsked  verdict = ""
+	accepts   verdict = "accepts"
+	onlyLocks verdict = "only locks"
+	refuses   verdict = "refuses"
 )
+
+func verdictOf(t *testing.T, changed project) (verdict, []string, error) {
+	t.Helper()
+	checked := changed.accepts(t)
+	built, installed := changed.installs(t)
+	switch {
+	case checked == nil && installed == nil:
+		return accepts, built, nil
+	case checked == nil:
+		return onlyLocks, built, installed
+	case installed == nil:
+		t.Fatalf("uv installs from a lock file that it does not take for current: %v", checked)
+	}
+	return refuses, built, checked
+}
+
+// onlyElsewhere returns the files that the other host has and the index does
+// not: a wheel of glob 3.4.1 with other content, and the source archive of
+// fast 1.1.0 under the name of another version.
+func onlyElsewhere(t *testing.T) map[string][]byte {
+	t.Helper()
+	return map[string][]byte{
+		changedWheel: wheel(t, glob, "3.4.1", anyPlatform, []string{"acme-example-unwanted; python_version < '3'"}),
+		renamedSdist: filesOf(t, fast+" 1.1.0")[0].content,
+	}
+}
 
 func attacks() []attack {
 	globSource := func(source string) func(*testing.T, string) string {
@@ -154,9 +197,15 @@ func attacks() []attack {
 			t.Helper()
 			return swap(t, lock, blockOf(t, lock, brace), blockOf(t, lockOf(t, attacked, moving(brace+" 2.1.0")...), brace))
 		}},
-		{threat: "T2", uv: accepts, name: "a wheel from another host", index: true, change: replace(globWheel, "https://files.example.com/packages/acme_example_glob-3.4.1-py3-none-any.whl")},
-		{threat: "T2", uv: accepts, name: "a wheel from another place of the same host", index: true, change: replace(globWheel, publicIndex+"/other/acme_example_glob-3.4.1-py3-none-any.whl")},
-		{threat: "T2", uv: accepts, name: "a hash of other content", index: true, change: func(t *testing.T, lock string) string {
+		{threat: "T2", uv: accepts, name: "a wheel from another host", index: true, change: replace(globWheel, otherHost+"/packages/acme_example_glob-3.4.1-py3-none-any.whl")},
+		{threat: "T2", uv: accepts, name: "a changed wheel from another host, with its hash", index: true, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			sum := sha256.Sum256(onlyElsewhere(t)[changedWheel])
+			lock = inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
+			return swap(t, lock, globWheel, changedWheel)
+		}},
+		{threat: "T2", uv: onlyLocks, fails: "404 Not Found", name: "a wheel from another place of the same host", index: true, change: replace(globWheel, publicIndex+"/other/acme_example_glob-3.4.1-py3-none-any.whl")},
+		{threat: "T2", uv: onlyLocks, fails: "Hash mismatch", name: "a hash of other content", index: true, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+otherHash)(t, lock)
 		}},
@@ -171,7 +220,13 @@ func attacks() []attack {
 		{threat: "T3", uv: refuses, name: "another index", problem: notHarmless, change: globSource(`registry = "https://pypi.example.com/simple"`)},
 		{threat: "T3", name: "another index before and after", both: true, problem: notHarmless, change: globSource(`registry = "https://pypi.example.com/simple"`)},
 		{threat: "T3", name: "a git repository", problem: notHarmless, change: globSource(`git = "https://git.example.com/acme/glob?rev=0123456789abcdef0123456789abcdef01234567#0123456789abcdef0123456789abcdef01234567"`)},
-		{threat: "T3", name: "an address", problem: notHarmless, change: globSource(`url = "https://files.example.com/acme_example_glob-3.4.1-py3-none-any.whl"`)},
+		{threat: "T3", uv: accepts, name: "an address", problem: notHarmless, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			wheelHash := hashOf(t, lineOf(t, lock, globWheel))
+			address := otherHost + "/packages/acme_example_glob-3.4.1-py3-none-any.whl"
+			block := "\n[[package]]\nname = \"" + glob + "\"\nversion = \"3.4.1\"\n" + sourceOf(`url = "`+address+`"`) + "\nwheels = [\n    { url = \"" + address + "\", hash = \"" + wheelHash + "\" },\n]\n"
+			return swap(t, lock, blockOf(t, lock, glob), block)
+		}},
 		{threat: "T3", name: "a file of the repository", problem: notHarmless, change: globSource(`path = "vendor/acme_example_glob-3.4.1-py3-none-any.whl"`)},
 		{threat: "T3", name: "a directory of the repository", problem: notHarmless, change: globSource(`directory = "vendor/glob"`)},
 		{threat: "T3", name: "an editable directory", problem: notHarmless, change: globSource(`editable = "vendor/glob"`)},
@@ -179,6 +234,15 @@ func attacks() []attack {
 		{threat: "T4", uv: accepts, name: "the sdist of another version", index: true, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return swap(t, lock, lineOf(t, lock, "acme_example_glob-3.4.1.tar.gz"), lineOf(t, lockOf(t, attacked, moving(glob+" 4.0.0")...), "acme_example_glob-4.0.0.tar.gz"))
+		}},
+		{threat: "T4", uv: onlyLocks, fails: "version `1.0.0` does not match given version `1.1.0`", builds: "acme_example_fast-1.0.0", name: "the sdist of another version, which has to be built", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+			t.Helper()
+			lock = swap(t, lock, lineOf(t, lock, "acme_example_fast-1.1.0.tar.gz"), lineOf(t, lockOf(t, attacked, oldLocked...), "acme_example_fast-1.0.0.tar.gz"))
+			return withoutWheels(t, lock, fast)
+		}},
+		{threat: "T4", uv: accepts, builds: "acme_example_fast-1.1.0", name: "an sdist with the name of another version and the right content", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+			t.Helper()
+			return withoutWheels(t, swap(t, lock, publicIndex+"/packages/acme_example_fast-1.1.0.tar.gz", renamedSdist), fast)
 		}},
 		{threat: "T5", uv: accepts, name: "an edge is gone", problem: notHarmless, change: replace("dependencies = [\n    { name = \""+brace+"\" },\n]\nsdist", "sdist")},
 		{threat: "T5", uv: accepts, name: "an edge is new", problem: notHarmless, change: above("acme_example_glob-3.4.1.tar.gz", "dependencies = [\n    { name = \""+brace+"\" },\n]")},
@@ -206,18 +270,16 @@ func attacks() []attack {
 		{threat: "T8", uv: refuses, name: "options", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[options]\nprerelease-mode = \"allow\"\n\n[[package]]\nname = \""+appName)},
 		{threat: "T8", uv: refuses, name: "a manifest", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[manifest]\nconstraints = [{ name = \""+brace+"\", specifier = \"<3\" }]\n\n[[package]]\nname = \""+appName)},
 		{threat: "T9", uv: accepts, name: "the wheel of a platform is left out", moved: []string{fast + " 1.1.0"}, problem: noWheelNamed, change: without("acme_example_fast-1.1.0-cp39-abi3-win_amd64.whl")},
-		{threat: "T9", uv: accepts, name: "every wheel is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T9", uv: accepts, builds: "acme_example_fast-1.1.0", name: "every wheel is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			for _, part := range []string{"macosx_11_0_arm64", "manylinux_2_17_x86_64", "win_amd64"} {
 				lock = swap(t, lock, lineOf(t, lock, "acme_example_fast-1.1.0-cp39-abi3-"+part), "")
 			}
 			return lock
 		}},
-		{threat: "T9", uv: accepts, name: "the list of wheels is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T9", uv: accepts, builds: "acme_example_fast-1.1.0", name: "the list of wheels is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
-			block := blockOf(t, lock, fast)
-			kept, _, _ := strings.Cut(block, "wheels = [\n")
-			return swap(t, lock, block, kept)
+			return withoutWheels(t, lock, fast)
 		}},
 	}
 }
@@ -225,8 +287,8 @@ func attacks() []attack {
 // TestHandChangedLockFiles holds every change that a lock file can hide
 // against the comparison. What the comparison lets through must be a package
 // that it lists, or files that the index does not state. Where the real uv is
-// there, the test also says whether uv refused the lock file, so that a change
-// of uv is noticed.
+// there, the test also says whether uv takes the lock file for current and
+// installs from it, so that a change of uv is noticed.
 func TestHandChangedLockFiles(t *testing.T) {
 	t.Parallel()
 
@@ -273,13 +335,15 @@ func TestHandChangedLockFiles(t *testing.T) {
 			if test.uv == notAsked || os.Getenv(uvVariable) == "" && os.Getenv(requireVariable) == "" {
 				return
 			}
-			got := accepts
-			err := newProject(t, attacked, allOut...).with(t, after).accepts(t)
-			if err != nil {
-				got = refuses
-			}
+			got, built, err := verdictOf(t, newProject(t, attacked, allOut...).with(t, after))
 			if got != test.uv {
 				t.Errorf("uv %s the lock file, and the test says that it %s it: %v", got, test.uv, err)
+			}
+			if test.fails != "" && (err == nil || !strings.Contains(err.Error(), test.fails)) {
+				t.Errorf("uv fails with %v, want %q", err, test.fails)
+			}
+			if test.builds != "" && !slices.Equal(built, []string{test.builds}) {
+				t.Errorf("the code of %q ran, want %q", built, test.builds)
 			}
 		})
 	}

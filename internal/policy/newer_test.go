@@ -117,6 +117,20 @@ func TestTheHoldSaysWhatWasSeen(t *testing.T) {
 			t.Errorf("detail = %q", reason.Detail)
 		}
 	}
+	snapshot.Updates[0].Release.ApartFrom, snapshot.Updates[0].Release.Newer = "18.6.2", []facts.NewerTag{{Version: "18.7", TagDates: facts.TagDates{AbsentAt: now.Add(-day)}}, {Version: "18.6.2"}, {Version: "18.6.1"}}
+	const apart = "registry.example/acme/web 18.6: the registry also lists 18.6.2, which was there when peephole first looked, and 18.6 does not serve the content of 18.6.2, so it does not move with it; if it does, name the image in two_number_tags_move"
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !slices.ContainsFunc(decision.Reasons, func(reason policy.Reason) bool {
+		return reason.Code == policy.NewerRelease && reason.Outcome == policy.Hold && reason.Detail == apart
+	}) {
+		t.Errorf("apart from its longer release: %+v", decision.Reasons)
+	}
+	for index := range snapshot.Updates[0].Release.Newer {
+		snapshot.Updates[0].Release.Newer[index].AbsentAt = now.Add(-day)
+	}
+	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); slices.Contains(codes(decision), policy.NewerRelease) || !slices.ContainsFunc(decision.Notes, func(note string) bool { return strings.Contains(note, "does not serve the content of 18.6.2") }) {
+		t.Errorf("apart from a longer release that is young: %+v", decision)
+	}
+	snapshot.Updates[0].Release.ApartFrom, snapshot.Updates[0].Release.Newer = "", []facts.NewerTag{{Version: "18.7"}}
 	snapshot.Updates[0].Datasource = facts.GitHubActions
 	if decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now); !slices.ContainsFunc(decision.Notes, func(note string) bool { return strings.HasSuffix(note, "name the action in two_number_tags_move") }) {
 		t.Errorf("notes = %q", decision.Notes)
@@ -151,10 +165,11 @@ func TestTagsThatTheOperatorCallsMovingFollowNothing(t *testing.T) {
 	} {
 		snapshot := goodSnapshot()
 		update := &snapshot.Updates[0]
-		update.NewVersion, update.Release.Newer, update.Release.TagsListed = "3.12", []facts.NewerTag{{Version: "3.13"}}, false
+		update.NewVersion, update.Release.Newer, update.Release.TagsListed = "3.12", []facts.NewerTag{{Version: "3.13"}, {Version: "3.12.4"}}, false
+		update.Release.ApartFrom = "3.12.4"
 		test.change(update)
 		rules.SettleTags(&snapshot)
-		if update.Release.TagMoves != test.moves || (len(update.Release.Newer) == 0) != test.moves {
+		if update.Release.TagMoves != test.moves || (len(update.Release.Newer) == 0) != test.moves || (update.Release.ApartFrom == "") != test.moves {
 			t.Errorf("%s: %+v", name, update.Release)
 		}
 		scanned(&snapshot)

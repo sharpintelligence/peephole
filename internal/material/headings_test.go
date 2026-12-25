@@ -71,6 +71,8 @@ func TestTheNearestHeadingIsShownAboveAParagraph(t *testing.T) {
 		"marks in an indented block":  {"a.md", "## Any time\n\n    ```\n\n## Hold\n\ntext" + list + "\n```\nx\n```\n", "#5 9 10 11"},
 		"marks of a list in code":     {"a.md", "# Hold\n\n```md\n- ```\n# text\n```" + list, "#1 8 9 10"},
 		"code that is indented":       {"a.md", "# Hold\n\n  ```sh\n# text\n  ```" + list, "#1 7 8 9"},
+		"indented marks in code":      {"a.md", "# Hold\n\n```md\n    ```\n# text\n```" + list, "#1 8 9 10"},
+		"code far from its item":      {"a.md", "# Hold\n\n-      text\n\n  ```sh\n  # text\n  ```" + list, "#1 9 10 11"},
 		"in a comment":                {"a.md", "## Hold\n\n<!--\n# text\n-->" + list, "#1 7 8 9"},
 		"in a comment in a list":      {"a.md", "## Hold\n\n- <!-- text\n  # text\n  -->" + list, "#1 7 8 9"},
 		"after a comment in a line":   {"a.md", "# Any time\n\n<!-- text -->\n## Hold\n\ntext" + list, "#4 8 9 10"},

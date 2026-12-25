@@ -513,7 +513,7 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 		"a workflow under a rule for actions, before anything is downloaded": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = ".github/workflows/ci.yml"
 			delete(r, "/repos/acme/shop/tarball/"+headCommit)
-		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, github-actions]") }, "it changes a workflow whose actions the policy allows, and capture cannot record"},
+		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, github-actions]") }, "it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions"},
 		"no files":  {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
 		"no checks": {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
 		"other commit": {func(r recordedGitHub) {

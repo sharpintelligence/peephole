@@ -270,7 +270,7 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
 	}
 	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
-		return errors.New("it changes a workflow whose actions the policy allows, and capture cannot record what GitHub said about them; write the case by hand")
+		return errors.New("it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions; write the case by hand")
 	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {

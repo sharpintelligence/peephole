@@ -18,15 +18,17 @@ var botBranchPrefixes = []string{"renovate/", "dependabot/"}
 // Fixes says in which repositories peephole opens pull requests that fix an
 // update, on which branches, and with which credential. It does nothing
 // unless Enabled is set. Hosts names, by host, the projects that publish
-// their downloads outside GitHub.
+// their downloads outside GitHub. Keys names, by GitHub repository, the
+// OpenPGP keys that sign the checksum files of a project's releases.
 type Fixes struct {
-	Enabled      bool                     `yaml:"enabled"`
-	Repositories []string                 `yaml:"repositories"`
-	BranchPrefix string                   `yaml:"branch_prefix"`
-	APIURL       string                   `yaml:"api_url"`
-	GitHub       FixCredentials           `yaml:"github"`
-	Pins         map[string][]pinfix.Rule `yaml:"pins"`
-	Hosts        map[string]pinfix.Host   `yaml:"hosts"`
+	Enabled      bool                          `yaml:"enabled"`
+	Repositories []string                      `yaml:"repositories"`
+	BranchPrefix string                        `yaml:"branch_prefix"`
+	APIURL       string                        `yaml:"api_url"`
+	GitHub       FixCredentials                `yaml:"github"`
+	Pins         map[string][]pinfix.Rule      `yaml:"pins"`
+	Hosts        map[string]pinfix.Host        `yaml:"hosts"`
+	Keys         map[string]pinfix.SigningKeys `yaml:"keys"`
 }
 
 // FixCredentials are a second GitHub credential, which can write. They are
@@ -79,6 +81,7 @@ func (f Fixes) problems(watched map[string]bool) []string {
 		seen[name] = true
 	}
 	found = append(found, f.hostProblems()...)
+	found = append(found, f.keyProblems()...)
 	found = append(found, f.pinProblems(seen)...)
 	credentials := f.GitHub
 	configured := len(slices.DeleteFunc([]bool{credentials.TokenFile != "", credentials.App != nil, credentials.TokenEndpoint != nil}, func(set bool) bool { return !set }))
@@ -100,6 +103,24 @@ func (f Fixes) hostProblems() []string {
 		}
 		if err := f.Hosts[host].Validate(); err != nil {
 			found = append(found, fmt.Sprintf("fixes.hosts: %s: %v", host, err))
+		}
+	}
+	return found
+}
+
+func (f Fixes) keyProblems() []string {
+	var found []string
+	seen := map[string]bool{}
+	for _, repository := range slices.Sorted(maps.Keys(f.Keys)) {
+		if !github.ValidRepository(repository) {
+			found = append(found, fmt.Sprintf("fixes.keys: %q must be <owner>/<name>", repository))
+		}
+		if seen[strings.ToLower(repository)] {
+			found = append(found, fmt.Sprintf("fixes.keys: %q is listed twice", repository))
+		}
+		seen[strings.ToLower(repository)] = true
+		if err := f.Keys[repository].Validate(); err != nil {
+			found = append(found, fmt.Sprintf("fixes.keys: %s: %v", repository, err))
 		}
 	}
 	return found

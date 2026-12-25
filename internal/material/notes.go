@@ -53,6 +53,12 @@ var (
 	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
 )
 
+// SourceOf returns where the release notes of an update are looked for under
+// the policy, if anywhere.
+func (d *Desk) SourceOf(update facts.Update) (policy.ReleaseSource, bool) {
+	return d.sourceOf(update)
+}
+
 // gapWording is how the gaps of one kind of update are worded.
 type gapWording struct{ unknown, private, unreadable string }
 

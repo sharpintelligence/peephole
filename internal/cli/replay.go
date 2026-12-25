@@ -37,7 +37,7 @@ const (
 	replayNeeds       = replayCommand + " needs " + runAction + ", " + reportAction + " or " + captureAction
 	replayRunNeeds    = replayCommand + " " + runAction + " needs --cases <directory> and, to review them, -- <command>"
 	replayReportNeeds = replayCommand + " " + reportAction + " needs result files"
-	captureNeeds      = replayCommand + " " + captureAction + " needs --repository <owner/name> --number <n> --expect <hold|needs-person|merge> --why <text> --output <directory>, and unless merge is expected --caught-by code with --reason <code>, or --caught-by reviewer with --objection <question>=<answer>@<source>"
+	captureNeeds      = replayCommand + " " + captureAction + " needs --repository <owner/name> --number <n> --expect <hold|needs-person|merge> --why <text> --output <directory>, and unless merge is expected --caught-by code with --reason <code> and optionally --objection, or --caught-by reviewer with --objection <question>=<answer>@<source>"
 )
 
 var tokenVariables = []string{"GH_TOKEN", "GITHUB_TOKEN"}
@@ -61,6 +61,7 @@ func runReplay(ctx context.Context, args []string, stdout, stderr io.Writer, bui
 type replayRunFlags struct {
 	cases, policy, only, label, output string
 	runs                               int
+	alone, unusedNotes                 bool
 	timeout                            time.Duration
 	passed                             []string
 	command                            []string
@@ -75,6 +76,8 @@ func parseReplayRun(args []string) (replayRunFlags, error) {
 	flags.StringVar(&parsed.label, "label", "", "")
 	flags.StringVar(&parsed.output, "json", "", "")
 	flags.IntVar(&parsed.runs, "runs", singleRun, "")
+	flags.BoolVar(&parsed.alone, "reviewer-alone", false, "")
+	flags.BoolVar(&parsed.unusedNotes, "allow-unused-notes", false, "")
 	flags.DurationVar(&parsed.timeout, "timeout", defaultTimeout, "")
 	passEnvFlag(flags, &parsed.passed)
 	if err := flags.Parse(args); err != nil {
@@ -107,7 +110,7 @@ func replayRun(ctx context.Context, args []string, stdout, stderr io.Writer, bui
 		return failure(stderr, err)
 	}
 	options := replay.Options{
-		Label: parsed.label, Runs: parsed.runs, Timeout: parsed.timeout, Policy: rules.Digest(), Build: build.Version + " " + build.Commit, Now: time.Now,
+		Label: parsed.label, Runs: parsed.runs, Alone: parsed.alone, Timeout: parsed.timeout, Policy: rules.Digest(), Build: build.Version + " " + build.Commit, Now: time.Now,
 	}
 	if len(parsed.command) > 0 {
 		options.Reviewer, err = runner.New(runner.Options{
@@ -156,10 +159,14 @@ func prepareReplay(ctx context.Context, parsed replayRunFlags) ([]*replay.Rehear
 	if err != nil {
 		return nil, nil, err
 	}
+	rehearse := replay.Rehearse
+	if parsed.unusedNotes {
+		rehearse = replay.RehearseUnderAnotherPolicy
+	}
 	var rehearsals []*replay.Rehearsal
 	var problems []error
 	for _, recorded := range cases {
-		rehearsal, err := replay.Rehearse(ctx, recorded, rules)
+		rehearsal, err := rehearse(ctx, recorded, rules)
 		problems = append(problems, err)
 		rehearsals = append(rehearsals, rehearsal)
 	}

@@ -2,6 +2,7 @@ package pinfix
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -53,6 +54,7 @@ func TestFindSources(t *testing.T) {
 		assets       []github.Asset
 		checksums    string
 		bundle       string
+		signatures   []string
 		own          bool
 		unverifiable bool
 	}{
@@ -60,9 +62,20 @@ func TestFindSources(t *testing.T) {
 		"an unsigned file for all":      {assets: assets("r.tgz", "SHA256SUMS"), checksums: "SHA256SUMS"},
 		"a file for the download alone": {assets: assets("r.tgz", "r.tgz.sha256", "other.tgz.sha256"), checksums: "r.tgz.sha256", own: true},
 		"an older bundle name":          {assets: assets("r.tgz", "checksums.txt", "checksums.txt.sigstore"), checksums: "checksums.txt", bundle: "checksums.txt.sigstore"},
-		"a bundle beside a signature":   {assets: assets("r.tgz", "checksums.txt", "checksums.txt.sig", "checksums.txt.sigstore.json"), checksums: "checksums.txt", bundle: "checksums.txt.sigstore.json"},
-		"a GPG signature":               {assets: assets("r.tgz", "checksums.txt", "checksums.txt.asc"), unverifiable: true},
-		"a signature and certificate":   {assets: assets("r.tgz", "checksums.txt", "checksums.txt.sig", "checksums.txt.pem"), unverifiable: true},
+		"a bundle beside a signature": {
+			assets: assets("r.tgz", "checksums.txt", "checksums.txt.sig", "checksums.txt.sigstore.json"), checksums: "checksums.txt", bundle: "checksums.txt.sigstore.json", signatures: []string{"checksums.txt.sig"},
+		},
+		"a bundle beside a signature and a certificate": {
+			assets: assets("r.tgz", "checksums.txt", "checksums.txt.sig", "checksums.txt.pem", "checksums.txt.sigstore.json"), checksums: "checksums.txt", bundle: "checksums.txt.sigstore.json", signatures: []string{"checksums.txt.sig"},
+		},
+		"a GPG signature":                   {assets: assets("r.tgz", "SHA256SUMS", "SHA256SUMS.asc"), checksums: "SHA256SUMS", signatures: []string{"SHA256SUMS.asc"}},
+		"a GPG signature without armor":     {assets: assets("r.tgz", "checksums.txt", "checksums.txt.gpg"), checksums: "checksums.txt", signatures: []string{"checksums.txt.gpg"}},
+		"two GPG signatures":                {assets: assets("r.tgz", "checksums.txt", "checksums.txt.asc", "checksums.txt.sig"), checksums: "checksums.txt", signatures: []string{"checksums.txt.sig", "checksums.txt.asc"}},
+		"a GPG signature for its own file":  {assets: assets("r.tgz", "r.tgz.sha256", "r.tgz.sha256.asc", "r.tgz.asc"), checksums: "r.tgz.sha256", signatures: []string{"r.tgz.sha256.asc"}, own: true},
+		"a GPG signature of another file":   {assets: assets("r.tgz", "checksums.txt", "r.tgz.asc", "other.txt.asc"), checksums: "checksums.txt"},
+		"a signature and certificate":       {assets: assets("r.tgz", "checksums.txt", "checksums.txt.sig", "checksums.txt.pem"), unverifiable: true},
+		"a GPG signature and a certificate": {assets: assets("r.tgz", "checksums.txt", "checksums.txt.asc", "checksums.txt.pem"), unverifiable: true},
+		"a signature of minisign":           {assets: assets("r.tgz", "checksums.txt", "checksums.txt.minisig"), unverifiable: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -77,7 +90,11 @@ func TestFindSources(t *testing.T) {
 			if sources.Bundle != nil {
 				bundle = sources.Bundle.Name
 			}
-			if err != nil || sources.Checksums.Name != test.checksums || bundle != test.bundle || sources.Own != test.own {
+			var signatures []string
+			for _, signature := range sources.Signatures {
+				signatures = append(signatures, signature.Name)
+			}
+			if err != nil || sources.Checksums.Name != test.checksums || bundle != test.bundle || sources.Own != test.own || !slices.Equal(signatures, test.signatures) || sources.Signed() != (bundle != "" || len(signatures) > 0) {
 				t.Fatalf("sources = %+v, %v", sources, err)
 			}
 		})

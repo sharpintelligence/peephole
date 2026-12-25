@@ -71,6 +71,11 @@ render-tools:
     docker build --target render-tools --output type=local,dest=bin/render-tools .
     @echo "export PEEPHOLE_HELM='$PWD/bin/render-tools/helm' PEEPHOLE_KUSTOMIZE='$PWD/bin/render-tools/kustomize'"
 
+# put the pinned uv for Linux into bin/lock-tools and print the variable that selects it; no image contains it
+lock-tools:
+    docker build --target lock-tools --output type=local,dest=bin/lock-tools .
+    @echo "export PEEPHOLE_UV='$PWD/bin/lock-tools/uv'"
+
 # the scan worker's image, with Syft and Grype
 scan-worker-image:
     docker build --target scan-worker --build-arg VERSION={{version}} --build-arg COMMIT=$(git rev-parse HEAD) --build-arg COMMIT_TIME=$(git log -1 --format=%cI) -t {{image_name}}-scan-worker:{{version}} .

@@ -767,3 +767,27 @@ func TestTheRepositoryIsSearchedAgainWhenTheBaseMoves(t *testing.T) {
 		})
 	}
 }
+
+func TestTheSourceOfAnUpdateIsNamedByThePolicyOrItsRegistry(t *testing.T) {
+	t.Parallel()
+
+	desk := newDesk(t, &fakeGitHub{}, &fakeStore{})
+	for name, test := range map[string]struct {
+		update facts.Update
+		want   string
+	}{
+		"named in the policy":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/web"}, "acme/web"},
+		"on the registry of a GitHub repository": {facts.Update{Datasource: facts.Container, Package: "ghcr.io/acme/tool/agent"}, "acme/tool"},
+		"an action":                              {facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup"}, "acme/tools"},
+		"on another registry":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/other"}, ""},
+		"a chart":                                {facts.Update{Datasource: facts.Helm, Package: "web"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if source, known := desk.SourceOf(test.update); source.Repository != test.want || known != (test.want != "") {
+				t.Errorf("source = %+v, known %t, want %q", source, known, test.want)
+			}
+		})
+	}
+}

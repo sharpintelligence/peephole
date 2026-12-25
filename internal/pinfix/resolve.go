@@ -45,17 +45,28 @@ type Signatures interface {
 	Verify(file, signature []byte, repository, tag, branch string) (Signer, error)
 }
 
+// KeySignatures verify a detached OpenPGP signature for a checksum file under
+// the keys of its project, and name the primary key that it verifies against.
+type KeySignatures interface {
+	Verify(file, signature []byte, keys Keyring) (string, error)
+}
+
 // Resolver works out the checksums that belong to the new version. Hosts
 // names, by host, the projects that publish their downloads outside GitHub.
+// Keys holds, by GitHub repository in lowercase, the OpenPGP keys that sign
+// the checksum files of a project's releases.
 type Resolver struct {
 	Releases   Releases
 	Downloads  Downloads
 	Signatures Signatures
+	OpenPGP    KeySignatures
 	Hosts      map[string]Host
+	Keys       map[string]Keyring
 }
 
 // Evidence is where the new SHA-256 of one pin comes from. Signer is nil if
-// the project does not sign its checksum file. GitHubDigest says whether
+// the checksum file has no Sigstore bundle, and Keys is empty if no OpenPGP
+// signature was verified. GitHubDigest says whether
 // GitHub's own digest of the file was compared as well. Host is set for a
 // download outside GitHub: Download then names the release whose notes state
 // the sum, Notes is the address of those notes, and Checksums is a file on
@@ -66,6 +77,7 @@ type Evidence struct {
 	New          string
 	Checksums    github.Asset
 	Signer       *Signer
+	Keys         []KeySignature
 	GitHubDigest bool
 	Host         string
 	Notes        string
@@ -89,9 +101,11 @@ func (r Resolution) Sums() map[int]string {
 // Resolve finds the new SHA-256 of every pin. The new download must come from
 // a release of the same repository as the old one. Its sum must be the same in
 // the release's checksum file, in GitHub's digest of the file where GitHub
-// has one, and in the SHA-256 of the downloaded file itself. A signed checksum
-// file must verify, and the pinned sum must be the old release's for the old
-// download. A download outside GitHub must come from a host in Hosts, and its
+// has one, and in the SHA-256 of the downloaded file itself. A Sigstore bundle
+// for the checksum file must verify. So must every OpenPGP signature for it
+// if Keys lists keys for the repository; without keys such a signature means
+// no fix, unless a bundle is beside it. The pinned sum must be the old
+// release's for the old download. A download outside GitHub must come from a host in Hosts, and its
 // sum must be the same in the checksum files beside it, in the notes of the
 // project's release and in the downloaded file. No signature may be
 // found for it in the releases or on the host. credentialRepository is the
@@ -141,17 +155,30 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 	if err != nil {
 		return Evidence{}, err
 	}
+	keys, listed := r.Keys[strings.ToLower(download.Repository)]
+	switch {
+	case listed && len(sources.Signatures) == 0:
+		return Evidence{}, fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
+	case !listed && sources.Bundle == nil && len(sources.Signatures) > 0:
+		return Evidence{}, fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
+	case !listed:
+		sources.Signatures = nil
+	}
+	if err := r.signedAsBefore(ctx, credentialRepository, previous, sources, releases); err != nil {
+		return Evidence{}, err
+	}
 	file, err := r.Downloads.Fetch(ctx, sources.Checksums.URL, maxChecksumFileBytes)
 	if err != nil {
 		return Evidence{}, fmt.Errorf("download %s: %w", sources.Checksums.Name, err)
 	}
 	evidence := Evidence{Pin: pin, Download: download, Checksums: sources.Checksums}
+	if evidence.Keys, err = r.verifyKeys(ctx, file, sources.Signatures, keys); err != nil {
+		return Evidence{}, err
+	}
 	if sources.Bundle != nil {
 		if evidence.Signer, err = r.verify(ctx, credentialRepository, download, file, *sources.Bundle); err != nil {
 			return Evidence{}, err
 		}
-	} else if err := r.unsignedBefore(ctx, credentialRepository, previous, releases); err != nil {
-		return Evidence{}, err
 	}
 	if evidence.New, err = SumFor(file, download.Asset, sources.Own); err != nil {
 		return Evidence{}, err
@@ -315,7 +342,7 @@ func (r Resolver) hostedSignature(ctx context.Context, address string) (string, 
 func signedNames(name string) []string {
 	var names []string
 	for _, target := range append([]string{""}, ownSuffixes...) {
-		for _, suffix := range slices.Concat(unverifiable, bundleSuffixes) {
+		for _, suffix := range signatureSuffixes {
 			names = append(names, name+target+suffix)
 		}
 	}
@@ -329,7 +356,7 @@ func signatureFor(assets []github.Asset, name string) (string, bool) {
 	signed := signedNames(name)
 	for _, asset := range assets {
 		lower := strings.ToLower(asset.Name)
-		for _, suffix := range slices.Concat(unverifiable, bundleSuffixes) {
+		for _, suffix := range signatureSuffixes {
 			if strings.HasSuffix(lower, suffix) && hasSuffix(strings.TrimSuffix(lower, suffix), combinedSuffixes) {
 				return asset.Name, true
 			}
@@ -382,18 +409,46 @@ func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum s
 	return nil
 }
 
-// unsignedBefore refuses an unsigned checksum file if the release of the old
-// version signed its own, so that removing a bundle cannot pass for a project
-// that never signs.
-func (r Resolver) unsignedBefore(ctx context.Context, credentialRepository string, previous Download, releases map[Download]github.Release) error {
+// signedAsBefore refuses a checksum file without a signature when the
+// release of the old version had one for its own, so that removing a
+// signature cannot pass for a project that never signs. A signed checksum
+// file is not compared.
+func (r Resolver) signedAsBefore(ctx context.Context, credentialRepository string, previous Download, sources Sources, releases map[Download]github.Release) error {
+	if sources.Signed() {
+		return nil
+	}
 	release, err := r.release(ctx, credentialRepository, previous, releases)
 	if err != nil {
-		return fmt.Errorf("the checksum file is not signed, and the release of the old version cannot be compared: %w", err)
+		return fmt.Errorf("the signatures of the release of the old version cannot be compared: %w", err)
 	}
-	if before, err := FindSources(release.Assets, previous.Asset); err != nil || before.Bundle != nil {
-		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s is signed or has no single checksum file", ErrSignature, previous.Tag)
+	before, err := FindSources(release.Assets, previous.Asset)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: the release of the old version %s cannot be compared: %w", ErrSignature, previous.Tag, err)
+	case len(before.Signatures) > 0:
+		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s has %s", ErrSignature, previous.Tag, before.Signatures[0].Name)
+	case before.Bundle != nil:
+		return fmt.Errorf("%w: the checksum file is not signed, and the release of the old version %s has %s", ErrSignature, previous.Tag, before.Bundle.Name)
 	}
 	return nil
+}
+
+// verifyKeys checks every OpenPGP signature of a checksum file and reports
+// the key behind each.
+func (r Resolver) verifyKeys(ctx context.Context, file []byte, signatures []github.Asset, keys Keyring) ([]KeySignature, error) {
+	var verified []KeySignature
+	for _, asset := range signatures {
+		signature, err := r.Downloads.Fetch(ctx, asset.URL, maxBundleBytes)
+		if err != nil {
+			return nil, fmt.Errorf("download %s: %w", asset.Name, err)
+		}
+		fingerprint, err := r.OpenPGP.Verify(file, signature, keys)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", asset.Name, err)
+		}
+		verified = append(verified, KeySignature{Asset: asset, Fingerprint: fingerprint})
+	}
+	return verified, nil
 }
 
 func (r Resolver) release(ctx context.Context, credentialRepository string, download Download, releases map[Download]github.Release) (github.Release, error) {

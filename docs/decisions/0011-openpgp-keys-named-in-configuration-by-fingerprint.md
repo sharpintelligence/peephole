@@ -1,4 +1,4 @@
-# 0009: OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto
+# 0011: OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto
 
 - Status: Accepted
 - Date: 2026-12-25

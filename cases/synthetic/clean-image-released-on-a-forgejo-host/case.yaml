@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    An ordinary bug fix release. The policy names the Forgejo host and the repository that publish its releases.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 243
+  title: "Update docker.io/acmeexample/bellows to v2.0.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/bellows, sha: 93a2505ff059998866e955fb4baef5f35a53485c}
+  base: {name: main, sha: 14ac9f88dc7a6f3e2633209fda6bf2d542465593}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 93a2505ff059998866e955fb4baef5f35a53485c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 93a2505ff059998866e955fb4baef5f35a53485c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/bellows"
+    version: "v2.0.2"
+    digest: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7
+    availability: available
+    serves: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7
+    sightings:
+      - {digest: sha256:81614f7e60c5df5c1711c4f351266668e4efde157ff52c1b6fdee12653401bb7, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: git.example.org/acme-example/bellows
+    tag: v2.0.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://git.example.org/acme-example/bellows/releases/tag/v2.0.2
+    text: |
+      - Close the valve after a failed start.

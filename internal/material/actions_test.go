@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
 )
 
 const replacedCommit = "924e7c586e33d7d4bae9c14e26c5d22e2beb6e78"
@@ -207,5 +208,71 @@ func TestAStepThatStartsWithADashOnItsOwnLine(t *testing.T) {
 	update.Files, update.OldVersion = []string{path}, "v1.2.4"
 	if got := shownLines(collect(t, gitHub, update)); !slices.Equal(got, []int{1, 2, 3, 5, 6}) {
 		t.Errorf("lines = %v", got)
+	}
+}
+
+func attestInside() facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubActions, Package: "acme/attest", OldVersion: "v2.0.0", NewVersion: "v2.0.1", OldDigest: "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567", NewDigest: "inner",
+		Files: []string{"ci.yml"}, Action: &facts.ActionChange{Branch: "main"}, Inside: &facts.InnerUse{Action: "acme/tools/setup", Commit: "new", Step: 2, Line: 14, Inputs: []string{"push", "subject-path"}},
+	}
+}
+
+// TestAnActionInsideAnotherLeavesNothingBehindHere has files that name the
+// inner action with its old tag and its old commit. Only an update that the
+// repository's own files make has to move them.
+func TestAnActionInsideAnotherLeavesNothingBehindHere(t *testing.T) {
+	t.Parallel()
+
+	archive := map[string]string{"ci.yml": "steps:\n  - uses: acme/tools/setup@new # v1.2.5\n", "other.yml": "steps:\n  - uses: acme/attest@0f1e2d3c4b5a69788796a5b4c3d2e1f001234567 # v2.0.0\n", "docs/use.md": "see acme/attest@v2.0.0\n"}
+	releases := func(t *testing.T) *fakeGitHub {
+		t.Helper()
+		gitHub := publisher(t, archive)
+		gitHub.releases["acme/attest@v2.0.1"], gitHub.releases["acme/attest@v2.0.0"] = "inner notes", "old"
+		gitHub.files = []change.File{{Path: "ci.yml", Patch: "+x"}}
+		return gitHub
+	}
+	outer := tools()
+	outer.Files = []string{"ci.yml"}
+	found := collect(t, releases(t), outer, attestInside())
+	if found.obstacles != "" || slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path != "ci.yml" }) {
+		t.Errorf("obstacles %q, mentions %+v", found.obstacles, found.Mentions)
+	}
+	if index := slices.IndexFunc(found.ReleaseNotes, func(note review.ReleaseNote) bool { return note.Package == "acme/attest" }); index < 0 || found.ReleaseNotes[index].Text != "inner notes" {
+		t.Errorf("notes = %+v", found.ReleaseNotes)
+	}
+	var contents []string
+	for _, content := range found.Contents {
+		contents = append(contents, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	if want := []string{
+		"action 1: no file of its repository differs [] 0", "action 1: it is used in 2 places here [ci.yml:7 sets a and b ci.yml:9 sets no input] 2",
+		"action 2: no file of its repository differs [] 0", "action 2: no file here names it; another action of this update runs it in 1 of its own steps [step 3 of acme/tools/setup sets push and subject-path] 1",
+	}; !slices.Equal(contents, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(contents, "\n"), strings.Join(want, "\n"))
+	}
+	twice := attestInside()
+	twice.AlsoInside = []facts.InnerUse{{Action: "acme/other", Step: 0, Inputs: []string{"push"}}, {Action: "acme/third", Step: 4}}
+	further := collect(t, releases(t), outer, twice).Contents
+	if last := further[len(further)-1]; last.Text != "action 2: 2 further steps of other actions of this update run it as well" || !slices.Equal(last.Names, []string{"step 1 of acme/other sets push", "step 5 of acme/third sets no input"}) || last.Total != 2 {
+		t.Errorf("further steps = %+v", last)
+	}
+	named := attestInside()
+	named.Inside = nil
+	if found := collect(t, releases(t), outer, named); !strings.Contains(found.obstacles, "other.yml:2 still has the old version of acme/attest") || !strings.Contains(found.obstacles, "docs/use.md:1 still has the old version of acme/attest") {
+		t.Errorf("an update of the repository's own files: obstacles %q", found.obstacles)
+	}
+}
+
+// TestAnActionInsideAnotherIsNeverDroppedInSilence has more updates than
+// release notes are fetched for.
+func TestAnActionInsideAnotherIsNeverDroppedInSilence(t *testing.T) {
+	t.Parallel()
+
+	updates := slices.Repeat([]facts.Update{tools()}, 20)
+	gitHub := publisher(t, nil)
+	gitHub.releases["acme/attest@v2.0.1"] = "inner notes"
+	if found := collect(t, gitHub, append(updates, attestInside())...); !strings.Contains(found.obstacles, "too many updates to fetch release notes for all of them (acme/attest v2.0.1)") {
+		t.Errorf("obstacles %q", found.obstacles)
 	}
 }

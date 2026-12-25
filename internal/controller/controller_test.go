@@ -45,6 +45,7 @@ var errDown = errors.New("down")
 type fakeGitHub struct {
 	mutex        sync.Mutex
 	pulls        []github.PullRequest
+	gone         []github.PullRequest
 	comparison   github.Comparison
 	pushes       []facts.Push
 	checks       []facts.Check
@@ -53,6 +54,7 @@ type fakeGitHub struct {
 	created      int
 	updated      int
 	reads        int
+	goneReads    int
 	lists        int
 	afterRead    func(reads int, pull *github.PullRequest)
 	afterList    func()
@@ -101,8 +103,15 @@ func (f *fakeGitHub) OpenPullRequests(context.Context, string) ([]github.PullReq
 func (f *fakeGitHub) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	if index := slices.IndexFunc(f.gone, func(pull github.PullRequest) bool { return pull.Number == number }); index >= 0 {
+		f.goneReads++
+		return f.gone[index], f.failures["read gone"]
+	}
 	f.reads++
 	index := slices.IndexFunc(f.pulls, func(pull github.PullRequest) bool { return pull.Number == number })
+	if index < 0 {
+		return github.PullRequest{}, github.ErrNotFound
+	}
 	pull := f.pulls[index]
 	if f.afterRead != nil {
 		f.afterRead(f.reads, &pull)

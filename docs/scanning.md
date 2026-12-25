@@ -35,7 +35,7 @@ Only container images are scanned. An image update holds with the reason `adviso
 - it leaves open which image a runtime would choose: several entries for one platform and variant, an entry without a platform, or a manifest whose media type and content disagree,
 - it is not offered for the same platforms and variants before and after,
 - it is too large or takes too long,
-- the vulnerability data is older than `advisories.max_database_age`.
+- the scanner's copy of the vulnerability data is older than `advisories.max_database_age`.
 
 Every variant an image offers for the platforms in `scan.platforms` is scanned. Other platforms are ignored, so list all that you run. A platform that neither image offers is listed as not judged.
 

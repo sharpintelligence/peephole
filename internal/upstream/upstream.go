@@ -49,6 +49,7 @@ type Resolver struct {
 	dockerHub string
 	actions   Actions
 	modules   *gomodule.Client
+	moves     func(facts.Update) bool
 	now       func() time.Time
 
 	mutex   sync.Mutex
@@ -59,12 +60,20 @@ type Resolver struct {
 
 // New returns a Resolver. The client must be safe to use with addresses taken from a pull request.
 func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver {
-	return &Resolver{http: client, dockerHub: dockerHub, now: now, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}, lists: map[imageName]tagList{}}
+	return &Resolver{http: client, dockerHub: dockerHub, now: now, moves: func(facts.Update) bool { return false }, answers: map[string]facts.Release{}, indexes: map[string][]platformManifest{}, lists: map[imageName]tagList{}}
 }
 
 // WithModules lets the resolver look up Go modules. Without it they are unsupported.
 func (r *Resolver) WithModules(client *gomodule.Client) *Resolver {
 	r.modules = client
+	return r
+}
+
+// WithMovingTags names the updates to a tag of two numbers of which the
+// operator says that it moves. The content of such a tag is not compared with
+// its longer release, so a registry that fails then cannot hold the update.
+func (r *Resolver) WithMovingTags(moves func(facts.Update) bool) *Resolver {
+	r.moves = moves
 	return r
 }
 

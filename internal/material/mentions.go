@@ -87,8 +87,11 @@ func withoutInnerMarks(lines []review.Mention) []review.Mention {
 
 // addMentions also returns the pins that still have the old content of an
 // updated image. What is found is in the order of the paths, wherever a file
-// was read from.
+// was read from. An action that only another action pins inside is not looked
+// for: no file here has to move with it, and a pin of it elsewhere stays where
+// it is by design.
 func (d *Desk) addMentions(ctx context.Context, material *review.Material, files []github.TreeEntry, base string, snapshot facts.Snapshot) ([]review.Obstacle, error) {
+	snapshot.Updates = facts.NamedByChange(snapshot.Updates)
 	files = slices.SortedFunc(slices.Values(files), func(first, second github.TreeEntry) int { return strings.Compare(first.Path, second.Path) })
 	for index, entry := range files {
 		if strings.ContainsRune(entry.Path, utf8.RuneError) || index > 0 && files[index-1].Path == entry.Path {

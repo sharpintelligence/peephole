@@ -157,7 +157,13 @@ const (
 // its version. Raised means that another module of the change requires exactly
 // this version. Uses and Action are set for GitHub
 // Actions only: where the change uses it, and what its repository says about
-// the two commits. StaleImages and NotCompared are set for charts only;
+// the two commits. Inside is set for an action that no file of the repository
+// names: an updated action pins it in one of its own steps and moved that pin.
+// Such an update has no Uses, and its Files are those of the action around it.
+// AlsoInside are the steps of further updated actions that move the same pin,
+// for an update of the repository's own files every such step; Files has the
+// files of those actions too.
+// StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
 type Update struct {
@@ -175,6 +181,8 @@ type Update struct {
 	Raised     bool          `json:"raised,omitempty"`
 	Release    Release       `json:"release"`
 	Uses       []ActionUse   `json:"uses,omitempty"`
+	Inside     *InnerUse     `json:"inside,omitempty"`
+	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
@@ -191,10 +199,12 @@ func (u Update) Line() string {
 	return version.LineName(u.NewVersion)
 }
 
-// ChosenByOthers reports whether other modules decide about the new version.
-// Then it nearly always is behind the newest, which says nothing about the update.
+// ChosenByOthers reports whether somebody else decides about the new version:
+// other modules, or the action that pins this one inside. Then it nearly always
+// is behind the newest, which says nothing about the update, and the update bot
+// cannot move it.
 func (u Update) ChosenByOthers() bool {
-	return u.Indirect || u.Raised
+	return u.Indirect || u.Raised || u.Inside != nil
 }
 
 // NamesRelease reports whether the new version names one release of a line, so
@@ -260,7 +270,10 @@ const (
 // listed its tags, or the versions of a module, TagsUnlisted why not, and Newer which of them follow the
 // version, the highest first. TagsListedAt is when the list was made, which can
 // be before CheckedAt. TagMoves says that the policy names the image as
-// one whose tags of two numbers move, so that nothing follows it.
+// one whose tags of two numbers move, so that nothing follows it. ApartFrom is
+// set for an image tag of two numbers, such as 3.10, that does not serve the
+// content of the highest tag with one number more: that tag, such as 3.10.2.
+// So the version does not move with it, and Newer has it and the others like it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
 // PinnedAt is set for an image digest only: when GitHub recorded the first
@@ -285,9 +298,10 @@ type Release struct {
 	TagsListedAt time.Time    `json:"tags_listed_at,omitzero"`
 	TagsUnlisted string       `json:"tags_unlisted,omitempty"`
 	TagMoves     bool         `json:"tag_moves,omitempty"`
+	ApartFrom    string       `json:"apart_from,omitempty"`
 	Newer        []NewerTag   `json:"newer,omitempty"`
 
-	// LineTags is the whole line on the list, for the memory of when each was there.
+	// LineTags is the whole line on the list, and that of ApartFrom, for the memory of when each was there.
 	LineTags []string `json:"-"`
 }
 

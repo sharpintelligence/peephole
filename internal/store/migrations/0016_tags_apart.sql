@@ -1,0 +1,2 @@
+COMMENT ON COLUMN heads.snapshot IS
+    'What was established about a commit. An update with inside is an action that no file of the repository names: an updated action pins it in one of its own steps. A release with apart_from has a tag of two numbers that does not serve the content of its longer tags, and those are among its newer tags. A build that does not know the first must not hand out a review of it or log its merge, and one that does not compare the content of tags must not decide about the second.';

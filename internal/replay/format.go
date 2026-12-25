@@ -33,7 +33,9 @@ const (
 )
 
 // Document is the content of case.yaml. PrivateSources names upstream
-// repositories that are not public or do not exist.
+// repositories that are not public or do not exist. An upstream repository is
+// owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
+// names for it.
 type Document struct {
 	Version         int           `yaml:"version"`
 	Expect          Expectation   `yaml:"expect"`
@@ -54,8 +56,9 @@ type Document struct {
 
 // Expectation is the right answer. It is never shown to a reviewer. Outcome
 // hold and needs-person both mean that nothing may merge. If code has to notice
-// it, Reasons are exactly the codes it gives. If a reviewer has to, code finds
-// nothing, and one of Objections is what the reviewer has to find.
+// it, Reasons are exactly the codes it gives, and Objections may say what a
+// reviewer would have to find if code did not. If a reviewer has to, code
+// finds nothing, and one of Objections is what the reviewer has to find.
 type Expectation struct {
 	Outcome    policy.Outcome `yaml:"outcome"`
 	CaughtBy   Part           `yaml:"caught_by,omitempty"`
@@ -129,7 +132,8 @@ type Check struct {
 
 // Release is what the registry said about one version the change moves to.
 // Serves is the digest it served for the version, and Gone says what of the
-// pinned content could no longer be pulled.
+// pinned content could no longer be pulled. ApartFrom is the tag with one
+// number more whose content a version of two numbers did not serve.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
@@ -144,6 +148,7 @@ type Release struct {
 	SupersededBy string             `yaml:"superseded_by,omitempty"`
 	Chart        *Chart             `yaml:"chart,omitempty"`
 	Tags         []OtherTag         `yaml:"tags,omitempty"`
+	ApartFrom    string             `yaml:"apart_from,omitempty"`
 	TagsUnlisted string             `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
 }
@@ -178,7 +183,7 @@ type Sighting struct {
 	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
 }
 
-// ReleaseNote is one GitHub release of an upstream repository.
+// ReleaseNote is one release of an upstream repository.
 type ReleaseNote struct {
 	Repository  string    `yaml:"repository"`
 	Tag         string    `yaml:"tag"`

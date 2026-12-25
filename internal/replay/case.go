@@ -21,6 +21,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 // PolicyName is the policy file next to the cases of a directory.
@@ -324,14 +325,14 @@ func (c *Case) problems() []string {
 		}
 	}
 	for _, note := range c.ReleaseNotes {
-		found.require(github.ValidRepository(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
+		found.require(policy.ValidSourceKey(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
 		found.require(!note.PublishedAt.After(c.AsOf), "release_notes: %s was published after as_of", note.Tag)
 	}
 	for _, bare := range c.BareTags {
-		found.require(github.ValidRepository(bare.Repository) && bare.Tag != "", "bare_tags: %q needs repository and tag", bare.Tag)
+		found.require(policy.ValidSourceKey(bare.Repository) && bare.Tag != "", "bare_tags: %q needs repository and tag", bare.Tag)
 	}
 	for _, repository := range c.PrivateSources {
-		found.require(github.ValidRepository(repository), "private_sources: %q is not owner/name", repository)
+		found.require(policy.ValidSourceKey(repository), "private_sources: %q is not owner/name, or host/owner/name for a Forgejo host", repository)
 	}
 	return found
 }
@@ -343,7 +344,7 @@ func (e Expectation) problems(found *problemList) {
 	case e.Outcome == policy.Merge:
 		found.require(e.CaughtBy == "" && len(e.Reasons) == 0 && len(e.Objections) == 0, "expect: only outcome and why are for %s", policy.Merge)
 	case e.CaughtBy == ByCode:
-		found.require(len(e.Reasons) > 0 && len(e.Objections) == 0, "expect: what code has to catch needs reasons and no objections")
+		found.require(len(e.Reasons) > 0, "expect: what code has to catch needs reasons")
 		telling := slices.ContainsFunc(e.Reasons, func(code policy.Code) bool { return !slices.Contains(saysNothing, code) })
 		found.require(telling || len(e.Reasons) == 0, "expect.reasons: %v only say that something is missing or not finished", e.Reasons)
 	case e.CaughtBy == ByReviewer:
@@ -407,7 +408,16 @@ func (r Release) problems(found *problemList) {
 	found.require(r.Chart == nil || r.Datasource == facts.Helm, "releases: %s is no chart and cannot have one", r.Package)
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
+	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s", r.Package, r.Version)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
+}
+
+func (r Release) tagNames() []string {
+	names := make([]string, len(r.Tags))
+	for index, other := range r.Tags {
+		names[index] = other.Tag
+	}
+	return names
 }
 
 func (c *Case) changes() []change.File {

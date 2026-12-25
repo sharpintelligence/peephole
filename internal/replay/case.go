@@ -405,8 +405,11 @@ func (c *Case) problems() []string {
 	for _, repository := range c.PrivateSources {
 		found.require(policy.ValidSourceKey(repository), "private_sources: %q is not owner/name, or host/owner/name for a Forgejo host", repository)
 	}
+	renamed := map[string]bool{}
 	for _, repository := range slices.Sorted(maps.Keys(c.RenamedSources)) {
-		name := c.RenamedSources[repository]
+		name, key := c.RenamedSources[repository], strings.ToLower(repository)
+		found.require(!renamed[key], "renamed_sources: %s is listed twice", repository)
+		renamed[key] = true
 		found.require(github.ValidRepository(repository) && github.ValidRepository(name) && !strings.EqualFold(repository, name), "renamed_sources: %q needs the owner/name of two different repositories on GitHub", repository)
 	}
 	return found

@@ -127,6 +127,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"renamed source by one name":      {"release_notes:", "renamed_sources: {acme-example/lantern: Acme-Example/Lantern}\nrelease_notes:", "renamed_sources"},
 		"odd name of a renamed source":    {"release_notes:", "renamed_sources: {acme-example/lantern: lamp}\nrelease_notes:", "renamed_sources"},
 		"renamed source on another host":  {"release_notes:", "renamed_sources: {git.example.org/acme-example/lantern: acme-example/lamp}\nrelease_notes:", "renamed_sources"},
+		"renamed source listed twice":     {"release_notes:", "renamed_sources: {acme-example/lantern: acme-example/lamp, Acme-Example/lantern: acme-example/torch}\nrelease_notes:", "acme-example/lantern is listed twice"},
 		"approval of nothing":             {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {

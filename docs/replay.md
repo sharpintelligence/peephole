@@ -29,7 +29,7 @@ Every review stands alone. In production a hold is final for its commit, so one 
 | `--only` | all | Names of cases, separated by commas |
 | `--runs` | `1` | How often to ask about each case. Models vary, so use at least 3. |
 | `--reviewer-alone` | off | Ask about every case, with prompts that do not say what code has checked |
-| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes that nothing asks for |
+| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes and `renamed_sources` that nothing asks for |
 | `--label` | models named in the verdicts | Name of this reviewer in the tables |
 | `--json` | none | Result file. It is written again after every review, so an interrupted run loses nothing. |
 | `--timeout`, `--pass-env` | as for `run-reviewer` | |
@@ -52,7 +52,7 @@ The report then has one `CODE CHECKS` column and one set of baseline rows for ea
 
 Under the second policy the exit code is 1 wherever the code checks conclude something else than the cases say. That is the finding: the first table marks those cases with `UNEXPECTED`, and the result file is written before.
 
-`--allow-unused-notes` is needed when the second policy names fewer release sources. A case holds the release notes of the sources of the policy it was recorded with, and without the flag a note that nothing asks for is an error. With it, such a note is accepted unless its repository is the source of an update under the policy of the run. The notes below the tables name the cases that have such notes, and the result file lists them in `not_used_under_this_policy`. An objection that points to one of them cannot be raised under that policy. Use the flag only for the second policy: it also accepts a note whose repository is misspelled.
+`--allow-unused-notes` is needed when the second policy names fewer release sources. A case holds the release notes of the sources of the policy it was recorded with, and without the flag a note that nothing asks for is an error. With it, such a note is accepted unless its repository is the source of an update under the policy of the run. The notes below the tables name the cases that have such notes, and the result file lists them in `not_used_under_this_policy`. An objection that points to one of them cannot be raised under that policy. Use the flag only for the second policy: it also accepts a note whose repository is misspelled. All of this holds for an entry of `renamed_sources` too, except that nothing lists the unused ones.
 
 **Record the cases with the policy that names the most release sources.** A case has no notes for a source that only another policy names, and a replay cannot tell that from an upstream repository without releases.
 
@@ -193,13 +193,13 @@ release_notes:
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
-| `renamed_sources` | Source repositories on GitHub that have another name by now, each with that name: `{acme/lib: acme/new-lib}`. It matters for a [Go module](#go-modules), which then needs a person. The repository of an action says it in [`full_name`](#github-actions). |
+| `renamed_sources` | Source repositories on GitHub that have another name by now, each with that name: `{acme/lib: acme/new-lib}`. It matters for a [Go module](#go-modules), which then needs a person. Upper and lower case do not matter in the earlier name. The repository of an action says it in [`full_name`](#github-actions) and cannot be named here. |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
 | `gaps` | Facts that could not be recorded as they were |
 
 `scans.json` is a list. Each entry is the [answer of a scan worker](scanning.md#scan-api) without `id` and `claim`: `image`, `old_digest`, `new_digest`, `platforms`, and either `failure` or `scanner`, `database_built_at`, `images` and `not_offered`. Without an entry the update is not scanned, and the code checks hold.
 
-The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
+The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, an entry of `renamed_sources` that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes and `renamed_sources` that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 

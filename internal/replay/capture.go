@@ -137,7 +137,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
-		err = answers.complaint()
+		err = answers.complaint(func(string) bool { return false })
 	}
 	if err != nil {
 		return err

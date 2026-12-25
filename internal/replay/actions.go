@@ -246,6 +246,10 @@ func (c *Case) actionProblems() []string {
 		_, recorded := c.actions.repositories[strings.ToLower(source)]
 		found.require(!recorded, "private_sources: %s cannot be private and have %s", source, repositoryPath(strings.ToLower(source)))
 	}
+	for _, source := range slices.Sorted(maps.Keys(c.RenamedSources)) {
+		_, recorded := c.actions.repositories[strings.ToLower(source)]
+		found.require(!recorded, "renamed_sources: %s has %s, whose full_name says its name today", source, repositoryPath(strings.ToLower(source)))
+	}
 	for _, note := range c.ReleaseNotes {
 		recorded, known := c.actions.repositories[strings.ToLower(note.Repository)]
 		if !known {

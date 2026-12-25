@@ -275,7 +275,8 @@ If pypi.org does not answer, the pull request is held and tried again at the nex
 - Which file a platform picks. A platform that had a wheel before has one with the same tags afterwards. A platform that no wheel of the old block fits built the old source archive and builds the new one.
 - Whether the new versions fit each other's requirements, and whether the result installs and works. The edges did not change; your required checks have to install the packages and run the tests.
 - Whether your code uses the package or the vulnerable part of it.
-- Malware that the `vulnerabilities` list does not carry. pypi.org usually removes such a release, and then the comparison fails and a person is needed.
+- Malware nobody has reported yet. Reported malware is in the `vulnerabilities` list, under a name that begins with `MAL-`, and holds the update like any other new entry. pypi.org usually removes such a release, and then the comparison fails and a person is needed.
+- That today's version is malware too. An entry that both versions have does not hold the update, also if it is about malware.
 
 A new uv version that writes a line peephole does not know sends every lock file to a person until peephole follows.
 

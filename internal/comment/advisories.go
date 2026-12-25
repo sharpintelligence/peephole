@@ -9,17 +9,25 @@ import (
 	"github.com/sharpintelligence/peephole/internal/safetext"
 )
 
-const advisoriesShown = 10
+const (
+	advisoriesShown = 10
+
+	moduleHeading  = "\n**What the Go vulnerability database says**\n\nIt does not rate severity, so every new vulnerability holds the update.\n\n"
+	packageHeading = "\n**What pypi.org lists as known vulnerabilities**\n\nNo severity is read from the list, so every new vulnerability holds the update.\n\n"
+)
 
 func renderAdvisories(report *facts.AdvisoryReport) string {
 	if report == nil {
 		return ""
 	}
-	ofModule := func(scan facts.UpdateAdvisories) bool { return scan.Update.Datasource == facts.Go }
-	images := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return ofModule(scan) || ofAction(scan) })
+	from := func(datasource facts.Datasource) []facts.UpdateAdvisories {
+		return slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return scan.Update.Datasource != datasource })
+	}
+	images := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool {
+		return scan.Update.Datasource == facts.Go || scan.Update.Datasource == facts.PyPI || ofAction(scan)
+	})
 	actions := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofAction(scan) })
-	modules := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofModule(scan) })
-	return renderImages(images) + renderModules(modules) + renderActionAdvisories(actions)
+	return renderImages(images) + renderLookups(moduleHeading, from(facts.Go)) + renderLookups(packageHeading, from(facts.PyPI)) + renderActionAdvisories(actions)
 }
 
 // writeAdded names the packages that are new in a rebuild.
@@ -37,12 +45,14 @@ func writeAdded(text *strings.Builder, changes []facts.ImageChange) {
 	}
 }
 
-func renderModules(scans []facts.UpdateAdvisories) string {
+// renderLookups lists what a database that is asked about each module or
+// package says, under the heading of that database.
+func renderLookups(heading string, scans []facts.UpdateAdvisories) string {
 	if len(scans) == 0 {
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n**What the Go vulnerability database says**\n\nIt does not rate severity, so every new vulnerability holds the update.\n\n")
+	text.WriteString(heading)
 	var lines []string
 	for _, scan := range scans {
 		name := safetext.Code(scan.Update.Package, nameLimit)

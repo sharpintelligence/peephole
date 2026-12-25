@@ -130,3 +130,31 @@ func TestOnlyPyPIReachesTheIndex(t *testing.T) {
 		t.Error("the index was asked")
 	}
 }
+
+func TestLockTextIsOneTheComparisonReads(t *testing.T) {
+	t.Parallel()
+
+	elsewhere := pypitest.Wheel(name, "3.4.1", "2026-03-01T09:30:15.120000Z")
+	elsewhere.URL = "https://pypi.org/packages/" + elsewhere.Name
+	if got := pypitest.Addresses(elsewhere); got[0] != elsewhere.URL || pypitest.Locked(elsewhere)[0].URL != elsewhere.URL {
+		t.Errorf("addresses = %v", got)
+	}
+	lock := func(release, uploaded string) string {
+		return pypitest.LockText([]string{"acme-example-match"},
+			pypitest.Package{Name: name, Version: release, Files: []pypitest.File{pypitest.Source(name, release, uploaded), pypitest.Wheel(name, release, uploaded)}},
+			pypitest.Package{Name: "acme-example-match", Version: "1.0.0", Files: []pypitest.File{pypitest.Wheel("acme-example-match", "1.0.0", uploaded)}, Requires: []string{name}},
+		)
+	}
+	before, after := lock("3.4.0", "2026-01-10T08:00:00.000000Z"), lock("3.4.1", "2026-01-10T08:00:00.000000Z")
+	result := uvlock.Compare([]byte(before), []byte(after))
+	if len(result.Problems) > 0 || len(result.Moved) != 1 {
+		t.Fatalf("result = %+v\n%s", result, after)
+	}
+	moved := result.Moved[0]
+	if moved.Name != name || moved.OldVersion != "3.4.0" || moved.NewVersion != "3.4.1" || moved.Direct || len(moved.Files) != 2 || moved.Files[0].Wheel || !moved.Files[1].Wheel {
+		t.Errorf("moved = %+v", moved)
+	}
+	if !strings.Contains(after, "dependencies = [\n    { name = \"acme-example-glob\" },\n]") {
+		t.Errorf("no edge in\n%s", after)
+	}
+}

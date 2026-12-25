@@ -276,3 +276,42 @@ func TestTheCommentSaysWhatNobodyWasAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestPackagesOfALockFile(t *testing.T) {
+	t.Parallel()
+
+	uploaded := seen.AddDate(0, 0, -60)
+	key := func(name string) facts.UpdateKey {
+		return facts.Update{Datasource: facts.PyPI, Package: name}.Key()
+	}
+	found := []facts.Advisory{{ID: "PYSEC-2026-1", Severity: facts.Unrated, Fix: facts.FixUnknown, Package: "acme-example-brace"}}
+	snapshot := facts.Snapshot{
+		Updates: []facts.Update{
+			{Datasource: facts.PyPI, Package: "acme-example-brace", OldVersion: "2.0.0", NewVersion: "2.1.0", Kind: version.Minor, Indirect: true, Release: facts.Release{FirstSeenAt: seen, UploadedAt: &uploaded}},
+			{Datasource: facts.PyPI, Package: "acme-example-match", OldVersion: "1.0.0", NewVersion: "1.0.1", Kind: version.Patch, Requires: []string{"acme-example-brace", "acme-`example`"}, Release: facts.Release{}},
+			{Datasource: facts.Go, Package: "example.com/web", OldVersion: "v1.0.0", NewVersion: "v1.0.1", Kind: version.Patch, Indirect: true, Requires: []string{"nothing"}},
+		},
+		Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{
+			{Update: key("acme-example-match")},
+			{Update: key("acme-example-brace"), Introduced: found},
+			{Update: facts.Update{Datasource: facts.Go, Package: "example.com/web"}.Key(), Unscanned: "no answer"},
+		}},
+	}
+	text := comment.Render(policy.Decision{Subject: subject()}, snapshot).Numbered(1)
+	for _, want := range []string{
+		"- `acme-example-brace` `2.0.0` to `2.1.0` (pypi, minor, uploaded 2026-03-02, only other packages name it)\n",
+		"- `acme-example-match` `1.0.0` to `1.0.1` (pypi, patch, not confirmed by its registry, the project names it, depends on `acme-example-brace, acme-'example'`, which moves too)\n",
+		"- `example.com/web` `v1.0.0` to `v1.0.1` (go, patch, not confirmed by its registry)\n",
+		"**What the Go vulnerability database says**\n\nIt does not rate severity, so every new vulnerability holds the update.\n\n- `example.com/web` was not looked up: `no answer`\n\n" +
+			"**What pypi.org lists as known vulnerabilities**\n\nNo severity is read from the list, so every new vulnerability holds the update.\n\n" +
+			"- `acme-example-brace`: 0 fixed, 0 unchanged, 1 new: `PYSEC-2026-1 in acme-example-brace (unknown, fix unknown)`\n" +
+			"- 1 with no known vulnerability before or after\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the comment lacks\n%s\nin\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "image scanner") {
+		t.Errorf("the packages are taken for images:\n%s", text)
+	}
+}

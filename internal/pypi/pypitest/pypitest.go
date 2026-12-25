@@ -29,9 +29,11 @@ const (
 
 // File is a file of a release. Uploaded is written as pypi.org writes it,
 // with microseconds. Without a Kind, the name decides between a wheel and a
-// source archive, and without a SHA256 the name gives one.
+// source archive, without a SHA256 the name gives one, and without a URL the
+// file is at FileHost.
 type File struct {
 	Name     string
+	URL      string
 	Kind     string
 	SHA256   string
 	Size     int64
@@ -85,6 +87,13 @@ func (f File) hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (f File) address() string {
+	if f.URL != "" {
+		return f.URL
+	}
+	return FileHost + f.Name
+}
+
 // Locked returns the files of a release as a lock file names them: the upload
 // time cut to milliseconds without zeros at the end.
 func Locked(files ...File) []uvlock.File {
@@ -94,7 +103,7 @@ func Locked(files ...File) []uvlock.File {
 		if fraction = strings.TrimRight(fraction[:min(len(fraction), 3)], "0"); fraction != "" {
 			moment += "." + fraction
 		}
-		locked = append(locked, uvlock.File{URL: FileHost + file.Name, SHA256: file.hash(), Size: file.Size, UploadTime: moment + "Z", Wheel: file.kind() == wheelKind})
+		locked = append(locked, uvlock.File{URL: file.address(), SHA256: file.hash(), Size: file.Size, UploadTime: moment + "Z", Wheel: file.kind() == wheelKind})
 	}
 	return locked
 }
@@ -103,9 +112,53 @@ func Locked(files ...File) []uvlock.File {
 func Addresses(files ...File) []string {
 	var addresses []string
 	for _, file := range files {
-		addresses = append(addresses, FileHost+file.Name)
+		addresses = append(addresses, file.address())
 	}
 	return addresses
+}
+
+// Package is a package of pypi.org in a lock file, with the files the lock
+// file names and the packages it depends on.
+type Package struct {
+	Name     string
+	Version  string
+	Files    []File
+	Requires []string
+}
+
+// LockText writes a uv.lock file as uv writes it, for a project that itself
+// names the direct packages. A source archive stands above the wheels.
+func LockText(direct []string, packages ...Package) string {
+	var text strings.Builder
+	text.WriteString("version = 1\nrevision = 3\nrequires-python = \">=3.12\"\n")
+	for _, locked := range packages {
+		_, _ = fmt.Fprintf(&text, "\n[[package]]\nname = %q\nversion = %q\nsource = { registry = \"https://pypi.org/simple\" }\n", locked.Name, locked.Version)
+		writeEdges(&text, locked.Requires)
+		var wheels []string
+		for _, file := range Locked(locked.Files...) {
+			entry := fmt.Sprintf("{ url = %q, hash = \"sha256:%s\", size = %d, upload-time = %q }", file.URL, file.SHA256, file.Size, file.UploadTime)
+			if file.Wheel {
+				wheels = append(wheels, "    "+entry+",\n")
+				continue
+			}
+			text.WriteString("sdist = " + entry + "\n")
+		}
+		text.WriteString("wheels = [\n" + strings.Join(wheels, "") + "]\n")
+	}
+	text.WriteString("\n[[package]]\nname = \"acme-example-app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n")
+	writeEdges(&text, direct)
+	return text.String()
+}
+
+func writeEdges(text *strings.Builder, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	text.WriteString("dependencies = [\n")
+	for _, name := range names {
+		_, _ = fmt.Fprintf(text, "    { name = %q },\n", name)
+	}
+	text.WriteString("]\n")
 }
 
 // Index is the stand-in. It lists the versions of a package in the order
@@ -229,7 +282,7 @@ func describe(name, release string, published Release) map[string]any {
 	files := []map[string]any{}
 	for _, file := range published.Files {
 		files = append(files, map[string]any{
-			"filename": file.Name, "url": FileHost + file.Name, "packagetype": file.kind(), "size": file.Size,
+			"filename": file.Name, "url": file.address(), "packagetype": file.kind(), "size": file.Size,
 			"upload_time_iso_8601": file.Uploaded, "yanked": file.Yanked, "digests": map[string]string{"sha256": file.hash()},
 		})
 	}

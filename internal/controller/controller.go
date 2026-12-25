@@ -72,7 +72,9 @@ type Fixes interface {
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be
-// nil. Without Modules, changes of Go modules go to a person. Without Merging
+// nil. Without Modules, changes of Go modules go to a person. A uv.lock file is
+// compared wherever a rule of the Policy names pypi, and its packages need
+// Releases that know pypi.org. Without Merging
 // nothing is ever merged. Without Fixes, or for repositories not in
 // FixRepositories, no fix is proposed. Fixes are worked off beside the polls
 // by Run, so that neither a decision nor a merge waits for one. Without Inner,

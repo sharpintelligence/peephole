@@ -32,14 +32,21 @@ type actionHost struct {
 	advisories string
 	id         int64
 	calls      int
+	private    bool
+	deleted    bool
+	renamed    bool
 }
 
 func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
 	h.calls++
-	if name != "acme/tools" {
+	if name != "acme/tools" || h.deleted {
 		return github.Repository{}, github.ErrNotFound
 	}
-	return github.Repository{ID: h.id, FullName: "acme/tools", DefaultBranch: "main", Public: true}, nil
+	fullName := "acme/tools"
+	if h.renamed {
+		fullName = "acme/instruments"
+	}
+	return github.Repository{ID: h.id, FullName: fullName, DefaultBranch: "main", Public: !h.private}, nil
 }
 
 func (h *actionHost) TagCommit(_ context.Context, _, tag string) (string, error) {
@@ -254,6 +261,33 @@ func TestTheFirstPushOfTheHeadStartsTheSoakOfAnAction(t *testing.T) {
 			delete(h.tags, "v1.2.4")
 			f.poll(t)
 			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository was private after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.private = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository is private", got)
+			}
+			h.private = false
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository was deleted after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.deleted = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository is deleted", got)
+			}
+			h.deleted = false
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the repository had another name after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.renamed = true
+			if got := f.poll(t); got.codeOutcome != policy.NeedsPerson {
+				t.Fatalf("got %+v while the repository has another name", got)
+			}
+			h.renamed = false
 			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
 		}, "soaking verdict-missing", fromNow},
 		"the commit is on no branch of the action": {func(_ *testing.T, _ *fixture, h *actionHost) {

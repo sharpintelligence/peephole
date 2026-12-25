@@ -224,11 +224,42 @@ func TestReleasesThatAreNotAmongTheNewest(t *testing.T) {
 	}
 }
 
+func TestARepositoryThatIsNotPublicIsToldApartFromNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*fakeActions)
+		want   bool
+	}{
+		"public":             {func(*fakeActions) {}, false},
+		"private repository": {func(f *fakeActions) { f.repository.Public = false }, true},
+		"renamed repository": {func(f *fakeActions) { f.repository.FullName = "mallory/tools" }, true},
+		"no such repository": {func(f *fakeActions) { f.failures["repository"] = github.ErrNotFound }, true},
+		"repository unknown": {func(f *fakeActions) { f.failures["repository"] = errDown }, false},
+		"no such tag":        {func(f *fakeActions) { delete(f.tags, "v1.2.4") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			actions := fakeActions{repository: github.Repository{FullName: "acme/tools", Public: true}, tags: map[string]string{"v1.2.4": "new"}, failures: map[string]error{}}
+			test.change(&actions)
+			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+			release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup", NewVersion: "v1.2.4", NewDigest: "new"}, upstream.PollAnswerAge)
+			if release.NotPublic != test.want {
+				t.Errorf("not public = %v, want %v", release.NotPublic, test.want)
+			}
+		})
+	}
+}
+
 func TestActionsNeedSomebodyToAsk(t *testing.T) {
 	t.Parallel()
 
 	resolver := upstream.New(nil, "", func() time.Time { return now })
 	if got := describe(resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0)); got != unsupported {
 		t.Errorf("got %+v", got)
+	}
+	if release, _ := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewVersion: "v1.2.4"}, 0); release.NotPublic {
+		t.Error("an action that nobody was asked about counts as not public")
 	}
 }

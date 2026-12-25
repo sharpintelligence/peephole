@@ -44,6 +44,7 @@ func (r *Resolver) action(ctx context.Context, update facts.Update) (facts.Relea
 	release := facts.Release{Source: gitHubPages + name + "/tree/" + update.NewVersion}
 	repository, err := r.actions.Repository(ctx, name)
 	if errors.Is(err, github.ErrNotFound) || err == nil && !action.Usable(repository, name) {
+		release.NotPublic = true
 		return release, fmt.Errorf("%w: %s is not a public repository of this name", errUnsupported, name)
 	}
 	if err != nil {

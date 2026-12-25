@@ -123,6 +123,7 @@ type attack struct {
 	index     bool
 	uv        verdict
 	fails     string
+	builds    string
 }
 
 // verdict is what the real uv did with a changed lock file, for the changes
@@ -138,18 +139,19 @@ const (
 	refuses   verdict = "refuses"
 )
 
-func verdictOf(t *testing.T, changed project) (verdict, error) {
+func verdictOf(t *testing.T, changed project) (verdict, []string, error) {
 	t.Helper()
-	checked, installed := changed.accepts(t), changed.installs(t)
+	checked := changed.accepts(t)
+	built, installed := changed.installs(t)
 	switch {
 	case checked == nil && installed == nil:
-		return accepts, nil
+		return accepts, built, nil
 	case checked == nil:
-		return onlyLocks, installed
+		return onlyLocks, built, installed
 	case installed == nil:
 		t.Fatalf("uv installs from a lock file that it does not take for current: %v", checked)
 	}
-	return refuses, checked
+	return refuses, built, checked
 }
 
 // onlyElsewhere returns the files that the other host has and the index does
@@ -233,12 +235,12 @@ func attacks() []attack {
 			t.Helper()
 			return swap(t, lock, lineOf(t, lock, "acme_example_glob-3.4.1.tar.gz"), lineOf(t, lockOf(t, attacked, moving(glob+" 4.0.0")...), "acme_example_glob-4.0.0.tar.gz"))
 		}},
-		{threat: "T4", uv: onlyLocks, fails: "version `1.0.0` does not match given version `1.1.0`", name: "the sdist of another version, which has to be built", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T4", uv: onlyLocks, fails: "version `1.0.0` does not match given version `1.1.0`", builds: "acme_example_fast-1.0.0", name: "the sdist of another version, which has to be built", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			lock = swap(t, lock, lineOf(t, lock, "acme_example_fast-1.1.0.tar.gz"), lineOf(t, lockOf(t, attacked, oldLocked...), "acme_example_fast-1.0.0.tar.gz"))
 			return withoutWheels(t, lock, fast)
 		}},
-		{threat: "T4", uv: accepts, name: "an sdist with the name of another version and the right content", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T4", uv: accepts, builds: "acme_example_fast-1.1.0", name: "an sdist with the name of another version and the right content", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return withoutWheels(t, swap(t, lock, publicIndex+"/packages/acme_example_fast-1.1.0.tar.gz", renamedSdist), fast)
 		}},
@@ -268,14 +270,14 @@ func attacks() []attack {
 		{threat: "T8", uv: refuses, name: "options", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[options]\nprerelease-mode = \"allow\"\n\n[[package]]\nname = \""+appName)},
 		{threat: "T8", uv: refuses, name: "a manifest", problem: notHarmless, change: replace("\n[[package]]\nname = \""+appName, "\n[manifest]\nconstraints = [{ name = \""+brace+"\", specifier = \"<3\" }]\n\n[[package]]\nname = \""+appName)},
 		{threat: "T9", uv: accepts, name: "the wheel of a platform is left out", moved: []string{fast + " 1.1.0"}, problem: noWheelNamed, change: without("acme_example_fast-1.1.0-cp39-abi3-win_amd64.whl")},
-		{threat: "T9", uv: accepts, name: "every wheel is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T9", uv: accepts, builds: "acme_example_fast-1.1.0", name: "every wheel is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			for _, part := range []string{"macosx_11_0_arm64", "manylinux_2_17_x86_64", "win_amd64"} {
 				lock = swap(t, lock, lineOf(t, lock, "acme_example_fast-1.1.0-cp39-abi3-"+part), "")
 			}
 			return lock
 		}},
-		{threat: "T9", uv: accepts, name: "the list of wheels is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
+		{threat: "T9", uv: accepts, builds: "acme_example_fast-1.1.0", name: "the list of wheels is left out", moved: []string{fast + " 1.1.0"}, problem: "it names no wheel", change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return withoutWheels(t, lock, fast)
 		}},
@@ -333,12 +335,15 @@ func TestHandChangedLockFiles(t *testing.T) {
 			if test.uv == notAsked || os.Getenv(uvVariable) == "" && os.Getenv(requireVariable) == "" {
 				return
 			}
-			got, err := verdictOf(t, newProject(t, attacked, allOut...).with(t, after))
+			got, built, err := verdictOf(t, newProject(t, attacked, allOut...).with(t, after))
 			if got != test.uv {
 				t.Errorf("uv %s the lock file, and the test says that it %s it: %v", got, test.uv, err)
 			}
 			if test.fails != "" && (err == nil || !strings.Contains(err.Error(), test.fails)) {
 				t.Errorf("uv fails with %v, want %q", err, test.fails)
+			}
+			if test.builds != "" && !slices.Equal(built, []string{test.builds}) {
+				t.Errorf("the code of %q ran, want %q", built, test.builds)
 			}
 		})
 	}

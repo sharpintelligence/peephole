@@ -34,7 +34,7 @@ func mustAgree(t *testing.T, before, after project, result uvlock.Result) {
 	if err := after.accepts(t); err != nil {
 		t.Errorf("uv refuses what was accepted: %v", err)
 	}
-	if err := after.installs(t); err != nil {
+	if _, err := after.installs(t); err != nil {
 		t.Errorf("uv does not install what was accepted: %v", err)
 	}
 	want := before.installed(t)

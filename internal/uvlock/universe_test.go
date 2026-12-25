@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,7 @@ const (
 	linux           = "cp39-abi3-manylinux_2_17_x86_64"
 	windows         = "cp39-abi3-win_amd64"
 	onlySource      = "no wheel"
+	builtVariable   = "PEEPHOLE_TEST_BUILT"
 )
 
 // release is one version in the made-up index: what it requires, when its
@@ -130,7 +132,7 @@ func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
 }
 
 // sourceArchive returns a source archive that builds itself, so that uv needs
-// no build tool from an index.
+// no build tool from an index. Its code writes down that it ran.
 func sourceArchive(t *testing.T, name, version string, requires []string) []byte {
 	t.Helper()
 	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
@@ -138,7 +140,8 @@ func sourceArchive(t *testing.T, name, version string, requires []string) []byte
 	quoted, _ := json.Marshal(append([]string{}, requires...))
 	project := "[project]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndependencies = " + string(quoted) + "\n" +
 		"\n[build-system]\nrequires = []\nbuild-backend = \"backend\"\nbackend-path = [\".\"]\n"
-	backend := "import base64, pathlib\n\n\ndef build_wheel(directory, config_settings=None, metadata_directory=None):\n" +
+	backend := "import base64, os, pathlib\n\n\ndef build_wheel(directory, config_settings=None, metadata_directory=None):\n" +
+		"    with open(os.environ[\"" + builtVariable + "\"], \"a\") as built:\n        built.write(\"" + distribution + "\\n\")\n" +
 		"    name = \"" + distribution + "-" + anyPlatform + ".whl\"\n" +
 		"    pathlib.Path(directory, name).write_bytes(base64.b64decode(\"" + base64.StdEncoding.EncodeToString(wheel(t, name, version, anyPlatform, requires)) + "\"))\n" +
 		"    return name\n"
@@ -339,6 +342,7 @@ func (i *index) uv(t *testing.T, directory string, args ...string) (string, erro
 	command.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(directory, "home"), "UV_NO_CONFIG=1", "UV_CACHE_DIR=" + filepath.Join(directory, "cache"),
 		"UV_PYTHON_DOWNLOADS=never", "UV_NO_PROGRESS=1", "UV_PROJECT_ENVIRONMENT=" + filepath.Join(directory, "environment"),
+		builtVariable + "=" + filepath.Join(directory, "built"),
 	}
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -448,11 +452,17 @@ func (p project) accepts(t *testing.T) error {
 }
 
 // installs reports whether uv really installs from the lock file, which
-// downloads every file it picks and builds the source archives among them.
-func (p project) installs(t *testing.T) error {
+// downloads every file it picks and builds the source archives among them. It
+// also returns the source archives whose code ran, also if uv then failed.
+func (p project) installs(t *testing.T) ([]string, error) {
 	t.Helper()
-	_, err := p.index.uv(t, p.with(t, p.lock).directory, "sync", "--locked")
-	return err
+	directory := p.with(t, p.lock).directory
+	_, failure := p.index.uv(t, directory, "sync", "--locked")
+	built, err := os.ReadFile(filepath.Clean(filepath.Join(directory, "built")))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(built)), failure
 }
 
 // stated is what the index says about the files a block names: the same

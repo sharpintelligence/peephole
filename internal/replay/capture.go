@@ -330,11 +330,11 @@ func (r *recorder) recordScans(path string) error {
 	return nil
 }
 
-// missScans says that no scan is recorded where one is needed. Go modules are
-// looked up in the vulnerability database instead.
+// missScans says that no scan is recorded, unless only Go modules move, which
+// are looked up in the vulnerability database instead.
 func (r *recorder) missScans(snapshot facts.Snapshot) {
-	scanned := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
-	if len(r.scans) == 0 && scanned {
+	needsNone := len(snapshot.Updates) > 0 && !slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
+	if len(r.scans) == 0 && !needsNone {
 		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 	}
 }

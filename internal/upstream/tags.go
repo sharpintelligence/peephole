@@ -172,8 +172,8 @@ func keepOtherSuffixes(current string, listed []string, release *facts.Release) 
 // with the highest tag that has one number more or, if there is none, with the
 // highest that has two numbers more or more. It does if both serve the same
 // content. Otherwise the higher releases of the line are newer, and so are the
-// tags with one number more. A list that names a tag the registry does not
-// serve is not complete, and content that cannot be compared says nothing.
+// tags in the line of the compared tag. A list that names a tag the registry
+// does not serve is not complete, and content that cannot be compared says nothing.
 func (m *manifestReader) tellApart(ctx context.Context, current string, listed []string, release *facts.Release) error {
 	longer := version.LongerRelease(current, listed)
 	if !release.TagsListed || longer == "" {

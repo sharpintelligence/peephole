@@ -231,16 +231,24 @@ func LongerRelease(current string, tags []string) string {
 
 // NewerBeside returns what is newer than a current of two numbers that does
 // not serve the content of its LongerRelease, the highest first: the higher
-// releases of its line, and the tags with one number more. Tags with two
-// numbers more or more are not among them. Other tags with a dot and more
-// behind current show nothing then. It is empty if there is no LongerRelease.
+// releases of its line, and the tags in the line of its LongerRelease. For a
+// LongerRelease with one number more these are all tags with one number more.
+// For one with more numbers they are those with as many numbers and the same
+// second number, and none if it has no line because of a leading zero, as
+// 3.12.2026.09.29.02 has: then no tag with numbers added is newer. Other tags
+// with a dot and more behind current show nothing then. It is empty if there
+// is no LongerRelease.
 func NewerBeside(current string, tags []string) []string {
 	longer := longerReleases(current, tags)
 	if len(longer) == 0 {
 		return nil
 	}
 	own, from, _ := lineOf(current)
-	return highestFirst(append(above(own, from, tags), above(own.longer(from), from, longer)...))
+	newer := above(own, from, tags)
+	if beside, _, hasLine := lineOf(longer[0]); hasLine {
+		newer = append(newer, above(beside, from, longer)...)
+	}
+	return highestFirst(newer)
 }
 
 func longerReleases(current string, tags []string) []string {

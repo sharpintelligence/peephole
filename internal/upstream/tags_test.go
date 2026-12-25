@@ -661,13 +661,14 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 		unlisted      string
 		failed        bool
 	}{
-		"the same digest":                  {"9.8", "9.8.20260525.0", distribution, same, nil, false, "", false},
-		"other content":                    {"9.8", "9.8.20260525.0", distribution, different, []string{"9.9"}, true, "", false},
-		"the same digest, leading zeros":   {"3.12", "3.12.2026.09.29.02", runtime, same, nil, false, "", false},
-		"other content, leading zeros":     {"3.12", "3.12.2026.09.29.02", runtime, different, []string{"3.15", "3.14", "3.13"}, false, "", false},
-		"the same digest, the same suffix": {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), same, nil, false, "", false},
-		"other content, the same suffix":   {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), different, []string{"9.9-minimal"}, true, "", false},
-		"the highest of several":           {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, same, nil, false, "", false},
+		"the same digest":                           {"9.8", "9.8.20260525.0", distribution, same, nil, false, "", false},
+		"other content":                             {"9.8", "9.8.20260525.0", distribution, different, []string{"9.9", "9.8.20260525.0"}, true, "", false},
+		"the same digest, leading zeros":            {"3.12", "3.12.2026.09.29.02", runtime, same, nil, false, "", false},
+		"other content, leading zeros":              {"3.12", "3.12.2026.09.29.02", runtime, different, []string{"3.15", "3.14", "3.13"}, false, "", false},
+		"the same digest, the same suffix":          {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), same, nil, false, "", false},
+		"other content, the same suffix":            {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), different, []string{"9.9-minimal", "9.8.20260525.0-minimal"}, true, "", false},
+		"other content than the highest of several": {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, different, []string{"9.1.20230215", "9.1.20221221", "9.1.20221123"}, true, "", false},
+		"the highest of several":                    {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, same, nil, false, "", false},
 		"every platform of the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) []string {
 			return []string{
 				pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}, [2]string{"linux/riscv64", s.riscv}),
@@ -679,7 +680,7 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t
 				pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}),
 				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}),
 			}
-		}, []string{"9.9"}, true, "", false},
+		}, []string{"9.9", "9.8.20260525.0"}, true, "", false},
 		"a longer tag that the registry does not serve": {"9.8", "9.8.20260525.0", distribution, answering(http.StatusNotFound), nil, false, "names a tag that the registry does not serve", false},
 		"a longer tag that needs a login":               {"3.12", "3.12.2026.09.29.02", runtime, answering(http.StatusForbidden), nil, false, "does not let the content", false},
 		"a longer tag that fails":                       {"9.8", "9.8.20260525.0", distribution, answering(http.StatusInternalServerError), nil, false, "", true},

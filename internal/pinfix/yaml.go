@@ -60,6 +60,9 @@ type move struct {
 // same keys, for example one per architecture.
 //
 // With rules for the file, only the rules pair versions with checksums.
+//
+// More than 25 moved versions, or an address longer than 4096 bytes, is an
+// error.
 func FindYAML(name string, before, after []byte, rules []Rule) ([]Stale, error) {
 	old, current := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
 	if len(old) != len(current) || bytes.Equal(before, after) {
@@ -81,6 +84,9 @@ func FindYAML(name string, before, after []byte, rules []Rule) ([]Stale, error) 
 			return nil, nil
 		}
 		moves = append(moves, moved)
+	}
+	if len(moves) > maxMoved {
+		return nil, tooManyMoved(name)
 	}
 	var found []Stale
 	for _, moved := range moves {
@@ -358,10 +364,14 @@ func scalarPin(address, sum *yaml.Node, moved move, lines []string) (Pin, error)
 	if address.Style&(yaml.FoldedStyle|yaml.LiteralStyle) != 0 {
 		template = strings.TrimSuffix(template, lineBreak)
 	}
-	for _, match := range jinjaReference.FindAllStringSubmatch(template, -1) {
+	named := jinjaReference.FindAllStringSubmatch(template, -1)
+	for _, match := range named {
 		if match[1] != moved.key.Value {
 			return Pin{}, fmt.Errorf("%w: the address names %s", ErrUnplaced, match[1])
 		}
+	}
+	if len(template)+len(named)*max(len(moved.from), len(moved.to)) > maxAddress {
+		return Pin{}, errTooLong()
 	}
 	if rest := jinjaReference.ReplaceAllString(template, ""); hasMarkers(rest) || strings.ContainsAny(rest, " \t\n") {
 		return Pin{}, fmt.Errorf("%w: the address %q is not a plain template", ErrUnplaced, template)

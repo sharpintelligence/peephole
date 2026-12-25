@@ -35,13 +35,14 @@ A file that does not show the pairing itself, such as the `env` block of a workf
 The fix replaces each such SHA-256 with the one the project published for the new version, and changes nothing else. peephole proposes it only when all of this holds:
 
 - The pull request is the bot's own work, as for an approval: open, mergeable, every fact gathered, the pull request and every commit and push verifiably the bot's.
-- Only version values changed in the file. Any other change, or a line added or removed, means no fix.
+- Only version values changed in the file, at most 25 of them. Any other change, or a line added or removed, means no fix.
   - In a Dockerfile, only the values of `ARG` lines.
   - In a YAML file, only one-line values of keys whose name ends in `_version` (or `_VERSION`), or of the version a rule names, on the same line as their key, with the same quotes. The value is text or a whole number: one that YAML reads as a fraction, such as `1.10`, which Ansible would turn into `1.1`, means no fix. A YAML file whose diff adds no line that mentions a version is not read at all. A key that appears twice in its mapping, a mapping with a merge key (`<<`), an anchor on the value or a line inside a block of text means no fix.
 - The checksums that belong to the version are found by the structure of the file, never by similar names elsewhere ([ADR 0005](decisions/0005-yaml-checksums-paired-by-structure-or-rule.md)):
   - In a Dockerfile, each `ADD --checksum=sha256:` line whose address names a moved argument. Every argument in the address needs one value in the file.
   - In a YAML file without a rule, each `<name>_url` in the version's own mapping whose address names the version as `{{ <version key> }}`, together with the `<name>_sha256` in the same mapping. The address names no other variable and no filter; both are single values, or mappings with the same keys whose values are single values, for example one per architecture. A `<name>_url` without a `<name>_sha256`, such as one for a checksum file that Ansible reads at run time, is left alone.
   - In a YAML file with a rule, only the checksums the rule names.
+- The address, with the version written out, is at most 4096 bytes long.
 - The SHA-256 is a value of its own, with or without `sha256:` before it, on the line of its key. A folded address (`>-`) must stay on one line, and a file with Windows line endings gets no fix.
 - The old SHA-256 is the one the old release has for the old download: GitHub's digest of it, or where GitHub has none, the sum in the old release's checksum file. A checksum paired with the wrong download is never replaced.
 - The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository. A download from another host is fixed only under [conditions of its own](#downloads-outside-github-releases), which take the place of this one, the one before it and the three after it.
@@ -54,6 +55,18 @@ A checksum file without any signature is used, unless the release of the old ver
 A version that a role sets in one file and a checksum in another, or an address built from other variables, such as `{{ tool_arch }}` or a file name in a key of its own, gets no fix unless a rule pairs them. The values in an inventory can override a role's defaults; peephole fixes the file the bot changed and knows nothing of the inventory.
 
 Downloads from anywhere else get no fix, unless their host is [listed in the configuration](#downloads-outside-github-releases).
+
+### What the bot's pull request says
+
+With or without fixes, the bot's pull request goes to a person, because no check covers the version of a download. Where only version values changed in a file and every SHA-256 paired with one of them stayed, its `unexpected-change` reason says so, next to the line that changed:
+
+```text
+Dockerfile: GRYPE_VERSION went from 0.122.1 to 0.124.0, and the SHA-256 paired with it on lines 57 and 63 did not change
+```
+
+Version and checksums are paired as above: by the file, or by a [rule](#pair-versions-and-checksums-by-rule), which is used for this text also while `fixes.enabled` is `false`. The text says what was compared: it does not say that a checksum is wrong, and the conditions on the release, its checksum file and its signature are for the fix alone. It changes no outcome.
+
+The text is for a file named `Dockerfile`, `Containerfile`, `Dockerfile.<name>` or `<name>.Dockerfile`, or a YAML file (`.yml` or `.yaml`), of at most 256 KiB. A `Containerfile.<name>` gets none. A version with more than 100 checksums gets none either, and an `ARG` that several build stages declare is named once.
 
 ## Downloads outside GitHub releases
 
@@ -145,7 +158,7 @@ fixes:
 | `fixes.branch_prefix` | `agent/peephole/` | Where the branches of fixes go. Letters, digits, dots, dashes and underscores, in segments that each end in `/`. It must not overlap `renovate/` or `dependabot/`. |
 | `fixes.api_url` | `github.api_url` | Where the branches and pull requests of fixes are written, for a proxy that holds the credential and enforces the prefix itself |
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
-| `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. |
+| `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. The rules also word [the reason on the bot's pull request](#what-the-bots-pull-request-says), whether or not `fixes.enabled` is set. |
 | `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags |
 
 The credential is used for nothing but the branches and pull requests of fixes. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.

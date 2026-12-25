@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -19,6 +20,10 @@ const (
 	anyText          = "*"
 	patternCharacter = anyText + "?[]{}"
 	versionLetter    = "v"
+	hostCharacters   = "abcdefghijklmnopqrstuvwxyz0123456789-."
+	hostLetters      = "abcdefghijklmnopqrstuvwxyz"
+	hyphen           = "-"
+	gitHubHost       = "github.com"
 )
 
 var (
@@ -35,11 +40,25 @@ var (
 // stands for a version written with underscores. The git tags of the
 // repository follow ReleaseTag as well. Without patterns both tags are the
 // version, with or without a leading v.
+//
+// Repository is on GitHub unless Forgejo names the host of a Forgejo server
+// that has it. The host is believed because the operator wrote it, like the
+// repository.
 type ReleaseSource struct {
 	Image      string `yaml:"image" json:"image"`
 	Repository string `yaml:"repository" json:"repository"`
 	ImageTag   string `yaml:"image_tag" json:"image_tag"`
 	ReleaseTag string `yaml:"release_tag" json:"release_tag"`
+	Forgejo    string `yaml:"forgejo" json:"forgejo,omitempty"`
+}
+
+// Key identifies the repository of the source among all hosts: owner/name on
+// GitHub, and host/owner/name on a Forgejo server.
+func (s ReleaseSource) Key() string {
+	if s.Forgejo == "" {
+		return s.Repository
+	}
+	return s.Forgejo + "/" + s.Repository
 }
 
 // VersionOfImage returns the version in an image tag, or false when the tag
@@ -159,6 +178,9 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 		if !github.ValidRepository(source.Repository) {
 			found.add("release_sources of %s: repository %q is not owner/name", source.Image, source.Repository)
 		}
+		if source.Forgejo != "" {
+			forgejoHostProblems(found, source)
+		}
 		if (source.ImageTag == "") != (source.ReleaseTag == "") {
 			found.add("release_sources of %s: image_tag and release_tag belong together", source.Image)
 		}
@@ -173,5 +195,24 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 		if strings.HasSuffix(source.ReleaseTag, anyText) {
 			found.add("release_sources of %s: release_tag must not end in *", source.Image)
 		}
+	}
+}
+
+// forgejoHostProblems allows a host only in the one form that names a server
+// and nothing else: no scheme, port, path, address or upper case.
+func forgejoHostProblems(found *problemList, source ReleaseSource) {
+	host := source.Forgejo
+	labels := strings.Split(host, dot)
+	switch {
+	case strings.Trim(host, hostCharacters) != "":
+		found.add("release_sources of %s: forgejo %q may hold only lowercase letters, digits, hyphens and dots, so no scheme, port or path", source.Image, host)
+	case len(labels) == 1 || slices.ContainsFunc(labels, func(label string) bool {
+		return label == "" || strings.HasPrefix(label, hyphen) || strings.HasSuffix(label, hyphen)
+	}):
+		found.add("release_sources of %s: forgejo %q is not a full host name, such as codeberg.org", source.Image, host)
+	case !strings.ContainsAny(labels[len(labels)-1], hostLetters):
+		found.add("release_sources of %s: forgejo %q is an address, and a host needs a name", source.Image, host)
+	case host == gitHubHost || strings.HasSuffix(host, dot+gitHubHost):
+		found.add("release_sources of %s: %s is not a Forgejo server; leave forgejo out for a repository on GitHub", source.Image, host)
 	}
 }

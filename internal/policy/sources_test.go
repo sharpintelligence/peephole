@@ -73,10 +73,62 @@ func TestReleaseSourcesAreValidated(t *testing.T) {
 		"open release tag":     {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version}\", release_tag: \"v{version}*\"}]", "must not end in *"},
 		"underscores in image": {"[{image: quay.io/acme/web, repository: acme/web, image_tag: \"{version_}\", release_tag: \"v{version}\"}]", "image_tag needs {version}"},
 		"unknown field":        {"[{image: quay.io/acme/web, repository: acme/web, label: true}]", "label"},
+		"host with a scheme":   {forgejoEntry("https://codeberg.org"), "only lowercase letters"},
+		"host with a port":     {forgejoEntry("codeberg.org:443"), "only lowercase letters"},
+		"host with a path":     {forgejoEntry("codeberg.org/forgejo"), "only lowercase letters"},
+		"host in upper case":   {forgejoEntry("Codeberg.org"), "only lowercase letters"},
+		"host with a pattern":  {forgejoEntry("\"*.codeberg.org\""), "only lowercase letters"},
+		"host with a user":     {forgejoEntry("user@codeberg.org"), "only lowercase letters"},
+		"host of six":          {forgejoEntry("\"[2001:db8::1]\""), "only lowercase letters"},
+		"host of one label":    {forgejoEntry("localhost"), "not a full host name"},
+		"host ending in a dot": {forgejoEntry("codeberg.org."), "not a full host name"},
+		"host with a gap":      {forgejoEntry("codeberg..org"), "not a full host name"},
+		"host label in dashes": {forgejoEntry("-codeberg.org"), "not a full host name"},
+		"host that is numbers": {forgejoEntry("192.0.2.7"), "is an address"},
+		"host of GitHub":       {forgejoEntry("github.com"), "not a Forgejo server"},
+		"host below GitHub":    {forgejoEntry("api.github.com"), "not a Forgejo server"},
+		"host and a full path": {"[{image: quay.io/acme/web, repository: codeberg.org/acme/web, forgejo: codeberg.org}]", "not owner/name"},
 	} {
 		if _, err := policy.Parse([]byte(policyText + "release_sources: " + test.entries + "\n")); !errors.Is(err, policy.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, test.want)
 		}
+	}
+}
+
+func forgejoEntry(host string) string {
+	return "[{image: quay.io/acme/web, repository: acme/web, forgejo: " + host + "}]"
+}
+
+func TestAReleaseSourceCanBeOnAForgejoHost(t *testing.T) {
+	t.Parallel()
+
+	for _, host := range []string{"codeberg.org", "code.forge-jo.example", "git.1a.example"} {
+		parsed := parse(t, policyText+"release_sources: "+forgejoEntry(host)+"\n")
+		source, found := parsed.ReleaseSource("quay.io/acme/web")
+		if !found || source.Forgejo != host || source.Repository != "acme/web" || source.Key() != host+"/acme/web" {
+			t.Errorf("%s: source = %+v with key %q", host, source, source.Key())
+		}
+	}
+	if key := (policy.ReleaseSource{Repository: "acme/web"}).Key(); key != "acme/web" {
+		t.Errorf("key on GitHub = %q", key)
+	}
+}
+
+// TestReleaseSourcesDigestStaysForListsWithoutAHost fixes the digest of a list
+// from before sources could name a host. Another value would end every open
+// review of every installation at its next start.
+func TestReleaseSourcesDigestStaysForListsWithoutAHost(t *testing.T) {
+	t.Parallel()
+
+	const before = "sha256:ebbe9b5e08ff62e8fde1b3f544287eb04200b9756b16ca0c4ee4f957beb408ad"
+	found, err := parse(t, sourcesText).ReleaseSourcesDigest()
+	if err != nil || found != before {
+		t.Errorf("digest = %s, %v, want %s", found, err, before)
+	}
+	onForgejo, err := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api, forgejo: codeberg.org}\n").ReleaseSourcesDigest()
+	onGitHub, other := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api}\n").ReleaseSourcesDigest()
+	if err != nil || other != nil || onForgejo == onGitHub || onForgejo == found {
+		t.Errorf("digest with a host = %s, without = %s, %v, %v", onForgejo, onGitHub, err, other)
 	}
 }
 

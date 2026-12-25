@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/store"
 )
 
 const releaseWorkflow = ".github/workflows/release.yml"
@@ -129,5 +130,21 @@ func TestTheStepsOfAToolAreShownWithTheirJob(t *testing.T) {
 	}
 	if found.obstacles != "" || !slices.Equal(inWorkflow, []int{1, 2, 5, 6, 7, 8, 9, 10, 11, 12}) || !slices.Contains(elsewhere, 2) {
 		t.Errorf("obstacles %q, lines of the workflow %v, of the Dockerfile %v", found.obstacles, inWorkflow, elsewhere)
+	}
+}
+
+// TestAdvisoriesThatWereNotReadAreNoFactAboutATool leaves out the line about
+// advisories when their list could not be read.
+func TestAdvisoriesThatWereNotReadAreNoFactAboutATool(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	reviews := &fakeStore{state: missing}
+	snapshot := facts.Snapshot{Updates: []facts.Update{update}, Advisories: &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key(), Unscanned: "GitHub did not answer"}}}}
+	if _, err := newDesk(t, toolPublisher(t, nil), reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(reviews.added) != 1 || len(reviews.added[0].Contents) != 2 || strings.Contains(reviews.added[0].Contents[1].Text, "advisories") {
+		t.Errorf("reviews = %+v", reviews.added)
 	}
 }

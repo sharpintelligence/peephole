@@ -3,6 +3,7 @@ package replay_test
 import (
 	"context"
 	"crypto/sha1" //nolint:gosec // git names its objects this way
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi"
+	"github.com/sharpintelligence/peephole/internal/pypi/pypitest"
 	"github.com/sharpintelligence/peephole/internal/replay"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -143,6 +146,31 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 	}
 }
 
+// moves makes the pull request change one other file, and nothing else.
+func (r recordedGitHub) moves(t *testing.T, file, before, after string) {
+	t.Helper()
+	tree := func(content string) object {
+		return object{"tree": list{object{"path": file, "type": "blob", "mode": "100644", "sha": blobName(content)}, object{"path": notes, "type": "blob", "mode": "100644", "sha": blobName(notesText)}}}
+	}
+	lines := func(sign, content string) string {
+		return sign + strings.ReplaceAll(strings.TrimSuffix(content, "\n"), "\n", "\n"+sign)
+	}
+	patch := fmt.Sprintf("@@ -1,%d +1,%d @@\n%s\n%s", strings.Count(before, "\n"), strings.Count(after, "\n"), lines("-", before), lines("+", after))
+	r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"] = list{object{"filename": file, "status": "modified", "sha": blobName(after), "patch": patch}}
+	r["/repos/acme/shop/git/trees/"+mergeBase], r["/repos/acme/shop/git/trees/"+headCommit] = tree(before), tree(after)
+	r["/repos/acme/shop/git/blobs/"+blobName(before)], r["/repos/acme/shop/git/blobs/"+blobName(after)] = blob(before), blob(after)
+	r["/repos/acme/shop/tarball/"+headCommit] = pack(t, headCommit, map[string]string{file: after, notes: notesText})
+}
+
+// tagImage makes the registry serve an index for one platform under a tag and
+// under its digest, which it returns.
+func (r recordedGitHub) tagImage(tag, platformDigest string) string {
+	index := `{"manifests":[{"digest":"` + platformDigest + `","platform":{"os":"linux","architecture":"amd64"}}]}`
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(index)))
+	r["/v2/acme-example/tool/manifests/"+tag], r["/v2/acme-example/tool/manifests/"+digest] = header(digest), index
+	return digest
+}
+
 // header is the digest a registry answers with.
 type header string
 
@@ -179,6 +207,18 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 // everywhere sends every request to one server, whatever its address.
 type everywhere struct {
 	server *httptest.Server
+}
+
+// besidePyPI answers for pypi.org from another place than for the rest.
+type besidePyPI struct {
+	packages, others http.RoundTripper
+}
+
+func (b besidePyPI) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Host == pypi.Host {
+		return b.packages.RoundTrip(request)
+	}
+	return b.others.RoundTrip(request)
 }
 
 func (e everywhere) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -222,6 +262,11 @@ func capture(t *testing.T, answers recordedGitHub, change func(*replay.CaptureRe
 
 func captureFrom(t *testing.T, address string, answers recordedGitHub, change func(*replay.CaptureRequest)) (*replay.Case, error) {
 	t.Helper()
+	return captureWith(t, address, answers, pypitest.New(t).Client().Transport, change)
+}
+
+func captureWith(t *testing.T, address string, answers recordedGitHub, packages http.RoundTripper, change func(*replay.CaptureRequest)) (*replay.Case, error) {
+	t.Helper()
 	server := httptest.NewServer(answers)
 	t.Cleanup(server.Close)
 	client, err := github.New(github.Options{APIURL: address, Credentials: staticToken("secret"), HTTPClient: &http.Client{Transport: everywhere{server}}})
@@ -239,7 +284,7 @@ func captureFrom(t *testing.T, address string, answers recordedGitHub, change fu
 		change(&request)
 	}
 	recorded, err := replay.Capture(t.Context(), replay.Origin{
-		GitHub: client, HTTP: &http.Client{Transport: everywhere{server}}, DockerHub: upstream.DockerHub, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
+		GitHub: client, HTTP: &http.Client{Transport: besidePyPI{packages, everywhere{server}}}, DockerHub: upstream.DockerHub, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
 	}, request)
 	if _, statErr := os.Stat(request.Output); err != nil && statErr == nil {
 		entries, _ := os.ReadDir(request.Output)
@@ -389,6 +434,17 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 				return len(c.Releases[1].Tags) == 0 && c.Releases[1].TagsUnlisted == ""
 			},
 		},
+		"release of two numbers apart from its patch releases": {
+			func(r recordedGitHub) {
+				digest := r.tagImage("3.10", oldTool)
+				r.tagImage("3.10.2", oldAnvil)
+				r["/v2/acme-example/tool/tags/list"] = object{"tags": list{"3.9", "3.10", "3.10.2"}}
+				r.moves(t, values, "image: ghcr.io/acme-example/tool:3.9@"+oldTool+"\n", "image: ghcr.io/acme-example/tool:3.10@"+digest+"\n")
+			}, func(r *replay.CaptureRequest) { r.Scans = "" },
+			"ghcr.io/acme-example/tool 3.10 does not serve the content of 3.10.2 today", func(c *replay.Case) bool {
+				return len(c.Releases) == 1 && c.Releases[0].ApartFrom == "" && len(c.Releases[0].Tags) == 0 && c.Releases[0].TagsUnlisted == ""
+			},
+		},
 		"tag gone": {
 			func(r recordedGitHub) { delete(r, toolManifest) }, nil,
 			"the registry does not have ghcr.io/acme-example/tool v1.2.4 today", func(c *replay.Case) bool { return c.Releases[1].Availability == facts.Missing },
@@ -510,9 +566,6 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 		"Go modules under a rule for them": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "tools/go.sum"
 		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, go]") }, "it changes Go modules, and capture cannot record"},
-		"a lock file of uv under a rule for its packages": {func(r recordedGitHub) {
-			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "services/api/uv.lock"
-		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, pypi]") }, "it changes a uv.lock file, and capture cannot record what pypi.org said"},
 		"a workflow under a rule for actions, before anything is downloaded": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = ".github/workflows/ci.yml"
 			delete(r, "/repos/acme/shop/tarball/"+headCommit)

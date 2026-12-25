@@ -185,6 +185,13 @@ func TestReplayAsksAReviewerAloneAboutWhatCodeStops(t *testing.T) {
 	if code != cli.ExitSuccess || strings.Count(stdout, "unknown 1/1") != 2 || !strings.Contains(stdout, "Production never sends these prompts") {
 		t.Errorf("alone: code %d\n%s\n%s", code, stdout, stderr)
 	}
+	usual := filepath.Join(t.TempDir(), "usual.json")
+	if code, _, stderr := replay(t, "run", "--cases", syntheticCases, "--only", oneCase+","+stopped, "--json", usual, "--", fakeReviewer); code != cli.ExitSuccess {
+		t.Fatalf("code %d\n%s", code, stderr)
+	}
+	if code, stdout, stderr := replay(t, "report", usual, output); code != cli.ExitFailure || stdout != "" || !strings.Contains(stderr, "was made with --reviewer-alone") {
+		t.Errorf("a report of both: code %d\n%s\n%s", code, stdout, stderr)
+	}
 	result, err := os.ReadFile(output) //nolint:gosec // a temporary file
 	if err != nil || !bytes.Contains(result, []byte(`"reviewer_alone": true`)) || !bytes.Contains(result, []byte(`"answer": "unknown"`)) {
 		t.Errorf("error = %v\n%s", err, result)

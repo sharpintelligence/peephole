@@ -280,8 +280,7 @@ func TestRegistryThatIsNotThere(t *testing.T) {
 	t.Parallel()
 
 	source := newRegistry(t, nil)
-	source.server.Close()
-	update := facts.Update{Datasource: facts.Container, Package: source.host + "/web", NewVersion: "1", NewDigest: digest}
+	update := facts.Update{Datasource: facts.Container, Package: "127.0.0.1:1/web", NewVersion: "1", NewDigest: digest}
 	if got := describe(source.resolver().Resolve(t.Context(), update, upstream.PollAnswerAge)); got != unreachable {
 		t.Errorf("got %+v", got)
 	}

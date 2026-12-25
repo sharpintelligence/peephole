@@ -24,16 +24,25 @@ const (
 var errNotRecorded = errors.New("not recorded in the case")
 
 // playback answers everything peephole asks about a change from the case. It
-// never reaches a network. Modules looks up Go modules in the services the
-// case records, and asksModules says that the policy has a rule for them, so
-// that what the case records of them has to be asked for.
+// never reaches a network. Services looks up Go modules and packages of
+// pypi.org in the services the case records, and asks says for each of the two
+// that the policy has a rule for it, so that what the case records of it has
+// to be asked for.
 type playback struct {
-	recorded    *Case
-	used        map[string]bool
-	missing     []string
-	ledger      map[facts.UpdateKey][]facts.LedgerEntry
-	modules     *upstream.Resolver
-	asksModules bool
+	recorded *Case
+	used     map[string]bool
+	missing  []string
+	ledger   map[facts.UpdateKey][]facts.LedgerEntry
+	services *upstream.Resolver
+	asks     map[facts.Datasource]bool
+}
+
+// fromServices reports whether the recorded answers of its services say
+// everything about a release of the datasource, and releases only what
+// peephole saw before.
+func fromServices(datasource facts.Datasource) bool {
+	_, recorded := answeredBy[datasource]
+	return recorded
 }
 
 func newPlayback(recorded *Case) *playback {
@@ -49,12 +58,12 @@ func (p *playback) lacks(format string, values ...any) error {
 // complaint names what was asked for and not recorded, or recorded and never
 // asked for. Either means that the case does not describe its change. The
 // spared release notes may go unread. Under a policy without a rule for Go
-// modules nobody asks about them, so what the case records of them is left
-// alone.
+// modules or for packages of pypi.org nobody asks about them, so what the case
+// records of them is left alone.
 func (p *playback) complaint(spared ...ReleaseNote) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
-		if !p.used[releaseKey(index)] && (release.Datasource != facts.Go || p.asksModules) {
+		if !p.used[releaseKey(index)] && (!fromServices(release.Datasource) || p.asks[release.Datasource]) {
 			problems = append(problems, fmt.Sprintf("the change does not move to %s %s, which releases lists", release.Package, release.Version))
 		}
 	}
@@ -63,8 +72,11 @@ func (p *playback) complaint(spared ...ReleaseNote) error {
 			problems = append(problems, "the change does not have the images of the scan of "+scan.Image)
 		}
 	}
-	if p.asksModules {
+	if p.asks[facts.Go] {
 		problems = append(problems, p.unasked()...)
+	}
+	if p.asks[facts.PyPI] {
+		problems = append(problems, p.unaskedPackages()...)
 	}
 	for _, note := range p.unread() {
 		if !slices.Contains(spared, note) {
@@ -179,7 +191,8 @@ func (p *playback) Checks(context.Context, string, string) ([]facts.Check, error
 }
 
 // find returns what the case says about the version an update moves to. For a
-// Go module that is only what peephole saw before, and nothing if it is new.
+// Go module or a package of pypi.org that is only what peephole saw before,
+// and nothing if it is new.
 func (p *playback) find(update facts.Update) (Release, error) {
 	for index, release := range p.recorded.Releases {
 		same := release.Datasource == update.Datasource && release.Package == update.Package && release.Version == update.NewVersion
@@ -188,7 +201,7 @@ func (p *playback) find(update facts.Update) (Release, error) {
 			return release, nil
 		}
 	}
-	if update.Datasource == facts.Go {
+	if fromServices(update.Datasource) {
 		return Release{}, nil
 	}
 	return Release{}, p.lacks("releases has no entry for %s %s %s %s", update.Datasource, update.Package, update.NewVersion, update.NewDigest)
@@ -199,8 +212,8 @@ func (p *playback) Resolve(ctx context.Context, update facts.Update, maxAge time
 	if err != nil {
 		return facts.Release{Availability: facts.Unreachable}, err
 	}
-	if update.Datasource == facts.Go {
-		return p.modules.Resolve(ctx, update, maxAge)
+	if fromServices(update.Datasource) {
+		return p.services.Resolve(ctx, update, maxAge)
 	}
 	return facts.Release{
 		Availability: release.Availability, Source: release.URL, CheckedAt: p.recorded.AsOf, PublishedAt: release.PublishedAt,

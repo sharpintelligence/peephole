@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/uvlock"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -268,6 +269,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	}
 	if request.Policy.Names(request.Repository, facts.Go) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return gomodule.Reads(file.Path) }) {
 		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
+	}
+	if request.Policy.Names(request.Repository, facts.PyPI) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return uvlock.Reads(file.Path) }) {
+		return errors.New("it changes a uv.lock file, and capture cannot record what pypi.org said; write the case by hand")
 	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {

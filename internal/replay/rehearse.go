@@ -18,7 +18,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
-	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
@@ -188,26 +187,24 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if rules.Names(pull.Repository, facts.PyPI) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return uvlock.Reads(file.Path) }) {
-		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a uv.lock file, whose packages the policy allows and a replay cannot judge yet")
-	}
 	if rules.Names(pull.Repository, facts.GitHubActions) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose actions the policy allows and a replay cannot judge yet")
 	}
 	if rules.Names(pull.Repository, facts.GitHubReleases) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
 		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
 	}
-	modules, err := newGoClients(answers)
+	recordedServices, err := newClients(answers)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
-	answers.modules, answers.asksModules = modules.releases, rules.Names(pull.Repository, facts.Go)
+	answers.services = recordedServices.releases
+	answers.asks = map[facts.Datasource]bool{facts.Go: rules.Names(pull.Repository, facts.Go), facts.PyPI: rules.Names(pull.Repository, facts.PyPI)}
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers,
-		Enrichers: []controller.Enricher{modules.vulnerabilities, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
+		PullRequests: answers, Releases: answers, Modules: recordedServices.modules, Policy: rules, Ledger: answers,
+		Enrichers: []controller.Enricher{recordedServices.vulnerabilities, recordedServices.packages, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
 	}, pull.Repository, pull.Number)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err

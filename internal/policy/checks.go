@@ -357,7 +357,7 @@ func lineNumbers(lines []int) string {
 }
 
 func (e examination) noUpdate() []string {
-	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module or action update was recognised")
+	return one(len(e.snapshot.Updates) == 0 && len(e.snapshot.Incomplete) == 0, "no image, chart, module, action or tool update was recognised")
 }
 
 func (e examination) titleMismatch() []string {
@@ -518,11 +518,15 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 }
 
 // describe names an update. An action that no file of the repository names is
-// told apart by the action that pins it inside.
+// told apart by the action that pins it inside, and the version of a tool by
+// the input that carries it.
 func describe(update facts.Update) string {
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Inside != nil {
 		name += " inside " + update.Inside.Action
+	}
+	if update.Tool != nil {
+		name += fmt.Sprintf(", passed to %s as %s", update.Tool.Action, update.Tool.Input)
 	}
 	return name
 }

@@ -3,6 +3,7 @@
 package facts
 
 import (
+	"strings"
 	"time"
 
 	"golang.org/x/mod/module"
@@ -136,28 +137,32 @@ type Check struct {
 // Datasource names where a package is published.
 type Datasource string
 
-// Datasources. Only images, charts, Go modules and actions are read from a change. The others
+// Datasources. Only images, charts, Go modules, actions and the releases of a
+// tool that a workflow passes to an action are read from a change. The others
 // name the ecosystems of packages inside an image, for advisories.
 const (
-	Container     Datasource = "docker"
-	GitHub        Datasource = "github"
-	GitHubActions Datasource = "github-actions"
-	Go            Datasource = "go"
-	Helm          Datasource = "helm"
-	NPM           Datasource = "npm"
-	PyPI          Datasource = "pypi"
-	Crates        Datasource = "crate"
-	Unrecognised  Datasource = "unknown"
+	Container      Datasource = "docker"
+	GitHub         Datasource = "github"
+	GitHubActions  Datasource = "github-actions"
+	GitHubReleases Datasource = "github-releases"
+	Go             Datasource = "go"
+	Helm           Datasource = "helm"
+	NPM            Datasource = "npm"
+	PyPI           Datasource = "pypi"
+	Crates         Datasource = "crate"
+	Unrecognised   Datasource = "unknown"
 )
 
-// Update is one image, chart, module or action version the change moves to. NotBuilt
+// Update is one image, chart, module, action or tool version the change moves to. NotBuilt
 // means that go.sum has no hash of its content, so that a build that does not
 // add hashes cannot use any code of it. Indirect means that go.mod does not
 // require the module for the repository's own code, so that other modules choose
 // its version. Raised means that another module of the change requires exactly
 // this version. Uses and Action are set for GitHub
-// Actions only: where the change uses it, and what its repository says about
-// the two commits. Inside is set for an action that no file of the repository
+// Actions: where the change uses it, and what its repository says about
+// the two commits. Tool is set for the version of a tool that a workflow passes
+// to an action as an input; its Package is the repository that releases the
+// tool, and its Uses are the lines of the input. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -184,16 +189,17 @@ type Update struct {
 	Inside     *InnerUse     `json:"inside,omitempty"`
 	AlsoInside []InnerUse    `json:"also_inside,omitempty"`
 	Action     *ActionChange `json:"action,omitempty"`
+	Tool       *ToolInput    `json:"tool_input,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
 }
 
-// Line names the line of the new version. For an action a v in front is an
-// accident of the publisher and makes no other line.
+// Line names the line of the new version. For an action and for a tool a v in
+// front is an accident of the publisher or of the input and makes no other line.
 func (u Update) Line() string {
-	if u.Datasource == GitHubActions {
+	if u.Datasource == GitHubActions || u.Datasource == GitHubReleases {
 		return version.LineName(version.WithoutMark(u.NewVersion))
 	}
 	return version.LineName(u.NewVersion)
@@ -211,8 +217,18 @@ func (u Update) ChosenByOthers() bool {
 // that a higher one of the same line is a newer release. Charts are not looked
 // at, and a Go module without a tag has no line.
 func (u Update) NamesRelease() bool {
-	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
+	tagged := u.Datasource == Container || u.Datasource == GitHubActions || u.Datasource == GitHubReleases || u.Datasource == Go && !module.IsPseudoVersion(u.NewVersion)
 	return tagged && version.HasLine(u.NewVersion)
+}
+
+// DatedByItsRegistry reports whether the registry's own date of the tag may
+// start the soak of the pinned digest: only for an official image of Docker
+// Hub. Docker Hub alone publishes its library, and what is there is public. A
+// publisher of any other repository could push to it while it is private and
+// open it later, so that the date says nothing about when anybody could pull
+// the content.
+func (u Update) DatedByItsRegistry() bool {
+	return u.Datasource == Container && u.NewDigest != "" && strings.HasPrefix(Container.Canonical(u.Package), dockerHub+pathSeparator+officialImages+pathSeparator)
 }
 
 // DefaultOf says what a chart takes for the tag of an image it names.
@@ -280,6 +296,10 @@ const (
 // AnotherRepository says that its name belonged to another number before.
 // PinnedAt is set for an image digest only: when GitHub recorded the first
 // push of exactly the head commit by the author of the pull request.
+// ReceivedAt is set for the digest of an image that is DatedByItsRegistry
+// only: when the registry says, by its own clock, that the tag last received
+// content, asked while it named exactly the pinned digest for the tag and
+// served it.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -288,6 +308,7 @@ type Release struct {
 	PublishedAt       *time.Time   `json:"published_at,omitempty"`
 	ClaimedAt         *time.Time   `json:"claimed_at,omitempty"`
 	PinnedAt          time.Time    `json:"pinned_at,omitzero"`
+	ReceivedAt        *time.Time   `json:"received_at,omitempty"`
 	Sightings
 	CheckedAt    time.Time    `json:"checked_at"`
 	Withdrawn    string       `json:"withdrawn,omitempty"`
@@ -400,10 +421,12 @@ func (r Release) OldestAnswer() time.Time {
 	return r.CheckedAt
 }
 
-// SoakStart is when the soak began: the latest of the registry's publish dates,
-// the date the publisher claims and the first time the content was known,
-// which is when it was seen to serve it or, if that was earlier, when it was
-// pinned. It keeps running when the version moves on to other content. It
+// SoakStart is when the soak began: the first time the content was known, and
+// never before a date the registry reports or the publisher claims. The
+// content was known when the registry was seen to serve it or, if that was
+// earlier, when it was pinned or when the registry received it. The soak keeps
+// running when the version moves on to other content, but then no longer from
+// the date of the registry, which is about what the tag serves now. It
 // reports false until the content is confirmed, which only a registry that has
 // it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
@@ -414,10 +437,21 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 	if !r.PinnedAt.IsZero() && r.PinnedAt.Before(start) {
 		start = r.PinnedAt
 	}
+	if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
+		start = *r.ReceivedAt
+	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
 			start = *date
 		}
 	}
 	return start, true
+}
+
+// SoaksFromReceipt reports whether the soak starts exactly at the date of the
+// registry in ReceivedAt: nothing dates the content later. A pin or a sighting
+// before that date does not change it.
+func (r Release) SoaksFromReceipt() bool {
+	start, started := r.SoakStart()
+	return started && r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && start.Equal(*r.ReceivedAt)
 }

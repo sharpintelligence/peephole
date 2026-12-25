@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"syscall"
 	"time"
 
@@ -36,15 +37,15 @@ func (e *DownloadStatusError) Is(target error) bool {
 }
 
 var refusals = []error{
-	ErrMismatch, ErrSignature, ErrUnverifiable, ErrNoChecksums, ErrUnplaced, ErrRule,
+	ErrMismatch, ErrSignature, ErrUnverifiable, ErrNoChecksums, ErrUnplaced, ErrTooLarge, ErrRule,
 	github.ErrNotOwnBranch, github.ErrNotFound, github.ErrCredentials, guardedhttp.ErrRefused,
 }
 
 // Transient reports whether err is a failure of the network that can pass by
-// itself: a timeout, a broken connection, GitHub's rate limit, or an answer
-// of 408, 429 or 500 and above. A refusal is never transient, whatever is
-// wrapped beside it, and neither is a certificate that does not verify or an
-// error that is not in this list.
+// itself: a timeout, a broken connection, a server that hangs up before it
+// answers, GitHub's rate limit, or an answer of 408, 429 or 500 and above. A
+// refusal is never transient, whatever is wrapped beside it, and neither is a
+// certificate that does not verify or an error that is not in this list.
 func Transient(err error) bool {
 	if refused(err) {
 		return false
@@ -54,6 +55,7 @@ func Transient(err error) bool {
 	var download *DownloadStatusError
 	var network net.Error
 	var operation *net.OpError
+	var request *url.Error
 	switch {
 	case errors.As(err, &limited), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
 		return true
@@ -62,6 +64,8 @@ func Transient(err error) bool {
 	case errors.As(err, &download):
 		return passes(download.Status)
 	case errors.As(err, &operation):
+		return true
+	case errors.As(err, &request) && errors.Is(request.Err, io.EOF):
 		return true
 	case errors.As(err, &network):
 		return network.Timeout()

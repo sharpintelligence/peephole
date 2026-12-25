@@ -23,7 +23,6 @@ const (
 	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
-	maxLeftBehindBytes = 256 << 10
 	maxLeftBehindLines = 100
 	theRepository      = "(repository)"
 )
@@ -285,9 +284,12 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		return known, nil
 	}
 	files := slices.Clone(comparison.Files)
-	if g.policy != nil && g.policy.Names(subject.Repository, facts.GitHubActions) {
+	tools := g.toolInputs(subject.Repository)
+	if g.policy != nil && (g.policy.Names(subject.Repository, facts.GitHubActions) || g.policy.Names(subject.Repository, facts.GitHubReleases)) {
 		for index := range files {
-			files[index].Workflow = change.IsWorkflow(files[index].Path)
+			if files[index].Workflow = change.IsWorkflow(files[index].Path); files[index].Workflow {
+				files[index].Tools = tools
+			}
 		}
 	}
 	var moduleFiles []change.File
@@ -331,14 +333,28 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	return result, nil
 }
 
+// toolInputs returns the inputs that name the version of a tool, for a
+// repository in which a rule could allow such an update. In any other one the
+// line of such an input stays a change that nobody reads.
+func (g gatherer) toolInputs(repository string) []change.ToolInput {
+	if g.policy == nil || !g.policy.Names(repository, facts.GitHubReleases) {
+		return nil
+	}
+	var tools []change.ToolInput
+	for _, tool := range g.policy.Tools() {
+		tools = append(tools, change.ToolInput{Action: tool.Action, Input: tool.Input, Repository: tool.Repository, ReleaseTag: tool.ReleaseTag})
+	}
+	return tools
+}
+
 // leftBehind names the versions that moved while the checksums paired with
 // them stayed, in files with a line that no check covers. It reads only what
-// was read already. A file it cannot place or of more than 256 KiB has none,
-// and so has a version with more than 100 checksums.
+// was read already. A file that pinfix refuses, such as one of more than 256
+// KiB, has none, and so has a version with more than 100 checksums.
 func leftBehind(files []change.File, unexpected []facts.Line, rules []pinfix.Rule) []facts.LeftBehind {
 	var found []facts.LeftBehind
 	for _, file := range files {
-		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 || max(len(file.Before), len(file.After)) > maxLeftBehindBytes {
+		if !change.NeedsContent(file) || !file.Regular || len(file.Before) == 0 || len(file.After) == 0 {
 			continue
 		}
 		if !slices.ContainsFunc(unexpected, func(line facts.Line) bool { return line.Path == file.Path }) {
@@ -451,6 +467,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 		if err := g.addSightings(ctx, update); err != nil {
 			return err
 		}
+		addReceipt(update)
 		if err := g.dateNewer(ctx, update); err != nil {
 			return err
 		}
@@ -463,6 +480,12 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // finding the pinned content there proves that the version once served it.
 // Only the tag of an image may move: other content for any other version means
 // that somebody is lying.
+//
+// The version of a tool pins no content. What its release was made of when it
+// was asked stands in for it, and counts as confirmed once it is in the ledger,
+// which it is from the first answer on. That says only that the release is as
+// peephole saw it, and since when. Anything else that the ledger has for the
+// version is a release that was changed.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
 	if err := g.identify(ctx, update); err != nil {
@@ -473,6 +496,9 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	}
 	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
 		return err
+	}
+	if update.Datasource == facts.GitHubReleases {
+		return g.addReleaseSightings(ctx, update)
 	}
 	if release.Content != facts.ContentMatches && release.Content != facts.ContentDiffers {
 		return nil
@@ -491,6 +517,33 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent}
 	}
 	return nil
+}
+
+func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update) error {
+	release := &update.Release
+	if release.Availability != facts.Available || release.ServedDigest == "" {
+		return nil
+	}
+	watched := *update
+	watched.NewDigest = release.ServedDigest
+	seen, err := g.ledger.Sightings(ctx, watched)
+	if err != nil || seen.FirstSeenAt.IsZero() {
+		return err
+	}
+	release.Content = facts.ContentMatches
+	release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, OtherContent: seen.OtherContent}
+	return nil
+}
+
+// addReceipt dates the pinned digest of an official image of Docker Hub by
+// the registry's own date of its tag. The resolver gives an image a date only
+// from Docker Hub, and only while Docker Hub names the pinned digest for the
+// tag; here the registry must also have served that digest.
+func addReceipt(update *facts.Update) {
+	release := &update.Release
+	if update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero() {
+		release.ReceivedAt = release.PublishedAt
+	}
 }
 
 // dateNewer records the line of the update on the list, and notes what peephole saw of the newer tags before.

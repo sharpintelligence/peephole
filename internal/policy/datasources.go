@@ -27,15 +27,19 @@ var (
 	}}
 	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
 	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 || update.Inside != nil }}
+	toolPlace   = evidence{"input of an action that names the version", func(_ examination, update facts.Update) bool {
+		return update.Tool != nil && len(update.Uses) > 0
+	}}
 )
 
 // approvable lists every datasource that a rule can name, with what has to be
 // known about each of its updates. A datasource that is not listed here cannot
 // be approved, so nothing passes only because no check looks at it.
 var approvable = map[facts.Datasource][]evidence{
-	facts.Container:     {registryAnswer, advisoryEntry},
-	facts.Go:            {registryAnswer, advisoryEntry},
-	facts.GitHubActions: {registryAnswer, repositoryNumber, advisoryEntry, actionFacts, actionUses},
+	facts.Container:      {registryAnswer, advisoryEntry},
+	facts.Go:             {registryAnswer, advisoryEntry},
+	facts.GitHubActions:  {registryAnswer, repositoryNumber, advisoryEntry, actionFacts, actionUses},
+	facts.GitHubReleases: {registryAnswer, repositoryNumber, advisoryEntry, toolPlace},
 }
 
 func (e examination) notCovered() []string {
@@ -110,17 +114,20 @@ func repositoryReplaced(release facts.Release) (string, bool) {
 
 // tagMoved refuses any sign that the version of an action ever meant another
 // commit. An image tag is rebuilt as a matter of course; the tag of a
-// released action is not, and moving one is how actions were taken over.
+// released action is not, and moving one is how actions were taken over. The
+// release of a tool is watched in the same way, with its files: what peephole
+// saw of it first is all that it may ever be.
 func (e examination) tagMoved() []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		if update.Datasource != facts.GitHubActions {
-			continue
-		}
+		changed := update.Release.Content == facts.ContentMoved || update.Release.OtherContent
 		switch {
+		case update.Datasource == facts.GitHubReleases && (changed || update.Release.Content == facts.ContentDiffers):
+			found = append(found, describe(update)+": peephole saw this release with another commit or other files before, so it was changed after it was published")
+		case update.Datasource != facts.GitHubActions:
 		case update.Kind == version.Digest:
 			found = append(found, describe(update)+": the version stays the same and its commit changes, so its tag was moved")
-		case update.Release.Content == facts.ContentMoved, update.Release.OtherContent:
+		case changed:
 			found = append(found, describe(update)+": peephole saw the tag point to another commit as well, so it was moved")
 		}
 	}

@@ -1,0 +1,83 @@
+package comment
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/safetext"
+)
+
+const placesListed = 6
+
+func ofTool(scan facts.UpdateAdvisories) bool {
+	return scan.Update.Datasource == facts.GitHubReleases
+}
+
+// passedTo names the input that carries the version of a tool.
+func passedTo(update facts.Update) string {
+	if update.Tool == nil {
+		return ""
+	}
+	return fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
+}
+
+// renderTools says what was compared for the version of a tool, and what was
+// not: nobody looked at what the action downloads.
+func renderTools(updates []facts.Update) string {
+	updates = slices.DeleteFunc(slices.Clone(updates), func(update facts.Update) bool { return update.Tool == nil })
+	if len(updates) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("\n**Tool versions passed to actions**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. " +
+		"It did not check that the action downloads this release, and it did not read the files.\n\n")
+	for _, update := range updates[:min(len(updates), listLimit)] {
+		var places []string
+		for _, use := range update.Uses[:min(len(update.Uses), placesListed)] {
+			places = append(places, safetext.Code(use.Place(), nameLimit))
+		}
+		if hidden := len(update.Uses) - len(places); hidden > 0 {
+			places = append(places, fmt.Sprintf("%d more", hidden))
+		}
+		_, _ = fmt.Fprintf(&text, "- %s%s at %s: release %s, %s\n", safetext.Code(update.Package, nameLimit), passedTo(update), strings.Join(places, ", "),
+			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release))
+	}
+	writeHidden(&text, len(updates))
+	return text.String()
+}
+
+func watched(release facts.Release) string {
+	switch {
+	case release.Availability != facts.Available:
+		return "which its repository did not show"
+	case release.FirstSeenAt.IsZero():
+		return "which was not compared with anything"
+	case release.OtherContent:
+		return "whose tag or files are not what peephole saw before"
+	default:
+		return "with the commit of its tag and its files as peephole first saw them on " + release.FirstSeenAt.UTC().Format(time.DateOnly)
+	}
+}
+
+func renderToolAdvisories(scans []facts.UpdateAdvisories) string {
+	if len(scans) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("\n**What the repositories of the tools say about their own vulnerabilities**\n\n" +
+		"Only the advisories that each repository publishes on GitHub were read. A repository that publishes none says nothing about its tool. Every new entry holds the update, whatever its severity.\n\n")
+	for _, scan := range scans[:min(len(scans), listLimit)] {
+		name := safetext.Code(scan.Update.Package, nameLimit)
+		if scan.Unscanned != "" {
+			_, _ = fmt.Fprintf(&text, "- %s was not looked up: %s\n", name, safetext.Code(scan.Unscanned, detailLimit))
+			continue
+		}
+		_, _ = fmt.Fprintf(&text, "- %s: %d fixed, %d unchanged, %s\n", name, len(scan.Fixed), len(scan.Unchanged), summarizeNew(scan.Introduced))
+	}
+	writeHidden(&text, len(scans))
+	return text.String()
+}

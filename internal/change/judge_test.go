@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,15 @@ version: 1
 update_bot: {id: 1, login: bot}
 required_checks: {acme/shop: [{name: test, app_id: 2}]}
 rules:
-  - {name: small, datasources: [docker, github-actions], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
+  - {name: small, datasources: [docker, github-actions, github-releases], packages: ["**"], paths: ["**"], kinds: [digest, patch, minor], soak: 7d}
+tool_inputs:
+  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
+  - {action: acme/setup-tool, input: other-version, repository: acme/other}
+  - {action: acme/setup-all, input: version, repository: acme/other}
+  - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
+  - {action: jdx/mise-action, input: version, repository: jdx/mise}
+  - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
+  - {action: anchore/sbom-action, input: syft-version, repository: anchore/syft}
 `
 
 var (
@@ -52,8 +61,31 @@ func fill(text string) string {
 	})
 }
 
+// judgeTools are the inputs that the policy of the tests names, as a workflow
+// is read with them.
+func judgeTools() []change.ToolInput {
+	rules, err := policy.Parse([]byte(judgePolicy))
+	if err != nil {
+		panic(err)
+	}
+	var tools []change.ToolInput
+	for _, tool := range rules.Tools() {
+		tools = append(tools, change.ToolInput{Action: tool.Action, Input: tool.Input, Repository: tool.Repository, ReleaseTag: tool.ReleaseTag})
+	}
+	return tools
+}
+
 func edited(path, before, after string) change.File {
-	return change.File{Path: path, Status: "modified", Regular: true, Workflow: change.IsWorkflow(path), Before: []byte(fill(before)), After: []byte(fill(after))}
+	file := change.File{Path: path, Status: "modified", Regular: true, Workflow: change.IsWorkflow(path), Before: []byte(fill(before)), After: []byte(fill(after))}
+	if file.Workflow {
+		file.Tools = judgeTools()
+	}
+	return file
+}
+
+// genuineRelease is the GitHub the tests believe in: these tags have a release.
+func genuineRelease(tag string) bool {
+	return slices.Contains([]string{"v1.2.3", "v1.2.4", "v3.1.7", "v2026.12.17", "v2.15.0", "v1.58.0"}, tag)
 }
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
@@ -78,6 +110,13 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 			update.Release.RepositoryID = 7
 			update.Action = &facts.ActionChange{Branch: "main", ReplacedCommit: genuineCommit(update.Package + ":" + update.OldVersion)}
 			if update.NewDigest == genuineCommit(update.Package+":"+update.NewVersion) {
+				update.Release.Content = facts.ContentMatches
+			}
+			continue
+		}
+		if update.Datasource == facts.GitHubReleases {
+			update.Release.RepositoryID, update.Release.Content = 7, facts.ContentUnverified
+			if genuineRelease(update.Tool.Tag(update.NewVersion)) {
 				update.Release.Content = facts.ContentMatches
 			}
 			continue

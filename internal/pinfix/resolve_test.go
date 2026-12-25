@@ -1,6 +1,7 @@
 package pinfix
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,6 +167,46 @@ func TestPlanTheFixThatWasMadeByHandForGrype(t *testing.T) {
 	evidence := proposal.Resolutions[0].Evidence
 	if len(evidence) != 2 || evidence[0].Signer == nil || !evidence[0].GitHubDigest || evidence[1].New != newARM64 {
 		t.Fatalf("evidence = %+v", evidence)
+	}
+}
+
+func TestPlanRefusesAFileOverTheLimit(t *testing.T) {
+	t.Parallel()
+	files := grypeFiles(t)
+	for name, content := range files.files {
+		files.files[name] = append(content, bytes.Repeat([]byte("#"), maxFileBytes)...)
+	}
+	proposal, needed, err := Planner{Files: files, Resolver: grypeResolver(t)}.Plan(t.Context(), grypePull())
+	if !errors.Is(err, ErrTooLarge) || needed || len(proposal.Changes) != 0 || !strings.Contains(err.Error(), "Dockerfile") {
+		t.Fatalf("needed %v, proposal %+v, %v", needed, proposal, err)
+	}
+}
+
+// lockedFiles adds a lock file to the change and the base of recordedFiles.
+type lockedFiles struct{ recordedFiles }
+
+func (f lockedFiles) Compare(ctx context.Context, repository, base, head string) (github.Comparison, error) {
+	comparison, err := f.recordedFiles.Compare(ctx, repository, base, head)
+	lock := change.File{Path: "pnpm-lock.yaml", SHA: "lock-bot", Status: "modified", Patch: "+        version: 1.3.1"}
+	comparison.Files = append([]change.File{lock}, comparison.Files...)
+	return comparison, err
+}
+
+func (f lockedFiles) Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error) {
+	entries, err := f.recordedFiles.Tree(ctx, repository, commit)
+	return append(entries, github.TreeEntry{Path: "pnpm-lock.yaml", Mode: github.ModeFile, Type: "blob", SHA: "lock-base"}), err
+}
+
+func TestPlanPassesOverALargeLockFile(t *testing.T) {
+	t.Parallel()
+	lock := func(version string) []byte {
+		return []byte("importers:\n  .:\n    dependencies:\n      tool:\n        specifier: " + version + "\n        version: " + version + "\n#" + strings.Repeat("x", maxFileBytes))
+	}
+	files := lockedFiles{grypeFiles(t)}
+	files.files["lock-base"], files.files["lock-bot"] = lock("1.3.0"), lock("1.3.1")
+	proposal, needed, err := Planner{Files: files, Resolver: grypeResolver(t)}.Plan(t.Context(), grypePull())
+	if err != nil || !needed || len(proposal.Changes) != 1 || proposal.Changes[0].Path != "Dockerfile" {
+		t.Fatalf("needed %v, proposal %+v, %v", needed, proposal, err)
 	}
 }
 

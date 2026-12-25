@@ -15,6 +15,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/report"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
+	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
 const (
@@ -353,6 +354,53 @@ func TestHealthIsOnlySaidWhenProven(t *testing.T) {
 		if !strings.Contains(built.Summary(report.IssueNote{}), "2026-W51: "+built.Health.Line()) {
 			t.Errorf("%s: the summary does not start with the health: %s", test.name, built.Summary(report.IssueNote{}))
 		}
+	}
+}
+
+func TestHourCoverageFollowsThePollInterval(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		interval, polling time.Duration
+		skip              func(poll int) bool
+		status            report.HealthStatus
+	}{
+		"half an hour":             {interval: 30 * time.Minute, polling: time.Minute, status: report.Healthy},
+		"fifty minutes":            {interval: 50 * time.Minute, polling: 10 * time.Minute, status: report.Healthy},
+		"fifty-five minutes":       {interval: 55 * time.Minute, polling: 10 * time.Minute, status: report.Healthy},
+		"an hour, quick polls":     {interval: time.Hour, polling: time.Second, status: report.Healthy},
+		"an hour, polls of 3m":     {interval: time.Hour, polling: 3 * time.Minute, status: report.Healthy},
+		"an hour, polls of 10m":    {interval: time.Hour, polling: 10 * time.Minute, status: report.Healthy},
+		"an hour, a third lost":    {interval: time.Hour, polling: time.Minute, skip: func(poll int) bool { return poll%3 == 1 }, status: report.NotHealthy},
+		"half an hour, hours lost": {interval: 30 * time.Minute, polling: time.Second, skip: func(poll int) bool { return poll%40 < 4 }, status: report.NotHealthy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			now := weekFiftyOne.End
+			poll := 0
+			for ended := weekFiftyOne.Start.Add(test.polling); ended.Before(now); ended = ended.Add(test.interval + test.polling) {
+				if test.skip == nil || !test.skip(poll) {
+					if err := database.RecordPoll(t.Context(), shop, ended, store.PollOK); err != nil {
+						t.Fatal(err)
+					}
+				}
+				poll++
+			}
+			opts := options(database, nil)
+			opts.PollInterval, opts.Now = test.interval, func() time.Time { return now }
+			built, err := report.Build(t.Context(), opts, weekFiftyOne)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if built.Health.Status != test.status {
+				t.Errorf("%s", built.Health.Line())
+			}
+			if test.status == report.NotHealthy && (len(built.Health.Reasons) != 1 || !strings.Contains(built.Health.Line(), "in only")) {
+				t.Errorf("only the hours must be the reason: %s", built.Health.Line())
+			}
+		})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -189,6 +190,47 @@ func TestAProbeThatFailsForAnotherReasonNeedsAPerson(t *testing.T) {
 	}
 }
 
+func TestAProbePutsTheFileBack(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		end  func(context.CancelFunc) error
+		want error
+	}{
+		"kustomize succeeds": {func(context.CancelFunc) error { return nil }, nil},
+		"kustomize fails":    {func(context.CancelFunc) error { return sandbox.ErrFailed }, nil},
+		"the request is cancelled": {func(cancel context.CancelFunc) error {
+			cancel()
+			return sandbox.ErrFailed
+		}, context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			directory := filepath.Join(t.TempDir(), "after")
+			worker := renderworker.New("", "")
+			worker.RunWith(func(context.Context, sandbox.Program, sandbox.Limits) ([]byte, error) {
+				if file := takenAway(t, directory); file != unreadFile {
+					t.Errorf("kustomize runs without %q, want %q", file, unreadFile)
+				}
+				return nil, test.end(cancel)
+			})
+			if _, err := worker.ReadsIn(ctx, directory, probedUnit, probed.source(), unreadFile); !errors.Is(err, test.want) {
+				t.Errorf("error = %v, want %v", err, test.want)
+			}
+			if file := takenAway(t, directory); file != "" {
+				t.Errorf("%s was not put back", file)
+			}
+			content, err := fs.ReadFile(os.DirFS(directory), unreadFile)
+			if err != nil || string(content) != probed[unreadFile] {
+				t.Errorf("content = %q, error = %v", content, err)
+			}
+		})
+	}
+}
+
 func TestOnlyAMessageAboutTheMissingFileShowsThatItIsRead(t *testing.T) {
 	t.Parallel()
 
@@ -273,7 +315,7 @@ func TestKustomizeSaysWhichFileItMisses(t *testing.T) {
 			"crds: [types.yaml]",
 			"configurations: [fields.yaml]",
 			"openapi: {path: schema.yaml}",
-			"transformers: [labels.yaml]",
+			"transformers: [labels.yaml, patching.yaml, merging.yaml, stepping.yaml, replacing.yaml]",
 			"generators: [more.yaml]",
 		}, "\n") + "\n",
 		"apps/web/web.yaml":            probed[readFile],
@@ -288,35 +330,51 @@ func TestKustomizeSaysWhichFileItMisses(t *testing.T) {
 		"apps/web/fields.yaml":         "images: [{path: spec/image, kind: Thing}]\n",
 		"apps/web/schema.yaml":         "definitions: {}\n",
 		"apps/web/labels.yaml":         "apiVersion: builtin\nkind: LabelTransformer\nmetadata: {name: labels}\nlabels: {team: shop}\nfieldSpecs: [{path: metadata/labels, create: true}]\n",
-		"apps/web/more.yaml":           "apiVersion: builtin\nkind: ConfigMapGenerator\nmetadata: {name: more}\nliterals: [a=b]\n",
+		"apps/web/more.yaml":           "apiVersion: builtin\nkind: ConfigMapGenerator\nmetadata: {name: more}\nliterals: [a=b]\nfiles: [more.txt]\nenvs: [more.env]\n",
+		"apps/web/more.txt":            "a",
+		"apps/web/more.env":            "C=d\n",
+		"apps/web/patching.yaml":       "apiVersion: builtin\nkind: PatchTransformer\nmetadata: {name: patching}\npath: patched.yaml\n",
+		"apps/web/patched.yaml":        "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, labels: {patched: shop}}\n",
+		"apps/web/merging.yaml":        "apiVersion: builtin\nkind: PatchStrategicMergeTransformer\nmetadata: {name: merging}\npaths: [merged.yaml]\n",
+		"apps/web/merged.yaml":         "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, labels: {joined: shop}}\n",
+		"apps/web/stepping.yaml":       "apiVersion: builtin\nkind: PatchJson6902Transformer\nmetadata: {name: stepping}\ntarget: {group: apps, version: v1, kind: Deployment, name: web}\npath: stepped.yaml\n",
+		"apps/web/stepped.yaml":        "- {op: add, path: /metadata/labels/stepped, value: shop}\n",
+		"apps/web/replacing.yaml":      "apiVersion: builtin\nkind: ReplacementTransformer\nmetadata: {name: replacing}\nreplacements: [{path: replaced.yaml}]\n",
+		"apps/web/replaced.yaml":       "source: {kind: Deployment, name: web, fieldPath: metadata.name}\ntargets: [{select: {kind: Service, name: web}, fieldPaths: [metadata.labels.replaced], options: {create: true}}]\n",
 		"apps/base/kustomization.yml":  "resources: [service.yaml]\n",
 		"apps/base/service.yaml":       object("Service", "web"),
 		"apps/part/kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nresources: [account.yaml]\n",
 		"apps/part/account.yaml":       object("ServiceAccount", "web"),
 	}
 	for name, file := range map[string]string{
-		"resource":                   "apps/web/web.yaml",
-		"kustomization":              "apps/web/kustomization.yaml",
-		"patch":                      "apps/web/patch.yaml",
-		"strategic merge patch":      "apps/web/merge.yaml",
-		"JSON patch":                 "apps/web/steps.yaml",
-		"file of a generator":        "apps/web/settings.txt",
-		"variables of a generator":   "apps/web/settings.env",
-		"file of a second generator": "apps/web/key.txt",
-		"replacement":                "apps/web/replacement.yaml",
-		"definitions of resources":   "apps/web/types.yaml",
-		"configuration":              "apps/web/fields.yaml",
-		"schema":                     "apps/web/schema.yaml",
-		"transformer":                "apps/web/labels.yaml",
-		"generator":                  "apps/web/more.yaml",
-		"kustomization of a base":    "apps/base/kustomization.yml",
-		"resource of a base":         "apps/base/service.yaml",
-		"kustomization of a part":    "apps/part/kustomization.yaml",
-		"resource of a component":    "apps/part/account.yaml",
-		"file that nothing names":    "apps/web/notes.yaml",
-		"file beside a base":         "apps/base/notes.yaml",
-		"file beside a component":    "apps/part/notes.yaml",
-		"file outside all of them":   "apps/notes.yaml",
+		"resource":                            "apps/web/web.yaml",
+		"kustomization":                       "apps/web/kustomization.yaml",
+		"patch":                               "apps/web/patch.yaml",
+		"strategic merge patch":               "apps/web/merge.yaml",
+		"JSON patch":                          "apps/web/steps.yaml",
+		"file of a generator":                 "apps/web/settings.txt",
+		"variables of a generator":            "apps/web/settings.env",
+		"file of a second generator":          "apps/web/key.txt",
+		"replacement":                         "apps/web/replacement.yaml",
+		"definitions of resources":            "apps/web/types.yaml",
+		"configuration":                       "apps/web/fields.yaml",
+		"schema":                              "apps/web/schema.yaml",
+		"transformer":                         "apps/web/labels.yaml",
+		"generator":                           "apps/web/more.yaml",
+		"file named in a generator file":      "apps/web/more.txt",
+		"variables named in a generator file": "apps/web/more.env",
+		"patch named in a transformer file":   "apps/web/patched.yaml",
+		"strategic merge patch named in a transformer file": "apps/web/merged.yaml",
+		"JSON patch named in a transformer file":            "apps/web/stepped.yaml",
+		"replacement named in a transformer file":           "apps/web/replaced.yaml",
+		"kustomization of a base":                           "apps/base/kustomization.yml",
+		"resource of a base":                                "apps/base/service.yaml",
+		"kustomization of a part":                           "apps/part/kustomization.yaml",
+		"resource of a component":                           "apps/part/account.yaml",
+		"file that nothing names":                           "apps/web/notes.yaml",
+		"file beside a base":                                "apps/base/notes.yaml",
+		"file beside a component":                           "apps/part/notes.yaml",
+		"file outside all of them":                          "apps/notes.yaml",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

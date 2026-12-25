@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -48,6 +49,7 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 	}
 	pins := change.Pins(name, content)
 	lines := strings.Split(string(content), "\n")
+	scalars := sync.OnceValue(func() []string { return change.Scalars(name, content) })
 	for _, update := range updates {
 		for _, pin := range pins {
 			if pinsOldTag(pin, update) {
@@ -64,11 +66,15 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 		if update.OldDigest == "" || update.OldDigest == update.NewDigest || update.Datasource == facts.Go {
 			continue
 		}
-		old := hexOf(update.OldDigest)
+		old, written := hexOf(update.OldDigest), false
 		for number, line := range lines {
 			if strings.Contains(line, old) {
 				report(number+1, update)
+				written = true
 			}
+		}
+		if !written && slices.ContainsFunc(scalars(), func(text string) bool { return strings.Contains(text, old) }) {
+			report(0, update)
 		}
 	}
 	return found
@@ -97,7 +103,7 @@ func hexOf(digest string) string {
 	return digest[strings.IndexByte(digest, ':')+1:]
 }
 
-// pinsOldTag compares tags. A digest is found wherever it stands.
+// pinsOldTag compares tags. oldPins finds a digest wherever it stands.
 func pinsOldTag(pin change.Pin, update facts.Update) bool {
 	if !update.Datasource.SamePackage(pin.Name, update.Package) {
 		return false

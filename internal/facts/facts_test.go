@@ -16,23 +16,26 @@ func TestSoakStart(t *testing.T) {
 		return release
 	}
 	before, after := seen.AddDate(0, 0, -5), seen.AddDate(0, 0, 5)
+	longBefore := before.AddDate(0, 0, -5)
 	for name, test := range map[string]struct {
 		release facts.Release
 		want    time.Time
 	}{
-		"published before it was seen": {confirmed(facts.Release{FirstSeenAt: seen, PublishedAt: &before}), seen},
-		"no publish date":              {confirmed(facts.Release{FirstSeenAt: seen}), seen},
-		"published after it was seen":  {confirmed(facts.Release{FirstSeenAt: seen, PublishedAt: &after}), after},
-		"later date of the publisher":  {confirmed(facts.Release{FirstSeenAt: seen, ClaimedAt: &after}), after},
-		"older date of the publisher":  {confirmed(facts.Release{FirstSeenAt: seen, ClaimedAt: &before}), seen},
-		"never seen":                   {confirmed(facts.Release{PublishedAt: &before}), time.Time{}},
-		"missing":                      {facts.Release{Availability: facts.Missing, Content: facts.ContentUnverified, FirstSeenAt: seen}, time.Time{}},
-		"other content":                {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen}, time.Time{}},
-		"pinned before it was seen":    {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before}), before},
-		"pinned after it was seen":     {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: after}), seen},
-		"pinned before it was pushed":  {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), PushedAt: &before}), before},
-		"pinned, never seen":           {confirmed(facts.Release{PinnedAt: before}), time.Time{}},
-		"pinned, other content":        {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen, PinnedAt: before}, time.Time{}},
+		"published before it was seen":   {confirmed(facts.Release{FirstSeenAt: seen, PublishedAt: &before}), seen},
+		"no publish date":                {confirmed(facts.Release{FirstSeenAt: seen}), seen},
+		"published after it was seen":    {confirmed(facts.Release{FirstSeenAt: seen, PublishedAt: &after}), after},
+		"later date of the publisher":    {confirmed(facts.Release{FirstSeenAt: seen, ClaimedAt: &after}), after},
+		"older date of the publisher":    {confirmed(facts.Release{FirstSeenAt: seen, ClaimedAt: &before}), seen},
+		"never seen":                     {confirmed(facts.Release{PublishedAt: &before}), time.Time{}},
+		"missing":                        {facts.Release{Availability: facts.Missing, Content: facts.ContentUnverified, FirstSeenAt: seen}, time.Time{}},
+		"other content":                  {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen}, time.Time{}},
+		"pinned before it was seen":      {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before}), before},
+		"pinned after it was seen":       {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: after}), seen},
+		"pinned before it was pushed":    {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before.AddDate(0, 0, -1), PushedAt: &before}), before},
+		"pinned before it was published": {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before, PublishedAt: &after}), after},
+		"pinned after it was published":  {confirmed(facts.Release{FirstSeenAt: seen, PinnedAt: before, PublishedAt: &longBefore}), before},
+		"pinned, never seen":             {confirmed(facts.Release{PinnedAt: before}), time.Time{}},
+		"pinned, other content":          {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, FirstSeenAt: seen, PinnedAt: before}, time.Time{}},
 	} {
 		if got, started := test.release.SoakStart(); !got.Equal(test.want) || started == test.want.IsZero() {
 			t.Errorf("%s: soak starts at %v (%t), want %v", name, got, started, test.want)

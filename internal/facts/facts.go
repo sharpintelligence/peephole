@@ -276,8 +276,11 @@ const (
 // So the version does not move with it, and Newer has it and the others like it.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
-// PinnedAt is set for an image digest only: when GitHub recorded the first
-// push of exactly the head commit by the author of the pull request.
+// PinnedAt is set only for content that the change itself pins, an image
+// digest or the commit of an action that one of its workflows uses: when
+// GitHub recorded the first push of exactly the head commit by the author of
+// the pull request. For an action it says that the commit existed and that the
+// author named it then, not that the tag pointed to it.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -381,8 +384,8 @@ func (r Release) OldestAnswer() time.Time {
 
 // SoakStart is when the soak began: the latest of the registry's publish dates,
 // the date the publisher claims and the first time the content was known,
-// which is when it was seen to serve it or, if that was earlier, when it was
-// pinned. It keeps running when the version moves on to other content. It
+// which is when it was seen to serve it or, if that was earlier, when the
+// change pinned the digest of the image or the commit of the action. It keeps running when the version moves on to other content. It
 // reports false until the content is confirmed, which only a registry that has
 // it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {

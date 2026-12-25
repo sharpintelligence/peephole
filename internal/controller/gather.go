@@ -406,10 +406,12 @@ func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapsh
 	return err
 }
 
-// addPinDates dates the pinned image digest of each update by the first push
-// of the head commit by the author of the pull request. Only GitHub's record of
+// addPinDates dates what the change itself pins by content, an image digest or
+// the commit of an action that one of its workflows uses, by the first push of
+// the head commit by the author of the pull request. Only GitHub's record of
 // the push counts, never a date in a commit. A commit pushed before a rebase
-// counts for nothing, because it is not the head.
+// counts for nothing, because it is not the head. An action that only another
+// action pins inside is not dated: the bot never named it.
 func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 	var pinnedAt time.Time
 	for _, push := range snapshot.Pushes {
@@ -418,9 +420,23 @@ func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 		}
 	}
 	for index := range snapshot.Updates {
-		if update := snapshot.Updates[index]; update.Datasource == facts.Container && update.NewDigest != "" {
+		if pinsContent(snapshot.Updates[index]) {
 			snapshot.Updates[index].Release.PinnedAt = pinnedAt
 		}
+	}
+}
+
+func pinsContent(update facts.Update) bool {
+	if update.NewDigest == "" {
+		return false
+	}
+	switch update.Datasource {
+	case facts.Container:
+		return true
+	case facts.GitHubActions:
+		return update.Inside == nil && len(update.Uses) > 0
+	default:
+		return false
 	}
 }
 

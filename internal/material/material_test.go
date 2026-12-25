@@ -619,6 +619,36 @@ func TestAnOldDigestWithoutItsAlgorithmIsFoundInFilesThatCannotBeShown(t *testin
 	}
 }
 
+func TestAnOldDigestWrittenWithAnEscapeIsFound(t *testing.T) {
+	t.Parallel()
+
+	before, after := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	escaped, continued := `\x61`+before[1:], before[:32]+"\\\n  "+before[32:]
+	const (
+		nested  = "a: &a {repository: ghcr.io/acme/operator}\nb: &b {<<: *a, x: 1}\n"
+		unlined = "old.yaml still has the old version of ghcr.io/acme/operator"
+	)
+	for name, test := range map[string]struct{ path, text, want string }{
+		"key of its own":      {"old.yaml", "repository: ghcr.io/acme/operator\ndigest: \"sha256:" + escaped + `"`, unlined},
+		"in nested merges":    {"old.yaml", nested + `prior: {<<: *b, digest: "sha256:` + escaped + `"}`, unlined},
+		"image in one piece":  {"old.yaml", `image: "ghcr.io/acme/operator@sha256:` + escaped + `"`, unlined},
+		"line continuation":   {"old.yaml", "digest: \"sha256:" + continued + `"`, unlined},
+		"also without escape": {"old.yaml", "a: " + before + "\nb: \"" + escaped + `"`, "old.yaml:1 still has the old version of ghcr.io/acme/operator"},
+		"the new digest":      {"old.yaml", `digest: "sha256:\x62` + after[1:] + `"`, ""},
+		"not YAML":            {"old.txt", `digest: "sha256:` + escaped + `"`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub, update := operator(&fakeGitHub{archive: pack(t, map[string]string{test.path: test.text})})
+			update.OldDigest, update.NewDigest = "sha256:"+before, "sha256:"+after
+			if found := collect(t, gitHub, update); found.obstacles != test.want {
+				t.Errorf("obstacles = %q, want %q", found.obstacles, test.want)
+			}
+		})
+	}
+}
+
 func TestMixedUpdatesAreStillAskedAbout(t *testing.T) {
 	t.Parallel()
 

@@ -153,17 +153,25 @@ func Classify(from, to string) Kind {
 }
 
 // newNumber handles a higher version number. Its flavour must not get older.
-// Only a build revision may start again.
+// Only a build revision and the number of a pre-release may start again. If
+// another number of the flavour rises too, such as that of the base in
+// 1.2.3-alpine3.22 to 1.2.4-alpine3.23, the update is at least a minor one,
+// as it is when only that number rises.
 func newNumber(before, after Version, component int) Kind {
 	becameFinal := before.Prerelease() && after.suffix == ""
+	flavourRises := false
 	if !becameFinal {
 		if !before.SameFlavour(after) {
 			return Unknown
 		}
 		for index, piece := range after.parts {
 			restarts := piece.revision || prerelease.MatchString(piece.word) || piece.word == "" && index > 0 && prerelease.MatchString(after.parts[index-1].word)
-			if piece.number < before.parts[index].number && !restarts {
+			switch order := cmp.Compare(piece.number, before.parts[index].number); {
+			case restarts:
+			case order < 0:
 				return Unknown
+			case order > 0:
+				flavourRises = true
 			}
 		}
 	}
@@ -172,7 +180,7 @@ func newNumber(before, after Version, component int) Kind {
 		return Major
 	case component == minorComponent && after.numbers[majorComponent] < firstStableMajor:
 		return Major
-	case component == minorComponent:
+	case component == minorComponent || flavourRises:
 		return Minor
 	default:
 		return Patch

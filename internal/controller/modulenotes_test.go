@@ -96,7 +96,7 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 			modules.result.Updates[0].Package = test.module
 			database := f.options.Store.(*store.Store)
 			sources := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
-			f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest"}
+			f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 			f.soaked(t)
 			if err := controller.New(f.options).Poll(t.Context()); err != nil {
 				t.Fatal(err)

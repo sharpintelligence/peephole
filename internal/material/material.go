@@ -66,6 +66,10 @@ type Desk struct {
 	Store   Store
 	Policy  *policy.Policy
 	Sources string
+	// GitHubCom says that GitHub is github.com itself. Only there is
+	// owner/name the repository the go command reads github.com/owner/name
+	// from, so only then are the release notes of a module read.
+	GitHubCom bool
 
 	merges    map[string]github.Comparison
 	trees     map[string][]github.TreeEntry

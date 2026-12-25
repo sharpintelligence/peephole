@@ -61,8 +61,15 @@ func wordingOf(update facts.Update) gapWording {
 	return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 }
 
+func (d *Desk) unknownSource(update facts.Update) string {
+	if update.Datasource == facts.Go && !d.GitHubCom {
+		return moduleOtherGitHub
+	}
+	return wordingOf(update).unknown
+}
+
 // sourceOf returns the repository of an action, or for a Go module the one its
-// path names on github.com, or for an image the operator's
+// path names on github.com, if that is the GitHub that is asked, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
 // never used: whoever publishes the image writes them.
@@ -72,6 +79,9 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 		return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
 	}
 	if update.Datasource == facts.Go {
+		if !d.GitHubCom {
+			return policy.ReleaseSource{}, false
+		}
 		return moduleSource(update.Package)
 	}
 	if update.Datasource != facts.Container {
@@ -164,8 +174,10 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 }
 
 // sourceGap says why the releases of a source must not be read, or nothing. A
-// module's repository must still have the name its path gives it: after a
-// rename or a move, somebody else can have taken the old name.
+// module's repository must still have the name its path gives it, so a
+// redirect of GitHub is not followed on trust. That does not notice an old
+// name that somebody else has registered again: GitHub answers for it with
+// exactly that name.
 func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Update, source policy.ReleaseSource) (string, error) {
 	found, err := d.GitHub.Repository(ctx, repository, source.Repository)
 	switch {
@@ -185,7 +197,7 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, update fa
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
 	source, known := d.sourceOf(update)
 	if !known {
-		miss(wordingOf(update).unknown)
+		miss(d.unknownSource(update))
 		return nil
 	}
 	gap, err := d.sourceGap(ctx, repository, update, source)

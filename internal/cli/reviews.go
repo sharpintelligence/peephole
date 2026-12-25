@@ -48,5 +48,5 @@ func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, 
 	if err := database.VoidOtherSources(ctx, digest); err != nil {
 		return nil, err
 	}
-	return &material.Desk{GitHub: gitHub, Store: database, Policy: rules, Sources: digest}, nil
+	return &material.Desk{GitHub: gitHub, Store: database, Policy: rules, Sources: digest, GitHubCom: gitHub.IsGitHubCom()}, nil
 }

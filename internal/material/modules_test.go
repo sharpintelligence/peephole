@@ -328,6 +328,36 @@ func TestNotesOfAModuleThatCannotBeComplete(t *testing.T) {
 	}
 }
 
+func TestNotesOfAModuleAreReadOnlyFromGitHubItself(t *testing.T) {
+	t.Parallel()
+
+	rules, err := policy.Parse([]byte(policyText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := []facts.Update{lib("github.com/acme/lib", "v1.2.4", "v1.2.5")}
+	snapshot := facts.Snapshot{Updates: updates, Advisories: plainScan(updates)}
+	for _, test := range []struct {
+		gitHubCom bool
+		want      string
+	}{{true, ""}, {false, "the release notes: release notes of a module are read only from github.com itself, and peephole is set up for another GitHub (github.com/acme/lib v1.2.5)"}} {
+		gitHub := &fakeGitHub{releases: released("v1.2.4", "v1.2.5"), archive: pack(t, nil)}
+		reviews := &fakeStore{state: missing}
+		desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: test.gitHubCom}
+		decision, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var details []string
+		for _, obstacle := range reviews.obstacles {
+			details = append(details, obstacle.Detail)
+		}
+		if got := strings.Join(details, "\n"); got != test.want || (decision.Outcome == policy.NeedsPerson) == test.gitHubCom || (len(gitHub.asked) > 0) != test.gitHubCom {
+			t.Errorf("on github.com %t: obstacles %q, outcome %q, asked about %q", test.gitHubCom, got, decision.Outcome, gitHub.asked)
+		}
+	}
+}
+
 const unbuiltPolicy = policyText + `
 unbuilt_modules_need_no_rule: [Acme/Shop]
 `
@@ -340,7 +370,7 @@ func offerIn(t *testing.T, repository string, gitHub *fakeGitHub, updates ...fac
 	}
 	gitHub.archive = pack(t, nil)
 	reviews := &fakeStore{state: missing}
-	desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest"}
+	desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
 	snapshot := facts.Snapshot{Subject: facts.Subject{Repository: repository}, Updates: updates, Advisories: plainScan(updates)}
 	decision, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot)
 	if err != nil {

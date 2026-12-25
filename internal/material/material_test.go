@@ -233,7 +233,7 @@ func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Des
 	if gitHub.archive == nil {
 		gitHub.archive = pack(t, nil)
 	}
-	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest"}
+	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
 }
 
 func pack(t *testing.T, files map[string]string) []byte {

@@ -111,7 +111,11 @@ type LeftBehind struct {
 	Lines    []int  `json:"lines"`
 }
 
-const botSuffix = "[bot]"
+const (
+	botSuffix = "[bot]"
+	// sharedBot is the account of every workflow that uses its GITHUB_TOKEN.
+	sharedBot = "github-actions" + botSuffix
+)
 
 // CheckState is the normalised state of a check.
 type CheckState string
@@ -143,7 +147,12 @@ type Check struct {
 
 // ReportedBy reports whether GitHub names the account as the one that set the
 // commit status, or as the bot account of the application of the check run.
+// It is false for the account that all workflows share, because GitHub does
+// not say which of them reported a check.
 func (c Check) ReportedBy(account Account) bool {
+	if account.Login == sharedBot {
+		return false
+	}
 	return c.CreatorID != 0 && c.CreatorID == account.ID || c.AppSlug != "" && c.AppSlug+botSuffix == account.Login
 }
 

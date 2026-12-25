@@ -16,10 +16,11 @@ func renderAdvisories(report *facts.AdvisoryReport) string {
 		return ""
 	}
 	ofModule := func(scan facts.UpdateAdvisories) bool { return scan.Update.Datasource == facts.Go }
-	images := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return ofModule(scan) || ofAction(scan) })
+	images := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return ofModule(scan) || ofAction(scan) || ofTool(scan) })
 	actions := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofAction(scan) })
 	modules := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofModule(scan) })
-	return renderImages(images) + renderModules(modules) + renderActionAdvisories(actions)
+	tools := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofTool(scan) })
+	return renderImages(images) + renderModules(modules) + renderActionAdvisories(actions) + renderToolAdvisories(tools)
 }
 
 // writeAdded names the packages that are new in a rebuild.

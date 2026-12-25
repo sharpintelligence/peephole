@@ -36,6 +36,10 @@ const (
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
 
+	toolUnlisted   = "the policy no longer names the repository that releases a tool"
+	toolPrivate    = "the repository that releases a tool is not public"
+	toolUnreadable = "the version of a tool cannot be read from the value of its input"
+
 	sameVersion   = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
 	plainContents = "; inside it the distribution release is the same, no package or program is gone and no package has a new major version"
 )
@@ -66,6 +70,9 @@ func wordingOf(update facts.Update) gapWording {
 	if update.Datasource == facts.Go {
 		return gapWording{unknown: moduleElsewhere, private: modulePrivate, unreadable: moduleNotReleased}
 	}
+	if update.Datasource == facts.GitHubReleases {
+		return gapWording{unknown: toolUnlisted, private: toolPrivate, unreadable: toolUnreadable}
+	}
 	return gapWording{unknown: sourceUnknown, private: sourcePrivate, unreadable: tagUnreadable}
 }
 
@@ -76,7 +83,8 @@ func (d *Desk) unknownSource(update facts.Update) string {
 	return wordingOf(update).unknown
 }
 
-// sourceOf returns the repository of an action, or for a Go module the one its
+// sourceOf returns the repository of an action, or for a tool the one the
+// operator names for it, with the form of its release tags, or for a Go module the one its
 // path names on github.com, if that is the GitHub that is asked, or for an image the operator's
 // mapping, or for an image on GitHub's own
 // registry the repository with the same owner and name. An image's labels are
@@ -86,6 +94,9 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
 		return policy.ReleaseSource{Image: update.Package, Repository: repository}, github.ValidRepository(repository)
+	}
+	if update.Datasource == facts.GitHubReleases {
+		return d.Policy.ToolSource(update.Package)
 	}
 	if update.Datasource == facts.Go {
 		if !d.GitHubCom {

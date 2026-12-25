@@ -227,6 +227,9 @@ release_sources:
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
   - {image: quay.io/acme/forged, repository: acme/web, forgejo: codeberg.org}
+tool_inputs:
+  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}
+  - {action: acme/setup-cli, input: version, repository: acme/cli, release_tag: "cli/v{version}"}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
@@ -779,6 +782,8 @@ func TestTheSourceOfAnUpdateIsNamedByThePolicyOrItsRegistry(t *testing.T) {
 		"named in the policy":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/web"}, "acme/web"},
 		"on the registry of a GitHub repository": {facts.Update{Datasource: facts.Container, Package: "ghcr.io/acme/tool/agent"}, "acme/tool"},
 		"an action":                              {facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup"}, "acme/tools"},
+		"a tool that the policy names":           {facts.Update{Datasource: facts.GitHubReleases, Package: "Acme/Tool"}, "acme/tool"},
+		"a tool that the policy does not name":   {facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tools"}, ""},
 		"on another registry":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/other"}, ""},
 		"a chart":                                {facts.Update{Datasource: facts.Helm, Package: "web"}, ""},
 	} {

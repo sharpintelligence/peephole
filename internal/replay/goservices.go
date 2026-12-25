@@ -108,7 +108,7 @@ func (s *goServices) hashes(path, version string) ([]byte, error) {
 func (s *goServices) file(name string) ([]byte, error) {
 	content, recorded := s.answers.recorded.services[name]
 	if !recorded {
-		return nil, s.answers.lacks("%s/%s", GoName, name)
+		return nil, s.answers.lacks("%s is asked for and not there", serviceKey(name))
 	}
 	s.answers.used[serviceKey(name)] = true
 	return []byte(content), nil
@@ -127,12 +127,7 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 	case vulnerabilityHost:
 		content, err = s.file(vulnerabilityDirectory + path)
 	case checksumHost:
-		var signed answer
-		s.log.ServeHTTP(&signed, request)
-		if signed.status != http.StatusOK {
-			err = fmt.Errorf("the checksum log of the replay cannot answer %s: %s", request.URL.Path, strings.TrimSpace(signed.body.String()))
-		}
-		content = signed.body.Bytes()
+		content, err = s.signed(request)
 	default:
 		err = fmt.Errorf("%w: %s", errNoNetwork, request.URL.Host)
 	}
@@ -143,6 +138,23 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 		Status: http.StatusText(http.StatusOK), StatusCode: http.StatusOK, Proto: request.Proto, ProtoMajor: request.ProtoMajor, ProtoMinor: request.ProtoMinor,
 		Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(content)), ContentLength: int64(len(content)), Request: request,
 	}, nil
+}
+
+// signed returns what the checksum log answers. The log is made for tests
+// and panics when it is asked for more than it has, which a client that
+// verifies it never does.
+func (s *goServices) signed(request *http.Request) (content []byte, err error) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			err = fmt.Errorf("the checksum log of the replay cannot answer %s: %v", request.URL.Path, failure)
+		}
+	}()
+	var written answer
+	s.log.ServeHTTP(&written, request)
+	if written.status != http.StatusOK {
+		return nil, fmt.Errorf("the checksum log of the replay cannot answer %s: %s", request.URL.Path, strings.TrimSpace(written.body.String()))
+	}
+	return written.body.Bytes(), nil
 }
 
 // answer collects what the checksum log writes.

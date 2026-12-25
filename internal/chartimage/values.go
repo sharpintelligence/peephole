@@ -33,6 +33,8 @@ const (
 	repoKey        = "repo"
 	kindKey        = "kind"
 	valuesKey      = "values"
+	dependencyKey  = "dependencies"
+	aliasKey       = "alias"
 	listItem       = "[]"
 	nullTag        = "!!null"
 	digestMark     = "@"
@@ -53,20 +55,28 @@ var (
 
 // image is where a file names an image or only its tag: the keys that lead to
 // it, the registry and the repository if they stand there, and the tag, which
-// can be empty.
+// can be empty. The keys of an image inside a text start in that text.
 type image struct {
 	keys       []string
 	registry   string
 	repository string
 	tag        string
 	line       int
+	inText     bool
+}
+
+// installation is a chart that a file installs. An empty name stands for one
+// that is not written there. The key is where a wrapper chart has the values
+// of a dependency, and is empty for any other chart.
+type installation struct {
+	name string
+	key  string
 }
 
 // content is what one file says about images, and about charts it installs.
-// An empty name stands for a chart whose name is not written there.
 type content struct {
 	images       []image
-	charts       []string
+	charts       []installation
 	applications int
 }
 
@@ -135,7 +145,7 @@ func (r *reader) add(found image) error {
 	if len(r.found.images) >= maxImages {
 		return errTooMany
 	}
-	found.keys, found.line = slices.Clone(r.keys), found.line+r.base
+	found.keys, found.line, found.inText = slices.Clone(r.keys), found.line+r.base, r.inner
 	r.found.images = append(r.found.images, found)
 	return nil
 }
@@ -208,17 +218,25 @@ func (r *reader) underImage() bool {
 }
 
 // charts notes a mapping that installs a chart: one with a chart and its
-// version, or an entry of a list of charts.
+// version, an entry of a list of charts, or any named dependency. One that is
+// vendored has no repository.
 func (r *reader) charts(values map[string]*yaml.Node, isObject bool) {
 	has := func(key string) bool { return values[key] != nil }
-	name := chartKey
-	if has(nameKey) && has(versionKey) && (has(repositoryKey) || has(repoKey)) {
+	name, isDependency := chartKey, has(nameKey) && r.inDependencies()
+	if isDependency || has(nameKey) && has(versionKey) && (has(repositoryKey) || has(repoKey)) {
 		name = nameKey
 	} else if !has(chartKey) || !has(versionKey) && !has(revisionKey) {
 		name = ""
 	}
 	if name != "" {
-		r.found.charts = append(r.found.charts, values[name].Value)
+		found := installation{name: values[name].Value}
+		if isDependency {
+			found.key = found.name
+			if has(aliasKey) && values[aliasKey].Value != "" {
+				found.key = values[aliasKey].Value
+			}
+		}
+		r.found.charts = append(r.found.charts, found)
 	}
 	if !isObject || !has(kindKey) || !slices.Contains(applications, values[kindKey].Value) {
 		return
@@ -227,6 +245,10 @@ func (r *reader) charts(values map[string]*yaml.Node, isObject bool) {
 	if values[kindKey].Value == applicationSet {
 		r.found.applications++
 	}
+}
+
+func (r *reader) inDependencies() bool {
+	return !r.inner && slices.Equal(r.keys, []string{dependencyKey, listItem})
 }
 
 // textsOf returns the values of a mapping that are texts, also through an alias.

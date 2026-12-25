@@ -1,0 +1,12 @@
+diff --git a/deploy/lantern/kustomization.yaml b/deploy/lantern/kustomization.yaml
+index febb0c7..243baee 100644
+--- a/deploy/lantern/kustomization.yaml
++++ b/deploy/lantern/kustomization.yaml
+@@ -6,5 +6,5 @@ resources:
+ images:
+   - name: lantern
+     newName: ghcr.io/acme-example/lantern
+-    newTag: v1.8.2
+-    digest: 73c2554306900bd2cb117247fe0ecdfb7ff0f7c7c7c7f0499f6db25ac9efa9d2
++    newTag: v1.8.3
++    digest: d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40

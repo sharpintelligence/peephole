@@ -1,13 +1,13 @@
 package material
 
 import (
-	"bytes"
 	"fmt"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -49,6 +49,7 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 	}
 	pins := change.Pins(name, content)
 	lines := strings.Split(string(content), "\n")
+	scalars := sync.OnceValue(func() []string { return change.Scalars(name, content) })
 	for _, update := range updates {
 		for _, pin := range pins {
 			if pinsOldTag(pin, update) {
@@ -65,23 +66,35 @@ func oldPins(name string, content []byte, updates []facts.Update) []review.Obsta
 		if update.OldDigest == "" || update.OldDigest == update.NewDigest || update.Datasource == facts.Go {
 			continue
 		}
-		old := hexOf(update.OldDigest)
+		old, written := hexOf(update.OldDigest), false
 		for number, line := range lines {
 			if strings.Contains(line, old) {
 				report(number+1, update)
+				written = true
 			}
+		}
+		if !written && slices.ContainsFunc(scalars(), func(text string) bool { return strings.Contains(text, old) }) {
+			report(0, update)
 		}
 	}
 	return found
 }
 
 // canHideOldPin reports whether a file has both the last part of an image's
-// name and its old version, and merges that the search for pins does not
-// follow. A digest is found wherever it stands.
+// name and its old version, as written or as a YAML parser reads them, and
+// merges that the search for pins does not follow. Updates that only change a
+// digest do not count.
 func canHideOldPin(name string, content []byte, updates []facts.Update) bool {
+	if !change.HasUnfollowedMerge(name, content) {
+		return false
+	}
+	texts := append(change.Scalars(name, content), string(content))
+	has := func(wanted string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, wanted) })
+	}
 	return slices.ContainsFunc(updates, func(update facts.Update) bool {
-		return update.OldVersion != "" && !onlyDigest(update) && bytes.Contains(content, []byte(update.OldVersion)) && bytes.Contains(content, []byte(path.Base(update.Package)))
-	}) && change.HasUnfollowedMerge(name, content)
+		return update.OldVersion != "" && !onlyDigest(update) && has(update.OldVersion) && has(path.Base(update.Package))
+	})
 }
 
 // hexOf returns a digest the way some files write it, without its algorithm.
@@ -90,7 +103,7 @@ func hexOf(digest string) string {
 	return digest[strings.IndexByte(digest, ':')+1:]
 }
 
-// pinsOldTag compares tags. A digest is found wherever it stands.
+// pinsOldTag compares tags. oldPins finds a digest wherever it stands.
 func pinsOldTag(pin change.Pin, update facts.Update) bool {
 	if !update.Datasource.SamePackage(pin.Name, update.Package) {
 		return false

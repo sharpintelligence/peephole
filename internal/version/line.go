@@ -27,7 +27,7 @@ var twoNumbersOrMore = regexp.MustCompile(`^\d+(?:\.\d+)+$`)
 
 var pieces = regexp.MustCompile(`[^-+._]+`)
 
-var numbersAdded = regexp.MustCompile(`^([vV]?\d+\.\d+)(?:\.\d+)+(.*)$`)
+var numbersAdded = regexp.MustCompile(`^([vV]?\d+\.\d+)((?:\.\d+)+)(.*)$`)
 
 const anyNumber = "0"
 
@@ -335,23 +335,35 @@ type moving struct {
 
 // movingIn reads a list once, so that asking about many of its tags does not
 // read it once for each. For every tag that adds numbers to a tag of two it
-// asks showsMove about that shorter tag and this one alone.
+// asks showsMove about each such shorter tag and this one alone.
 func movingIn(tags []string) moving {
 	found := moving{map[string]bool{}, map[string]bool{}}
 	for _, tag := range tags {
 		if ending, behind := endingBehindVersion(tag); behind {
 			found.behind[ending] = true
 		}
-		match := numbersAdded.FindStringSubmatch(tag)
-		if match == nil {
-			continue
-		}
-		shorter := match[1] + match[2]
-		if own, from, valid := lineOf(shorter); valid && showsMove(shorter, own, from, []string{tag}) {
-			found.beside[shorter] = true
+		for _, shorter := range shorterTags(tag) {
+			if own, from, valid := lineOf(shorter); valid && showsMove(shorter, own, from, []string{tag}) {
+				found.beside[shorter] = true
+			}
 		}
 	}
 	return found
+}
+
+// shorterTags returns every tag of two numbers that a tag can add numbers to.
+// The last of the added numbers can also start the suffix, as .5x does in
+// 3.13.1.5x, so each of them is tried as the start of it.
+func shorterTags(tag string) []string {
+	match := numbersAdded.FindStringSubmatch(tag)
+	if match == nil {
+		return nil
+	}
+	var shorter []string
+	for cut := len(match[2]); cut > 0; cut = strings.LastIndex(match[2][:cut], dot) {
+		shorter = append(shorter, match[1]+match[2][cut:]+match[3])
+	}
+	return shorter
 }
 
 // has reports what showsMove reports for a tag of two numbers and the list.

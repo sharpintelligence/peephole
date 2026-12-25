@@ -99,6 +99,15 @@ func TestSightings(t *testing.T) {
 					t.Errorf("%s at %v, want %v ago", field, pair.at, pair.want)
 				}
 			}
+			var other time.Duration
+			for _, seen := range test.served {
+				if test.first != 0 && seen.content != "pinned" && (other == 0 || seen.ago < other) {
+					other = seen.ago
+				}
+			}
+			if !happened(got.OtherAnswerAt, other) {
+				t.Errorf("other answer at %v, want %v ago", got.OtherAnswerAt, other)
+			}
 			others := test.first != 0 && slices.ContainsFunc(test.served, func(seen observation) bool { return seen.content != "" && seen.content != "pinned" })
 			if got.OtherContent != others {
 				t.Errorf("other content was seen = %t", got.OtherContent)
@@ -137,7 +146,7 @@ func TestTheSightingsMigrationKeepsTheSoak(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 14 {
+	if applied, err := database.Migrate(t.Context()); err != nil || len(applied) != 15 {
 		t.Fatalf("applied %v, %v", applied, err)
 	}
 	seen, err := database.Sightings(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"})

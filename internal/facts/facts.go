@@ -280,7 +280,8 @@ const (
 // digest or the commit of an action that one of its workflows uses: when
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
-// author named it then, not that the tag pointed to it.
+// author named it then, not that the tag pointed to it, and it is left out
+// when the tag was seen without this commit at or after that push.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -350,7 +351,10 @@ func (n NewerTag) Since() time.Time {
 // never seen there. PushedAt is the latest push of it the registry reported.
 // ReplacedUnseen means that the content the update replaces was never seen for
 // this version, and OtherContent that the version was also seen with content
-// that is not the pinned one. The others are set only for ContentMoved: MovedAt is when
+// that is not the pinned one. OtherAnswerAt is the last time the registry
+// answered for this version with anything but the pinned content, also that it
+// did not have the version, whether before or after it served the pinned
+// content. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
@@ -363,6 +367,7 @@ type Sightings struct {
 	WentBack       bool       `json:"went_back,omitempty"`
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 	OtherContent   bool       `json:"other_content,omitempty"`
+	OtherAnswerAt  time.Time  `json:"other_answer_at,omitzero"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it
@@ -385,8 +390,8 @@ func (r Release) OldestAnswer() time.Time {
 // SoakStart is when the soak began: the latest of the registry's publish dates,
 // the date the publisher claims and the first time the content was known,
 // which is when it was seen to serve it or, if that was earlier, when the
-// change pinned the digest of the image or the commit of the action. It keeps running when the version moves on to other content. It
-// reports false until the content is confirmed, which only a registry that has
+// change pinned the digest of the image or the commit of the action. It keeps
+// running when the version moves on to other content. It reports false until the content is confirmed, which only a registry that has
 // it can do.
 func (r Release) SoakStart() (start time.Time, started bool) {
 	if r.FirstSeenAt.IsZero() || r.Content != ContentMatches && r.Content != ContentMoved {

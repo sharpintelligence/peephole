@@ -225,6 +225,37 @@ func TestTheFirstPushOfTheHeadStartsTheSoakOfAnAction(t *testing.T) {
 		"the tag is gone": {func(_ *testing.T, _ *fixture, h *actionHost) {
 			delete(h.tags, "v1.2.4")
 		}, "release-missing soaking verdict-missing", notStarted},
+		"the tag was gone after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			delete(h.tags, "v1.2.4")
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the tag was on another commit after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.tags["v1.2.4"] = otherCommit
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking tag-moved verdict-missing", fromNow},
+		"the tag was seen, was gone and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			f.poll(t)
+			delete(h.tags, "v1.2.4")
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
+		"the tag of a release was gone after the push and came back": {func(t *testing.T, f *fixture, h *actionHost) {
+			t.Helper()
+			h.published = map[string]time.Time{"v1.2.4": released}
+			delete(h.tags, "v1.2.4")
+			f.poll(t)
+			h.tags["v1.2.4"] = newCommit
+			f.options.Releases = upstream.New(nil, "", time.Now).WithActions(h)
+		}, "soaking verdict-missing", fromNow},
 		"the commit is on no branch of the action": {func(_ *testing.T, _ *fixture, h *actionHost) {
 			h.ownCommits = []string{oldCommit}
 		}, "commit-not-on-branch verdict-missing", over},

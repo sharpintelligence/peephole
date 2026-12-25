@@ -27,6 +27,9 @@ func TestTheFirstPushOfTheHeadDatesThePin(t *testing.T) {
 		{"action inside another only", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Inside: inside}, false},
 		{"action that no workflow is seen to use", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc"}, false},
 		{"action without a commit", facts.Update{Datasource: facts.GitHubActions, NewVersion: "v1.2.4", Uses: uses}, false},
+		{"action whose tag was gone or elsewhere before the push", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(30)}}}, true},
+		{"action whose tag was gone or elsewhere after the push", facts.Update{Datasource: facts.GitHubActions, NewDigest: "0123abc", Uses: uses, Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, false},
+		{"image digest whose tag served other content after the push", facts.Update{Datasource: facts.Container, NewDigest: "sha256:pinned", Release: facts.Release{Sightings: facts.Sightings{OtherAnswerAt: at(1)}}}, true},
 		{"Go module", facts.Update{Datasource: facts.Go, NewVersion: "v1.2.4", NewDigest: "h1:hash"}, false},
 	}
 	for name, test := range map[string]struct {

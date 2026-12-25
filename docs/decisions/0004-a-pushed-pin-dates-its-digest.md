@@ -1,4 +1,4 @@
-# 0004: The first push of a pinned digest can start its soak
+# 0004: The first push of a pinned digest or of the pinned commit of an action can start its soak
 
 - Status: Accepted
 - Date: 2026-12-25
@@ -17,6 +17,7 @@ The soak of a pinned digest, and of the commit of an action that the change itse
 
 - Two kinds of pin are dated this way: the digest of an image, and the commit of an action in a workflow that the pull request changes.
 - For an action the push proves that the commit existed and that the bot named it for this version. It does not prove that the tag pointed to the commit then. The date of the GitHub release, where there is one, still delays the start, and the checks that the tag points to the commit now, that peephole never saw it on another commit and that the commit is on a branch of the action are unchanged.
+- For an action the push does not count when peephole itself saw the tag without the pinned commit, gone or on another commit, at or after the push. The version was then seen not to be out after the commit was named, so the soak starts at the first sighting, as it did before this decision. The tag of an image may move on to a rebuild, so for a digest such an answer changes nothing.
 - The commit of an action that only another action pins in one of its own steps ([0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md)) is not dated by the push. The bot never named it; peephole read it from the definition of the action around it. It soaks from the first sighting.
 - The version of a Go module is not dated by the push. `go.mod` names a version and not its content, and the commit behind a version can exist long before its release.
 - The account is the one that opened the pull request. A pull request that the update bot did not open needs a person anyway (`foreign-author`), and the date only tells that person how long the content has been out.
@@ -45,7 +46,7 @@ Pros:
 
 Cons:
 - A push proves that somebody had the content, not that the registry served it publicly. An attacker who controls both the bot's account and the publisher could pin content first and publish it a soak later. A registry date (Docker Hub's push time) still delays the start; other registries report none.
-- For an action the gap is wider where the version has no GitHub release. A publisher can show a tag for a moment, remove it and set it again a soak later. If peephole did not look in between, it sees a tag that points to the pinned commit and a push that is old enough. It then takes the time since the bot named the commit for the time the version has been out. The commit must still be on a branch of the action, and a tag that peephole saw on another commit needs a person.
+- For an action the gap is wider where the version has no GitHub release. A publisher can show a tag for a moment, remove it and set it again a soak later. This takes the publisher alone: the bot that pinned the commit in between was honest. It works only while peephole has no answer for the version between the push and the first sighting of the pinned commit, because it was not running, had a new database or polled too late. peephole then sees a tag that points to the pinned commit and a push that is old enough, and takes the time since the bot named the commit for the time the version has been out. An answer without the pinned commit at or after the push makes the push count for nothing. The commit must still be on a branch of the action, and a tag that peephole saw on another commit needs a person.
 - A rebase by the bot starts the date again, so a branch that is rebased often gains nothing.
 
 ### C. Count from the first commit on any branch that pins the digest
@@ -77,12 +78,13 @@ Cons:
 - Image configurations carry a creation date their publisher writes, often 1970 for reproducible builds.
 - Most registries report no time of their own.
 
-Option B was chosen, for image digests and for the commits of actions that the change itself pins: it removes the false wait for updates that predate peephole's first look, and the wait after a new database, with facts that cost nothing to read and that a recorded case can replay, and it adds no date anybody writes. Its cost is that a push by the bot's own account now counts as evidence of time, which matters only together with a compromised publisher. For an action without a release that evidence is about the commit and not about the tag; this was accepted because shortening a soak that way still takes the bot's account and the publisher together.
+Option B was chosen, for image digests and for the commits of actions that the change itself pins: it removes the false wait for updates that predate peephole's first look, and the wait after a new database, with facts that cost nothing to read and that a recorded case can replay, and it adds no date anybody writes. Its cost is that a push by the bot's own account now counts as evidence of time, which matters only together with a compromised publisher. For an action without a release that evidence is about the commit and not about the tag, and there a compromised publisher is enough: it can withdraw the tag after an honest bot pinned the commit and set it again later. This was accepted for the time in which peephole has no answer for the version between the push and its first sighting, which is the time the decision exists for: before peephole watched the repository, during an outage and after a new database. Where peephole did look and the tag was not on the pinned commit, the push is not used.
 
 ## Consequences
 
 - Updates that were open when peephole started, or when it lost its database, soak from the bot's push, and the comment shows both dates.
 - The bot's account is part of what the soak rests on; a stolen bot token together with a compromised publisher could shorten a soak by the time between pinning and publishing.
-- For an action without a GitHub release, the soak can count time in which the tag did not exist or was not public. Only the release date, the check that peephole never saw the tag on another commit, and the branch check stand against that.
+- For an action without a GitHub release, the soak can count time in which the tag did not exist or was not public, and the publisher alone can bring that about while peephole does not look. The release date, peephole's own answers for the version since the push, the check that peephole never saw the tag on another commit, and the branch check stand against that.
+- An action update whose tag peephole saw gone or elsewhere since the push soaks from the first sighting, also after the tag is back.
 - A rebased branch soaks from the rebase.
 - A pin inside a composite action and a Go module soak again from the first sighting after a new database. That is a hold, never an approval.

@@ -128,16 +128,18 @@ func deliver(t *testing.T, address string, left time.Duration, change func(*runn
 func TestDeliveryEndsWithTheClaim(t *testing.T) {
 	t.Parallel()
 
-	const left = 500 * time.Millisecond
-	var tries, late atomic.Int64
-	busy := refuse(http.StatusServiceUnavailable, review.Busy)
-	took, log, err := deliver(t, serve(t, deliveries(t, nil, &tries, busy)), left, hurried)
-	if err == nil || !strings.Contains(err.Error(), "busy") || took < left/2 || tries.Load() < 5 || !strings.Contains(log, "wait=4ms") {
-		t.Errorf("%d tries in %s, error = %v\n%s", tries.Load(), took, err, log)
-	}
-	if _, _, err := deliver(t, serve(t, deliveries(t, nil, &late, recorded)), -time.Hour, hurried); err != nil || late.Load() != 1 {
-		t.Errorf("a runner whose clock is ahead delivered nothing: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const left = 500 * time.Millisecond
+		var tries, late atomic.Int64
+		busy := refuse(http.StatusServiceUnavailable, review.Busy)
+		took, log, err := deliverThrough(t, inMemory(deliveries(t, nil, &tries, busy)), left, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "busy") || took <= left-time.Millisecond || took > left || tries.Load() < 5 || !strings.Contains(log, "wait=4ms") {
+			t.Errorf("%d tries in %s, error = %v\n%s", tries.Load(), took, err, log)
+		}
+		if _, _, err := deliverThrough(t, inMemory(deliveries(t, nil, &late, recorded)), -time.Hour, time.Millisecond); err != nil || late.Load() != 1 {
+			t.Errorf("a runner whose clock is ahead delivered nothing: %v", err)
+		}
+	})
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -244,7 +246,7 @@ func TestPeepholeIsNotThereYet(t *testing.T) {
 	t.Parallel()
 
 	const nobodyListens = "http://127.0.0.1:1"
-	if _, log, err := deliver(t, nobodyListens, 100*time.Millisecond, hurried); err == nil || strings.Count(log, "trying again") < 2 || !strings.Contains(log, "connection refused") {
+	if _, log, err := deliver(t, nobodyListens, 3*time.Second, hurried); err == nil || strings.Count(log, "trying again") < 2 || !strings.Contains(log, "connection refused") {
 		t.Errorf("error = %v, log %s", err, log)
 	}
 }

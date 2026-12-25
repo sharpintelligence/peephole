@@ -19,7 +19,11 @@ func TestRenderActions(t *testing.T) {
 		names = append(names, fmt.Sprintf("n%d", number))
 	}
 	tools := facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools", NewDigest: "new", Action: &facts.ActionChange{
-		Branch: "main", Loads: []string{"x/y@v1` @maintainer"}, Movable: []string{"x/y@v1"}, Differences: []facts.ActionDifference{{Kind: facts.ActionFilesChanged, Names: names, Total: 40}},
+		Branch: "main", Loads: []string{"x/y@v1` @maintainer"}, Movable: []string{"x/y@v1"}, Differences: []facts.ActionDifference{
+			{Kind: facts.InputsRepeatDefaults, Names: []string{"second` @maintainer"}, Total: 1},
+			{Kind: facts.DefaultsNarrowed, Names: []string{"first` @maintainer"}, Total: 1},
+			{Kind: facts.ActionFilesChanged, Names: names, Total: 40},
+		},
 	}}
 	fork := facts.Update{Datasource: facts.GitHubActions, Package: "acme/fork", NewDigest: "evil", Action: &facts.ActionChange{}}
 	scan := func(update facts.Update, unscanned string) facts.UpdateAdvisories {
@@ -31,7 +35,9 @@ func TestRenderActions(t *testing.T) {
 	}
 	text := comment.Render(policy.Decision{}, snapshot).Numbered(1)
 	for _, want := range []string{
-		"- `acme/tools`, commit `new` on branch `main`\n  - 40 files of its repository differ: `n0`, ", "`n11`, 28 more\n",
+		"- `acme/tools`, commit `new` on branch `main`\n  - 1 new inputs default to what another input was handed before, or to nothing: `second' @maintainer`\n",
+		"  - 1 inputs default to what they did before, or to nothing: `first' @maintainer`\n",
+		"  - 40 files of its repository differ: `n0`, ", "`n11`, 28 more\n",
 		"  - it runs 1 other actions or images, 1 of them not pinned to their content: `x/y@v1' @maintainer`\n", "- `acme/fork`, commit `evil` not found on a branch\n",
 		"- `acme/tools`: 0 fixed, 0 unchanged, 1 new: `GHSA-1 in acme/tools (low, fix unknown)`\n", "- `acme/fork` was not looked up: `no answer`\n",
 	} {

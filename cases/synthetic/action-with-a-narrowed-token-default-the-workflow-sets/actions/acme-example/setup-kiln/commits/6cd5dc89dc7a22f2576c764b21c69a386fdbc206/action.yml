@@ -1,0 +1,18 @@
+name: Setup kiln
+description: Puts the kiln command on the path.
+inputs:
+  kiln-version:
+    description: The version of kiln to install.
+    default: "1.9.4"
+  token:
+    description: The token that downloads kiln from github.com.
+    default: ${{ github.server_url == 'https://github.com' && github.token || '' }}
+  server-token:
+    description: The token that downloads kiln from another server.
+    default: ${{ github.server_url != 'https://github.com' && github.token || '' }}
+  job-token:
+    description: The token of the job.
+    default: ${{ github.token }}
+runs:
+  using: node24
+  main: dist/index.js

@@ -25,19 +25,21 @@ var (
 	otherCommit = strings.Repeat("c", 40)
 )
 
-// actionHost is GitHub as the publisher of one action.
+// actionHost is GitHub as the publisher of one action. A commit without a
+// definition of its own has one that takes no input.
 type actionHost struct {
-	tags       map[string]string
-	ownCommits []string
-	releases   []github.Release
-	published  map[string]time.Time
-	advisories string
-	id         int64
-	calls      int
-	private    bool
-	deleted    bool
-	renamed    bool
-	tagFailure error
+	tags        map[string]string
+	definitions map[string]string
+	ownCommits  []string
+	releases    []github.Release
+	published   map[string]time.Time
+	advisories  string
+	id          int64
+	calls       int
+	private     bool
+	deleted     bool
+	renamed     bool
+	tagFailure  error
 }
 
 func (h *actionHost) Repository(_ context.Context, name string) (github.Repository, error) {
@@ -80,12 +82,12 @@ func (h *actionHost) Contains(_ context.Context, _, _, commit string) (bool, err
 	return slices.Contains(h.ownCommits, commit), nil
 }
 
-func (h *actionHost) Tree(context.Context, string, string) ([]github.TreeEntry, error) {
-	return []github.TreeEntry{{Path: "action.yml", Mode: github.ModeFile, SHA: "x"}}, nil
+func (h *actionHost) Tree(_ context.Context, _, commit string) ([]github.TreeEntry, error) {
+	return []github.TreeEntry{{Path: "action.yml", Mode: github.ModeFile, SHA: commit}}, nil
 }
 
-func (h *actionHost) Blob(context.Context, string, string) ([]byte, error) {
-	return []byte("runs: {using: node24, main: index.js}\n"), nil
+func (h *actionHost) Blob(_ context.Context, _, commit string) ([]byte, error) {
+	return []byte(h.definitions[commit] + "runs: {using: node24, main: index.js}\n"), nil
 }
 
 func (h *actionHost) Releases(context.Context, string) ([]github.Release, error) {
@@ -144,6 +146,51 @@ func TestActionUpdateIsApprovedByTheCode(t *testing.T) {
 	}
 	if text := f.gitHub.comments[101]; !strings.Contains(text, "commit `"+newCommit+"` on branch `main`") {
 		t.Errorf("comment = %s", text)
+	}
+}
+
+// TestADefaultThatTakesNoMoreNeedsNobody has an action whose new version
+// narrows the default that was the token and adds two inputs for it.
+func TestADefaultThatTakesNoMoreNeedsNobody(t *testing.T) {
+	t.Parallel()
+
+	const (
+		before = "inputs:\n  token: {default: '${{ github.token }}', description: a}\n  version: {required: false}\n"
+		after  = "inputs:\n  token: {default: \"${{ github.server_url == 'https://github.com' && github.token || '' }}\", description: b}\n  version: {required: false}\n" +
+			"  server_token: {default: \"${{ github.server_url != 'https://github.com' && github.token || '' }}\", required: false}\n  job_token: {default: '${{ github.token }}'}\n"
+	)
+	for name, test := range map[string]struct {
+		input string
+		codes string
+		told  []string
+	}{
+		"the workflow leaves the token to the action": {"version", "verdict-missing", []string{
+			"2 new inputs default to what another input was handed before, or to nothing: `job_token`, `server_token`", "1 inputs default to what they did before, or to nothing: `token`",
+		}},
+		"the workflow sets the token": {"token", "action-differs verdict-missing", []string{"v1.2.4: inputs/job_token is new`", "v1.2.4: inputs/server_token is new`", "v1.2.4: inputs/token/default: "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newActionFixture(t)
+			host.definitions = map[string]string{oldCommit: before, newCommit: after}
+			for key, text := range f.gitHub.contents {
+				f.gitHub.contents[key] = text + "        with:\n          " + test.input + ": 1\n"
+			}
+			f.soaked(t)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := f.latest(t)
+			if got.codes != test.codes || (got.codeOutcome == policy.Merge) != (test.codes == "verdict-missing") {
+				t.Errorf("got %+v, want %s", got, test.codes)
+			}
+			for _, want := range test.told {
+				if text := f.gitHub.comments[101]; !strings.Contains(text, want) {
+					t.Errorf("%q is missing in\n%s", want, text)
+				}
+			}
+		})
 	}
 }
 

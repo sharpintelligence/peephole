@@ -56,6 +56,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Have the runner compute the defaults that count as the token or nothing
+        env:
+          JUDGED_TOKEN_IS_SET: ${{ github.token != '' }}
+          JUDGED_ON_GITHUB_IS_TOKEN: ${{ (github.server_url == 'https://github.com' && github.token || '') == github.token }}
+          JUDGED_ELSEWHERE_IS_NOTHING: ${{ (github.server_url != 'https://github.com' && github.token || '') == '' }}
+        run: |
+          for name in "${!JUDGED_@}"; do
+            echo "$name: ${!name}"
+            [ "${!name}" = true ] || exit 1
+          done
       - name: Start Postgres
         run: |
           docker run -d --name postgres \

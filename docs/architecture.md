@@ -287,7 +287,7 @@ A workflow runs with the token and the secrets of the repository, and an action 
 - uses: acme/tools@138657d3802327733c2c415677eb495ff96a46ca # v1.2.4
 ```
 
-The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`. A workflow may have no anchor, alias or merge key at all, also not where other files may. These need a person: reusable workflows, local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step with a key peephole does not know, `action.yml` files in your repository, and any other file in `.github`.
+The same rule as for images applies: both versions of the file are read in full, and the old text with the new hashes and versions put in must be the new text exactly. A changed permission, input, trigger, script or space needs a person. This covers the files directly in `.github/workflows`. A workflow may have no anchor, alias or merge key at all, also not where other files may. These need a person: reusable workflows, local actions (`./`), `docker://` images, a tag or branch in place of a hash, a comment that holds more than the version, a step with a key peephole does not know, a `with` that is not a list of names with values, `action.yml` files in your repository, and any other file in `.github`.
 
 **The version must be a full one**, such as `v1.2.4`. Tags such as `v4` or `v4.1` are moved to each new release by design, so they say nothing about order.
 
@@ -309,13 +309,28 @@ The soak starts when the commit was first known, or at the date of the GitHub re
 **What changed in the action.** peephole compares its definition, `action.yml`, at both commits, value by value. It does not ask what a difference means, because the text of a definition can say one thing in many ways. Any difference needs a person and is listed with the reason `action-differs`: an input, a default, an output, the runtime, a step, a name, and an action inside that is not pinned as described [below](#pins-inside-a-composite-action). Only this may differ:
 
 - the description of the action, or of an input or output that both versions declare,
-- new inputs of an action that runs on Node.js before and after, if nothing else differs. Such an input must be optional, have a plain name (letters, digits, `-` and `_`) and no `${{` in its default. The variable a runner makes of its name must not be the one of another input, or of anything your workflow sets,
+- new inputs of an action that runs on Node.js before and after, if nothing else differs. Such an input must be optional and have a plain name (letters, digits, `-` and `_`). The variable a runner makes of its name must not be the one of another input, or of anything your workflow sets. Its default has no `${{`, or it is one the old version was handed already, as described below,
+- the default of an input of such an action, if it was the token and became one of two listed texts, as described below,
 - the version of the action where `runs.main`, `pre`, `post` or `image` names its own file, or its own image on `ghcr.io` under the same owner,
 - the commit of an action that a composite action pins in one of its own steps, if that pin is checked as an update of its own.
 
 A new input of a Docker or composite action always needs a person, because the image or a step may already read it. An image that is built from a Dockerfile needs the same Dockerfile. The reason is `action-unreadable` if the definition is missing, not a plain file or not plain YAML, if there is an `action.yml` as well as an `action.yaml`, or if a `.gitattributes` uses `export-ignore` or `export-subst`. A runner downloads an archive, which can then have other files than the commit.
 
 As a consequence, actions that name the version of the tool they install as a default always need a person.
+
+**A default that a runner computes.** A default with `${{` is computed by the runner from what it knows about the workflow, and `${{ github.token }}` is the token itself. A new input with such a default would take something from your workflow without a line of it changing. peephole does not read what such a text means. It compares it with what the old version was handed:
+
+- **The same text as before.** A new input may have exactly the default that the old version had for another input, if no step of your workflow sets that other input. A runner computes all defaults of one step from the same things, so the program gets a second copy of a value it had already.
+- **The token, or nothing.** Where the old default was exactly `${{ github.token }}`, two texts count as no more than it, because a runner makes the token or an empty text of each:
+
+  ```text
+  ${{ github.server_url == 'https://github.com' && github.token || '' }}
+  ${{ github.server_url != 'https://github.com' && github.token || '' }}
+  ```
+
+  A new input may have one of them under the same conditions. An input that both versions declare may change its own default from `${{ github.token }}` to one of them, whether or not your workflow sets it. The texts are compared letter by letter. Another space, quote, host or operator needs a person, and so does the way back to `${{ github.token }}`. What the program does with an empty value is not looked at.
+
+For a new input, the other input must be one that both versions declare, with a plain name and a variable that no other input of the old version shares, so that it is known what the old version got. The change must name at least one step that uses the action, and no such step may set that input. **A workflow that sets it, also to the same token, needs a person**: peephole knows which names a step sets and not their values. All conditions for a new input above still hold. An input with a changed default needs a plain name and a variable of its own in both versions. A Docker, composite or inner action never gets any of this, and if anything else differs, these inputs are differences too. Why texts are compared and not read is recorded in [ADR 0015](decisions/0015-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md).
 
 ### Pins inside a composite action
 
@@ -343,7 +358,7 @@ An inner action is never allowed a new input: any difference in its own definiti
 
 If two updated actions move the same inner pin, it is one update, listed inside the first of them. If a step of your workflow moves it too, it is the update of that step. Either way the update counts for every workflow that reaches the pin: its rule must allow the workflows of each action that moves it, together with the workflows that name it. No file of your repository names an inner action, so nothing is searched for its old version, and a merge of it is not remembered as [a merge of that update](merging.md): another action can bring the same pin again.
 
-A reviewer gets as facts: the new inputs, what each workflow sets, for an action inside another the step that runs it, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
+A reviewer gets as facts: the new inputs, apart from them the new inputs whose default repeats what another input was handed before or is the token or nothing, the inputs whose default became the token or nothing, what each workflow sets, for an action inside another the step that runs it, permissions the documentation did not name before, the files that differ, and the other actions and images the definition names, with those that are not pinned to their content and can change at any time. Release notes come from the action's own repository.
 
 **Known vulnerabilities** come from GitHub's global advisory database. peephole downloads all its entries about actions and searches them locally, so GitHub is not told which ones you use. It also asks which repository each listed name leads to today, so an entry under an earlier name of an action counts. A new entry of any severity holds the update, because an action is one program that runs with a token. A version listed as malware always does. An entry about both versions does not hold, because the update does not make it worse. An entry whose versions cannot be read counts as new. Without an answer the update is held.
 

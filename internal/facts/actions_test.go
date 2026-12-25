@@ -21,6 +21,22 @@ func TestNamesOfActions(t *testing.T) {
 	}
 }
 
+func TestDifferencesOfAnActionAreToldWithoutItsNames(t *testing.T) {
+	t.Parallel()
+
+	for kind, want := range map[facts.ActionDifferenceKind]string{
+		facts.InputsAdded:          "2 inputs are new, and none has to be set",
+		facts.InputsRepeatDefaults: "2 new inputs default to what another input was handed before, or to nothing",
+		facts.DefaultsNarrowed:     "2 inputs default to what they did before, or to nothing",
+		facts.PermissionsNamed:     "its documentation names 2 permissions that it did not name before",
+		facts.ActionFilesChanged:   "2 files of its repository differ",
+	} {
+		if got := (facts.ActionDifference{Kind: kind, Names: []string{"${{ github.token }}"}, Total: 2}).Sentence(); got != want {
+			t.Errorf("%s: %q", kind, got)
+		}
+	}
+}
+
 func TestAnActionInsideAnother(t *testing.T) {
 	t.Parallel()
 

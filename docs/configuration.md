@@ -145,6 +145,11 @@ The database, or whatever answered in its place, returned a record that is in it
 
 The `ERROR` record is logged once for each key and each version asked for, with the record that came back in `proof`. After 16 versions since the start, one record with the message `further records of another version are not logged` follows, and the warnings of later ones end in `the log has the proof of earlier ones only`.
 
+1. Keep the log records with the proof.
+2. Rule out a cause of your own: something between peephole and the checksum database that answers one address with the content of another, such as a cache.
+3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).
+4. Until the cause is known, consider what else that database tells peephole. Other Go updates still merge on its word; a rule with `datasources: [go]` that you take out stops them.
+
 #### When the Go vulnerability database went back
 
 The table `vulnerability_database_states` holds the time of the last change of the [Go vulnerability database](architecture.md#go-modules) in the newest state that peephole has used. The time only moves forward. If the database gives an earlier one, every Go update is held with the reason `the Go vulnerability database is older than the one that answered before`, and the warning `facts are incomplete` has both times in `error`.
@@ -162,11 +167,6 @@ DELETE FROM vulnerability_database_states WHERE address = 'https://vuln.go.dev';
 ```
 
 peephole then accepts whatever state the database gives next, as it did at its first start, and an old copy can lack the newest vulnerabilities. No restart is needed.
-
-1. Keep the log records with the proof.
-2. Rule out a cause of your own: something between peephole and the checksum database that answers one address with the content of another, such as a cache.
-3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).
-4. Until the cause is known, consider what else that database tells peephole. Other Go updates still merge on its word; a rule with `datasources: [go]` that you take out stops them.
 
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 

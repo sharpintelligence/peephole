@@ -691,6 +691,10 @@ func TestTheSameCasesAreComparedUnderTwoPolicies(t *testing.T) {
 		}
 		return playWith(t, replay.Options{Policy: rules.Digest(), Label: label}, rehearsals...)
 	}
+	reviewed := func(result replay.Result) replay.Result {
+		result.Runs = 1
+		return result
+	}
 	full, fewer := syntheticPolicy(t), withoutReleaseSources(t)
 	short := func(rules *policy.Policy) string { return strings.TrimPrefix(rules.Digest(), "sha256:")[:12] }
 	for name, test := range map[string]struct {
@@ -712,6 +716,27 @@ func TestTheSameCasesAreComparedUnderTwoPolicies(t *testing.T) {
 			[]replay.Result{under(full, "with sources"), under(fewer, "without")},
 			[]string{"CODE CHECKS WITH SOURCES  CODE CHECKS WITHOUT", replay.AlwaysHold + " with sources", replay.AlwaysHold + " without", "without: the same cases"},
 			[]string{"cannot be compared", short(full), short(fewer)},
+		},
+		"the same label under two policies": {
+			[]replay.Result{reviewed(under(full, "same")), reviewed(under(fewer, "same"))},
+			[]string{
+				"CODE CHECKS SAME " + strings.ToUpper(short(full)) + "  CODE CHECKS SAME " + strings.ToUpper(short(fewer)),
+				"  SAME " + strings.ToUpper(short(full)) + "  SAME " + strings.ToUpper(short(fewer)) + "\n",
+				"\nsame " + short(full) + "  ", "\nsame " + short(fewer) + "  ",
+				replay.AlwaysHold + " same " + short(full), replay.AlwaysHold + " same " + short(fewer),
+				"same " + short(fewer) + ": the same cases as the first result under another policy.",
+			},
+			[]string{"cannot be compared", "CODE CHECKS SAME  ", replay.AlwaysHold + " same  "},
+		},
+		"two labels under one policy and one of them under another": {
+			[]replay.Result{reviewed(under(full, "same")), reviewed(under(full, "other")), reviewed(under(fewer, "same"))},
+			[]string{
+				"CODE CHECKS SAME " + strings.ToUpper(short(full)) + "  CODE CHECKS SAME " + strings.ToUpper(short(fewer)),
+				"  SAME " + strings.ToUpper(short(full)) + "  OTHER  SAME " + strings.ToUpper(short(fewer)) + "\n",
+				replay.AlwaysHold + " same " + short(fewer),
+				"same " + short(fewer) + ": the same cases as the first result under another policy.",
+			},
+			[]string{"cannot be compared", "CODE CHECKS OTHER", "other " + short(full)},
 		},
 		"the same policy twice": {
 			[]replay.Result{under(full, ""), under(full, "again")},

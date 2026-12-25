@@ -37,6 +37,10 @@ func (r *Result) policyName() string {
 	if name := safetext.Line(r.Label, maxLabelLength); name != "" {
 		return name
 	}
+	return r.digestName()
+}
+
+func (r *Result) digestName() string {
 	_, digest, found := strings.Cut(r.Policy, ":")
 	if !found {
 		digest = r.Policy
@@ -48,6 +52,32 @@ func (r *Result) policyName() string {
 		return notApplicable
 	}
 	return digest
+}
+
+// distinct adds the start of the digest of its policy to each name that a
+// result under another policy has too.
+func distinct(names []string, results []Result) []string {
+	told := make([]string, len(names))
+	for index, name := range names {
+		told[index] = name
+		digest := results[index].digestName()
+		shared := false
+		for other, result := range results {
+			shared = shared || names[other] == name && result.Policy != results[index].Policy
+		}
+		if shared && name != digest {
+			told[index] = name + " " + digest
+		}
+	}
+	return told
+}
+
+func namesOf(results []Result) []string {
+	names := make([]string, len(results))
+	for index := range results {
+		names[index] = results[index].name()
+	}
+	return distinct(names, results)
 }
 
 func (r *Result) sameCasesAs(other Result) bool {
@@ -72,8 +102,12 @@ func policiesOf(results []Result) []underPolicy {
 		}
 	}
 	if len(found) > 1 {
+		names, results := make([]string, len(found)), make([]Result, len(found))
 		for index := range found {
-			found[index].suffix = " " + found[index].result.policyName()
+			names[index], results[index] = found[index].result.policyName(), found[index].result
+		}
+		for index, name := range distinct(names, results) {
+			found[index].suffix = " " + name
 		}
 	}
 	return found
@@ -117,9 +151,9 @@ func writeCases(text *strings.Builder, results []Result, policies []underPolicy)
 	for _, policy := range policies {
 		header = append(header, "CODE CHECKS"+strings.ToUpper(policy.suffix))
 	}
-	for _, result := range results {
-		if result.Runs > 0 {
-			header = append(header, strings.ToUpper(result.name()))
+	for index, name := range namesOf(results) {
+		if results[index].Runs > 0 {
+			header = append(header, strings.ToUpper(name))
 		}
 	}
 	writeRow(table, header)
@@ -229,9 +263,9 @@ func rowsOf(results []Result, policies []underPolicy) []scored {
 			rows = append(rows, scored{name: known.Name + policy.suffix, runs: 1, scores: known.Scores, baseline: true})
 		}
 	}
-	for _, result := range results {
-		if result.Runs > 0 {
-			rows = append(rows, scored{name: result.name(), runs: result.Runs, scores: result.Scores})
+	for index, name := range namesOf(results) {
+		if result := results[index]; result.Runs > 0 {
+			rows = append(rows, scored{name: name, runs: result.Runs, scores: result.Scores})
 		}
 	}
 	return rows
@@ -295,8 +329,9 @@ func (r *Result) namesWhere(has func(CaseResult) bool) []string {
 func notes(results []Result) []string {
 	var found []string
 	first := results[0]
-	for _, result := range results {
-		name := result.name()
+	names := namesOf(results)
+	for index, result := range results {
+		name := names[index]
 		if !result.Finished {
 			found = append(found, name+": stopped early. TOGETHER counts only the rounds in which every case was reviewed.")
 		}

@@ -63,7 +63,8 @@ func (h hidden) isLeftBy(line string) bool {
 
 func (h hidden) endsWith(line string) bool {
 	if h.marks == commentBegins {
-		return strings.Contains(line, commentEnds)
+		end := strings.LastIndex(line, commentEnds)
+		return end >= 0 && !strings.Contains(line[end:], commentBegins)
 	}
 	text := strings.TrimLeft(line, " ")
 	if h.quoted {

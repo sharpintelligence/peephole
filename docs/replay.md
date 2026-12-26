@@ -234,7 +234,7 @@ Record exactly what is asked for. A file or a version in `sums` that nothing ask
 
 An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
 
-`cases/synthetic` has cases whose names start with `module-`. Copy one to start. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
+[`capture`](#capture-a-change-of-go-modules) records these files from a real pull request. To write a case by hand, copy one of `cases/synthetic` whose name starts with `module-`. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
 
 **A replay does not show that the hashes in `go/sums` are those of the real checksum database.** The checksum database of a replay is a log of the recorded hashes, signed with a key that is made for that replay and kept nowhere. peephole verifies it exactly as it verifies the real one, so the replay shows what peephole does with these hashes, and nothing about where they come from.
 
@@ -363,17 +363,34 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 - The base is the commit the branch started from, not a later one.
 - Release notes that may have been touched later are left out, because GitHub does not show the earlier text.
 - The releases and tags of a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server) are left out altogether, and the server is not asked: it does not say when notes were last changed. `gaps` names the source. Add its releases to `release_notes` and its other tags to `bare_tags` as they were then.
-- Each tag counts as seen with the pinned digest from the push until then, if it still serves it today.
+- Each version counts as seen with the pinned digest from the push until then, if it still serves it today.
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
 
-What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private today was private then.
+What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, a source repository that is private today was private then, and the Go vulnerability database last changed when its newest entry that is unchanged since did.
 
-`capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules). The same holds for a rule for `pypi` and a pull request that changes a `uv.lock` file: write the case [by hand](#python-lock-files).
+### Capture a change of Go modules
+
+If the policy has a rule for Go modules in the repository and the pull request changes `go.mod` or `go.sum`, `capture` also asks `proxy.golang.org`, `sum.golang.org` and `vuln.go.dev`, and writes the directory [`go`](#go-modules) with what they served as of the moment:
+
+- A `go.mod` file and the hashes of a version never change, so they are recorded as they are today, checked against the public checksum database.
+- `list` leaves out every version whose publisher dated it later, and a gap names them. When the proxy first had a version nobody says, only the date its publisher wrote, and a gap says that too.
+- `@latest` of a module without a tagged version is recorded as it is today, unless that version is dated later. Then the version the change moves to stands in, with a gap.
+- The list of modules with vulnerabilities is cut down to the modules the change moves, and to the module of the newest entry if that is another one. Entries that were published later are left out. So is one that was published before and changed later, because the database does not say what it said before: a gap names it, and without it the replay does not see that vulnerability. `db.json` gets the date of the newest entry that is left.
+
+It stops and leaves no case if a service does not answer, does not have something it is asked for, or if the publisher dated the version the change moves to after the moment, because a case cannot hold that. It also stops for a pull request on another GitHub than github.com if a module that moves has a path on `github.com`.
+
+**The names of the modules in the graph are sent to these services**, except the modules of the repository's owner and names that the public internet does not have. `capture` does not read [`go.private_modules`](configuration.md#configyaml), so name every other private module with `--private-module`. It takes one pattern as in `go.private_modules` and can be repeated. No service is asked about a module that matches. If the graph has one that only the pattern keeps private, `capture` stops and leaves no case, because a replay does not know the pattern.
+
+### What capture refuses
+
+`capture` cannot record a change of a `uv.lock` file if the policy has a rule for `pypi` in the repository. It stops before it writes anything. Write such a case [by hand](#python-lock-files).
 
 `capture` cannot record a change of a workflow whose actions the policy allows either. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
 
-`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
+### Scans and privacy
+
+`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. A change of Go modules alone needs none. Without it the code checks hold any other update for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
 
 A case holds a copy of the whole repository, with its names and its encrypted secrets. Keep it as private as the repository.
 

@@ -155,10 +155,14 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	return answered(request, content), nil
+}
+
+func answered(request *http.Request, content []byte) *http.Response {
 	return &http.Response{
 		Status: http.StatusText(http.StatusOK), StatusCode: http.StatusOK, Proto: request.Proto, ProtoMajor: request.ProtoMajor, ProtoMinor: request.ProtoMinor,
 		Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(content)), ContentLength: int64(len(content)), Request: request,
-	}, nil
+	}
 }
 
 // signed returns what the checksum log answers. The log is made for tests

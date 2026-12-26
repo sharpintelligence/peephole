@@ -223,6 +223,7 @@ func TestValidateRules(t *testing.T) {
 		"a file outside":   {File: "../x.yml", Version: "v", Checksums: map[string]string{"s": grypeTemplate}},
 		"an absolute file": {File: "/x.yml", Version: "v", Checksums: map[string]string{"s": grypeTemplate}},
 		"not YAML":         {File: "Dockerfile", Version: "v", Checksums: map[string]string{"s": grypeTemplate}},
+		"YAML in capitals": {File: "x.YML", Version: "v", Checksums: map[string]string{"s": grypeTemplate}},
 		"no version":       {File: "x.yml", Checksums: map[string]string{"s": grypeTemplate}},
 		"no checksums":     {File: "x.yml", Version: "v"},
 		"a bad key":        {File: "x.yml", Version: "v", Checksums: map[string]string{"a..b": grypeTemplate}},

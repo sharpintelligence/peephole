@@ -271,48 +271,81 @@ func TestAModuleCaseShowsWhatTheServicesSaid(t *testing.T) {
 // repository of the case, with the proxy of the case and nothing else. It has
 // to select the version each update moves to, and to find in go.sum the hash
 // of every go.mod file it reads, so the cases describe builds that exist.
-// Where the case lists a path of the proxy as absent, the go command has to
-// fail for want of exactly that path.
+// Where the case lists a .mod or .info file of the proxy as absent, the go
+// command has to fail for want of one of those it lists.
 func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 	t.Parallel()
 
 	judged := 0
 	for _, rehearsal := range synthetic(t) {
-		proxy, err := filepath.Abs(filepath.Join(syntheticCases, rehearsal.Case.Name, "go/proxy"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		directory := filepath.Join(syntheticCases, rehearsal.Case.Name)
 		moves := slices.ContainsFunc(rehearsal.Snapshot.Updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
-		absent := slices.DeleteFunc(slices.Concat(rehearsal.Case.NotFound, rehearsal.Case.NoAnswer), func(path string) bool { return !strings.HasPrefix(path, "go/proxy/") })
-		if _, err := os.Stat(proxy); err != nil || !moves && len(absent) == 0 {
+		if _, err := os.Stat(filepath.Join(directory, "go/proxy")); err != nil || !moves && len(filesTheGoCommandMisses(rehearsal)) == 0 {
 			continue
 		}
 		judged++
 		t.Run(rehearsal.Case.Name, func(t *testing.T) {
 			t.Parallel()
-
-			selected, err := selectedBy(t, filepath.Join(syntheticCases, rehearsal.Case.Name, "files"), proxy)
-			if len(absent) > 0 {
-				if err == nil || !slices.ContainsFunc(absent, func(path string) bool { return strings.Contains(err.Error(), path) }) {
-					t.Errorf("the go command does without %v: %v", absent, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, update := range rehearsal.Snapshot.Updates {
-				if update.Datasource == facts.Go && selected[update.Package] != update.NewVersion {
-					t.Errorf("the go command selects %s %s, and the replay says %s", update.Package, selected[update.Package], update.NewVersion)
-				}
-			}
-			if len(selected) == 0 {
-				t.Error("the go command selects no module")
-			}
+			judgeWithTheGoCommand(t, rehearsal, directory)
 		})
 	}
 	if judged == 0 {
 		t.Error("no synthetic case records a module proxy")
+	}
+}
+
+// TestTheGoCommandJudgesACaseWithAnAbsenceItDoesNotNotice lists paths as
+// absent that peephole asks for and the go command does not need.
+func TestTheGoCommandJudgesACaseWithAnAbsenceItDoesNotNotice(t *testing.T) {
+	t.Parallel()
+
+	for name, changes := range map[string][]change{
+		"list of versions": {{file: quillFiles + "list"}, listing("not_found", quillFiles+"list")},
+		"latest version":   {noVersions, listing("not_found", latestOfQuill)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, moduleCase)
+			for _, change := range changes {
+				change.apply(t, directory)
+			}
+			judgeWithTheGoCommand(t, rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0], directory)
+		})
+	}
+}
+
+// filesTheGoCommandMisses are the absent files of the proxy that go list -m all
+// reads. It asks for no list of versions and for no latest version.
+func filesTheGoCommandMisses(rehearsal *replay.Rehearsal) []string {
+	return slices.DeleteFunc(slices.Concat(rehearsal.Case.NotFound, rehearsal.Case.NoAnswer), func(path string) bool {
+		return !strings.HasPrefix(path, "go/proxy/") || !strings.HasSuffix(path, ".mod") && !strings.HasSuffix(path, ".info")
+	})
+}
+
+func judgeWithTheGoCommand(t *testing.T, rehearsal *replay.Rehearsal, directory string) {
+	t.Helper()
+	proxy, err := filepath.Abs(filepath.Join(directory, "go/proxy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := selectedBy(t, filepath.Join(directory, "files"), proxy)
+	if missed := filesTheGoCommandMisses(rehearsal); len(missed) > 0 {
+		if err == nil || !slices.ContainsFunc(missed, func(path string) bool { return strings.Contains(err.Error(), path) }) {
+			t.Errorf("the go command does without %v: %v", missed, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range rehearsal.Snapshot.Updates {
+		if update.Datasource == facts.Go && selected[update.Package] != update.NewVersion {
+			t.Errorf("the go command selects %s %s, and the replay says %s", update.Package, selected[update.Package], update.NewVersion)
+		}
+	}
+	if len(selected) == 0 {
+		t.Error("the go command selects no module")
 	}
 }
 

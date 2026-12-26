@@ -115,7 +115,7 @@ Options A, C and F were chosen. A keeps the code that decides inside the replay 
 
 ## Consequences
 
-A change of Go modules can be replayed, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a module that another one raises, a new vulnerability, a hash the checksum database does not confirm, a quick replacement and a retraction.
+A change of Go modules can be replayed, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a module that another one raises, a new vulnerability, a hash the checksum database does not confirm, a quick replacement, a retraction, a version the module proxy does not have and a proxy that does not answer.
 
 A case with modules depends on what production asks. When the module client or the vulnerability search asks for another file, the cases have to be extended.
 

@@ -32,14 +32,22 @@ type leftoverJob struct {
 	confirmed time.Time
 }
 
+// openFix is the pull request of a fix that is open for a commit.
+type openFix struct {
+	carried pinfix.Pull
+	fix     github.ProposedPull
+}
+
 // fixQueue holds at most one waiting job for each pull request, in the order
 // the polls found them, and the leftovers of each repository as its last
-// poll found them. The polls fill it and one worker empties it.
+// poll found them. The polls fill it and one worker empties it. It also keeps
+// which fixes the worker left open, for the comments that the polls write.
 type fixQueue struct {
 	mutex     sync.Mutex
 	waiting   []fixJob
 	running   *fixJob
 	leftovers []leftoverJob
+	proposed  []openFix
 	wake      chan struct{}
 }
 
@@ -97,6 +105,41 @@ func (q *fixQueue) keep(repository string, numbers []int) {
 func (q *fixQueue) drop(repository string) {
 	q.keep(repository, nil)
 	q.leave(repository, nil, time.Time{})
+	q.confirm(repository, nil)
+}
+
+// settle keeps what the worker found for pull, in place of what it found
+// before. Only a fix that is open for the commit of pull counts.
+func (q *fixQueue) settle(pull pinfix.Pull, outcome pinfix.Outcome) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	q.proposed = slices.DeleteFunc(q.proposed, func(known openFix) bool {
+		return known.carried.Number == pull.Number && strings.EqualFold(known.carried.Repository, pull.Repository)
+	})
+	if outcome.Current {
+		q.proposed = append(q.proposed, openFix{carried: pull, fix: outcome.Pull})
+	}
+}
+
+// confirm forgets the proposed fixes of a repository that are not in open,
+// which has the number of the carried pull request by that of the fix.
+func (q *fixQueue) confirm(repository string, open map[int]int) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	q.proposed = slices.DeleteFunc(q.proposed, func(known openFix) bool {
+		return strings.EqualFold(known.carried.Repository, repository) && open[known.fix.Number] != known.carried.Number
+	})
+}
+
+func (q *fixQueue) proposedFor(subject facts.Subject) (github.ProposedPull, bool) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	for _, known := range q.proposed {
+		if known.carried.Number == subject.Number && known.carried.HeadSHA == subject.HeadSHA && strings.EqualFold(known.carried.Repository, subject.Repository) {
+			return known.fix, true
+		}
+	}
+	return github.ProposedPull{}, false
 }
 
 func (q *fixQueue) nextLeftover() (leftoverJob, bool) {
@@ -160,6 +203,28 @@ func (c *Controller) proposeQueued(ctx context.Context) {
 	}
 }
 
+// carries returns the number of the pull request that a listed one carries,
+// if that is a fix in the repository itself which peephole looks after.
+func (c *Controller) carries(repository string, listed github.PullRequest) (int, bool) {
+	carried, isFix := c.options.Fixes.Carried(listed.HeadBranch, listed.Description)
+	return carried, isFix && strings.EqualFold(listed.HeadRepository, repository)
+}
+
+// confirmFixes forgets each proposed fix that the listing of a poll does not
+// have, so that no comment links a fix that a person closed or took over.
+func (c *Controller) confirmFixes(repository string, listed []github.PullRequest) {
+	if !c.fixes(repository) {
+		return
+	}
+	open := map[int]int{}
+	for _, pull := range listed {
+		if carried, isFix := c.carries(repository, pull); isFix {
+			open[pull.Number] = carried
+		}
+	}
+	c.fixQueue.confirm(repository, open)
+}
+
 // queueLeftovers asks for the end of each open fix in the listing of a poll
 // that carries a pull request which is not among the bot's open ones. It
 // reads nothing and waits for nothing.
@@ -169,8 +234,7 @@ func (c *Controller) queueLeftovers(repository string, listed []github.PullReque
 	}
 	var found []pinfix.Leftover
 	for _, pull := range listed {
-		carried, isFix := c.options.Fixes.Carried(pull.HeadBranch, pull.Description)
-		if isFix && strings.EqualFold(pull.HeadRepository, repository) && !slices.Contains(open, carried) {
+		if carried, isFix := c.carries(repository, pull); isFix && !slices.Contains(open, carried) {
 			found = append(found, pinfix.Leftover{Repository: repository, Branch: pull.HeadBranch, Number: pull.Number, Carried: carried, Description: pull.Description})
 		}
 	}
@@ -232,7 +296,8 @@ func (c *Controller) retire(ctx context.Context, job leftoverJob) {
 	}
 }
 
-// propose writes the fix for one job. A fix that fails is logged and stops
+// propose writes the fix for one job and keeps whether one is open for its
+// commit, which the next poll says in its comment. A fix that fails is logged and stops
 // nothing else. A job that no poll confirmed for as long as a lease lasts is
 // left out: what was found then may no longer hold, and the next poll that
 // still wants the fix asks again. The limit is on when a fix starts; one
@@ -247,8 +312,12 @@ func (c *Controller) propose(ctx context.Context, job fixJob) {
 	}
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
+	var found pinfix.Outcome
 	err := c.guarded(budget, "propose a fix for", subject, func() error {
 		outcome, err := c.options.Fixes.Propose(budget, pull)
+		if err == nil {
+			found = outcome
+		}
 		if outcome.Pushed != "" || outcome.Opened {
 			c.options.Logger.InfoContext(budget, "proposed a fix", append(described, "fix", outcome.Pull.URL, "commit", outcome.Pushed, "opened", outcome.Opened)...)
 		}
@@ -257,6 +326,7 @@ func (c *Controller) propose(ctx context.Context, job fixJob) {
 		}
 		return err
 	})
+	c.fixQueue.settle(pull, found)
 	if err != nil && ctx.Err() == nil {
 		c.options.Logger.WarnContext(ctx, "no fix proposed", append(described, "transient", pinfix.Transient(err), "error", err)...)
 	}

@@ -151,7 +151,8 @@ func keepNewer(current string, listed []string, release *facts.Release) {
 // keepOtherSuffixes adds the higher releases and the later builds whose suffix
 // has other numbers, behind those of the line, and their lines. A tag of two
 // numbers with a longer release has none, whether it moves with that or is
-// apart from it, and a tag of two numbers that the list shows to move is none.
+// apart from it, and neither has one that ends another tag behind a version. A
+// tag of two numbers that the list shows to move in one of these ways is none.
 func keepOtherSuffixes(current string, listed []string, release *facts.Release) {
 	if !release.TagsListed {
 		return
@@ -168,10 +169,11 @@ func keepOtherSuffixes(current string, listed []string, release *facts.Release) 
 }
 
 // tellApart settles what the list cannot: whether a tag of two numbers moves
-// with the highest tag that has one number more. It does if both serve the
-// same content. Otherwise that tag, the others like it and the higher releases
-// of the line are newer. A list that names a tag the registry does not serve
-// is not complete, and content that cannot be compared says nothing.
+// with the highest tag that has one number more or, if there is none, with the
+// highest that has two numbers more or more. It does if both serve the same
+// content. Otherwise the higher releases of the line are newer, and so are the
+// tags in the line of the compared tag. A list that names a tag the registry
+// does not serve is not complete, and content that cannot be compared says nothing.
 func (m *manifestReader) tellApart(ctx context.Context, current string, listed []string, release *facts.Release) error {
 	longer := version.LongerRelease(current, listed)
 	if !release.TagsListed || longer == "" {

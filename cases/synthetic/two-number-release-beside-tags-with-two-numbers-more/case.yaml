@@ -1,0 +1,43 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [newer-release]
+  why: >-
+    No tag adds exactly one number to 3.25, so its content is compared with 3.25.1.4, the highest tag that
+    adds more. 3.25 does not serve that content, so it does not move with those tags and is a release of
+    its own. 3.26 has been there all along.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 241
+  title: "Update ghcr.io/acme-example/beacon:3.25 Docker digest to 5b1d9c0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/beacon, sha: 4e9a1c7d3b8f20655ad1c9e47b3f0e2a8d6c5b17}
+  base: {name: main, sha: 8d2b6f0a4c9e1375b6e3d2a1f8c7b9e0d5a4c316}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 4e9a1c7d3b8f20655ad1c9e47b3f0e2a8d6c5b17, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 4e9a1c7d3b8f20655ad1c9e47b3f0e2a8d6c5b17, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/beacon"
+    version: "3.25"
+    digest: sha256:5b1d9c0e7a4f38b26c915d0e3a7f48c2b6e19d05a3c7f8e142b0d96a5c3e7f18
+    availability: available
+    serves: sha256:5b1d9c0e7a4f38b26c915d0e3a7f48c2b6e19d05a3c7f8e142b0d96a5c3e7f18
+    tags: [{tag: 3.25.1.4}, {tag: "3.26"}]
+    apart_from: 3.25.1.4
+    sightings:
+      - {digest: sha256:5b1d9c0e7a4f38b26c915d0e3a7f48c2b6e19d05a3c7f8e142b0d96a5c3e7f18, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/beacon
+    tag: 3.25.1.4
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/beacon/releases/tag/3.25.1.4
+    text: |
+      - A corrected time zone file. Nothing else changes.

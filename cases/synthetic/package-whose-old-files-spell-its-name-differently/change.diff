@@ -1,0 +1,17 @@
+diff --git a/services/api/uv.lock b/services/api/uv.lock
+index b68fa85..e37e05b 100644
+--- a/services/api/uv.lock
++++ b/services/api/uv.lock
+@@ -63,9 +63,9 @@ wheels = [
+ 
+ [[package]]
+ name = "acme-example-spelt"
+-version = "1.0.0"
++version = "1.1.0"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/Acme.Example_Spelt-1.0.0.tar.gz", hash = "sha256:9da2563d902937768ed7569558d5ab8d92076e47692f260f965fa4387045dacd", size = 1140, upload-time = "2026-01-14T10:00:00Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/acme_example_spelt-1.1.0.tar.gz", hash = "sha256:a00ef769a66e238a583a78812fdbe69a32505b1ce3c2cc55ca132d1c5bc56f82", size = 1140, upload-time = "2026-03-08T10:00:00Z" }
+ wheels = [
+-    { url = "https://files.pythonhosted.org/packages/Acme.Example_Spelt-1.0.0-py3-none-any.whl", hash = "sha256:930179ed511a047010e6d28b09a2eda7f5e6013f5085486493dc86416eae899f", size = 937, upload-time = "2026-01-14T10:00:00Z" },
++    { url = "https://files.pythonhosted.org/packages/acme_example_spelt-1.1.0-py3-none-any.whl", hash = "sha256:f10dc19c695e721e0cae68c698d9f1d9eaeb1fbf1edd4f4f5e6f99fc515b1421", size = 937, upload-time = "2026-03-08T10:00:00Z" },
+ ]

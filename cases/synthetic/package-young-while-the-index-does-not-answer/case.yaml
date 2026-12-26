@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [registry-unreachable, soaking]
+  why: >-
+    pypi.org received the files yesterday and does not answer when it is asked for the list of versions, so
+    nobody knows whether a later one replaced this. The update waits until pypi.org answers.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 319
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 813c7249a4e162e5cf8384b40a897db0204da16c}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 813c7249a4e162e5cf8384b40a897db0204da16c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 813c7249a4e162e5cf8384b40a897db0204da16c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+no_answer:
+  - pypi/index/acme-example-glob.json

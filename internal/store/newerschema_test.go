@@ -175,20 +175,26 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 	}
 }
 
-// TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
-// shown line of a document as a source.
-func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
+// TestABuildThatKnowsLessAboutHeadingsStops has the last build that accepts any
+// shown line of a document as a source, and the last one that repeats only the
+// nearest heading in a part.
+func TestABuildThatKnowsLessAboutHeadingsStops(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutHeadings = 18
-	d, databaseURL := openDesk(t)
-	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(earlier.Close)
-	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
-		t.Fatalf("error = %v", err)
+	for name, newestMigration := range map[string]int{"takes a heading for proof": 18, "knows no levels": 26} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d, databaseURL := openDesk(t)
+			earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(earlier.Close)
+			if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+				t.Fatalf("error = %v", err)
+			}
+		})
 	}
 }
 

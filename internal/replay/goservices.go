@@ -66,9 +66,10 @@ var errNoNetwork = errors.New("a replay reaches no network")
 // The proxy, the vulnerability database and pypi.org serve their files byte
 // for byte. The checksum
 // database is a log of the recorded hashes that is signed with a key made for
-// this one replay, so the client verifies it like the real one. Nothing else
-// is answered, and nothing that is not recorded exists or is missing: asking
-// for it fails.
+// this one replay, so the client verifies it like the real one. What the case
+// lists in NotFound is answered with that status, and what it lists in NoAnswer
+// fails like a broken connection. Nothing else is answered: a path that is
+// neither recorded nor listed fails too, and the case lacks it.
 type goServices struct {
 	answers *playback
 	log     http.Handler
@@ -129,10 +130,20 @@ func (s *goServices) file(directory, name string) ([]byte, error) {
 	return []byte(content), nil
 }
 
-// RoundTrip implements http.RoundTripper. An answer other than the recorded
-// content is an error and never a status, because the clients take some
-// statuses for a fact about a module.
+// RoundTrip implements http.RoundTripper. Only a path that the case lists as
+// not found gets a status other than 200, because the clients take that one for
+// a fact about a module or package.
 func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
+	if path, named := pathInCase(request); named {
+		switch recorded := s.answers.recorded; {
+		case slices.Contains(recorded.NotFound, path):
+			s.answers.used[path] = true
+			return answeredWith(request, http.StatusNotFound, nil), nil
+		case slices.Contains(recorded.NoAnswer, path):
+			s.answers.used[path] = true
+			return nil, fmt.Errorf("%w: %s", errNoAnswer, path)
+		}
+	}
 	var content []byte
 	var err error
 	path := strings.TrimPrefix(request.URL.Path, "/")
@@ -159,8 +170,12 @@ func (s *goServices) RoundTrip(request *http.Request) (*http.Response, error) {
 }
 
 func answered(request *http.Request, content []byte) *http.Response {
+	return answeredWith(request, http.StatusOK, content)
+}
+
+func answeredWith(request *http.Request, status int, content []byte) *http.Response {
 	return &http.Response{
-		Status: http.StatusText(http.StatusOK), StatusCode: http.StatusOK, Proto: request.Proto, ProtoMajor: request.ProtoMajor, ProtoMinor: request.ProtoMinor,
+		Status: http.StatusText(status), StatusCode: status, Proto: request.Proto, ProtoMajor: request.ProtoMajor, ProtoMinor: request.ProtoMinor,
 		Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(content)), ContentLength: int64(len(content)), Request: request,
 	}
 }
@@ -229,7 +244,7 @@ func (p *playback) unasked() []string {
 			unused = append(unused, fmt.Sprintf("nothing asks for the hashes of %s in %s/%s", subject, GoName, sumsName))
 		}
 	}
-	return unused
+	return append(unused, p.unaskedAbsences(GoName)...)
 }
 
 // readServices checks the files below GoName: only the paths the three
@@ -277,7 +292,7 @@ var (
 // that none of the services has.
 func datesIn(name, content string) ([]time.Time, error) {
 	var entries []datedEntry
-	switch id, isEntry := strings.CutPrefix(name, entryDirectory); {
+	switch {
 	case strings.HasPrefix(name, proxyDirectory):
 		return datesInProxy(strings.TrimPrefix(name, proxyDirectory), content)
 	case name == databaseModules:
@@ -288,7 +303,7 @@ func datesIn(name, content string) ([]time.Time, error) {
 		for _, listed := range modules {
 			entries = append(entries, listed.Vulnerabilities...)
 		}
-	case name == databaseState, isEntry && strings.HasSuffix(id, entrySuffix) && !strings.Contains(id, "/"):
+	case name == databaseState, isVulnerability(name):
 		var entry datedEntry
 		if err := json.Unmarshal([]byte(content), &entry); err != nil {
 			return nil, err
@@ -307,36 +322,48 @@ func datesIn(name, content string) ([]time.Time, error) {
 	return dates, nil
 }
 
+func isVulnerability(name string) bool {
+	id, isEntry := strings.CutPrefix(name, entryDirectory)
+	return isEntry && strings.HasSuffix(id, entrySuffix) && !strings.Contains(id, "/")
+}
+
 func datesInProxy(name, content string) ([]time.Time, error) {
+	dated, err := checkProxyPath(name)
+	if err != nil || !dated {
+		return nil, err
+	}
+	return dateOfVersion(content)
+}
+
+// checkProxyPath refuses a path that a module proxy does not have, and reports
+// whether the file there states a date.
+func checkProxyPath(name string) (dated bool, err error) {
 	if escaped, isLatest := strings.CutSuffix(name, latestVersion); isLatest {
 		if _, err := module.UnescapePath(escaped); err != nil {
-			return nil, errStrangeFile
+			return false, errStrangeFile
 		}
-		return dateOfVersion(content)
+		return true, nil
 	}
 	escaped, file, found := strings.Cut(name, versionsDirectory)
 	path, err := module.UnescapePath(escaped)
 	if !found || err != nil {
-		return nil, errStrangeFile
+		return false, errStrangeFile
 	}
 	if file == versionList {
-		return nil, nil
+		return false, nil
 	}
 	escapedVersion, isInfo := strings.CutSuffix(file, infoSuffix)
 	if !isInfo {
 		var isModuleFile bool
 		if escapedVersion, isModuleFile = strings.CutSuffix(file, moduleFileSuffix); !isModuleFile {
-			return nil, errStrangeFile
+			return false, errStrangeFile
 		}
 	}
 	version, err := module.UnescapeVersion(escapedVersion)
 	if err != nil || module.Check(path, version) != nil {
-		return nil, errors.New("is of no version of the module")
+		return false, errors.New("is of no version of the module")
 	}
-	if !isInfo {
-		return nil, nil
-	}
-	return dateOfVersion(content)
+	return isInfo, nil
 }
 
 func dateOfVersion(content string) ([]time.Time, error) {

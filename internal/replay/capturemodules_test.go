@@ -359,7 +359,7 @@ func TestCaptureRefusesModulesWhoseServicesACaseCannotHold(t *testing.T) {
 		change func(recordedGitHub)
 		want   string
 	}{
-		"no go.mod file":                     {without(quillProxy + "v1.4.2.mod"), "v1.4.2.mod answered 404, which a case cannot hold"},
+		"no go.mod file":                     {without(quillProxy + "v1.4.2.mod"), "v1.4.2.mod answered 404 today, which does not say what it answered then"},
 		"no list":                            {without(quillProxy + "list"), "list answered 404"},
 		"a listed version without a date":    {without(quillProxy + "v1.3.0.info"), "v1.3.0.info answered 404"},
 		"a date that is no JSON":             {with(quillProxy+"v1.3.0.info", "soon"), "malformed answer of the module proxy"},

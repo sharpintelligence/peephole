@@ -204,7 +204,7 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 		return nil, err
 	}
 	var proofs []store.TagProof
-	for index, spelling := range []policy.ReleaseSource{source, source.OtherSpelling()} {
+	for index, spelling := range source.Spellings() {
 		for _, prefix := range spelling.ReleasePrefixes(name) {
 			tags, err := d.upstream(repository, source).tags(ctx, prefix)
 			if errors.Is(err, github.ErrIncomplete) {

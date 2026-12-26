@@ -32,6 +32,7 @@ const (
 	maxPages           = 50
 	pageSize           = 100
 	secondaryLimitWait = time.Minute
+	longestAskedWait   = time.Hour
 	rateLimitPhrase    = "rate limit"
 )
 
@@ -302,14 +303,26 @@ func (c *Client) observe(received answer) error {
 
 func (c *Client) limitReset(received answer) time.Time {
 	now := c.now()
-	if seconds, _ := strconv.Atoi(received.header.Get("Retry-After")); seconds > 0 {
-		return now.Add(time.Duration(seconds) * time.Second)
+	if wait := AskedWait(received.header, now); wait > 0 {
+		return now.Add(wait)
 	}
 	seconds, _ := strconv.ParseInt(received.header.Get("X-RateLimit-Reset"), 10, 64)
 	if reset := time.Unix(seconds, 0); received.header.Get("X-RateLimit-Remaining") == "0" && reset.After(now) {
 		return reset
 	}
 	return now.Add(secondaryLimitWait)
+}
+
+// AskedWait returns how long the Retry-After header of an answer asks to wait,
+// in seconds or until a date, and nothing if it asks for no wait that can be
+// understood. No server can ask for more than an hour.
+func AskedWait(header http.Header, now time.Time) time.Duration {
+	asked := header.Get("Retry-After")
+	if date, err := http.ParseTime(asked); err == nil {
+		return min(max(date.Sub(now), 0), longestAskedWait)
+	}
+	seconds, _ := strconv.Atoi(asked)
+	return time.Duration(min(max(seconds, 0), int(longestAskedWait/time.Second))) * time.Second
 }
 
 func errorMessage(body []byte) string {

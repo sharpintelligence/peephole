@@ -277,9 +277,10 @@ func recordedLists(t *testing.T) map[string][]string {
 
 // TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves asks about every tag
 // of two numbers in every recorded list and in a list of spellings. A tag
-// shows a move only if it ends in the pin behind another version, if its
-// content is compared, or if it is the pin with two numbers more or more, and
-// never if it showed none before.
+// shows a move only if it ends in the pin behind another version or if it is
+// the pin with numbers added, and never if it showed none before. Unless a tag
+// behind another version settles it, content is compared wherever the list
+// leaves nothing newer.
 func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 	t.Parallel()
 
@@ -308,9 +309,7 @@ func TestOnlyNamedKindsOfTagsShowThatATagOfTwoNumbersMoves(t *testing.T) {
 				moves = true
 				shown++
 			}
-			settled := slices.ContainsFunc(tags, func(tag string) bool {
-				return version.StandsBehindVersion(current, tag) || version.AddsNumbers(current, tag)
-			})
+			settled := slices.ContainsFunc(tags, func(tag string) bool { return version.StandsBehindVersion(current, tag) })
 			switch {
 			case moves != version.ShowsMove(current, tags):
 				t.Errorf("%s:%s: the list shows a move: %t, one of its tags: %t", list, current, !moves, moves)
@@ -335,6 +334,58 @@ func spellings() []string {
 		"1-3.10", "v2.0-3.10", "2.0.1-3.10-slim", "2.0-3.10.2", "amd64-3.10", "3.10-slim.1", "3.10-slim-1.2",
 		"3.100.1", "3.1.1", "13.10.1", "3.10.1.4.x", "3.10.1.x", "3.10..1.4", "3.10.1.4-", "3.10.1..4",
 		"3.10.5x", "3.10.1.5x", "3.10.4.7.5x", "3.10.5.6x", "3.10.1.2.5.6x", "v3.10.5x", "v3.10.1.2.5x", "3.10.5-slim", "3.10.5",
+		"4.2", "v4.2", "4.2-slim", "4.2-rc1", "4.3", "4.2.1.4", "4.2.01.4", "4.2.1.04", "4.2.1.4.5-slim", "4.2.1.4-slim", "4.2.1.4-slim-arm64",
+		"4.2.1.1234567890123456789", "v4.2.2024.01.02.03", "v4.2.1.1", "4.2.1.4-rc1", "4.2.x.1", "5.1", "5.1.1.1", "2.0-5.1",
+	}
+}
+
+// TestContentIsComparedOnlyWhereTheListAloneShowedAMoveBefore asks about every
+// tag of every recorded list and of the list of spellings. Where content was
+// compared before, it is compared with the same tag. Where it is compared now
+// and was not, the tag adds numbers and the list alone left nothing newer, so
+// that the comparison can only add a hold. A tag that adds numbers is always
+// compared unless a tag behind another version settles it.
+func TestContentIsComparedOnlyWhereTheListAloneShowedAMoveBefore(t *testing.T) {
+	t.Parallel()
+
+	lists := recordedLists(t)
+	lists["spellings"] = spellings()
+	added := map[string]string{}
+	for list, tags := range lists {
+		for _, current := range tags {
+			before, longer := version.LongerReleaseBefore(current, tags), version.LongerRelease(current, tags)
+			adds := version.TwoNumbers(current) && slices.ContainsFunc(tags, func(tag string) bool { return version.AddsNumbers(current, tag) })
+			settled := slices.ContainsFunc(tags, func(tag string) bool { return version.StandsBehindVersion(current, tag) })
+			switch {
+			case adds && !settled && longer == "":
+				t.Errorf("%s:%s: tags add numbers and no content is compared", list, current)
+			case before != "" && longer != before:
+				t.Errorf("%s:%s: compared with %q, before with %q", list, current, longer, before)
+			case before != "" || longer == "":
+			case !version.AddsNumbers(current, longer) || !version.ShowsMove(current, tags):
+				t.Errorf("%s:%s: compared with %q, which showed no move before", list, current, longer)
+			case len(version.NewerInLine(current, tags))+len(version.NewerWithOtherSuffixNumbers(current, tags)) > 0:
+				t.Errorf("%s:%s: compared with %q and has newer releases by the list alone", list, current, longer)
+			default:
+				added[list+":"+current] = longer
+			}
+		}
+	}
+	want := map[string]string{
+		"lambda-python:3.12":     "3.12.2026.09.29.02",
+		"lambda-python:3.13":     "3.13.2026.09.28.23",
+		"lambda-python:3.14":     "3.14.2026.12.11.01",
+		"rockylinux:9.8":         "9.8.20260525.0",
+		"rockylinux:9.8-minimal": "9.8.20260525.0-minimal",
+		"rockylinux:9.9":         "9.9.20261112.0",
+		"rockylinux:9.9-minimal": "9.9.20261112.0-minimal",
+		"spellings:4.2":          "4.2.1.1234567890123456789",
+		"spellings:4.2-rc1":      "4.2.1.4-rc1",
+		"spellings:4.2-slim":     "4.2.1.4.5-slim",
+		"spellings:v4.2":         "v4.2.2024.01.02.03",
+	}
+	if !maps.Equal(added, want) {
+		t.Errorf("content is compared in addition for %v, want %v", added, want)
 	}
 }
 
@@ -379,25 +430,42 @@ func TestTheLongerReleaseBesideATagOfTwoNumbers(t *testing.T) {
 		longer  string
 		newer   []string
 	}{
-		"one number more":             {"3.10", []string{"3.9", "3.10", "3.10.1", "3.10.2", "3.10.10"}, "3.10.10", []string{"3.10.10", "3.10.2", "3.10.1"}},
-		"and higher ones of the line": {"3.10", []string{"3.10.1", "3.11", "3.11.4", "3.9.9", "4.0", "3.12"}, "3.10.1", []string{"3.12", "3.11", "3.10.1"}},
-		"the first of them":           {"3.10", []string{"3.10.0", "3.10.0"}, "3.10.0", []string{"3.10.0"}},
-		"same suffix":                 {"3.10-slim", []string{"3.10.1", "3.10.2-slim", "3.10.3-alpine", "3.11-slim", "3.11"}, "3.10.2-slim", []string{"3.11-slim", "3.10.2-slim"}},
-		"with a v":                    {"v3.10", []string{"3.10.3", "v3.10.2", "V3.10.4", "v3.11"}, "v3.10.2", []string{"v3.11", "v3.10.2"}},
-		"without a v":                 {"3.10", []string{"v3.10.3"}, "", nil},
-		"another suffix only":         {"3.10", []string{"3.10.1-alpine", "3.11"}, "", nil},
-		"two numbers more":            {"3.10", []string{"3.10.1.4", "3.10.2024.11.22", "3.11"}, "", nil},
-		"a leading zero":              {"3.10", []string{"3.10.01", "3.11"}, "", nil},
-		"beside a leading zero":       {"3.10", []string{"3.10.01", "3.10.1.4", "3.10.2-rc.1", "3.10.1"}, "3.10.1", []string{"3.10.1"}},
-		"not a number":                {"3.10", []string{"3.10.x", "3.10.", "3.10.1_", "3.11"}, "", nil},
-		"another minor":               {"3.10", []string{"3.1.1", "3.100.1", "3.11.1", "13.10.1"}, "", nil},
-		"behind another version":      {"3.10", []string{"3.10.1", "1.1-3.10", "3.11"}, "", nil},
-		"behind it, without suffix":   {"3.10-slim", []string{"3.10.1-slim", "2.0-3.10"}, "", nil},
-		"behind an architecture":      {"3.10", []string{"3.10.1", "amd64-3.10"}, "3.10.1", []string{"3.10.1"}},
-		"three numbers":               {"3.10.1", []string{"3.10.1.1", "3.10.2"}, "", nil},
-		"one number":                  {"3", []string{"3.1", "3.1.1"}, "", nil},
-		"a date":                      {"22.04", []string{"22.04.1", "22.10"}, "", nil},
-		"not a version":               {"latest", []string{"3.10.1"}, "", nil},
+		"one number more":              {"3.10", []string{"3.9", "3.10", "3.10.1", "3.10.2", "3.10.10"}, "3.10.10", []string{"3.10.10", "3.10.2", "3.10.1"}},
+		"and higher ones of the line":  {"3.10", []string{"3.10.1", "3.11", "3.11.4", "3.9.9", "4.0", "3.12"}, "3.10.1", []string{"3.12", "3.11", "3.10.1"}},
+		"the first of them":            {"3.10", []string{"3.10.0", "3.10.0"}, "3.10.0", []string{"3.10.0"}},
+		"same suffix":                  {"3.10-slim", []string{"3.10.1", "3.10.2-slim", "3.10.3-alpine", "3.11-slim", "3.11"}, "3.10.2-slim", []string{"3.11-slim", "3.10.2-slim"}},
+		"with a v":                     {"v3.10", []string{"3.10.3", "v3.10.2", "V3.10.4", "v3.11"}, "v3.10.2", []string{"v3.11", "v3.10.2"}},
+		"without a v":                  {"3.10", []string{"v3.10.3"}, "", nil},
+		"another suffix only":          {"3.10", []string{"3.10.1-alpine", "3.11"}, "", nil},
+		"two numbers more":             {"3.10", []string{"3.10.1.4", "3.10.2024.11.22", "3.11"}, "3.10.2024.11.22", []string{"3.11", "3.10.2024.11.22"}},
+		"more beside a higher one":     {"3.25", []string{"3.25", "3.25.1.4", "3.26"}, "3.25.1.4", []string{"3.26", "3.25.1.4"}},
+		"more with the suffix":         {"9.8-minimal", []string{"9.8.20260525.0", "9.8.20260525.0-minimal", "9.8.20260601.0-ubi", "9.9", "9.9-minimal"}, "9.8.20260525.0-minimal", []string{"9.9-minimal", "9.8.20260525.0-minimal"}},
+		"more with the v":              {"v3.25", []string{"3.25.1.5", "v3.25.1.4", "V3.25.1.6", "v3.26"}, "v3.25.1.4", []string{"v3.26", "v3.25.1.4"}},
+		"more, written differently":    {"3.25", []string{"v3.25.1.4", "3.25.1.4-slim", "3.25.1.4-arm64", "3.25.1.4.x", "3.25.1..4", "3.26"}, "", nil},
+		"one more beside more":         {"18.3", []string{"18.3.4", "18.3.4.11", "18.3.9.9", "18.3.2"}, "18.3.4", []string{"18.3.4", "18.3.2"}},
+		"more, leading zeros highest":  {"3.12", []string{"3.12.2025.1.1.1", "3.12.2026.09.29.02", "3.12.2026.9.28.2", "3.13"}, "3.12.2026.09.29.02", []string{"3.13"}},
+		"more, in several counts":      {"3.25", []string{"3.25.1.4", "3.25.1.4.5", "3.25.1.3.9", "3.25.1.4.5"}, "3.25.1.4.5", []string{"3.25.1.4.5"}},
+		"more, lower ones of its line": {"3.25", []string{"3.25.2.1", "3.25.1.4", "3.25.1.9", "3.25.2.1.0", "3.24.9.9"}, "3.25.2.1.0", []string{"3.25.2.1.0"}},
+		"more, all of one count":       {"3.25", []string{"3.25.1.4", "3.25.2.1", "3.25.1.9", "3.25.01.9", "3.26"}, "3.25.2.1", []string{"3.26", "3.25.2.1", "3.25.1.9", "3.25.1.4"}},
+		"more, zeros above the rest":   {"3.25", []string{"3.25.2.01", "3.25.1.4", "3.25.1.9"}, "3.25.2.01", nil},
+		"more, by number and no text":  {"3.25", []string{"3.25.9.1", "3.25.10.1", "3.25.2.99"}, "3.25.10.1", []string{"3.25.10.1", "3.25.9.1", "3.25.2.99"}},
+		"more, equally high":           {"3.25", []string{"3.25.1.04", "3.25.1.4", "3.25.01.4"}, "3.25.1.4", []string{"3.25.1.4"}},
+		"more, eighteen digits":        {"3.25", []string{"3.25.1.4", "3.25.123456789012345678.0"}, "3.25.123456789012345678.0", []string{"3.25.123456789012345678.0", "3.25.1.4"}},
+		"more, without an order":       {"3.25", []string{"3.25.9.9", "3.25.1.1234567890123456789", "3.25.1.9999999999999999999", "3.25.0000000000000000001.1", "3.26"}, "3.25.1.9999999999999999999", []string{"3.26", "3.25.1.9999999999999999999"}},
+		"more, two without an order":   {"3.25", []string{"3.25.1.1234567890123456789", "3.25.9.9", "3.25.8.8", "3.25.2.1234567890123456789"}, "3.25.2.1234567890123456789", []string{"3.25.2.1234567890123456789", "3.25.1.1234567890123456789"}},
+		"more behind another version":  {"3.25", []string{"3.25.1.4", "1.1-3.25", "3.26"}, "", nil},
+		"more than three numbers":      {"3.25.1", []string{"3.25.1.4.5", "3.25.2"}, "", nil},
+		"a leading zero":               {"3.10", []string{"3.10.01", "3.11"}, "", nil},
+		"beside a leading zero":        {"3.10", []string{"3.10.01", "3.10.1.4", "3.10.2-rc.1", "3.10.1"}, "3.10.1", []string{"3.10.1"}},
+		"not a number":                 {"3.10", []string{"3.10.x", "3.10.", "3.10.1_", "3.11"}, "", nil},
+		"another minor":                {"3.10", []string{"3.1.1", "3.100.1", "3.11.1", "13.10.1"}, "", nil},
+		"behind another version":       {"3.10", []string{"3.10.1", "1.1-3.10", "3.11"}, "", nil},
+		"behind it, without suffix":    {"3.10-slim", []string{"3.10.1-slim", "2.0-3.10"}, "", nil},
+		"behind an architecture":       {"3.10", []string{"3.10.1", "amd64-3.10"}, "3.10.1", []string{"3.10.1"}},
+		"three numbers":                {"3.10.1", []string{"3.10.1.1", "3.10.2"}, "", nil},
+		"one number":                   {"3", []string{"3.1", "3.1.1"}, "", nil},
+		"a date":                       {"22.04", []string{"22.04.1", "22.10"}, "", nil},
+		"not a version":                {"latest", []string{"3.10.1"}, "", nil},
 	} {
 		if got := version.LongerRelease(test.current, test.tags); got != test.longer {
 			t.Errorf("%s: the longer release is %q, want %q", name, got, test.longer)
@@ -422,9 +490,11 @@ func TestRecordedListsWithLongerReleases(t *testing.T) {
 		{"alpine", "3.22", "3.22.8", []string{"3.25", "3.24", "3.23", "3.22.8", "3.22.7", "3.22.6", "3.22.5", "3.22.4", "3.22.3", "3.22.2", "3.22.1", "3.22.0"}},
 		{"rockylinux", "9.3", "9.3.20231119", []string{"9.9", "9.8", "9.7", "9.6", "9.5", "9.4", "9.3.20231119"}},
 		{"rockylinux", "9.3-minimal", "9.3.20231119-minimal", []string{"9.9-minimal", "9.8-minimal", "9.7-minimal", "9.6-minimal", "9.5-minimal", "9.4-minimal", "9.3.20231119-minimal"}},
-		{"rockylinux", "9.8", "", nil},
+		{"rockylinux", "9.8", "9.8.20260525.0", []string{"9.9", "9.8.20260525.0"}},
+		{"rockylinux", "9.9-minimal", "9.9.20261112.0-minimal", []string{"9.9.20261112.0-minimal"}},
 		{"postgres", "18.6", "", nil},
-		{"lambda-python", "3.12", "", nil},
+		{"lambda-python", "3.12", "3.12.2026.09.29.02", []string{"3.15", "3.14", "3.13"}},
+		{"erlang", "18.3", "18.3.4", []string{"18.3.4", "18.3.3", "18.3.2"}},
 		{"devcontainers-python", "3.12", "", nil},
 		{"devcontainers-go", "1.22", "", nil},
 		{"jenkins", "2.440-jdk21-preview", "", nil},

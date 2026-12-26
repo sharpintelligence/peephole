@@ -19,7 +19,9 @@ A case may have a directory `go` that holds what the three services served, each
 - `go/sums`, the records of the checksum database, written as the lines of a `go.sum` file, with both lines of every version;
 - `go/vulnerabilities/index/db.json`, `index/modules.json` and `ID/<id>.json`, as the vulnerability database serves them.
 
-A replay runs the clients of production over these files, unchanged: the version selection and the comparison of `go.sum`, the lookup of dates, retractions and later versions, and the search for vulnerabilities. The files of the proxy and of the vulnerability database are served byte for byte. A path that is not recorded fails as a broken connection would, never as "not found", because the clients take that answer for a fact about a module. A file or a record that nothing asks for is an error, as for every other part of a case. Under a policy without a rule for Go modules in the repository, production asks none of the services, so the directory and the entries of `releases` for modules are left alone.
+A replay runs the clients of production over these files, unchanged: the version selection and the comparison of `go.sum`, the lookup of dates, retractions and later versions, and the search for vulnerabilities. The files of the proxy and of the vulnerability database are served byte for byte. A path that is neither recorded nor listed as absent fails as a broken connection would, never as "not found", because the clients take that answer for a fact about a module, and the case is refused with the name of the path. A file or a record that nothing asks for is an error, as for every other part of a case. Under a policy without a rule for Go modules in the repository, production asks none of the services, so the directory and the entries of `releases` for modules are left alone.
+
+What a service did not have or did not answer is written in two lists in `case.yaml`: `not_found` for paths it answered with "not found", and `no_answer` for paths it did not answer. An entry is the path the file would have in the case, such as `go/proxy/<module path>/@v/<version>.info`. The hashes of one version, which share the file `go/sums`, are `go/sums/<module path>@<version>`. The lists also cover the directory `pypi`, which holds the answers of pypi.org in the same way. A path that is recorded and listed, listed twice, or of no service is refused, and one that nothing asks for is an error like a file.
 
 The checksum database of a replay is a log that is built in memory from `go/sums` and signed with a key that is made for that one replay. The public half of the key is the only key the client is given. The client then does everything it does in production: it verifies the signature of the tree and that each record is in it. The key exists only in memory, only in the replay package, and is never written to a case or anywhere else. `serve` builds its own client with the built-in keys and cannot reach the code that signs.
 
@@ -83,17 +85,45 @@ Pros:
 Cons:
 - Production code gets a way around the verification of the log. Whatever can reach it can make peephole believe any hash.
 
-Options A and C were chosen. A keeps the code that decides inside the replay and lets the go command judge the cases, at the price of more files and stricter cases. C leaves the verification in place and puts the only code that signs where production cannot reach it. What it gives up, proof of where the hashes come from, a replay never had for any other source. D can be added next to `go/sums` as another directory if that proof is wanted. E was rejected because it weakens production to make a test easier.
+### F. Lists in `case.yaml` of the paths that were not found or not answered (chosen)
+
+Pros:
+- An entry is written on purpose and cannot be taken for a file somebody forgot.
+- All absent answers of a case stand in one place, next to what is expected.
+
+Cons:
+- The answers of a service are in two places, its directory and the lists.
+
+### G. A marker file beside the path that is absent
+
+Pros:
+- Everything about a service stays in its directory.
+
+Cons:
+- The layout is no longer the one of the service, and the go command reads the same directory.
+- The hashes of one version have no file beside which a marker could stand.
+
+### H. No way to record an absent answer
+
+Pros:
+- The format stays smaller.
+
+Cons:
+- What peephole does with a missing version or a silent service is shown only by the tests of the clients, not by a whole decision.
+
+Options A, C and F were chosen. A keeps the code that decides inside the replay and lets the go command judge the cases, at the price of more files and stricter cases. C leaves the verification in place and puts the only code that signs where production cannot reach it. What it gives up, proof of where the hashes come from, a replay never had for any other source. D can be added next to `go/sums` as another directory if that proof is wanted. E was rejected because it weakens production to make a test easier. F was chosen over G because a list leaves the layouts of the services as they are, and over H because a missing version is one of the things peephole has to decide about.
 
 ## Consequences
 
-A change of Go modules can be replayed, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a module that another one raises, a new vulnerability, a hash the checksum database does not confirm, a quick replacement and a retraction.
+A change of Go modules can be replayed, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a module that another one raises, a new vulnerability, a hash the checksum database does not confirm, a quick replacement, a retraction, a version the module proxy does not have and a proxy that does not answer.
 
 A case with modules depends on what production asks. When the module client or the vulnerability search asks for another file, the cases have to be extended.
 
 `replay capture` writes these files for a real pull request. The services answer with what they have today, so it leaves out what their dates show to be later, and names in `gaps` what no date settles. Hashes from the real checksum database are verified with the built-in keys while they are recorded, and only then.
 
-A service that says "this does not exist" or does not answer cannot be recorded. Every path that is asked for has to be there. Those answers are covered by the tests of the clients.
+A listed absence holds for the whole replay. A service that fails once and answers the next request cannot be recorded. `replay capture` writes neither list: an answer that is missing today does not say that it was missing then, so it still stops.
+
+A build from before the two lists refuses a case that has one, because it knows no such field. Cases without them stay as they are, so the version of the format does not change.
 
 The patterns for private modules in `config.yaml` do not reach a replay, which reads no configuration. Only the built-in rules for private modules apply, so a case whose repository relies on such a pattern is judged differently from production.
 

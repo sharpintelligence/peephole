@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [content-mismatch, release-missing, scan-impossible, soaking]
+  why: >-
+    The lock file names a version and its files, and pypi.org says that it has no such version. So the files
+    are not from there, and their vulnerabilities cannot be compared.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 318
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d8ca1a9b5583d9c4997d8680127565bf5fb2fb68, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+not_found:
+  - pypi/releases/acme-example-glob/3.4.1.json

@@ -60,8 +60,9 @@ func newModuleRecorder(origin Origin, private []string, moment func() time.Time,
 	return r
 }
 
-// RoundTrip implements http.RoundTripper. A case cannot hold that a service
-// failed or does not have something, so every such answer ends the capture.
+// RoundTrip implements http.RoundTripper. What a service
+// fails to answer or does not have today says nothing about the moment of the
+// case, so every such answer ends the capture.
 func (r *moduleRecorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	content, err := r.answer(request.Context(), request.URL.String())
 	if err != nil {
@@ -134,7 +135,7 @@ func (r *moduleRecorder) fetch(ctx context.Context, address string) ([]byte, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %d, which a case cannot hold", address, response.StatusCode)
+		return nil, fmt.Errorf("%s answered %d today, which does not say what it answered then", address, response.StatusCode)
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxServiceAnswer+1))
 	if err != nil {

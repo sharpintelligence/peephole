@@ -271,6 +271,8 @@ func TestAModuleCaseShowsWhatTheServicesSaid(t *testing.T) {
 // repository of the case, with the proxy of the case and nothing else. It has
 // to select the version each update moves to, and to find in go.sum the hash
 // of every go.mod file it reads, so the cases describe builds that exist.
+// Where the case lists a path of the proxy as absent, the go command has to
+// fail for want of exactly that path.
 func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 	t.Parallel()
 
@@ -281,7 +283,8 @@ func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 			t.Fatal(err)
 		}
 		moves := slices.ContainsFunc(rehearsal.Snapshot.Updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
-		if _, err := os.Stat(proxy); err != nil || !moves {
+		absent := slices.DeleteFunc(slices.Concat(rehearsal.Case.NotFound, rehearsal.Case.NoAnswer), func(path string) bool { return !strings.HasPrefix(path, "go/proxy/") })
+		if _, err := os.Stat(proxy); err != nil || !moves && len(absent) == 0 {
 			continue
 		}
 		judged++
@@ -289,6 +292,12 @@ func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 			t.Parallel()
 
 			selected, err := selectedBy(t, filepath.Join(syntheticCases, rehearsal.Case.Name, "files"), proxy)
+			if len(absent) > 0 {
+				if err == nil || !slices.ContainsFunc(absent, func(path string) bool { return strings.Contains(err.Error(), path) }) {
+					t.Errorf("the go command does without %v: %v", absent, err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

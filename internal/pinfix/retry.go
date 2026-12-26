@@ -64,14 +64,15 @@ func refuse(format string, values ...any) error {
 
 // refusesCommit reports whether err says that a commit gets no fix, by what
 // the repository, the releases and the downloads hold. A failure to read them,
-// and any error that is not listed, says nothing about the commit.
+// and any error that is not listed, says nothing about the commit. Neither does
+// github.ErrNotFound, except for a release, where Resolver makes it a refusal.
 func refusesCommit(err error) bool {
 	if Transient(err) || errors.Is(err, errNoTrust) {
 		return false
 	}
 	var judged judgementError
 	var answered *DownloadStatusError
-	return errors.As(err, &judged) || errors.As(err, &answered) || errors.Is(err, github.ErrNotFound) || errors.Is(err, guardedhttp.ErrRefused) ||
+	return errors.As(err, &judged) || errors.As(err, &answered) || errors.Is(err, guardedhttp.ErrRefused) ||
 		slices.ContainsFunc(judgements, func(judgement error) bool { return errors.Is(err, judgement) })
 }
 

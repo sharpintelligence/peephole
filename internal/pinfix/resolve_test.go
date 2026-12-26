@@ -274,6 +274,14 @@ func TestPlanTellsNoneLeftBehindFromWhatGetsNoFix(t *testing.T) {
 		"another tool moved without its checksum":    {file: modified("Dockerfile"), before: "ARG V=1\nARG W=3" + add(oldAMD64) + other("W", oldARM64), after: "ARG V=2\nARG W=4" + add(newAMD64) + other("W", oldARM64), want: NotFixable},
 		"an address that cannot be written out":      {file: modified("Dockerfile"), before: "ARG V=1" + add(oldAMD64) + other("X", oldARM64), after: "ARG V=2" + add(newAMD64) + other("X", oldARM64), want: NotFixable},
 		"an argument with two values":                {file: modified("Dockerfile"), before: "ARG W=3" + other("W", oldARM64), after: "ARG W=3\nARG W=4" + other("W", oldARM64), want: NotFixable},
+		"an argument declared again in a stage":      {file: modified("Dockerfile"), before: "ARG V=1\nARG W=3\nFROM a\nARG W" + add(oldAMD64) + other("W", oldARM64), after: "ARG V=2\nARG W=3\nFROM a\nARG W" + add(newAMD64) + other("W", oldARM64), want: NoneLeftBehind},
+		"an argument that another line refers to":    {file: modified("Dockerfile"), before: "ARG W=3\nRUN true" + other("W", oldARM64) + "RUN echo $W ${W}", after: "ARG W=3\nRUN false" + other("W", oldARM64) + "RUN echo $W ${W}", want: NoneLeftBehind},
+		"ENV moved the version":                      {file: modified("Dockerfile"), before: "ARG V=1\nENV V=1" + add(oldAMD64), after: "ARG V=1\nENV V=2" + add(oldAMD64), want: NotFixable},
+		"ENV moved the version on a line of its own": {file: modified("Dockerfile"), before: "ARG V=1\nENV A=1 \\\n  V=1" + add(oldAMD64), after: "ARG V=1\nENV A=1 \\\n  V=2" + add(oldAMD64), want: NotFixable},
+		"ENV takes the version from another one":     {file: modified("Dockerfile"), before: "ARG V=1\nENV W=1\nENV V=$W" + add(oldAMD64), after: "ARG V=1\nENV W=2\nENV V=$W" + add(oldAMD64), want: NotFixable},
+		"a line with two arguments was added":        {file: modified("Dockerfile"), before: "ARG V=1" + add(oldAMD64), after: "ARG V=1\nARG V=2 W=1" + add(oldAMD64), want: NotFixable},
+		"an argument that names one that moved":      {file: modified("Dockerfile"), before: "ARG W=1\nARG V=$W" + add(oldAMD64), after: "ARG W=2\nARG V=$W" + add(oldAMD64), want: NotFixable},
+		"an address with a default that moved":       {file: modified("Dockerfile"), before: "ARG W=1" + other("W:-0", oldARM64), after: "ARG W=2" + other("W:-0", oldARM64), want: NotFixable},
 		"a file as it was before":                    {file: modified("role.yml"), before: "sum: " + oldAMD64, after: "sum: " + oldAMD64, want: NoneLeftBehind},
 		"a link":                                     {file: modified("Dockerfile"), mode: "120000", want: NotFixable},
 		"a renamed Dockerfile":                       {file: change.File{Path: "Dockerfile", SHA: "after", Status: "renamed"}, want: NotFixable},
@@ -302,6 +310,7 @@ func TestResolveWaitsForTheFilesOfANewRelease(t *testing.T) {
 	const original = "https://github.com/o/r/releases/download/v1/r.tgz"
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	download, sums := github.Asset{Name: "r.tgz"}, github.Asset{Name: "checksums.txt", URL: "https://x.example/sums"}
+	bundle, openPGP := github.Asset{Name: "checksums.txt.sigstore.json"}, github.Asset{Name: "checksums.txt.asc"}
 	oldSums := github.Asset{Name: "checksums.txt", URL: "https://x.example/old"}
 	oldDownload := github.Asset{Name: "r.tgz", Digest: "sha256:" + oldAMD64}
 	for name, test := range map[string]struct {
@@ -309,6 +318,7 @@ func TestResolveWaitsForTheFilesOfANewRelease(t *testing.T) {
 		age     time.Duration
 		undated bool
 		old     []github.Asset
+		keys    map[string]Keyring
 		listed  string
 		failure error
 		want    error
@@ -328,6 +338,14 @@ func TestResolveWaitsForTheFilesOfANewRelease(t *testing.T) {
 		"the old checksum file is not read for now": {assets: []github.Asset{download}, failure: &DownloadStatusError{Status: http.StatusBadGateway}, waits: true},
 		"two checksum files":                        {assets: []github.Asset{download, sums, {Name: "SHA256SUMS"}}, want: ErrNoChecksums},
 		"a signature that cannot be verified":       {assets: []github.Asset{download, sums, {Name: "checksums.txt.minisig"}}, want: ErrUnverifiable},
+		"no bundle yet":                             {assets: []github.Asset{download, sums}, old: []github.Asset{oldDownload, oldSums, bundle}, waits: true},
+		"no bundle after six hours":                 {assets: []github.Asset{download, sums}, old: []github.Asset{oldDownload, oldSums, bundle}, age: RetryAfter, want: ErrSignature},
+		"no bundle in a release without a date":     {assets: []github.Asset{download, sums}, old: []github.Asset{oldDownload, oldSums, bundle}, undated: true, want: ErrSignature},
+		"no OpenPGP signature yet":                  {assets: []github.Asset{download, sums}, old: []github.Asset{oldDownload, oldSums, openPGP}, waits: true},
+		"no OpenPGP signature yet, with keys":       {assets: []github.Asset{download, sums}, old: []github.Asset{oldDownload, oldSums, openPGP}, keys: map[string]Keyring{"o/r": {}}, waits: true},
+		"no OpenPGP signature before, with keys":    {assets: []github.Asset{download, sums}, keys: map[string]Keyring{"o/r": {}}, want: ErrSignature},
+		"an OpenPGP signature and no bundle yet":    {assets: []github.Asset{download, sums, openPGP}, old: []github.Asset{oldDownload, oldSums, openPGP, bundle}, waits: true},
+		"an OpenPGP signature as before":            {assets: []github.Asset{download, sums, openPGP}, old: []github.Asset{oldDownload, oldSums, openPGP}, want: ErrUnverifiable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -347,9 +365,9 @@ func TestResolveWaitsForTheFilesOfANewRelease(t *testing.T) {
 			releases["o/r@v2"], releases["o/r@v1"] = release, github.Release{Tag: "v1", Assets: test.old}
 			resolver.Downloads.(recordedDownloads).files[oldSums.URL] = []byte(test.listed)
 			resolver.Downloads = failingDownloads{Downloads: resolver.Downloads, err: &test.failure}
-			resolver.Now = func() time.Time { return now }
+			resolver.Now, resolver.Keys = func() time.Time { return now }, test.keys
 			_, err := resolver.Resolve(t.Context(), "acme/shop", syntheticStale(original))
-			if err == nil || Transient(err) != test.waits || errors.Is(err, ErrNotUploaded) != (test.waits && test.failure == nil) || test.want != nil && !errors.Is(err, test.want) {
+			if err == nil || Transient(err) != test.waits || refusesCommit(err) == test.waits || errors.Is(err, ErrNotUploaded) != (test.waits && test.failure == nil) || test.want != nil && !errors.Is(err, test.want) {
 				t.Fatalf("err = %v, transient %v", err, Transient(err))
 			}
 		})
@@ -554,5 +572,64 @@ func TestHTTPDownloads(t *testing.T) {
 	}
 	if _, err := downloads.Digest(t.Context(), server.URL+"/missing", 6); !errors.Is(err, ErrAbsent) {
 		t.Errorf("a missing digest: %v", err)
+	}
+}
+
+// missingFiles answers a part of what a plan reads with github.ErrNotFound.
+type missingFiles struct {
+	recordedFiles
+	compare, tree, blob bool
+}
+
+func (f missingFiles) Compare(ctx context.Context, repository, base, head string) (github.Comparison, error) {
+	if f.compare {
+		return github.Comparison{}, fmt.Errorf("compare commits: %w", github.ErrNotFound)
+	}
+	return f.recordedFiles.Compare(ctx, repository, base, head)
+}
+
+func (f missingFiles) Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error) {
+	if f.tree {
+		return nil, github.ErrNotFound
+	}
+	return f.recordedFiles.Tree(ctx, repository, commit)
+}
+
+func (f missingFiles) Blob(ctx context.Context, repository, sha string) ([]byte, error) {
+	if f.blob {
+		return nil, github.ErrNotFound
+	}
+	return f.recordedFiles.Blob(ctx, repository, sha)
+}
+
+func TestOnlyAMissingReleaseRefusesACommit(t *testing.T) {
+	t.Parallel()
+	without := func(release string) recordedReleases {
+		releases := grypeReleases(t)
+		delete(releases, release)
+		return recordedReleases{releases: releases, branch: "main"}
+	}
+	for name, test := range map[string]struct {
+		files    missingFiles
+		releases recordedReleases
+		refused  bool
+	}{
+		"the comparison":     {files: missingFiles{compare: true}, releases: without("")},
+		"the tree":           {files: missingFiles{tree: true}, releases: without("")},
+		"a file":             {files: missingFiles{blob: true}, releases: without("")},
+		"the default branch": {releases: recordedReleases{releases: grypeReleases(t), err: github.ErrNotFound}},
+		"the new release":    {releases: without("anchore/grype@v0.124.0"), refused: true},
+		"the old release":    {releases: without("anchore/grype@v0.122.1"), refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test.files.recordedFiles = grypeFiles(t)
+			resolver := grypeResolver(t)
+			resolver.Releases = test.releases
+			_, _, err := Planner{Files: test.files, Resolver: resolver}.Plan(t.Context(), grypePull())
+			if !errors.Is(err, github.ErrNotFound) || Transient(err) || refusesCommit(err) != test.refused {
+				t.Fatalf("err = %v, transient %v, refused %v", err, Transient(err), refusesCommit(err))
+			}
+		})
 	}
 }

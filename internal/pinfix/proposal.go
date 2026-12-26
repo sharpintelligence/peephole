@@ -28,7 +28,11 @@ const (
 	maxFileBytes   = 256 << 10
 )
 
-var anySHA256 = regexp.MustCompile(`(@sha256:)?\b([0-9a-fA-F]{64})\b`)
+var (
+	anySHA256   = regexp.MustCompile(`(@sha256:)?\b([0-9a-fA-F]{64})\b`)
+	anyName     = regexp.MustCompile(`[A-Za-z0-9_]+`)
+	bareArgLine = regexp.MustCompile(`^ARG [A-Za-z_][A-Za-z0-9_]*$`)
+)
 
 // ErrTooLarge means that a file is larger than peephole reads for checksums.
 var ErrTooLarge = errors.New("the file is too large to look for checksums in")
@@ -297,17 +301,44 @@ func checksumsIn(text string) []string {
 }
 
 // downloadPairs returns what reads the checksum and the written out address
-// from an ADD line of a Dockerfile. In any other file it finds none.
+// from an ADD line of a Dockerfile. In any other file it finds none, and
+// neither for an address that may have another value when Docker builds: one
+// that names an argument which namedElsewhere returns, or in which something is
+// left to expand.
 func downloadPairs(name string, content []byte) func(line string) (string, bool) {
-	values, err := defaults(strings.Split(string(content), lineBreak))
+	lines := strings.Split(string(content), lineBreak)
+	values, err := defaults(lines)
+	elsewhere := namedElsewhere(lines)
 	return func(line string) (string, bool) {
 		match := checksumLine.FindStringSubmatch(line)
 		if err != nil || match == nil || !change.IsDockerfile(name) {
 			return "", false
 		}
+		for _, used := range reference.FindAllStringSubmatch(match[2], -1) {
+			if elsewhere[used[1]+used[2]] {
+				return "", false
+			}
+		}
 		address, unknown := expand(match[2], values)
-		return match[1] + " " + address, unknown == nil
+		return match[1] + " " + address, unknown == nil && !strings.ContainsAny(address, "$\\`")
 	}
+}
+
+// namedElsewhere returns every word of a Dockerfile that may be the name of a
+// variable set in a form that defaults does not read, such as ENV or an ARG
+// line with two names. Known not to set one are the ARG lines that it reads,
+// an ARG line without a value, and a reference such as ${NAME}.
+func namedElsewhere(lines []string) map[string]bool {
+	names := map[string]bool{}
+	for _, line := range lines {
+		if argLine.MatchString(line) || bareArgLine.MatchString(line) {
+			continue
+		}
+		for _, name := range anyName.FindAllString(reference.ReplaceAllString(line, " "), -1) {
+			names[name] = true
+		}
+	}
+	return names
 }
 
 func addsVersion(patch string) bool {

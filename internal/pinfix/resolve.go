@@ -160,14 +160,17 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 	keys, listed := r.Keys[strings.ToLower(download.Repository)]
 	switch {
 	case listed && len(sources.Signatures) == 0:
-		return Evidence{}, fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
+		err = fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
 	case !listed && sources.Bundle == nil && len(sources.Signatures) > 0:
-		return Evidence{}, fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
-	case !listed:
-		sources.Signatures = nil
+		err = fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
+	default:
+		err = r.signedAsBefore(ctx, credentialRepository, previous, sources, releases)
 	}
-	if err := r.signedAsBefore(ctx, credentialRepository, previous, sources, releases); err != nil {
-		return Evidence{}, err
+	if err != nil {
+		return Evidence{}, r.notYet(ctx, credentialRepository, pin.Sum, previous, download, releases, err)
+	}
+	if !listed {
+		sources.Signatures = nil
 	}
 	file, err := r.Downloads.Fetch(ctx, sources.Checksums.URL, maxChecksumFileBytes)
 	if err != nil {
@@ -411,11 +414,13 @@ func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum s
 	return nil
 }
 
-// notYet returns cause, which says why a download or its checksum file was not
-// found in its release, or ErrNotUploaded in its place if the file is likely to
-// follow: the release has no such file, it is younger than RetryAfter, and the
-// pinned sum is in the one checksum file of the old release. A project that
-// never publishes a checksum file is not waited for.
+// notYet returns cause, which says why a download, its checksum file or the
+// signature of that file was not found in its release, or ErrNotUploaded in its
+// place if the file is likely to follow: the release has no such file, it is
+// younger than RetryAfter, and the old release makes the file likely. For a
+// download or a checksum file it does if the pinned sum is in its one checksum
+// file, and for a signature if its one checksum file has one of that kind. A
+// project that never publishes such a file is not waited for.
 func (r Resolver) notYet(ctx context.Context, credentialRepository, sum string, previous, download Download, releases map[Download]github.Release, cause error) error {
 	release, err := r.release(ctx, credentialRepository, download, releases)
 	if err != nil {
@@ -427,12 +432,15 @@ func (r Resolver) notYet(ctx context.Context, credentialRepository, sum string, 
 	}
 	_, uploaded := findAsset(release.Assets, download.Asset)
 	files, _ := checksumFiles(release.Assets, download.Asset)
-	if uploaded && len(files) > 0 || len(files) > 1 || release.PublishedAt == nil || r.Now().Sub(*release.PublishedAt) >= RetryAfter {
+	known, own := checksumFiles(before.Assets, previous.Asset)
+	if len(files) > 1 || len(known) != 1 || release.PublishedAt == nil || r.Now().Sub(*release.PublishedAt) >= RetryAfter {
 		return cause
 	}
-	known, own := checksumFiles(before.Assets, previous.Asset)
-	if len(known) != 1 {
-		return cause
+	if uploaded && len(files) == 1 {
+		if !lacksSignature(release.Assets, files[0].Name, before.Assets, known[0].Name) {
+			return cause
+		}
+		return fmt.Errorf("%w: %s", ErrNotUploaded, cause.Error())
 	}
 	content, err := r.Downloads.Fetch(ctx, known[0].URL, maxChecksumFileBytes)
 	switch {
@@ -445,6 +453,21 @@ func (r Resolver) notYet(ctx context.Context, credentialRepository, sum string, 
 		return cause
 	}
 	return fmt.Errorf("%w: %s", ErrNotUploaded, cause.Error())
+}
+
+// lacksSignature reports whether the old checksum file has a Sigstore bundle or
+// an OpenPGP signature beside it and the new one has none of that kind.
+func lacksSignature(assets []github.Asset, name string, before []github.Asset, previous string) bool {
+	return slices.ContainsFunc([][]string{bundleSuffixes, openPGPSuffixes}, func(kind []string) bool {
+		return hasBeside(before, previous, kind) && !hasBeside(assets, name, kind)
+	})
+}
+
+func hasBeside(assets []github.Asset, name string, suffixes []string) bool {
+	return slices.ContainsFunc(suffixes, func(suffix string) bool {
+		_, found := findAsset(assets, name+suffix)
+		return found
+	})
 }
 
 // signedAsBefore refuses a checksum file without a signature when the
@@ -495,6 +518,9 @@ func (r Resolver) release(ctx context.Context, credentialRepository string, down
 		return release, nil
 	}
 	release, err := r.Releases.Release(ctx, credentialRepository, download.Repository, download.Tag)
+	if errors.Is(err, github.ErrNotFound) {
+		return github.Release{}, judgementError{cause: err}
+	}
 	if err != nil {
 		return github.Release{}, err
 	}

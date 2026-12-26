@@ -85,13 +85,14 @@ func TestProposeClosesAnOpenFixWhenTheBotsCommitHasNothingToFix(t *testing.T) {
 func TestProposeWritesNothingWhenThePlanFailsWithoutARefusal(t *testing.T) {
 	t.Parallel()
 	for name, failure := range map[string]error{
-		"a failure that passes":     &github.StatusError{Status: http.StatusBadGateway},
-		"files not uploaded yet":    fmt.Errorf("line 3: %w", ErrNotUploaded),
-		"credentials that are gone": github.ErrCredentials,
-		"GitHub refuses to answer":  &github.StatusError{Status: http.StatusForbidden},
-		"an incomplete answer":      github.ErrIncomplete,
-		"no trust root":             fmt.Errorf("%w: %w: invented", ErrSignature, errNoTrust),
-		"an error nobody listed":    errors.New("invented"),
+		"a failure that passes":             &github.StatusError{Status: http.StatusBadGateway},
+		"files not uploaded yet":            fmt.Errorf("line 3: %w", ErrNotUploaded),
+		"credentials that are gone":         github.ErrCredentials,
+		"a comparison GitHub does not find": fmt.Errorf("compare commits: %w", github.ErrNotFound),
+		"GitHub refuses to answer":          &github.StatusError{Status: http.StatusForbidden},
+		"an incomplete answer":              github.ErrIncomplete,
+		"no trust root":                     fmt.Errorf("%w: %w: invented", ErrSignature, errNoTrust),
+		"an error nobody listed":            errors.New("invented"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -139,7 +140,7 @@ func TestProposeMarksAnOpenFixWhenTheBotsNewCommitIsRefused(t *testing.T) {
 	}{
 		"sources that disagree":                   {text: "`Dockerfile line 57: the sources disagree about the checksum: 'invented' @someone`"},
 		"a file that the release lacks":           {refusal: refuse("release v2 of o/r has no file r.tgz"), text: "`release v2 of o/r has no file r.tgz`"},
-		"a missing release":                       {refusal: github.ErrNotFound, text: "`not found on GitHub`"},
+		"a missing release":                       {refusal: judgementError{cause: github.ErrNotFound}, text: "`not found on GitHub`"},
 		"a download that is refused":              {refusal: fmt.Errorf("download x: %w", &DownloadStatusError{Status: http.StatusForbidden}), text: "`download x: answered 403`"},
 		"an address inside a network":             {refusal: fmt.Errorf("%w: 192.0.2.7:443 is not a public address", guardedhttp.ErrRefused), text: refusedAddress},
 		"the fix is at the commit":                {parent: pullHead},

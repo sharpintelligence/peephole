@@ -22,7 +22,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 6
+	QuestionsVersion = 7
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -69,7 +69,8 @@ type More struct {
 // Mention is one line of the repository near a mention of what is updated.
 // Setting means that it is shown only because it belongs to a container that
 // runs an updated image. Heading means that it is a heading of a Markdown file,
-// which is also shown without the lines between it and a paragraph below it.
+// which is also shown without the lines between it and a paragraph below it, and
+// Level is its level, from 1 to 6. One stored by an earlier build has none.
 // Title means that it is another line of a heading that is underlined.
 type Mention struct {
 	Path    string `json:"path"`
@@ -77,6 +78,7 @@ type Mention struct {
 	Text    string `json:"text"`
 	Setting bool   `json:"setting,omitempty"`
 	Heading bool   `json:"heading,omitempty"`
+	Level   int    `json:"level,omitempty"`
 	Title   bool   `json:"title,omitempty"`
 	More    More   `json:"more,omitzero"`
 }
@@ -751,30 +753,39 @@ func follows(before, line Mention) bool {
 func isBlank(line Mention) bool { return strings.TrimSpace(line.Text) == "" }
 
 // passage is a paragraph after the blank lines before it. Those are there only
-// if it belongs to the paragraph before. The heading above it is empty if there
-// is none or the passage begins with one.
+// if it belongs to the paragraph before. The headings are those above it, each
+// of a lower level than the one before.
 type passage struct {
-	lines   []Mention
-	heading Mention
+	lines    []Mention
+	headings []Mention
 }
 
 func passagesOf(lines []Mention) []passage {
 	var found []passage
-	var heading Mention
+	var headings []Mention
 	for index, line := range lines {
-		if line.Heading || heading.Path != line.Path {
-			heading = Mention{}
-		}
+		headings = stillAbove(headings, line)
 		if index == 0 || !follows(lines[index-1], line) || isBlank(line) && !isBlank(lines[index-1]) {
-			found = append(found, passage{heading: heading})
+			found = append(found, passage{headings: headings})
 		}
 		last := len(found) - 1
 		found[last].lines = append(found[last].lines, line)
 		if line.Heading {
-			heading = line
+			headings = append(headings, line)
 		}
 	}
 	return found
+}
+
+// stillAbove returns those of the headings that a line stands below, for a
+// heading only those of a higher level. One without a level ends all others.
+// Nothing that is appended to the result changes the headings given.
+func stillAbove(headings []Mention, line Mention) []Mention {
+	left := len(headings)
+	for left > 0 && (headings[left-1].Path != line.Path || line.Heading && headings[left-1].Level >= line.Level) {
+		left--
+	}
+	return headings[:left:left]
 }
 
 // divideParagraphs puts as many paragraphs into each part as fit, in their
@@ -806,7 +817,7 @@ func (p passage) beginParts(before passage) [][]Mention {
 	if !isBlank(p.lines[0]) {
 		return p.pieces()
 	}
-	if together := under(before.heading, slices.Concat(before.lines, p.lines), paragraphsLimit); sizeOf(together) <= paragraphsLimit {
+	if together := under(before.headings, slices.Concat(before.lines, p.lines), paragraphsLimit); sizeOf(together) <= paragraphsLimit {
 		return [][]Mention{together}
 	}
 	p.lines = slices.Clone(p.lines)
@@ -815,17 +826,18 @@ func (p passage) beginParts(before passage) [][]Mention {
 }
 
 // pieces divides a passage that is too long for one part. Each piece has the
-// heading above it and room for the marks that say where it goes on.
+// headings above it and room for the marks that say where it goes on.
 func (p passage) pieces() [][]Mention {
-	if whole := titled(p.heading, p.lines); sizeOf(whole) <= paragraphsLimit {
+	if whole := titled(p.headings, p.lines); sizeOf(whole) <= paragraphsLimit {
 		return [][]Mention{whole}
 	}
 	var pieces [][]Mention
-	heading, used := p.heading, paragraphsLimit
+	headings, used := p.headings, paragraphsLimit
 	for index, line := range p.lines {
-		title := heading
+		titles := stillAbove(headings, line)
+		headings = titles
 		if line.Heading {
-			title, heading = Mention{}, line
+			headings = append(headings, line)
 		}
 		size, last := sizeOf([]Mention{line}), len(pieces)-1
 		if used+size+len(moreBelow) <= paragraphsLimit {
@@ -836,33 +848,32 @@ func (p passage) pieces() [][]Mention {
 		if index > 0 {
 			pieces[last][len(pieces[last])-1].More.Below, line.More.Above = true, true
 		}
-		piece := under(title, []Mention{line}, paragraphsLimit-len(moreBelow))
+		piece := under(titles, []Mention{line}, paragraphsLimit-len(moreBelow))
 		pieces, used = append(pieces, piece), sizeOf(piece)
 	}
 	return pieces
 }
 
-// titled repeats the heading, if there is one, before lines that stand below it.
-func titled(heading Mention, lines []Mention) []Mention {
-	if !heading.Heading {
-		return lines
+// titled repeats the headings before lines that stand below them.
+func titled(headings, lines []Mention) []Mention {
+	all := slices.Concat(headings, lines)
+	if count := len(headings); count > 0 && follows(all[count-1], all[count]) {
+		all[count].More.Above = false
 	}
-	lines = slices.Concat([]Mention{heading}, lines)
-	if follows(heading, lines[1]) {
-		lines[1].More.Above = false
-	}
-	return lines
+	return all
 }
 
-// under is like titled, but if that needs more room than there is, the lines
-// say instead that more stands above.
-func under(heading Mention, lines []Mention, room int) []Mention {
-	if whole := titled(heading, lines); !heading.Heading || sizeOf(whole) <= room {
-		return whole
+// under is like titled, but if that needs more room than there is, it leaves out
+// headings from the highest level down, and what is left says that more stands
+// above.
+func under(headings, lines []Mention, room int) []Mention {
+	shown := titled(headings, lines)
+	for len(headings) > 0 && sizeOf(shown) > room {
+		headings = headings[1:]
+		shown = titled(headings, lines)
+		shown[0].More.Above = true
 	}
-	lines = slices.Clone(lines)
-	lines[0].More.Above = true
-	return lines
+	return shown
 }
 
 func countText(lines []Mention) int {

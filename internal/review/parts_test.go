@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -556,6 +557,65 @@ func TestAHeadingInsideALongParagraphIsRepeated(t *testing.T) {
 	want := []string{"2:7 false false", "2:8 false false", "2:9 false true", "3:9 false false", "3:10 false true", "4:9 false false", "4:11 true false"}
 	if !slices.Equal(got, want) {
 		t.Errorf("parts = %q, want %q", got, want)
+	}
+}
+
+func TestEveryPartHasTheHeadingsOfAHigherLevel(t *testing.T) {
+	t.Parallel()
+
+	title := func(path string, number, level int) review.Mention {
+		return review.Mention{Path: path, Line: number, Text: strings.Repeat("#", level) + " title", Heading: true, Level: level}
+	}
+	unknown := title("a.md", 21, 1)
+	unknown.Level = 0
+	long := func(path string, number int) review.Mention {
+		return review.Mention{Path: path, Line: number, Text: strings.Repeat("w", 80<<10)}
+	}
+	lines := []review.Mention{
+		title("a.md", 1, 1), title("a.md", 3, 2), title("a.md", 5, 3), long("a.md", 7), long("a.md", 9),
+		title("a.md", 11, 3), long("a.md", 13), title("a.md", 15, 2), long("a.md", 17), long("a.md", 19),
+		unknown, long("a.md", 23), long("a.md", 25), long("b.md", 1),
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(review.Obstacles(bundles)) != 0 {
+		t.Fatal(err, review.Obstacles(bundles))
+	}
+	var got []string
+	for _, bundle := range bundles[1:] {
+		var headings []string
+		for _, line := range bundle.Material.OtherLines {
+			if line.Heading {
+				headings = append(headings, strconv.Itoa(line.Line))
+				continue
+			}
+			got = append(got, fmt.Sprintf("%s %s:%d", strings.Join(headings, " "), line.Path, line.Line))
+		}
+	}
+	want := []string{"1 3 5 a.md:7", "1 3 5 a.md:9", "1 3 11 a.md:13", "1 15 a.md:17", "1 15 a.md:19", "21 a.md:23", "21 a.md:25", " b.md:1"}
+	for index := range got {
+		if index >= len(want) || !strings.HasPrefix(got[index], want[index]) {
+			t.Fatalf("parts = %q, want %q", got, want)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("parts = %q, want %q", got, want)
+	}
+}
+
+func TestTheHighestHeadingIsLeftOutFirst(t *testing.T) {
+	t.Parallel()
+
+	title := func(number, level, size int) review.Mention {
+		return review.Mention{Path: "a.md", Line: number, Text: strings.Repeat("w", size), Heading: true, Level: level}
+	}
+	lines := []review.Mention{title(1, 1, 30<<10), title(3, 2, 100), {Path: "a.md", Line: 5, Text: strings.Repeat("w", 60<<10)}, {Path: "a.md", Line: 7, Text: strings.Repeat("w", 80<<10)}}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil || len(bundles) != 3 || len(review.Obstacles(bundles)) != 0 {
+		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
+	}
+	shown := bundles[2].Material.OtherLines
+	if len(shown) != 2 || shown[0].Line != 3 || !shown[0].More.Above || shown[1].More.Above || lines[1].More.Above {
+		t.Errorf("the last part has %d lines", len(shown))
 	}
 }
 

@@ -55,10 +55,10 @@ func mustAgree(t *testing.T, before, after project, result uvlock.Result) {
 func TestUpgrades(t *testing.T) {
 	t.Parallel()
 
-	everything := []string{"acme-example-glob", "acme-example-match", "acme-example-fast", "acme-example-tool", "acme-example-source", "acme-example-late", "acme-example-slim"}
+	everything := []string{"acme-example-glob", "acme-example-match", "acme-example-fast", "acme-example-tool", "acme-example-source", "acme-example-late", "acme-example-slim", spelt}
 	old := []string{
 		"acme-example-glob 3.4.0", "acme-example-brace 2.0.0", "acme-example-match 1.0.0", "acme-example-fast 1.0.0", "acme-example-tool 1.0.0",
-		"acme-example-extra 1.0.0", "acme-example-source 1.0.0", "acme-example-late 1.0.0", "acme-example-slim 1.0.0",
+		"acme-example-extra 1.0.0", "acme-example-source 1.0.0", "acme-example-late 1.0.0", "acme-example-slim 1.0.0", spelt + " 1.0.0",
 	}
 	tests := []struct {
 		name    string
@@ -88,6 +88,11 @@ func TestUpgrades(t *testing.T) {
 			"brace 2.0.0->2.1.0", "fast 1.0.0->1.1.0 direct", "glob 3.4.0->3.4.1 direct", "match 1.0.0->1.0.1 direct requires brace",
 		}},
 		{name: "nothing is newer", upgrade: everything},
+		{name: "a package whose old files spell its name as its publisher did", out: []string{spelt + " 1.1.0"}, upgrade: []string{spelt}, want: []string{"spelt 1.0.0->1.1.0 direct"}},
+		{
+			name: "a package whose new files spell its name as its publisher did", earlier: []string{spelt + " 1.1.0"}, out: []string{spelt + " 1.2.0"}, upgrade: []string{spelt},
+			want: []string{"spelt 1.1.0->1.2.0 direct"},
+		},
 		{name: "a new edge to a package that is there", out: []string{"acme-example-tool 1.1.0"}, upgrade: []string{"acme-example-tool"}, problem: "only the version, the sdist and the wheels"},
 		{
 			name: "a new package", earlier: []string{"acme-example-tool 1.1.0"}, out: []string{"acme-example-tool 1.2.0", "acme-example-fresh 1.0.0"}, upgrade: []string{"acme-example-tool"},

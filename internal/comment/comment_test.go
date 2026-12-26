@@ -83,6 +83,35 @@ func TestClaimsWithoutAVerdictAreTold(t *testing.T) {
 	}
 }
 
+func TestAFixIsLinkedUnderTheUnexpectedChanges(t *testing.T) {
+	t.Parallel()
+
+	const address = "https://github.com/acme/shop/pull/48"
+	change := policy.Reason{Code: policy.UnexpectedChange, Outcome: policy.NeedsPerson, Detail: "Dockerfile: changed"}
+	other := policy.Reason{Code: policy.NoUpdate, Outcome: policy.NeedsPerson, Detail: "nothing"}
+	line := "- unexpected-change (needs a person): `Dockerfile: changed`\n"
+	link := "  - peephole proposed the checksums for this commit in [`#48`](" + address + "), for a person to review\n"
+	for name, test := range map[string]struct {
+		reasons []policy.Reason
+		address string
+		want    string
+	}{
+		"after the last of them":           {[]policy.Reason{change, change, other}, address, line + line + link + "- no-update"},
+		"an address that is not a web one": {[]policy.Reason{change}, "javascript:alert(1)", line + "  - peephole proposed the checksums for this commit in `#48`, for a person to review\n"},
+		"no unexpected change":             {[]policy.Reason{other}, address, ""},
+		"beyond the end of the list":       {append(slices.Repeat([]policy.Reason{other}, 25), change), address, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plain := comment.Render(policy.Decision{Subject: subject(), Reasons: test.reasons}, facts.Snapshot{})
+			linked := plain.WithFix(48, test.address).Numbered(1)
+			if !strings.Contains(linked, test.want) || (linked == plain.Numbered(1)) != (test.want == "") {
+				t.Errorf("got\n%s", linked)
+			}
+		})
+	}
+}
+
 func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	t.Parallel()
 

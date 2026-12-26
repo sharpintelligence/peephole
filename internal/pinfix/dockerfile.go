@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -46,12 +45,6 @@ type Stale struct {
 	From     string
 	To       string
 	Pins     []Pin
-}
-
-// Dockerfile reports whether a file is read as a Dockerfile.
-func Dockerfile(name string) bool {
-	base := path.Base(name)
-	return base == "Dockerfile" || base == "Containerfile" || strings.HasPrefix(base, "Dockerfile.") || strings.HasSuffix(base, ".Dockerfile")
 }
 
 // Find compares a Dockerfile before and after an update. Only a file in which

@@ -30,7 +30,7 @@ func placesIn(lines []review.Mention, path string) []string {
 	return places
 }
 
-func TestTheNearestHeadingIsShownAboveAParagraph(t *testing.T) {
+func TestTheHeadingsAboveAParagraphAreShown(t *testing.T) {
 	t.Parallel()
 
 	const list = "\n\nThese are:\n\n- postgres\n"
@@ -39,7 +39,16 @@ func TestTheNearestHeadingIsShownAboveAParagraph(t *testing.T) {
 		"without an introduction":     {"a.md", "## Do not update these\n\n- postgres\n", "#1 2 3"},
 		"directly above":              {"a.md", "text\n\n## Wait\nfor postgres\n", "1 2 #3 4"},
 		"far above":                   {"a.md", "# Hold" + strings.Repeat("\n\ntext", 100) + list, "#1 203 204 205"},
-		"the nearest of two":          {"a.md", "# All\n\n## Hold\n\ntext" + list, "#3 7 8 9"},
+		"one inside another":          {"a.md", "# All\n\n## Hold\n\ntext" + list, "#1 #3 7 8 9"},
+		"the nearest of one level":    {"a.md", "## All\n\n## Hold\n\ntext" + list, "#3 7 8 9"},
+		"below one of a lower level":  {"a.md", "### All\n\n## Hold\n\ntext" + list, "#3 7 8 9"},
+		"beside a section":            {"a.md", "# Hold\n\n## All\n\n### Any\n\n## Images\n\ntext" + list, "#1 #7 11 12 13"},
+		"a level left out":            {"a.md", "## Hold\n\n#### Images\n\n### Others\n\ntext" + list, "#1 #5 9 10 11"},
+		"all six levels":              {"a.md", "# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6\n\ntext" + list, "#1 #3 #5 #7 #9 #11 15 16 17"},
+		"underlined ones":             {"a.md", "Hold\n===\n\nImages\n---\n\ntext" + list, "#1 #4 9 10 11"},
+		"above one in the paragraph":  {"a.md", "# Hold\n\n## Any\n\n## Images\n- postgres\n", "#1 #3 4 #5 6"},
+		"for two paragraphs":          {"a.md", "# Hold\n\n## Images" + list + "\n## Others\n\ntext" + list, "#1 #3 5 6 7 #9 13 14 15"},
+		"in a comment between two":    {"a.md", "# Hold\n\n<!--\n# text\n-->\n\n## Images\n\ntext" + list, "#1 #7 11 12 13"},
 		"one for two paragraphs":      {"a.md", "# Hold" + list + "\ntext\n\ntext" + list, "#1 3 4 5 11 12 13"},
 		"one for each":                {"a.md", "# Hold" + list + "\n# Other\n\ntext" + list, "#1 3 4 5 #7 11 12 13"},
 		"none":                        {"a.md", "text" + list, "3 4 5"},
@@ -52,7 +61,7 @@ func TestTheNearestHeadingIsShownAboveAParagraph(t *testing.T) {
 		"no space, no heading":        {"a.md", "# Hold\n\n#text" + list, "#1 5 6 7"},
 		"seven marks, no heading":     {"a.md", "# Hold\n\n####### text" + list, "#1 5 6 7"},
 		"in code":                     {"a.md", "# Hold\n\n```sh\n# install\n\n# run\n```" + list, "#1 9 10 11"},
-		"in code in a list":           {"a.md", "# Hold\n\n- ```sh\n  x\n  ```\n\n## Wait\n\ntext" + list, "#7 11 12 13"},
+		"in code in a list":           {"a.md", "# Hold\n\n- ```sh\n  x\n  ```\n\n## Wait\n\ntext" + list, "#1 #7 11 12 13"},
 		"in code with longer marks":   {"a.md", "# Hold\n\n````md\n```\n# text\n```\n# text\n````" + list, "#1 10 11 12"},
 		"in code without an end":      {"a.md", "```sh\n# Hold\n\ntext" + list, "#2 6 7 8"},
 		"after code in a line":        {"a.md", "```x```\n\n# Hold\n\ntext" + list, "#3 7 8 9"},
@@ -75,7 +84,12 @@ func TestTheNearestHeadingIsShownAboveAParagraph(t *testing.T) {
 		"code far from its item":      {"a.md", "# Hold\n\n-      text\n\n  ```sh\n  # text\n  ```" + list, "#1 9 10 11"},
 		"in a comment":                {"a.md", "## Hold\n\n<!--\n# text\n-->" + list, "#1 7 8 9"},
 		"in a comment in a list":      {"a.md", "## Hold\n\n- <!-- text\n  # text\n  -->" + list, "#1 7 8 9"},
-		"after a comment in a line":   {"a.md", "# Any time\n\n<!-- text -->\n## Hold\n\ntext" + list, "#4 8 9 10"},
+		"after a comment in a line":   {"a.md", "# Any time\n\n<!-- text -->\n## Hold\n\ntext" + list, "#1 #4 8 9 10"},
+		"in a second comment":         {"a.md", "## Hold\n\n<!-- a --> <!-- b\n# text\n-->" + list, "#1 7 8 9"},
+		"in the comment after one":    {"a.md", "## Hold\n\n<!-- a\n--> <!-- b\n# text\n-->" + list, "#1 8 9 10"},
+		"after two comments":          {"a.md", "# Any time\n\n<!-- a --> <!-- b -->\n## Hold\n\ntext" + list, "#1 #4 8 9 10"},
+		"after an empty comment":      {"a.md", "# Any time\n\n<!-->\n## Hold\n\ntext" + list, "#1 #4 8 9 10"},
+		"comment marks after text":    {"a.md", "# Any time\n\nWrite `<!--` first.\n\n## Hold\n\ntext" + list, "#1 #5 9 10 11"},
 		"in a comment without an end": {"a.md", "<!-- text\n# Hold\n\ntext" + list, "#2 6 7 8"},
 		"comment marks in code":       {"a.md", "```html\n<!--\n```\n\n# Hold\n\ntext" + list, "#5 9 10 11"},
 		"front matter alone":          {"a.md", "---\ntitle: text\n---\n\ntext" + list, "7 8 9"},
@@ -101,6 +115,21 @@ func span(first, last int) string {
 		numbers = append(numbers, strconv.Itoa(number))
 	}
 	return strings.Join(numbers, " ")
+}
+
+func TestAHeadingHasItsLevel(t *testing.T) {
+	t.Parallel()
+
+	gitHub, update := database(t, "postgres", map[string]string{"compose.yaml": compose, "a.md": "Hold\n====\n\nImages\n---\n\n  ### Data #\n\ntext\n\n- postgres\n"})
+	var got []int
+	for _, line := range collect(t, gitHub, update).Mentions {
+		if line.Path == "a.md" {
+			got = append(got, line.Level)
+		}
+	}
+	if want := []int{1, 2, 3, 0, 0, 0}; !slices.Equal(got, want) {
+		t.Errorf("levels = %v, want %v", got, want)
+	}
 }
 
 func TestALongHeadingIsCut(t *testing.T) {

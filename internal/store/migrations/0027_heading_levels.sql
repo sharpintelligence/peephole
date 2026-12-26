@@ -1,0 +1,2 @@
+COMMENT ON COLUMN reviews.material IS
+    'What a reviewer is given. Entries of other_lines are read in parts of their own, and the Go modules numbered in unbuilt need no release notes. An entry with heading is repeated in every part with lines below it, together with the headings of a higher level above it, which level tells apart: 1 is the highest, and an entry of an earlier build has none. Neither an entry with heading nor one with title proves anything for an answer. A build that does not know all of these must not hand out the review.';

@@ -41,17 +41,23 @@ const (
 
 // release is one version in the made-up index: what it requires, when its
 // files were uploaded and for which tags it has a wheel. A wheel in later was
-// added to the release at a time of its own.
+// added to the release at a time of its own. A release of an older kind
+// spells the name of its project in the names of its files as its publisher
+// wrote it.
 type release struct {
 	requires []string
 	uploaded string
 	tags     []string
 	later    map[string]string
+	spelled  string
 }
 
 const (
 	macOS      = "cp39-abi3-macosx_11_0_arm64"
 	macOSAdded = "2026-05-31T12:00:00.000000Z"
+
+	spelt         = "acme-example-spelt"
+	olderSpelling = "Acme.Example_Spelt"
 )
 
 // published is everything the made-up index can serve. A project sees a
@@ -78,6 +84,14 @@ var published = map[string]release{
 	"acme-example-late 1.0.0.post1": {uploaded: "2026-03-06T10:00:00.000000Z", tags: []string{anyPlatform}},
 	"acme-example-slim 1.0.0":       {requires: []string{"acme-example-extra"}, uploaded: "2026-01-13T10:00:00.000000Z", tags: []string{anyPlatform}},
 	"acme-example-slim 1.1.0":       {uploaded: "2026-03-07T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-spelt 1.0.0":      {uploaded: "2026-01-14T10:00:00.000000Z", tags: []string{anyPlatform}, spelled: olderSpelling},
+	"acme-example-spelt 1.1.0":      {uploaded: "2026-03-08T10:00:00.000000Z", tags: []string{anyPlatform}},
+	"acme-example-spelt 1.2.0":      {uploaded: "2026-04-08T10:00:00.000000Z", tags: []string{anyPlatform}, spelled: olderSpelling},
+}
+
+// distribution returns the name of a project as the files of a release spell it.
+func distribution(name, version string) string {
+	return cmp.Or(published[name+" "+version].spelled, strings.ReplaceAll(name, "-", "_"))
 }
 
 // served is one file of the index, as its simple API describes it.
@@ -107,7 +121,7 @@ func metadata(name, version string, requires []string) string {
 
 func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
 	t.Helper()
-	distribution := strings.ReplaceAll(name, "-", "_")
+	distribution := distribution(name, version)
 	information := distribution + "-" + version + ".dist-info/"
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
@@ -135,7 +149,7 @@ func wheel(t *testing.T, name, version, tags string, requires []string) []byte {
 // no build tool from an index. Its code writes down that it ran.
 func sourceArchive(t *testing.T, name, version string, requires []string) []byte {
 	t.Helper()
-	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
+	distribution := distribution(name, version) + "-" + version
 	directory := distribution + "/"
 	quoted, _ := json.Marshal(append([]string{}, requires...))
 	project := "[project]\nname = \"" + name + "\"\nversion = \"" + version + "\"\ndependencies = " + string(quoted) + "\n" +
@@ -179,7 +193,7 @@ func filesOf(t *testing.T, known string) []served {
 	}
 	name, version := split(known)
 	described := published[known]
-	distribution := strings.ReplaceAll(name, "-", "_") + "-" + version
+	distribution := distribution(name, version) + "-" + version
 	files := []served{{Name: distribution + ".tar.gz", Uploaded: described.uploaded, content: sourceArchive(t, name, version, described.requires)}}
 	for _, tags := range slices.Sorted(slices.Values(described.tags)) {
 		if tags != onlySource {

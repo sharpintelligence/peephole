@@ -1,0 +1,10 @@
+diff --git a/deploy/beacon.yaml b/deploy/beacon.yaml
+index 61c4e2a..9f3b7d1 100644
+--- a/deploy/beacon.yaml
++++ b/deploy/beacon.yaml
+@@ -14,4 +14,4 @@ spec:
+     spec:
+       containers:
+         - name: beacon
+-          image: ghcr.io/acme-example/beacon:3.25@sha256:a94e2f7c1d6b05e38f2a7c4d9b1e6053c8f7a2d4e9b0c5163f8a7d2e4b9c0a61
++          image: ghcr.io/acme-example/beacon:3.25@sha256:5b1d9c0e7a4f38b26c915d0e3a7f48c2b6e19d05a3c7f8e142b0d96a5c3e7f18

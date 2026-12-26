@@ -624,6 +624,103 @@ func TestATagOfTwoNumbersMovesOnlyWithTheContentOfItsLongerRelease(t *testing.T)
 	}
 }
 
+// TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers
+// has tags of two public images whose builds add two numbers or more to a tag
+// of two. With the same content the answer is the one that the list alone gave
+// before, for one request more.
+func TestATagOfTwoNumbersMovesOnlyWithTheContentOfTheHighestTagThatAddsNumbers(t *testing.T) {
+	t.Parallel()
+
+	const old, built = `{"layers":["old"]}`, `{"layers":["built"]}`
+	type story struct {
+		*registrytest.Registry
+		short, longer   string
+		amd, arm, riscv string
+	}
+	same := func(s story) (string, string) {
+		digest := s.Push(built, s.short, s.longer)
+		return digest, digest
+	}
+	different := func(s story) (string, string) {
+		return s.Push(old, s.short), s.Push(built, s.longer)
+	}
+	answering := func(status int) func(story) (string, string) {
+		return func(s story) (string, string) {
+			s.Fail(s.longer, status)
+			return same(s)
+		}
+	}
+	distribution := []string{"9.7", "9.7.20251123", "9.8-ubi", "9.9", "9.9.20261112.0"}
+	runtime := []string{"3.12.2025.01.13.14-arm64", "3.12.2026.09.30.01-x86_64", "3.13", "3.13.2026.09.28.23", "3.14", "3.15"}
+	for name, test := range map[string]struct {
+		short, longer string
+		others        []string
+		push          func(story) (string, string)
+		newer         []string
+		remembered    bool
+		unlisted      string
+		failed        bool
+	}{
+		"the same digest":                           {"9.8", "9.8.20260525.0", distribution, same, nil, false, "", false},
+		"other content":                             {"9.8", "9.8.20260525.0", distribution, different, []string{"9.9", "9.8.20260525.0"}, true, "", false},
+		"the same digest, leading zeros":            {"3.12", "3.12.2026.09.29.02", runtime, same, nil, false, "", false},
+		"other content, leading zeros":              {"3.12", "3.12.2026.09.29.02", runtime, different, []string{"3.15", "3.14", "3.13"}, false, "", false},
+		"the same digest, the same suffix":          {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), same, nil, false, "", false},
+		"other content, the same suffix":            {"9.8-minimal", "9.8.20260525.0-minimal", append([]string{"9.8", "9.8.20260601.0", "9.9-minimal"}, distribution...), different, []string{"9.9-minimal", "9.8.20260525.0-minimal"}, true, "", false},
+		"other content than the highest of several": {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, different, []string{"9.1.20230215", "9.1.20221221", "9.1.20221123"}, true, "", false},
+		"the highest of several":                    {"9.1", "9.1.20230215", []string{"9.1.20221123", "9.1.20221221", "9.0"}, same, nil, false, "", false},
+		"every platform of the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) (string, string) {
+			return pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm}, [2]string{"linux/riscv64", s.riscv}),
+				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm})
+		}, nil, false, "", false},
+		"a platform fewer than the longer tag": {"9.8", "9.8.20260525.0", distribution, func(s story) (string, string) {
+			return pushIndex(s.Registry, s.short, [2]string{"linux/amd64", s.amd}),
+				pushIndex(s.Registry, s.longer, [2]string{"linux/amd64", s.amd}, [2]string{"linux/arm64", s.arm})
+		}, []string{"9.9", "9.8.20260525.0"}, true, "", false},
+		"a longer tag that the registry does not serve": {"9.8", "9.8.20260525.0", distribution, answering(http.StatusNotFound), nil, false, "names a tag that the registry does not serve", false},
+		"a longer tag that needs a login":               {"3.12", "3.12.2026.09.29.02", runtime, answering(http.StatusForbidden), nil, false, "does not let the content", false},
+		"a longer tag that fails":                       {"9.8", "9.8.20260525.0", distribution, answering(http.StatusInternalServerError), nil, false, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registrytest.New(t, "acme/web")
+			told := story{Registry: registry, short: test.short, longer: test.longer}
+			told.amd, told.arm, told.riscv = registry.Push(`{"layers":["amd"]}`), registry.Push(`{"layers":["arm"]}`), registry.Push(`{"layers":["riscv"]}`)
+			registry.Push(`{"layers":["others"]}`, test.others...)
+			asked := []string{"HEAD " + test.short, "HEAD " + test.longer}
+			if served, compared := test.push(told); served != compared {
+				asked = append(asked, "GET "+served, "GET "+compared)
+			}
+			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now })
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: test.short}, 0)
+			var newer []string
+			for _, tag := range release.Newer {
+				newer = append(newer, tag.Version)
+			}
+			apart := ""
+			if len(test.newer) > 0 {
+				apart = test.longer
+			}
+			if !slices.Equal(newer, test.newer) || release.ApartFrom != apart {
+				t.Errorf("newer = %v, apart from %q", newer, release.ApartFrom)
+			}
+			if (err != nil) != test.failed || test.failed != (release.Availability != facts.Available) {
+				t.Errorf("%+v, %v", release, err)
+			}
+			if release.TagsListed != (test.unlisted == "" && !test.failed) || !strings.Contains(release.TagsUnlisted, test.unlisted) || release.TagsUnlisted != "" && test.unlisted == "" {
+				t.Errorf("listed = %t, because %q", release.TagsListed, release.TagsUnlisted)
+			}
+			if slices.Contains(release.LineTags, test.longer) != test.remembered {
+				t.Errorf("the tags to remember are %v", release.LineTags)
+			}
+			if made := registry.Requests(); !slices.Equal(made, asked) {
+				t.Errorf("requests = %v, want %v", made, asked)
+			}
+		})
+	}
+}
+
 // TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove has a
 // publisher whose tags with a third number have a v in front or a word behind.
 func TestALongerTagThatIsWrittenDifferentlyIsNotComparedAndShowsNoMove(t *testing.T) {
@@ -712,29 +809,35 @@ func TestATagThatTheOperatorCallsMovingIsNotCompared(t *testing.T) {
 	t.Parallel()
 
 	for name, test := range map[string]struct {
-		settled      string
-		availability facts.Availability
-		asked        []string
+		settled       string
+		short, longer string
+		availability  facts.Availability
 	}{
-		"the image is named":     {"acme/web", facts.Available, []string{"HEAD 3.10"}},
-		"another image is named": {"acme/other", facts.Unreachable, []string{"HEAD 3.10", "HEAD 3.10.2"}},
+		"the image is named":                           {"acme/web", "3.10", "3.10.2", facts.Available},
+		"another image is named":                       {"acme/other", "3.10", "3.10.2", facts.Unreachable},
+		"the image is named, its builds add numbers":   {"acme/web", "9.8", "9.8.20260525.0", facts.Available},
+		"another one is named, its builds add numbers": {"acme/other", "9.8", "9.8.20260525.0", facts.Unreachable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			registry := registrytest.New(t, "acme/web")
-			registry.Push(`{"layers":["new"]}`, "3.10", "3.10.2", "3.11")
-			registry.Fail("3.10.2", http.StatusInternalServerError)
+			registry.Push(`{"layers":["new"]}`, test.short, test.longer, "9.9", "3.11")
+			registry.Fail(test.longer, http.StatusInternalServerError)
 			resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return now }).WithMovingTags(func(update facts.Update) bool {
 				return update.Package == registrytest.Host+"/"+test.settled
 			})
-			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: "3.10"}, 0)
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Container, Package: registrytest.Host + "/acme/web", NewVersion: test.short}, 0)
 			settled := test.availability == facts.Available
+			asked := []string{"HEAD " + test.short}
+			if !settled {
+				asked = append(asked, "HEAD "+test.longer)
+			}
 			if release.Availability != test.availability || (err == nil) != settled || release.TagsListed != settled || release.ApartFrom != "" {
 				t.Errorf("%+v, %v", release, err)
 			}
-			if made := registry.Requests(); !slices.Equal(made, test.asked) {
-				t.Errorf("requests = %v, want %v", made, test.asked)
+			if made := registry.Requests(); !slices.Equal(made, asked) {
+				t.Errorf("requests = %v, want %v", made, asked)
 			}
 		})
 	}
@@ -779,31 +882,73 @@ func TestWhatTheListSettlesNeedsNoContent(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct{ list, current string }{
-		{"lambda-python", "3.12"},
 		{"devcontainers-python", "3.12"},
 		{"devcontainers-go", "1.22-bookworm"},
 		{"postgres", "18.6"},
 		{"pause", "3.10.1"},
-		{"rockylinux", "9.8"},
 	} {
 		t.Run(test.list+" "+test.current, func(t *testing.T) {
 			t.Parallel()
 
-			recorded, err := os.ReadFile(filepath.Join("..", "version", "testdata", test.list+".txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			list, err := json.Marshal(map[string]any{"tags": strings.Fields(string(recorded))})
-			if err != nil {
-				t.Fatal(err)
-			}
-			registry := &answers{list: string(list), manifests: map[string]string{test.current: "{}"}}
+			registry := &answers{list: recordedList(t, test.list), manifests: map[string]string{test.current: "{}"}}
 			update := facts.Update{Datasource: facts.Container, Package: "registry.example/acme/" + test.list, NewVersion: test.current}
 			release, err := upstream.New(&http.Client{Transport: registry}, upstream.DockerHub, time.Now).Resolve(t.Context(), update, 0)
 			if err != nil || !release.TagsListed || release.ApartFrom != "" || !slices.Equal(registry.asked, []string{test.current}) {
 				t.Errorf("%+v after %v, %v", release, registry.asked, err)
 			}
 		})
+	}
+}
+
+func recordedList(t *testing.T, name string) string {
+	t.Helper()
+	recorded, err := os.ReadFile(filepath.Join("..", "version", "testdata", name+".txt")) //nolint:gosec // a recorded list
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := json.Marshal(map[string]any{"tags": strings.Fields(string(recorded))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(list)
+}
+
+// TestTheRecordedTagsThatAddNumbersAreCompared has every tag of two numbers in
+// the recorded lists that the list alone settled before. Each is compared with
+// one tag. With the same content nothing is newer, as before.
+func TestTheRecordedTagsThatAddNumbersAreCompared(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ list, current, longer string }{
+		{"lambda-python", "3.12", "3.12.2026.09.29.02"},
+		{"lambda-python", "3.13", "3.13.2026.09.28.23"},
+		{"lambda-python", "3.14", "3.14.2026.12.11.01"},
+		{"rockylinux", "9.8", "9.8.20260525.0"},
+		{"rockylinux", "9.8-minimal", "9.8.20260525.0-minimal"},
+		{"rockylinux", "9.9", "9.9.20261112.0"},
+		{"rockylinux", "9.9-minimal", "9.9.20261112.0-minimal"},
+	} {
+		for name, story := range map[string]struct {
+			content  string
+			unlisted string
+		}{
+			"the same content": {"{}", ""},
+			"without a digest": {"", "does not let the content"},
+		} {
+			t.Run(test.list+" "+test.current+", "+name, func(t *testing.T) {
+				t.Parallel()
+
+				registry := &answers{list: recordedList(t, test.list), manifests: map[string]string{test.current: "{}", test.longer: story.content}}
+				update := facts.Update{Datasource: facts.Container, Package: "registry.example/acme/" + test.list, NewVersion: test.current}
+				release, err := upstream.New(&http.Client{Transport: registry}, upstream.DockerHub, time.Now).Resolve(t.Context(), update, 0)
+				if err != nil || release.TagsListed != (story.unlisted == "") || !strings.Contains(release.TagsUnlisted, story.unlisted) || release.ApartFrom != "" || len(release.Newer) > 0 {
+					t.Errorf("%+v, %v", release, err)
+				}
+				if !slices.Equal(registry.asked, []string{test.current, test.longer}) {
+					t.Errorf("asked for %v", registry.asked)
+				}
+			})
+		}
 	}
 }
 

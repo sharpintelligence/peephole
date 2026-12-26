@@ -106,12 +106,16 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			return err
 		},
 		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
-		"poll":         func(ctx context.Context) error { return old.RecordPoll(ctx, "a/b", time.Now(), store.PollOK) },
-		"token":        func(ctx context.Context) error { _, _, err := old.CreateRunnerToken(ctx, "other"); return err },
-		"revocation":   func(ctx context.Context) error { return old.RevokeToken(ctx, d.runner) },
-		"wanted scan":  func(ctx context.Context) error { _, err := old.WantScan(ctx, imagescan.Target{Image: "x"}); return err },
-		"scan":         func(ctx context.Context) error { _, _, err := old.ClaimScan(ctx, time.Hour); return err },
-		"scan result":  func(ctx context.Context) error { _, err := old.FinishScan(ctx, imagescan.Result{}); return err },
+		"vulnerability database": func(ctx context.Context) error {
+			_, err := old.SaveState(ctx, "https://vulnerabilities.example.com", time.Now())
+			return err
+		},
+		"poll":        func(ctx context.Context) error { return old.RecordPoll(ctx, "a/b", time.Now(), store.PollOK) },
+		"token":       func(ctx context.Context) error { _, _, err := old.CreateRunnerToken(ctx, "other"); return err },
+		"revocation":  func(ctx context.Context) error { return old.RevokeToken(ctx, d.runner) },
+		"wanted scan": func(ctx context.Context) error { _, err := old.WantScan(ctx, imagescan.Target{Image: "x"}); return err },
+		"scan":        func(ctx context.Context) error { _, _, err := old.ClaimScan(ctx, time.Hour); return err },
+		"scan result": func(ctx context.Context) error { _, err := old.FinishScan(ctx, imagescan.Result{}); return err },
 	} {
 		if err := write(t.Context()); !errors.Is(err, store.ErrNewerSchema) || !refusedWith(err, review.Outdated) {
 			t.Errorf("%s: %v", name, err)

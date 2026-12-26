@@ -10,6 +10,7 @@ import (
 
 const (
 	fewestComponents = 2
+	mostDigits       = 18
 	versionPrefix    = 1
 	marks            = "vV"
 	dot              = "."
@@ -129,11 +130,11 @@ func InLines(versions, tags []string) []string {
 // same line, written the same way and with exactly the same suffix, the highest
 // first. The line of 1.2.3 is 1.2. The line of 18.6 is 18. Nothing is newer
 // than 18.6 if a tag ends in it behind another version, such as 2.0-18.6, which
-// shows that it moves, or if a tag is written like it with more numbers. With
-// two numbers more or more, such as 18.6.2026.09.29, that shows a move too.
-// With exactly one, such as 18.6.1, NewerBeside says what is newer. A tag that
-// is written differently is never newer and shows nothing. All tags of the image
-// have to be given at once.
+// shows that it moves, or if a tag is written like it with more numbers, such
+// as 18.6.1 or 18.6.2026.09.29. The list cannot say whether 18.6 moves with
+// such a tag. Only the content of the two can, and NewerBeside says what is
+// newer if it does not. A tag that is written differently is never newer and
+// shows nothing. All tags of the image have to be given at once.
 func NewerInLine(current string, tags []string) []string {
 	own, from, found := lineOf(current)
 	if !found || showsMove(current, own, from, tags) {
@@ -211,10 +212,15 @@ func (l line) withAnyBuild() line {
 }
 
 // LongerRelease returns the highest tag that is written like current with
-// exactly one number more, such as 3.10.2 for 3.10. The list cannot say whether
-// current moves with it; only their content can. It is empty if current does
-// not have two numbers, if there is no such tag, and if a tag that ends in
-// current behind another version shows the move anyway.
+// exactly one number more, such as 3.10.2 for 3.10. If there is none, it is the
+// highest that is written like current with two numbers more or more, such as
+// 3.12.2026.09.29.02 for 3.12 or 9.8.20260525.0-minimal for 9.8-minimal. The
+// list cannot say whether current moves with it; only their content can. Of
+// the tags with two numbers more or more, one with a number of more than 18
+// digits has no order and comes before all others, and of two that are equally
+// high the one that sorts last as text comes first. It is empty if current
+// does not have two numbers, if there is no such tag, and if a tag that ends
+// in current behind another version shows the move anyway.
 func LongerRelease(current string, tags []string) string {
 	longer := longerReleases(current, tags)
 	if len(longer) == 0 {
@@ -225,16 +231,24 @@ func LongerRelease(current string, tags []string) string {
 
 // NewerBeside returns what is newer than a current of two numbers that does
 // not serve the content of its LongerRelease, the highest first: the higher
-// releases of its line, and the tags with one number more. Other tags with a
-// dot and more behind current show nothing then. It is empty if there is no
-// LongerRelease.
+// releases of its line, and the tags in the line of its LongerRelease. For a
+// LongerRelease with one number more these are all tags with one number more.
+// For one with more numbers they are those with as many numbers and the same
+// second number, and none if it has no line because of a leading zero, as
+// 3.12.2026.09.29.02 has: then no tag with numbers added is newer. Other tags
+// with a dot and more behind current show nothing then. It is empty if there
+// is no LongerRelease.
 func NewerBeside(current string, tags []string) []string {
 	longer := longerReleases(current, tags)
 	if len(longer) == 0 {
 		return nil
 	}
 	own, from, _ := lineOf(current)
-	return highestFirst(append(above(own, from, tags), above(own.longer(from), from, longer)...))
+	newer := above(own, from, tags)
+	if beside, _, hasLine := lineOf(longer[0]); hasLine {
+		newer = append(newer, above(beside, from, longer)...)
+	}
+	return highestFirst(newer)
 }
 
 func longerReleases(current string, tags []string) []string {
@@ -242,7 +256,58 @@ func longerReleases(current string, tags []string) []string {
 	if !found || own.count != fewestComponents || slices.ContainsFunc(tags, func(tag string) bool { return standsBehindVersion(current, own.suffix, tag) }) {
 		return nil
 	}
-	return highestFirst(above(own.longer(from), from, tags))
+	if oneMore := highestFirst(above(own.longer(from), from, tags)); len(oneMore) > 0 {
+		return oneMore
+	}
+	return withNumbersAdded(current, own.suffix, tags)
+}
+
+// addition is a tag that adds two numbers or more to a tag of two numbers.
+// One with a number of more than 18 digits has no numbers and no order.
+type addition struct {
+	tag     string
+	numbers []int64
+	ordered bool
+}
+
+func additionOf(tag, added string) addition {
+	found := addition{tag: tag, ordered: true}
+	for number := range strings.SplitSeq(added, dot) {
+		if len(number) > mostDigits {
+			return addition{tag: tag}
+		}
+		found.numbers = append(found.numbers, toNumber(number))
+	}
+	return found
+}
+
+// before orders additions for a comparison of content: first those without an
+// order, then the highest numbers, and of equals the one that sorts last as text.
+func (a addition) before(other addition) int {
+	switch {
+	case a.ordered && !other.ordered:
+		return 1
+	case !a.ordered && other.ordered:
+		return -1
+	}
+	return cmp.Or(slices.Compare(other.numbers, a.numbers), strings.Compare(other.tag, a.tag))
+}
+
+// withNumbersAdded returns every tag for which addsNumbers holds, the one to
+// compare the content with first.
+func withNumbersAdded(current, suffix string, tags []string) []string {
+	var found []addition
+	for _, tag := range tags {
+		if added, adds := addedTo(current, suffix, tag); adds {
+			found = append(found, additionOf(tag, added))
+		}
+	}
+	slices.SortFunc(found, addition.before)
+	var names []string
+	for _, other := range found {
+		names = append(names, other.tag)
+	}
+	return slices.Compact(names)
 }
 
 // longer is the line of the versions that add one number to a version of two.
@@ -283,9 +348,9 @@ func names(found []release) []string {
 // showsMove reports whether nothing is newer than a current of two numbers by
 // the list alone. A tag that ends in current behind another version shows that
 // it moves. A tag written like current with exactly one number more leaves it
-// to the content of the two, which LongerRelease is for. A tag written like
-// current with two numbers more or more shows that it moves. A longer tag that
-// is written differently, with another v or suffix, shows nothing.
+// to the content of the two, which LongerRelease is for, and so does a tag
+// written like current with two numbers more or more. A longer tag that is
+// written differently, with another v or suffix, shows nothing.
 func showsMove(current string, own line, from Version, tags []string) bool {
 	if own.count != fewestComponents {
 		return false
@@ -299,12 +364,18 @@ func showsMove(current string, own line, from Version, tags []string) bool {
 // numbers or more behind them, such as 3.12.2026.09.29.02 for 3.12 or
 // 9.8.20260525.0-minimal for 9.8-minimal. The v in front, the two numbers and
 // the suffix are the same character by character. Such a tag is no release of
-// the line of current, and no tag with one number more, whose content would
-// be compared.
+// the line of current. Its content is compared with that of current if no tag
+// has exactly one number more.
 func addsNumbers(current, suffix, tag string) bool {
+	_, adds := addedTo(current, suffix, tag)
+	return adds
+}
+
+// addedTo returns the numbers that a tag adds to current if addsNumbers holds.
+func addedTo(current, suffix, tag string) (string, bool) {
 	behind, starts := strings.CutPrefix(tag, strings.TrimSuffix(current, suffix)+dot)
 	added, ends := strings.CutSuffix(behind, suffix)
-	return starts && ends && twoNumbersOrMore.MatchString(added)
+	return added, starts && ends && twoNumbersOrMore.MatchString(added)
 }
 
 func standsBehindVersion(current, suffix, tag string) bool {

@@ -91,6 +91,8 @@ A change of Go modules can be replayed, and the synthetic cases cover what the c
 
 A case with modules depends on what production asks. When the module client or the vulnerability search asks for another file, the cases have to be extended.
 
+`replay capture` writes these files for a real pull request. The services answer with what they have today, so it leaves out what their dates show to be later, and names in `gaps` what no date settles. Hashes from the real checksum database are verified with the built-in keys while they are recorded, and only then.
+
 A service that says "this does not exist" or does not answer cannot be recorded. Every path that is asked for has to be there. Those answers are covered by the tests of the clients.
 
 The patterns for private modules in `config.yaml` do not reach a replay, which reads no configuration. Only the built-in rules for private modules apply, so a case whose repository relies on such a pattern is judged differently from production.

@@ -150,6 +150,24 @@ The `ERROR` record is logged once for each key and each version asked for, with 
 3. Ask a go command you trust on another machine and network for the same version: `go mod download <module>@<version>` in an empty directory, with `GOMODCACHE` set to another empty directory so that nothing is answered from a cache. If it reports a security error as well, report the proof to the [Go security team](https://go.dev/doc/security/policy).
 4. Until the cause is known, consider what else that database tells peephole. Other Go updates still merge on its word; a rule with `datasources: [go]` that you take out stops them.
 
+#### When the Go vulnerability database went back
+
+The table `vulnerability_database_states` holds the time of the last change of the [Go vulnerability database](architecture.md#go-modules) in the newest state that peephole has used. The time only moves forward. If the database gives an earlier one, every Go update is held with the reason `the Go vulnerability database is older than the one that answered before`, and the warning `facts are incomplete` has both times in `error`.
+
+Usually an older copy answered, and the hold ends by itself when a current one does. A restart does not end it. If it lasts, compare the time in `https://vuln.go.dev/index/db.json`, fetched from another network, with the saved one:
+
+```sql
+SELECT address, modified, saved_at FROM vulnerability_database_states;
+```
+
+If the other network gets the saved time or a later one, peephole is served an old copy: look for a cache or proxy in between. Only if the database itself has gone back for good, delete the saved time:
+
+```sql
+DELETE FROM vulnerability_database_states WHERE address = 'https://vuln.go.dev';
+```
+
+peephole then accepts whatever state the database gives next, as it did at its first start, and an old copy can lack the newest vulnerabilities. No restart is needed.
+
 The decision log refuses `UPDATE`, `DELETE` and `TRUNCATE` through triggers. The owner of a table can remove its triggers, so people and reports that read the log should use another role.
 
 ## policy.yaml
@@ -216,7 +234,7 @@ rules:
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
 | `rules` | What may merge. The default is nothing. |
-| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with one number more, such as `3.12.4`, so that it never serves their content. Nothing counts as newer for such a tag then, and the registry is not asked for the content of the tag with one number more. |
+| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 

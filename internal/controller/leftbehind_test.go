@@ -166,6 +166,10 @@ func TestAVersionWhoseChecksumsStayedIsNamedAndDecidesNothing(t *testing.T) {
 		want  []string
 	}{
 		"a version far from its checksums, among those of another tool": {edits: []edit{moved(func(t *tools) { t.lantern = "2.5.0" })}, want: []string{lantern}},
+		"a Containerfile with a name behind it": {
+			edits: []edit{{path: "build/Containerfile.release", before: before.dockerfile(), after: moved(func(t *tools) { t.lantern = "2.5.0" }).after}},
+			want:  []string{strings.Replace(lantern, toolsDockerfile, "build/Containerfile.release", 1)},
+		},
 		"two versions": {
 			edits: []edit{moved(func(t *tools) { t.lantern, t.compass = "2.5.0", "0.10.0" })}, want: []string{compass, lantern},
 		},

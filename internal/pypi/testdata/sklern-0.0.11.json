@@ -1,0 +1,39 @@
+{
+  "info": {
+    "name": "sklern",
+    "version": "0.0.11",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "url": "https://files.pythonhosted.org/packages/d5/8a/933c5557064ef218c9bb60676db7a95fe41ac496771df52b72a0262f162d/sklern-0.0.11-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "size": 25175,
+      "upload_time_iso_8601": "2026-05-25T18:58:38.898146Z",
+      "yanked": false,
+      "digests": {
+        "sha256": "e5e8b9d5b9ee0cb93bf7f80a1c78a1e4abe4a0418f06e80681d501890e5111fd"
+      }
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e9/7c/a9b12d9a354cfc581899eb2d389c33db97fe540aa2f77872db305d6e9780/sklern-0.0.11.tar.gz",
+      "packagetype": "sdist",
+      "size": 24844,
+      "upload_time_iso_8601": "2026-05-25T18:58:40.743765Z",
+      "yanked": false,
+      "digests": {
+        "sha256": "f8d1e2c7a084465deb02f6cc47cd199593ef6a0e0b1ad1f2923f509ffa4160ff"
+      }
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "id": "MAL-2026-4768",
+      "aliases": [],
+      "source": "osv",
+      "link": "https://osv.dev/vulnerability/MAL-2026-4768",
+      "fixed_in": [],
+      "withdrawn": null
+    }
+  ]
+}

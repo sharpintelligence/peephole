@@ -301,6 +301,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
 		return resultFailed, err
 	}
+	c.confirmFixes(repository, pulls)
 	requests, err := c.openRequests(ctx, repository)
 	if err != nil {
 		return resultFailed, err
@@ -349,7 +350,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 }
 
 // forget ends what this replica exports about a repository that it does not
-// know to be its own, and the fixes it meant to propose or retire there. Another one
+// know to be its own, and the fixes it proposed or meant to propose or retire there. Another one
 // may have newer values.
 func (c *Controller) forget(repository string) {
 	c.fixQueue.drop(repository)
@@ -525,6 +526,9 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 
 func (c *Controller) render(decision policy.Decision, snapshot facts.Snapshot) comment.Text {
 	text := comment.Render(decision, snapshot)
+	if fix, proposed := c.fixQueue.proposedFor(decision.Subject); proposed {
+		text = text.WithFix(fix.Number, fix.URL)
+	}
 	if c.merges(snapshot.Subject.Repository) {
 		return text.WithMerging("")
 	}

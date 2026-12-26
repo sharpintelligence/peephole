@@ -6,7 +6,7 @@ Fixes are off by default.
 
 ## What it fixes
 
-**A checksum left behind.** The bot moved a version and the SHA-256 of the download stayed at the old release. peephole finds this in two kinds of files.
+**A checksum left behind.** The bot moved a version and the SHA-256 of the download stayed at the old release. peephole finds this in two kinds of files. The name decides which kind a file is: `Dockerfile`, `Containerfile`, `Dockerfile.<name>`, `Containerfile.<name>` and `<name>.Dockerfile` are Dockerfiles, and every name that ends in `.yml` or `.yaml` is YAML, also `Dockerfile.yaml`. Capitals matter: `main.YML` is neither, and is not read.
 
 In a Dockerfile, an `ARG` and an `ADD --checksum` line:
 
@@ -69,7 +69,15 @@ Dockerfile: GRYPE_VERSION went from 0.122.1 to 0.124.0, and the SHA-256 paired w
 
 Version and checksums are paired as above: by the file, or by a [rule](#pair-versions-and-checksums-by-rule), which is used for this text also while `fixes.enabled` is `false`. The text says what was compared: it does not say that a checksum is wrong, and the conditions on the release, its checksum file and its signature are for the fix alone. It changes no outcome.
 
-The text is for a file named `Dockerfile`, `Containerfile`, `Dockerfile.<name>` or `<name>.Dockerfile`, or a YAML file (`.yml` or `.yaml`), of at most 256 KiB. A `Containerfile.<name>` gets none. A version with more than 100 checksums gets none either, and an `ARG` that several build stages declare is named once.
+While a fix is open for the commit that the comment is about, the comment links it below the last `unexpected-change` reason:
+
+```text
+  - peephole proposed the checksums for this commit in #48, for a person to review
+```
+
+The link comes with the poll after the one that led to the fix. It goes with the next poll when the fix was closed or marked, when peephole could not bring it up to the bot's commit, or when fixes are switched off. It can be missing for a poll after a restart, or after GitHub could not be read.
+
+The text is for a [Dockerfile or a YAML file](#what-it-fixes) of at most 256 KiB. A version with more than 100 checksums gets none, and an `ARG` that several build stages declare is named once.
 
 ## Downloads outside GitHub releases
 
@@ -116,9 +124,9 @@ peephole fetches the checksum files and the download from a listed host, and fro
 
 ## The pull request
 
-peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pins-<number>`, for example `agent/peephole/pins-47`, and opens a pull request from it into the bot's base branch. The description links the bot's pull request, lists each line with the old and new SHA-256, and says where each sum comes from. GitHub shows the link in the bot's pull request too.
+peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pins-<number>`, for example `agent/peephole/pins-47`, and opens a pull request from it into the bot's base branch. The description links the bot's pull request, names the commit it carries, lists each line with the old and new SHA-256, and says where each sum comes from. GitHub shows the link in the bot's pull request too.
 
-- When the bot's pull request gets a new commit, the fix is rebuilt on top of it and its branch is moved.
+- When the bot's pull request gets a new commit, the fix is rebuilt on top of it: its branch is moved, and its title and description are written anew for the new commit. What a person wrote in them is lost, so write a comment instead. If GitHub refuses the new description after the branch was moved, the fix carries the new commit under the old description until peephole tries again, as described below: compare the commit that the description names. It then writes the commit again too, so that both come from the same downloads. After a restart it only tries again if the old description still has the sentence that says which pull request the fix carries.
 - When peephole is done with an open fix, it says why at the top of the fix's description, under the line **peephole no longer updates this pull request.** It does that in three cases:
 
   | The bot's pull request | The fix |
@@ -178,12 +186,12 @@ fixes:
 | `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags |
 | `fixes.keys` | none | [OpenPGP keys](#projects-that-sign-with-gpg) that sign the checksum files of a project's GitHub releases, by the project's repository: a file of public keys and the fingerprints that count |
 
-The credential is used for nothing but the branches and pull requests of fixes: it writes the branches, opens the pull requests, and changes the description of a fix and closes it. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
+The credential is used for nothing but the branches and pull requests of fixes: it writes the branches, opens the pull requests, and changes the title and description of a fix and closes it. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
 
 Keep it narrow:
 
 - Restrict it to the prefix where it is issued: a token endpoint can refuse other refs, and a ruleset can stop everything but peephole's account from writing to branches under the prefix, and its account from writing anywhere else.
-- Or keep the credential out of peephole: point `fixes.api_url` at a proxy that holds it, forwards only the calls a fix makes, and refuses every branch outside the prefix. peephole then needs only a credential for the proxy. The calls are: create blobs, trees and commits; read a commit; read, create and move a branch under the prefix; list the pull requests from such a branch; open one from it; change the description of one from it, and close it.
+- Or keep the credential out of peephole: point `fixes.api_url` at a proxy that holds it, forwards only the calls a fix makes, and refuses every branch outside the prefix. peephole then needs only a credential for the proxy. The calls are: create blobs, trees and commits; read a commit; read, create and move a branch under the prefix; list the pull requests from such a branch; open one from it; change the title and description of one from it, and close it.
 - Use an account other than the update bot's, or the fix would count as the bot's work.
 - Give CI jobs on branches under the prefix no secrets, as for any pull request that is not reviewed yet.
 
@@ -254,7 +262,7 @@ fixes:
 
 | Field | Meaning |
 | --- | --- |
-| `file` | The YAML file, by its path in the repository |
+| `file` | The YAML file, by its path in the repository. Its name ends in `.yml` or `.yaml`, in small letters; any other is refused. |
 | `version` | The key that holds the version: keys from the top of the file joined with dots, and the position in a list as a number, such as `jobs.scan.steps.0.env.GRYPE_VERSION` |
 | `checksums` | Each key that holds a SHA-256, written the same way, with the address of its download. `{version}` is the only variable, and the address must be a file of a GitHub release or a file on a host in [`fixes.hosts`](#downloads-outside-github-releases). |
 

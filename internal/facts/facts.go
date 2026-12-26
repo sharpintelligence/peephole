@@ -325,7 +325,9 @@ const (
 // one whose tags of two numbers move, so that nothing follows it. ApartFrom is
 // set for an image tag of two numbers, such as 3.10, that does not serve the
 // content of the highest tag with one number more: that tag, such as 3.10.2.
-// So the version does not move with it, and Newer has it and the others like it.
+// If no tag has one number more, it is the highest with two numbers more or
+// more, such as 9.8.20260525.0 for 9.8. So the version does not move with it,
+// and Newer has the higher releases of its line and the tags in the line of that tag.
 // RepositoryID is GitHub's number for the repository of an action, and
 // AnotherRepository says that its name belonged to another number before.
 // PinnedAt is set only for content that the change itself pins, an image

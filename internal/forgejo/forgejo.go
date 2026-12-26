@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/guardedhttp"
@@ -32,6 +34,7 @@ const (
 	objectTag      = "tag"
 	firstRedirect  = http.StatusMultipleChoices
 	firstFailure   = http.StatusBadRequest
+	unstatedWait   = time.Minute
 )
 
 // ErrRedirected means the server sent a redirect in place of the repository,
@@ -57,9 +60,28 @@ func (f failure) Error() string { return f.text }
 
 func (f failure) Is(target error) bool { return target == f.kind }
 
-// Client reads Forgejo servers without credentials.
+// LimitError says until when a host is not asked again, because it answered
+// that it got too many requests. It passes by itself, and it is not the limit
+// of GitHub, which stops every poll.
+type LimitError struct {
+	Host  string
+	Until time.Time
+}
+
+// Error implements error.
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("%s got too many requests and is not asked again before %s", e.Host, e.Until.UTC().Format(time.RFC3339))
+}
+
+// Client reads Forgejo servers without credentials. A host that answers with
+// status 429 is left alone for as long as its Retry-After asks, an hour at
+// most, or for a minute if it does not say. Now is optional.
 type Client struct {
 	HTTP *http.Client
+	Now  func() time.Time
+
+	mutex   sync.Mutex
+	blocked map[string]time.Time
 }
 
 // NewClient returns a client that only speaks HTTPS, only connects to public
@@ -161,6 +183,37 @@ func repositoryPath(name string, segments ...string) string {
 	return apiPath + strings.Join(escaped, "/")
 }
 
+func (c *Client) now() time.Time {
+	if c.Now == nil {
+		return time.Now()
+	}
+	return c.Now()
+}
+
+func (c *Client) waitForLimit(host string) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if until := c.blocked[host]; c.now().Before(until) {
+		return &LimitError{Host: host, Until: until}
+	}
+	return nil
+}
+
+func (c *Client) block(host string, header http.Header) error {
+	now := c.now()
+	wait := github.AskedWait(header, now)
+	if wait == 0 {
+		wait = unstatedWait
+	}
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.blocked == nil {
+		c.blocked = map[string]time.Time{}
+	}
+	c.blocked[host] = now.Add(wait)
+	return &LimitError{Host: host, Until: c.blocked[host]}
+}
+
 func (c *Client) get(ctx context.Context, host string, out any, path string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, secureScheme+host+path, nil)
 	if err != nil {
@@ -168,6 +221,9 @@ func (c *Client) get(ctx context.Context, host string, out any, path string) err
 	}
 	if request.URL.Host != host || request.URL.User != nil {
 		return fmt.Errorf("%q is not a host", host)
+	}
+	if err := c.waitForLimit(host); err != nil {
+		return err
 	}
 	request.Header.Set("Accept", jsonContent)
 	request.Header.Set("User-Agent", userAgent)
@@ -184,6 +240,8 @@ func (c *Client) get(ctx context.Context, host string, out any, path string) err
 		return errNotFound
 	case status >= firstRedirect && status < firstFailure:
 		return fmt.Errorf("%w: status %d", errRedirect, status)
+	case status == http.StatusTooManyRequests:
+		return c.block(host, response.Header)
 	case status != http.StatusOK:
 		return fmt.Errorf("status %d", status)
 	}

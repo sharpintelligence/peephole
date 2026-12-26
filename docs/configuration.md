@@ -337,7 +337,7 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 | Rebuild that git tags prove | 1 for the repository and 2 for its tags |
 | Rebuild that git tags do not prove | up to 2 for the repository and 4 for its tags, and those for its releases |
 
-A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the source has no `release_tag` and the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
 
 A server that answers with status 429 is not asked again for as long as its `Retry-After` says, for an hour at most, and for a minute if it does not say. Until then every update that needs the server stays on hold with an error in the log at every poll. Other updates go on. The wait is kept in memory only, so a restart ends it.
 

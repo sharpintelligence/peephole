@@ -56,7 +56,7 @@ func newModuleRecorder(origin Origin, private []string, moment func() time.Time,
 	r := &moduleRecorder{http: origin.HTTP, moment: moment, gap: gap, answers: map[string][]byte{}, files: map[string][]byte{}, lookedUp: map[module.Version]bool{}}
 	client := &http.Client{Transport: r}
 	r.modules = gomodule.NewClient(gomodule.Options{HTTP: client, Proxy: gomodule.PublicProxy, ChecksumDatabase: gomodule.PublicChecksumDatabase, Keys: origin.ChecksumKeys, Private: private})
-	r.vulnerabilities = &govulndb.Enricher{HTTP: client, Database: govulndb.PublicDatabase, Now: moment}
+	r.vulnerabilities = &govulndb.Enricher{HTTP: client, Database: govulndb.PublicDatabase, States: &govulndb.HeldStates{}, Now: moment}
 	return r
 }
 

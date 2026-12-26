@@ -295,7 +295,9 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 
 func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) error {
 	checks, err := r.origin.GitHub.TimedChecks(ctx, request.Repository, r.document.PullRequest.Head.SHA)
-	if err != nil {
+	if errors.Is(err, github.ErrUnexplained) {
+		r.gap("GitHub did not say who set the failed statuses, so no explanation of them counts as the bot's own")
+	} else if err != nil {
 		return err
 	}
 	for _, check := range checks {
@@ -305,7 +307,7 @@ func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) err
 			continue
 		case check.FinishedAt.After(r.document.AsOf):
 			r.gap("the check %s finished later, so it is recorded as pending", check.Name)
-			check.State = facts.CheckPending
+			check.State, check.AppSlug, check.Explanation = facts.CheckPending, "", ""
 		}
 		r.document.Checks = append(r.document.Checks, Check(check.Check))
 	}

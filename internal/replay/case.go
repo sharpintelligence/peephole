@@ -381,6 +381,7 @@ func (c *Case) problems() []string {
 	c.Files.problems(&found)
 	c.historyProblems(&found)
 	for _, check := range c.Checks {
+		found.require(check.State == facts.CheckFailed || check.AppSlug == "" && check.Explanation == "", "checks: only a failed check has app_slug and explanation, not %q", check.Name)
 		found.require(check.Name != "" && oneOf(check.State, facts.CheckPassed, facts.CheckSkipped, facts.CheckPending, facts.CheckFailed), "checks: %q needs a name and a known state", check.Name)
 	}
 	for _, release := range c.Releases {

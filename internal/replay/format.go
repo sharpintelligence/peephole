@@ -126,11 +126,13 @@ type Push struct {
 
 // Check is the result of a check run, commit status or workflow run.
 type Check struct {
-	Name      string           `yaml:"name"`
-	AppID     int64            `yaml:"app_id,omitempty"`
-	CreatorID int64            `yaml:"creator_id,omitempty"`
-	State     facts.CheckState `yaml:"state"`
-	URL       string           `yaml:"url,omitempty"`
+	Name        string           `yaml:"name"`
+	AppID       int64            `yaml:"app_id,omitempty"`
+	AppSlug     string           `yaml:"app_slug,omitempty"`
+	CreatorID   int64            `yaml:"creator_id,omitempty"`
+	State       facts.CheckState `yaml:"state"`
+	URL         string           `yaml:"url,omitempty"`
+	Explanation string           `yaml:"explanation,omitempty"`
 }
 
 // Release is what the registry said about one version the change moves to.

@@ -162,6 +162,18 @@ func TestTheIndexJudgesWhatUvLocked(t *testing.T) {
 			},
 		},
 		{
+			name: "malware that the old release is too", out: []string{glob}, upgrade: requires, now: summer, outcome: policy.Hold,
+			edit: func(t *testing.T, stand *pypitest.Index) {
+				t.Helper()
+				for _, known := range []string{"acme-example-glob 3.4.0", glob} {
+					republish(known, func(release *pypitest.Release) {
+						release.Vulnerabilities = []pypitest.Vulnerability{{ID: "MAL-2026-9"}}
+					})(t, stand)
+				}
+			},
+			want: []string{"advisory-introduced: acme-example-glob 3.4.1: new is MAL-2026-9 (unknown) in acme-example-glob"},
+		},
+		{
 			name: "a release that a post-release followed the next day", out: []string{glob}, upgrade: requires, now: summer, outcome: policy.NeedsPerson,
 			edit: func(_ *testing.T, stand *pypitest.Index) {
 				stand.Publish("acme-example-glob", "3.4.1.post1", pypitest.Release{Files: []pypitest.File{pypitest.Wheel("acme-example-glob", "3.4.1.post1", "2026-03-02T09:30:15.000000Z")}})

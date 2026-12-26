@@ -25,7 +25,7 @@ func written(t *testing.T, material review.Material, updates ...facts.Update) ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.Questions) != len(review.Questions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != 5 {
+	if len(bundle.Questions) != len(review.Questions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != review.QuestionsVersion {
 		t.Fatalf("%d prompts of version %d, obstacles %+v", len(bundle.Questions), bundle.QuestionsVersion, bundle.Obstacles())
 	}
 	own := map[review.Question]string{}
@@ -43,22 +43,23 @@ func TestPromptsAboutModulesSayNothingAboutImagesOrActions(t *testing.T) {
 		Mentions:     []review.Mention{{Path: "main.go", Line: 3, Text: `import "github.com/acme/lib"`, More: review.More{Below: true}}},
 		NotShown:     []review.NotShown{{Path: "lib.bin", Reason: "it is not text"}},
 		Mounted:      []review.MountedFile{},
+		Contents:     []review.Content{{Text: "module 1: code asked a database", Names: []string{hostile}, Total: 1}},
 	}
 	wanted := map[review.Question][]string{
 		review.ShouldExist:     {"that the module proxy also lists", "these files name the module or"},
 		review.Migrations:      {"everybody who uses the module", "only names a module and its version is", "no line of go.mod or go.sum is enough, and neither is a line that only imports a package"},
-		review.BreakingChanges: {"uses the module?", "in the release notes of a module:", "a higher version of go", "shows how the module is used"},
+		review.BreakingChanges: {"uses the module?", "in the release notes of a module:", "a higher version of go", "shows how the module is used", "what code found about the updates, numbered as in the update:\n- module 1: code asked a database"},
 		review.CompanionPins:   {"code has not searched for what an update of a go module leaves behind", "another module of the same project"},
 	}
 	for question, own := range written(t, material, goModule("github.com/acme/lib")) {
-		for _, word := range []string{"image", "action", "registry", "digest", "container", "commit and", "its commit", "tag", "mounted", "distribution"} {
+		for _, word := range []string{"image", "action", "registry", "digest", "container", "commit and", "its commit", "tag", "mounted", "distribution", "pypi", strings.ToLower(hostile)} {
 			if strings.Contains(own, word) {
 				t.Errorf("%s speaks of %q:\n%s", question, word, own)
 			}
 		}
 		common := []string{
 			"code has already checked the following about this update", "the public checksum database", "and the required checks of this commit passed.",
-			"is expected to require checks that build and test it, so you are not asked whether it still compiles", "code does not know what those checks run", "except in go.sum", "at or near the path of the module",
+			"is expected to require checks that build and test it, so you are not asked whether it still compiles", "code does not know what those checks run", "except in go.sum. of go.sum only the lines of the module itself are shown", "at or near the path of the module",
 		}
 		for _, text := range append(common, wanted[question]...) {
 			if !strings.Contains(own, text) {
@@ -81,7 +82,7 @@ func TestPromptsAboutModulesBesideOtherUpdates(t *testing.T) {
 		"an image": {[]facts.Update{image, goModule("github.com/acme/lib")}, []string{
 			"the registry served exactly the pinned content for the tag, the diff changes nothing but image tags and digests and the versions and hashes of go modules, and the required checks of this commit passed.",
 			modules, "uses the image or the module?", "everybody who runs the image or uses the module.", "an image, its tag or its digest, or a module and its version is",
-			"for a module, the lines at or near its path", "that the registry or the module proxy also lists", "code has searched for images", "code has not searched for what an update of a go module",
+			"of go.sum only the lines of the module itself, and those that name the image, are shown", "for a module, the lines at or near its path", "that the registry or the module proxy also lists", "code has searched for images", "code has not searched for what an update of a go module",
 		}, []string{"action", "about this update"}},
 		"an action": {[]facts.Update{action, goModule("github.com/acme/lib")}, []string{
 			"code has already checked the following about the actions,",

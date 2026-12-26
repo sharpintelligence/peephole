@@ -11,22 +11,24 @@ In shadow mode, two such pull requests were lock-only updates of a Python projec
 
 ### What a lock-only change can hide
 
-The column on the right is what uv 0.13.5 did with a lock that was changed by hand in that way, for `uv lock --check` and `uv sync --locked --dry-run` against pypi.org. These are observations of one version, not statements about uv.
+The columns on the right are what uv 0.13.5 did with a lock that was changed by hand in that way. The first is `uv lock --check` and `uv sync --locked --dry-run`, which download no package. The second is `uv sync --locked`, which installs. The judge in the tests observes both against its [made-up index](#the-judge-in-tests), which it names with `--default-index`. T3 and T8 were also tried by hand against pypi.org, with no index configured. These are observations of one version, not statements about uv.
 
-| | What the change hides | uv 0.13.5 refused it |
-| --- | --- | --- |
-| T1 | A second package moves that the title does not name | no |
-| T2 | A file from another host, or a hash of other content, under a genuine name and version | no |
-| T3 | Another source: a different index, git, a URL, a path, a directory, editable | no |
-| T4 | A version that differs from the files the block names | yes for a wheel, no for an sdist |
-| T5 | An added or removed edge, marker, extra or group, which changes what is installed | no |
-| T6 | A new package, or a second version of a name behind a marker | no |
-| T7 | A lower, yanked, young or newly vulnerable version | no |
-| T8 | A change at the top of the file: `requires-python`, `resolution-markers`, `[options]`, `[manifest]`, `revision` | no |
-| T9 | A wheel that a platform uses is left out, while the sdist stays, so that the sdist is built there | no |
-| T10 | An installation that ignores the lock: `uv sync` without `--locked` or `--frozen`, `pip install`, `--upgrade` | cannot be seen in the pull request |
+| | What the change hides | Taken for current | Installed |
+| --- | --- | --- | --- |
+| T1 | A second package moves that the title does not name | yes | yes |
+| T2 | A file from another host, or a hash of other content, under a genuine name and version | yes | yes from another host, also changed content if the lock has its hash; no if the hash does not fit the file |
+| T3 | Another source: a different index, git, a URL, a path, a directory, editable | yes against pypi.org for each of them; against the made-up index yes for a URL and no for a different index | the same |
+| T4 | A version that differs from the files the block names | no for a wheel, yes for an sdist | an sdist: yes where a wheel is used instead; where it is built, no if its metadata states another version, yes if only its file name does |
+| T5 | An added or removed edge, marker, extra or group, which changes what is installed | yes | yes |
+| T6 | A new package, or a second version of a name behind a marker | yes for a new package, no for a second block without a marker | the same |
+| T7 | A lower, yanked, young or newly vulnerable version | yes for a lower version | yes |
+| T8 | A change at the top of the file: `requires-python`, `resolution-markers`, `[options]`, `[manifest]`, `revision` | no for `requires-python`, `[options]` and `[manifest]`; yes for `resolution-markers` and `revision`; the same against both indexes | the same |
+| T9 | A wheel that a platform uses is left out, while the sdist stays, so that the sdist is built there | yes | yes, by building the sdist |
+| T10 | An installation that ignores the lock: `uv sync` without `--locked` or `--frozen`, `pip install`, `--upgrade` | cannot be seen in the pull request | |
 
-uv checks a file it downloads against the hash in the lock. It does not check the lock's URLs, hashes, sources and edges against the index: with a removed edge it installs the package without its dependency. So running uv on a lock adds nothing against T1 to T9. Whoever wants to know that a lock names what the index published has to compare the two.
+The different index of T3 depends on the configuration, not on the index. With an index configured, also if it is pypi.org itself, uv refused a lock that names one outside the configuration. Without any, which is the usual case for pypi.org, it accepted the lock. The sdist of T4 that states another version is refused only after it was built, so its code has run by then.
+
+uv checks a file it downloads against the hash in the lock. It does not check the lock's URLs, hashes and edges against the index, and a source only against the indexes that are configured: with a removed edge it installs the package without its dependency. In every row from T1 to T9 it accepted at least one change. So running uv on a lock settles none of them. Whoever wants to know that a lock names what the index published has to compare the two.
 
 ### What the format gives
 
@@ -73,7 +75,7 @@ Putting these into the old text must give the new text exactly, character by cha
 - **Every wheel of the old block must have its counterpart in the new block.** The tags of a wheel are what follows the name and the version in its file name, such as `cp313-cp313-win_amd64.whl`. For every wheel the old block names, the new block must name a wheel with the same tags, compared as text, and both blocks must name at least one wheel. Otherwise a person is needed, also where the new release has no such wheel. A wheel with tags the old block lacks is accepted, because it is compared with the index like every other file. A block with only an sdist runs build code, with build dependencies no lock names and no check covers. Without this rule a changed lock could keep the sdist and leave out the wheels a platform uses, and uv would build the sdist there (T9).
 - A rule must match it: `datasources: [pypi]`, the package, the kind and the path of the lock file. Nothing is allowed without a rule, also for a package that only other packages depend on: it is installed and imported like any other. Python lock files stay off until a rule names `pypi`.
 - **The soak starts at the latest upload time the index gives for the files the new block names.** The lock's own `upload-time` never counts. If the time of one named file is missing or unreadable, the soak has not started. A wheel that is added to an old release therefore soaks from its own upload.
-- **Known vulnerabilities** are the `vulnerabilities` list of the same answers. An entry marked as withdrawn is ignored. One that the new version has and the old one lacks holds the update; one that both have does not; no severity is read. A missing or unreadable list holds. If pypi.org does not have the old version, the two lists cannot be compared and a person is needed (`scan-impossible`).
+- **Known vulnerabilities** are the `vulnerabilities` list of the same answers. An entry marked as withdrawn is ignored. One that the new version has and the old one lacks holds the update; one that both have does not, because the update makes nothing worse; no severity is read. An entry about malware, whose name begins with `MAL-`, holds whenever the new version has it: the new version is other hostile code, also if the old one was malware too. A missing or unreadable list holds. If pypi.org does not have the old version, the two lists cannot be compared and a person is needed (`scan-impossible`).
 - **A bad release.** Later versions are taken from the index API's list: the post-releases of the new version, matched as the exact text of the version, `.post` and digits, and the higher versions of plain numbers with the same first two numbers. Every other way to write a version is left out, so no version grammar is read. Each is asked about. If one was first uploaded within 72 hours of this one, by the index's times, the update is held while it soaks (`release-superseded`) and needs a person afterwards (`quickly-replaced`), as for Go modules. A post-release counts because it is the usual sign of a broken upload, and counting it can only add a hold. Beyond 30 later versions none is asked about and the update is held (`evidence-missing`). A later version that the list names and that the index then does not have, answers about under another version, or states no file of, is not skipped: the lookup fails, the update is held as for an index that did not answer, and it is asked again at the next poll.
 
 **If pypi.org does not answer**, the pull request is held and tried again at the next poll. **If it says that a version does not exist**, a person is needed, and peephole asks again at the next poll. The lock file then names files the index does not have, which is the failed comparison: the reasons are `release-missing` and `content-mismatch`, the second of which needs a person, and no reason of its own exists for it.
@@ -92,15 +94,16 @@ Putting these into the old text must give the new text exactly, character by cha
 - Which file a platform picks. A platform that had a wheel in the old block has one with the same tags in the new block. A platform that no wheel of the old block fits built the old sdist, and builds the new one.
 - Whether the new versions fit each other's requirements. The edges did not change, and the required checks of the repository show whether the result installs and works, as compiling does for Go.
 - Whether the code of the repository uses the package or the affected part of it.
-- Malware that the `vulnerabilities` list does not carry. pypi.org usually removes such a release, and then its files are no longer in the index, so the comparison fails and a person is needed.
+- Malware nobody has reported yet. The `vulnerabilities` list does carry reported malware: the entries of OSV.dev whose names begin with `MAL-`. On 2026-12-25, 87 versions that such an entry lists by number and that pypi.org still served were looked up there, and every answer named the entry. pypi.org usually removes such a release, and then its files are no longer in the index, so the comparison fails and a person is needed.
 
 ### The judge in tests
 
 The tests run the real uv, pinned like every other tool, against an invented index on a local test server, modelled on the judge for Go modules.
 
 - Every lock that uv writes for an upgrade of existing packages is accepted.
-- For every accepted pair, `uv export --frozen` before and after differ in exactly the updates peephole lists.
-- An attack table has at least one case for each of T1 to T9, and each is refused. Where uv accepts the changed lock, the test asserts that too, so a change in uv's behaviour is noticed.
+- For every accepted pair, `uv sync --locked` installs the new lock, and `uv export --frozen` before and after differ in exactly the updates peephole lists.
+- An attack table has at least one case for each of T1 to T9, and each is refused. For the changes that the local servers can judge, the test also asserts whether uv takes the changed lock for current and whether a real `uv sync --locked` installs from it, and, for a source archive that uv has to build, that its code ran, so a change in uv's behaviour is noticed.
+- Answers that pypi.org gave about versions with an entry about malware are kept, cut down, and read by the client of production.
 - For what the index says about a release, a lock file that uv wrote is carried through a stand-in for the answers of pypi.org and through the compiled checks: young, yanked, newly vulnerable and quickly replaced releases.
 - The soak has a case of its own: an old release, one named wheel uploaded the day before, held as soaking.
 - The synthetic cases of the [replay](../replay.md#python-lock-files) hold lock files that uv wrote and the answers of the index to them, with a changed twin for a young, yanked, vulnerable and quickly replaced release, another hash, another index and a new edge. The replay runs the comparison and the index client of production on them, and the real uv reads each lock file before and after the change.
@@ -131,7 +134,7 @@ Pros:
 - Shows that the lock satisfies `pyproject.toml`.
 
 Cons:
-- By the observations above it accepts T1 to T3 and T5 to T9, so it adds nothing against the changes that matter.
+- By the observations above it accepts changes of every kind from T1 to T9. What it refuses, such as another `requires-python`, the comparison refuses as well.
 - Needs uv in the image, in the version the repository uses, and network access to the index from the sandbox.
 - Runs a tool on input the pull request controls.
 
@@ -165,7 +168,7 @@ Cons:
 - A person repeats, for every such update, a comparison code does better: nobody reads sixty hashes.
 - Under routine a person looks at the package the title names and not at the others.
 
-Option A was chosen. It is the only one whose every step is a comparison, it keeps package code and the network away from the sandbox, and B was shown to add nothing. C is stronger where it works but rests on a reproduction that fails for reasons unrelated to safety and opens the sandbox. D interprets where A compares. The narrowness of A is accepted, because the list grows one difference at a time, each judged by the real tool, and E remains the answer for everything not on it.
+Option A was chosen. It is the only one whose every step is a comparison, it keeps package code and the network away from the sandbox, and B was shown to settle none of the changes. C is stronger where it works but rests on a reproduction that fails for reasons unrelated to safety and opens the sandbox. D interprets where A compares. The narrowness of A is accepted, because the list grows one difference at a time, each judged by the real tool, and E remains the answer for everything not on it.
 
 ### Where the soak of a PyPI release starts
 
@@ -225,7 +228,7 @@ Option H was chosen, because a package nobody named is still code that runs.
 ## Consequences
 
 - Lock-only updates of existing pypi.org packages can be approved where a rule allows them; a person no longer compares hashes.
-- pypi.org becomes an outbound dependency and a trusted party for file hashes, upload times and known vulnerabilities. The names of packages whose source is pypi.org are sent there.
+- pypi.org becomes an outbound dependency and a trusted party for file hashes, upload times and known vulnerabilities, among them reported malware. No second advisory source is asked. The names of packages whose source is pypi.org are sent there.
 - Updates that change edges, add packages, come from another index or come with a change to `pyproject.toml` stay with a person.
 - A new line form in a later uv version sends every lock to a person until the patterns and the judge follow.
 - uv becomes a pinned tool of the test suite.

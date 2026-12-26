@@ -213,7 +213,7 @@ func enrichers(
 	gitHub *github.Client, releases *upstream.Resolver, logger *slog.Logger,
 ) []controller.Enricher {
 	return slices.Concat([]controller.Enricher{
-		&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, Now: time.Now},
+		&govulndb.Enricher{HTTP: public, Database: govulndb.PublicDatabase, States: database, Now: time.Now},
 		&pypi.Enricher{Client: packages, Now: time.Now},
 		definitions,
 		&action.Advisories{Database: actions, Now: time.Now},

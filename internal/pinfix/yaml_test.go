@@ -285,9 +285,9 @@ func legoResolver(t *testing.T) Resolver {
 func TestPlanTheLegoFixOfAnAnsibleRole(t *testing.T) {
 	t.Parallel()
 	files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml")), patch: legoPatch}
-	proposal, needed, err := (Planner{Files: files, Resolver: legoResolver(t), Prefix: "agent/peephole/"}).Plan(t.Context(), grypePull())
-	if err != nil || !needed {
-		t.Fatalf("needed %v, %v", needed, err)
+	proposal, planned, err := (Planner{Files: files, Resolver: legoResolver(t), Prefix: "agent/peephole/"}).Plan(t.Context(), grypePull())
+	if err != nil || planned != Fixable {
+		t.Fatalf("planned %v, %v", planned, err)
 	}
 	if got := proposal.Changes[0]; got.Path != legoDefaults || string(got.After) != string(recorded(t, "lego-5.6.0/fixed.yml")) {
 		t.Fatalf("the fix is wrong:\n%s", got.After)
@@ -310,8 +310,8 @@ func TestPlanNoYAMLWhosePatchAddsNoVersion(t *testing.T) {
 	t.Parallel()
 	for _, patch := range []string{"", "@@ -1 +1 @@\n-lego_version: 1\n+lego_port: 2", "@@ -1 +1 @@\n-lego_version: 1\n lego_version: 1"} {
 		files := yamlFiles{path: legoDefaults, base: string(recorded(t, "lego-5.6.0/base.yml")), bot: string(recorded(t, "lego-5.6.0/bot.yml")), patch: patch}
-		if _, needed, err := (Planner{Files: files, Resolver: legoResolver(t)}).Plan(t.Context(), grypePull()); needed || err != nil {
-			t.Errorf("patch %q: needed %v, %v", patch, needed, err)
+		if _, planned, err := (Planner{Files: files, Resolver: legoResolver(t)}).Plan(t.Context(), grypePull()); planned != NotFixable || err != nil {
+			t.Errorf("patch %q: planned %v, %v", patch, planned, err)
 		}
 	}
 }
@@ -331,21 +331,21 @@ func TestPlanRefusesALegoReleaseThatWasSignedBefore(t *testing.T) {
 func TestPlanTheGrypeFixOfAWorkflowByItsRule(t *testing.T) {
 	t.Parallel()
 	files := yamlFiles{path: scanWorkflow, base: string(recorded(t, "grype-0.124.0/workflow-base.yml")), bot: string(recorded(t, "grype-0.124.0/workflow-bot.yml")), patch: "@@ -6 +6 @@\n-  GRYPE_VERSION: 0.122.1\n+  GRYPE_VERSION: 0.124.0"}
-	if _, needed, err := (Planner{Files: files, Resolver: grypeResolver(t)}).Plan(t.Context(), grypePull()); needed || err != nil {
-		t.Fatalf("without a rule: needed %v, %v", needed, err)
+	if _, planned, err := (Planner{Files: files, Resolver: grypeResolver(t)}).Plan(t.Context(), grypePull()); planned != NotFixable || err != nil {
+		t.Fatalf("without a rule: planned %v, %v", planned, err)
 	}
 	for name, rules := range map[string]map[string][]Rule{
 		"another repository": {"acme/other": {grypeRule()}},
 		"another file":       {"acme/shop": {{File: "other.yml", Version: grypeRule().Version, Checksums: grypeRule().Checksums}}},
 	} {
-		if _, needed, err := (Planner{Files: files, Resolver: grypeResolver(t), Rules: rules}).Plan(t.Context(), grypePull()); needed || err != nil {
-			t.Fatalf("%s: needed %v, %v", name, needed, err)
+		if _, planned, err := (Planner{Files: files, Resolver: grypeResolver(t), Rules: rules}).Plan(t.Context(), grypePull()); planned != NotFixable || err != nil {
+			t.Fatalf("%s: planned %v, %v", name, planned, err)
 		}
 	}
 	planner := Planner{Files: files, Resolver: grypeResolver(t), Rules: map[string][]Rule{"Acme/Shop": {grypeRule()}}}
-	proposal, needed, err := planner.Plan(t.Context(), grypePull())
-	if err != nil || !needed {
-		t.Fatalf("needed %v, %v", needed, err)
+	proposal, planned, err := planner.Plan(t.Context(), grypePull())
+	if err != nil || planned != Fixable {
+		t.Fatalf("planned %v, %v", planned, err)
 	}
 	if got := proposal.Changes[0]; string(got.After) != string(recorded(t, "grype-0.124.0/workflow-fixed.yml")) {
 		t.Fatalf("the fix is wrong:\n%s", got.After)

@@ -618,7 +618,22 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_verdicts_total` | Verdicts submitted by runners by `result`: `recorded` or the code of the refusal |
 | `peephole_image_scans_total` | Answers of scan workers by `result` |
 | `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
+| `peephole_fixes_waiting` | [Fixes](fixes.md) that wait to be proposed, closed or marked. Only with fixes on. They are worked off one at a time, so it rises with each poll and falls to 0 again. Alert when it stays above 0 for hours. |
+| `peephole_fix_proposals_total` | Proposals of fixes by `result`, as below |
 | `peephole_github_requests_remaining` | Requests left before GitHub's rate limit |
+
+The results of `peephole_fix_proposals_total`:
+
+| `result` | Meaning |
+| --- | --- |
+| `opened` | A pull request with a fix was opened |
+| `pushed` | An open fix was rebuilt on the bot's new commit |
+| `nothing_to_fix` | The commit leaves no checksum behind, or changes a file in a way that gets no fix |
+| `refused` | No fix could be made, or it failed in a way that is not known to pass by itself. The log says why. |
+| `temporary_failure` | It failed in a way that can pass by itself, and is [tried again soon](fixes.md#the-pull-request) |
+| `too_old` | Left out, because no poll confirmed the pull request for as long as a lease lasts |
+
+A poll that finds a fix up to date, or a commit that is left alone until its next try, counts as none of them.
 
 With several replicas, only the one that works on a repository exports `peephole_pull_requests` and `peephole_reviews_without_verdict` for it. When a repository moves to another replica, the series of the first one end, so an alert on them does not stay behind.
 

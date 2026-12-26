@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ type fakeFixes struct {
 	outcome   pinfix.Outcome
 	err       error
 	retired   []pinfix.Leftover
+	baseHas   bool
 	unwritten bool
 	retireErr error
 	panics    bool
@@ -85,14 +88,17 @@ func (f *fakeFixes) Carried(branch, description string) (int, bool) {
 	return (&pinfix.Proposer{Planner: pinfix.Planner{Prefix: "agent/peephole/"}}).Carried(branch, description)
 }
 
-func (f *fakeFixes) Retire(_ context.Context, left pinfix.Leftover) (bool, error) {
+func (f *fakeFixes) Retire(_ context.Context, left pinfix.Leftover) (pinfix.Retired, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 	if f.panics {
 		panic("broken fix")
 	}
 	f.retired = append(f.retired, left)
-	return !f.unwritten && f.retireErr == nil, f.retireErr
+	if f.unwritten || f.retireErr != nil {
+		return pinfix.Retired{}, f.retireErr
+	}
+	return pinfix.Retired{Written: true, Closed: !left.Merged || f.baseHas}, nil
 }
 
 func (f *fakeFixes) wasCancelled() int {
@@ -457,7 +463,7 @@ func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
 	t.Parallel()
 
 	merged := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	left := pinfix.Leftover{Repository: repository, Branch: "agent/peephole/pins-5", Number: fixNumber, Carried: carriedNumber, Description: "The fix."}
+	left := pinfix.Leftover{Repository: repository, Branch: "agent/peephole/pins-5", Number: fixNumber, Base: "main", Carried: carriedNumber, Head: head, Description: "The fix."}
 	leftMerged := left
 	leftMerged.Merged = true
 	for name, test := range map[string]struct {
@@ -472,6 +478,10 @@ func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
 		"merged without the fix": {
 			change:  func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].MergedAt = &merged },
 			retired: []pinfix.Leftover{leftMerged}, logged: `msg="marked a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was merged without it"`,
+		},
+		"merged, and the base branch has the fix": {
+			change:  func(f *fixture, fixes *fakeFixes) { f.gitHub.gone[0].MergedAt, fixes.baseHas = &merged, true },
+			retired: []pinfix.Leftover{leftMerged}, logged: `msg="closed a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was merged, and the base branch has its files"`,
 		},
 		"open after all, though the listing lacked it":            {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].Open = true }, logged: "fix left open, it carries no closed pull request of the update bot"},
 		"an answer that says neither open nor when it was closed": {change: func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].ClosedAt = nil }, logged: "fix left open, it carries no closed pull request of the update bot"},
@@ -703,19 +713,99 @@ func TestTheCommentLinksAFixOnlyWhileItIsOpenForTheCommit(t *testing.T) {
 	}
 }
 
-func TestAFixThatProposeClosedIsLogged(t *testing.T) {
+func TestAFixThatProposeRetiredIsLogged(t *testing.T) {
+	t.Parallel()
+
+	fix := github.ProposedPull{Number: 9, URL: "https://github.com/acme/shop/pull/9"}
+	for name, test := range map[string]struct {
+		outcome pinfix.Outcome
+		err     error
+		want    string
+	}{
+		"none left behind": {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.NoneLeftBehind, Closed: true}, want: `msg="closed a fix" %s reason="nothing to fix at the commit"`},
+		"not fixable":      {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.NotFixable, Closed: true}, want: `msg="closed a fix" %s reason="the commit changes a file in a way that gets no fix"`},
+		"refused":          {outcome: pinfix.Outcome{Pull: fix, Marked: true}, err: pinfix.ErrMismatch, want: `msg="marked a fix" %s reason="no fix could be made for the commit"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			fixes := &fakeFixes{outcome: test.outcome, err: test.err}
+			var logs bytes.Buffer
+			f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
+			f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			watcher := controller.New(f.options)
+			mustPoll(t, watcher)
+			watcher.ProposeWaiting(t.Context())
+			want := fmt.Sprintf(test.want, "repository=acme/shop number=7 head="+head+" fix=https://github.com/acme/shop/pull/9")
+			if text := logs.String(); !strings.Contains(text, want) || strings.Contains(text, "proposed a fix") {
+				t.Errorf("logs = %s", text)
+			}
+		})
+	}
+}
+
+func exported(t *testing.T, registry http.Handler) string {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	registry.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", http.NoBody))
+	return recorder.Body.String()
+}
+
+func TestProposalsAreCountedByResult(t *testing.T) {
+	t.Parallel()
+
+	fix := github.ProposedPull{Number: 9, Open: true}
+	for name, test := range map[string]struct {
+		outcome pinfix.Outcome
+		err     error
+		age     time.Duration
+		want    string
+	}{
+		"opened":                {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.Fixable, Pushed: "fix", Opened: true, Current: true}, want: "opened"},
+		"brought up to date":    {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.Fixable, Pushed: "fix", Current: true}, want: "pushed"},
+		"none left behind":      {outcome: pinfix.Outcome{Planned: pinfix.NoneLeftBehind}, want: "nothing_to_fix"},
+		"closed as not fixable": {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.NotFixable, Closed: true}, want: "nothing_to_fix"},
+		"refused":               {err: pinfix.ErrMismatch, want: "refused"},
+		"refused and marked":    {outcome: pinfix.Outcome{Pull: fix, Marked: true}, err: pinfix.ErrMismatch, want: "refused"},
+		"failed after the push": {outcome: pinfix.Outcome{Pull: fix, Planned: pinfix.Fixable, Pushed: "fix"}, err: &github.StatusError{Status: http.StatusBadGateway}, want: "temporary_failure"},
+		"no poll confirmed it":  {age: time.Hour, want: "too_old"},
+		"up to date already":    {outcome: pinfix.Outcome{Pull: fix, Current: true}},
+		"left alone for now":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			var passed time.Duration
+			start := time.Now()
+			f.options.Fixes, f.options.FixRepositories = &fakeFixes{outcome: test.outcome, err: test.err}, []string{repository}
+			f.options.Now = func() time.Time { return start.Add(passed) }
+			watcher := controller.New(f.options)
+			if text := exported(t, f.registry); !strings.Contains(text, "\npeephole_fixes_waiting 0\n") {
+				t.Fatalf("before the first poll:\n%s", text)
+			}
+			mustPoll(t, watcher)
+			if text := exported(t, f.registry); !strings.Contains(text, "\npeephole_fixes_waiting 1\n") || strings.Contains(text, "peephole_fix_proposals_total{") {
+				t.Fatalf("after the poll:\n%s", text)
+			}
+			passed = test.age
+			watcher.ProposeWaiting(t.Context())
+			text := exported(t, f.registry)
+			if !strings.Contains(text, "\npeephole_fixes_waiting 0\n") || strings.Count(text, "peephole_fix_proposals_total{") != min(len(test.want), 1) {
+				t.Fatalf("after the work:\n%s", text)
+			}
+			if test.want != "" && !strings.Contains(text, `peephole_fix_proposals_total{result="`+test.want+`"} 1`) {
+				t.Fatalf("want %s:\n%s", test.want, text)
+			}
+		})
+	}
+}
+
+func TestNoFixesAreSaidToWaitWhereFixesAreOff(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	fixes := &fakeFixes{outcome: pinfix.Outcome{Pull: github.ProposedPull{Number: 9, URL: "https://github.com/acme/shop/pull/9"}, Closed: true}}
-	var logs bytes.Buffer
-	f.options.Fixes, f.options.FixRepositories = fixes, []string{repository}
-	f.options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	watcher := controller.New(f.options)
-	mustPoll(t, watcher)
-	watcher.ProposeWaiting(t.Context())
-	want := `msg="closed a fix" repository=acme/shop number=7 head=` + head + ` fix=https://github.com/acme/shop/pull/9 reason="nothing to fix at the commit"`
-	if text := logs.String(); !strings.Contains(text, want) || strings.Contains(text, "proposed a fix") {
-		t.Errorf("logs = %s", text)
+	mustPoll(t, controller.New(f.options))
+	if text := exported(t, f.registry); strings.Contains(text, "\npeephole_fixes_waiting ") {
+		t.Errorf("exported:\n%s", text)
 	}
 }

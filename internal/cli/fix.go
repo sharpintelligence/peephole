@@ -63,16 +63,20 @@ func runPreviewFix(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if err != nil {
 		return failure(stderr, err)
 	}
-	proposal, needed, err := planned.Plan(ctx, pinfix.Pull{
+	proposal, result, err := planned.Plan(ctx, pinfix.Pull{
 		Repository: repository, Number: pull.Number, URL: pull.URL, Title: pull.Title, HeadSHA: head, HeadBranch: pull.HeadBranch, BaseSHA: pull.BaseSHA, BaseBranch: pull.BaseBranch,
 	})
 	if err != nil {
 		return failure(stderr, err)
 	}
-	if !needed {
-		return write(stdout, stderr, fmt.Sprintf("%s#%d leaves no checksum behind at %s\n", repository, number, head))
+	switch result {
+	case pinfix.Fixable:
+		return write(stdout, stderr, proposal.Preview())
+	case pinfix.NotFixable:
+		return write(stdout, stderr, fmt.Sprintf("%s#%d changes a file in a way that gets no fix at %s, and a checksum may be left behind\n", repository, number, head))
+	case pinfix.NoneLeftBehind:
 	}
-	return write(stdout, stderr, proposal.Preview())
+	return write(stdout, stderr, fmt.Sprintf("%s#%d leaves no checksum behind at %s\n", repository, number, head))
 }
 
 func configuredFixes(configFile string) (config.Fixes, error) {
@@ -100,7 +104,7 @@ func planner(gitHub *github.Client, prefix string, fixes config.Fixes) (pinfix.P
 	return pinfix.Planner{
 		Files: gitHub, Prefix: prefix, Rules: fixes.Pins,
 		Resolver: pinfix.Resolver{
-			Hosts: fixes.Hosts, Keys: keys, Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads},
+			Hosts: fixes.Hosts, Keys: keys, Now: time.Now, Releases: gitHub, Downloads: pinfix.HTTPDownloads{Client: downloads},
 			Signatures: pinfix.Sigstore{Trust: pinfix.PublicTrust(time.Now)}, OpenPGP: pinfix.OpenPGP{Now: time.Now},
 		},
 	}, nil

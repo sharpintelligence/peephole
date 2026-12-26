@@ -124,6 +124,7 @@ func (b *fakeBranches) Open(_ context.Context, _, branch, base, title, body stri
 
 type fakeReader struct {
 	pull  github.PullRequest
+	bases map[string]string
 	err   error
 	reads int
 }
@@ -134,6 +135,14 @@ func (r *fakeReader) PullRequest(_ context.Context, repository string, number in
 		return github.PullRequest{}, fmt.Errorf("read %s#%d", repository, number)
 	}
 	return r.pull, r.err
+}
+
+func (r *fakeReader) BranchHead(_ context.Context, repository, branch string) (string, error) {
+	commit, found := r.bases[branch]
+	if repository != "acme/shop" || !found {
+		return "", fmt.Errorf("read branch %s of %s: %w", branch, repository, github.ErrNotFound)
+	}
+	return commit, nil
 }
 
 func grypeProposer(t *testing.T, branches *fakeBranches) *Proposer {
@@ -200,9 +209,9 @@ func TestProposeKeepsAnOpenFixAtTheBotsCommit(t *testing.T) {
 
 func grypeProposal(t *testing.T, pull Pull) Proposal {
 	t.Helper()
-	proposal, needed, err := grypeProposer(t, &fakeBranches{}).Planner.Plan(t.Context(), pull)
-	if err != nil || !needed {
-		t.Fatalf("planned %v, %v", needed, err)
+	proposal, planned, err := grypeProposer(t, &fakeBranches{}).Planner.Plan(t.Context(), pull)
+	if err != nil || planned != Fixable {
+		t.Fatalf("planned %v, %v", planned, err)
 	}
 	return proposal
 }
@@ -350,7 +359,7 @@ func TestProposeLeavesAFixAtTheBotsCommitThatItWouldNoLongerMake(t *testing.T) {
 	proposer := grypeProposer(t, branches)
 	proposer.Planner.Files = fixedFiles(t)
 	outcome, err := proposer.Propose(t.Context(), grypePull())
-	if err != nil || outcome != (Outcome{}) || len(branches.retired)+len(branches.described)+len(branches.pushed) != 0 {
+	if err != nil || outcome != (Outcome{Planned: NoneLeftBehind}) || len(branches.retired)+len(branches.described)+len(branches.pushed) != 0 {
 		t.Fatalf("outcome %+v, %v; branches %+v", outcome, err, branches)
 	}
 }
@@ -366,7 +375,7 @@ func TestProposeLeavesAlone(t *testing.T) {
 
 	proposer := grypeProposer(t, branches)
 	proposer.Planner.Files = recordedFiles{files: map[string][]byte{"base": recorded(t, "grype-0.124.0/fixed.txt"), "bot": recorded(t, "grype-0.124.0/fixed.txt")}}
-	if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || outcome != (Outcome{}) || len(branches.pushed) != 0 {
+	if outcome, err := proposer.Propose(t.Context(), grypePull()); err != nil || outcome != (Outcome{Planned: NoneLeftBehind}) || len(branches.pushed) != 0 {
 		t.Fatalf("nothing to fix: %+v, %v", outcome, err)
 	}
 }

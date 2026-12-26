@@ -1,7 +1,7 @@
 # 0002: Fixes go on peephole's own branches, with a credential of their own
 
 - Status: Accepted
-- Date: 2026-12-24
+- Date: 2026-12-25
 
 ## Context
 
@@ -21,9 +21,10 @@ When fixes are switched on, peephole pushes the fix to a branch of its own, unde
 - A fix is proposed only for a pull request that peephole has established as the bot's own work: open, mergeable, every fact gathered, every commit and push verifiably the bot's.
 - A fix is never approved or merged by peephole: its pull request does not come from the update bot, so the checks of ADR 0001 refuse it like any other. A person merges it.
 - A fix whose bot pull request moved to a new commit is rebuilt on top of it, and its title and description are written anew, so that the evidence is that of the commit it carries.
-- peephole ends its work on an open fix that the bot's pull request left behind, once, with the reason at the top of the fix's description, written in the same request. It closes the fix when the bot's pull request moved to a commit with nothing to fix or was closed without a merge. It only marks the fix, and leaves it open, when the bot's pull request was merged without it, because the fix may then be the one thing that repairs the base branch.
+- peephole ends its work on an open fix that the bot's pull request left behind, once, with the reason at the top of the fix's description, written in the same request. It closes the fix when the bot's pull request moved to a commit that leaves no checksum behind or that changes a file in a way that gets no fix, and says which. It closes the fix as well when the bot's pull request was closed without a merge, or was merged and the base branch already has every file that the fix changes, byte for byte. It only marks the fix, and leaves it open, when the bot's pull request was merged and the files differ or cannot be compared, because the fix may then be the one thing that repairs the base branch, and when a fix for the bot's new commit is refused, because a person has to decide then.
+- Where fixes are off, peephole writes nothing. It neither closes nor marks the fixes that are open there; the operator does.
 - A fix that is closed stays closed, whoever closed it, and a fix whose description starts with the notice is left alone, open or not. peephole never reopens a pull request.
-- Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open, with the time it was closed. Before one is closed for a commit with nothing to fix, GitHub must say that the bot's pull request is still open at that commit.
+- Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open, with the time it was closed. Before one is closed or marked because of a commit, GitHub must say that the bot's pull request is still open at that commit.
 - Fixes are off by default and need their own switch, repository list and credential.
 
 ## Options considered
@@ -83,5 +84,6 @@ Option A was chosen: it is the only one that fixes the update, lets CI prove the
 - An operator who switches fixes on configures a second credential and should restrict it to the prefix, and keeps secrets and deployment jobs away from branches under it.
 - peephole holds a credential that can write when fixes are on. Its reach is the branches under the prefix, and pull requests from them: it opens them, changes their title and description and closes them. It never merges, approves or reopens one.
 - An open fix says for itself whether peephole still looks after it, so a person does not find a fix that silently carries an old commit.
+- A fix that was marked because its bot's new commit was refused stays a person's, also when a later commit or a later try would have got a fix.
 - A fix that peephole closed is not opened again when the bot's pull request needs one after all, and a fix is closed when a person closes the bot's pull request first and meant to merge the fix afterwards. A person reopens it; that is the accepted cost of never reopening.
 - A pull request that a person opened by hand from a branch named for a fix is closed or marked like peephole's own.

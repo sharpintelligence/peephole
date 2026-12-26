@@ -68,7 +68,7 @@ type Reviews interface {
 type Fixes interface {
 	Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error)
 	Carried(branch, description string) (int, bool)
-	Retire(ctx context.Context, left pinfix.Leftover) (bool, error)
+	Retire(ctx context.Context, left pinfix.Leftover) (pinfix.Retired, error)
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be
@@ -127,15 +127,22 @@ type measurements struct {
 	remaining *metrics.Metric
 	silent    *metrics.Metric
 	merges    *metrics.Metric
+	proposals *metrics.Metric
 }
 
 // New returns a Controller.
 func New(options Options) *Controller {
 	registry := options.Metrics
+	waiting := registry.NewGauge("peephole_fixes_waiting", "Fixes that wait to be proposed, closed or marked.")
+	report := func(int) {}
+	if options.Fixes != nil {
+		waiting.Set(0)
+		report = func(jobs int) { waiting.Set(float64(jobs)) }
+	}
 	return &Controller{
 		options:  options,
 		panics:   guard.NewJournal(options.Logger),
-		fixQueue: newFixQueue(),
+		fixQueue: newFixQueue(report),
 		broken:   map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store, inner: options.Inner,
@@ -149,6 +156,7 @@ func New(options Options) *Controller {
 			remaining: registry.NewGauge("peephole_github_requests_remaining", "Requests left in the GitHub rate limit window."),
 			silent:    registry.NewGauge("peephole_reviews_without_verdict", "Updates that wait for a verdict although runners claimed their review again and again.", "repository"),
 			merges:    registry.NewCounter("peephole_merge_requests_total", "Answers to merge requests by what is known after them.", "state"),
+			proposals: registry.NewCounter("peephole_fix_proposals_total", "Proposals of fixes by result.", "result"),
 		},
 	}
 }

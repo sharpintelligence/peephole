@@ -27,27 +27,36 @@ type Branches interface {
 	Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error)
 }
 
-// Reader reads a pull request as it is now.
+// Reader reads a pull request and the newest commit of a branch as they are now.
 type Reader interface {
 	PullRequest(ctx context.Context, repository string, number int) (github.PullRequest, error)
+	BranchHead(ctx context.Context, repository, branch string) (string, error)
 }
 
 // Outcome says what Propose did. Pull is the fix's pull request, if there is
 // one. It is Current if it is open, looked after by peephole, and carries the
-// commit that Propose was asked about.
+// commit that Propose was asked about. Planned is what a plan found out, and
+// zero if none was made or it failed. Marked comes with the error that refused
+// the commit.
 type Outcome struct {
 	Pull    github.ProposedPull
+	Planned Result
 	Pushed  string
 	Opened  bool
 	Closed  bool
+	Marked  bool
 	Current bool
+}
+
+func (o Outcome) wrote() bool {
+	return o.Pushed != "" || o.Opened || o.Closed
 }
 
 // Proposer opens a pull request with the fix for an update, on a branch of
 // its own that carries the bot's commits unchanged. It never writes to the
 // bot's branch. It closes or marks a fix that the bot's pull request left
 // behind, once, and leaves a fix alone that is closed or that it marked.
-// Reader tells it, before it closes a fix for a commit with nothing to fix,
+// Reader tells it, before it closes or marks a fix because of a commit,
 // whether the bot's pull request is still at that commit.
 type Proposer struct {
 	Planner  Planner
@@ -75,7 +84,8 @@ type attempt struct {
 // description failed after the branch was moved, or it tells of another commit,
 // both the commit and the description are written again, from one plan. An open
 // fix is closed, with the reason in its description, when it finds nothing to
-// fix at that commit and the pull request is still open at it. It does nothing
+// fix at that commit and the pull request is still open at it. If a fix for
+// that commit is refused, an open fix that is not at it is marked. It does nothing
 // for a pull request that needs no fix, or that comes from one of peephole's
 // own branches, or whose fix is closed or carries StaleMark.
 func (p *Proposer) Propose(ctx context.Context, pull Pull) (Outcome, error) {
@@ -114,8 +124,8 @@ func (p *Proposer) writeOnce(ctx context.Context, key string, write func() (Outc
 	defer func() {
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
-		case err != nil || outcome == (Outcome{}):
-			p.remember(key, err, outcome.Pull.Open)
+		case err != nil || !outcome.wrote():
+			p.remember(key, err, outcome.Pull.Open && !outcome.Marked)
 		default:
 			p.forget(key)
 		}
@@ -130,15 +140,18 @@ func (p *Proposer) writeOnce(ctx context.Context, key string, write func() (Outc
 // RetryTransient and then at doubling intervals if the failure is Transient,
 // and after RetryAfter for anything else.
 func (p *Proposer) write(ctx context.Context, pull Pull, outcome Outcome, exists, upToDate bool) (Outcome, error) {
-	proposal, needed, err := p.Planner.Plan(ctx, pull)
+	proposal, planned, err := p.Planner.Plan(ctx, pull)
 	switch {
+	case err != nil && outcome.Pull.Open && !upToDate && refusesCommit(err):
+		return p.markRefused(ctx, pull, outcome, err)
 	case err != nil:
 		return Outcome{}, err
-	case !needed && outcome.Pull.Open && !upToDate:
-		return p.closeOutdated(ctx, pull, outcome)
-	case !needed:
-		return Outcome{}, nil
+	case planned != Fixable && outcome.Pull.Open && !upToDate:
+		return p.closeOutdated(ctx, pull, outcome, planned)
+	case planned != Fixable:
+		return Outcome{Planned: planned}, nil
 	}
+	outcome.Planned = planned
 	if outcome.Pushed, err = p.Branches.Push(ctx, pull.Repository, proposal.Branch, pull.HeadSHA, proposal.Files(), proposal.Message(), exists); err != nil {
 		return outcome, err
 	}

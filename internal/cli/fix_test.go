@@ -137,7 +137,7 @@ func TestPreviewFixReadsTheRulesOfAConfiguration(t *testing.T) {
 	args := []string{"preview-fix", "--repository", "acme/shop", "--number", "47", "--token-file", token, "--api-url", server.URL}
 
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run(t.Context(), args, &stdout, &stderr, testBuild); code != cli.ExitSuccess || !strings.Contains(stdout.String(), "leaves no checksum behind") {
+	if code := cli.Run(t.Context(), args, &stdout, &stderr, testBuild); code != cli.ExitSuccess || !strings.Contains(stdout.String(), "changes a file in a way that gets no fix") {
 		t.Fatalf("without the rule: exit %d: %s%s", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()

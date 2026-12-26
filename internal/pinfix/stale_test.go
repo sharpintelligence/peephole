@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/guardedhttp"
 )
 
 func fixedFiles(t *testing.T) recordedFiles {
@@ -65,7 +67,7 @@ func TestProposeClosesAnOpenFixWhenTheBotsCommitHasNothingToFix(t *testing.T) {
 				}
 				return
 			}
-			want := "#47 is now at commit `" + pullHead + "`, where peephole finds no checksum that it can fix, so it closed this pull request."
+			want := "#47 is now at commit `" + pullHead + "`, which leaves no checksum behind in the Dockerfiles and YAML files that it changes, so peephole closed this pull request."
 			if len(branches.retired) != 1 {
 				t.Fatalf("retired %+v", branches.retired)
 			}
@@ -80,11 +82,16 @@ func TestProposeClosesAnOpenFixWhenTheBotsCommitHasNothingToFix(t *testing.T) {
 	}
 }
 
-func TestProposeClosesNothingWhenThePlanFails(t *testing.T) {
+func TestProposeWritesNothingWhenThePlanFailsWithoutARefusal(t *testing.T) {
 	t.Parallel()
 	for name, failure := range map[string]error{
-		"a failure that passes": &github.StatusError{Status: http.StatusBadGateway},
-		"a refusal":             fmt.Errorf("%w: invented", ErrMismatch),
+		"a failure that passes":     &github.StatusError{Status: http.StatusBadGateway},
+		"files not uploaded yet":    fmt.Errorf("line 3: %w", ErrNotUploaded),
+		"credentials that are gone": github.ErrCredentials,
+		"GitHub refuses to answer":  &github.StatusError{Status: http.StatusForbidden},
+		"an incomplete answer":      github.ErrIncomplete,
+		"no trust root":             fmt.Errorf("%w: %w: invented", ErrSignature, errNoTrust),
+		"an error nobody listed":    errors.New("invented"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -94,6 +101,99 @@ func TestProposeClosesNothingWhenThePlanFails(t *testing.T) {
 			outcome, err := proposer.Propose(t.Context(), grypePull())
 			if !errors.Is(err, failure) || outcome != (Outcome{}) || len(branches.retired)+len(branches.pushed) != 0 {
 				t.Fatalf("outcome %+v, %v; retired %+v, pushed %v", outcome, err, branches.retired, branches.pushed)
+			}
+		})
+	}
+}
+
+func TestProposeSaysThatAFileChangedInAWayThatGetsNoFix(t *testing.T) {
+	t.Parallel()
+	branches := &fakeBranches{exists: true, head: github.BranchHead{Parents: []string{"older"}}, pulls: []github.ProposedPull{{Number: 48, Open: true}}}
+	proposer := grypeProposer(t, branches)
+	files := grypeFiles(t)
+	files.files["bot"] = append(files.files["bot"], "RUN true\n"...)
+	proposer.Planner.Files = files
+	outcome, err := proposer.Propose(t.Context(), grypePull())
+	if err != nil || !outcome.Closed || outcome.Planned != NotFixable || len(branches.retired) != 1 || !branches.retired[0].closed {
+		t.Fatalf("outcome %+v, %v; retired %+v", outcome, err, branches.retired)
+	}
+	if reason := branches.retired[0].reason; !strings.Contains(reason, "changes a Dockerfile or a YAML file in a way that gets no fix and may leave a checksum behind, so peephole closed") {
+		t.Fatalf("reason = %q", reason)
+	}
+}
+
+func TestProposeMarksAnOpenFixWhenTheBotsNewCommitIsRefused(t *testing.T) {
+	t.Parallel()
+	refusal := fmt.Errorf("Dockerfile line 57: %w: `invented` @someone", ErrMismatch)
+	const start, end = "#47 is now at commit `" + pullHead + "`, for which peephole could not make a fix: ", ". This pull request was not rebuilt, so it is for an earlier commit of #47. A person decides:"
+	for name, test := range map[string]struct {
+		refusal   error
+		parent    string
+		unopened  bool
+		current   github.PullRequest
+		unread    error
+		failing   string
+		ignored   bool
+		text      string
+		transient bool
+	}{
+		"sources that disagree":                   {text: "`Dockerfile line 57: the sources disagree about the checksum: 'invented' @someone`"},
+		"a file that the release lacks":           {refusal: refuse("release v2 of o/r has no file r.tgz"), text: "`release v2 of o/r has no file r.tgz`"},
+		"a missing release":                       {refusal: github.ErrNotFound, text: "`not found on GitHub`"},
+		"a download that is refused":              {refusal: fmt.Errorf("download x: %w", &DownloadStatusError{Status: http.StatusForbidden}), text: "`download x: answered 403`"},
+		"an address inside a network":             {refusal: fmt.Errorf("%w: 192.0.2.7:443 is not a public address", guardedhttp.ErrRefused), text: refusedAddress},
+		"the fix is at the commit":                {parent: pullHead},
+		"no fix was opened":                       {unopened: true},
+		"the bot pushed another commit since":     {current: github.PullRequest{Number: 47, Open: true, HeadSHA: "newer"}},
+		"the bot's pull request was closed since": {current: github.PullRequest{Number: 47, HeadSHA: pullHead}},
+		"the fix was closed in the meantime":      {ignored: true},
+		"the bot's pull request is not read":      {unread: &github.StatusError{Status: http.StatusBadGateway}, transient: true},
+		"GitHub refuses the notice":               {failing: "retire", transient: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if test.refusal == nil {
+				test.refusal = refusal
+			}
+			if test.parent == "" {
+				test.parent = "older"
+			}
+			branches := &fakeBranches{exists: true, head: github.BranchHead{Parents: []string{test.parent}}, failing: test.failing, err: &github.StatusError{Status: http.StatusBadGateway}, ignored: test.ignored}
+			if !test.unopened {
+				branches.pulls = []github.ProposedPull{{Number: 48, Open: true}}
+			}
+			proposer := grypeProposer(t, branches)
+			proposer.Planner.Files = recordedFiles{files: grypeFiles(t).files, err: test.refusal}
+			if test.parent == pullHead {
+				branches.pulls[0].Description = strings.Replace(grypeProposal(t, grypePull()).Body(), pullHead, "older", 1)
+			}
+			reader := &fakeReader{pull: github.PullRequest{Number: 47, Open: true, HeadSHA: pullHead}, err: test.unread}
+			if test.current.Number != 0 {
+				reader.pull = test.current
+			}
+			proposer.Reader = reader
+			outcome, err := proposer.Propose(t.Context(), grypePull())
+			if err == nil || Transient(err) != test.transient || !test.transient && !errors.Is(err, test.refusal) || outcome.Marked != (test.text != "") || outcome.Current || outcome.Closed || len(branches.pushed) != 0 {
+				t.Fatalf("outcome %+v, %v; pushed %v", outcome, err, branches.pushed)
+			}
+			if test.text == "" {
+				if len(branches.retired) != 0 {
+					t.Fatalf("retired %+v", branches.retired)
+				}
+				return
+			}
+			if len(branches.retired) != 1 {
+				t.Fatalf("retired %+v", branches.retired)
+			}
+			if got := branches.retired[0]; got.closed || got.number != 48 || got.mark != StaleMark || !strings.HasPrefix(got.reason, start+test.text+end) {
+				t.Fatalf("retired %+v", got)
+			}
+			again, err := proposer.Propose(t.Context(), grypePull())
+			later := grypePull()
+			later.HeadSHA = "later"
+			next, nextErr := proposer.Propose(t.Context(), later)
+			if err != nil || nextErr != nil || again.Marked || next.Marked || len(branches.retired) != 1 || !next.Pull.Open {
+				t.Fatalf("afterwards: %+v, %v; %+v, %v; retired %+v", again, err, next, nextErr, branches.retired)
 			}
 		})
 	}
@@ -157,7 +257,7 @@ func TestCarried(t *testing.T) {
 
 func TestRetire(t *testing.T) {
 	t.Parallel()
-	left := Leftover{Repository: "acme/shop", Branch: "agent/peephole/pins-47", Number: 48, Carried: 47, Description: "The fix."}
+	left := Leftover{Repository: "acme/shop", Branch: "agent/peephole/pins-47", Number: 48, Base: "main", Carried: 47, Head: pullHead, Description: "The fix."}
 	for name, test := range map[string]struct {
 		change  func(left *Leftover, branches *fakeBranches)
 		want    []retirement
@@ -183,9 +283,100 @@ func TestRetire(t *testing.T) {
 			t.Parallel()
 			branches, left := &fakeBranches{}, left
 			test.change(&left, branches)
-			wrote, err := grypeProposer(t, branches).Retire(t.Context(), left)
-			if (err != nil) != test.failing || wrote != (len(test.want) > 0) || !slices.Equal(branches.retired, test.want) {
-				t.Fatalf("wrote %v, %v; retired %+v", wrote, err, branches.retired)
+			retired, err := grypeProposer(t, branches).Retire(t.Context(), left)
+			if (err != nil) != test.failing || retired.Written != (len(test.want) > 0) || retired.Closed != (len(test.want) > 0 && test.want[0].closed) || !slices.Equal(branches.retired, test.want) {
+				t.Fatalf("retired %+v, %v; wrote %+v", retired, err, branches.retired)
+			}
+		})
+	}
+}
+
+// mergedFiles answers for a fix on top of the bot's commit and for the base
+// branch after the bot's pull request was merged.
+type mergedFiles struct {
+	Files
+	changed    []change.File
+	base       []github.TreeEntry
+	compareErr error
+	treeErr    error
+}
+
+func (f mergedFiles) Compare(_ context.Context, repository, base, head string) (github.Comparison, error) {
+	if repository != "acme/shop" || base != pullHead || head != "fixcommit" {
+		return github.Comparison{}, fmt.Errorf("compared %s %s...%s", repository, base, head)
+	}
+	return github.Comparison{MergeBase: pullHead, Files: f.changed}, f.compareErr
+}
+
+func (f mergedFiles) Tree(_ context.Context, repository, commit string) ([]github.TreeEntry, error) {
+	if repository != "acme/shop" || commit != "basecommit" {
+		return nil, fmt.Errorf("tree of %s in %s", commit, repository)
+	}
+	return f.base, f.treeErr
+}
+
+func TestRetireClosesTheFixOfAMergedPullRequestOnlyWhenTheBaseBranchHasItsFiles(t *testing.T) {
+	t.Parallel()
+	modified := func(path, sha string) change.File { return change.File{Path: path, SHA: sha, Status: "modified"} }
+	entry := func(path, mode, sha string) github.TreeEntry {
+		return github.TreeEntry{Path: path, Mode: mode, SHA: sha}
+	}
+	base := []github.TreeEntry{entry("Dockerfile", github.ModeFile, "a"), entry("role.yml", github.ModeExecutable, "b"), entry("link", "120000", "c")}
+	badGateway := &github.StatusError{Status: http.StatusBadGateway}
+	for name, test := range map[string]struct {
+		changed    []change.File
+		lost       bool
+		otherBase  bool
+		headErr    error
+		compareErr error
+		treeErr    error
+		closed     bool
+		failing    bool
+	}{
+		"the same files":                       {changed: []change.File{modified("Dockerfile", "a"), modified("role.yml", "b")}, closed: true},
+		"one file differs":                     {changed: []change.File{modified("Dockerfile", "a"), modified("role.yml", "x")}},
+		"a file is gone":                       {changed: []change.File{modified("gone", "a")}},
+		"a link":                               {changed: []change.File{modified("link", "c")}},
+		"a file that the fix adds":             {changed: []change.File{{Path: "Dockerfile", SHA: "a", Status: "added"}}},
+		"a file that the fix removes":          {changed: []change.File{{Path: "gone", Status: "removed"}}},
+		"a fix that changes nothing":           {},
+		"the branch of the fix is gone":        {changed: []change.File{modified("Dockerfile", "a")}, lost: true},
+		"the base branch is gone":              {changed: []change.File{modified("Dockerfile", "a")}, otherBase: true},
+		"too many files to compare":            {changed: []change.File{modified("Dockerfile", "a")}, compareErr: github.ErrIncomplete},
+		"too many files in the base branch":    {changed: []change.File{modified("Dockerfile", "a")}, treeErr: github.ErrIncomplete},
+		"the branch is not read for now":       {headErr: badGateway, failing: true},
+		"the fix is not compared for now":      {compareErr: badGateway, failing: true},
+		"the base branch is not read for now ": {changed: []change.File{modified("Dockerfile", "a")}, treeErr: badGateway, failing: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			branches := &fakeBranches{exists: !test.lost, head: github.BranchHead{SHA: "fixcommit"}, err: test.headErr}
+			if test.headErr != nil {
+				branches.failing = "head"
+			}
+			proposer := grypeProposer(t, branches)
+			proposer.Planner.Files = mergedFiles{changed: test.changed, base: base, compareErr: test.compareErr, treeErr: test.treeErr}
+			left := Leftover{Repository: "acme/shop", Branch: "agent/peephole/pins-47", Number: 48, Base: "main", Carried: 47, Head: pullHead, Merged: true}
+			proposer.Reader = &fakeReader{bases: map[string]string{"main": "basecommit"}}
+			if test.otherBase {
+				left.Base = "release"
+			}
+			retired, err := proposer.Retire(t.Context(), left)
+			if (err != nil) != test.failing || retired != (Retired{Written: !test.failing, Closed: test.closed}) {
+				t.Fatalf("retired %+v, %v", retired, err)
+			}
+			if test.failing {
+				if len(branches.retired) != 0 {
+					t.Fatalf("wrote %+v", branches.retired)
+				}
+				return
+			}
+			want := "#47 was merged without this pull request. What is left here is the checksums alone."
+			if test.closed {
+				want = "#47 was merged without this pull request, and the base branch already has the checksums: every file that this pull request changes on top of #47 is the same there. Nothing is left to merge, so peephole closed it."
+			}
+			if len(branches.retired) != 1 || branches.retired[0].closed != test.closed || !strings.HasPrefix(branches.retired[0].reason, want) {
+				t.Fatalf("wrote %+v", branches.retired)
 			}
 		})
 	}
@@ -205,7 +396,7 @@ func TestANoticeCannotBeWrittenByTheBotsPullRequest(t *testing.T) {
 	}
 	reason := branches.retired[0].reason
 	span := "`abc' @someone <!-- hidden --> # Heading [link](https://x.example) " + strings.Repeat("f", 200-len("abc' @someone <!-- hidden --> # Heading [link](https://x.example) ")) + "…`"
-	if !strings.Contains(reason, "#47 is now at commit "+span+", where") || strings.Count(reason, "`") != 2 || strings.Contains(reason, "\n") || strings.Contains(reason, "Title") {
+	if !strings.Contains(reason, "#47 is now at commit "+span+", which") || strings.Count(reason, "`") != 2 || strings.Contains(reason, "\n") || strings.Contains(reason, "Title") {
 		t.Fatalf("reason = %q", reason)
 	}
 }

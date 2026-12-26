@@ -14,6 +14,15 @@ import (
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 )
 
+const (
+	proposalOpened    = "opened"
+	proposalPushed    = "pushed"
+	proposalNotNeeded = "nothing_to_fix"
+	proposalRefused   = "refused"
+	proposalFailed    = "temporary_failure"
+	proposalTooOld    = "too_old"
+)
+
 // fixJob is a pull request that may get a fix, and when a poll last found
 // that it may.
 type fixJob struct {
@@ -42,6 +51,7 @@ type openFix struct {
 // the polls found them, and the leftovers of each repository as its last
 // poll found them. The polls fill it and one worker empties it. It also keeps
 // which fixes the worker left open, for the comments that the polls write.
+// It tells report how many jobs and leftovers wait whenever that may change.
 type fixQueue struct {
 	mutex     sync.Mutex
 	waiting   []fixJob
@@ -49,10 +59,15 @@ type fixQueue struct {
 	leftovers []leftoverJob
 	proposed  []openFix
 	wake      chan struct{}
+	report    func(waiting int)
 }
 
-func newFixQueue() *fixQueue {
-	return &fixQueue{wake: make(chan struct{}, 1)}
+func newFixQueue(report func(waiting int)) *fixQueue {
+	return &fixQueue{wake: make(chan struct{}, 1), report: report}
+}
+
+func (q *fixQueue) count() {
+	q.report(len(q.waiting) + len(q.leftovers))
 }
 
 // add never blocks. A job that waits keeps its place and gets the newer
@@ -69,6 +84,7 @@ func (q *fixQueue) add(pull pinfix.Pull, confirmed time.Time) {
 		return
 	}
 	q.waiting = append(q.waiting, job)
+	q.count()
 	q.awaken()
 }
 
@@ -87,6 +103,7 @@ func (q *fixQueue) leave(repository string, found []pinfix.Leftover, confirmed t
 	for _, left := range found {
 		q.leftovers = append(q.leftovers, leftoverJob{left: left, confirmed: confirmed})
 	}
+	q.count()
 	if len(found) > 0 {
 		q.awaken()
 	}
@@ -100,6 +117,7 @@ func (q *fixQueue) keep(repository string, numbers []int) {
 	q.waiting = slices.DeleteFunc(q.waiting, func(job fixJob) bool {
 		return strings.EqualFold(job.pull.Repository, repository) && !slices.Contains(numbers, job.pull.Number)
 	})
+	q.count()
 }
 
 func (q *fixQueue) drop(repository string) {
@@ -150,6 +168,7 @@ func (q *fixQueue) nextLeftover() (leftoverJob, bool) {
 	}
 	job := q.leftovers[0]
 	q.leftovers = slices.Delete(q.leftovers, 0, 1)
+	q.count()
 	return job, true
 }
 
@@ -161,6 +180,7 @@ func (q *fixQueue) next() (fixJob, bool) {
 	}
 	job := q.waiting[0]
 	q.waiting = slices.Delete(q.waiting, 0, 1)
+	q.count()
 	q.running = &job
 	return job, true
 }
@@ -235,7 +255,7 @@ func (c *Controller) queueLeftovers(repository string, listed []github.PullReque
 	var found []pinfix.Leftover
 	for _, pull := range listed {
 		if carried, isFix := c.carries(repository, pull); isFix && !slices.Contains(open, carried) {
-			found = append(found, pinfix.Leftover{Repository: repository, Branch: pull.HeadBranch, Number: pull.Number, Carried: carried, Description: pull.Description})
+			found = append(found, pinfix.Leftover{Repository: repository, Branch: pull.HeadBranch, Number: pull.Number, Base: pull.BaseBranch, Carried: carried, Description: pull.Description})
 		}
 	}
 	c.fixQueue.leave(repository, found, c.options.Now())
@@ -281,12 +301,16 @@ func (c *Controller) retire(ctx context.Context, job leftoverJob) {
 		if err != nil {
 			return err
 		}
+		left.Head, left.Merged = carried.HeadSHA, carried.MergedAt != nil
+		retired, err := c.options.Fixes.Retire(budget, left)
 		message, reason := "closed a fix", "the pull request it carries was closed without a merge"
-		if left.Merged = carried.MergedAt != nil; left.Merged {
+		switch {
+		case !retired.Closed:
 			message, reason = "marked a fix", "the pull request it carries was merged without it"
+		case left.Merged:
+			reason = "the pull request it carries was merged, and the base branch has its files"
 		}
-		wrote, err := c.options.Fixes.Retire(budget, left)
-		if wrote {
+		if retired.Written {
 			c.options.Logger.InfoContext(budget, message, append(described, "reason", reason)...)
 		}
 		return err
@@ -308,26 +332,59 @@ func (c *Controller) propose(ctx context.Context, job fixJob) {
 	described := []any{"repository", pull.Repository, "number", pull.Number, "head", pull.HeadSHA}
 	if age := c.options.Now().Sub(job.confirmed); age > c.leaseDuration() {
 		c.options.Logger.InfoContext(ctx, "fix left out, no poll confirmed it lately", append(described, "age", age.String())...)
+		c.measured.proposals.Increment(proposalTooOld)
 		return
 	}
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 	var found pinfix.Outcome
+	var result string
 	err := c.guarded(budget, "propose a fix for", subject, func() error {
 		outcome, err := c.options.Fixes.Propose(budget, pull)
 		if err == nil {
-			found = outcome
+			found, result = outcome, proposalResult(outcome)
 		}
 		if outcome.Pushed != "" || outcome.Opened {
 			c.options.Logger.InfoContext(budget, "proposed a fix", append(described, "fix", outcome.Pull.URL, "commit", outcome.Pushed, "opened", outcome.Opened)...)
 		}
 		if outcome.Closed {
-			c.options.Logger.InfoContext(budget, "closed a fix", append(described, "fix", outcome.Pull.URL, "reason", "nothing to fix at the commit")...)
+			c.options.Logger.InfoContext(budget, "closed a fix", append(described, "fix", outcome.Pull.URL, "reason", closedFor(outcome.Planned))...)
+		}
+		if outcome.Marked {
+			c.options.Logger.InfoContext(budget, "marked a fix", append(described, "fix", outcome.Pull.URL, "reason", "no fix could be made for the commit")...)
 		}
 		return err
 	})
 	c.fixQueue.settle(pull, found)
 	if err != nil && ctx.Err() == nil {
-		c.options.Logger.WarnContext(ctx, "no fix proposed", append(described, "transient", pinfix.Transient(err), "error", err)...)
+		transient := pinfix.Transient(err)
+		if result = proposalRefused; transient {
+			result = proposalFailed
+		}
+		c.options.Logger.WarnContext(ctx, "no fix proposed", append(described, "transient", transient, "error", err)...)
 	}
+	if result != "" {
+		c.measured.proposals.Increment(result)
+	}
+}
+
+// proposalResult is empty for a job that needed no work: its fix is up to
+// date or no longer peephole's, or its commit is left alone for now.
+func proposalResult(outcome pinfix.Outcome) string {
+	switch {
+	case outcome.Opened:
+		return proposalOpened
+	case outcome.Pushed != "":
+		return proposalPushed
+	case outcome.Planned != 0:
+		return proposalNotNeeded
+	}
+	return ""
+}
+
+func closedFor(planned pinfix.Result) string {
+	if planned == pinfix.NotFixable {
+		return "the commit changes a file in a way that gets no fix"
+	}
+	return "nothing to fix at the commit"
 }

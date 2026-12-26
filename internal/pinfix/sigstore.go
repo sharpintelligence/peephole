@@ -28,6 +28,8 @@ const (
 // workflow of the project signed the checksum file.
 var ErrSignature = errors.New("the signature of the checksum file does not verify")
 
+var errNoTrust = errors.New("no Sigstore trust root")
+
 // Signer is who signed a checksum file: the workflow and the ref it ran for.
 type Signer struct {
 	Workflow string
@@ -46,7 +48,7 @@ type Sigstore struct {
 func (s Sigstore) Verify(file, signature []byte, repository, tag, branch string) (Signer, error) {
 	material, err := s.Trust()
 	if err != nil {
-		return Signer{}, fmt.Errorf("%w: no Sigstore trust root: %w", ErrSignature, err)
+		return Signer{}, fmt.Errorf("%w: %w: %w", ErrSignature, errNoTrust, err)
 	}
 	var parsed bundle.Bundle
 	if err := parsed.UnmarshalJSON(signature); err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 
 const (
 	modifiedStatus = "modified"
+	addedStatus    = "added"
+	removedStatus  = "removed"
 	branchTopic    = "pins-"
 	titleLimit     = 200
 	valueLimit     = 200
@@ -24,6 +27,8 @@ const (
 	maxMessageLine = 1000
 	maxFileBytes   = 256 << 10
 )
+
+var anySHA256 = regexp.MustCompile(`(@sha256:)?\b([0-9a-fA-F]{64})\b`)
 
 // ErrTooLarge means that a file is larger than peephole reads for checksums.
 var ErrTooLarge = errors.New("the file is too large to look for checksums in")
@@ -147,66 +152,98 @@ func Branch(prefix string, number int) string {
 	return prefix + branchTopic + strconv.Itoa(number)
 }
 
+// Result says what Plan found out about a commit. The zero value comes with an
+// error.
+type Result int
+
+const (
+	// NoneLeftBehind means that no Dockerfile or YAML file that the update
+	// changes still has a SHA-256 that may belong to an old version.
+	NoneLeftBehind Result = iota + 1
+	// NotFixable means that the update changes such a file in a way that gets no
+	// fix, so that a checksum may be left behind.
+	NotFixable
+	// Fixable means that there is a fix.
+	Fixable
+)
+
 // Plan finds the checksums the pull request left behind and resolves them.
-// It reports false if there are none. A pin that cannot be resolved is an
-// error, because a partial fix would fail as well, and so is a file that
-// LeftBehind refuses to read.
-func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, bool, error) {
+// The proposal is empty unless the result is Fixable. A pin that cannot be
+// resolved is an error, because a partial fix would fail as well, and so is a
+// file that LeftBehind refuses to read.
+func (p Planner) Plan(ctx context.Context, pull Pull) (Proposal, Result, error) {
 	comparison, err := p.Files.Compare(ctx, pull.Repository, pull.BaseSHA, pull.HeadSHA)
 	if err != nil {
-		return Proposal{}, false, err
+		return Proposal{}, 0, err
 	}
-	proposal := Proposal{Pull: pull, Branch: Branch(p.Prefix, pull.Number)}
+	proposal, result := Proposal{Pull: pull, Branch: Branch(p.Prefix, pull.Number)}, NoneLeftBehind
+	rules := RulesFor(p.Rules, pull.Repository)
 	var base []github.TreeEntry
 	for _, file := range comparison.Files {
 		if file.Status != modifiedStatus || !reads(file.Path, file.Patch) {
+			if mayHide(file) {
+				result = max(result, NotFixable)
+			}
 			continue
 		}
 		if base == nil {
 			if base, err = p.Files.Tree(ctx, pull.Repository, comparison.MergeBase); err != nil {
-				return Proposal{}, false, err
+				return Proposal{}, 0, err
 			}
 		}
-		change, resolutions, err := p.planFile(ctx, pull, file, base)
+		change, resolutions, found, err := p.planFile(ctx, pull, file, base, rules)
 		if err != nil {
-			return Proposal{}, false, err
+			return Proposal{}, 0, err
 		}
-		if len(resolutions) > 0 {
+		result = max(result, found)
+		if found == Fixable {
 			proposal.Changes, proposal.Resolutions = append(proposal.Changes, change), append(proposal.Resolutions, resolutions...)
 		}
 	}
-	return proposal, len(proposal.Changes) > 0, nil
+	return proposal, result, nil
 }
 
-func (p Planner) planFile(ctx context.Context, pull Pull, file change.File, base []github.TreeEntry) (Change, []Resolution, error) {
+// mayHide reports whether a file that Plan does not read may hold a checksum
+// that was left behind: every Dockerfile and YAML file that was there before
+// and still is.
+func mayHide(file change.File) bool {
+	return file.Status != addedStatus && file.Status != removedStatus && (change.IsDockerfile(file.Path) || change.IsYAML(file.Path))
+}
+
+func (p Planner) planFile(ctx context.Context, pull Pull, file change.File, base []github.TreeEntry, rules []Rule) (Change, []Resolution, Result, error) {
 	path := file.Path
 	entry, found := entryAt(base, path)
 	if !found || !entry.Regular() {
-		return Change{}, nil, nil
+		return Change{}, nil, NotFixable, nil
 	}
 	before, err := p.Files.Blob(ctx, pull.Repository, entry.SHA)
 	if err != nil {
-		return Change{}, nil, err
+		return Change{}, nil, 0, err
 	}
 	after, err := p.Files.Blob(ctx, pull.Repository, file.SHA)
 	if err != nil {
-		return Change{}, nil, err
+		return Change{}, nil, 0, err
 	}
-	stale, err := LeftBehind(path, file.Patch, before, after, RulesFor(p.Rules, pull.Repository))
-	if err != nil || len(stale) == 0 {
-		return Change{}, nil, err
+	stale, err := LeftBehind(path, file.Patch, before, after, rules)
+	switch {
+	case err != nil:
+		return Change{}, nil, 0, err
+	case len(stale) == 0 && keepsChecksum(path, before, after):
+		return Change{}, nil, NotFixable, nil
+	case len(stale) == 0:
+		return Change{}, nil, NoneLeftBehind, nil
 	}
 	sums := map[int]string{}
 	var resolutions []Resolution
 	for _, moved := range stale {
 		resolution, err := p.Resolver.Resolve(ctx, pull.Repository, moved)
 		if err != nil {
-			return Change{}, nil, err
+			return Change{}, nil, 0, err
 		}
 		for _, evidence := range resolution.Evidence {
 			line := evidence.Pin.Line
 			if known, seen := sums[line]; seen && known != evidence.New {
-				return Change{}, nil, fmt.Errorf("%s line %d: %w: two downloads claim its checksum", path, line, ErrMismatch)
+				return Change{}, nil, 0, fmt.Errorf("%s line %d: %w: two downloads claim its checksum", path, line, ErrMismatch)
 			}
 			sums[line] = evidence.New
 		}
@@ -214,9 +251,63 @@ func (p Planner) planFile(ctx context.Context, pull Pull, file change.File, base
 	}
 	fixed, err := rewrite(path, after, sums)
 	if err != nil {
-		return Change{}, nil, err
+		return Change{}, nil, 0, err
 	}
-	return Change{Path: path, Mode: entry.Mode, Before: after, After: fixed}, resolutions, nil
+	return Change{Path: path, Mode: entry.Mode, Before: after, After: fixed}, resolutions, Fixable, nil
+}
+
+// keepsChecksum reports whether a SHA-256 in before is still in after, so that
+// it may be the one of an old version. Two are known not to be: the digest of
+// an image, after @sha256:, and in a Dockerfile the checksum of an ADD line
+// whose address, with its arguments written out, had the same one before.
+func keepsChecksum(name string, before, after []byte) bool {
+	if bytes.Equal(before, after) {
+		return false
+	}
+	old := map[string]bool{}
+	for _, sum := range checksumsIn(string(before)) {
+		old[sum] = true
+	}
+	unmoved := map[string]bool{}
+	pairBefore, pairAfter := downloadPairs(name, before), downloadPairs(name, after)
+	for line := range strings.SplitSeq(string(before), lineBreak) {
+		if pair, found := pairBefore(line); found {
+			unmoved[pair] = true
+		}
+	}
+	for line := range strings.SplitSeq(string(after), lineBreak) {
+		if pair, found := pairAfter(line); found && unmoved[pair] {
+			continue
+		}
+		if slices.ContainsFunc(checksumsIn(line), func(sum string) bool { return old[sum] }) {
+			return true
+		}
+	}
+	return false
+}
+
+func checksumsIn(text string) []string {
+	var sums []string
+	for _, match := range anySHA256.FindAllStringSubmatch(text, -1) {
+		if match[1] == "" {
+			sums = append(sums, strings.ToLower(match[2]))
+		}
+	}
+	return sums
+}
+
+// downloadPairs returns what reads the checksum and the written out address
+// from an ADD line of a Dockerfile. In any other file it finds none.
+func downloadPairs(name string, content []byte) func(line string) (string, bool) {
+	values, err := defaults(strings.Split(string(content), lineBreak))
+	return func(line string) (string, bool) {
+		match := checksumLine.FindStringSubmatch(line)
+		if err != nil || match == nil || !change.IsDockerfile(name) {
+			return "", false
+		}
+		address, unknown := expand(match[2], values)
+		return match[1] + " " + address, unknown == nil
+	}
 }
 
 func addsVersion(patch string) bool {

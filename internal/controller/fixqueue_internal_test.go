@@ -71,14 +71,21 @@ func TestFixQueue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			q := newFixQueue()
+			reported := 0
+			q := newFixQueue(func(jobs int) { reported = jobs })
 			test.act(q)
 			if awoken := len(q.wake) == 1; awoken != test.awoken {
 				t.Errorf("awoken = %v", awoken)
 			}
+			if reported != len(test.want) {
+				t.Errorf("reported %d waiting, want %d", reported, len(test.want))
+			}
 			var got []string
 			for job, waiting := q.next(); waiting; job, waiting = q.next() {
 				got = append(got, fmt.Sprintf("%s#%d@%s +%s", job.pull.Repository, job.pull.Number, job.pull.HeadSHA, job.confirmed.Sub(start)))
+			}
+			if reported != 0 {
+				t.Errorf("reported %d waiting in the empty queue", reported)
 			}
 			if !slices.Equal(got, test.want) {
 				t.Errorf("waiting %v, want %v", got, test.want)
@@ -134,14 +141,21 @@ func TestFixQueueLeftovers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			q := newFixQueue()
+			reported := 0
+			q := newFixQueue(func(jobs int) { reported = jobs })
 			test.act(q)
 			if awoken := len(q.wake) == 1; awoken != test.awoken {
 				t.Errorf("awoken = %v", awoken)
 			}
+			if reported != len(test.want) {
+				t.Errorf("reported %d waiting, want %d", reported, len(test.want))
+			}
 			var got []string
 			for job, waiting := q.nextLeftover(); waiting; job, waiting = q.nextLeftover() {
 				got = append(got, fmt.Sprintf("%s#%d +%s", job.left.Repository, job.left.Number, job.confirmed.Sub(start)))
+			}
+			if reported != 0 {
+				t.Errorf("reported %d waiting in the empty queue", reported)
 			}
 			if !slices.Equal(got, test.want) {
 				t.Errorf("waiting %v, want %v", got, test.want)

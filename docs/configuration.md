@@ -329,7 +329,17 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 - **Only HTTPS and public addresses.** A server in your own network, or one that resolves to a private address, cannot be reached. Proxy settings are ignored.
 - **What the server says is compared with what was asked:** the name of the repository, the tag of each release and the form of each git tag. A release that the server returns for another tag counts as no release: Forgejo ignores case there, so a release `v1.2.5-rc1` is not the one of an image tag `1.2.5-RC1`. Anything else that differs counts as incomplete, and nothing is decided on it. A link to release notes that the reviewer cites is built from the host, the repository and the tag in the policy and never taken from the answer.
 
-`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs one request for the repository, up to four for its tags and one for each release in between. A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs:
+
+| Update | Requests |
+|---|---|
+| New version | 1 for the repository, 1 or 2 for its tags, and usually 1 for each release in between |
+| Rebuild that git tags prove | 1 for the repository and 2 for its tags |
+| Rebuild that git tags do not prove | up to 2 for the repository and 4 for its tags, and those for its releases |
+
+A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the source has no `release_tag` and the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+
+A server that answers with status 429 is not asked again for as long as its `Retry-After` says, for an hour at most, and for a minute if it does not say. Until then every update that needs the server stays on hold with an error in the log at every poll. Other updates go on. The wait is kept in memory only, so a restart ends it.
 
 Forgejo is the only kind of server this is tested with and supported for. peephole does not check what kind of server answers, so a Gitea server named under `forgejo` is asked the same way, but that is not tested and not supported. Release notes that a project keeps on a web page or in the text of its tags are not read.
 

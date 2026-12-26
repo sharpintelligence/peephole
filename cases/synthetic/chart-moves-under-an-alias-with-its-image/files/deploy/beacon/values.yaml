@@ -1,0 +1,6 @@
+light:
+  image:
+    tag: v1.9.0
+beacon:
+  image:
+    tag: v1.8.2

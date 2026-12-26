@@ -320,7 +320,7 @@ const (
 // listed its tags, or the versions of a module, TagsUnlisted why not, and Newer which of them follow the
 // version: first the releases of its line, the highest first, then for an image
 // those with other numbers in the suffix, which are higher than all of the
-// line. TagsListedAt is when the list was made, which can
+// line or later builds of the version itself. TagsListedAt is when the list was made, which can
 // be before CheckedAt. TagMoves says that the policy names the image as
 // one whose tags of two numbers move, so that nothing follows it. ApartFrom is
 // set for an image tag of two numbers, such as 3.10, that does not serve the
@@ -380,7 +380,8 @@ type Release struct {
 // the same major and minor version with the same suffix. With OtherSuffix it
 // is a tag of an image whose suffix has the same words and other numbers, such
 // as 1.2.4-alpine3.23 for 1.2.3-alpine3.22, and no release of the line is as
-// high. The line of such a tag is listed only while it holds one, so nothing
+// high, or a later build of the same release, such as 1.2.3-r6 for 1.2.3-r5.
+// The line of such a tag is listed only while it holds one, so nothing
 // says when the tag was last missing, and its AbsentAt says nothing.
 // PublishedAt is the date that its publisher or GitHub gives, if there is one. UploadedAt is when the registry received the content the tag has
 // now, by its own clock, for the registries whose list of tags says so.

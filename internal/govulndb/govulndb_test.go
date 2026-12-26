@@ -97,7 +97,7 @@ func newDatabase(t *testing.T, answers map[string]string) (*govulndb.Enricher, *
 		_, _ = fmt.Fprint(writer, answer)
 	}))
 	t.Cleanup(server.Close)
-	return &govulndb.Enricher{HTTP: server.Client(), Database: server.URL, Now: func() time.Time { return now }}, database
+	return &govulndb.Enricher{HTTP: server.Client(), Database: server.URL, States: &govulndb.HeldStates{}, Now: func() time.Time { return now }}, database
 }
 
 func moving(module, from, to string) facts.Update {
@@ -239,7 +239,7 @@ func TestFailuresLeaveTheModulesUnscanned(t *testing.T) {
 		}
 	}
 	for _, address := range []string{"http://127.0.0.1:1", "http://[::1"} {
-		database := &govulndb.Enricher{HTTP: http.DefaultClient, Database: address, Now: time.Now}
+		database := &govulndb.Enricher{HTTP: http.DefaultClient, Database: address, States: &govulndb.HeldStates{}, Now: time.Now}
 		if err := database.Enrich(t.Context(), &facts.Snapshot{Updates: []facts.Update{moving("example.com/web", "v1", "v2")}}); err == nil {
 			t.Errorf("%s: no error", address)
 		}
@@ -261,7 +261,6 @@ func TestAnswersThatDoNotBelongTogether(t *testing.T) {
 		fromFuture = "the Go vulnerability database says that it last changed in the future"
 		mixedIndex = "the list of modules of the Go vulnerability database is of another state than the database says it has"
 		mixedEntry = "an entry of the Go vulnerability database is of another state than its list of modules"
-		rolledBack = "the Go vulnerability database is older than the one that answered before"
 	)
 	entry := affecting(`{"introduced": "1.3.0"}`)
 	later, future := changed.Add(3*24*time.Hour), now.Add(facts.ClockTolerance+time.Minute)

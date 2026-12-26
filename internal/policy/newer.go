@@ -82,7 +82,7 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	}
 	text := fmt.Sprintf("%s: the registry also lists %s%s", describe(update), newer.Version, since)
 	if newer.OtherSuffix {
-		text += fmt.Sprintf("; %s, and an update bot that keeps the suffix will not propose it", otherSuffix(update))
+		text += fmt.Sprintf("; %s, and an update bot that keeps the suffix will not propose it", otherSuffix(update, newer))
 	}
 	switch apart := update.Release.ApartFrom; {
 	case !version.TwoNumbers(update.NewVersion):
@@ -95,8 +95,14 @@ func alsoListed(update facts.Update, newer facts.NewerTag) string {
 	return text + fmt.Sprintf("; if it does, name the %s in two_number_tags_move", nounOf(update))
 }
 
-// otherSuffix says how a newer tag that is not in the line of the update differs from it.
-func otherSuffix(update facts.Update) string {
+// otherSuffix says how a newer tag that is not in the line of the update
+// differs from it: it is a later build of the same release, or a higher
+// release that the suffix of the update does not have.
+func otherSuffix(update facts.Update, newer facts.NewerTag) string {
+	pinned, _ := version.Parse(update.NewVersion)
+	if other, valid := version.Parse(newer.Version); valid && other.Compare(pinned) == 0 {
+		return "it is a later build of the same release as " + update.NewVersion
+	}
 	return fmt.Sprintf("its suffix has other numbers than %s, no release with exactly that suffix is as high", update.NewVersion)
 }
 

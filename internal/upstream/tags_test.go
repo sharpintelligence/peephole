@@ -94,6 +94,14 @@ func TestAReleaseThatWentOnWithOtherNumbersInTheSuffixIsNewer(t *testing.T) {
 			[]string{"1.2.3-alpine3.22", "1.2.4-alpine3.22"},
 			"",
 		},
+		"a later build of the same release": {
+			"v1.30.14-k3s1", nil,
+			[]string{"v1.30.13-k3s1", "v1.30.14-k3s2", "v1.30.13-k3s2", "v1.30.14-k3s1-amd64", "v1.30.14-k3s2-amd64", "v1.30.14-rc1-k3s2"},
+			nil,
+			[]string{"v1.30.14-k3s2"},
+			[]string{"v1.30.13-k3s1", "v1.30.13-k3s2", "v1.30.14-k3s1", "v1.30.14-k3s2"},
+			"",
+		},
 		"two numbers": {
 			"17.10-alpine3.22", nil,
 			[]string{"17.9-alpine3.22", "17.11-alpine3.23", "18.0-alpine3.23", "17.11"},
@@ -108,6 +116,14 @@ func TestAReleaseThatWentOnWithOtherNumbersInTheSuffixIsNewer(t *testing.T) {
 			[]string{"3.13-alpine3.23", "3.13-alpine3.22"},
 			nil, nil,
 			[]string{"3.12-alpine3.22", "3.13-alpine3.22"},
+			"",
+		},
+		"two numbers beside a higher tag that moves": {
+			"3.12-alpine3.22", nil,
+			[]string{"3.13-alpine3.23", "3.13.1-alpine3.23", "3.14-alpine3.23", "3.11-alpine3.22"},
+			nil,
+			[]string{"3.14-alpine3.23"},
+			[]string{"3.11-alpine3.22", "3.12-alpine3.22", "3.13-alpine3.23", "3.14-alpine3.23"},
 			"",
 		},
 		"two numbers apart from their longer release": {

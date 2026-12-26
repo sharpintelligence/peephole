@@ -8,6 +8,8 @@ import (
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/govulndb"
+	"github.com/sharpintelligence/peephole/internal/store"
 )
 
 func TestTheReportExpectsAnImageScanExactlyWhenTheControllerHasOne(t *testing.T) {
@@ -42,6 +44,11 @@ func TestEveryInstallationHasItsEnrichers(t *testing.T) {
 			var got []string
 			for _, enricher := range enrichers(&test.settings, nil, nil, nil, github.Upstream{}, &action.Enricher{}, nil, nil, nil) {
 				got = append(got, fmt.Sprintf("%T", enricher))
+				if modules, found := enricher.(*govulndb.Enricher); found {
+					if _, stored := modules.States.(*store.Store); !stored {
+						t.Errorf("the states of the Go vulnerability database are kept in %T", modules.States)
+					}
+				}
 			}
 			slices.Sort(got)
 			want := slices.Sorted(slices.Values(slices.Concat(fixed, test.more)))

@@ -246,9 +246,9 @@ func (c *Case) readServices(directory string) error {
 		return slices.ContainsFunc(c.changed, func(file changedFile) bool { return reads(file.Path) })
 	}
 	switch {
-	case len(c.services) > 0 && !changes(gomodule.Reads):
+	case len(c.services)+len(c.absentBelow(GoName)) > 0 && !changes(gomodule.Reads):
 		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
-	case len(c.packages) > 0 && !changes(uvlock.Reads):
+	case len(c.packages)+len(c.absentBelow(PyPIName)) > 0 && !changes(uvlock.Reads):
 		return fmt.Errorf("%s is only for a change of a uv.lock file", PyPIName)
 	}
 	if len(c.services) > 0 {
@@ -256,7 +256,10 @@ func (c *Case) readServices(directory string) error {
 			return err
 		}
 	}
-	return readPackages(c.packages, c.AsOf)
+	if err := readPackages(c.packages, c.AsOf); err != nil {
+		return err
+	}
+	return c.checkAbsences()
 }
 
 func digestOf(parts ...[]byte) string {

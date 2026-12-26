@@ -1,0 +1,5 @@
+[project]
+name = "acme-example-app"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = ["acme-example-glob","acme-example-match","acme-example-fast"]

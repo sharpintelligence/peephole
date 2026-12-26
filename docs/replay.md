@@ -193,6 +193,8 @@ release_notes:
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
+| `not_found` | Paths in `go/` and `pypi/` that the service answered with "not found". See [what a service does not have](#what-a-service-does-not-have-or-does-not-answer). |
+| `no_answer` | Paths in `go/` and `pypi/` that the service did not answer |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
 | `gaps` | Facts that could not be recorded as they were |
 
@@ -230,7 +232,7 @@ go/vulnerabilities/index/db.json
 go/vulnerabilities/index/modules.json
 ```
 
-Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
+Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and neither recorded nor [listed as absent](#what-a-service-does-not-have-or-does-not-answer): the message names it. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
 
 An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
 
@@ -240,7 +242,6 @@ An entry of `releases` is needed only for a version peephole had seen before: it
 
 These cannot be recorded:
 
-- A service that does not answer, or that says a module or version does not exist. Every path that is asked for has to be there.
 - A checksum database that changes or contradicts itself between two lookups.
 - [`go.private_modules`](configuration.md#configyaml) of `config.yaml`, which a replay does not read. Only the built-in rules for private modules apply: the modules of the repository's owner and names that the public internet does not have.
 
@@ -332,7 +333,7 @@ pypi/releases/acme-example-glob/3.4.1.json
 pypi/index/acme-example-glob.json
 ```
 
-Record exactly what is asked for, as for Go modules: a file that nothing asks for is an error, and so is one that is asked for and missing, and the message names the path. For each package that moves, peephole asks about the old and the new version. If pypi.org states the files that the lock file names, it also asks for the list of versions, and then about every later version that can [replace a broken release](architecture.md#python-lock-files). If the comparison of the two texts finds a problem, nothing is asked, so such a case has no `pypi/`. The upload times in these files are compared with `as_of` and may not be after it. Nothing else is compared: the list of versions has no dates, and neither has an entry of `vulnerabilities` as peephole reads it. Under a policy without a rule for `pypi` in the repository pypi.org is not asked, so `pypi/` and the entries of `releases` for packages are ignored and the change counts as a package file.
+Record exactly what is asked for, as for Go modules: a file that nothing asks for is an error, and so is one that is asked for and neither recorded nor [listed as absent](#what-a-service-does-not-have-or-does-not-answer), and the message names the path. For each package that moves, peephole asks about the old and the new version. If pypi.org states the files that the lock file names, it also asks for the list of versions, and then about every later version that can [replace a broken release](architecture.md#python-lock-files). If the comparison of the two texts finds a problem, nothing is asked, so such a case has no `pypi/`. The upload times in these files are compared with `as_of` and may not be after it. Nothing else is compared: the list of versions has no dates, and neither has an entry of `vulnerabilities` as peephole reads it. Under a policy without a rule for `pypi` in the repository pypi.org is not asked, so `pypi/` and the entries of `releases` for packages are ignored and the change counts as a package file.
 
 An entry of `releases` is needed only for a version peephole had seen before, and no other field than its `sightings` can be set. No release notes of a package are collected, so `release_notes` has none for it, and with a rule for `pypi` an update that the code checks let through still ends with `review-impossible`, as in production.
 
@@ -342,8 +343,25 @@ An entry of `releases` is needed only for a version peephole had seen before, an
 
 These cannot be recorded:
 
-- pypi.org not answering, or saying that a package or version does not exist. Every path that is asked for has to be there.
 - An answer that changes between two requests.
+
+### What a service does not have or does not answer
+
+A path in `go/` or `pypi/` that is asked for and not recorded is an error, because somebody may have forgotten the file. If the service answered "not found", or did not answer, `case.yaml` says so:
+
+```yaml
+not_found:
+  - go/proxy/github.com/acme-example/quill/@v/v1.4.3.info
+  - pypi/releases/acme-example-glob/3.4.1.json
+no_answer:
+  - go/sums/github.com/acme-example/quill@v1.4.4
+```
+
+Each entry is the path the file would have, from the directory of the case. The hashes of a version have no file of their own: write `go/sums/<module>@<version>`, with capital letters as in `go/proxy`. A path in `not_found` is answered with the status 404. One in `no_answer` fails as a broken connection does, which peephole never takes for a missing version.
+
+An entry is refused if the case also records the path, if it is listed twice, or if no service has such a path. Like a file, it is an error if nothing asks for it, unless the policy has no rule for Go modules or for `pypi` in the repository. An entry holds for every request, so a service that answers only the second time cannot be shown.
+
+`module-gone-from-the-proxy`, `module-the-proxy-does-not-have` and `package-the-index-does-not-have` in `cases/synthetic` show a missing version, and `module-young-while-the-proxy-does-not-answer` and `package-young-while-the-index-does-not-answer` a service that does not answer. The reasons of a case need one that says more than `registry-unreachable`, `incomplete-data` or `advisories-unscanned`, as [everywhere](#write-a-case).
 
 ## Record a case
 
@@ -378,7 +396,7 @@ If the policy has a rule for Go modules in the repository and the pull request c
 - `@latest` of a module without a tagged version is recorded as it is today, unless that version is dated later. Then the version the change moves to stands in, with a gap.
 - The list of modules with vulnerabilities is cut down to the modules the change moves, and to the module of the newest entry if that is another one. Entries that were published later are left out. So is one that was published before and changed later, because the database does not say what it said before: a gap names it, and without it the replay does not see that vulnerability. `db.json` gets the date of the newest entry that is left.
 
-It stops and leaves no case if a service does not answer, does not have something it is asked for, or if the publisher dated the version the change moves to after the moment, because a case cannot hold that. It also stops for a pull request on another GitHub than github.com if a module that moves has a path on `github.com`.
+It stops and leaves no case if a service does not answer or does not have something it is asked for, because that does not say what it answered then. If you know it, write [`not_found` or `no_answer`](#what-a-service-does-not-have-or-does-not-answer) by hand. It also stops if the publisher dated the version the change moves to after the moment, because a case cannot hold that. It also stops for a pull request on another GitHub than github.com if a module that moves has a path on `github.com`.
 
 **The names of the modules in the graph are sent to these services**, except the modules of the repository's owner and names that the public internet does not have. `capture` does not read [`go.private_modules`](configuration.md#configyaml), so name every other private module with `--private-module`. It takes one pattern as in `go.private_modules` and can be repeated. No service is asked about a module that matches. If the graph has one that only the pattern keeps private, `capture` stops and leaves no case, because a replay does not know the pattern.
 

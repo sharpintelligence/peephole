@@ -38,7 +38,9 @@ const (
 // Document is the content of case.yaml. PrivateSources names upstream
 // repositories that are not public or do not exist. An upstream repository is
 // owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
-// names for it.
+// names for it. NotFound and NoAnswer hold paths below GoName and PyPIName that
+// a service answered with "not found", or did not answer at all. The hashes of
+// a version, which have no path of their own, are GoName/sums/<module>@<version>.
 type Document struct {
 	Version         int           `yaml:"version"`
 	Expect          Expectation   `yaml:"expect"`
@@ -53,6 +55,8 @@ type Document struct {
 	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
 	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
 	PrivateSources  []string      `yaml:"private_sources,omitempty"`
+	NotFound        []string      `yaml:"not_found,omitempty"`
+	NoAnswer        []string      `yaml:"no_answer,omitempty"`
 	EarlierApproval string        `yaml:"earlier_approval,omitempty"`
 	Gaps            []string      `yaml:"gaps,omitempty"`
 }

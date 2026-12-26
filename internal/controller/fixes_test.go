@@ -628,6 +628,81 @@ func TestProposalsComeBeforeLeftovers(t *testing.T) {
 	}
 }
 
+func TestTheCommentLinksAFixOnlyWhileItIsOpenForTheCommit(t *testing.T) {
+	t.Parallel()
+
+	const address = "https://github.com/acme/shop/pull/20"
+	open := github.ProposedPull{Number: fixNumber, URL: address, Open: true}
+	current := pinfix.Outcome{Pull: open, Current: true}
+	for name, test := range map[string]struct {
+		outcome pinfix.Outcome
+		err     error
+		off     bool
+		change  func(f *fixture, fixes *fakeFixes)
+		first   bool
+		then    bool
+	}{
+		"open for the commit":                     {outcome: current, first: true, then: true},
+		"proposing failed":                        {outcome: current, err: errDown},
+		"fixes are off":                           {outcome: current, off: true},
+		"open for an older commit, or a person's": {outcome: pinfix.Outcome{Pull: open}},
+		"closed by a person": {outcome: current, first: true, change: func(f *fixture, _ *fakeFixes) {
+			f.gitHub.pulls = f.gitHub.pulls[:2]
+		}},
+		"marked": {outcome: current, first: true, change: func(f *fixture, _ *fakeFixes) {
+			f.gitHub.pulls[2].Description = pinfix.StaleMark
+		}},
+		"from a fork": {outcome: current, first: true, change: func(f *fixture, _ *fakeFixes) {
+			f.gitHub.pulls[2].HeadRepository = "stranger/shop"
+		}},
+		"proposing failed later": {outcome: current, first: true, change: func(_ *fixture, fixes *fakeFixes) { fixes.err = errDown }},
+		"the bot pushed another commit": {outcome: current, first: true, change: func(f *fixture, _ *fakeFixes) {
+			f.gitHub.pulls[0].HeadSHA = "newer"
+			f.gitHub.pushes[0].After = "newer"
+			f.gitHub.comparison.Commits[0].SHA = "newer"
+			f.gitHub.contents["newer "+toolsDockerfile] = f.gitHub.contents[head+" "+toolsDockerfile]
+			f.gitHub.comparison.Files[0].SHA = "newer " + toolsDockerfile
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			moved := released()
+			moved.lantern = "2.5.0"
+			f.gitHub = gitHubWith(edit{path: toolsDockerfile, before: released().dockerfile(), after: moved.dockerfile()})
+			fixes := &fakeFixes{outcome: test.outcome, err: test.err}
+			f.options.GitHub, f.options.Fixes, f.options.FixRepositories = f.gitHub, fixes, []string{"Acme/Shop"}
+			if test.off {
+				f.options.FixRepositories = nil
+			}
+			watcher := controller.New(f.options)
+			linked := func(when string, want bool) {
+				t.Helper()
+				text := f.gitHub.comments[101]
+				lines := strings.Split(text, "\n")
+				at := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "]("+address+")") })
+				if (at >= 0) != want || strings.Contains(text, address) != want || !strings.Contains(text, pairedText) || want && !strings.HasPrefix(lines[at-1], "- unexpected-change ") {
+					t.Fatalf("%s:\n%s", when, text)
+				}
+			}
+			mustPoll(t, watcher)
+			linked("before the fix is worked out", false)
+			watcher.ProposeWaiting(t.Context())
+			f.gitHub.pulls = append(f.gitHub.pulls, github.PullRequest{Number: fixNumber, Description: "The fix.", Open: true, HeadBranch: "agent/peephole/pins-7", HeadRepository: repository})
+			mustPoll(t, watcher)
+			linked("once it is", test.first)
+			if test.change != nil {
+				test.change(f, fixes)
+			}
+			if fixes.err != nil {
+				watcher.ProposeWaiting(t.Context())
+			}
+			mustPoll(t, watcher)
+			linked("afterwards", test.then)
+		})
+	}
+}
+
 func TestAFixThatProposeClosedIsLogged(t *testing.T) {
 	t.Parallel()
 

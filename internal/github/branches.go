@@ -70,6 +70,7 @@ type BranchHead struct {
 type ProposedPull struct {
 	Number      int
 	URL         string
+	Title       string
 	Description string
 	Open        bool
 	Merged      bool
@@ -213,7 +214,7 @@ func (b Branches) Pulls(ctx context.Context, repository, branch string) ([]Propo
 	err := eachPage(ctx, b.client, repository, address, func(page []pullResponse) bool {
 		for _, pull := range page {
 			if pull.Head.Ref == branch && strings.EqualFold(pull.Head.Repo.FullName, repository) {
-				found = append(found, ProposedPull{Number: pull.Number, URL: pull.URL, Description: pull.Body, Open: pull.State == stateOpen, Merged: pull.MergedAt != nil})
+				found = append(found, ProposedPull{Number: pull.Number, URL: pull.URL, Title: pull.Title, Description: pull.Body, Open: pull.State == stateOpen, Merged: pull.MergedAt != nil})
 			}
 		}
 		return false
@@ -247,30 +248,64 @@ func (b Branches) Open(ctx context.Context, repository, branch, base, title, bod
 // number that GitHub does not list for the branch is refused. A description
 // that grows beyond MaxDescription loses its end.
 func (b Branches) Retire(ctx context.Context, repository, branch string, number int, mark, reason string, closed bool) (bool, error) {
-	pulls, err := b.Pulls(ctx, repository, branch)
-	if err != nil {
+	pull, unmarked, err := b.unmarked(ctx, repository, branch, number, mark)
+	if err != nil || !unmarked {
 		return false, err
 	}
-	index := slices.IndexFunc(pulls, func(pull ProposedPull) bool { return pull.Number == number })
-	if index < 0 {
-		return false, fmt.Errorf("%w: %d from %q", ErrNotOwnPull, number, branch)
-	}
-	if !pulls[index].Open || strings.HasPrefix(pulls[index].Description, mark) {
-		return false, nil
-	}
-	payload := map[string]string{"body": cut(mark+paragraph+reason+paragraph+pulls[index].Description, MaxDescription)}
+	payload := map[string]string{"body": cut(mark+paragraph+reason+paragraph+pull.Description, MaxDescription)}
 	if closed {
 		payload["state"] = stateClosed
 	}
-	var retired pullResponse
-	address := b.client.endpoint(nil, repositoryEndpoint(repository, "pulls", strconv.Itoa(number))...)
-	if err := b.client.write(ctx, repository, http.MethodPatch, address, payload, &retired); err != nil {
-		return false, fmt.Errorf("change pull request: %w", err)
+	retired, err := b.change(ctx, repository, number, payload)
+	if err != nil {
+		return false, err
 	}
-	if retired.Number != number || closed && retired.State != stateClosed {
+	if closed && retired.State != stateClosed {
 		return false, fmt.Errorf("change pull request: %w: GitHub answered with %d, %s", ErrIncomplete, retired.Number, retired.State)
 	}
 	return true, nil
+}
+
+// Describe replaces the title and the description of an open pull request
+// from branch. Like Retire it refuses a number that GitHub does not list for
+// the branch, and reports false and writes nothing if the pull request is no
+// longer open or its description starts with mark. A body beyond
+// MaxDescription loses its end.
+func (b Branches) Describe(ctx context.Context, repository, branch string, number int, mark, title, body string) (bool, error) {
+	if _, unmarked, err := b.unmarked(ctx, repository, branch, number, mark); err != nil || !unmarked {
+		return false, err
+	}
+	if _, err := b.change(ctx, repository, number, map[string]string{"title": title, "body": cut(body, MaxDescription)}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// unmarked reads a pull request from branch, and reports whether it is open
+// and its description does not start with mark.
+func (b Branches) unmarked(ctx context.Context, repository, branch string, number int, mark string) (ProposedPull, bool, error) {
+	pulls, err := b.Pulls(ctx, repository, branch)
+	if err != nil {
+		return ProposedPull{}, false, err
+	}
+	index := slices.IndexFunc(pulls, func(pull ProposedPull) bool { return pull.Number == number })
+	if index < 0 {
+		return ProposedPull{}, false, fmt.Errorf("%w: %d from %q", ErrNotOwnPull, number, branch)
+	}
+	pull := pulls[index]
+	return pull, pull.Open && !strings.HasPrefix(pull.Description, mark), nil
+}
+
+func (b Branches) change(ctx context.Context, repository string, number int, payload map[string]string) (pullResponse, error) {
+	var changed pullResponse
+	address := b.client.endpoint(nil, repositoryEndpoint(repository, "pulls", strconv.Itoa(number))...)
+	if err := b.client.write(ctx, repository, http.MethodPatch, address, payload, &changed); err != nil {
+		return pullResponse{}, fmt.Errorf("change pull request: %w", err)
+	}
+	if changed.Number != number {
+		return pullResponse{}, fmt.Errorf("change pull request: %w: GitHub answered with %d, %s", ErrIncomplete, changed.Number, changed.State)
+	}
+	return changed, nil
 }
 
 func cut(text string, limit int) string {

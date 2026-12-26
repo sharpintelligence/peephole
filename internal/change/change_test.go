@@ -125,6 +125,22 @@ func TestUpdates(t *testing.T) {
 	}
 }
 
+func TestIsDockerfile(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]bool{
+		"Dockerfile": true, "images/app/Dockerfile": true, "Dockerfile.release": true, "Dockerfile.release.amd64": true, "app.Dockerfile": true, "web/app.Dockerfile": true,
+		"Containerfile": true, "images/app/Containerfile": true, "Containerfile.release": true,
+		"Dockerfile.yaml": false, "Dockerfile.yml": false, "Containerfile.yaml": false, "build/Containerfile.yml": false,
+		"Dockerfile/README.md": false, "Dockerfile.d/notes": false, "Dockerfile.": false, ".Dockerfile": false, "Dockerfiles": false, "MyDockerfile": false,
+		"dockerfile": false, "dockerfile.md": false, "app.Containerfile": false, "compose.yaml": false, "": false,
+	} {
+		if got := change.IsDockerfile(name); got != want {
+			t.Errorf("IsDockerfile(%q) = %v", name, got)
+		}
+	}
+}
+
 func TestYAMLThatCouldMeanMoreThanItSays(t *testing.T) {
 	t.Parallel()
 

@@ -186,6 +186,7 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	}
 	wanted := map[string]bool{}
 	hasChart := slices.ContainsFunc(c.Releases, func(release Release) bool { return release.Chart != nil })
+	hasModule := slices.ContainsFunc(c.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) })
 	var changed []string
 	for _, file := range c.changed {
 		wanted[file.Path] = true
@@ -198,7 +199,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 			}
 		}
 	}
-	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool { return wanted[path] || hasChart && chartimage.Beside(path, changed) }); err != nil {
+	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool {
+		return wanted[path] || hasModule && gomodule.Reads(path) || hasChart && chartimage.Beside(path, changed)
+	}); err != nil {
 		return err
 	}
 	if err := c.matchFiles(recorded); err != nil {
@@ -484,7 +487,7 @@ func (r Release) problems(found *problemList) {
 	found.require(r.Chart == nil || r.Datasource == facts.Helm, "releases: %s is no chart and cannot have one", r.Package)
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
-	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s", r.Package, r.Version)
+	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s, or if there is none, the highest that adds two or more", r.Package, r.Version)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

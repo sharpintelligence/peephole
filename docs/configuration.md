@@ -234,7 +234,7 @@ rules:
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
 | `rules` | What may merge. The default is nothing. |
-| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with one number more, such as `3.12.4`, so that it never serves their content. Nothing counts as newer for such a tag then, and the registry is not asked for the content of the tag with one number more. |
+| `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
@@ -329,7 +329,17 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 - **Only HTTPS and public addresses.** A server in your own network, or one that resolves to a private address, cannot be reached. Proxy settings are ignored.
 - **What the server says is compared with what was asked:** the name of the repository, the tag of each release and the form of each git tag. A release that the server returns for another tag counts as no release: Forgejo ignores case there, so a release `v1.2.5-rc1` is not the one of an image tag `1.2.5-RC1`. Anything else that differs counts as incomplete, and nothing is decided on it. A link to release notes that the reviewer cites is built from the host, the repository and the tag in the policy and never taken from the answer.
 
-`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs one request for the repository, up to four for its tags and one for each release in between. A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+`serve` asks each such server once at the start. A server that does not answer then is asked again when one of its images is updated. Each time review material is collected, an update costs:
+
+| Update | Requests |
+|---|---|
+| New version | 1 for the repository, 1 or 2 for its tags, and usually 1 for each release in between |
+| Rebuild that git tags prove | 1 for the repository and 2 for its tags |
+| Rebuild that git tags do not prove | up to 2 for the repository and 4 for its tags, and those for its releases |
+
+A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the source has no `release_tag` and the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
+
+A server that answers with status 429 is not asked again for as long as its `Retry-After` says, for an hour at most, and for a minute if it does not say. Until then every update that needs the server stays on hold with an error in the log at every poll. Other updates go on. The wait is kept in memory only, so a restart ends it.
 
 Forgejo is the only kind of server this is tested with and supported for. peephole does not check what kind of server answers, so a Gitea server named under `forgejo` is asked the same way, but that is not tested and not supported. Release notes that a project keeps on a web page or in the text of its tags are not read.
 

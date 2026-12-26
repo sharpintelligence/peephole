@@ -49,10 +49,11 @@ func inBlock(name string, change func(*testing.T, string) string) func(*testing.
 }
 
 const (
-	rootBlock  = "\n[[package]]\nname = \"" + appName + "\"\n"
-	globSdist  = "sdist = { url = \"https://pypi.org/packages/acme_example_glob-3.4.1.tar.gz\""
-	braceWheel = "    { url = \"https://pypi.org/packages/acme_example_brace-2.0.0-py3-none-any.whl\""
-	otherIndex = "\n[[package]]\nname = \"acme-example-inside\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.example.com/simple\" }\n" +
+	fileOfTheTests = "services/api/uv.lock"
+	rootBlock      = "\n[[package]]\nname = \"" + appName + "\"\n"
+	globSdist      = "sdist = { url = \"https://pypi.org/packages/acme_example_glob-3.4.1.tar.gz\""
+	braceWheel     = "    { url = \"https://pypi.org/packages/acme_example_brace-2.0.0-py3-none-any.whl\""
+	otherIndex     = "\n[[package]]\nname = \"acme-example-inside\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.example.com/simple\" }\n" +
 		"sdist = { url = \"https://pypi.example.com/files/acme_example_inside-1.0.0.tar.gz\", hash = \"sha256:" + otherHash + "\", size = 12 }\n" +
 		"wheels = [\n    { url = \"https://pypi.example.com/files/acme_example_inside-1.0.0-py3-none-any.whl\", hash = \"sha256:" + otherHash + "\", size = 12 },\n]\n"
 )
@@ -150,8 +151,6 @@ func TestLinesThatUvDoesNotWrite(t *testing.T) {
 		{"an address that steps up", newFile, inLine(globWheel, `/packages/`, `/packages/acme.exe/../`), "a file is not written as uv writes a file of pypi.org"},
 		{"an address of a host alone", newFile, inLine(globWheel, globWheel, "https://acme_example_glob-3.4.1-py3-none-any.whl"), "a file is not written as uv writes a file of pypi.org"},
 		{"an sdist whose address ends with a slash", newFile, inLine(globSdist, `.tar.gz"`, `.tar.gz/"`), "a file is not written as uv writes a file of pypi.org"},
-		{"a wheel under its old kind of name", newFile, inBlock(glob, once("acme_example_glob-3.4.1-py3", "Acme-Example-Glob-3.4.1-py3")), "the wheel Acme-Example-Glob-3.4.1-py3-none-any.whl is not named acme_example_glob-3.4.1- and its tags"},
-		{"an old wheel under its old kind of name", oldFile, inBlock(glob, once("acme_example_glob-3.4.0-py3", "Acme-Example-Glob-3.4.0-py3")), "the wheel Acme-Example-Glob-3.4.0-py3-none-any.whl is not named acme_example_glob-3.4.0- and its tags"},
 		{"an sdist in the list of wheels", newFile, inBlock(glob, once("acme_example_glob-3.4.1-py3-none-any.whl", "acme_example_glob-3.4.1-py3-none-any.tar.gz")), "is not named acme_example_glob-3.4.1- and its tags"},
 		{"two wheels for the same tags", newFile, inBlock(glob, func(t *testing.T, block string) string {
 			t.Helper()
@@ -229,6 +228,113 @@ func TestLinesThatUvWrites(t *testing.T) {
 			result := uvlock.Compare([]byte(before), []byte(after))
 			if got := summary(result); len(result.Problems) > 0 || !slices.Equal(got, []string{test.want}) {
 				t.Errorf("moved = %q, problems %q, want %q", got, result.Problems, test.want)
+			}
+		})
+	}
+}
+
+// TestWheelNames spells the name and the version in the file name of the
+// wheel of glob in other ways. A name that pypi.org takes for the same
+// project is accepted, and what is accepted names that very file, so that the
+// index is asked about it. Everything else needs a person.
+func TestWheelNames(t *testing.T) {
+	t.Parallel()
+
+	const (
+		written  = "acme_example_glob-3.4.1-py3-none-any.whl"
+		notNamed = " is not named acme_example_glob-3.4.1- and its tags, with the name in any case and any of - _ . between its words"
+	)
+	tests := []struct {
+		name    string
+		wheel   string
+		second  string
+		problem string
+	}{
+		{name: "capital letters", wheel: "Acme_Example_Glob-3.4.1-py3-none-any.whl"},
+		{name: "only capital letters", wheel: "ACME_EXAMPLE_GLOB-3.4.1-py3-none-any.whl"},
+		{name: "dots", wheel: "acme.example.glob-3.4.1-py3-none-any.whl"},
+		{name: "hyphens", wheel: "acme-example-glob-3.4.1-py3-none-any.whl"},
+		{name: "a run of separators", wheel: "Acme.-_Example__Glob-3.4.1-py3-none-any.whl"},
+		{name: "a letter that only looks alike", wheel: "acme_example_g1ob-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "two words written as one", wheel: "acme_exampleglob-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "a word that is cut in two", wheel: "acme_exam_ple_glob-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "a separator in front", wheel: "_acme_example_glob-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "a separator behind the name", wheel: "acme_example_glob_-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "another separator", wheel: "acme+example+glob-3.4.1-py3-none-any.whl", problem: "a file is not written as uv writes a file of pypi.org"},
+		{name: "another project whose name starts the same", wheel: "acme_example_glob_extra-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "another project whose name ends the same", wheel: "more_acme_example_glob-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "another project", wheel: "acme_example_brace-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "another project whose name is the start", wheel: "acme_example-3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "the name alone", wheel: "acme_example_glob.whl", problem: notNamed},
+		{name: "another version", wheel: "Acme_Example_Glob-3.4.0-py3-none-any.whl", problem: notNamed},
+		{name: "a version that starts the same", wheel: "Acme_Example_Glob-3.4.10-py3-none-any.whl", problem: notNamed},
+		{name: "a version with a zero at its end", wheel: "acme_example_glob-3.4.1.0-py3-none-any.whl", problem: notNamed},
+		{name: "a version with a zero in front", wheel: "acme_example_glob-3.04.1-py3-none-any.whl", problem: notNamed},
+		{name: "a version with a letter in front", wheel: "acme_example_glob-v3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "a version behind a dot", wheel: "acme_example_glob.3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "a version behind an underscore", wheel: "acme_example_glob_3.4.1-py3-none-any.whl", problem: notNamed},
+		{name: "tags behind an underscore", wheel: "acme_example_glob-3.4.1_py3-none-any.whl", problem: notNamed},
+		{name: "an ending in capital letters", wheel: "acme_example_glob-3.4.1-py3-none-any.WHL", problem: notNamed},
+		{name: "a build number in front of the tags", wheel: "acme_example_glob-3.4.1-2-py3-none-any.whl", problem: "the old version has a wheel for py3-none-any and the new block names none"},
+		{name: "tags in capital letters", wheel: "acme_example_glob-3.4.1-PY3-none-any.whl", problem: "the old version has a wheel for py3-none-any and the new block names none"},
+		{name: "a second wheel for the same tags", wheel: written, second: "Acme_Example_Glob-3.4.1-py3-none-any.whl", problem: "two wheels are for py3-none-any"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			before, after := pair(t)
+			respelled := inBlock(glob, func(t *testing.T, block string) string {
+				t.Helper()
+				line := lineOf(t, block, written)
+				changed := swap(t, line, written, test.wheel)
+				if test.second != "" {
+					changed += swap(t, line, written, test.second)
+				}
+				return swap(t, block, line, changed)
+			})(t, after)
+			result := uvlock.Compare([]byte(before), []byte(respelled))
+			if test.problem != "" {
+				if !strings.Contains(strings.Join(result.Problems, "\n"), test.problem) || len(result.Moved) > 0 {
+					t.Errorf("result = %+v, want the problem %q", result, test.problem)
+				}
+				return
+			}
+			if len(result.Problems) > 0 || !slices.Equal(summary(result), []string{globMoves}) || !slices.Contains(result.Moved[0].Update(fileOfTheTests).LockedFiles, publicIndex+"/packages/"+test.wheel) {
+				t.Errorf("result = %+v, want glob to move with the wheel %s", result, test.wheel)
+			}
+		})
+	}
+}
+
+// TestWheelNamesOfTheOldBlock holds the old block to the same rule, and
+// compares its tags with those of the new one under any accepted spelling.
+func TestWheelNamesOfTheOldBlock(t *testing.T) {
+	t.Parallel()
+
+	const written = "acme_example_fast-1.0.0-cp39-abi3-win_amd64.whl"
+	for name, test := range map[string]struct {
+		wheel   string
+		problem string
+	}{
+		"capital letters and a dot":      {wheel: "Acme.Example_Fast-1.0.0-cp39-abi3-win_amd64.whl"},
+		"another project":                {wheel: "Acme.Example_Faster-1.0.0-cp39-abi3-win_amd64.whl", problem: "the wheel Acme.Example_Faster-1.0.0-cp39-abi3-win_amd64.whl is not named acme_example_fast-1.0.0- and its tags"},
+		"another version":                {wheel: "Acme.Example_Fast-1.0-cp39-abi3-win_amd64.whl", problem: "the wheel Acme.Example_Fast-1.0-cp39-abi3-win_amd64.whl is not named acme_example_fast-1.0.0- and its tags"},
+		"tags the new block has not":     {wheel: "Acme.Example_Fast-1.0.0-cp39-abi3-win_arm64.whl", problem: "the old version has a wheel for cp39-abi3-win_arm64 and the new block names none"},
+		"tags that differ in their case": {wheel: "Acme.Example_Fast-1.0.0-cp39-abi3-Win_amd64.whl", problem: "the old version has a wheel for cp39-abi3-Win_amd64 and the new block names none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			before, after := lockOf(t, attacked, oldLocked...), lockOf(t, attacked, moving(fast+" 1.1.0")...)
+			result := uvlock.Compare([]byte(swap(t, before, written, test.wheel)), []byte(after))
+			switch {
+			case test.problem != "":
+				if !strings.Contains(strings.Join(result.Problems, "\n"), test.problem) || len(result.Moved) > 0 {
+					t.Errorf("result = %+v, want the problem %q", result, test.problem)
+				}
+			case len(result.Problems) > 0 || !slices.Equal(summary(result), []string{"fast 1.0.0->1.1.0 direct"}):
+				t.Errorf("result = %+v, want fast to move", result)
 			}
 		})
 	}

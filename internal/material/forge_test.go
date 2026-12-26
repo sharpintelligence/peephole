@@ -52,6 +52,14 @@ func (f *fakeForge) Release(ctx context.Context, host, name, tag string) (github
 	return f.upstream.Release(ctx, "", name, tag)
 }
 
+func (f *fakeForge) requestsFor(source string) []string {
+	var requests []string
+	for _, request := range f.requests {
+		requests = append(requests, strings.Replace(request, " "+forgeHost+"/"+source, "", 1))
+	}
+	return requests
+}
+
 // onForge puts what a source holds on the Forgejo host and leaves GitHub empty.
 func onForge(upstream *fakeGitHub) (*fakeGitHub, *fakeForge) {
 	forge := &fakeForge{upstream: upstream}
@@ -203,10 +211,13 @@ func TestATagOfAForgejoSourceMustStayWhatItWas(t *testing.T) {
 		voided  int
 		failed  bool
 	}{
-		"unchanged":  {func(*fakeGitHub) {}, policy.Merge, "", 0, false},
-		"moved":      {func(g *fakeGitHub) { g.objects = map[string]string{usedTag: "second"} }, policy.NeedsPerson, "v1.2.3 of codeberg.org/acme/web points to second. It pointed to first on 2026-05-01", 1, false},
-		"deleted":    {func(g *fakeGitHub) { g.extra = nil }, policy.NeedsPerson, "v1.2.3 of codeberg.org/acme/web can no longer be found", 1, false},
-		"host down":  {func(g *fakeGitHub) { g.failures = map[string]error{"tags": down} }, policy.Hold, "it is not known whether the git tags", 0, true},
+		"unchanged": {func(*fakeGitHub) {}, policy.Merge, "", 0, false},
+		"moved":     {func(g *fakeGitHub) { g.objects = map[string]string{usedTag: "second"} }, policy.NeedsPerson, "v1.2.3 of codeberg.org/acme/web points to second. It pointed to first on 2026-05-01", 1, false},
+		"deleted":   {func(g *fakeGitHub) { g.extra = nil }, policy.NeedsPerson, "v1.2.3 of codeberg.org/acme/web can no longer be found", 1, false},
+		"host down": {func(g *fakeGitHub) { g.failures = map[string]error{"tags": down} }, policy.Hold, "it is not known whether the git tags", 0, true},
+		"limited": {func(g *fakeGitHub) {
+			g.failures = map[string]error{"tags": &forgejo.LimitError{Host: forgeHost, Until: time.Now().Add(time.Hour)}}
+		}, policy.Hold, "it is not known whether the git tags", 0, true},
 		"redirected": {func(g *fakeGitHub) { g.failures = map[string]error{"tags": errors.New("status 301")} }, policy.Hold, "it is not known whether the git tags", 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -238,36 +249,108 @@ func TestATagOfAForgejoSourceMustStayWhatItWas(t *testing.T) {
 	}
 }
 
-// TestRequestsToAForgejoHostAreCounted fixes how often one collection asks a
-// host that a community runs.
-func TestRequestsToAForgejoHostAreCounted(t *testing.T) {
+// requestsFor returns what a GitHub was asked about a source, in the words of a fakeForge.
+func (f *fakeGitHub) requestsFor(source string) []string {
+	var requests []string
+	for _, name := range f.asked {
+		requests = append(requests, "repository "+name)
+	}
+	requests = append(requests, f.reads...)
+	for index, request := range requests {
+		requests[index] = strings.Replace(request, " "+source, "", 1)
+	}
+	return requests
+}
+
+// TestRequestsToASourceAreCounted fixes how often one collection asks a
+// source, which can be a host that a community runs.
+func TestRequestsToASourceAreCounted(t *testing.T) {
 	t.Parallel()
 
-	const source = " codeberg.org/acme/web"
 	for name, test := range map[string]struct {
 		from, to string
 		upstream fakeGitHub
 		want     []string
 	}{
 		"two releases": {"1.2.3", "1.2.5", fakeGitHub{releases: map[string]string{"acme/web@v1.2.4": "four", "acme/web@v1.2.5": "five"}}, []string{
-			"repository" + source, "tags" + source + " 1.2", "tags" + source + " v1.2", "release" + source + " v1.2.5", "release" + source + " v1.2.4",
+			"repository", "tags 1.2", "tags v1.2", "release v1.2.5", "release v1.2.4",
 		}},
 		"a new major version": {"1.9.0", "2.0.0", fakeGitHub{releases: map[string]string{"acme/web@v2.0.0": "two"}}, []string{
-			"repository" + source, "tags" + source + " ", "tags" + source + " v", "release" + source + " v2.0.0",
+			"repository", "tags ", "tags v", "release v2.0.0",
 		}},
 		"tag in both spellings": {"1.2.4", "1.2.5", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": "five"}, extra: []string{"acme/web@1.2.5"}}, []string{
-			"repository" + source, "tags" + source + " 1.2", "tags" + source + " v1.2", "release" + source + " 1.2.5", "release" + source + " v1.2.5",
+			"repository", "tags 1.2", "tags v1.2", "release 1.2.5", "release v1.2.5",
 		}},
 		"rebuild": {"1.2.3", "1.2.3", fakeGitHub{extra: []string{"acme/web@v1.2.3"}}, []string{
-			"repository" + source, "tags" + source + " 1.2.3", "tags" + source + " v1.2.3", "tags" + source + " 1.2.3", "tags" + source + " v1.2.3",
+			"repository", "tags 1.2.3", "tags v1.2.3",
 		}},
-		"not readable":          {"1.2.4", "1.2.5", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository" + source}},
-		"rebuild, not readable": {"1.2.3", "1.2.3", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository" + source, "repository" + source}},
+		"rebuild that no tag proves": {"1.2.3", "1.2.3", fakeGitHub{}, []string{
+			"repository", "tags 1.2.3", "tags v1.2.3", "repository", "tags 1.2.3", "tags v1.2.3",
+		}},
+		"not readable":          {"1.2.4", "1.2.5", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository"}},
+		"rebuild, not readable": {"1.2.3", "1.2.3", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository", "repository"}},
 	} {
-		gitHub, forge := onForge(&test.upstream)
-		collect(t, gitHub, image(forgedImage, test.from, test.to))
-		if !slices.Equal(forge.requests, test.want) {
-			t.Errorf("%s: requests = %q, want %q", name, forge.requests, test.want)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			onGitHub, held := test.upstream, test.upstream
+			collect(t, &onGitHub, image(hubImage, test.from, test.to))
+			if got := onGitHub.requestsFor("acme/web"); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(test.want))) {
+				t.Errorf("%d requests to GitHub = %q, want %q", len(got), got, test.want)
+			}
+			empty, forge := onForge(&held)
+			collect(t, empty, image(forgedImage, test.from, test.to))
+			if got := forge.requestsFor("acme/web"); !slices.Equal(got, test.want) {
+				t.Errorf("%d requests to the Forgejo host = %q, want %q", len(got), got, test.want)
+			}
+		})
+	}
+}
+
+func TestAReleaseTagIsListedInBothSpellings(t *testing.T) {
+	t.Parallel()
+
+	gitHub := &fakeGitHub{extra: []string{"acme/web@v1.2.3"}}
+	collect(t, gitHub, image("quay.io/acme/open", "1.2.3", "1.2.3"))
+	if got, want := gitHub.requestsFor("acme/web"), []string{"repository", "tags v1.2.3", "tags 1.2.3"}; !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+// TestAWaitingRebuildCostsOneRequestForEachTag counts one poll of a rebuild
+// whose version git tags proved, in one spelling or in both.
+func TestAWaitingRebuildCostsOneRequestForEachTag(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct{ tags, want []string }{
+		"one tag":        {[]string{"acme/web@v1.2.3"}, []string{"tags v1.2.3"}},
+		"both spellings": {[]string{"acme/web@1.2.3", "acme/web@v1.2.3"}, []string{"tags 1.2.3", "tags v1.2.3"}},
+	} {
+		for _, name := range []string{name + " on GitHub", name + " on a Forgejo host"} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				held := &fakeGitHub{extra: test.tags}
+				gitHub, forge, source := held, &fakeForge{upstream: held}, hubImage
+				if strings.HasSuffix(name, "host") {
+					gitHub, forge = onForge(held)
+					source = forgedImage
+				}
+				desk := newDesk(t, gitHub, &fakeStore{state: missing})
+				snapshot := facts.Snapshot{Updates: []facts.Update{image(source, "1.2.3", "1.2.3")}}
+				if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					gitHub.asked, gitHub.reads, forge.requests = nil, nil, nil
+					if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil {
+						t.Fatal(err)
+					}
+					if got := append(gitHub.requestsFor("acme/web"), forge.requestsFor("acme/web")...); !slices.Equal(got, test.want) {
+						t.Errorf("requests of one poll = %q, want %q", got, test.want)
+					}
+				}
+			})
 		}
 	}
 }

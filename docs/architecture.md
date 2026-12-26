@@ -247,6 +247,8 @@ Off until a rule names `pypi`; the `package-file` reason says so. With such a ru
 | A package is added or removed, or a name has two blocks | A person |
 | A package from another index, git, a URL or a path changes | A person. Nobody is asked about it. |
 | An edge, marker, extra or group changes, or a line above the packages such as `requires-python` | A person |
+| A wheel of the package is named as an older release names it, with the name of the project in capital letters or with `-`, `_` or `.` between its words, such as `Acme.Example_Glob-3.4.1-py3-none-any.whl` | Accepted: pypi.org takes these names for the same project, and it is asked about that very file |
+| A wheel, in either block, whose file name starts with anything else than such a name, a hyphen, the version as the `version` line writes it and a hyphen: `3.4.1.0` is not `3.4.1` | A person |
 | The new block has no wheel with the tags of a wheel the old block names, such as `cp313-cp313-win_amd64`, or one of the two names no wheel at all | A person: the source archive would be built there, which runs code no check covers |
 | More than 20 packages move, or the file is larger than 8 MiB | A person |
 

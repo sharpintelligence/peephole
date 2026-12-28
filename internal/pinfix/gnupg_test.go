@@ -246,10 +246,7 @@ func TestResolveAHostedDownloadThatGnuPGSigned(t *testing.T) {
 	t.Parallel()
 	gpg := realGnuPG(t)
 	listed, stranger := gpg.key(t, "a host", "", "ed25519", "sign", "never"), gpg.key(t, "a stranger", "", "ed25519", "sign", "never")
-	keys, err := LoadKeyring(gpg.run(t, "--armor", "--export", listed), []string{listed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	exported := gpg.run(t, "--armor", "--export", listed)
 	const file = "helm-v4.3.3-linux-amd64.tar.gz"
 	for name, test := range map[string]struct {
 		signedWith func(content []byte) []byte
@@ -272,6 +269,10 @@ func TestResolveAHostedDownloadThatGnuPGSigned(t *testing.T) {
 			return gpg.signFile(t, content, listed, "--detach-sign")
 		}, refused: file + ".asc: "},
 	} {
+		keys, err := LoadKeyring(exported, []string{listed})
+		if err != nil {
+			t.Fatal(err)
+		}
 		signatures := map[string]signedFile{}
 		resolver, stale := standInHelm(t, keys, func(content []byte) []byte {
 			signature := test.signedWith(content)

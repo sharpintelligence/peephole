@@ -89,6 +89,21 @@
     },
     {
       "customType": "regex",
+      "description": "checksums of uv in the Dockerfile, one for each platform, named as the version above so that one pull request updates all of them, and placed below it because Renovate changes the version first only then",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$[\\s\\S]*",
+        "(?m)^ADD --checksum=sha256:(?<currentDigest>[0-9a-f]{64}) https://github\\.com/astral-sh/uv/releases/download/\\$\\{UV_VERSION\\}/\\S+ /\\S+$"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
       "description": "golangci-lint in CI, named as in mise.toml so that one pull request updates both",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yml$/"

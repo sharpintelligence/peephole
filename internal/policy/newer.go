@@ -113,15 +113,20 @@ func nounOf(update facts.Update) string {
 	return "image"
 }
 
+// lacksTags reports whether an update needs a list of the tags and has none.
+func (e examination) lacksTags(update facts.Update) bool {
+	release := update.Release
+	return update.NamesRelease() && !update.ChosenByOthers() && !e.neverBuilt(update) && release.Availability == facts.Available && !release.TagsListed && !release.TagMoves
+}
+
 // tagsUnlisted finds updates for which nobody can tell whether there is a newer release.
 func tagsUnlisted(e examination) []string {
 	var found []string
 	for _, update := range e.snapshot.Updates {
-		release := update.Release
-		if !update.NamesRelease() || update.ChosenByOthers() || e.neverBuilt(update) || release.Availability != facts.Available || release.TagsListed || release.TagMoves {
+		if !e.lacksTags(update) {
 			continue
 		}
-		why := release.TagsUnlisted
+		why := update.Release.TagsUnlisted
 		if why == "" {
 			why = "there is no list"
 		}

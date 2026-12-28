@@ -81,7 +81,8 @@ const (
 // InternalError stands for a decision that could not be worked out at all, and
 // Recovering for an approval right after one. MergeRefused,
 // MergeUnsettled and MergedBefore stand for what came of asking for the merge of
-// this or of the same update.
+// this or of the same update. KeepsFailing stands for facts that could not be
+// gathered for longer than FailuresPass.
 const (
 	VerdictMissing   Code = "verdict-missing"
 	VerdictStale     Code = "verdict-stale"
@@ -97,6 +98,7 @@ const (
 	MergeRefused     Code = "merge-refused"
 	MergeUnsettled   Code = "merge-unsettled"
 	MergedBefore     Code = "merged-before"
+	KeepsFailing     Code = "keeps-failing"
 )
 
 type examination struct {

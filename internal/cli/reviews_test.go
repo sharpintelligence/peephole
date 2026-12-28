@@ -61,6 +61,36 @@ func TestReviewsAreMarkedWithTheGitHubTheirSourcesAreOn(t *testing.T) {
 	}
 }
 
+func TestARenamedReleaseSourceIsAWarningAtTheStart(t *testing.T) {
+	t.Parallel()
+
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := policy.Parse([]byte("version: 1\nupdate_bot: {id: 4242, login: bot}\nrelease_sources: [{image: quay.io/acme/web, repository: acme/web}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for today, warned := range map[string]bool{"Acme/Web": false, "acme/site": true} {
+		gitHub := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(writer, `{"id": 7, "full_name": %q, "default_branch": "main", "private": false, "visibility": "public"}`, today)
+		}))
+		t.Cleanup(gitHub.Close)
+		client, err := github.New(github.Options{APIURL: gitHub.URL, Credentials: github.TokenFile(token)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var logs bytes.Buffer
+		if _, err := newDesk(t.Context(), storetest.Open(t), client, forgeOf{}, rules, "acme/shop", slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(logs.String(), "name="+today) != warned || (logs.Len() > 0) != warned {
+			t.Errorf("%s: logs = %q", today, logs.String())
+		}
+	}
+}
+
 func TestReleaseSourcesOnAForgejoHostAreCheckedAtTheStart(t *testing.T) {
 	t.Parallel()
 

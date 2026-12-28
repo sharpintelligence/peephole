@@ -215,7 +215,12 @@ The pull request needs a person, with the reason `review-impossible`, whatever t
 - is in a repository that is private or gone, or that has another name today. GitHub redirects the old name of a renamed or moved repository, and peephole does not follow that on trust: GitHub must still call the repository what the path calls it;
 - is updated by a peephole that is set up for another GitHub than github.com.
 
-This does not notice an old name that somebody else has registered again after a rename. GitHub then answers with exactly the name that was asked for, and the release notes are the newcomer's, while the proxy and the checksum database go on serving the code of the old versions. The code that is built is still the code the checksum database vouches for; only the notes the reviewer reads are someone else's.
+GitHub answers with exactly the name that was asked for when somebody else has registered an old name again. The release notes would then be the newcomer's, while the proxy and the checksum database go on serving the code of the old versions. Two things tie the notes to the module:
+
+- **The repository behind the name.** GitHub numbers repositories. peephole remembers the number of the repository that each module on github.com names, whether or not its notes are needed, and also when that repository has another name by then. Another number later means that the name changed hands, and every update of a module of that repository needs a person, with the reason `repository-replaced`.
+- **The git tags the notes were read under.** peephole remembers what each of them pointed to when its notes were first read, as it does for the [tags that prove a rebuild](runners.md#verdict), and compares them at the same moments. A tag that points elsewhere or is gone needs a person, with the reason `source-tag-moved`.
+
+Both begin with what peephole saw first. It cannot notice a name that changed hands before it first asked about the repository, or a tag that moved before its notes were first read. It does not compare the tag with the content of the module either. A repository that is private or gone has no number that peephole can see. If GitHub does not answer, the update is held.
 
 A module that is [never built](configuration.md#modules-that-are-not-built) needs no release notes. The reviewer is told which modules these are and is still asked every question.
 

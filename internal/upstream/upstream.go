@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -52,6 +53,7 @@ type Resolver struct {
 	dockerHub string
 	actions   Actions
 	modules   *gomodule.Client
+	owners    Repositories
 	packages  *pypi.Client
 	moves     func(facts.Update) bool
 	now       func() time.Time
@@ -70,6 +72,19 @@ func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver 
 // WithModules lets the resolver look up Go modules. Without it they are unsupported.
 func (r *Resolver) WithModules(client *gomodule.Client) *Resolver {
 	r.modules = client
+	return r
+}
+
+// Repositories says which repository a name stands for on github.com.
+type Repositories interface {
+	Repository(ctx context.Context, name string) (github.Repository, error)
+}
+
+// WithModuleRepositories has the resolver say which repository the path of a
+// Go module on github.com stands for. The answers must come from github.com
+// itself, because on another GitHub the same name is another repository.
+func (r *Resolver) WithModuleRepositories(repositories Repositories) *Resolver {
+	r.owners = repositories
 	return r
 }
 

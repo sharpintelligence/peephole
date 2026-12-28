@@ -118,6 +118,9 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 	r.packages = r.newPackageRecorder()
 	r.pypi = pypi.NewClient(&http.Client{Transport: r.packages})
 	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves).WithPackages(r.pypi)
+	if origin.GitHub.IsGitHubCom() {
+		r.resolver = r.resolver.WithModuleRepositories(moduleRepositories{sources: r, credentialRepository: request.Repository})
+	}
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -651,6 +654,7 @@ func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Si
 func (r *recorder) Repository(ctx context.Context, repository, source string) (github.Repository, error) {
 	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
+		r.failures = append(r.failures, err)
 		return github.Repository{}, err
 	}
 	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {

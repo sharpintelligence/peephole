@@ -100,9 +100,21 @@ func TestAHoldStaysWithoutRememberedTags(t *testing.T) {
 func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutProofs = 6
+	for name, newest := range map[string]int{"any proof": 6, "proofs for the notes of modules": 28} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			startsAgainAfter(t, newest)
+		})
+	}
+}
+
+// startsAgainAfter upgrades a database whose newest migration is the given
+// one, with an open review.
+func startsAgainAfter(t *testing.T, newest int) {
+	t.Helper()
 	subject := storetest.Snapshot(7).Subject
-	database, pool := upgradedFrom(t, newestMigrationWithoutProofs,
+	database, pool := upgradedFrom(t, newest,
 		fmt.Sprintf(`INSERT INTO pull_requests (repository, number, title, url, author_id, author_login) VALUES ('%s', %d, 'Update web', 'https://github.example/7', 4242, 'update-bot[bot]')`, subject.Repository, subject.Number),
 		fmt.Sprintf(`INSERT INTO heads (pull_request_id, head_sha, base_branch, snapshot, collected_at) SELECT id, '%s', '%s', '{}', now() FROM pull_requests`, subject.HeadSHA, subject.BaseBranch),
 		`INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, material) SELECT pull_request_id, head_sha, base_branch, now(), '{}' FROM heads`,

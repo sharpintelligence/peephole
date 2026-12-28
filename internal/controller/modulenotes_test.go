@@ -3,6 +3,7 @@ package controller_test
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -23,6 +24,7 @@ const mergedInto = "base"
 // the releases of other repositories by "owner/name@tag".
 type publishers struct {
 	releases map[string]string
+	objects  map[string]string
 	asked    []string
 }
 
@@ -58,7 +60,7 @@ func (p *publishers) Tags(_ context.Context, _, upstream, prefix string) ([]gith
 	var tags []github.Tag
 	for name := range p.releases {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, github.Tag{Name: tag})
+			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(p.objects[name], "first")})
 		}
 	}
 	return tags, nil
@@ -107,6 +109,57 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 			offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
 			if err != nil || len(offers) != test.offered || len(sources.asked) != test.asked {
 				t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+				t.Errorf("the comment does not say %q: %s", test.comment, text)
+			}
+		})
+	}
+}
+
+// TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags runs the controller
+// against a database that remembers what an earlier poll saw.
+func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
+	t.Parallel()
+
+	const module, tag = "github.com/Acme/lib", "Acme/lib@v1.2.4"
+	for name, test := range map[string]struct {
+		change  func(*fixture, *fakeModules, *publishers)
+		outcome policy.Outcome
+		codes   string
+		comment string
+	}{
+		"nothing changed": {func(*fixture, *fakeModules, *publishers) {}, policy.Hold, "verdict-missing", ""},
+		"another repository has the name": {func(f *fixture, _ *fakeModules, _ *publishers) {
+			f.releases.release.RepositoryID = 8
+		}, policy.NeedsPerson, "repository-replaced verdict-missing", "the name of its repository belonged to another repository before"},
+		"another repository has the name, for another module of it": {func(f *fixture, m *fakeModules, _ *publishers) {
+			m.result.Updates[0].Package, f.releases.release.RepositoryID = "github.com/acme/lib/sub", 8
+		}, policy.NeedsPerson, "repository-replaced", "the name of its repository belonged to another repository before"},
+		"the tag moved": {func(_ *fixture, _ *fakeModules, p *publishers) {
+			p.objects = map[string]string{tag: "second"}
+		}, policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v1.2.4 of Acme/lib points to second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, modules := withModules(t, modulePolicy)
+			modules.result.Updates[0].Package, f.releases.release.RepositoryID = module, 7
+			sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
+			f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+			f.soaked(t)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.outcome != policy.Hold || got.codes != "verdict-missing" {
+				t.Fatalf("the first decision = %+v", got)
+			}
+			test.change(f, modules, sources)
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.outcome != test.outcome || !strings.Contains(got.codes, test.codes) {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
 			}
 			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
 				t.Errorf("the comment does not say %q: %s", test.comment, text)

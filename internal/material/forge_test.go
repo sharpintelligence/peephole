@@ -285,10 +285,10 @@ func TestRequestsToASourceAreCounted(t *testing.T) {
 			"repository", "tags 1.2.3", "tags v1.2.3",
 		}},
 		"rebuild that no tag proves": {"1.2.3", "1.2.3", fakeGitHub{}, []string{
-			"repository", "tags 1.2.3", "tags v1.2.3", "repository", "tags 1.2.3", "tags v1.2.3",
+			"repository", "tags 1.2.3", "tags v1.2.3", "tags 1.2.3", "tags v1.2.3",
 		}},
 		"not readable":          {"1.2.4", "1.2.5", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository"}},
-		"rebuild, not readable": {"1.2.3", "1.2.3", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository", "repository"}},
+		"rebuild, not readable": {"1.2.3", "1.2.3", fakeGitHub{private: map[string]bool{"acme/web": true}}, []string{"repository"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

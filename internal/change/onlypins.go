@@ -17,9 +17,8 @@ const (
 )
 
 const (
-	goSourceExtension     = ".go"
-	pythonSourceExtension = ".py"
-	vendoredModules       = "vendor/modules.txt"
+	goSourceExtension = ".go"
+	vendoredModules   = "vendor/modules.txt"
 )
 
 // moduleLists are the files in which the go command keeps which modules and
@@ -27,19 +26,24 @@ const (
 var moduleLists = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}
 
 // packageLists are the files in which a Python project keeps which packages and
-// versions it uses, beside those of pip, which can have any name that starts
-// with requirements or constraints. No line of them counts as saying how a
+// versions it uses, beside those of pip, which pipList finds. No line of them counts as saying how a
 // package is used, although pyproject.toml can have settings too.
 var packageLists = []string{"uv.lock", "pyproject.toml"}
+
+var pythonSourceExtensions = []string{".py", ".pyi"}
+
+const importedName = `[\pL_][\pL\pN_]*(?:\s+as\s+[\pL_][\pL\pN_]*)?`
 
 // labelKeys name a step without saying what it does.
 var labelKeys = []string{nameKey, "id"}
 
 var (
-	pipList = regexp.MustCompile(`^(?:requirements|constraints).*\.(?:txt|in)$`)
+	// pipList matches the path of a list for pip: a text with requirements or
+	// constraints in its name, or one below a directory named requirements.
+	pipList = regexp.MustCompile(`(?i)(?:(?:requirements|constraints)[^/]*|(?:^|/)requirements/.*)\.(?:txt|in)$`)
 	// pythonImport is a line of Python that begins an import, or one that has
-	// nothing but a name, as inside the brackets of an import.
-	pythonImport = regexp.MustCompile(`^(?:import\s.*|from\s+\S+\s+import(?:[\s(*].*)?|[\pL_][\pL\pN_]*(?:\s+as\s+[\pL_][\pL\pN_]*)?\s*,?\s*(?:#.*)?)$`)
+	// nothing but names, as inside the brackets of an import.
+	pythonImport = regexp.MustCompile(`^(?:import\s.*|from\s+\S+\s+import(?:[\s(*].*)?|from\s+\S+\s*\\|` + importedName + `(?:\s*,\s*` + importedName + `)*\s*,?\s*(?:\)|\\)?\s*(?:#.*)?)$`)
 	anyFrom      = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
 	// versionComment is a comment that repeats the version or talks to the update bot.
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
@@ -85,10 +89,10 @@ func SaysNothing(filePath, line string) bool {
 
 func onlyNamesPackages(filePath, line string) bool {
 	name := path.Base(filePath)
-	if slices.Contains(packageLists, name) || pipList.MatchString(name) {
+	if slices.Contains(packageLists, name) || pipList.MatchString(filePath) {
 		return true
 	}
-	return path.Ext(name) == pythonSourceExtension && pythonImport.MatchString(strings.TrimSpace(line))
+	return slices.Contains(pythonSourceExtensions, path.Ext(name)) && pythonImport.MatchString(strings.TrimSpace(line))
 }
 
 // onlyAVersion reports whether a line is one key with a version and nothing

@@ -18,7 +18,7 @@ import (
 const globPackage = "acme-example-glob"
 
 func locked(name, from, to string) facts.Update {
-	return facts.Update{Datasource: facts.PyPI, Package: name, OldVersion: from, NewVersion: to, NewDigest: "sha256:named", Files: []string{"uv.lock"}}
+	return facts.Update{Datasource: facts.PyPI, Package: name, OldVersion: from, NewVersion: to, NewDigest: "sha256:named", Files: []string{"uv.lock"}, Release: facts.Release{Availability: facts.Available, RepositoryID: publisherNumber}}
 }
 
 func TestNotesOfAPackageComeFromTheRepositoryThePolicyNames(t *testing.T) {
@@ -150,18 +150,49 @@ func TestCodeThatImportsAPackageIsShown(t *testing.T) {
 	files := map[string]string{
 		"src/main.py":       "import os\n\nfrom acme_example_glob import glob\n",
 		"src/names.py":      "HELD = 'Acme.Example.Glob'\n",
+		"mixed/one.txt":     "Acme_Example-Glob>=3\n",
+		"mixed/two.txt":     "acme.example__glob<4\n",
 		"uv.lock":           "version = 1\n",
 		"notes.txt":         "see ./docs for more\n",
 		"docs/other.md":     "acme-example-globes are something else, and so is acme_example.\n",
 		"docs/unrelated.md": "nothing\n",
 	}
 	found := collect(t, &fakeGitHub{archive: pack(t, files), files: []change.File{{Path: "uv.lock", Patch: "+x"}}, releases: released("v3.4.1")}, locked(globPackage, "3.4.0", "3.4.1"))
-	for path, want := range map[string]bool{"src/main.py": true, "src/names.py": true, "notes.txt": false, "docs/unrelated.md": false} {
+	for path, want := range map[string]bool{"src/main.py": true, "src/names.py": true, "mixed/one.txt": true, "mixed/two.txt": true, "notes.txt": false, "docs/unrelated.md": false} {
 		if shown := shownIn(found.Material, path); (len(shown) > 0) != want {
 			t.Errorf("%s: shown %q", path, shown)
 		}
 	}
 	if found.obstacles != "" {
 		t.Errorf("obstacles %q", found.obstacles)
+	}
+}
+
+// TestNotesAreReadOnlyFromTheRepositoryTheFactsAreAbout has the facts and the
+// desk ask GitHub at two moments, between which the name can change hands.
+func TestNotesAreReadOnlyFromTheRepositoryTheFactsAreAbout(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		facts, today int64
+		read         bool
+	}{
+		"the same":                      {7, 7, true},
+		"another by now":                {7, 8, false},
+		"none when the facts were made": {0, 8, false},
+	} {
+		for _, update := range []facts.Update{locked(globPackage, "3.4.0", "3.4.1"), lib("github.com/acme/lib", "v3.4.0", "v3.4.1")} {
+			t.Run(name+", "+update.Package, func(t *testing.T) {
+				t.Parallel()
+
+				update.Release.RepositoryID = test.facts
+				gitHub, reviews := &fakeGitHub{releases: released("v3.4.1"), number: test.today}, &fakeStore{state: missing}
+				updates := []facts.Update{update}
+				decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Advisories: plainScan(updates)})
+				if (err == nil) != test.read || (len(reviews.added) == 1) != test.read || (len(gitHub.reads) > 0) != test.read || len(reviews.obstacles) != 0 || decision.Outcome == policy.Merge {
+					t.Errorf("error %v, %d reviews, read %q, obstacles %+v, decision %+v", err, len(reviews.added), gitHub.reads, reviews.obstacles, decision)
+				}
+			})
+		}
 	}
 }

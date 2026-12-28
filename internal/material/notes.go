@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -64,6 +65,8 @@ var (
 	// wherever the word stands. When in doubt it matches.
 	unfinished = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:` + prereleaseWords + `|a|b|c|m|edge|testing|unstable|latest|main|master)(?:[^a-z]|$)`)
 )
+
+var errAnotherAnswer = errors.New("GitHub gave another number for the repository, or none, when the facts of the update were collected")
 
 // SourceOf returns where the release notes of an update are looked for under
 // the policy, if anywhere.
@@ -276,8 +279,13 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 // GitHub is not followed on trust. An old name that somebody else has
 // registered again is not noticed here, because GitHub answers for it with
 // exactly that name: the number of the repository shows that, which the facts
-// of a Go module, an action or a package have, and for an image the tags. A Forgejo host
-// that answers with a redirect is not followed either.
+// of a Go module, an action or a package have, and for an image the tags. Those
+// facts were asked for on their own, maybe earlier. So for a module or a package
+// it fails if they do not have the number of the repository that answers now:
+// the number that was compared with the ledger is then not that of the notes,
+// and a later poll asks for both again. If the lookup of the release failed there
+// is no number to compare, and no reviewer is asked about such an update. A
+// Forgejo host that answers with a redirect is not followed either.
 func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Update, source policy.ReleaseSource) (string, error) {
 	wording := wordingOf(update)
 	found, err := d.upstream(repository, source).repository(ctx)
@@ -292,6 +300,8 @@ func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Up
 		return wording.renamed, nil
 	case !found.Public:
 		return wording.private, nil
+	case tiedByTags(update) && update.Release.Availability == facts.Available && (found.ID == 0 || found.ID != update.Release.RepositoryID):
+		return "", fmt.Errorf("%w: %s for %s", errAnotherAnswer, source.Repository, describe(update))
 	}
 	return "", nil
 }

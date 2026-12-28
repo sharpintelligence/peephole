@@ -236,7 +236,7 @@ func TestTheGoCommandFindsAModuleUnderTheSameTags(t *testing.T) {
 }
 
 func lib(path, from, to string) facts.Update {
-	return facts.Update{Datasource: facts.Go, Package: path, OldVersion: from, NewVersion: to, OldDigest: "h1:old", NewDigest: "h1:new", Files: []string{"go.mod", "go.sum"}}
+	return facts.Update{Datasource: facts.Go, Package: path, OldVersion: from, NewVersion: to, OldDigest: "h1:old", NewDigest: "h1:new", Files: []string{"go.mod", "go.sum"}, Release: facts.Release{Availability: facts.Available, RepositoryID: publisherNumber}}
 }
 
 func released(tags ...string) map[string]string {

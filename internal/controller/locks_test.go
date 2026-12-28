@@ -248,7 +248,8 @@ func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			f, _ := withLock(t, test.rules)
+			f, index := withLock(t, test.rules)
+			f.askIndexAndOwners(index, owners{"acme/glob": publisherNumber})
 			database := f.options.Store.(*store.Store)
 			upstream := &publishers{releases: map[string]string{test.release: "Fixes a crash."}}
 			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
@@ -273,7 +274,11 @@ func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) 
 type owners map[string]int64
 
 func (o owners) Repository(_ context.Context, name string) (github.Repository, error) {
-	return github.Repository{ID: o[name], FullName: name, Public: true}, nil
+	number, known := o[name]
+	if !known {
+		return github.Repository{}, github.ErrNotFound
+	}
+	return github.Repository{ID: number, FullName: name, Public: true}, nil
 }
 
 // askIndexAndOwners forgets what the index and GitHub answered before.
@@ -307,7 +312,7 @@ func TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 			f, index := withLock(t, list)
 			poll := func(object string, numbers owners) logged {
 				t.Helper()
-				sources := &publishers{releases: map[string]string{}, objects: map[string]string{}}
+				sources := &publishers{numbers: numbers, releases: map[string]string{}, objects: map[string]string{}}
 				for repository := range numbers {
 					sources.releases[repository+"@v3.4.1"], sources.objects[repository+"@v3.4.1"] = "Fixes a crash.", object
 				}
@@ -330,6 +335,35 @@ func TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 				t.Errorf("the comment does not say %q: %s", test.comment, text)
 			}
 		})
+	}
+}
+
+// TestARepositoryThatShowsItselfOnlyToTheDeskIsNotRead has a repository that
+// GitHub does not show while the facts are collected, and shows a moment later.
+func TestARepositoryThatShowsItselfOnlyToTheDeskIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	const name = "acme/glob"
+	f, index := withLock(t, lockPolicy+"\npackage_sources: [{package: acme-example-glob, repository: "+name+"}]\n")
+	database := f.options.Store.(*store.Store)
+	f.options.Reviews = &material.Desk{
+		GitHub: &publishers{releases: map[string]string{name + "@v3.4.1": "Fixes a crash."}},
+		Store:  database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true,
+	}
+	for _, step := range []struct {
+		numbers owners
+		offered int
+	}{{owners{}, 0}, {owners{name: publisherNumber}, 1}} {
+		f.askIndexAndOwners(index, step.numbers)
+		if err := controller.New(f.options).Poll(t.Context()); (err == nil) != (step.offered == 1) {
+			t.Errorf("with the numbers %v the poll ended with %v", step.numbers, err)
+		}
+		if got := f.latest(t); got.outcome != policy.Hold {
+			t.Errorf("with the numbers %v the decision = %+v", step.numbers, got)
+		}
+		if offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1}); err != nil || len(offers) != step.offered {
+			t.Errorf("with the numbers %v there are %d offers, %v", step.numbers, len(offers), err)
+		}
 	}
 }
 

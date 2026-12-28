@@ -25,7 +25,11 @@ import (
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
+// publisherNumber is the number of every repository, unless a test gives another.
+const publisherNumber = 7
+
 type fakeGitHub struct {
+	number   int64
 	files    []change.File
 	releases map[string]string
 	extra    []string
@@ -109,7 +113,7 @@ func (f *fakeGitHub) Blob(_ context.Context, _, object string) ([]byte, error) {
 
 func (f *fakeGitHub) Repository(_ context.Context, _, name string) (github.Repository, error) {
 	f.asked = append(f.asked, name)
-	return github.Repository{FullName: cmp.Or(f.renamed[name], name), Public: !f.private[name]}, f.failures["public"]
+	return github.Repository{ID: cmp.Or(f.number, int64(publisherNumber)), FullName: cmp.Or(f.renamed[name], name), Public: !f.private[name]}, f.failures["public"]
 }
 
 func (f *fakeGitHub) Compare(context.Context, string, string, string) (github.Comparison, error) {

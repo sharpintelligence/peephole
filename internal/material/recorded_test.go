@@ -71,7 +71,15 @@ func offerRecorded(t *testing.T, answers map[string]string, sources string, upda
 		t.Fatal(err)
 	}
 	reviews := &fakeStore{state: missing}
-	desk := &material.Desk{GitHub: newRecordedPublishers(t, answers), Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
+	publishers := newRecordedPublishers(t, answers)
+	if name, known := rules.ReleaseRepository(update); known {
+		repository, err := publishers.Repository(t.Context(), "", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update.Release.RepositoryID = repository.ID
+	}
+	desk := &material.Desk{GitHub: publishers, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
 	updates := []facts.Update{update}
 	decision, err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Advisories: plainScan(updates)})
 	if err != nil {

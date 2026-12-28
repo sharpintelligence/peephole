@@ -1,10 +1,12 @@
 package change_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -187,6 +189,48 @@ func TestBuildKitRefusesAnotherContent(t *testing.T) {
 	asked, err := b.build(t, bumped(dockerfilePath, comparedDockerfiles()["one line"]).after, "tools-amd64")
 	if err == nil || !strings.Contains(err.Error(), "digest mismatch") || !slices.Equal(asked, []string{newFile}) {
 		t.Errorf("asked for %q, %v", asked, err)
+	}
+}
+
+// imageWithEnvironment makes an image of nothing but one small file and one
+// environment variable, which no line of a Dockerfile built on it shows.
+func imageWithEnvironment(t *testing.T, variable string) string {
+	t.Helper()
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	if err := errors.Join(writer.WriteHeader(&tar.Header{Name: "note", Mode: onlyReadable}), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
+	name := "peephole-test-" + strings.ToLower(rand.Text()) + ":base"
+	command := exec.CommandContext(t.Context(), os.Getenv(dockerVariable), "import", "--change", "ENV "+variable, "-", name) //nolint:gosec // the program is the one under test
+	command.Stdin = &archive
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	t.Cleanup(func() {
+		remove := exec.Command(os.Getenv(dockerVariable), "image", "rm", "--force", name) //nolint:gosec,noctx // the program is the one under test, and the context of the test has ended
+		if output, err := remove.CombinedOutput(); err != nil {
+			t.Logf("the image stays: %v\n%s", err, output)
+		}
+	})
+	return name
+}
+
+// TestTheEnvironmentOfABaseImageIsNotSeen has a base image that sets a variable
+// of the argument's name. The comparison reads the Dockerfile and cannot know.
+// BuildKit takes the other value and stops at the checksum.
+func TestTheEnvironmentOfABaseImageIsNotSeen(t *testing.T) {
+	t.Parallel()
+	needsDocker(t)
+
+	image := imageWithEnvironment(t, "TOOL_VERSION=9.9.9")
+	source := bumped(dockerfilePath, lines(valueLine, "FROM "+image+" AS tools-amd64", bareLine, addTool("linux_amd64")))
+	if _, result := judge(t, []change.File{source.file()}); len(result.Updates) != 1 || len(result.Unexpected) != 0 {
+		t.Fatalf("the file is not compared\n%s", explain(result))
+	}
+	asked, err := newBuilds(t).build(t, source.after, "tools-amd64")
+	if want := []string{toolBase + "v9.9.9/tool_9.9.9_linux_amd64"}; err == nil || !slices.Equal(asked, want) {
+		t.Errorf("asked for %q, want %q: %v", asked, want, err)
 	}
 }
 

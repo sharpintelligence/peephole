@@ -48,6 +48,21 @@
     },
     {
       "customType": "regex",
+      "description": "checksums of Syft in the Dockerfile, one for each platform, named as the version below and placed above it like those of uv, with the v that the release tag has and the version in the Dockerfile lacks",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "(?m)^ARG SYFT_VERSION=(?<currentValue>[0-9.]+)$[\\s\\S]*",
+        "(?m)^ADD --checksum=sha256:(?<currentDigest>[0-9a-f]{64}) https://github\\.com/anchore/syft/releases/download/v\\$\\{SYFT_VERSION\\}/\\S+ /\\S+$"
+      ],
+      "currentValueTemplate": "v{{{currentValue}}}",
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "anchore/syft"
+    },
+    {
+      "customType": "regex",
       "description": "Syft in the Dockerfile and the release workflow",
       "managerFilePatterns": [
         "/^Dockerfile$/",

@@ -135,6 +135,22 @@ func TestTheAdvisoriesOfAToolAreListedByWhatTheUpdateDoes(t *testing.T) {
 	}
 }
 
+func TestTheReviewerLearnsWhichPackagesOfAToolWereSearchedFor(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	update.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}}
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key(), Unchanged: []facts.Advisory{{ID: "GHSA-3"}}}}}
+	prepared, err := newDesk(t, toolPublisher(t, nil), &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Updates: []facts.Update{update}, Advisories: report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "tool 1: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes 0 and keeps 1; a repository or a package without any says nothing about the tool"
+	if found := prepared.Material.Contents[2]; found.Text != want || !slices.Equal(found.Names, []string{"go example.org/tool"}) || found.Total != 1 {
+		t.Errorf("found %+v", found)
+	}
+}
+
 // TestTheStepsOfAToolAreShownWithTheirJob shows the workflow around the step
 // that gets the version, and a line elsewhere that still has the old one.
 func TestTheStepsOfAToolAreShownWithTheirJob(t *testing.T) {

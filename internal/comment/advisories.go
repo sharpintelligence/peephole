@@ -16,7 +16,7 @@ const (
 	packageHeading = "\n**What pypi.org lists as known vulnerabilities**\n\nNo severity is read from the list, so every new vulnerability holds the update.\n\n"
 )
 
-func renderAdvisories(report *facts.AdvisoryReport) string {
+func renderAdvisories(report *facts.AdvisoryReport, updates []facts.Update) string {
 	if report == nil {
 		return ""
 	}
@@ -28,7 +28,7 @@ func renderAdvisories(report *facts.AdvisoryReport) string {
 	})
 	actions := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofAction(scan) })
 	tools := slices.DeleteFunc(slices.Clone(report.Updates), func(scan facts.UpdateAdvisories) bool { return !ofTool(scan) })
-	return renderImages(images) + renderLookups(moduleHeading, from(facts.Go)) + renderLookups(packageHeading, from(facts.PyPI)) + renderActionAdvisories(actions) + renderToolAdvisories(tools)
+	return renderImages(images) + renderLookups(moduleHeading, from(facts.Go)) + renderLookups(packageHeading, from(facts.PyPI)) + renderActionAdvisories(actions) + renderToolAdvisories(tools, updates)
 }
 
 // writeAdded names the packages that are new in a rebuild.

@@ -26,10 +26,11 @@ var toolVersion = regexp.MustCompile(`^v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)
 // Repository on GitHub, whose tags follow ReleaseTag. Action and Input are in
 // lower case. The list comes from the operator and never from a pull request.
 type ToolInput struct {
-	Action     string
-	Input      string
-	Repository string
-	ReleaseTag string
+	Action           string
+	Input            string
+	Repository       string
+	ReleaseTag       string
+	AdvisoryPackages []facts.AdvisoryPackage
 }
 
 // movedTools finds the inputs of one step that name the version of a tool and
@@ -65,7 +66,7 @@ func movedTools(tools []ToolInput, from, to place, oldLines, nextLines []string)
 			datasource: facts.GitHubReleases, name: tool.Repository, edits: []edit{replacing(old, next)},
 			before: reference{version: old.Value}, after: reference{version: next.Value},
 			use:  &facts.ActionUse{Line: next.Line},
-			tool: &facts.ToolInput{Action: tool.Action, Input: tool.Input, ReleaseTag: tool.ReleaseTag},
+			tool: &facts.ToolInput{Action: tool.Action, Input: tool.Input, ReleaseTag: tool.ReleaseTag, AdvisoryPackages: tool.AdvisoryPackages},
 		})
 	}
 	return pins, problems

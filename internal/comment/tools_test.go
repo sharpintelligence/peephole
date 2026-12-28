@@ -33,7 +33,7 @@ func TestAToolVersionSaysWhatWasCompared(t *testing.T) {
 		"- `acme/tool` passed to `acme/setup-tool` as `tool-version` `1.2.3` to `1.2.4` (github-releases, patch, published 2026-05-01)\n",
 		"**Tool versions passed to actions**\n\nThe policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. It did not check that the action downloads this release, and it did not read the files.\n\n",
 		"- `acme/tool` passed to `acme/setup-tool` as `tool-version` at `.github/workflows/ci.yml:14`, `.github/workflows/release.yml:30`: release `v1.2.4`, with the commit of its tag and its files as peephole first saw them on 2026-05-03\n",
-		"**What the repositories of the tools say about their own vulnerabilities**\n\nOnly the advisories that each repository publishes on GitHub were read. A repository that publishes none says nothing about its tool. Every new entry holds the update, whatever its severity.\n\n",
+		"**Known vulnerabilities of the tools**\n\nThe advisories that each repository publishes on GitHub were read, and GitHub's global advisory database only for the packages named below. A repository that publishes none says nothing about its tool, and neither does a package without an entry. Every new entry holds the update, whatever its severity.\n\n",
 		"- `acme/tool`: 1 fixed, 0 unchanged, 0 new\n",
 	} {
 		if !strings.Contains(text, want) {
@@ -43,6 +43,21 @@ func TestAToolVersionSaysWhatWasCompared(t *testing.T) {
 	for _, other := range []string{"image scanner", "advisory database says about the actions", "What differs in the actions"} {
 		if strings.Contains(text, other) {
 			t.Errorf("a tool is shown under %q:\n%s", other, text)
+		}
+	}
+}
+
+func TestTheSearchedPackagesOfAToolAreNamed(t *testing.T) {
+	t.Parallel()
+
+	tool, other := toolUpdate(), toolUpdate()
+	other.Package = "acme/other"
+	tool.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}, {Ecosystem: "go", Name: "example.org/tool/v3"}}
+	scans := []facts.UpdateAdvisories{{Update: tool.Key(), Introduced: []facts.Advisory{{ID: "GHSA-1", Severity: facts.Low, Package: "example.org/tool"}}}, {Update: other.Key()}}
+	text := comment.Render(policy.Decision{}, facts.Snapshot{Updates: []facts.Update{other, tool}, Advisories: &facts.AdvisoryReport{Updates: scans}}).Numbered(1)
+	for _, want := range []string{"- `acme/tool` and the global database about `go example.org/tool`, `go example.org/tool/v3`: 0 fixed, 0 unchanged, 1 new", "- `acme/other`: 0 fixed, 0 unchanged, 0 new\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in\n%s", want, text)
 		}
 	}
 }

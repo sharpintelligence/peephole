@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -214,6 +215,14 @@ func attacks() []attack {
 			lock = inLine(globWheel, hashOf(t, line), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
 			if sized != nil {
 				lock = inLine(globWheel, sizeOf(t, line), sized(len(content)))(t, lock)
+				return swap(t, lock, globWheel, changedWheel)
+			}
+			genuine, err := strconv.Atoi(strings.TrimPrefix(sizeOf(t, line), ", size = "))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(content) <= genuine {
+				t.Fatalf("the changed wheel has %d bytes, and the case needs more than the %d of the genuine one", len(content), genuine)
 			}
 			return swap(t, lock, globWheel, changedWheel)
 		}

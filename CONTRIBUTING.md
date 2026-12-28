@@ -36,6 +36,12 @@ export PEEPHOLE_UV="$(mise which uv)"
 
 uv is a tool of the tests only. No image contains it.
 
+Tests that let the real mise judge the comparison of `mise.toml` and `mise.lock` are skipped unless `PEEPHOLE_MISE` names it by its full path. They have it install made-up tools from a local test server, in directories of their own. In a shell with `mise activate`, `mise` is a function, so name the program itself:
+
+```sh
+export PEEPHOLE_MISE="$HOME/.local/bin/mise"
+```
+
 Tests that let GnuPG sign and judge OpenPGP signatures are skipped unless `PEEPHOLE_GPG` and `PEEPHOLE_GPGV` name `gpg` and `gpgv` by their full paths. Run them when you change which signatures or keys a [fix](docs/fixes.md#projects-that-sign-with-gpg) accepts. CI fails without them.
 
 `go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.

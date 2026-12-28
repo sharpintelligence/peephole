@@ -448,7 +448,7 @@ func TestFilesReturnedAtSaysThatTheDatabaseFailed(t *testing.T) {
 func TestTheContentOfAPackageBecomesItsVersion(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutPackageFiles = 31
+	const newestMigrationWithoutPackageFiles = 32
 	database, pool := upgradedFrom(t, newestMigrationWithoutPackageFiles, `
 		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, returned_at) VALUES
 			('pypi', '', 'kiln', '1.2.4', 'sha256:a', now() - interval '9 days', now() - interval '4 days', now() - interval '5 days'),

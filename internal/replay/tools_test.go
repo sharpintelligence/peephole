@@ -292,3 +292,69 @@ func TestOnlyTheRepositoryOfAToolMayGoUnasked(t *testing.T) {
 		})
 	}
 }
+
+// TestACaseOfAToolOfMiseIsJudgedByWhatItRecords changes one answer of GitHub
+// about the release under a lock file that agrees with it.
+func TestACaseOfAToolOfMiseIsJudgedByWhatItRecords(t *testing.T) {
+	t.Parallel()
+
+	const (
+		miseCase    = "mise-tool-patch"
+		loomAnswers = "actions/acme-example/loom/repository.yaml"
+		address     = "        url: https://github.com/acme-example/loom/releases/download/v2.4.1/loom-2.4.1-linux-x64.tar.gz\n"
+	)
+	for name, test := range map[string]struct {
+		change func(*testing.T, string)
+		codes  []policy.Code
+		load   string
+		replay string
+	}{
+		"as recorded":                {func(*testing.T, string) {}, []policy.Code{}, "", ""},
+		"another file at the API":    {replaced(loomAnswers, "releases/assets/", "releases/assets/9"), []policy.Code{policy.ContentMismatch}, "", ""},
+		"a file of another address":  {replaced(loomAnswers, "v2.4.1/loom-2.4.1-linux-arm64", "v2.4.1/loom-2.4.1-linux-arm"), []policy.Code{policy.ContentMismatch}, "", ""},
+		"a file with one address":    {replaced(loomAnswers, address, ""), nil, "the file loom-2.4.1-linux-x64.tar.gz of v2.4.1 needs both url and api_url as https addresses, or neither", ""},
+		"a file without any address": {withoutAddresses(loomAnswers), nil, "", loomAnswers + " does not give url and api_url of the file loom-2.4.1-linux-arm64.tar.gz of v2.4.1, which mise.lock is compared with"},
+		"nothing about the release":  {removed("actions"), nil, "", loomAnswers + " is asked for and not there"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			loaded, err := replay.Load(t.Context(), changed(t, miseCase, test.change))
+			if test.load != "" {
+				if !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.load) {
+					t.Errorf("error = %v, want %q", err, test.load)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t))
+			if test.replay != "" {
+				if !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.replay) {
+					t.Errorf("error = %v, want %q", err, test.replay)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.codes) {
+				t.Errorf("codes = %v, want %v\n%+v", codes, test.codes, rehearsal.Code.Reasons)
+			}
+		})
+	}
+}
+
+func withoutAddresses(name string) func(*testing.T, string) {
+	return func(t *testing.T, directory string) {
+		t.Helper()
+		var kept []string
+		for line := range strings.Lines(string(readFile(t, filepath.Join(directory, name)))) {
+			if text := strings.TrimSpace(line); !strings.HasPrefix(text, "url:") && !strings.HasPrefix(text, "api_url:") {
+				kept = append(kept, line)
+			}
+		}
+		write(t, filepath.Join(directory, name), strings.Join(kept, ""))
+	}
+}

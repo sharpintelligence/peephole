@@ -2,7 +2,6 @@ package comment
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,35 +15,75 @@ func ofTool(scan facts.UpdateAdvisories) bool {
 	return scan.Update.Datasource == facts.GitHubReleases
 }
 
-// passedTo names the input that carries the version of a tool.
+// passedTo names the input that carries the version of a tool, or its name in
+// mise.toml.
 func passedTo(update facts.Update) string {
 	if update.Tool == nil {
 		return ""
 	}
+	if update.Tool.Managed() {
+		return fmt.Sprintf(", which is %s in %s,", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig)
+	}
 	return fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
 }
 
+const (
+	passedTools = "\n**Tool versions passed to actions**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. " +
+		"It did not check that the action downloads this release, and it did not read the files.\n\n"
+	managedTools = "\n**Tool versions in mise.toml**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared every address and checksum of mise.lock with the files of the release and the checksums that GitHub states for them. " +
+		"It did not download a file, and it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n"
+)
+
 // renderTools says what was compared for the version of a tool, and what was
-// not: nobody looked at what the action downloads.
+// not: nobody looked at what an action downloads or what is in the files.
 func renderTools(updates []facts.Update) string {
-	updates = slices.DeleteFunc(slices.Clone(updates), func(update facts.Update) bool { return update.Tool == nil })
+	var passed, managed []facts.Update
+	for _, update := range updates {
+		switch {
+		case update.Tool == nil:
+		case update.Tool.Managed():
+			managed = append(managed, update)
+		default:
+			passed = append(passed, update)
+		}
+	}
+	return listTools(passedTools, passed) + listTools(managedTools, managed)
+}
+
+func listTools(heading string, updates []facts.Update) string {
 	if len(updates) == 0 {
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n**Tool versions passed to actions**\n\n" +
-		"The policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. " +
-		"It did not check that the action downloads this release, and it did not read the files.\n\n")
+	text.WriteString(heading)
 	for _, update := range updates[:min(len(updates), listLimit)] {
 		var places []string
 		for _, use := range update.Uses {
 			places = append(places, safetext.Code(use.Place(), nameLimit))
 		}
-		_, _ = fmt.Fprintf(&text, "- %s%s at %s: release %s, %s\n", safetext.Code(update.Package, nameLimit), passedTo(update), listSome(places),
-			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release))
+		where := "at " + listSome(places)
+		if update.Tool.Managed() {
+			where = fmt.Sprintf("for %d platforms of %s", len(update.LockedArtifacts), facts.MiseLock)
+		}
+		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), passedTo(update), where,
+			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release), locked(update))
 	}
 	writeHidden(&text, len(updates))
 	return text.String()
+}
+
+// locked says what came of the comparison with the lock file.
+func locked(update facts.Update) string {
+	switch {
+	case !update.Tool.Managed() || update.Release.Lock == facts.ContentMatches:
+		return ""
+	case update.Release.Lock == facts.ContentDiffers:
+		return "; mise.lock names something else"
+	default:
+		return "; mise.lock was not compared"
+	}
 }
 
 func listSome(names []string) string {

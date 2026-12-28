@@ -57,7 +57,7 @@ Four rules hold for every lock file format:
 3. **Every package that moves is an update of its own**, with its own rule, soak, vulnerability check and bad-release check, whatever the title says and whether or not the project names it. This is the rule for Go modules.
 4. **The real package manager is the judge in tests only.** It decides there whether the list is right; it decides nothing in production.
 
-Each format gets its own list and its own judge. A format without one keeps the reason `package-file`. The first format is `uv.lock`; no other is designed here.
+Each format gets its own list and its own judge. A format without one keeps the reason `package-file`. The first format is `uv.lock`; no other is designed here. The second is `mise.lock` together with `mise.toml`, whose list and comparison are in [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md).
 
 ### uv.lock
 

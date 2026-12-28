@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/miselock"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -91,7 +92,9 @@ type Inner interface {
 // Sources are where the facts about a pull request come from. Modules are
 // asked about a change of go.mod or go.sum where Policy has a rule for Go
 // modules in the repository; without either, such a change is a file nobody
-// reads. A uv.lock file is compared where Policy has a rule for pypi. Without Inner, a pin that an action moves inside stays a difference
+// reads. A uv.lock file is compared where Policy has a rule for pypi,
+// and mise.toml with mise.lock where it has one for the releases of tools and
+// names tools of mise. Without Inner, a pin that an action moves inside stays a difference
 // of its definition. PinRules are, by repository, the pairings of versions and
 // checksums that a file cannot show by itself; they only word a reason.
 type Sources struct {
@@ -289,8 +292,8 @@ func alsoInside(known *facts.Update, inner facts.Update) {
 }
 
 // analyze reads the files that must be read in full and works out the
-// updates. Go modules and uv.lock files are read only where a rule names
-// their datasource, and are then no business of the other checks. The result depends only on two commits, so it is remembered, unless
+// updates. Go modules, uv.lock files and the files of mise are read only where
+// a rule names their datasource, and are then no business of the other checks. The result depends only on two commits, so it is remembered, unless
 // it says that something does not exist yet.
 func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison github.Comparison) (reading, error) {
 	key := strings.Join([]string{subject.Repository, comparison.MergeBase, subject.HeadSHA}, " ")
@@ -325,8 +328,17 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 			result.packageFiles = append(result.packageFiles, file.Path)
 		}
 	}
+	var toolFiles []change.File
+	if g.policy != nil && len(g.policy.MiseTools) > 0 && g.policy.Names(subject.Repository, facts.GitHubReleases) {
+		isToolFile := func(file change.File) bool { return miselock.Reads(file.Path) }
+		toolFiles = slices.DeleteFunc(slices.Clone(files), func(file change.File) bool { return !isToolFile(file) })
+		files = slices.DeleteFunc(files, isToolFile)
+		for _, file := range toolFiles {
+			result.packageFiles = append(result.packageFiles, file.Path)
+		}
+	}
 	var known trees
-	if len(moduleFiles)+len(lockFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+	if len(moduleFiles)+len(lockFiles)+len(toolFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
 		var err error
 		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
 			return result, err
@@ -348,6 +360,11 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 	}
 	if len(lockFiles) > 0 {
 		if err := g.addLocks(ctx, subject, known, lockFiles, len(comparison.Files) == 1, &result); err != nil {
+			return result, err
+		}
+	}
+	if len(toolFiles) > 0 {
+		if err := g.addToolFiles(ctx, subject, known, toolFiles, &result); err != nil {
 			return result, err
 		}
 	}

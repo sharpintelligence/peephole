@@ -1,0 +1,26 @@
+id: 7402
+default_branch: main
+tags:
+  - {name: v2.4.0, commit: b56231c06221507c8a3e5947d9971ed0065f889d}
+  - {name: v2.4.1, commit: 5a5d4ba496ebad1bfd80d72d5adddeb4dbbeef68}
+releases:
+  - tag: v2.4.1
+    published_at: 2026-05-01T10:00:00Z
+    files:
+      - name: loom-2.4.1-linux-arm64.tar.gz
+        size: 4557337
+        digest: "sha256:ec9e32ac039cf313d91571ccd2dc602101f2afd03e2685b92865bfe56a81792c"
+        url: https://github.com/acme-example/loom/releases/download/v2.4.1/loom-2.4.1-linux-arm64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/loom/releases/assets/3464348037
+      - name: loom-2.4.1-linux-x64.tar.gz
+        size: 4747583
+        digest: "sha256:46baaa933a7186b402dfd0b5682117788d7dceeb0bb669da3e4042920dff128c"
+        url: https://github.com/acme-example/loom/releases/download/v2.4.1/loom-2.4.1-linux-x64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/loom/releases/assets/3135302680
+      - name: loom-2.4.1-macos-arm64.tar.gz
+        size: 4509227
+        digest: "sha256:1c0a4c4a5fb0167a8da1e087e82f473154b5d3ae83d323b3013905a3dbea205e"
+        url: https://github.com/acme-example/loom/releases/download/v2.4.1/loom-2.4.1-macos-arm64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/loom/releases/assets/2720047895
+  - {tag: v2.4.0, published_at: 2026-04-02T10:00:00Z}
+advisories: []

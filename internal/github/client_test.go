@@ -660,10 +660,13 @@ func TestComments(t *testing.T) {
 func TestRelease(t *testing.T) {
 	t.Parallel()
 
-	client := newClient(t, routes{"/repos/up/tool/releases/tags/a%2Fv1.0.0": `{"tag_name":"a/v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true}`})
+	client := newClient(t, routes{"/repos/up/tool/releases/tags/a%2Fv1.0.0": `{"tag_name":"a/v1.0.0","published_at":"2026-04-01T00:00:00Z","prerelease":true,"assets":[{"name":"tool","size":7,"digest":"sha256:aa","url":"https://api.github.com/assets/1","browser_download_url":"https://github.com/tool"}]}`})
 	release, err := client.Release(t.Context(), repository, "up/tool", "a/v1.0.0")
 	if err != nil || !release.Prerelease || release.PublishedAt == nil {
 		t.Errorf("release = %+v, %v", release, err)
+	}
+	if want := []github.Asset{{Name: "tool", Size: 7, Digest: "sha256:aa", APIURL: "https://api.github.com/assets/1", URL: "https://github.com/tool"}}; !slices.Equal(release.Assets, want) {
+		t.Errorf("assets = %+v", release.Assets)
 	}
 	if _, err := client.Release(t.Context(), repository, "up/tool", "none"); !errors.Is(err, github.ErrNotFound) {
 		t.Errorf("a missing release: %v", err)

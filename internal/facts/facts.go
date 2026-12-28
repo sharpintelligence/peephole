@@ -163,7 +163,7 @@ func (c Check) ReportedBy(account Account) bool {
 type Datasource string
 
 // Datasources. Only images, charts, Go modules, actions, the releases of a
-// tool that a workflow passes to an action and the packages of pypi.org that a
+// tool that a workflow passes to an action or a mise.toml file names, and the packages of pypi.org that a
 // uv.lock file names are read from a change. The others name the ecosystems of
 // packages inside an image, for advisories, and so does PyPI.
 const (
@@ -193,7 +193,11 @@ const (
 // Actions: where the change uses it, and what its repository says about
 // the two commits. Tool is set for the version of a tool that a workflow passes
 // to an action as an input; its Package is the repository that releases the
-// tool, and its Uses are the lines of the input. Inside is set for an action that no file of the repository
+// tool, and its Uses are the lines of the input. Tool is also set for a tool
+// of a mise.toml file. Such an update has no Uses, so that a build that does
+// not know LockedArtifacts finds no place that names the version and holds.
+// LockedArtifacts is what the mise.lock file beside it says about the new
+// version. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -226,7 +230,8 @@ type Update struct {
 	Action     *ActionChange `json:"action,omitempty"`
 	Tool       *ToolInput    `json:"tool_input,omitempty"`
 
-	LockedFiles []string `json:"locked_files,omitempty"`
+	LockedFiles     []string         `json:"locked_files,omitempty"`
+	LockedArtifacts []LockedArtifact `json:"locked_artifacts,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
@@ -358,6 +363,9 @@ const (
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
 // served it. It is left out when GoneAnswerAt is at or after it.
+// Lock is set for a tool with LockedArtifacts only: whether every address and
+// checksum of the lock file is one that the release has for that file.
+// LockProblem says for the first that is not what differs.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -375,6 +383,8 @@ type Release struct {
 	SupersededAt *time.Time   `json:"superseded_at,omitempty"`
 	Content      ContentState `json:"content"`
 	ServedDigest string       `json:"served_digest,omitempty"`
+	Lock         ContentState `json:"lock,omitempty"`
+	LockProblem  string       `json:"lock_problem,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
 	TagsListed   bool         `json:"tags_listed,omitempty"`
 	TagsListedAt time.Time    `json:"tags_listed_at,omitzero"`

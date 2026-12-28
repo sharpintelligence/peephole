@@ -130,7 +130,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if canHideOldPin(name, content, snapshot.Updates) {
 				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
 			}
-			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates)
+			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates) && !onlyLocks(name, snapshot.Updates)
 			var settings []int
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)
@@ -167,6 +167,15 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 // change, and the diff still has what changed in it.
 func onlyHashes(name string, updates []facts.Update) bool {
 	return path.Base(name) == checksumsFile && slices.ContainsFunc(updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
+}
+
+// onlyLocks reports whether a file is the mise.lock of a tool that the change
+// updates. Each of its lines has a version or a checksum, so it is searched
+// like a go.sum file.
+func onlyLocks(name string, updates []facts.Update) bool {
+	return path.Base(name) == facts.MiseLock && slices.ContainsFunc(updates, func(update facts.Update) bool {
+		return update.Tool != nil && update.Tool.Managed() && slices.Contains(update.Files, name)
+	})
 }
 
 // withoutOtherModules leaves out the lines of a go.sum file that name an updated

@@ -109,6 +109,26 @@ func TestTheIndexIsDownloadedOnce(t *testing.T) {
 	}
 }
 
+// TestAnAnswerFromBeforeTheContentWasGoneIsNotReused asks one resolver twice at
+// the same moment. Only the second lookup knows that content was gone, and has
+// to ask for all of it although the tag serves the pinned digest.
+func TestAnAnswerFromBeforeTheContentWasGoneIsNotReused(t *testing.T) {
+	t.Parallel()
+
+	registry := registrytest.New(t, "acme/web")
+	index, platforms := registry.PushIndex("old", movedTag, "linux/amd64")
+	registry.DeleteContent(platforms["linux/amd64"])
+	resolver := resolverFor(registry)
+	for _, wasGone := range []bool{false, true} {
+		update := pinnedTo(index)
+		update.WasGone = wasGone
+		release, err := resolver.Resolve(t.Context(), update, upstream.PollAnswerAge)
+		if err != nil || release.Content != facts.ContentMatches || (release.Gone != "") != wasGone {
+			t.Errorf("was gone %t: content %q, gone %q, %v", wasGone, release.Content, release.Gone, err)
+		}
+	}
+}
+
 func TestManifestsThatProveNothing(t *testing.T) {
 	t.Parallel()
 

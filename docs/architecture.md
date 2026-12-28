@@ -23,6 +23,7 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `gomodule` | Works out which Go modules a change moves, and checks their hashes |
 | `govulndb` | Compares known vulnerabilities of Go modules |
 | `uvlock` | Compares two versions of a `uv.lock` file as text and lists the packages that moved |
+| `miselock` | Compares two versions of a `mise.toml` file and the `mise.lock` beside it as text and lists the tools that moved |
 | `pypi` | Asks pypi.org about the files, the versions and the known vulnerabilities of a package |
 | `action` | Compares two versions of a GitHub Action, finds the branch of its commit, looks up its advisories and those of a tool that an action installs |
 | `upstream` | Asks registries about an image, chart, Go module, action, the release of a tool or a package of pypi.org |
@@ -66,7 +67,7 @@ The title and description can be edited by others. The description is kept as ev
 
 ## What can be approved
 
-Five kinds of updates: **Go modules**, **GitHub Actions pinned by commit**, **the version of a tool that a workflow passes to an action** and **packages of pypi.org in a `uv.lock` file**, each only if a rule names them, as described in [Go modules](#go-modules), [GitHub Actions](#github-actions), [a tool version passed to an action](#a-tool-version-passed-to-an-action) and [Python lock files](#python-lock-files), and **container images pinned by tag and digest** in files known to deploy or build something:
+Six kinds of updates: **Go modules**, **GitHub Actions pinned by commit**, **the version of a tool that a workflow passes to an action**, **the version of a tool in `mise.toml` with its files in `mise.lock`** and **packages of pypi.org in a `uv.lock` file**, each only if a rule names them, as described in [Go modules](#go-modules), [GitHub Actions](#github-actions), [a tool version passed to an action](#a-tool-version-passed-to-an-action), [tools of mise](#tools-of-mise) and [Python lock files](#python-lock-files), and **container images pinned by tag and digest** in files known to deploy or build something:
 
 - Kubernetes workloads (`Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `ReplicationController`, `PodTemplate`, `Job`, `CronJob`), Argo CD `Application` and `ApplicationSet`, and Flux `HelmRelease`, recognised by `apiVersion` and `kind`
 - `kustomization.yaml`, Helm values (`values.yaml`, `values-<name>.yaml`) and Compose files (`compose.yaml`, `docker-compose.<name>.yml`)
@@ -82,7 +83,7 @@ This is a compiled-in list of what the checks can judge. Everything else goes to
 
 One such line gets a reason that says more. Where only the values of versions changed in a Dockerfile or a YAML file, and every SHA-256 that the same file pairs with one of them stayed, the `unexpected-change` reason names the version and the lines of those checksums. The update goes to a person all the same. The pairing is the one of a [fix](fixes.md#what-it-fixes).
 
-Support for a lock file format comes one format at a time, each with its own threat analysis and its own list of differences that are known to be harmless ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). `uv.lock` is the first, see [Python lock files](#python-lock-files). Every other lock file apart from `go.sum` needs a person.
+Support for a lock file format comes one format at a time, each with its own threat analysis and its own list of differences that are known to be harmless ([ADR 0007](decisions/0007-lock-files-are-compared-with-the-registry.md)). There are two: `uv.lock`, see [Python lock files](#python-lock-files), and `mise.lock`, see [tools of mise](#tools-of-mise). Every other lock file apart from `go.sum` needs a person.
 
 ## What changed
 
@@ -396,7 +397,7 @@ The value is text and pins nothing, and the workflow does not say whose releases
 - the inputs of the step are the same ones in the same order, and no two of them differ only by case;
 - the step has no key peephole does not know, as for an action.
 
-As everywhere, the old text with the new value put in must be the new text exactly. A comment behind the value that changed, a space, another input or another line keeps the file with a person. A version in `env`, in a script, in a job that calls a reusable workflow or inside a composite action is not read.
+As everywhere, the old text with the new value put in must be the new text exactly. A comment behind the value that changed, a space, another input or another line keeps the file with a person. A version in `env`, in a script, in an `ARG` of a Dockerfile, in a job that calls a reusable workflow or inside a composite action is not read. One in `mise.toml` has [a comparison of its own](#tools-of-mise).
 
 Several steps and files that carry the same change are one update. **A tool that one pull request moves in more than one way is not read at all**: to two versions, from two versions, or through two different inputs. Each would be asked about alone, and one answer would be taken for all.
 
@@ -422,6 +423,67 @@ The soak starts when peephole first saw the release as it is, or at the date Git
 A reviewer gets the release notes of every release between the two versions, the steps that use the action with their jobs, every line of the repository near the name of the tool's repository or its old version, and as facts the places of the input, what was compared and what the advisories say. A line of a workflow that only gives a key a version is not accepted as proof of how anything is used.
 
 A tool that releases almost daily mostly still reaches a person, because its release is replaced within 72 hours and more than 12 releases lie between two updates. [A minimum release age in the update bot](configuration.md#tool-versions-passed-to-actions) helps with the first. [ADR 0013](decisions/0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way.
+
+## Tools of mise
+
+[mise](https://mise.jdx.dev) installs the tools that `mise.toml` names. With a `mise.lock` beside it, it takes the address and the checksum of each tool from there:
+
+```toml
+[tools]
+quill = "1.2.4"
+```
+
+```toml
+[[tools.quill]]
+version = "1.2.4"
+backend = "aqua:acme/quill"
+specifiers = ["1.2.4"]
+
+[tools.quill."platforms.linux-x64"]
+checksum = "sha256:9f2c…"
+url = "https://github.com/acme/quill/releases/download/v1.2.4/quill-1.2.4-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/acme/quill/releases/assets/446027912"
+```
+
+Off until a rule names `github-releases` and [`mise_tools`](configuration.md#tools-of-mise) in the policy says which repository releases the tool; the `package-file` reason says so. The update has that repository as its package, listed as `acme/quill 1.2.4, which is quill in mise.toml`. It is judged like [a tool version passed to an action](#a-tool-version-passed-to-an-action), with every check, the soak, the watched release and the advisories described there. In addition every line of the lock file about the new version is compared with the release.
+
+**What may differ.** Exactly one `mise.toml` and the `mise.lock` in the same directory must change. Both exist before and after as plain files with the same mode. peephole reads no TOML. It compares lines, puts the new values into the old texts, and the results must be the new texts exactly:
+
+- In `mise.toml`, the version on the line of a tool that `mise_tools` lists, `name = "1.2.3"`: three plain numbers in double quotes, without a `v` and without a zero in front. The line stands in the table `[tools]`, with nothing above it but that header, comments, empty lines and other tools written as `name = "text"`.
+- In `mise.lock`, in the one entry of that tool, the version and the only specifier, which must be the versions of `mise.toml`, and for each platform the values of `checksum`, `url` and `url_api`. The new `url` must be the old one with the new version in place of the old one.
+- The line `checksum_source = "mise-versions"` directly below the checksum may be new, for all platforms of the tool at once. It says that `mise lock` took the checksum from a list and did not download the file. mise compares the checksum all the same when it installs.
+
+**Everything else needs a person**, with the reason `unexpected-change` and the line:
+
+- another `backend`, `provenance` that is gone or new, a platform that is added, removed or moved, any change to another tool or at the top of the file;
+- the line `checksum_source` when it is gone, has another value or is new for some platforms only;
+- an entry with anything that is not shown above, apart from `provenance = "github-attestations"`: a checksum that is no SHA-256, an address outside github.com, options, or a field such as `additional_artifacts`, `install`, `tree` or `signer`, also if it did not change;
+- a tool with several entries, one with options or a backend in its name in `mise.toml`, and a version that is a word, a range or a part such as `1.2`;
+- a tool that `mise_tools` does not list, one that moves in only one of the two files, more than 10 tools, or a file of more than 1 MiB.
+
+**The lock file is compared with the release.**
+
+| Check for every platform | Otherwise |
+| --- | --- |
+| `url` is the address of exactly one file of the release with the tag that the policy's pattern gives | `content-mismatch`, a person |
+| `checksum` is the SHA-256 that GitHub itself states for that file. A file for which GitHub states none, as for old releases, does not pass | `content-mismatch`, a person |
+| `url_api`, if there is one, is the address of the same file at GitHub's API. mise downloads from there if `url` does not answer | `content-mismatch`, a person |
+
+peephole downloads no file. The checksum files and signatures that a [fix](fixes.md) relies on are not used here: GitHub's own checksum is stated by GitHub and not by the project, and it is part of what peephole [watches of a release](#a-tool-version-passed-to-an-action), so a file that is replaced later is `tag-moved`.
+
+Every tool that moves is an update of its own. **A tool that the same pull request also moves through an input of an action needs a person**, as does one that is listed under two names. Other files of the pull request are read by their own checks.
+
+**What peephole cannot see:**
+
+- Whether your repository installs with the lock file. With the setting `locked` (`MISE_LOCKED=1`) mise installs nothing that the lock file does not name. Without it, mise was seen to use the checksum and the address too, but to look for a file of its own choice where the name of the locked one is not what it expects.
+- Other configuration of mise: `.mise.toml`, `mise.local.toml`, `mise.<environment>.toml` and their lock files, files in other directories, settings and environment variables. A change of one that is no `mise.toml` or `mise.lock` is a file that no check reads and needs a person. That an unchanged one overrides the version is not noticed.
+- That a file is the right one for its platform. It has the same name as before apart from the version, and it belongs to the release.
+- What is in any file. The attestations that `provenance` speaks of are not verified, neither by peephole nor, as far as was seen, by mise when it installs from the lock file.
+- That the release belongs to the tool: that is your statement in the policy, and it is not compared with `backend`.
+
+Tools that are not released on GitHub, such as Go from its own host, need a person.
+
+A reviewer gets the release notes between the two versions, the lines of `mise.toml`, and of `mise.lock` only those near the name of the repository or the old version. No line of `mise.lock` is accepted as proof of how anything is used, and neither is one of `mise.toml` that only gives a tool a version. [ADR 0013](decisions/0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way, and what real mise did with changed lock files.
 
 ## Evidence for every kind
 
@@ -511,7 +573,7 @@ The soak starts the first time the content was known, and never before the time 
 
 Neither the bot's push nor Docker Hub's time counts if peephole was answered at or after it that the content was gone: that the registry did not have the tag or refused access to it, or that the pinned digest could not be pulled. The soak then starts at the first look that found the pinned digest under the tag. Another digest under the tag changes nothing, because tags are rebuilt as a matter of course and the pin names the content.
 
-For every other image Docker Hub's time can only delay the soak. The owner of a repository can push to it while it is private and open it later, so the time says nothing about when anybody could pull the content. Other registries report no time. The commit of an [action](#github-actions) is dated by the push in the same way, as described above. For [Go modules](#go-modules), [Python lock files](#python-lock-files) and [tool versions](#a-tool-version-passed-to-an-action) see above.
+For every other image Docker Hub's time can only delay the soak. The owner of a repository can push to it while it is private and open it later, so the time says nothing about when anybody could pull the content. Other registries report no time. The commit of an [action](#github-actions) is dated by the push in the same way, as described above. For [Go modules](#go-modules), [Python lock files](#python-lock-files), [tool versions](#a-tool-version-passed-to-an-action) and [tools of mise](#tools-of-mise) see above.
 
 A version the registry does not have yet, or serves with other content, has not started to soak. New content starts again, and so does a new push of the same content to Docker Hub. A tag that moves on does not stop the soak of the content it served before. The time of its last push is kept and still delays the soak then, but it no longer starts it: the soak of an official image whose tag moved on counts from the pin or the first look.
 
@@ -545,7 +607,7 @@ The bot can also replace the digest in the pull request while it soaks. See [how
 
 ## Known vulnerabilities
 
-Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, packages of a `uv.lock` file with the [list pypi.org gives](#python-lock-files), actions with [GitHub's advisory database](#github-actions), and a tool that an action installs with [the advisories of its own repository](#a-tool-version-passed-to-an-action) and those about the packages that the policy names for it.
+Every image update needs a comparison of the old and the new image, made with recent data. It can hold an update and never speeds one up. See [image scans](scanning.md). Go modules are compared with the [Go vulnerability database](#go-modules) instead, packages of a `uv.lock` file with the [list pypi.org gives](#python-lock-files), actions with [GitHub's advisory database](#github-actions), and a tool that an action or mise installs with [the advisories of its own repository](#a-tool-version-passed-to-an-action) and those about the packages that the policy names for it.
 
 Images are read by a separate worker, because an image can attack the program that parses it. The worker holds a scan token that can do two things: fetch a scan and return its result. A result counts only for the exact digests that were asked for. The worker delivers findings and peephole draws the conclusions.
 

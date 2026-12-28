@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -188,5 +189,40 @@ func TestAdvisoriesThatWereNotReadAreNoFactAboutATool(t *testing.T) {
 	}
 	if len(reviews.added) != 1 || len(reviews.added[0].Contents) != 2 || strings.Contains(reviews.added[0].Contents[1].Text, "advisories") {
 		t.Errorf("reviews = %+v", reviews.added)
+	}
+}
+
+// TestTheReviewerLearnsWhatWasComparedForAToolOfMise shows the line of
+// mise.toml, and of mise.lock only what names the tool.
+func TestTheReviewerLearnsWhatWasComparedForAToolOfMise(t *testing.T) {
+	t.Parallel()
+
+	quill := miselocktest.Tool{Name: "quill", Repository: "acme/tool", Version: "1.2.4"}
+	anvil := miselocktest.Tool{Name: "anvil", Repository: "acme-example/anvil", Version: "3.0.0"}
+	update := tool("1.2.3", "1.2.4")
+	update.Files, update.Uses = []string{"mise.toml", "mise.lock"}, nil
+	update.Tool = &facts.ToolInput{Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag}
+	update.LockedArtifacts = []facts.LockedArtifact{{Platform: "linux-x64"}, {Platform: "macos-arm64"}}
+	gitHub := toolPublisher(t, crowded("tool", map[string]string{"mise.toml": miselocktest.Config(anvil, quill), "mise.lock": miselocktest.Lock(anvil, quill)}))
+	gitHub.files = []change.File{{Path: "mise.toml", Patch: "+x"}, {Path: "mise.lock", Patch: "+y"}}
+	found := collect(t, gitHub, update)
+	var lines []string
+	for _, content := range found.Contents {
+		lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	want := []string{
+		"tool 1: mise.toml names its version, and mise.lock an address and a checksum for 2 platforms [linux-x64 macos-arm64] 2",
+		"tool 1: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of mise.lock with those files as GitHub lists them; it read no file, and it did not check whether this repository installs with mise.lock [v1.2.4] 1",
+	}
+	if len(lines) < len(want) || !slices.Equal(lines[:len(want)], want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	var version, others bool
+	for _, mention := range found.Mentions {
+		version = version || mention.Path == "mise.toml" && mention.Text == "quill = \"1.2.4\""
+		others = others || mention.Path == "mise.lock" && strings.Contains(mention.Text, "anvil/releases")
+	}
+	if found.obstacles != "" || !version || others || len(found.ReleaseNotes) != 1 {
+		t.Errorf("obstacles %q, %d notes, the version is shown: %t, other tools of the lock file: %t", found.obstacles, len(found.ReleaseNotes), version, others)
 	}
 }

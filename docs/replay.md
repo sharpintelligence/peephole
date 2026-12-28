@@ -206,7 +206,7 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-A case that changes a workflow is refused if the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action): a replay cannot judge those yet. With a rule for actions the workflow is checked as [GitHub Actions](#github-actions) describes. Without either rule the case is replayed, and its workflow is a change that no check reads.
+A case that changes a workflow is refused if the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action): a replay cannot judge those yet. So is a case that changes `mise.toml` or `mise.lock` if the policy has such a rule and lists [tools of mise](architecture.md#tools-of-mise). With a rule for actions the workflow is checked as [GitHub Actions](#github-actions) describes. Without either rule the case is replayed, and its workflow is a change that no check reads.
 
 A replay reads no `config.yaml`, so that a case and a policy alone decide its result. [`go.private_modules`](configuration.md#configyaml) therefore does not apply, and a case from a repository that relies on it can be judged differently than in production.
 
@@ -439,7 +439,7 @@ GitHub dates little of this. What it does not date is recorded as it is today, o
 
 A link or a submodule in the repository of an action is left out, and an executable file is recorded as a plain one. A gap names the links, and the files that only one of the commits has as executable.
 
-It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because a replay cannot judge those yet.
+It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because a replay cannot judge those yet, and if the policy also lists [tools of mise](architecture.md#tools-of-mise), for any change of `mise.toml` or `mise.lock`.
 
 `capture` makes one request for each annotated tag of the repository, and one for each repository that the advisory database names, so a single case can take a few hundred requests.
 

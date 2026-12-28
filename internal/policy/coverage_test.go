@@ -15,7 +15,7 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tests []byte
-	for _, name := range []string{"decision_test.go", "datasources_test.go"} {
+	for _, name := range []string{"decision_test.go", "datasources_test.go", "failing_test.go"} {
 		content, err := fs.ReadFile(os.DirFS("."), name)
 		if err != nil {
 			t.Fatal(err)
@@ -23,7 +23,7 @@ func TestEveryCompiledCheckHasARefusalTest(t *testing.T) {
 		tests = append(tests, content...)
 	}
 	declared := regexp.MustCompile(`(?m)^\t(\w+)\s+Code = "`).FindAllSubmatch(source, -1)
-	const verdictCodes = 14
+	const verdictCodes = 15
 	if len(declared) != len(compiledChecks)+verdictCodes {
 		t.Errorf("%d codes are declared, %d checks are compiled in", len(declared), len(compiledChecks))
 	}

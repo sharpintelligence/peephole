@@ -66,6 +66,9 @@ type Snapshot struct {
 	Labels         []string        `json:"labels,omitempty"`
 	Rollback       *RollbackReport `json:"rollback,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
+
+	// FailedSteps are the failures behind what is missing. They are not kept with the facts.
+	FailedSteps []FailedStep `json:"-"`
 }
 
 // Commit is one commit on the branch, with the identity GitHub verified.
@@ -376,6 +379,9 @@ type Release struct {
 	// numbers in the suffix, for the memory of when each was there.
 	LineTags  []string `json:"-"`
 	NotServed bool     `json:"-"`
+
+	// ListFailure is the error behind TagsUnlisted, if there is one.
+	ListFailure string `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,

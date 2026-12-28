@@ -12,6 +12,8 @@ const (
 	defaultDatabaseAge = 5 * 24 * time.Hour
 	minimumDatabaseAge = 24 * time.Hour
 	maximumDatabaseAge = 14 * 24 * time.Hour
+
+	outdatedData = "the advisory data is older than the policy allows"
 )
 
 // Advisories says how old vulnerability data may be. Which vulnerabilities
@@ -46,7 +48,7 @@ func (e examination) scanOf(update facts.Update) (scan facts.UpdateAdvisories, p
 	case scan.Unscanned != "":
 		return scan, scan.Unscanned
 	case scan.DataFrom.IsZero() || scan.DataFrom.After(e.now.Add(facts.ClockTolerance)) || e.now.Sub(scan.DataFrom) > e.policy.MaxDatabaseAge():
-		return scan, "the advisory data is older than the policy allows"
+		return scan, outdatedData
 	default:
 		return scan, ""
 	}

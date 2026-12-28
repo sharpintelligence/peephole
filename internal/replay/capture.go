@@ -369,6 +369,9 @@ func (r *recorder) lookOnce(ctx context.Context) (view, error) {
 	r.actions.startOver()
 	r.document.ReleaseNotes, r.upstream = nil, map[string]*releaseHistory{}
 	r.resolver = upstream.New(r.origin.HTTP, r.origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(r.policy.TagMoves).WithPackages(r.pypi).WithActions(r.actions)
+	if r.origin.GitHub.IsGitHubCom() {
+		r.resolver = r.resolver.WithModuleRepositories(moduleRepositories{sources: r, credentialRepository: r.document.PullRequest.Repository})
+	}
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
@@ -706,6 +709,7 @@ func (r *recorder) Repository(ctx context.Context, repository, source string) (g
 	}
 	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
+		r.failures = append(r.failures, err)
 		return github.Repository{}, err
 	}
 	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {

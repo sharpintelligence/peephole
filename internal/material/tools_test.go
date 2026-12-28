@@ -75,6 +75,7 @@ func TestNotesOfAToolThatCannotBeComplete(t *testing.T) {
 			f.extra = []string{"acme/tool@v1.2.4"}
 		}, "a version between the old and the new one has a tag and no release (acme/tool 1.2.4)"},
 		"the policy no longer names the tool": {unlisted, func(*fakeGitHub) {}, "the policy no longer names the repository that releases a tool (acme/elsewhere v1.2.4)"},
+		"the repository was renamed":          {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.renamed = map[string]string{"acme/tool": "acme/instrument"} }, "the repository that releases a tool has another name today (acme/tool v1.2.4)"},
 		"the repository is not public":        {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.private = map[string]bool{"acme/tool": true} }, "the repository that releases a tool is not public (acme/tool v1.2.4)"},
 	} {
 		gitHub := toolPublisher(t, nil)

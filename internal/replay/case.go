@@ -420,6 +420,13 @@ func (c *Case) problems() []string {
 		renamed[key] = true
 		found.require(github.ValidRepository(repository) && github.ValidRepository(name) && !strings.EqualFold(repository, name), "renamed_sources: %q needs the owner/name of two different repositories on GitHub", repository)
 	}
+	replaced := map[string]bool{}
+	for _, repository := range c.ReplacedSources {
+		key := strings.ToLower(repository)
+		found.require(!replaced[key], "replaced_sources: %s is listed twice", repository)
+		replaced[key] = true
+		found.require(github.ValidRepository(repository), "replaced_sources: %q is not the owner/name of a repository on GitHub", repository)
+	}
 	return found
 }
 

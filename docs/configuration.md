@@ -294,6 +294,8 @@ With a `github.api_url` other than `https://api.github.com`, such as GitHub Ente
 
 The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` asks neither GitHub nor a Forgejo server. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
+**A repository on GitHub that was renamed or moved is not read.** GitHub answers under the old name with the repository of the new one, and peephole compares the name in the answer with the one it asked for. If they differ in more than upper and lower case, every update of the image needs a person, with the reason `review-impossible` and a text that says that the source was renamed. This also holds for a rebuild that would need no release notes, and for an image on `ghcr.io` whose source comes from its name. `serve` starts with a warning for such an entry of the list. Check the new name and write it into `release_sources`. If somebody else has registered the old name again, GitHub answers with exactly that name and peephole does not notice it for a new version of an image. For a rebuild, the [git tags it remembers](runners.md#verdict) show it.
+
 peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
 - no source is known, or it has no release for the new version,
@@ -335,7 +337,7 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 |---|---|
 | New version | 1 for the repository, 1 or 2 for its tags, and usually 1 for each release in between |
 | Rebuild that git tags prove | 1 for the repository and 2 for its tags |
-| Rebuild that git tags do not prove | up to 2 for the repository and 4 for its tags, and those for its releases |
+| Rebuild that git tags do not prove | 1 for the repository and up to 4 for its tags, and those for its releases |
 
 A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the source has no `release_tag` and the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
 

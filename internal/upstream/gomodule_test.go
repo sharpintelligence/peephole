@@ -1,6 +1,8 @@
 package upstream_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,11 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb"
 	"golang.org/x/mod/sumdb/dirhash"
 	"golang.org/x/mod/sumdb/note"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
@@ -39,6 +43,16 @@ func moduleResolver(t *testing.T, answers map[string]string) *upstream.Resolver 
 // sumOf("B").
 func lyingModuleResolver(t *testing.T, answers, recorded map[string]string) *upstream.Resolver {
 	t.Helper()
+	return servingModule(t, modulePath, answers, recorded)
+}
+
+// servingModule is lyingModuleResolver for a module of another path.
+func servingModule(t *testing.T, path string, answers, recorded map[string]string) *upstream.Resolver {
+	t.Helper()
+	escaped, err := module.EscapePath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	signer, verifier, err := note.GenerateKey(nil, "sums.example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +71,7 @@ func lyingModuleResolver(t *testing.T, answers, recorded map[string]string) *ups
 		return fmt.Appendf(nil, "%s %s %s\n%s %s/go.mod %s\n", path, version, sumOf("A"), path, version, hash), nil
 	}))
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		answer, found := answers[strings.TrimPrefix(request.URL.Path, "/"+modulePath+"/@v/")]
+		answer, found := answers[strings.TrimPrefix(request.URL.Path, "/"+escaped+"/@v/")]
 		switch {
 		case answer == "down":
 			writer.WriteHeader(http.StatusBadGateway)
@@ -235,5 +249,51 @@ func TestModulesThatCannotBeLookedUp(t *testing.T) {
 	without := upstream.New(http.DefaultClient, "", func() time.Time { return now })
 	if got := describe(without.Resolve(t.Context(), private, upstream.MergeAnswerAge)); got != unsupported {
 		t.Errorf("no module client: %+v", got)
+	}
+}
+
+// repositories is GitHub as it answers about the repository of a module.
+type repositories struct {
+	found   github.Repository
+	failure error
+	asked   []string
+}
+
+func (r *repositories) Repository(_ context.Context, name string) (github.Repository, error) {
+	r.asked = append(r.asked, name)
+	return r.found, r.failure
+}
+
+func TestTheRepositoryOfAModuleIsIdentified(t *testing.T) {
+	t.Parallel()
+
+	const onGitHub = "github.com/Acme/lib/sub"
+	for name, test := range map[string]struct {
+		path   string
+		gitHub repositories
+		number int64
+		asked  []string
+		failed bool
+	}{
+		"public":               {onGitHub, repositories{found: github.Repository{ID: 7, FullName: "Acme/lib", Public: true}}, 7, []string{"Acme/lib"}, false},
+		"renamed":              {onGitHub, repositories{found: github.Repository{ID: 7, FullName: "acme/other", Public: true}}, 7, []string{"Acme/lib"}, false},
+		"private or gone":      {onGitHub, repositories{failure: github.ErrNotFound}, 0, []string{"Acme/lib"}, false},
+		"GitHub is down":       {onGitHub, repositories{failure: errors.New("down")}, 0, []string{"Acme/lib"}, true},
+		"answer has no number": {onGitHub, repositories{found: github.Repository{FullName: "Acme/lib", Public: true}}, 0, []string{"Acme/lib"}, true},
+		"another host":         {modulePath, repositories{found: github.Repository{ID: 7}}, 0, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answers := map[string]string{"list": "v1.2.4\n", "v1.2.4.info": `{"Version": "v1.2.4", "Time": "2026-05-01T00:00:00Z"}`, "v1.2.4.mod": "module " + test.path + "\n"}
+			resolver := servingModule(t, test.path, answers, answers).WithModuleRepositories(&test.gitHub)
+			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Go, Package: test.path, NewVersion: "v1.2.4", NewDigest: sumOf("A")}, upstream.MergeAnswerAge)
+			if (err != nil) != test.failed || (release.Availability == facts.Unreachable) != test.failed || release.RepositoryID != test.number || !slices.Equal(test.gitHub.asked, test.asked) {
+				t.Errorf("release = %+v, asked %q, %v", release, test.gitHub.asked, err)
+			}
+			if release.ServedDigest != sumOf("A") {
+				t.Errorf("the content the checksum database served is lost: %+v", release)
+			}
+		})
 	}
 }

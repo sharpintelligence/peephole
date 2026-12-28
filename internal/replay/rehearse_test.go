@@ -543,6 +543,38 @@ func TestOnlyTheNewNameOfARenamedModuleKeepsItsNotesUnread(t *testing.T) {
 	}
 }
 
+func TestAReplacedSourceThatHoldsNoModuleIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const replaced = "replaced_sources: [acme-example/quill]\n"
+	for name, test := range map[string]struct{ replacement, refusal string }{
+		"in capitals":          {"replaced_sources: [Acme-Example/Quill]\n", ""},
+		"of no updated module": {"replaced_sources: [acme-example/quill, acme-example/quilt]\n", "no module of the change is in acme-example/quilt, which replaced_sources lists"},
+		"on another host":      {"replaced_sources: [git.example.org/acme-example/quill]\n", "is not the owner/name of a repository on GitHub"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, "module-under-a-name-that-changed-hands")
+			edit(t, filepath.Join(directory, replay.CaseName), replaced, test.replacement)
+			loaded, err := replay.Load(t.Context(), directory)
+			var rehearsal *replay.Rehearsal
+			if err == nil {
+				rehearsal, err = replay.Rehearse(t.Context(), loaded, syntheticPolicy(t))
+			}
+			if test.refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), test.refusal) {
+					t.Errorf("error = %v, want %q", err, test.refusal)
+				}
+				return
+			}
+			if err != nil || !rehearsal.CodeAsExpected() {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
 func TestARenamedSourceNothingAsksForIsRefused(t *testing.T) {
 	t.Parallel()
 

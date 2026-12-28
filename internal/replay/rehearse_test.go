@@ -175,23 +175,26 @@ func TestUnusedNotesOfASourceAreRefusedUnderEveryPolicy(t *testing.T) {
 		refusal  = "nothing asks for the release notes of "
 		ofSource = "acme-example/lantern"
 		mistyped = "acme-example/lanterm"
+		ofModule = "acme-example/ink"
 	)
 	for name, test := range map[string]struct {
+		from       string
 		repository string
 		rehearse   func(context.Context, *replay.Case, *policy.Policy) (*replay.Rehearsal, error)
 		unused     int
 		want       string
 	}{
-		"of the source":                             {ofSource, replay.Rehearse, 0, refusal + ofSource + " v0.0.1"},
-		"of the source, under another policy":       {ofSource, replay.RehearseUnderAnotherPolicy, 0, refusal + ofSource + " v0.0.1"},
-		"of no source":                              {mistyped, replay.Rehearse, 0, refusal + mistyped + " v0.0.1"},
-		"of no source, under another policy":        {mistyped, replay.RehearseUnderAnotherPolicy, 1, ""},
-		"of the source in capitals, another policy": {strings.ToUpper(ofSource), replay.RehearseUnderAnotherPolicy, 0, refusal},
+		"of the source":                             {plainCase, ofSource, replay.Rehearse, 0, refusal + ofSource + " v0.0.1"},
+		"of the source, under another policy":       {plainCase, ofSource, replay.RehearseUnderAnotherPolicy, 0, refusal + ofSource + " v0.0.1"},
+		"of no source":                              {plainCase, mistyped, replay.Rehearse, 0, refusal + mistyped + " v0.0.1"},
+		"of no source, under another policy":        {plainCase, mistyped, replay.RehearseUnderAnotherPolicy, 1, ""},
+		"of the source in capitals, another policy": {plainCase, strings.ToUpper(ofSource), replay.RehearseUnderAnotherPolicy, 0, refusal},
+		"of a module that the policy names":         {mappedModuleCase, ofModule, replay.RehearseUnderAnotherPolicy, 0, refusal + ofModule + " v0.0.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			directory := copyCase(t, plainCase)
+			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), "release_notes:\n", strings.ReplaceAll(stray, "REPOSITORY", test.repository))
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
@@ -208,6 +211,26 @@ func TestUnusedNotesOfASourceAreRefusedUnderEveryPolicy(t *testing.T) {
 				t.Errorf("error = %v, rehearsal = %+v", err, rehearsal)
 			}
 		})
+	}
+}
+
+func TestAModuleWhoseRepositoryHasAnotherNameThanInThePolicyNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
+	directory := copyCase(t, mappedModuleCase)
+	document := string(readFile(t, filepath.Join(directory, replay.CaseName)))
+	before, _, _ := strings.Cut(document, "release_notes:\n")
+	write(t, filepath.Join(directory, replay.CaseName), before+"renamed_sources: {acme-example/ink: acme-example/paint}\n")
+	recorded, err := replay.Load(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codes := rehearsal.Codes(); !slices.Equal(codes, []policy.Code{policy.ReviewImpossible}) || rehearsal.CodeOutcome() != policy.NeedsPerson || rehearsal.Offered {
+		t.Errorf("codes = %v, outcome = %s", codes, rehearsal.CodeOutcome())
 	}
 }
 

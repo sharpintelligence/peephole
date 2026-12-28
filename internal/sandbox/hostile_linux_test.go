@@ -158,3 +158,67 @@ func TestTimeAndOutputAreLimited(t *testing.T) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
 }
+
+func holdOutput(t *testing.T, directory string) *os.File {
+	t.Helper()
+	failure := errors.New("no process has the directory in its command line")
+	for deadline := time.Now().Add(limits.Time); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		processes, err := filepath.Glob("/proc/[0-9]*/cmdline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, process := range processes {
+			if line, err := os.ReadFile(process); err != nil || !strings.Contains(string(line), directory) {
+				continue
+			}
+			output, err := os.OpenFile(filepath.Join(filepath.Dir(process), "fd", "1"), os.O_WRONLY, 0)
+			if err == nil {
+				return output
+			}
+			failure = err
+		}
+	}
+	t.Fatalf("the output of the program could not be held open: %v", failure)
+	return nil
+}
+
+func TestOutputThatArrivesLateIsNotAFailure(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		time, held time.Duration
+		output     string
+		want       error
+	}{
+		"within the time limit": {limits.Time, 1500 * time.Millisecond, "done", nil},
+		"after the time limit":  {5 * time.Second, time.Minute, "", sandbox.ErrTimedOut},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			program := hostile(t, "wait")
+			release := filepath.Join(program.Directory, "release")
+			program.Arguments = append(program.Arguments, release)
+			own := limits
+			own.Time = test.time
+			type result struct {
+				output []byte
+				err    error
+			}
+			finished := make(chan result, 1)
+			go func() {
+				output, err := sandbox.Run(t.Context(), program, own)
+				finished <- result{output, err}
+			}()
+			held := holdOutput(t, program.Directory)
+			t.Cleanup(func() { _ = held.Close() })
+			defer time.AfterFunc(test.held, func() { _ = held.Close() }).Stop()
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-finished; string(got.output) != test.output || !errors.Is(got.err, test.want) {
+				t.Errorf("output %q, error %v, want %q and %v", got.output, got.err, test.output, test.want)
+			}
+		})
+	}
+}

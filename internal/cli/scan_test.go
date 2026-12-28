@@ -75,6 +75,50 @@ func TestScanWorker(t *testing.T) {
 	}
 }
 
+func TestScanWorkerWarnsOfAFailedDatabaseUpdate(t *testing.T) {
+	t.Parallel()
+
+	const digits = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	finished := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/claim") {
+			_, _ = io.WriteString(writer, `{"id": 1, "claim": "c", "image": "127.0.0.1/app", "old_digest": "sha256:`+digits+`", "new_digest": "sha256:`+digits+`", "platforms": ["linux/amd64"], "database_not_before": "2026-05-01T00:00:00Z"}`)
+			return
+		}
+		writer.WriteHeader(http.StatusUnauthorized)
+		close(finished)
+	}))
+	t.Cleanup(server.Close)
+	directory := writeFiles(t, map[string]string{"token": "token-text\n"})
+	tool := filepath.Join(directory, "tool")
+	programtest.Write(t, tool, `#!/bin/sh
+case "$1 $2" in
+"db update") echo "no space left on device" >&2; exit 1 ;;
+"db status") echo '{"built": "2026-05-02T00:00:00Z", "valid": true}' ;;
+*) echo '{"version": "1.2.3"}' ;;
+esac
+`)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var logs lockedBuffer
+	code := make(chan int, 1)
+	go func() {
+		code <- cli.Run(ctx, []string{
+			"scan-worker", "--server", server.URL, "--token-file", filepath.Join(directory, "token"), "--work-dir", directory, "--syft", tool, "--grype", tool,
+		}, io.Discard, &logs, testBuild)
+	}()
+	select {
+	case <-finished:
+	case got := <-code:
+		t.Fatalf("exit code %d\n%s", got, logs.String())
+	}
+	stop()
+	<-code
+	if got := logs.String(); !strings.Contains(got, "vulnerability database not updated") || !strings.Contains(got, "no space left on device") || !strings.Contains(got, string(imagescan.PullFailed)) {
+		t.Errorf("log = %s", got)
+	}
+}
+
 func TestScanWorkerDoesNotStart(t *testing.T) {
 	t.Parallel()
 

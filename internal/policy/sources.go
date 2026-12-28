@@ -108,20 +108,23 @@ func (s ReleaseSource) ReleasePrefixes(version string) []string {
 	return []string{before + version}
 }
 
-// OtherSpelling is the same source with the v in front of release versions
-// left out or added. A repository can have used both.
-func (s ReleaseSource) OtherSpelling() ReleaseSource {
-	before, _, _ := s.releasePattern()
+// Spellings returns the source, and after it the same source with the v in
+// front of release versions left out or added, because a repository can have
+// used both. A source without a pattern for its release tags means both by
+// itself and is the only one.
+func (s ReleaseSource) Spellings() []ReleaseSource {
 	if s.ReleaseTag == "" {
-		return s
+		return []ReleaseSource{s}
 	}
+	other := s
+	before, _, _ := s.releasePattern()
 	rest := strings.TrimPrefix(s.ReleaseTag, before)
 	if shorter, found := strings.CutSuffix(before, versionLetter); found {
-		s.ReleaseTag = shorter + rest
+		other.ReleaseTag = shorter + rest
 	} else {
-		s.ReleaseTag = before + versionLetter + rest
+		other.ReleaseTag = before + versionLetter + rest
 	}
-	return s
+	return []ReleaseSource{s, other}
 }
 
 func versionIn(pattern, tag string) (string, bool) {

@@ -484,6 +484,10 @@ func withdrawnSince(update facts.Update, pinnedAt time.Time) bool {
 func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
 	checks, err := g.gitHub.Checks(ctx, snapshot.Subject.Repository, pull.HeadSHA)
 	snapshot.Checks = checks
+	if errors.Is(err, github.ErrUnexplained) && !mustStop(ctx, err) {
+		g.logger.WarnContext(ctx, "failed checks are not explained", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "error", err)
+		return nil
+	}
 	return err
 }
 

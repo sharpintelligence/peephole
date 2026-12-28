@@ -68,7 +68,7 @@ type Reviews interface {
 type Fixes interface {
 	Propose(ctx context.Context, pull pinfix.Pull) (pinfix.Outcome, error)
 	Carried(branch, description string) (int, bool)
-	Retire(ctx context.Context, left pinfix.Leftover) (bool, error)
+	Retire(ctx context.Context, left pinfix.Leftover) (pinfix.Retired, error)
 }
 
 // Options configure a Controller. Enrichers may be empty and Reviews may be
@@ -127,15 +127,22 @@ type measurements struct {
 	remaining *metrics.Metric
 	silent    *metrics.Metric
 	merges    *metrics.Metric
+	proposals *metrics.Metric
 }
 
 // New returns a Controller.
 func New(options Options) *Controller {
 	registry := options.Metrics
+	waiting := registry.NewGauge("peephole_fixes_waiting", "Fixes that wait to be proposed, closed or marked.")
+	report := func(int) {}
+	if options.Fixes != nil {
+		waiting.Set(0)
+		report = func(jobs int) { waiting.Set(float64(jobs)) }
+	}
 	return &Controller{
 		options:  options,
 		panics:   guard.NewJournal(options.Logger),
-		fixQueue: newFixQueue(),
+		fixQueue: newFixQueue(report),
 		broken:   map[string]bool{},
 		gatherer: gatherer{
 			gitHub: options.GitHub, releases: options.Releases, modules: options.Modules, policy: options.Policy, ledger: options.Store, inner: options.Inner,
@@ -149,6 +156,7 @@ func New(options Options) *Controller {
 			remaining: registry.NewGauge("peephole_github_requests_remaining", "Requests left in the GitHub rate limit window."),
 			silent:    registry.NewGauge("peephole_reviews_without_verdict", "Updates that wait for a verdict although runners claimed their review again and again.", "repository"),
 			merges:    registry.NewCounter("peephole_merge_requests_total", "Answers to merge requests by what is known after them.", "state"),
+			proposals: registry.NewCounter("peephole_fix_proposals_total", "Proposals of fixes by result.", "result"),
 		},
 	}
 }
@@ -301,6 +309,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 	if err := c.options.Store.CloseMissing(ctx, lease, repository, numbers); err != nil {
 		return resultFailed, err
 	}
+	c.confirmFixes(repository, pulls)
 	requests, err := c.openRequests(ctx, repository)
 	if err != nil {
 		return resultFailed, err
@@ -349,7 +358,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 }
 
 // forget ends what this replica exports about a repository that it does not
-// know to be its own, and the fixes it meant to propose or retire there. Another one
+// know to be its own, and the fixes it proposed or meant to propose or retire there. Another one
 // may have newer values.
 func (c *Controller) forget(repository string) {
 	c.fixQueue.drop(repository)
@@ -525,6 +534,9 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 
 func (c *Controller) render(decision policy.Decision, snapshot facts.Snapshot) comment.Text {
 	text := comment.Render(decision, snapshot)
+	if fix, proposed := c.fixQueue.proposedFor(decision.Subject); proposed {
+		text = text.WithFix(fix.Number, fix.URL)
+	}
 	if c.merges(snapshot.Subject.Repository) {
 		return text.WithMerging("")
 	}

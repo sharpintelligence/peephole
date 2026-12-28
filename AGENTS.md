@@ -18,6 +18,10 @@ peephole: Reviews dependency update pull requests and decides which are safe to 
   kind of entry in a JSON document. A replica of the build before only stops when it sees a migration it
   does not know. Without one it goes on and reads the new data wrongly. `COMMENT ON COLUMN` with the new
   meaning is enough. Never change a migration that is on `main`.
+  Two cases need no migration, and a pull request that relies on one says which. A new optional entry, if
+  an older build that ignores it can only hold more or wait longer and no reviewer has to know of it. A
+  change that only tightens a decision and stores nothing new, although a replica of the build before
+  decides as before until it is replaced.
 - **Take migration and ADR numbers late**: when you merge `main` into your branch before merging the pull
   request, give your migration and ADR the next free numbers and update every reference to them, for an
   ADR also its title and its row in the index. Never renumber a migration or ADR that is on `main`.

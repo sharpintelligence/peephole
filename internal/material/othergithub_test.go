@@ -17,6 +17,7 @@ func TestAnImageOnGhcrHasASourceByItsNameOnlyOnGitHubItself(t *testing.T) {
 	t.Parallel()
 
 	const tagGap = "the release notes: an image has new content under a tag that names no full version, so what changed is not known"
+	const sources = "\nrelease_sources:"
 	upstream := []string{"v1.2.3", "v1.2.4"}
 	for name, test := range map[string]struct {
 		update    facts.Update
@@ -48,7 +49,9 @@ func TestAnImageOnGhcrHasASourceByItsNameOnlyOnGitHubItself(t *testing.T) {
 			for _, tag := range upstream {
 				gitHub.releases["acme/tool@"+tag] = "notes of " + tag
 			}
-			rules, err := policy.Parse([]byte(policyText + "  - {image: ghcr.io/acme/mapped, repository: acme/tool}\n  - {image: ghcr.io/acme/forged, repository: acme/tool, forgejo: codeberg.org}\n"))
+			rules, err := policy.Parse([]byte(strings.Replace(policyText, sources, sources+`
+  - {image: ghcr.io/acme/mapped, repository: acme/tool}
+  - {image: ghcr.io/acme/forged, repository: acme/tool, forgejo: codeberg.org}`, 1)))
 			if err != nil {
 				t.Fatal(err)
 			}

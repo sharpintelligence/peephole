@@ -17,7 +17,7 @@ const reach = 40
 // inventedFile has names, versions, paragraphs and blank lines in any order.
 func inventedFile(random *rand.Rand, lines int) []string {
 	const namesAnImage = 40
-	kinds := []string{"", "", "", "other text", "other text", "# a remark", "about postgres", "postgres:"}
+	kinds := []string{"", "", "", "other text", "other text", "# a remark", "## a remark", "### a remark", "about postgres", "postgres:"}
 	places := []string{"image: postgres:17.2", "library/postgres", "tag: 3.4", "postgres 18"}
 	text := make([]string, lines)
 	for index := range text {
@@ -26,7 +26,7 @@ func inventedFile(random *rand.Rand, lines int) []string {
 			text[index] = places[random.IntN(len(places))]
 		}
 		if text[index] != "" {
-			text[index] += fmt.Sprintf(" %d of this file %s", index, strings.Repeat("z", random.IntN(60)))
+			text[index] += fmt.Sprintf(" %d of this file %s", index, strings.Repeat("z", 1+random.IntN(60)))
 		}
 	}
 	return text
@@ -91,20 +91,26 @@ func readIn(bundles []review.Bundle, question review.Question) map[string]string
 }
 
 // withoutHeading returns the place of a line that is shown without the nearest
-// heading above it.
+// heading above it or one of a higher level above that.
 func withoutHeading(files map[string][]string, shown []review.Mention) string {
 	for _, line := range shown {
 		if !strings.HasSuffix(line.Path, ".md") {
 			continue
 		}
-		above := line.Line
-		for above > 0 && !strings.HasPrefix(files[line.Path][above-1], "# ") {
-			above--
-		}
-		if above > 0 && !slices.ContainsFunc(shown, func(other review.Mention) bool {
-			return other.Path == line.Path && other.Line == above && other.Heading
-		}) {
-			return fmt.Sprintf("%s:%d", line.Path, line.Line)
+		const lowest = 6
+		nearest := lowest + 1
+		for above := line.Line; above > 0; above-- {
+			marks, _, _ := strings.Cut(files[line.Path][above-1], " ")
+			level := strings.Count(marks, "#")
+			if level == 0 || level >= nearest {
+				continue
+			}
+			nearest = level
+			if !slices.ContainsFunc(shown, func(other review.Mention) bool {
+				return other.Path == line.Path && other.Line == above && other.Heading && other.Level == level
+			}) {
+				return fmt.Sprintf("%s:%d", line.Path, line.Line)
+			}
 		}
 	}
 	return ""

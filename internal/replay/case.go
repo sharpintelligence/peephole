@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -186,6 +187,7 @@ func (c *Case) read(ctx context.Context, directory string) error {
 	}
 	wanted := map[string]bool{}
 	hasChart := slices.ContainsFunc(c.Releases, func(release Release) bool { return release.Chart != nil })
+	hasModule := slices.ContainsFunc(c.changed, func(file changedFile) bool { return gomodule.Reads(file.Path) })
 	var changed []string
 	for _, file := range c.changed {
 		wanted[file.Path] = true
@@ -198,7 +200,9 @@ func (c *Case) read(ctx context.Context, directory string) error {
 			}
 		}
 	}
-	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool { return wanted[path] || hasChart && chartimage.Beside(path, changed) }); err != nil {
+	if c.files, err = c.Files.read(ctx, directory, c.PullRequest.Head.SHA, func(path string) bool {
+		return wanted[path] || hasModule && gomodule.Reads(path) || hasChart && chartimage.Beside(path, changed)
+	}); err != nil {
 		return err
 	}
 	if err := c.matchFiles(recorded); err != nil {
@@ -243,9 +247,9 @@ func (c *Case) readServices(directory string) error {
 		return slices.ContainsFunc(c.changed, func(file changedFile) bool { return reads(file.Path) })
 	}
 	switch {
-	case len(c.services) > 0 && !changes(gomodule.Reads):
+	case len(c.services)+len(c.absentBelow(GoName)) > 0 && !changes(gomodule.Reads):
 		return fmt.Errorf("%s is only for a change of go.mod or go.sum", GoName)
-	case len(c.packages) > 0 && !changes(uvlock.Reads):
+	case len(c.packages)+len(c.absentBelow(PyPIName)) > 0 && !changes(uvlock.Reads):
 		return fmt.Errorf("%s is only for a change of a uv.lock file", PyPIName)
 	}
 	if len(c.services) > 0 {
@@ -253,7 +257,10 @@ func (c *Case) readServices(directory string) error {
 			return err
 		}
 	}
-	return readPackages(c.packages, c.AsOf)
+	if err := readPackages(c.packages, c.AsOf); err != nil {
+		return err
+	}
+	return c.checkAbsences()
 }
 
 func digestOf(parts ...[]byte) string {
@@ -378,6 +385,7 @@ func (c *Case) problems() []string {
 	c.Files.problems(&found)
 	c.historyProblems(&found)
 	for _, check := range c.Checks {
+		found.require(check.State == facts.CheckFailed || check.AppSlug == "" && check.Explanation == "", "checks: only a failed check has app_slug and explanation, not %q", check.Name)
 		found.require(check.Name != "" && oneOf(check.State, facts.CheckPassed, facts.CheckSkipped, facts.CheckPending, facts.CheckFailed), "checks: %q needs a name and a known state", check.Name)
 	}
 	for _, release := range c.Releases {
@@ -402,6 +410,13 @@ func (c *Case) problems() []string {
 	}
 	for _, repository := range c.PrivateSources {
 		found.require(policy.ValidSourceKey(repository), "private_sources: %q is not owner/name, or host/owner/name for a Forgejo host", repository)
+	}
+	renamed := map[string]bool{}
+	for _, repository := range slices.Sorted(maps.Keys(c.RenamedSources)) {
+		name, key := c.RenamedSources[repository], strings.ToLower(repository)
+		found.require(!renamed[key], "renamed_sources: %s is listed twice", repository)
+		renamed[key] = true
+		found.require(github.ValidRepository(repository) && github.ValidRepository(name) && !strings.EqualFold(repository, name), "renamed_sources: %q needs the owner/name of two different repositories on GitHub", repository)
 	}
 	return found
 }
@@ -483,7 +498,7 @@ func (r Release) problems(found *problemList) {
 	found.require(r.Chart == nil || r.Datasource == facts.Helm, "releases: %s is no chart and cannot have one", r.Package)
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
-	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s", r.Package, r.Version)
+	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s, or if there is none, the highest that adds two or more", r.Package, r.Version)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

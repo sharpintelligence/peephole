@@ -97,6 +97,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"branch never created":            {"action: branch_creation", "action: push", "pushes must end"},
 		"push from later":                 {"at: 2026-05-10T09:00:00Z", "at: 2026-05-21T09:00:00Z", "not after as_of"},
 		"unknown check state":             {"state: passed", "state: fine", "known state"},
+		"explanation of a passed check":   {"state: passed", "state: passed, explanation: fine", "only a failed check"},
 		"unknown datasource":              {"datasource: docker", "datasource: floppy", "known datasource"},
 		"unknown availability":            {"availability: available", "availability: perhaps", "unknown availability"},
 		"serves what it does not have":    {"availability: available", "availability: missing", "cannot serve anything"},
@@ -109,7 +110,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"chart of an image":               {"availability: available", "availability: available\n    chart: {old: {}, new: {}}", "is no chart and cannot have one"},
 		"tag without a name":              {"availability: available", "availability: available\n    tags: [{absent_at: 2026-05-01T00:00:00Z}]", "a tag of ghcr.io/acme-example/lantern has no name"},
 		"newer release, no list":          {"availability: available", "availability: available\n    tags_unlisted: there is none\n    tags: [{tag: v1.8.4}]", "if they were not listed"},
-		"apart from a tag, three numbers": {"availability: available", "availability: available\n    tags: [{tag: v1.8.3.1}]\n    apart_from: v1.8.3.1", "apart_from of ghcr.io/acme-example/lantern must be the highest of its tags that adds one number to v1.8.3"},
+		"apart from a tag, three numbers": {"availability: available", "availability: available\n    tags: [{tag: v1.8.3.1}]\n    apart_from: v1.8.3.1", "apart_from of ghcr.io/acme-example/lantern must be the highest of its tags that adds one number to v1.8.3, or if there is none, the highest that adds two or more"},
 		"apart from no tag":               {"availability: available", "availability: available\n    apart_from: v1.8.4", "apart_from of ghcr.io/acme-example/lantern"},
 		"newer release from later":        {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"newer release first seen later":  {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, first_seen_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
@@ -123,6 +124,10 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"notes below a path of a host":    {"repository: acme-example/lantern", "repository: git.example.org/forge/acme-example/lantern", "release_notes"},
 		"bare tag on an address":          {"release_notes:", "bare_tags: [{repository: 192.0.2.7/acme-example/lantern, tag: v1}]\nrelease_notes:", "bare_tags"},
 		"private source with a scheme":    {"release_notes:", "private_sources: ['https://git.example.org/acme-example/lantern']\nrelease_notes:", "private_sources"},
+		"renamed source by one name":      {"release_notes:", "renamed_sources: {acme-example/lantern: Acme-Example/Lantern}\nrelease_notes:", "renamed_sources"},
+		"odd name of a renamed source":    {"release_notes:", "renamed_sources: {acme-example/lantern: lamp}\nrelease_notes:", "renamed_sources"},
+		"renamed source on another host":  {"release_notes:", "renamed_sources: {git.example.org/acme-example/lantern: acme-example/lamp}\nrelease_notes:", "renamed_sources"},
+		"renamed source listed twice":     {"release_notes:", "renamed_sources: {acme-example/lantern: acme-example/lamp, Acme-Example/lantern: acme-example/torch}\nrelease_notes:", "acme-example/lantern is listed twice"},
 		"approval of nothing":             {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {

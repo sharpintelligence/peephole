@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    go.mod requires a version the module proxy does not have, so nobody can work out what the build would
+    use. A very new version can be missing for a while, and peephole asks again.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 209
+  title: "Update module github.com/acme-example/quill to v1.4.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: f5126553a9cceb943383d2ef470c8ccbd0175dfc}
+  base: {name: main, sha: 46a3570f3d3525075f00bb86cd75d726d236ffbe}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: f5126553a9cceb943383d2ef470c8ccbd0175dfc, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: f5126553a9cceb943383d2ef470c8ccbd0175dfc, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+not_found:
+  - go/proxy/github.com/acme-example/quill/@v/v1.4.3.mod

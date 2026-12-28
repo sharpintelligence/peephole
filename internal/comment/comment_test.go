@@ -83,6 +83,35 @@ func TestClaimsWithoutAVerdictAreTold(t *testing.T) {
 	}
 }
 
+func TestAFixIsLinkedUnderTheUnexpectedChanges(t *testing.T) {
+	t.Parallel()
+
+	const address = "https://github.com/acme/shop/pull/48"
+	change := policy.Reason{Code: policy.UnexpectedChange, Outcome: policy.NeedsPerson, Detail: "Dockerfile: changed"}
+	other := policy.Reason{Code: policy.NoUpdate, Outcome: policy.NeedsPerson, Detail: "nothing"}
+	line := "- unexpected-change (needs a person): `Dockerfile: changed`\n"
+	link := "  - peephole proposed the checksums for this commit in [`#48`](" + address + "), for a person to review\n"
+	for name, test := range map[string]struct {
+		reasons []policy.Reason
+		address string
+		want    string
+	}{
+		"after the last of them":           {[]policy.Reason{change, change, other}, address, line + line + link + "- no-update"},
+		"an address that is not a web one": {[]policy.Reason{change}, "javascript:alert(1)", line + "  - peephole proposed the checksums for this commit in `#48`, for a person to review\n"},
+		"no unexpected change":             {[]policy.Reason{other}, address, ""},
+		"beyond the end of the list":       {append(slices.Repeat([]policy.Reason{other}, 25), change), address, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plain := comment.Render(policy.Decision{Subject: subject(), Reasons: test.reasons}, facts.Snapshot{})
+			linked := plain.WithFix(48, test.address).Numbered(1)
+			if !strings.Contains(linked, test.want) || (linked == plain.Numbered(1)) != (test.want == "") {
+				t.Errorf("got\n%s", linked)
+			}
+		})
+	}
+}
+
 func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	t.Parallel()
 
@@ -91,8 +120,9 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 	for range 40 {
 		decision.Reasons = append(decision.Reasons, policy.Reason{Code: policy.UnexpectedChange, Outcome: policy.NeedsPerson, Detail: strings.Repeat(hostile, 50)})
 	}
-	var snapshot facts.Snapshot
+	snapshot := facts.Snapshot{Author: facts.Account{ID: 4242}}
 	for range 40 {
+		snapshot.Checks = append(snapshot.Checks, facts.Check{Name: hostile, CreatorID: 4242, State: facts.CheckFailed, Explanation: strings.Repeat(hostile, 50)})
 		snapshot.Updates = append(snapshot.Updates, facts.Update{Datasource: facts.NPM, Package: hostile, OldVersion: hostile, NewVersion: hostile + "2", Kind: version.Unknown})
 	}
 	text := comment.Render(decision, snapshot).Numbered(1)
@@ -102,7 +132,7 @@ func TestHostileTextStaysInsideCodeSpans(t *testing.T) {
 			t.Errorf("%q is outside a code span:\n%s", marker, outside)
 		}
 	}
-	if strings.Count(text, "\n### ") != 0 || strings.Count(text, "and 15 more") != 2 {
+	if strings.Count(text, "\n### ") != 0 || strings.Count(text, "and 15 more") != 2 || strings.Count(text, "and 30 more") != 1 {
 		t.Errorf("unexpected structure:\n%s", outside)
 	}
 	const gitHubLimit = 65536
@@ -173,6 +203,39 @@ func TestTheBotsOwnWordsAreShownAsUnverified(t *testing.T) {
 	}
 	if text := comment.Render(decision, facts.Snapshot{Title: "Update ui", Updates: []facts.Update{{Package: "web"}}}).Numbered(1); strings.Contains(text, "Update ui") {
 		t.Errorf("the title is shown beside verified updates: %s", text)
+	}
+}
+
+func TestTheBotsOwnFailedChecksAreExplained(t *testing.T) {
+	t.Parallel()
+
+	const heading = "**What the bot says about its own failed checks, not verified**"
+	bot := facts.Account{ID: 4242, Login: "update-bot[bot]"}
+	status := facts.Check{Name: "bot/artifacts", CreatorID: bot.ID, State: facts.CheckFailed, Explanation: "Artifact file update failure"}
+	run := facts.Check{Name: "bot run", AppID: 9, AppSlug: "update-bot", State: facts.CheckFailed, Explanation: "Lock file: not updated"}
+	with := func(check facts.Check, change func(*facts.Check)) facts.Check {
+		change(&check)
+		return check
+	}
+	for name, test := range map[string]struct {
+		author facts.Account
+		checks []facts.Check
+		want   string
+	}{
+		"a status and a check run": {bot, []facts.Check{status, run}, "\n" + heading + "\n\n- `bot/artifacts`: `Artifact file update failure`\n- `bot run`: `Lock file: not updated`\n"},
+		"no explanation":           {bot, []facts.Check{with(status, func(c *facts.Check) { c.Explanation = "" })}, ""},
+		"not failed":               {bot, []facts.Check{with(status, func(c *facts.Check) { c.State = facts.CheckPending })}, ""},
+		"set by another account":   {bot, []facts.Check{with(status, func(c *facts.Check) { c.CreatorID = 7 })}, ""},
+		"set by nobody known":      {facts.Account{}, []facts.Check{with(status, func(c *facts.Check) { c.CreatorID = 0 })}, ""},
+		"run of another App":       {bot, []facts.Check{with(run, func(c *facts.Check) { c.AppSlug = "update" })}, ""},
+		"run of no known App":      {facts.Account{Login: "[bot]"}, []facts.Check{with(run, func(c *facts.Check) { c.AppSlug = "" })}, ""},
+		"account named as the App": {facts.Account{ID: 7, Login: "update-bot"}, []facts.Check{run}, ""},
+		"more than fit":            {bot, slices.Repeat([]facts.Check{status}, 12), "failure`\n- and 2 more\n"},
+	} {
+		text := comment.Render(policy.Decision{Subject: subject()}, facts.Snapshot{Author: test.author, Checks: test.checks}).Numbered(1)
+		if !strings.Contains(text, test.want) || strings.Contains(text, heading) != (test.want != "") {
+			t.Errorf("%s: text = %s", name, text)
+		}
 	}
 }
 

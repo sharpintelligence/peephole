@@ -219,9 +219,9 @@ func TestPlanNoFixForHelmWhileItsSignaturesCannotBeVerified(t *testing.T) {
 func TestPlanTheFixThatWasMadeByHandForHelmWereItNotSigned(t *testing.T) {
 	t.Parallel()
 	planner := Planner{Files: helmFiles(t), Resolver: unsignedHelm(t), Prefix: "agent/peephole/"}
-	proposal, needed, err := planner.Plan(t.Context(), grypePull())
-	if err != nil || !needed {
-		t.Fatalf("needed %v, %v", needed, err)
+	proposal, planned, err := planner.Plan(t.Context(), grypePull())
+	if err != nil || planned != Fixable {
+		t.Fatalf("planned %v, %v", planned, err)
 	}
 	if len(proposal.Changes) != 1 || string(proposal.Changes[0].After) != string(recorded(t, "helm-4.3.3/fixed.txt")) {
 		t.Fatalf("the fix differs from the one made by hand:\n%s", proposal.Diff())

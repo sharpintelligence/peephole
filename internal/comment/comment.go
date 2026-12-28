@@ -19,6 +19,7 @@ const (
 	detailLimit = 400
 	noteLimit   = 400
 	listLimit   = 25
+	failedLimit = 10
 	quoteLimit  = 600
 	digestShown = 19
 
@@ -38,6 +39,7 @@ var outcomeText = map[policy.Outcome]string{
 // request, a registry or a reviewer sits in a code span.
 func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	var top, text strings.Builder
+	besideChange := 0
 	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
 
 	_, _ = fmt.Fprintf(&top, "### peephole: %s\n\n", outcomeText[decision.Outcome])
@@ -52,8 +54,12 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 				break
 			}
 			write("- %s (%s): %s\n", reason.Code, outcomeText[reason.Outcome], safetext.Code(reason.Detail, detailLimit))
+			if reason.Code == policy.UnexpectedChange {
+				besideChange = text.Len()
+			}
 		}
 	}
+	text.WriteString(renderFailures(snapshot))
 	if len(decision.Notes) > 0 {
 		write("\n**Also good to know**\n\n")
 		for index, note := range decision.Notes {
@@ -84,12 +90,45 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
 	writeRollback(write, snapshot.Rollback)
-	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion)}
+	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion), besideChange: besideChange}
+}
+
+// renderFailures quotes what the author of the pull request, the update bot,
+// wrote about its own failed checks.
+func renderFailures(snapshot facts.Snapshot) string {
+	var lines []string
+	for _, check := range snapshot.Checks {
+		if check.State == facts.CheckFailed && check.Explanation != "" && check.ReportedBy(snapshot.Author) {
+			lines = append(lines, fmt.Sprintf("- %s: %s\n", safetext.Code(check.Name, nameLimit), safetext.Code(check.Explanation, detailLimit)))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if more := len(lines) - failedLimit; more > 0 {
+		lines = append(lines[:failedLimit], fmt.Sprintf("- and %d more\n", more))
+	}
+	return "\n**What the bot says about its own failed checks, not verified**\n\n" + strings.Join(lines, "")
 }
 
 // Text is a comment that lacks the number of its decision, so that it can be
-// written before the decision is recorded.
-type Text struct{ top, body, policy string }
+// written before the decision is recorded. besideChange is where in the body
+// the unexpected changes end, and zero if it names none.
+type Text struct {
+	top, body, policy string
+	besideChange      int
+}
+
+// WithFix links the pull request that peephole proposed for the checksums an
+// update left behind, under the unexpected changes. A comment that names no
+// such change stays as it is.
+func (t Text) WithFix(number int, address string) Text {
+	if t.besideChange > 0 {
+		link := safetext.Link(fmt.Sprintf("#%d", number), address, nameLimit)
+		t.body = t.body[:t.besideChange] + "  - peephole proposed the checksums for this commit in " + link + ", for a person to review\n" + t.body[t.besideChange:]
+	}
+	return t
+}
 
 // WithMerging says that peephole asks for merges, and what came of it if
 // anything did.

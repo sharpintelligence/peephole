@@ -76,7 +76,7 @@ func (g *fakeGit) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		described, _ := json.Marshal(g.description)
 		_, _ = io.WriteString(writer, `[
-			{"number":48,"html_url":"https://x.example/48","state":"open","body":`+string(described)+`,"head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"acme/shop"}}},
+			{"number":48,"html_url":"https://x.example/48","state":"open","title":"Fix","body":`+string(described)+`,"head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"acme/shop"}}},
 			{"number":46,"html_url":"https://x.example/46","state":"closed","merged_at":"2026-12-19T00:00:00Z","head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"Acme/Shop"}}},
 			{"number":45,"state":"open","head":{"ref":"agent/peephole/pins-47","repo":{"full_name":"stranger/shop"}}},
 			{"number":44,"state":"open","head":{"ref":"agent/peephole/pins-470","repo":{"full_name":"acme/shop"}}}]`)
@@ -153,7 +153,7 @@ func TestBranchesReadTheirOwnBranchAndPullRequests(t *testing.T) {
 		t.Fatalf("a branch of another name: %v", err)
 	}
 	pulls, err := branches.Pulls(t.Context(), "acme/shop", fixBranch)
-	want := []github.ProposedPull{{Number: 48, URL: "https://x.example/48", Open: true}, {Number: 46, URL: "https://x.example/46", Merged: true}}
+	want := []github.ProposedPull{{Number: 48, URL: "https://x.example/48", Title: "Fix", Open: true}, {Number: 46, URL: "https://x.example/46", Merged: true}}
 	if err != nil || !slices.Equal(pulls, want) {
 		t.Fatalf("pulls = %+v, %v", pulls, err)
 	}
@@ -180,6 +180,8 @@ func TestBranchesRefuseEveryOtherBranch(t *testing.T) {
 		_, calls["pulls"] = branches.Pulls(t.Context(), "acme/shop", branch)
 		_, calls["push"] = branches.Push(t.Context(), "acme/shop", branch, "bothead", nil, "m", true)
 		_, calls["open"] = branches.Open(t.Context(), "acme/shop", branch, "main", "t", "b")
+		_, calls["describe"] = branches.Describe(t.Context(), "acme/shop", branch, 48, "m", "t", "b")
+		_, calls["retire"] = branches.Retire(t.Context(), "acme/shop", branch, 48, "m", "r", true)
 		for call, err := range calls {
 			if !errors.Is(err, github.ErrNotOwnBranch) {
 				t.Errorf("%s %q: %v", call, branch, err)
@@ -277,6 +279,47 @@ func TestBranchesRetireAnOpenPullRequestOfTheirOwn(t *testing.T) {
 			}
 			if sent, _ := git.writes[0].Payload["body"].(string); len(sent) > github.MaxDescription || !utf8.ValidString(sent) {
 				t.Fatalf("sent %d bytes, valid %v", len(sent), utf8.ValidString(sent))
+			}
+		})
+	}
+}
+
+func TestBranchesDescribeAnOpenPullRequestOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	const mark, open = "**Retired.**", `{"number":48,"state":"open"}`
+	for name, test := range map[string]struct {
+		description string
+		answer      string
+		number      int
+		body        string
+		sent        string
+		failing     error
+		unreadable  bool
+	}{
+		"described":            {description: "The old fix.", answer: open, number: 48, body: "The fix.", sent: "The fix."},
+		"a long description":   {answer: open, number: 48, body: strings.Repeat("é", github.MaxDescription), sent: strings.Repeat("é", github.MaxDescription/2)},
+		"marked":               {description: mark + "\n\nA reason.", number: 48},
+		"closed":               {number: 46},
+		"from another branch":  {number: 44, failing: github.ErrNotOwnPull},
+		"another number":       {answer: `{"number":49,"state":"open"}`, number: 48, failing: github.ErrIncomplete},
+		"an answer of nothing": {answer: `[]`, number: 48, unreadable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			git := &fakeGit{description: test.description, retired: test.answer}
+			described, err := fixBranches(t, git).Describe(t.Context(), "acme/shop", fixBranch, test.number, mark, "title", test.body)
+			if failed := test.failing != nil || test.unreadable; described != (test.sent != "") || failed != (err != nil) || test.failing != nil && !errors.Is(err, test.failing) {
+				t.Fatalf("described %v, %v", described, err)
+			}
+			if test.answer == "" && len(git.writes) != 0 {
+				t.Fatalf("wrote %+v", git.writes)
+			}
+			if !described {
+				return
+			}
+			want := map[string]any{"title": "title", "body": test.sent}
+			if len(git.writes) != 1 || git.writes[0].Method != http.MethodPatch || git.writes[0].Path != "/repos/acme/shop/pulls/48" || !maps.Equal(git.writes[0].Payload, want) {
+				t.Fatalf("wrote %.300v", git.writes)
 			}
 		})
 	}

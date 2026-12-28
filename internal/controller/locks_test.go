@@ -107,8 +107,8 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 		detail  string
 		asked   bool
 	}{
-		{"no rule names pypi", policyText, func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: no check covers this lock file yet", false},
-		{"a rule for another repository", strings.Replace(lockPolicy, "acme/shop], datasources: [pypi]", "acme/other], datasources: [pypi]", 1), func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: no check covers this lock file yet", false},
+		{"no rule names pypi", policyText, func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: not checked, because no rule for this repository names pypi", false},
+		{"a rule for another repository", strings.Replace(lockPolicy, "acme/shop], datasources: [pypi]", "acme/other], datasources: [pypi]", 1), func(*fixture, *pypitest.Index) {}, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock: not checked, because no rule for this repository names pypi", false},
 		{"the manifest changes too", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "pyproject.toml", "modified") }, policy.NeedsPerson, "no-update package-file unexpected-change", "uv.lock is compared only if it is the only file that changes", false},
 		{"a second lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { also(f, "tools/uv.lock", "modified") }, policy.NeedsPerson, "no-update unexpected-change", "several uv.lock files change", false},
 		{"a new lock file", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.comparison.Files[0].Status = "added" }, policy.NeedsPerson, "no-update unexpected-change", "uv.lock is compared only if it exists before and after", false},

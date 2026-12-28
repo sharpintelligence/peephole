@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,12 +29,6 @@ var (
 	jinjaReference   = regexp.MustCompile(`\{\{-?[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*-?\}\}`)
 	jinjaMarkers     = []string{"{{", "}}", "{%", "%}", "{#", "#}"}
 )
-
-// YAMLFile reports whether a file is read as YAML.
-func YAMLFile(name string) bool {
-	extension := strings.ToLower(path.Ext(name))
-	return extension == ".yml" || extension == ".yaml"
-}
 
 type entry struct {
 	document int

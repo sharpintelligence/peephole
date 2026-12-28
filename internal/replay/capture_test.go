@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,7 +97,9 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 	branch := func(name, sha string) object {
 		return object{"ref": name, "sha": sha, "repo": object{"full_name": "acme/shop", "default_branch": "main"}}
 	}
-	public := object{"private": false, "visibility": "public"}
+	public := func(name string) object {
+		return object{"private": false, "visibility": "public", "full_name": name}
+	}
 	return recordedGitHub{
 		"/repos/acme/shop/pulls/7": object{
 			"number": 7, "title": "A title from later", "state": "closed", "closed_at": "2026-05-05T12:00:00Z", "user": bot(), "commits": 2, "changed_files": 1,
@@ -126,14 +129,14 @@ func newRecordedGitHub(t *testing.T) recordedGitHub {
 		"/repos/acme/shop/commits/" + headCommit + "/check-runs": object{"total_count": 1, "check_runs": list{checkRun("test", "2026-05-02T12:01:00Z", "2026-05-02T12:05:00Z")}},
 		"/repos/acme/shop/commits/" + headCommit + "/status":     object{"total_count": 0, "statuses": list{}},
 		"/repos/acme/shop/actions/runs":                          object{"total_count": 0, "workflow_runs": list{}},
-		"/repos/acme-example/tool":                               public,
+		"/repos/acme-example/tool":                               public("acme-example/tool"),
 		"tags acme-example/tool":                                 "v1.2.2 v1.2.3 v1.2.4 v1.2.5 v1.2.4.1",
 		toolReleases: list{
 			release("acme-example/tool", "v1.2.5", "2026-05-10T00:00:00Z", "2026-05-10T00:00:00Z", "Fixes what v1.2.4 broke."),
 			release("acme-example/tool", "v1.2.4.1", "2026-05-09T00:00:00Z", "2026-05-09T00:00:00Z", "An urgent fix."),
 		},
 		toolRelease:                                      release("acme-example/tool", "v1.2.4", "2026-04-20T00:00:00Z", "2026-04-20T00:10:00Z", "Two fixes."),
-		"/repos/acme-example/anvil":                      public,
+		"/repos/acme-example/anvil":                      public("acme-example/anvil"),
 		"tags acme-example/anvil":                        "v2.0.0 v2.0.1",
 		"/repos/acme-example/anvil/releases":             list{},
 		"/repos/acme-example/anvil/releases/tags/v2.0.1": release("acme-example/anvil", "v2.0.1", "2026-04-21T00:00:00Z", "2026-04-21T00:00:00Z", "A patch."),
@@ -155,6 +158,10 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 			}
 		}
 		_ = json.NewEncoder(writer).Encode(references)
+		return
+	}
+	if log, isLog := r[checksumLog].(http.Handler); isLog && (strings.HasPrefix(request.URL.Path, "/lookup/") || strings.HasPrefix(request.URL.Path, "/tile/")) {
+		log.ServeHTTP(writer, request)
 		return
 	}
 	answer, found := r[request.URL.Path]
@@ -238,8 +245,9 @@ func captureFrom(t *testing.T, address string, answers recordedGitHub, change fu
 	if change != nil {
 		change(&request)
 	}
+	keys, _ := answers[checksumKeys].([]string)
 	recorded, err := replay.Capture(t.Context(), replay.Origin{
-		GitHub: client, HTTP: &http.Client{Transport: everywhere{server}}, DockerHub: upstream.DockerHub, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
+		GitHub: client, HTTP: &http.Client{Transport: everywhere{server}}, DockerHub: upstream.DockerHub, ChecksumKeys: keys, Now: func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) },
 	}, request)
 	if _, statErr := os.Stat(request.Output); err != nil && statErr == nil {
 		entries, _ := os.ReadDir(request.Output)
@@ -328,6 +336,24 @@ func TestCaptureSaysWhatItCannotKnow(t *testing.T) {
 		"check that finished later": {
 			nil, func(r *replay.CaptureRequest) { r.At = time.Date(2026, 5, 2, 12, 3, 0, 0, time.UTC) },
 			"the check test finished later", func(c *replay.Case) bool { return c.Checks[0].State == facts.CheckPending },
+		},
+		"failure that finished later": {
+			func(r recordedGitHub) {
+				failed := checkRun("test", "2026-05-02T12:00:00Z", "2026-05-02T12:05:00Z")
+				failed["conclusion"], failed["output"] = "failure", object{"title": "A failure from later"}
+				failed["app"] = object{"id": 15368, "slug": "acme-ci"}
+				r["/repos/acme/shop/commits/"+headCommit+"/check-runs"] = object{"total_count": 1, "check_runs": list{failed}}
+			}, func(r *replay.CaptureRequest) { r.At = time.Date(2026, 5, 2, 12, 3, 0, 0, time.UTC) },
+			"the check test finished later", func(c *replay.Case) bool {
+				return c.Checks[0] == replay.Check{Name: "test", AppID: 15368, State: facts.CheckPending}
+			},
+		},
+		"failed status set by nobody known": {
+			func(r recordedGitHub) {
+				r["/repos/acme/shop/commits/"+headCommit+"/status"] = object{"total_count": 1, "statuses": list{object{"id": 7, "context": "artifacts", "state": "failure", "description": "Not updated", "created_at": "2026-05-02T12:01:00Z"}}}
+			}, nil, "GitHub did not say who set the failed statuses", func(c *replay.Case) bool {
+				return slices.Contains(c.Checks, replay.Check{Name: "artifacts", State: facts.CheckFailed, Explanation: "Not updated"})
+			},
 		},
 		"base changed later": {
 			func(r recordedGitHub) {
@@ -481,6 +507,21 @@ func TestCaptureKeepsWhatUpstreamLacks(t *testing.T) {
 	}
 }
 
+func TestCaptureRecordsTheNameOfARenamedSource(t *testing.T) {
+	t.Parallel()
+
+	answers := newRecordedGitHub(t)
+	answers["/repos/acme-example/tool"].(object)["full_name"] = "acme-example/new-tool"
+	answers["/repos/acme-example/anvil"].(object)["full_name"] = "Acme-Example/Anvil"
+	recorded, err := capture(t, answers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"acme-example/tool": "acme-example/new-tool"}; !maps.Equal(recorded.RenamedSources, want) || len(recorded.PrivateSources) != 0 {
+		t.Errorf("renamed %v, private %v, want %v", recorded.RenamedSources, recorded.PrivateSources, want)
+	}
+}
+
 func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 	t.Parallel()
 
@@ -507,9 +548,6 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 			comparison := r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)
 			comparison["commits"].(list)[0].(object)["parents"] = list{object{"sha": mergeBase}, object{"sha": baseTip}}
 		}, nil, "contains a merge"},
-		"Go modules under a rule for them": {func(r recordedGitHub) {
-			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "tools/go.sum"
-		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, go]") }, "it changes Go modules, and capture cannot record"},
 		"a lock file of uv under a rule for its packages": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = "services/api/uv.lock"
 		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, pypi]") }, "it changes a uv.lock file, and capture cannot record what pypi.org said"},

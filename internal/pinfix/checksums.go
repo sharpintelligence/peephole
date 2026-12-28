@@ -62,21 +62,21 @@ type Download struct {
 func ParseDownload(address string) (Download, error) {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "https" || parsed.Host != gitHubHost || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return Download{}, fmt.Errorf("%s is not a download from a GitHub release", address)
+		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}
 	parts := strings.Split(parsed.EscapedPath(), "/")
 	if len(parts) != downloadParts || parts[3] != "releases" || parts[4] != "download" {
-		return Download{}, fmt.Errorf("%s is not a download from a GitHub release", address)
+		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}
 	segments := make([]string, len(parts))
 	for index, part := range parts {
 		if segments[index], err = url.PathUnescape(part); err != nil {
-			return Download{}, fmt.Errorf("%s is not a download from a GitHub release", address)
+			return Download{}, refuse("%s is not a download from a GitHub release", address)
 		}
 	}
 	download := Download{Repository: segments[1] + "/" + segments[2], Tag: segments[5], Asset: segments[6]}
 	if !github.ValidRepository(download.Repository) || download.Tag == "" || download.Asset == "" {
-		return Download{}, fmt.Errorf("%s is not a download from a GitHub release", address)
+		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}
 	return download, nil
 }
@@ -103,26 +103,15 @@ func (s Sources) Signed() bool {
 // is refused. Without a Sigstore bundle, so is a signature of a kind that is
 // neither a bundle nor OpenPGP.
 func FindSources(assets []github.Asset, asset string) (Sources, error) {
-	var combined, own []github.Asset
-	byName := map[string]github.Asset{}
-	for _, candidate := range assets {
-		byName[candidate.Name] = candidate
-		lower := strings.ToLower(candidate.Name)
-		switch {
-		case hasSuffix(lower, combinedSuffixes):
-			combined = append(combined, candidate)
-		case hasSuffix(lower, ownSuffixes) && strings.EqualFold(strings.TrimSuffix(strings.TrimSuffix(candidate.Name, ".sha256sum"), ".sha256"), asset):
-			own = append(own, candidate)
-		}
-	}
-	chosen := combined
-	if len(chosen) == 0 {
-		chosen = own
-	}
+	chosen, own := checksumFiles(assets, asset)
 	if len(chosen) != 1 {
 		return Sources{}, fmt.Errorf("%w for %s: %d candidates", ErrNoChecksums, asset, len(chosen))
 	}
-	sources := Sources{Checksums: chosen[0], Own: len(combined) == 0}
+	byName := map[string]github.Asset{}
+	for _, candidate := range assets {
+		byName[candidate.Name] = candidate
+	}
+	sources := Sources{Checksums: chosen[0], Own: own}
 	for _, suffix := range openPGPSuffixes {
 		if signature, found := byName[sources.Checksums.Name+suffix]; found {
 			sources.Signatures = append(sources.Signatures, signature)
@@ -140,6 +129,25 @@ func FindSources(assets []github.Asset, asset string) (Sources, error) {
 		}
 	}
 	return sources, nil
+}
+
+// checksumFiles lists the files for all downloads of a release, or if there is
+// none those for asset alone, which own says.
+func checksumFiles(assets []github.Asset, asset string) (chosen []github.Asset, own bool) {
+	var combined, single []github.Asset
+	for _, candidate := range assets {
+		lower := strings.ToLower(candidate.Name)
+		switch {
+		case hasSuffix(lower, combinedSuffixes):
+			combined = append(combined, candidate)
+		case hasSuffix(lower, ownSuffixes) && strings.EqualFold(strings.TrimSuffix(strings.TrimSuffix(candidate.Name, ".sha256sum"), ".sha256"), asset):
+			single = append(single, candidate)
+		}
+	}
+	if len(combined) > 0 {
+		return combined, false
+	}
+	return single, true
 }
 
 func hasSuffix(name string, suffixes []string) bool {
@@ -167,12 +175,12 @@ func SumFor(file []byte, asset string, own bool) (string, error) {
 		}
 		sum := strings.ToLower(match[1])
 		if found != "" && found != sum {
-			return "", fmt.Errorf("the checksum file names %s twice with different sums", asset)
+			return "", refuse("the checksum file names %s twice with different sums", asset)
 		}
 		found = sum
 	}
 	if found == "" {
-		return "", fmt.Errorf("the checksum file has no sum for %s", asset)
+		return "", refuse("the checksum file has no sum for %s", asset)
 	}
 	return found, nil
 }
@@ -201,7 +209,7 @@ func (h Host) Validate() error {
 
 func (h Host) tagFor(version string) (string, error) {
 	if !plainVersion.MatchString(version) {
-		return "", fmt.Errorf("version %q cannot name a release of %s", version, h.Repository)
+		return "", refuse("version %q cannot name a release of %s", version, h.Repository)
 	}
 	return strings.ReplaceAll(h.Tag, versionPlaceholder, version), nil
 }
@@ -221,7 +229,7 @@ func ValidHost(name string) bool {
 func ParseHosted(address string) (host, file string, err error) {
 	parsed, err := url.Parse(address)
 	if err != nil || !ValidHost(parsed.Host) || !hostedPath.MatchString(parsed.Path) || address != "https://"+parsed.Host+parsed.Path {
-		return "", "", fmt.Errorf("%s is not a plain https address of a file", address)
+		return "", "", refuse("%s is not a plain https address of a file", address)
 	}
 	return parsed.Host, parsed.Path[strings.LastIndex(parsed.Path, "/")+1:], nil
 }

@@ -47,27 +47,47 @@ func parseChecksums(data []byte) (checksums, error) {
 	}
 	sums := checksums{}
 	for line := range strings.SplitSeq(text, lineBreak) {
-		fields := strings.Split(line, " ")
-		if len(fields) != fieldsOfSum {
+		read, valid := readChecksum(line)
+		if !valid {
 			return nil, refuse("go.sum has a line that is not a checksum: %s", line)
 		}
-		version, ofModuleFile := strings.CutSuffix(fields[1], moduleFileSuffix)
-		subject, hash := module.Version{Path: fields[0], Version: version}, fields[2]
-		if module.Check(subject.Path, subject.Version) != nil || !validHash(hash) {
-			return nil, refuse("go.sum has a line that is not a checksum: %s", line)
-		}
+		subject := read.subject
 		known := sums[subject]
 		entry := &known.Content
-		if ofModuleFile {
+		if read.ofModuleFile {
 			entry = &known.ModuleFile
 		}
 		if *entry != "" {
-			return nil, refuse("go.sum lists %s %s twice", fields[0], fields[1])
+			return nil, refuse("go.sum lists %s twice", strings.TrimSuffix(line, " "+read.hash))
 		}
-		*entry = hash
+		*entry = read.hash
 		sums[subject] = known
 	}
 	return sums, nil
+}
+
+// checksum is one line of go.sum.
+type checksum struct {
+	subject      module.Version
+	ofModuleFile bool
+	hash         string
+}
+
+func readChecksum(line string) (checksum, bool) {
+	fields := strings.Split(line, " ")
+	if len(fields) != fieldsOfSum {
+		return checksum{}, false
+	}
+	version, ofModuleFile := strings.CutSuffix(fields[1], moduleFileSuffix)
+	read := checksum{subject: module.Version{Path: fields[0], Version: version}, ofModuleFile: ofModuleFile, hash: fields[2]}
+	return read, module.Check(read.subject.Path, read.subject.Version) == nil && validHash(read.hash)
+}
+
+// ModuleOfChecksum returns the path of the module that a line of go.sum is
+// about. It reports false for a line that the go command does not write.
+func ModuleOfChecksum(line string) (string, bool) {
+	read, valid := readChecksum(line)
+	return read.subject.Path, valid
 }
 
 func validHash(hash string) bool {

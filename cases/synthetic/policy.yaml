@@ -11,7 +11,11 @@ required_checks:
     - {name: test, app_id: 15368}
   acme/depot:
     - {name: test, app_id: 15368}
+  acme/studio:
+    - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
+never_approve_packages: ["acme-example/stamp-tool"]
+unbuilt_modules_need_no_rule: [acme/ledger]
 release_sources:
   - {image: docker.io/acmeexample/anvil, repository: acme-example/anvil}
   - {image: docker.io/acmeexample/bellows, repository: acme-example/bellows, forgejo: git.example.org}
@@ -43,6 +47,20 @@ rules:
     datasources: [github-actions]
     packages: ["acme-example/**"]
     paths: [".github/workflows/*"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: actions of the studio
+    repositories: [acme/studio]
+    datasources: [github-actions]
+    packages: ["acme-example/setup-kiln"]
+    paths: [".github/workflows/*"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: downloads in the build of the studio
+    repositories: [acme/studio]
+    datasources: [github-actions]
+    packages: ["acme-example/fetch-tool"]
+    paths: [".github/workflows/build.yml"]
     kinds: [patch, minor]
     soak: 7d
   - name: package updates

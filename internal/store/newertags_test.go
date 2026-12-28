@@ -266,21 +266,9 @@ func TestABuildThatTakesEveryNewerTagForOneOfTheLineStops(t *testing.T) {
 func TestTheAgeOfNewerTagsSurvivesTheChangeToLines(t *testing.T) {
 	t.Parallel()
 
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	for _, statement := range []string{
-		`DROP TABLE listed_tags, listed_lines, merge_answers, merge_requests`,
-		`ALTER TABLE soak_ledger DROP COLUMN returned_at`,
-		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
-		`CREATE TABLE tag_listings (package text NOT NULL, version text NOT NULL, listed_at timestamptz NOT NULL, PRIMARY KEY (package, version))`,
-		`CREATE TABLE newer_tags (package text NOT NULL, version text NOT NULL, tag text NOT NULL, absent_at timestamptz, PRIMARY KEY (package, version, tag))`,
-		`INSERT INTO newer_tags VALUES ('docker.io/library/web', '1.2.3', '1.2.5', now() - interval '9 days'), ('docker.io/library/web', '1.2.4', '1.2.5', NULL), ('docker.io/library/web', '1.2.3', '1.2.4', NULL)`,
-	} {
-		if _, err := pool.Exec(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	migrateAgainFrom(t, database, pool, 12)
+	const newestMigrationWithoutLines = 11
+	database, pool := upgradedFrom(t, newestMigrationWithoutLines,
+		`INSERT INTO newer_tags VALUES ('docker.io/library/web', '1.2.3', '1.2.5', now() - interval '9 days'), ('docker.io/library/web', '1.2.4', '1.2.5', NULL), ('docker.io/library/web', '1.2.3', '1.2.4', NULL)`)
 	seen, err := database.DateTags(t.Context(), facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.3"}, []string{"1.2.3", "1.2.4", "1.2.5"}, 0)
 	if err != nil || (time.Since(seen["1.2.5"].AbsentAt)-9*24*time.Hour).Abs() > time.Minute || !seen["1.2.4"].AbsentAt.IsZero() {
 		t.Errorf("seen = %v, %v", seen, err)

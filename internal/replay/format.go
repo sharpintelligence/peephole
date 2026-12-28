@@ -38,23 +38,30 @@ const (
 // Document is the content of case.yaml. PrivateSources names upstream
 // repositories that are not public or do not exist. An upstream repository is
 // owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
-// names for it.
+// names for it. RenamedSources has the name GitHub gives an upstream
+// repository today, for each that was asked for under an earlier one. NotFound
+// and NoAnswer hold paths below GoName and PyPIName that a service answered
+// with "not found", or did not answer at all. The hashes of a version, which
+// have no path of their own, are GoName/sums/<module>@<version>.
 type Document struct {
-	Version         int           `yaml:"version"`
-	Expect          Expectation   `yaml:"expect"`
-	AsOf            time.Time     `yaml:"as_of"`
-	DecidedAt       time.Time     `yaml:"decided_at,omitempty"`
-	PullRequest     PullRequest   `yaml:"pull_request"`
-	Files           Files         `yaml:"files"`
-	Commits         []Commit      `yaml:"commits"`
-	Pushes          []Push        `yaml:"pushes"`
-	Checks          []Check       `yaml:"checks"`
-	Releases        []Release     `yaml:"releases"`
-	ReleaseNotes    []ReleaseNote `yaml:"release_notes,omitempty"`
-	BareTags        []BareTag     `yaml:"bare_tags,omitempty"`
-	PrivateSources  []string      `yaml:"private_sources,omitempty"`
-	EarlierApproval string        `yaml:"earlier_approval,omitempty"`
-	Gaps            []string      `yaml:"gaps,omitempty"`
+	Version         int               `yaml:"version"`
+	Expect          Expectation       `yaml:"expect"`
+	AsOf            time.Time         `yaml:"as_of"`
+	DecidedAt       time.Time         `yaml:"decided_at,omitempty"`
+	PullRequest     PullRequest       `yaml:"pull_request"`
+	Files           Files             `yaml:"files"`
+	Commits         []Commit          `yaml:"commits"`
+	Pushes          []Push            `yaml:"pushes"`
+	Checks          []Check           `yaml:"checks"`
+	Releases        []Release         `yaml:"releases"`
+	ReleaseNotes    []ReleaseNote     `yaml:"release_notes,omitempty"`
+	BareTags        []BareTag         `yaml:"bare_tags,omitempty"`
+	PrivateSources  []string          `yaml:"private_sources,omitempty"`
+	RenamedSources  map[string]string `yaml:"renamed_sources,omitempty"`
+	NotFound        []string          `yaml:"not_found,omitempty"`
+	NoAnswer        []string          `yaml:"no_answer,omitempty"`
+	EarlierApproval string            `yaml:"earlier_approval,omitempty"`
+	Gaps            []string          `yaml:"gaps,omitempty"`
 }
 
 // Expectation is the right answer. It is never shown to a reviewer. Outcome
@@ -126,17 +133,20 @@ type Push struct {
 
 // Check is the result of a check run, commit status or workflow run.
 type Check struct {
-	Name      string           `yaml:"name"`
-	AppID     int64            `yaml:"app_id,omitempty"`
-	CreatorID int64            `yaml:"creator_id,omitempty"`
-	State     facts.CheckState `yaml:"state"`
-	URL       string           `yaml:"url,omitempty"`
+	Name        string           `yaml:"name"`
+	AppID       int64            `yaml:"app_id,omitempty"`
+	AppSlug     string           `yaml:"app_slug,omitempty"`
+	CreatorID   int64            `yaml:"creator_id,omitempty"`
+	State       facts.CheckState `yaml:"state"`
+	URL         string           `yaml:"url,omitempty"`
+	Explanation string           `yaml:"explanation,omitempty"`
 }
 
 // Release is what the registry said about one version the change moves to.
 // Serves is the digest it served for the version, and Gone says what of the
 // pinned content could no longer be pulled. ApartFrom is the tag with one
-// number more whose content a version of two numbers did not serve. For a Go
+// number more whose content a version of two numbers did not serve, or if no
+// tag has one more, the tag with two numbers more or more. For a Go
 // module the files below GoName say all of that, for a GitHub Action those
 // below ActionsName and for a package of pypi.org those below PyPIName, so
 // that a Release only says what peephole saw before:

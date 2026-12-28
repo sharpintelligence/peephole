@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -325,6 +326,57 @@ func TestChecks(t *testing.T) {
 	}
 }
 
+func TestOnlyAFailedCheckIsExplained(t *testing.T) {
+	t.Parallel()
+
+	const (
+		prefix   = "/repos/acme/shop/commits/" + head
+		app      = `"app":{"id":2740,"slug":"renovate"}`
+		statuses = prefix + "/statuses"
+	)
+	long := strings.Repeat("x", 400)
+	answers := func() routes {
+		return routes{
+			prefix + "/check-runs": `{"total_count":5,"check_runs":[
+				{"name":"both","status":"completed","conclusion":"failure",` + app + `,"output":{"title":"Lock file","summary":"go.sum\n\nwas not updated"}},
+				{"name":"nothing","status":"completed","conclusion":"failure",` + app + `,"output":{"title":null,"summary":null}},
+				{"name":"long","status":"completed","conclusion":"failure","output":{"title":" ","summary":"` + long + `"}},
+				{"name":"passed","status":"completed","conclusion":"success",` + app + `,"output":{"title":"Fine","summary":"All good"}},
+				{"name":"running","status":"in_progress",` + app + `,"output":{"title":"Soon","summary":null}}]}`,
+			prefix + "/status": `{"total_count":3,"statuses":[
+				{"id":7,"context":"artifacts","state":"failure","description":"Artifact file update failure"},
+				{"id":8,"context":"quiet","state":"error","description":null},
+				{"id":9,"context":"good","state":"success","description":"Up to date"}]}`,
+			statuses:                        `[{"id":7,"creator":{"id":29139614}},{"id":8,"creator":{"id":29139614}},{"id":9,"creator":{"id":29139614}}]`,
+			"/repos/acme/shop/actions/runs": `{"total_count":0,"workflow_runs":[]}`,
+		}
+	}
+	want := []facts.Check{
+		{Name: "both", AppID: 2740, AppSlug: "renovate", State: facts.CheckFailed, Explanation: "Lock file: go.sum was not updated"},
+		{Name: "nothing", AppID: 2740, AppSlug: "renovate", State: facts.CheckFailed},
+		{Name: "long", State: facts.CheckFailed, Explanation: long[:300] + "…"},
+		{Name: "passed", AppID: 2740, State: facts.CheckPassed},
+		{Name: "running", AppID: 2740, State: facts.CheckPending},
+		{Name: "artifacts", CreatorID: 29139614, State: facts.CheckFailed, Explanation: "Artifact file update failure"},
+		{Name: "quiet", State: facts.CheckFailed},
+		{Name: "good", State: facts.CheckPassed},
+	}
+	if checks, err := newClient(t, answers()).Checks(t.Context(), repository, head); err != nil || !slices.Equal(checks, want) {
+		t.Errorf("checks = %+v, %v\nwant %+v", checks, err, want)
+	}
+
+	unknown := answers()
+	delete(unknown, statuses)
+	want[5].CreatorID = 0
+	if checks, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrUnexplained) || !errors.Is(err, github.ErrNotFound) || !slices.Equal(checks, want) {
+		t.Errorf("without the creators: checks = %+v, %v\nwant %+v", checks, err, want)
+	}
+	unknown[prefix+"/status"] = strings.Replace(unknown[prefix+"/status"], `"state":"success"`, `"state":"pending"`, 1)
+	if _, err := newClient(t, unknown).Checks(t.Context(), repository, head); !errors.Is(err, github.ErrNotFound) || errors.Is(err, github.ErrUnexplained) {
+		t.Errorf("a pending status without the creators: %v, want only ErrNotFound", err)
+	}
+}
+
 func TestChecksRefusePartialLists(t *testing.T) {
 	t.Parallel()
 
@@ -486,6 +538,11 @@ func TestRateLimits(t *testing.T) {
 		{"secondary limit by message", http.StatusForbidden, nil, `{"message":"You have exceeded a secondary rate limit"}`, now.Add(time.Minute)},
 		{"too many requests", http.StatusTooManyRequests, nil, "busy", now.Add(time.Minute)},
 		{"unusable wait", http.StatusForbidden, map[string]string{"Retry-After": "soon"}, "{}", now.Add(time.Minute)},
+		{"wait until a date", http.StatusTooManyRequests, map[string]string{"Retry-After": now.Add(10 * time.Minute).Format(http.TimeFormat)}, "{}", now.Add(10 * time.Minute)},
+		{"wait until a date in the past", http.StatusTooManyRequests, map[string]string{"Retry-After": now.Add(-time.Minute).Format(http.TimeFormat)}, "{}", now.Add(time.Minute)},
+		{"wait of a day", http.StatusTooManyRequests, map[string]string{"Retry-After": "86400"}, "{}", now.Add(time.Hour)},
+		{"wait until a far date", http.StatusTooManyRequests, map[string]string{"Retry-After": now.AddDate(500, 0, 0).Format(http.TimeFormat)}, "{}", now.Add(time.Hour)},
+		{"wait that is no number of seconds", http.StatusTooManyRequests, map[string]string{"Retry-After": strings.Repeat("9", 30)}, "{}", now.Add(time.Hour)},
 		{"no wait", http.StatusForbidden, map[string]string{"Retry-After": "-5"}, "{}", now.Add(time.Minute)},
 		{"reset of a limit that is not used up", http.StatusTooManyRequests, map[string]string{"X-RateLimit-Remaining": "5", "X-RateLimit-Reset": strconv.FormatInt(reset.Unix(), 10)}, "{}", now.Add(time.Minute)},
 		{"reset in the past", http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1"}, "{}", now.Add(time.Minute)},

@@ -2,6 +2,7 @@ package material
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -24,21 +25,40 @@ const (
 )
 
 // headings has for each line of a Markdown file the index of the nearest
-// heading at or above it, or -1, and whether it is another line of an
-// underlined heading. It is empty for any other file.
+// heading at or above it, or -1, its level if it is a heading, or 0, and whether
+// it is another line of an underlined heading. For a heading, parent is the
+// index of the nearest one above it of a higher level, which is a lower number,
+// or -1. All of it is empty for any other file.
 type headings struct {
 	nearest []int
+	level   []int
+	parent  []int
 	title   []bool
 }
 
-func (h headings) above(index int) int {
+// above returns the nearest heading above a line and each of a higher level
+// above that one, in order.
+func (h headings) above(index int) []int {
 	if h.nearest == nil {
-		return -1
+		return nil
 	}
-	return h.nearest[index]
+	var chain []int
+	for heading := h.nearest[index]; heading >= 0; heading = h.parent[heading] {
+		if heading < index {
+			chain = append(chain, heading)
+		}
+	}
+	slices.Reverse(chain)
+	return chain
 }
 
-func (h headings) at(index int) bool { return h.above(index) == index }
+// levelAt returns the level of the heading in this line, or 0 if it is none.
+func (h headings) levelAt(index int) int {
+	if h.level == nil {
+		return 0
+	}
+	return h.level[index]
+}
 
 // besides reports whether the line belongs to an underlined heading, but is not
 // the last line of its text.
@@ -63,7 +83,8 @@ func (h hidden) isLeftBy(line string) bool {
 
 func (h hidden) endsWith(line string) bool {
 	if h.marks == commentBegins {
-		return strings.Contains(line, commentEnds)
+		end := strings.LastIndex(line, commentEnds)
+		return end >= 0 && !strings.Contains(line[end:], commentBegins)
 	}
 	text := strings.TrimLeft(line, " ")
 	if h.quoted {
@@ -82,12 +103,11 @@ func (n needles) headingsOf(name string, lines []string) headings {
 	if !markdownFile.MatchString(name) {
 		return headings{}
 	}
-	found := headings{nearest: make([]int, len(lines)), title: make([]bool, len(lines))}
+	found := headings{nearest: make([]int, len(lines)), level: make([]int, len(lines)), parent: make([]int, len(lines)), title: make([]bool, len(lines))}
 	var open *hidden
 	var items []int
 	block := 0
 	for index, line := range lines {
-		found.nearest[index] = -1
 		isHeading := headingLine.MatchString(line)
 		spaced := withoutTabs(n.lookAt(line))
 		if open != nil && open.isLeftBy(spaced) {
@@ -116,10 +136,10 @@ func (n needles) headingsOf(name string, lines []string) headings {
 		}
 		switch {
 		case isHeading:
-			found.nearest[index] = index
+			found.level[index] = levelOf(line)
 			block = index + 1
 		case index > block && underline.MatchString(line) && !notATitle.MatchString(lines[block]) && !notATitle.MatchString(lines[index-1]):
-			found.nearest[index-1] = index - 1
+			found.level[index-1] = levelUnderlined(line)
 			for part := block; part <= index; part++ {
 				found.title[part] = part != index-1
 			}
@@ -128,15 +148,39 @@ func (n needles) headingsOf(name string, lines []string) headings {
 	}
 	if open != nil {
 		for _, index := range open.headings {
-			found.nearest[index] = index
+			found.level[index] = levelOf(lines[index])
 		}
 	}
-	nearest := -1
-	for index := range found.nearest {
-		nearest = max(nearest, found.nearest[index])
-		found.nearest[index] = nearest
-	}
+	found.connect()
 	return found
+}
+
+// connect finds the nearest heading of each line and the parent of each heading
+// from the levels.
+func (h headings) connect() {
+	nearest := -1
+	for index, level := range h.level {
+		if level > 0 {
+			parent := nearest
+			for parent >= 0 && h.level[parent] >= level {
+				parent = h.parent[parent]
+			}
+			h.parent[index], nearest = parent, index
+		}
+		h.nearest[index] = nearest
+	}
+}
+
+func levelOf(heading string) int {
+	marks := strings.TrimLeft(heading, " ")
+	return len(marks) - len(strings.TrimLeft(marks, "#"))
+}
+
+func levelUnderlined(underline string) int {
+	if strings.Contains(underline, "=") {
+		return 1
+	}
+	return 2
 }
 
 // enter follows a line with text out of the list items that it leaves and into

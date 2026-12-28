@@ -221,15 +221,6 @@ func TestASigstoreBundleBesideAnOpenPGPSignature(t *testing.T) {
 	}
 }
 
-func TestKeysDoNotReachADownloadOutsideGitHub(t *testing.T) {
-	t.Parallel()
-	resolver := helmResolver(t, helmReleases(t))
-	resolver.OpenPGP, resolver.Keys = OpenPGP{Now: clockAt(verifiedAt)}, map[string]Keyring{"helm/helm": keyringOf(sharedEd25519())}
-	if proposal, _, err := (Planner{Files: helmFiles(t), Resolver: resolver}).Plan(t.Context(), grypePull()); !errors.Is(err, ErrHostedSignature) {
-		t.Fatalf("planned %+v, %v", proposal.Changes, err)
-	}
-}
-
 func TestProposalTextNamesTheKey(t *testing.T) {
 	t.Parallel()
 	proposal, _, err := Planner{Files: grypeFiles(t), Resolver: signedGrype(t, sharedEd25519()), Prefix: "agent/peephole/"}.Plan(t.Context(), grypePull())

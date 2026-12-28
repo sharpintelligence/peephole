@@ -26,7 +26,7 @@ peephole verifies a detached OpenPGP signature of a checksum file, or of the dow
 - Without keys for a repository nothing is verified: an OpenPGP signature means no fix, unless a Sigstore bundle is beside it, which then decides alone.
 - A verified signature is one more key. The sum must still be the one in the downloaded file and in GitHub's digest where GitHub has one.
 - The pull request names the fingerprint of the listed primary key and the repository it is listed for, and never the key's user ID.
-- Downloads outside GitHub are not covered: there a signature of any kind still means no fix ([ADR 0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)).
+- The same keys and the same accepted signatures count for a download outside GitHub, whose signatures are in the release of the repository that its host is listed for. Each checksum file beside such a download needs one, no signature of cosign is set aside, and [ADR 0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) says which other signatures mean no fix.
 
 ## Options considered
 

@@ -3,6 +3,7 @@ package uvlock_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -98,6 +99,17 @@ func hashOf(t *testing.T, line string) string {
 	return kind + hash[:len(otherHash)]
 }
 
+// sizeOf returns the part of a line that states the size of a file.
+func sizeOf(t *testing.T, line string) string {
+	t.Helper()
+	_, size, found := strings.Cut(line, ", size = ")
+	size, _, ended := strings.Cut(size, ",")
+	if !found || !ended {
+		t.Fatalf("no size is in %q", line)
+	}
+	return ", size = " + size
+}
+
 // withoutWheels takes the list of wheels out of the block of a package.
 func withoutWheels(t *testing.T, lock, name string) string {
 	t.Helper()
@@ -113,7 +125,8 @@ func sourceOf(source string) string {
 const fromIndex = `registry = "https://pypi.org/simple"`
 
 // attack is a lock file that somebody changed by hand. By default only glob
-// moves, and the change is made to the new file.
+// moves, and the change is made to the new file. What uv did before 0.14.0 is
+// in before014, where it differs from uv.
 type attack struct {
 	threat    string
 	name      string
@@ -125,6 +138,7 @@ type attack struct {
 	listed    []string
 	index     bool
 	uv        verdict
+	before014 verdict
 	fails     string
 	builds    string
 }
@@ -191,6 +205,19 @@ func attacks() []attack {
 			return swap(t, lock, found, line+"\n"+found)
 		}
 	}
+	changedContent := func(sized func(size int) string) func(*testing.T, string) string {
+		return func(t *testing.T, lock string) string {
+			t.Helper()
+			content := onlyElsewhere(t)[changedWheel]
+			sum := sha256.Sum256(content)
+			line := lineOf(t, lock, globWheel)
+			lock = inLine(globWheel, hashOf(t, line), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
+			if sized != nil {
+				lock = inLine(globWheel, sizeOf(t, line), sized(len(content)))(t, lock)
+			}
+			return swap(t, lock, globWheel, changedWheel)
+		}
+	}
 	without := func(part string) func(*testing.T, string) string {
 		return func(t *testing.T, lock string) string {
 			t.Helper()
@@ -203,18 +230,19 @@ func attacks() []attack {
 			return swap(t, lock, blockOf(t, lock, brace), blockOf(t, lockOf(t, attacked, moving(brace+" 2.1.0")...), brace))
 		}},
 		{threat: "T2", uv: accepts, name: "a wheel from another host", index: true, change: replace(globWheel, otherHost+"/packages/acme_example_glob-3.4.1-py3-none-any.whl")},
-		{threat: "T2", uv: accepts, name: "a changed wheel from another host, with its hash", index: true, change: func(t *testing.T, lock string) string {
-			t.Helper()
-			sum := sha256.Sum256(onlyElsewhere(t)[changedWheel])
-			lock = inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+hex.EncodeToString(sum[:]))(t, lock)
-			return swap(t, lock, globWheel, changedWheel)
-		}},
+		{threat: "T2", uv: accepts, name: "a changed wheel from another host, with its hash and its size", index: true, change: changedContent(func(size int) string { return fmt.Sprintf(", size = %d", size) })},
+		{threat: "T2", uv: onlyLocks, before014: accepts, fails: "Size mismatch", name: "a changed wheel from another host, with its hash and the size of the genuine one", index: true, change: changedContent(nil)},
+		{threat: "T2", uv: accepts, name: "a changed wheel from another host, with its hash and no size", problem: "not written as uv writes a file of pypi.org", change: changedContent(func(int) string { return "" })},
 		{threat: "T2", uv: onlyLocks, fails: "404 Not Found", name: "a wheel from another place of the same host", index: true, change: replace(globWheel, publicIndex+"/other/acme_example_glob-3.4.1-py3-none-any.whl")},
 		{threat: "T2", uv: onlyLocks, fails: "Hash mismatch", name: "a hash of other content", index: true, change: func(t *testing.T, lock string) string {
 			t.Helper()
 			return inLine(globWheel, hashOf(t, lineOf(t, lock, globWheel)), "sha256:"+otherHash)(t, lock)
 		}},
-		{threat: "T2", uv: accepts, name: "another size", index: true, change: inLine(globWheel, ", upload-time", "0, upload-time")},
+		{threat: "T2", uv: accepts, name: "a higher size", index: true, change: inLine(globWheel, ", upload-time", "0, upload-time")},
+		{threat: "T2", uv: onlyLocks, before014: accepts, fails: "Size mismatch", name: "a lower size", index: true, change: func(t *testing.T, lock string) string {
+			t.Helper()
+			return inLine(globWheel, sizeOf(t, lineOf(t, lock, globWheel)), ", size = 1")(t, lock)
+		}},
 		{threat: "T2", uv: accepts, name: "another upload time", index: true, change: inLine(globWheel, `upload-time = "2026-`, `upload-time = "2025-`)},
 		{threat: "T2", name: "a wheel without encryption", problem: "not written as uv writes a file of pypi.org", change: replace(globWheel, "http://pypi.org/packages/acme_example_glob-3.4.1-py3-none-any.whl")},
 		{threat: "T2", name: "a wheel named twice", problem: "is named twice", change: func(t *testing.T, lock string) string {
@@ -359,6 +387,9 @@ func TestHandChangedLockFiles(t *testing.T) {
 				return
 			}
 			got, built, err := verdictOf(t, newProject(t, attacked, allOut...).with(t, after))
+			if test.before014 != notAsked && olderUv(t, "0.14.0") {
+				test.uv, test.fails = test.before014, ""
+			}
 			if got != test.uv {
 				t.Errorf("uv %s the lock file, and the test says that it %s it: %v", got, test.uv, err)
 			}

@@ -15,6 +15,7 @@ import (
 const (
 	blockSize   = 1 << 24
 	dialTimeout = 2 * time.Second
+	pollInterval = 10 * time.Millisecond
 )
 
 func asError(failure syscall.Errno) error {
@@ -85,6 +86,11 @@ func main() {
 			}
 			blocks = append(blocks, block)
 		}
+	case "wait":
+		for err = os.ErrNotExist; errors.Is(err, os.ErrNotExist); time.Sleep(pollInterval) {
+			_, err = os.Stat(target)
+		}
+		fmt.Print("done")
 	case "spin":
 		for {
 			_ = action

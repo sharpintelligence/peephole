@@ -26,9 +26,9 @@ import (
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
-	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
@@ -91,6 +91,8 @@ type recorder struct {
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
 	scans      []Scan
+	packages   *packageRecorder
+	pypi       *pypi.Client
 	failures   []error
 }
 
@@ -113,7 +115,9 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 		}
 	}
 	r.modules = newModuleRecorder(origin, request.PrivateModules, r.moment, r.gap)
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves)
+	r.packages = r.newPackageRecorder()
+	r.pypi = pypi.NewClient(&http.Client{Transport: r.packages})
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves).WithPackages(r.pypi)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -277,9 +281,6 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions; write the case by hand")
 	}
-	if request.Policy.Names(request.Repository, facts.PyPI) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return uvlock.Reads(file.Path) }) {
-		return errors.New("it changes a uv.lock file, and capture cannot record what pypi.org said; write the case by hand")
-	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
@@ -334,9 +335,12 @@ func (r *recorder) recordScans(path string) error {
 }
 
 // missScans says that no scan is recorded, if an update needs one. Go modules
-// are looked up in the vulnerability database instead.
+// are looked up in the vulnerability database instead, and the packages of a
+// lock file on pypi.org.
 func (r *recorder) missScans(snapshot facts.Snapshot) {
-	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
+	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool {
+		return update.Datasource != facts.Go && update.Datasource != facts.PyPI
+	})
 	if len(r.scans) == 0 && needed {
 		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 	}
@@ -347,10 +351,11 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
+	packages := &pypi.Enricher{Client: r.pypi, Now: r.moment}
 	charts := &chartimage.Enricher{Files: r, Charts: r.sofar(), Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
 		PullRequests: r, Releases: r, Modules: r.modules.modules, Policy: r.policy, Ledger: r,
-		Enrichers: []controller.Enricher{r.modules.vulnerabilities, scanner, charts}, Logger: logger, Now: r.moment,
+		Enrichers: []controller.Enricher{r.modules.vulnerabilities, packages, scanner, charts}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
 	if err = errors.Join(slices.Concat(r.modules.failures, r.failures, []error{err})...); err != nil {
 		return view{}, err
@@ -455,6 +460,7 @@ func (r *recorder) write(directory string) error {
 	for path, content := range r.before {
 		contents[filepath.Join(BeforeName, filepath.FromSlash(path))] = []byte(content)
 	}
+	maps.Copy(contents, r.packages.files())
 	for name, content := range contents {
 		path := filepath.Join(directory, name)
 		if err := os.MkdirAll(filepath.Dir(path), caseDirectoryMode); err != nil {
@@ -557,16 +563,25 @@ func (r *recorder) resolveModule(ctx context.Context, update facts.Update, maxAg
 }
 
 // Resolve asks the registry and takes back what it can only have said later.
+// The answers of pypi.org are files of the case, and the packageRecorder has
+// taken back what was later before the resolver reads them.
 func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	if update.Datasource == facts.Go {
 		return r.resolveModule(ctx, update, maxAge)
 	}
+	r.packages.moves[update.Package] = update.NewVersion
 	release, err := r.resolver.Resolve(ctx, update, maxAge)
 	if err != nil {
 		r.failures = append(r.failures, err)
 		return release, err
 	}
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
+	if update.Datasource == facts.PyPI {
+		if release.Content == facts.ContentDiffers {
+			r.gap("the files pypi.org states for %s are not those the lock file names, and it does not say whether they were then; if they were, add them and the list of versions to %s", name, PyPIName)
+		}
+		return release, nil
+	}
 	if release.Content == facts.ContentDiffers {
 		r.gap("%s serves something else today than the change pins, and when that began is not known; add what it served then and when", name)
 	}

@@ -50,10 +50,9 @@ func (d Decision) WithObstacles(obstacles []review.Obstacle) Decision {
 // Broken is the decision for a change that peephole failed to examine. What
 // went wrong is in its log, because it can hold text of the change.
 func (p *Policy) Broken(subject facts.Subject, now time.Time) Decision {
-	return Decision{
-		Subject: subject, Outcome: Hold, CodeOutcome: Hold, PolicyVersion: p.digest, DecidedAt: now,
-		Reasons: []Reason{{Code: InternalError, Outcome: Hold, Detail: "peephole failed while it examined this pull request; its log has the details"}},
-	}
+	decision := p.Unexamined(subject, now)
+	decision.Reasons = []Reason{{Code: InternalError, Outcome: Hold, Detail: "peephole failed while it examined this pull request; its log has the details"}}
+	return decision
 }
 
 // WithChangedBase returns the decision for a change whose merge into the

@@ -213,15 +213,15 @@ func TestTagsThatCannotBeListed(t *testing.T) {
 		clock := now
 		resolver := upstream.New(registry.Client(), "https://"+registrytest.Host, func() time.Time { return clock })
 		release, err := resolver.Resolve(t.Context(), update, time.Hour)
-		if release.TagsListed || release.TagsUnlisted == "" || release.Availability != facts.Available || release.Content != facts.ContentMatches || (err != nil) != failed {
+		if release.TagsListed || release.TagsUnlisted == "" || release.Availability != facts.Available || release.Content != facts.ContentMatches || (err != nil) != failed || (release.ListFailure != "") != failed {
 			t.Errorf("%d: %+v, %v", status, release, err)
 		}
 		registry.Fail(registrytest.TagsPath, 0)
-		if again, err := resolver.Resolve(t.Context(), update, time.Hour); err != nil || again.TagsListed {
+		if again, err := resolver.Resolve(t.Context(), update, time.Hour); err != nil || again.TagsListed || (again.ListFailure != "") != failed {
 			t.Errorf("%d: asked again at once: %+v, %v", status, again, err)
 		}
 		clock = clock.Add(time.Hour)
-		if later, err := resolver.Resolve(t.Context(), update, time.Hour); err != nil || !later.TagsListed || len(later.Newer) != 1 {
+		if later, err := resolver.Resolve(t.Context(), update, time.Hour); err != nil || !later.TagsListed || len(later.Newer) != 1 || later.ListFailure != "" {
 			t.Errorf("%d: not asked again later: %+v, %v", status, later, err)
 		}
 	}

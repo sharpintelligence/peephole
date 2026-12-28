@@ -476,7 +476,8 @@ func (n NewerTag) SeenSince() time.Time {
 //
 // For a package of pypi.org all of this is about the version and not about the
 // files that one lock file names, except that ReturnedAt is also when one of
-// these files was there again after pypi.org had stopped to state it.
+// these files was there again after pypi.org had stopped to state it, and is
+// FirstSeenAt if pypi.org did not have the version when it was asked before.
 type Sightings struct {
 	FirstSeenAt    time.Time  `json:"first_seen_at"`
 	LastSeenAt     time.Time  `json:"last_seen_at,omitzero"`
@@ -526,7 +527,8 @@ func (r Release) OldestAnswer() time.Time {
 // time alone stands for the first time the content was known. None of these counts
 // before ReturnedAt: a version that the registry did not have after it first
 // served the content, or content that could not be pulled for a time, is known
-// again only from the first time it was seen back.
+// again only from the first time it was seen back. The same holds for a package
+// that pypi.org did not have before it was first seen there.
 // The soak keeps running when the version moves on to other content, but then
 // no longer from the date of the registry in ReceivedAt, which is about what
 // the tag serves now. It reports false until the content is confirmed, which

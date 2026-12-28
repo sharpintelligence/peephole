@@ -218,6 +218,33 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 	}
 }
 
+// TestAPackageThatWasMissingAtFirstSoaksFromItsFirstSighting has pypi.org not
+// know a version until peephole asked twice. The upload time is long before.
+func TestAPackageThatWasMissingAtFirstSoaksFromItsFirstSighting(t *testing.T) {
+	t.Parallel()
+
+	version := absentPackage(t)
+	version.gone()
+	for range 2 {
+		if got := version.poll(t); !strings.Contains(got.codes, string(policy.ReleaseMissing)) || got.codeOutcome == policy.Merge {
+			t.Fatalf("while it is missing: %+v", got)
+		}
+		version.aged(t, day)
+	}
+	version.back()
+	if got := version.poll(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
+		t.Fatalf("when it is there: %+v, want a soak that starts now", got)
+	}
+	if comment := version.gitHub.comments[101]; !strings.Contains(comment, "the registry did not have this version when peephole first asked for it; nothing before ") {
+		t.Errorf("the comment does not say why the soak starts now:\n%s", comment)
+	}
+	version.aged(t, 7*day)
+	version.back()
+	if got := version.poll(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+		t.Errorf("a soak after it was there: %+v", got)
+	}
+}
+
 // TestAnImageWhoseRegistryFailedKeepsItsSoak sees an image serve the pinned
 // content, then for most of a soak a registry that does not answer, and then
 // the content again. A failure says nothing about the version, and an honest

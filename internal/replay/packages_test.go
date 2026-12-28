@@ -141,29 +141,34 @@ func TestAnAnswerMayNameItsPackageAsThePublisherWritesIt(t *testing.T) {
 }
 
 // TestAPackageThatWasGoneSoaksFromItsReturn changes when the version was
-// missing and when it was back.
+// missing, when it was first there and when it was back.
 func TestAPackageThatWasGoneSoaksFromItsReturn(t *testing.T) {
 	t.Parallel()
 
 	const (
+		first   = "published, first_seen_at: 2026-05-10T10:00:00Z"
+		later   = "published, first_seen_at: 2026-05-16T10:00:00Z"
+		early   = "first_seen_at: 2026-05-09T08:00:00Z, last_seen_at: 2026-05-09T08:00:00Z"
 		back    = ", returned_at: 2026-05-19T08:00:00Z"
 		missing = "first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z"
 	)
 	passed, held := []policy.Code{policy.ReviewImpossible}, []policy.Code{policy.ReviewImpossible, policy.Soaking}
 	for name, test := range map[string]struct {
-		back, missing string
-		want          []policy.Code
+		first, back, missing string
+		want                 []policy.Code
 	}{
-		"back a day ago":        {back, missing, held},
-		"back at no time":       {"", missing, held},
-		"back a soak ago":       {", returned_at: 2026-05-12T09:00:00Z", "first_seen_at: 2026-05-11T08:00:00Z, last_seen_at: 2026-05-12T08:00:00Z", passed},
-		"missing before it all": {"", "first_seen_at: 2026-05-09T08:00:00Z, last_seen_at: 2026-05-09T08:00:00Z", passed},
+		"back a day ago":                     {first, back, missing, held},
+		"back at no time":                    {first, "", missing, held},
+		"back a soak ago":                    {first, ", returned_at: 2026-05-12T09:00:00Z", "first_seen_at: 2026-05-11T08:00:00Z, last_seen_at: 2026-05-12T08:00:00Z", passed},
+		"missing at first, there for a soak": {first, "", early, passed},
+		"missing at first, there for less":   {later, "", early, held},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			directory := copyCase(t, returnedPackage)
 			path := filepath.Join(directory, replay.CaseName)
+			edit(t, path, first, test.first)
 			edit(t, path, back, test.back)
 			edit(t, path, missing, test.missing)
 			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]

@@ -617,6 +617,10 @@ func whileServed(seen facts.Sightings) facts.Sightings {
 // files that the lock file names, each on its own. The files together are not
 // the content of the version, because another lock file names others of them.
 // Only the comparison with pypi.org says whether they are genuine.
+//
+// A version that pypi.org did not have before it was first seen there counts
+// as returned at that first sighting. The soak of other kinds starts there
+// anyway, but the upload time of a package can be from before the gap.
 func (g gatherer) addPackageSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
 	version := *update
@@ -638,6 +642,9 @@ func (g gatherer) addPackageSightings(ctx context.Context, update *facts.Update)
 	returned, err := g.ledger.FilesReturnedAt(ctx, version)
 	if returned.After(seen.ReturnedAt) {
 		seen.ReturnedAt = returned
+	}
+	if !seen.GoneAnswerAt.IsZero() && seen.ReturnedAt.Before(seen.FirstSeenAt) {
+		seen.ReturnedAt = seen.FirstSeenAt
 	}
 	release.Sightings = whileServed(seen)
 	return err

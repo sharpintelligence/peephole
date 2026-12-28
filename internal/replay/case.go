@@ -493,7 +493,12 @@ func (r Release) problems(found *problemList) {
 	if files, inFiles := recordedInFiles[r.Datasource]; inFiles {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
 		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
-		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
+		fields := "package, version, digest and sightings"
+		if r.Datasource == facts.GitHubReleases {
+			fields = "package, version and sightings"
+		}
+		found.require(r.Datasource != facts.GitHubReleases || r.Digest == "", "releases: %s cannot have a digest, because a workflow names a tool only by its version; what its release was made of belongs in sightings", r.Package)
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only %s can be set; the files in %s say the rest", r.Package, files.kind, fields, files.directory)
 		found.require(r.Datasource != facts.GitHubReleases || !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
 			return seen.Digest != facts.VersionMissing && !fileDigest.MatchString(seen.Digest)
 		}), "releases: a sighting of %s needs as digest the sha256 of the commit and the files of its release", r.Package)

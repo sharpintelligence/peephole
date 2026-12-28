@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -497,17 +498,16 @@ func (p *playback) seenBehind(name string) Release {
 }
 
 // unaskedActions lists what the case records below ActionsName and nothing
-// asked for. Only the repository of a tool has advisories of its own, so under
-// a policy without a rule for tools such a repository is left alone.
-func (p *playback) unaskedActions() []string {
+// asked for. Under a policy without a rule for tools the repository of a tool
+// is left alone.
+func (p *playback) unaskedActions(spared func(repository string) bool) []string {
 	var paths []string
 	for _, name := range slices.Sorted(maps.Keys(p.recorded.actions.repositories)) {
 		recorded := p.recorded.actions.repositories[name]
-		ofTool := recorded.Advisories != nil
-		if !ofTool || p.asksTools {
+		if p.asksTools || !p.recordsTool(recorded, spared) {
 			paths = append(paths, repositoryPath(name))
 		}
-		if ofTool && p.asksTools {
+		if p.asksTools && recorded.Advisories != nil {
 			paths = append(paths, ownAdvisoriesKey(name))
 		}
 		for _, commit := range slices.Sorted(maps.Keys(recorded.commits)) {
@@ -524,4 +524,17 @@ func (p *playback) unaskedActions() []string {
 		}
 	}
 	return unused
+}
+
+// recordsTool reports whether a repository is recorded as that of a tool. Its
+// own advisories alone do not show that: the policy or an entry of releases
+// has to name it too, unless the repository is spared.
+func (p *playback) recordsTool(recorded *actionRepository, spared func(repository string) bool) bool {
+	if recorded.Advisories == nil {
+		return false
+	}
+	_, named := p.rules.ToolSource(recorded.name)
+	return named || spared(recorded.name) || slices.ContainsFunc(p.recorded.Releases, func(release Release) bool {
+		return release.Datasource == facts.GitHubReleases && facts.GitHubReleases.SamePackage(release.Package, recorded.name)
+	})
 }

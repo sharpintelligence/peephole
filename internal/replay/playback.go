@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
@@ -32,6 +33,7 @@ var errNotRecorded = errors.New("not recorded in the case")
 // the case records of them has to be asked for.
 type playback struct {
 	recorded     *Case
+	rules        *policy.Policy
 	used         map[string]bool
 	missing      []string
 	ledger       map[facts.UpdateKey][]facts.LedgerEntry
@@ -73,7 +75,7 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 		problems = append(problems, p.unasked()...)
 	}
 	if p.asksActions {
-		problems = append(problems, p.unaskedActions()...)
+		problems = append(problems, p.unaskedActions(spared)...)
 	}
 	if p.asksPackages {
 		problems = append(problems, p.unaskedPackages()...)

@@ -137,9 +137,13 @@ func TestLoadRefusesWhatGitHubCouldNotHaveSaidAboutATool(t *testing.T) {
 		"advisory from later":      {answers("2025-11-03T09:00:00Z", afterTheCase), "advisories: GHSA-0000-0000-0005 has a date after as_of"},
 		"advisory withdrawn later": {answers(quillRange, "withdrawn_at: "+afterTheCase), "advisories: GHSA-0000-0000-0005 has a date after as_of"},
 		"sighting of a commit":     {replaced(replay.CaseName, "sightings:\n", "sightings:\n      - {digest: "+newQuill+", "+quillFirstSeen+", last_seen_at: 2026-05-03T08:00:00Z}\n"), "a sighting of " + quillTool + " needs as digest the sha256 of the commit and the files of its release"},
+		"digest of a tool": {
+			replaced(replay.CaseName, "    version: v3.1.7", "    version: v3.1.7\n    digest: sha256:d82490e96df52db4081c249345610f093a9ab0293f4cf3db6d2ea0f05ac483bc"),
+			"releases: " + quillTool + " cannot have a digest, because a workflow names a tool only by its version",
+		},
 		"tool that says what it serves": {
 			replaced(replay.CaseName, "    version: v3.1.7", "    version: v3.1.7\n    availability: available"),
-			quillTool + " is the release of a tool, so only package, version, digest and sightings can be set; the files in actions say the rest",
+			quillTool + " is the release of a tool, so only package, version and sightings can be set; the files in actions say the rest",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -203,6 +207,73 @@ func TestAPolicyWithoutARuleForToolsAsksNothingAboutThem(t *testing.T) {
 			}
 			if rehearsal.CodeOutcome() != policy.NeedsPerson || rehearsal.Offered || len(rehearsal.Unused) != 1 || len(rehearsal.Snapshot.Updates) != 0 {
 				t.Errorf("codes = %v, outcome = %s, unused = %+v, updates = %+v", rehearsal.Codes(), rehearsal.CodeOutcome(), rehearsal.Unused, rehearsal.Snapshot.Updates)
+			}
+		})
+	}
+}
+
+// TestOnlyTheRepositoryOfAToolMayGoUnasked replays cases with a repository that
+// nothing asks for under policies that allow actions and no tools. Advisories
+// in its file do not make it that of a tool.
+func TestOnlyTheRepositoryOfAToolMayGoUnasked(t *testing.T) {
+	t.Parallel()
+
+	const (
+		otherAnswers = "actions/acme-example/other/repository.yaml"
+		toolInput    = "input: quill-release, repository: " + quillTool
+	)
+	withoutRule := policyWith(t, toolRule, "datasources: [github-actions]")
+	withoutInput, err := policy.Parse([]byte(strings.NewReplacer(toolRule, "datasources: [github-actions]", toolInput, "input: quill-release, repository: acme-example/another").
+		Replace(string(readFile(t, filepath.Join(syntheticCases, replay.PolicyName))))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, named := withoutInput.ToolSource(quillTool); named {
+		t.Fatal("the policy still names the tool")
+	}
+	withoutEntry := func(t *testing.T, directory string) {
+		t.Helper()
+		path := filepath.Join(directory, replay.CaseName)
+		before, rest, _ := strings.Cut(string(readFile(t, path)), "\nreleases:\n")
+		_, after, found := strings.Cut(rest, "\nrelease_notes:")
+		if !found {
+			t.Fatal("the case has no releases before its release_notes")
+		}
+		write(t, path, before+"\nreleases: []\nrelease_notes:"+after)
+	}
+	for name, test := range map[string]struct {
+		rules       *policy.Policy
+		change      func(*testing.T, string)
+		otherPolicy bool
+		unasked     string
+	}{
+		"named by tool_inputs":                   {withoutRule, withoutEntry, false, ""},
+		"named by releases":                      {withoutInput, func(*testing.T, string) {}, false, ""},
+		"named by neither":                       {withoutInput, withoutEntry, false, quillAnswers},
+		"named by neither, under another policy": {withoutInput, withoutEntry, true, ""},
+		"one more with advisories":               {withoutRule, written(otherAnswers, "id: 9\ndefault_branch: main\nadvisories: []\n"), false, otherAnswers},
+		"one more without advisories":            {withoutRule, written(otherAnswers, "id: 9\ndefault_branch: main\n"), true, otherAnswers},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			recorded, err := replay.Load(t.Context(), changed(t, toolCase, test.change, cutFrom(replay.CaseName, notesOfTheCase)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearse := replay.Rehearse
+			if test.otherPolicy {
+				rehearse = replay.RehearseUnderAnotherPolicy
+			}
+			_, err = rehearse(t.Context(), recorded, test.rules)
+			if test.unasked == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if !errors.Is(err, replay.ErrCase) || !strings.HasSuffix(err.Error(), ": nothing asks for "+test.unasked) {
+				t.Errorf("error = %v, want only that nothing asks for %s", err, test.unasked)
 			}
 		})
 	}

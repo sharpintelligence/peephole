@@ -33,7 +33,7 @@ A repository, a commit, a file or an advisory list that is asked for and not rec
 
 Every repository that an entry of the advisory lists names needs an answer in the case: a `repository.yaml`, for which the number and the default branch are enough, or an entry of `private_sources`. Production asks which repository each of those names leads to, and being asked that counts as use.
 
-The release notes of such a repository stay in `release_notes`, and an entry there has to be a release that `repository.yaml` lists with the same date. An entry of `releases` for an action or a tool holds only what peephole remembered of the version: its sightings. For a tool the digest of a sighting is the one the ledger keeps: a SHA-256 of the commit and the files of the release. Under a policy without a rule for actions or tools in the repository, production asks nothing about them, so the directory and those entries are left alone. Under one without a rule for tools the same holds for the entries of tools and for a `repository.yaml` with `advisories`.
+The release notes of such a repository stay in `release_notes`, and an entry there has to be a release that `repository.yaml` lists with the same date. An entry of `releases` for an action or a tool holds only what peephole remembered of the version: its sightings. For a tool the digest of a sighting is the one the ledger keeps: a SHA-256 of the commit and the files of the release. Under a policy without a rule for actions or tools in the repository, production asks nothing about them, so the directory and those entries are left alone. Under one without a rule for tools the same holds for the entries of tools and for a `repository.yaml` with `advisories` whose repository the policy or such an entry names as that of a tool. A replay under another policy than the one of the case accepts one that neither names.
 
 So a replay shows what peephole concludes from these facts. It does not show how peephole gets them from GitHub: how a commit that only a fork has is told apart from one of the repository, how an annotated tag is followed, or how a repository is found to be public.
 
@@ -139,7 +139,7 @@ Pros:
 
 Cons:
 - The directory is named after actions, and some fields are only for one of the two.
-- Whether a `repository.yaml` is that of a tool shows only in its `advisories`.
+- A `repository.yaml` does not say by itself whether it is that of a tool. The policy or an entry of `releases` has to name it.
 
 ### K. A directory of its own for tools, with a decision record of its own
 

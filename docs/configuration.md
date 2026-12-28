@@ -271,7 +271,7 @@ rules:
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
 | `mise_tools` | Optional. Tools of `mise.toml` files, and the repository that releases each, see [below](#tools-of-mise) |
 | `dockerfile_args` | Optional. Arguments of Dockerfiles that are the version of a tool, and the repository that releases each, see [below](#tools-that-a-dockerfile-downloads) |
-| `module_sources` | Optional. Where the releases of Go modules are published whose path is not on `github.com`, see [below](#go-modules-on-other-hosts) |
+| `module_sources` | Optional. Where the releases of Go modules are published whose path is not on `github.com`, and the changelog files of modules on any host, see [below](#go-modules-on-other-hosts) |
 | `package_sources` | Optional. Where the releases of packages of pypi.org are published, see [below](#packages-of-pypiorg) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
@@ -287,7 +287,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 - [Tool versions](#tool-versions-passed-to-actions) are off until a rule names `github-releases` and `tool_inputs` lists the input. The package is the repository of the tool, such as `sigstore/cosign`. With such a rule peephole reads the workflows of the repository, so an action that moves in the same file is then refused with `not-allowed` unless a rule for `github-actions` allows it, where it was refused with `workflow-change` before. It needs a person either way. The kind `digest` never applies.
 - [Tools of mise](#tools-of-mise) are off until a rule names `github-releases` and `mise_tools` lists the tool. The package is the repository of the tool, and `paths` must cover both `mise.toml` and `mise.lock`. If a pull request moves the tool [in an input of an action as well](architecture.md#one-tool-in-several-places), the `paths` of one rule must cover the workflows, `mise.toml` and `mise.lock`. Two rules that each cover some of them give `not-allowed`. The kind `digest` never applies.
 - [Tools that a Dockerfile downloads](#tools-that-a-dockerfile-downloads) are off until a rule names `github-releases` and `dockerfile_args` lists the argument. The package is the repository of the tool, and `paths` must cover the Dockerfile. If the pull request moves the tool [in other places too](architecture.md#one-tool-in-several-places), the `paths` of one rule must cover all of these files. The kind `digest` never applies.
-- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules publishes no GitHub releases, or is not on `github.com` and [`module_sources`](#go-modules-on-other-hosts) does not name its repository, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
+- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules publishes no GitHub releases and has no [changelog file](#a-changelog-file-as-release-notes) that the policy names, or is not on `github.com` and [`module_sources`](#go-modules-on-other-hosts) does not name its repository, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - [Python lock files](architecture.md#python-lock-files) are off until a rule names `pypi`. Then the names and versions of the packages that move are sent to pypi.org; a package from another index is never asked about and needs a person. A pull request needs a rule for every package that moves, also if only other packages depend on it. `paths` is matched against the path of the lock file, such as `services/api/uv.lock`, and a package name counts in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same package. The kind `digest` never applies. With `reviews.enabled`, a pull request also needs a person if [`package_sources`](#packages-of-pypiorg) does not name the repository of each of these packages, or if one of them publishes no GitHub releases, and always if `github.api_url` is not github.com. peephole does not check that the packages install together, so a check in `required_checks` must install from the lock file and run the tests.
 
   ```yaml
@@ -304,7 +304,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 
 ### Release sources
 
-A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the repository on github.com with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do:
+A reviewer needs the release notes of every version between the old and the new one. For images on `ghcr.io`, peephole reads them from the repository on github.com with the same owner and name. For every other image, or to override that, name the repository. A new version needs one that publishes releases, on GitHub or on a [Forgejo server](#sources-on-a-forgejo-server), as these do, or one on GitHub with a [changelog file](#a-changelog-file-as-release-notes):
 
 ```yaml
 release_sources:
@@ -329,6 +329,7 @@ release_sources:
 | `repository` | `owner/name` of a public repository: on GitHub, or with `forgejo` on that server |
 | `forgejo` | Optional. The host of the [Forgejo server](#sources-on-a-forgejo-server) that has the repository, such as `codeberg.org`. Without it the repository is on GitHub. |
 | `image_tag`, `release_tag` | Where the version is in an image tag and in a release tag. Set both or neither. `{version}` stands for numbers with dots. `image_tag` may end in `*`. In `release_tag`, `{version_}` stands for numbers with underscores. `release_tag` also describes the git tags of the repository. |
+| `changelog` | Optional. The [changelog file](#a-changelog-file-as-release-notes) of a repository on GitHub, such as `docs/CHANGELOG.md`. The lines it gained are then the release notes, and releases are not read for a new version. |
 
 Without the patterns both tags must be the version itself, with or without a leading `v`.
 
@@ -336,7 +337,7 @@ With a `github.api_url` other than `https://api.github.com`, such as GitHub Ente
 
 The reviewer believes what these repositories publish, so peephole never takes a source from an image's labels, which whoever publishes the image can write. Check that the repository really belongs to the image. `serve` refuses to start when one is private or does not exist; `config validate` asks neither GitHub nor a Forgejo server. Changing the list voids open reviews and approvals when `serve` next starts. Holds stay.
 
-**A repository on GitHub that was renamed or moved is not read.** GitHub answers under the old name with the repository of the new one, and peephole compares the name in the answer with the one it asked for. If they differ in more than upper and lower case, every update of the image needs a person, with the reason `review-impossible` and a text that says that the source was renamed. This also holds for a rebuild that would need no release notes, and for an image on `ghcr.io` whose source comes from its name. `serve` starts with a warning for such an entry of the list. Check the new name and write it into `release_sources`. If somebody else has registered the old name again, GitHub answers with exactly that name and peephole does not notice it for a new version of an image. For a rebuild, the [git tags it remembers](runners.md#verdict) show it.
+**A repository on GitHub that was renamed or moved is not read.** GitHub answers under the old name with the repository of the new one, and peephole compares the name in the answer with the one it asked for. If they differ in more than upper and lower case, every update of the image needs a person, with the reason `review-impossible` and a text that says that the source was renamed. This also holds for a rebuild that would need no release notes, and for an image on `ghcr.io` whose source comes from its name. `serve` starts with a warning for such an entry of the list. Check the new name and write it into `release_sources`. If somebody else has registered the old name again, GitHub answers with exactly that name and peephole does not notice it for a new version of an image. For a rebuild, and for an image with a [changelog file](#a-changelog-file-as-release-notes), the [git tags it remembers](runners.md#verdict) show it.
 
 peephole looks for a release for every tag with a plain version in the range. Pre-releases are not listed. A tag such as `1.3` may also mean any `1.3.x`, so those releases are included. The update goes to a person, without a review, when
 
@@ -360,7 +361,42 @@ release_sources:
     release_tag: "REL_{version_}"
 ```
 
-A new version of these images still goes to a person, because there are no release notes for it.
+A new version of these images still goes to a person, because there are no release notes for it, unless the repository has a [changelog file](#a-changelog-file-as-release-notes) that you name.
+
+#### A changelog file as release notes
+
+Some projects tag their versions, publish no GitHub releases or only a few, and write what changed into a file of the repository. Name that file with `changelog`, in an entry of `release_sources` or of [`module_sources`](#go-modules-on-other-hosts):
+
+```yaml
+release_sources:
+  - {image: docker.io/acme/web, repository: acme/web, changelog: docs/CHANGELOG.md}
+module_sources:
+  - {module: github.com/jackc/pgx/v5, changelog: CHANGELOG.md}
+  - {module: go.example.org/kit, repository: acme/kit, changelog: CHANGELOG.md}
+```
+
+The path starts at the root of the repository, also for a module in a directory. It has at most 200 letters, digits, dots, hyphens, underscores and slashes. peephole never looks for such a file by itself, and `serve` does not check that it exists.
+
+**The release notes are the lines the file gained between the tag of the old version and the tag of the new one.** peephole compares the two texts and reads no headings. The reviewer gets these lines as one note, with both tags, and is told that lines from before are not shown. For a new version no release of the repository is read, also if it has some.
+
+The update goes to a person, without a review, when
+
+- a line of the older file was changed or removed, or lines were added in more than one place. That is so when a project corrects an older entry, and when it collects changes under a heading such as "Unreleased" that becomes the version: the changes were in the file before and would not be among the new lines,
+- no new line has text of its own. A line counts only if it has a letter, names none of these versions and was not in the older file. So a release that only puts the heading of the version above entries from before needs a person, and so does one whose whole entry is a single line that names the version,
+- the new lines do not name every version the update brings: the new one, and each one in between that has a plain tag. `1.2.3` is named by `v1.2.3` or `[1.2.3]`, not by `1.2.30`, `1.2.3-rc1` or the start of a range such as `1.2.3...1.2.4`,
+- the file is the same at both tags, is missing at one of them, or is not a text file in UTF-8,
+- the file has more than 512 KiB, or the new lines more than 32 KiB,
+- the old or the new version has no tag of its own, or has two, with and without a `v`, that point to different things,
+- an image tag such as `1.3` can mean a `1.3.1` that has a tag,
+- or for the reasons that apply to every source: a version that exists only with a suffix, a repository that is private.
+
+That the versions are named shows that somebody wrote about each of them. It does not show that the lines are complete, and it shows less for a short version: `16` also stands in `2026-05-16` or `#16`. If a release adds its heading and one more line above entries that were in the file before, a reviewer sees only the heading and that line. So name a file only if the project really keeps it.
+
+**Both git tags must stay what they were.** Which lines are new depends on the tag of the old version as much as on that of the new one. So peephole remembers what each of the two pointed to when it first compared the file there, for images and for modules, and compares that [whenever it looks at the tags of a rebuild](runners.md#verdict). If one points elsewhere or is gone, every update of the image or module that begins at that version, ends at it or passes it needs a person, with the reason `source-tag-moved`. A tag that moved before peephole first used it is not noticed.
+
+A new digest under the same tag is judged as without `changelog`. If the path is a link to another file of the repository, that file is read.
+
+It is not supported for repositories on a Forgejo server, for [tools](#tool-versions-passed-to-actions), for actions and for packages of pypi.org.
 
 #### Sources on a Forgejo server
 
@@ -546,14 +582,17 @@ module_sources:
 
 | Field | Meaning |
 | --- | --- |
-| `module` | The full path of a module, as `go.mod` has it. No pattern. The major version at the end, `/v2` or on `gopkg.in` `.v3`, does not matter, and each path without it can be listed once. A path on `github.com` is refused, because it names its repository itself. |
-| `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the module |
-| `release_tag` | Optional. The release tag of this one module, with `{version}` once for the version without its `v`. Leave it out for the root of a repository. |
+| `module` | The full path of a module, as `go.mod` has it. No pattern. The major version at the end, `/v2` or on `gopkg.in` `.v3`, does not matter, and each path without it can be listed once. A path on `github.com` names its repository itself, so its entry has `changelog` and nothing else. |
+| `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the module. Not for a path on `github.com`. |
+| `release_tag` | Optional. The release tag of this one module, with `{version}` once for the version without its `v`. Leave it out for the root of a repository. Not for a path on `github.com`. |
+| `changelog` | Optional. The [changelog file](#a-changelog-file-as-release-notes) whose new lines are the release notes of this one module |
 
 What an entry covers depends on `release_tag`:
 
 - **Without `release_tag`, `module` is the root of the repository.** The entry covers the module there and every module below it, in every major version. The tags are the ones the go command reads: `v1.2.3` for the root, and `sub/v1.2.3` for a module in the directory `sub`. On `gopkg.in` an entry covers no module below it.
 - **With `release_tag`, the entry covers only this module**, in every major version, and the tag is used as you wrote it. No directory is put in front of it.
+
+**`changelog` counts only for the module the entry names**, in every major version, also if the entry covers modules below it. Those have versions of their own, so they need their releases or an entry with a file: on another host one with `release_tag`, and on `github.com` one with the path of that module.
 
 peephole does not check that `module` is a module. An entry without `release_tag` for a host or a namespace, such as `example.org` or `example.org/x`, covers everything below it.
 
@@ -575,7 +614,7 @@ With `release_tag`, the git tag that peephole [remembers](architecture.md#go-mod
 
 An entry says where release notes are looked for, and peephole remembers [which repository is behind the name](architecture.md#go-modules), also if reviews are off. The module still needs a rule that names `go`, and the update goes to a person for the [same reasons](architecture.md#go-modules) as one of a module on `github.com`. In particular:
 
-- **A repository that publishes no GitHub releases does not help.** Nearly all modules under `golang.org/x` are in such repositories: their versions have tags and no releases. Their updates still end with `review-impossible`.
+- **A repository that publishes no GitHub releases helps only with a `changelog` file.** Nearly all modules under `golang.org/x` are in repositories with neither: their versions have tags and nothing else. Their updates still end with `review-impossible`.
 - The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry. If another repository takes over the name, they go to a person with the reason `repository-replaced`.
 - The repository must be on GitHub, and `github.api_url` must be github.com. Repositories on a Forgejo server are not supported for modules.
 

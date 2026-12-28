@@ -24,7 +24,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 13
+	QuestionsVersion = 14
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -50,12 +50,16 @@ type FileDiff struct {
 	Patch string `json:"patch"`
 }
 
-// ReleaseNote is what upstream wrote about one release.
+// ReleaseNote is what upstream wrote about one release. With a File it is the
+// lines that this file of the repository gained from the tag From to the tag
+// Version, which can be about several releases, and nothing else of the file.
 type ReleaseNote struct {
 	Package string `json:"package"`
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	Text    string `json:"text"`
+	From    string `json:"from,omitempty"`
+	File    string `json:"file,omitempty"`
 }
 
 // More says that the paragraph of a line goes on before or after it and is not
@@ -485,6 +489,7 @@ type promptData struct {
 	Diff       string
 	Notes      string
 	Mentions   string
+	Changelog  bool
 	OtherLines string
 	NotShown   string
 	Cut        bool
@@ -569,6 +574,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		data.Incomplete = append(data.Incomplete, "the list of updates: "+sectionCut)
 	}
 	data.Update, data.Diff, data.Notes, data.Mentions = update, texts[DiffSection], texts[NotesSection], texts[MentionsSection]
+	data.Changelog = slices.ContainsFunc(material.ReleaseNotes, func(note ReleaseNote) bool { return note.File != "" })
 	data.Missing, _ = fit(missing.String())
 	data.Rebuilt = describeNumbered(imageNoun, material.Rebuilt)
 	data.Unbuilt = describeNumbered(moduleNoun, material.Unbuilt)
@@ -988,7 +994,11 @@ func describeNotes(material Material) string {
 }
 
 func describeNote(note ReleaseNote) string {
-	return fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, note.Version, note.URL, note.Text)
+	about := note.Version
+	if note.File != "" {
+		about = fmt.Sprintf("%s to %s, lines added to %s", note.From, note.Version, note.File)
+	}
+	return fmt.Sprintf("%s %s\nsource: %s\n%s\n\n", note.Package, about, note.URL, note.Text)
 }
 
 func readable(text string) string {

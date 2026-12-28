@@ -1,0 +1,9 @@
+{
+  "type": "symlink",
+  "path": "scripts/dtc/include-prefixes/arm",
+  "encoding": null,
+  "size": 26,
+  "content": null,
+  "target": "../../../arch/arm/boot/dts",
+  "html_url": "https://github.com/torvalds/linux/blob/5260836abb7056beed3f3f0d0e4262c11f36f0d0/scripts/dtc/include-prefixes/arm"
+}

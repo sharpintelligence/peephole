@@ -143,9 +143,6 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 		return d.Policy.PackageSource(update.Package)
 	}
 	if update.Datasource == facts.Go {
-		if source, named := moduleSource(update.Package); named {
-			return source, true
-		}
 		return d.Policy.ModuleSource(update.Package)
 	}
 	if update.Datasource != facts.Container {
@@ -175,7 +172,8 @@ func registrySource(image string) (policy.ReleaseSource, bool) {
 
 // usedTags are the git tags that something about an update rests on. With
 // rebuilt they prove that its image is a rebuild of the same version, and
-// otherwise the release notes of a Go module or a package were read under them.
+// otherwise the release notes of a Go module or a package were read under them,
+// or a changelog file was compared at them.
 type usedTags struct {
 	proofs  []store.TagProof
 	rebuilt bool
@@ -306,11 +304,13 @@ func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Up
 	return "", nil
 }
 
-// addVersionNotes adds the notes of the releases between two versions. For a
+// addVersionNotes adds the notes of the releases between two versions, or for a
+// source with a changelog file the lines that this file gained. For a
 // Go module or a package of pypi.org it returns the git tags of those releases:
 // nothing else ties the notes to the content that the checksum database or
 // pypi.org vouches for, so a tag must stay what it was when its notes were
-// first read.
+// first read. For a changelog file it returns the tags it was compared at,
+// whatever the update is.
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, material *review.Material) ([]store.TagProof, error) {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
@@ -329,6 +329,9 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, source po
 	for _, version := range upstream.onlySuffixed {
 		material.Miss(review.NotesSection, onlySuffixed, update.Package+" "+version)
 	}
+	if comparesChangelog(update, source) {
+		return d.addChangelog(ctx, repository, source, update, upstream.releases, before, after, material)
+	}
 	if len(upstream.releases) > maxNotesPerUpdate {
 		miss(notesTooMany)
 		return nil, nil
@@ -343,11 +346,23 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, source po
 	if !tiedByTags(update) {
 		return nil, nil
 	}
+	return proofsOf(source, read), nil
+}
+
+func proofsOf(source policy.ReleaseSource, tags []github.Tag) []store.TagProof {
 	var proofs []store.TagProof
-	for _, tag := range read {
+	for _, tag := range tags {
 		proofs = append(proofs, store.TagProof{Repository: source.Key(), Tag: tag.Name, Object: tag.Object})
 	}
-	return proofs, nil
+	return proofs
+}
+
+// comparesChangelog reports whether the release notes of an update are the
+// lines that the changelog file of its source gained. New content under the same
+// tag has no other version whose file could be compared, so for that the
+// releases count in any case.
+func comparesChangelog(update facts.Update, source policy.ReleaseSource) bool {
+	return source.Changelog != "" && !onlyDigest(update)
 }
 
 // tiedByTags reports whether the git tags under which the release notes of an
@@ -367,7 +382,7 @@ func (d *Desk) addNamedRelease(ctx context.Context, repository string, source po
 			return err
 		}
 		if published != nil {
-			addNote(material, update, *published)
+			addNote(material, noteOf(update, *published))
 			return nil
 		}
 	}
@@ -551,7 +566,7 @@ func (d *Desk) addReleases(ctx context.Context, repository string, source policy
 		}
 		newest = newest || isWanted || isLonger(candidate)
 		read = append(read, tag)
-		addNote(material, update, *published)
+		addNote(material, noteOf(update, *published))
 	}
 	return read, newest, nil
 }
@@ -571,21 +586,27 @@ func (u upstream) releaseOf(ctx context.Context, tags []github.Tag) (*github.Rel
 	return nil, github.Tag{}, nil
 }
 
-func addNote(material *review.Material, update facts.Update, published github.Release) {
-	name := update.Package + " " + published.Tag
-	text := review.Visible(published.Body)
-	if strings.TrimSpace(text) == "" {
+func noteOf(update facts.Update, published github.Release) review.ReleaseNote {
+	return review.ReleaseNote{Package: update.Package, Version: published.Tag, URL: published.URL, Text: published.Body}
+}
+
+// addNote adds a note as far as there is room for it. All of its text is from
+// strangers.
+func addNote(material *review.Material, note review.ReleaseNote) {
+	name := note.Package + " " + note.Version
+	for _, text := range []*string{&note.Package, &note.Version, &note.From, &note.File, &note.URL, &note.Text} {
+		*text = review.Visible(*text)
+	}
+	if strings.TrimSpace(note.Text) == "" {
 		material.Miss(review.NotesSection, notesEmpty, name)
 	}
 	used := 0
-	for _, note := range material.ReleaseNotes {
-		used += len(note.Text)
+	for _, known := range material.ReleaseNotes {
+		used += len(known.Text)
 	}
-	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(text) > limit {
+	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(note.Text) > limit {
 		material.Miss(review.NotesSection, notesCut, name)
-		text = review.Cut(text, limit)
+		note.Text = review.Cut(note.Text, limit)
 	}
-	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
-		Package: review.Visible(update.Package), Version: review.Visible(published.Tag), URL: review.Visible(published.URL), Text: text,
-	})
+	material.ReleaseNotes = append(material.ReleaseNotes, note)
 }

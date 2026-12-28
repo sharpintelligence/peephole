@@ -350,19 +350,29 @@ func TestTheMarkOfSourcesStopsTheBuildBefore(t *testing.T) {
 	}
 }
 
-func TestTheMeaningOfASnapshotKeepsEveryKind(t *testing.T) {
+func TestTheMeaningOfAColumnKeepsEveryKind(t *testing.T) {
 	t.Parallel()
 
 	_, databaseURL := storetest.OpenWithURL(t)
-	var meaning string
-	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `
-		SELECT coalesce(col_description('heads'::regclass, attnum), '') FROM pg_attribute
-		WHERE attrelid = 'heads'::regclass AND attname = 'snapshot'`).Scan(&meaning); err != nil {
-		t.Fatal(err)
-	}
-	for _, kind := range []string{"inside", "apart_from", "other_suffix", "tool_input", "locked_files", "inputs-repeat-defaults", "defaults-narrowed"} {
-		if !strings.Contains(meaning, kind) {
-			t.Errorf("heads.snapshot says nothing about %s: %q", kind, meaning)
+	pool := storetest.Pool(t, databaseURL)
+	for _, column := range []struct {
+		table, name string
+		kinds       []string
+	}{
+		{"heads", "snapshot", []string{"inside", "apart_from", "other_suffix", "tool_input", "locked_files", "inputs-repeat-defaults", "defaults-narrowed"}},
+		{"reviews", "material", []string{"other_lines", "unbuilt", "heading", "level", "title", "release_notes with file", "from"}},
+		{"git_tag_proofs", "object", []string{"rebuild", "Go module", "package of pypi.org", "changelog file"}},
+	} {
+		var meaning string
+		if err := pool.QueryRow(t.Context(), `
+			SELECT coalesce(col_description($1::regclass, attnum), '') FROM pg_attribute
+			WHERE attrelid = $1::regclass AND attname = $2`, column.table, column.name).Scan(&meaning); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range column.kinds {
+			if !strings.Contains(meaning, kind) {
+				t.Errorf("%s.%s says nothing about %s: %q", column.table, column.name, kind, meaning)
+			}
 		}
 	}
 }

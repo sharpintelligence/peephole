@@ -1,0 +1,19 @@
+diff --git a/go.mod b/go.mod
+index 838cae2..6df5076 100644
+--- a/go.mod
++++ b/go.mod
+@@ -2,4 +2,4 @@ module github.com/acme/ledger
+ 
+ go 1.24
+ 
+-require github.com/acme-example/tally v1.6.1
++require github.com/acme-example/tally v1.7.0
+diff --git a/go.sum b/go.sum
+index 8f8f59a..94d490b 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,2 +1,2 @@
+-github.com/acme-example/tally v1.6.1 h1:po6Vse7pxKBcRET4B8/QNMzHyMbsVh7B/avlcdck1oI=
+-github.com/acme-example/tally v1.6.1/go.mod h1:oCYq30lazLhxfKxU7qnsZnfYMh3ERslP/mM2XUn/y3U=
++github.com/acme-example/tally v1.7.0 h1:v90yhKOWqKM34DUeO71dxPY5nodxcbYCLj+BKDl/g8g=
++github.com/acme-example/tally v1.7.0/go.mod h1:oCYq30lazLhxfKxU7qnsZnfYMh3ERslP/mM2XUn/y3U=

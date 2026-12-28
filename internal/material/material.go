@@ -45,6 +45,7 @@ type GitHub interface {
 	Archive(ctx context.Context, repository, sha string) ([]byte, error)
 	Release(ctx context.Context, credentialRepository, upstream, tag string) (github.Release, error)
 	Tags(ctx context.Context, credentialRepository, upstream, prefix string) ([]github.Tag, error)
+	File(ctx context.Context, credentialRepository, upstream, object, path string) (github.File, error)
 	BranchHead(ctx context.Context, repository, branch string) (string, error)
 	Tree(ctx context.Context, repository, commit string) ([]github.TreeEntry, error)
 	Blob(ctx context.Context, repository, sha string) ([]byte, error)
@@ -99,9 +100,9 @@ type Desk struct {
 //
 // The repository is searched again whenever the base branch moved, before a
 // review is handed out and before an approval counts. The git tags that prove
-// a version, or under which the release notes of a Go module were read, are
-// compared with their first use at the same moments, so not while an approved
-// change soaks. The decision is usable even with an error.
+// a version, under which release notes were read or between which a changelog
+// file was compared, are compared with their first use at the same moments, so
+// not while an approved change soaks. The decision is usable even with an error.
 func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
 	awaits := decision.AwaitsReview()
 	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, awaits)

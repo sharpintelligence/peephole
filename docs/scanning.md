@@ -150,6 +150,11 @@ Plan about 4 GB of disk for the database, another 4 GB while it is updated, and 
 
 If a scan fails with `database-outdated`, the database is missing, damaged or older than `advisories.max_database_age`. If the last update failed, the worker's log says why, for example `no space left on device`.
 
+The worker logs JSON lines to standard error, so `docker logs` shows them. Look there for:
+
+- `vulnerability database not updated`, a warning. The update of the database failed. Scans go on with the one the worker has, which `built` dates, until it is older than `advisories.max_database_age`. Then they fail with `database-outdated`, so fix what `error` names before that.
+- `scan failed`, a warning. `failure` is the reason peephole gets, and `error` has the details. For `scanner-failed` that is usually what Syft or Grype printed, shortened in the middle if it is long. If a `scanner-failed` entry says `signal: killed`, the system ended the tool, most likely because it needed more memory than the container may use. Warnings of the tool after that are not the reason.
+
 The worker needs HTTPS to the internet, and access to peephole. It downloads images itself, refuses private addresses, checks every byte against the digest and gives Syft a local copy. Still, block its access to everything else in your network: treat it as a machine that may be taken over by an image.
 
 ### What a stolen scan token can do

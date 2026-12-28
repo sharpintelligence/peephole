@@ -1,0 +1,32 @@
+{
+  "info": {
+    "name": "Acme.Example_Spelt",
+    "version": "1.0.0",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "digests": {
+        "sha256": "9da2563d902937768ed7569558d5ab8d92076e47692f260f965fa4387045dacd"
+      },
+      "filename": "Acme.Example_Spelt-1.0.0.tar.gz",
+      "packagetype": "sdist",
+      "size": 1140,
+      "upload_time_iso_8601": "2026-01-14T10:00:00.000000Z",
+      "url": "https://files.pythonhosted.org/packages/Acme.Example_Spelt-1.0.0.tar.gz",
+      "yanked": false
+    },
+    {
+      "digests": {
+        "sha256": "930179ed511a047010e6d28b09a2eda7f5e6013f5085486493dc86416eae899f"
+      },
+      "filename": "Acme.Example_Spelt-1.0.0-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "size": 937,
+      "upload_time_iso_8601": "2026-01-14T10:00:00.000000Z",
+      "url": "https://files.pythonhosted.org/packages/Acme.Example_Spelt-1.0.0-py3-none-any.whl",
+      "yanked": false
+    }
+  ],
+  "vulnerabilities": []
+}

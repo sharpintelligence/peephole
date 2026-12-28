@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -99,23 +100,18 @@ func TestAHoldStaysWithoutRememberedTags(t *testing.T) {
 func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	t.Parallel()
 
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	storetest.Offer(t, database, storetest.Snapshot(7))
-	for _, statement := range []string{
-		`DROP TABLE git_tag_proofs, listed_lines, listed_tags, merge_answers, merge_requests`,
-		`ALTER TABLE soak_ledger DROP COLUMN returned_at`,
-		`DROP FUNCTION refuse_merge_log_change, check_merge_request`,
-		`ALTER TABLE reviews DROP COLUMN tags_remembered`,
-		`ALTER TABLE review_claims DROP COLUMN part, DROP COLUMN parts, DROP COLUMN report`,
-		`ALTER TABLE verdicts DROP COLUMN token_ids`,
-	} {
-		if _, err := pool.Exec(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
+	const newestMigrationWithoutProofs = 6
+	subject := storetest.Snapshot(7).Subject
+	database, pool := upgradedFrom(t, newestMigrationWithoutProofs,
+		fmt.Sprintf(`INSERT INTO pull_requests (repository, number, title, url, author_id, author_login) VALUES ('%s', %d, 'Update web', 'https://github.example/7', 4242, 'update-bot[bot]')`, subject.Repository, subject.Number),
+		fmt.Sprintf(`INSERT INTO heads (pull_request_id, head_sha, base_branch, snapshot, collected_at) SELECT id, '%s', '%s', '{}', now() FROM pull_requests`, subject.HeadSHA, subject.BaseBranch),
+		`INSERT INTO reviews (pull_request_id, head_sha, base_branch, pushed_at, material) SELECT pull_request_id, head_sha, base_branch, now(), '{}' FROM heads`,
+	)
+	var state string
+	if err := pool.QueryRow(t.Context(), `SELECT state FROM reviews`).Scan(&state); err != nil || state != "void" {
+		t.Errorf("the review from before is %q, %v", state, err)
 	}
-	migrateAgainFrom(t, database, pool, 7)
-	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), storetest.Snapshot(7).Subject, true); err != nil || !state.Missing {
+	if state, err := database.SetOffered(t.Context(), storetest.Lease(t, database), subject, true); err != nil || !state.Missing {
 		t.Errorf("review state = %+v, %v", state, err)
 	}
 }

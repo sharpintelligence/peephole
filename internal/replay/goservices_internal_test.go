@@ -2,6 +2,7 @@ package replay
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -105,6 +106,52 @@ func TestTheServicesAnswerOnlyWithWhatTheCaseRecords(t *testing.T) {
 				t.Errorf("used = %v, missing = %v", answers.used, answers.missing)
 			}
 		})
+	}
+}
+
+func TestTheServicesAnswerNotFoundOrNothingWhereTheCaseSaysSo(t *testing.T) {
+	t.Parallel()
+
+	for address, path := range map[string]string{
+		serviceScheme + proxyHost + "/" + recordedModule + "/@v/v1.4.4.info":   "go/proxy/" + recordedModule + "/@v/v1.4.4.info",
+		serviceScheme + vulnerabilityHost + "/ID/GO-0000-0002.json":            "go/vulnerabilities/ID/GO-0000-0002.json",
+		serviceScheme + checksumHost + "/lookup/github.com/!acme/quill@v1.4.4": "go/sums/github.com/!acme/quill@v1.4.4",
+		"https://pypi.org/pypi/" + recordedPackage + "/3.4.2/json":             "pypi/releases/" + recordedPackage + "/3.4.2.json",
+		"https://pypi.org/simple/acme-example-brace/":                          "pypi/index/acme-example-brace.json",
+	} {
+		for _, found := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s not found %t", path, found), func(t *testing.T) {
+				t.Parallel()
+
+				answers := recordedServices()
+				if found {
+					answers.recorded.NotFound = []string{path}
+				} else {
+					answers.recorded.NoAnswer = []string{path}
+				}
+				if err := answers.recorded.checkAbsences(); err != nil {
+					t.Fatal(err)
+				}
+				clients, err := newGoClients(answers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, err := clients.vulnerabilities.HTTP.Do(request)
+				if err == nil {
+					defer func() { _ = response.Body.Close() }()
+				}
+				if found && (err != nil || response.StatusCode != http.StatusNotFound) || !found && !errors.Is(err, errNoAnswer) {
+					t.Errorf("answer = %+v, %v", response, err)
+				}
+				if !answers.used[path] || len(answers.missing) != 0 {
+					t.Errorf("used = %v, missing = %v", answers.used, answers.missing)
+				}
+			})
+		}
 	}
 }
 

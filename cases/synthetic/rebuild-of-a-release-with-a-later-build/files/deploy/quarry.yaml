@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quarry
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quarry
+  template:
+    metadata:
+      labels:
+        app: quarry
+    spec:
+      containers:
+        - name: quarry
+          image: ghcr.io/acme-example/quarry:v0.9.1-alpine3.22-r2@sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530

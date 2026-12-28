@@ -14,6 +14,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/usage"
 )
@@ -168,6 +169,38 @@ func onlyHashes(name string, updates []facts.Update) bool {
 	return path.Base(name) == checksumsFile && slices.ContainsFunc(updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
 }
 
+// withoutOtherModules leaves out the lines of a go.sum file that name an updated
+// module only as a part of the path or the version of another one. Those hold
+// nothing but a version and a hash of the other module, which go.mod need not
+// list. A line stays if it names an update that is no module. The second result is false for a file
+// with a line that the go command does not write: that is searched like any other.
+func withoutOtherModules(lines []string, named namedLines, updates []facts.Update) (namedLines, bool) {
+	modules := map[string]bool{}
+	var others []facts.Update
+	for _, update := range updates {
+		if update.Datasource == facts.Go {
+			modules[update.Package] = true
+		} else {
+			others = append(others, update)
+		}
+	}
+	otherwise := needlesFor(others)
+	own := slices.Clone(named)
+	for index, line := range lines {
+		if index == len(lines)-1 && line == "" {
+			break
+		}
+		path, valid := gomodule.ModuleOfChecksum(line)
+		if !valid {
+			return named, false
+		}
+		if !modules[path] && otherwise.namedIn([]string{strings.ToLower(line)})[0] <= unrelated {
+			own[index] = unrelated
+		}
+	}
+	return own, true
+}
+
 // inFile is what one file says about the updates.
 type inFile struct {
 	leftBehind []review.Obstacle
@@ -233,6 +266,10 @@ func search(material *review.Material, name string, content []byte, wanted needl
 	}
 	lines := strings.Split(string(content), "\n")
 	named := wanted.namedIn(strings.Split(lowered, "\n"))
+	sums := false
+	if onlyHashes(name, updates) {
+		named, sums = withoutOtherModules(lines, named, updates)
+	}
 	level := besideAPin
 	if !changed {
 		level = named.relevance()
@@ -259,6 +296,10 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		material.Miss(review.MentionsSection, mentionsLineTooLong, name)
 	}
 	found.relevance = level
+	if sums {
+		found.lines, found.paragraphs = named.alone(name, lines, onlyNamedByWord), named.alone(name, lines, unrelated)
+		return found
+	}
 	chosen := chooseLines(material, name, lines, named, changed)
 	if change.IsWorkflow(name) {
 		chosen = inPlace(content, chosen)
@@ -274,7 +315,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		paragraphs = inPlace(content, paragraphs)
 	}
 	mention := func(index int) review.Mention {
-		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.at(index), Title: titles.besides(index)}
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.levelAt(index) > 0, Level: titles.levelAt(index), Title: titles.besides(index)}
 		_, line.Setting = slices.BinarySearch(settings, index)
 		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
 			line.Text, line.More.Within = clip(line.Text), true
@@ -319,7 +360,7 @@ func blocksOf(lines []string) []block {
 
 // paragraphsWith returns the lines of every paragraph in which something is
 // named, each with the paragraph before it, which often introduces a list, and
-// the nearest heading above both, in order. It also returns where a paragraph
+// the headings above both, in order. It also returns where a paragraph
 // goes on that is too long to show.
 func (n needles) paragraphsWith(lines []string, named namedLines, titles headings) (shown []int, goesOn map[int]review.More) {
 	blocks := blocksOf(lines)
@@ -349,9 +390,11 @@ func (n needles) paragraphsWith(lines []string, named namedLines, titles heading
 		if first > around.first {
 			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
 		}
-		if title := titles.above(first); title >= next && title < first {
-			goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
-			show(title, title)
+		for _, title := range titles.above(first) {
+			if title >= next {
+				goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
+				show(title, title)
+			}
 		}
 		show(first, last)
 	}

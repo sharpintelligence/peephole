@@ -1,11 +1,14 @@
 package anchore_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +24,8 @@ import (
 const (
 	updateProblem = "unable to update vulnerability database: no space left on device"
 	statusProblem = "database does not exist"
+	syftProblem   = "could not determine source: unexpected EOF"
+	grypeProblem  = "failed to load vulnerability db"
 
 	debianInventory = `{"artifacts": [{"id": "1", "name": "openssl", "version": "3.0", "type": "deb", "foundBy": "dpkg"}], "distro": {"id": "debian"}, "source": {}, "descriptor": {}, "schema": {}}`
 	cleanDebian     = `{"descriptor": {"db": {"providers": {"kev": {}}}}, "matches": [], "distro": {"name": "debian"}}`
@@ -47,43 +52,48 @@ func newTools(t *testing.T, files map[string]string) tools {
 	made.syft = made.script(t, "syft", `
 case "$1" in
 version) cat "$ANSWERS/syft-version" ;;
-scan) env > "$ANSWERS/syft-environment"; test -f "$ANSWERS/inventory" || { echo "cannot read image" >&2; exit 1; }; cp "$ANSWERS/inventory" "${5#syft-json=}" ;;
+scan) env > "$ANSWERS/syft-environment"; test -f "$ANSWERS/inventory" || { echo "`+syftProblem+`" >&2; exit 1; }; cp "$ANSWERS/inventory" "${last#syft-json=}" ;;
 esac`)
 	made.grype = made.script(t, "grype", `
 case "$1 $2" in
 "version --output") cat "$ANSWERS/grype-version" ;;
-"db update") test -f "$ANSWERS/update" || { test "$3" = --quiet || echo "`+updateProblem+`" >&2; exit 1; } ;;
+"db update") test -f "$ANSWERS/update" || { echo "`+updateProblem+`" >&2; exit 1; } ;;
 "db status") test -f "$ANSWERS/status" || { echo "`+statusProblem+`" >&2; exit 1; }; cat "$ANSWERS/status" ;;
-*) env > "$ANSWERS/environment"; case "$1" in *probe.json) cp "$ANSWERS/probe" "$6"; cp "${1#sbom:}" "$ANSWERS/probed" ;; *) cp "$ANSWERS/matches" "$6" ;; esac ;;
+*)
+	env > "$ANSWERS/environment"
+	case "$1" in *probe.json) answer=probe; cp "${1#sbom:}" "$ANSWERS/probed" ;; *) answer=matches ;; esac
+	test -f "$ANSWERS/$answer" || { echo "`+grypeProblem+`" >&2; exit 1; }
+	cp "$ANSWERS/$answer" "$last" ;;
 esac`)
 	return made
 }
 
+// script writes a tool that prints no error with --quiet, like Syft and Grype.
 func (m tools) script(t *testing.T, name, text string) string {
 	t.Helper()
 	path := filepath.Join(m.directory, name)
-	content := "#!/bin/sh\nset -e\nANSWERS='" + m.directory + "'\n" + text + "\n"
+	content := "#!/bin/sh\nset -e\nANSWERS='" + m.directory + "'\nfor last in \"$@\"; do test \"$last\" != --quiet || exec 2>/dev/null; done\n" + text + "\n"
 	programtest.Write(t, path, content)
 	return path
 }
 
 func (m tools) scanner() *anchore.Scanner {
-	return &anchore.Scanner{Syft: m.syft, Grype: m.grype, DatabaseDirectory: m.directory}
+	return &anchore.Scanner{Syft: m.syft, Grype: m.grype, DatabaseDirectory: m.directory, Logger: slog.New(slog.DiscardHandler)}
 }
 
 func TestNewNamesTheVersions(t *testing.T) {
 	t.Parallel()
 
 	made := newTools(t, map[string]string{"syft-version": `{"version": "1.2.3"}`, "grype-version": `{"version": "4.5.6"}`})
-	scanner, err := anchore.New(t.Context(), made.syft, made.grype, made.directory)
+	scanner, err := anchore.New(t.Context(), made.syft, made.grype, made.directory, slog.New(slog.DiscardHandler))
 	if err != nil || scanner.Name() != "syft 1.2.3, grype 4.5.6" {
 		t.Errorf("scanner = %+v, error = %v", scanner, err)
 	}
 	silent := newTools(t, map[string]string{"syft-version": `{}`})
-	if _, err := anchore.New(t.Context(), silent.syft, silent.grype, silent.directory); err == nil {
+	if _, err := anchore.New(t.Context(), silent.syft, silent.grype, silent.directory, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("a tool without a version was accepted")
 	}
-	if _, err := anchore.New(t.Context(), filepath.Join(made.directory, "missing"), made.grype, made.directory); err == nil {
+	if _, err := anchore.New(t.Context(), filepath.Join(made.directory, "missing"), made.grype, made.directory, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("a missing tool was accepted")
 	}
 }
@@ -141,6 +151,100 @@ func TestPrepareSaysWhyTheUpdateFailed(t *testing.T) {
 					t.Fatalf("error = %q, want %q in this order", err, test.want)
 				}
 				rest = after
+			}
+		})
+	}
+}
+
+func TestPrepareWarnsOfAFailedUpdate(t *testing.T) {
+	t.Parallel()
+
+	built := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	status := `{"built": "2026-05-02T00:00:00Z", "valid": true}`
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  []string
+	}{
+		"updated":      {map[string]string{"update": "", "status": status}, nil},
+		"update fails": {map[string]string{"status": status}, []string{`"level":"WARN"`, `"built":"2026-05-02T00:00:00Z"`, updateProblem}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var logs bytes.Buffer
+			scanner := newTools(t, test.files).scanner()
+			scanner.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			if got, err := scanner.Prepare(t.Context(), built); err != nil || !got.Equal(built) {
+				t.Fatalf("built %v, error %v, want %v", got, err, built)
+			}
+			if test.want == nil && logs.Len() > 0 {
+				t.Errorf("log = %s, want nothing", logs.String())
+			}
+			for _, part := range test.want {
+				if !strings.Contains(logs.String(), part) {
+					t.Errorf("log = %s, want %s", logs.String(), part)
+				}
+			}
+		})
+	}
+}
+
+func TestScanSaysWhyAToolFailed(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"syft":           {nil, "syft: exit status 1: " + syftProblem},
+		"grype":          {map[string]string{"inventory": debianInventory}, "grype: exit status 1: " + grypeProblem},
+		"grype, probing": {map[string]string{"inventory": debianInventory, "matches": cleanDebian}, "grype: exit status 1: " + grypeProblem},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := newTools(t, test.files).scanner().Scan(t.Context(), "layout", t.TempDir()); err == nil || err.Error() != test.want {
+				t.Errorf("error = %v, want %s", err, test.want)
+			}
+		})
+	}
+}
+
+func TestScanKeepsTheStartAndTheEndOfWhatAToolPrints(t *testing.T) {
+	t.Parallel()
+
+	const filler = "0123456789abcde"
+	for name, test := range map[string]struct {
+		lines int
+		cut   bool
+	}{
+		"short":        {1, false},
+		"just fits":    {190, false},
+		"does not fit": {200, true},
+		"endless":      {20000, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			made := newTools(t, nil)
+			made.syft = made.script(t, "noisy", `
+echo "first line" >&2
+yes `+filler+` | head -n `+strconv.Itoa(test.lines)+` >&2
+echo "last line" >&2
+exit 1`)
+			_, err := made.scanner().Scan(t.Context(), "layout", t.TempDir())
+			if err == nil {
+				t.Fatal("no error")
+			}
+			message := err.Error()
+			if !strings.HasPrefix(message, "noisy: exit status 1: first line\n"+filler) || !strings.HasSuffix(message, filler+"\nlast line") {
+				t.Errorf("error = %s", message)
+			}
+			if strings.Contains(message, " [...] ") != test.cut || len(message) > 3200 {
+				t.Errorf("%d bytes, want cut %t", len(message), test.cut)
+			}
+			if !test.cut && strings.Count(message, filler) != test.lines {
+				t.Errorf("%d lines, want %d", strings.Count(message, filler), test.lines)
 			}
 		})
 	}

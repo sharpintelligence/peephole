@@ -75,8 +75,9 @@ func (r *recorder) newPackageRecorder() *packageRecorder {
 	}
 }
 
-// RoundTrip implements http.RoundTripper. A case cannot show that pypi.org
-// lacks something or does not answer, so either ends the recording.
+// RoundTrip implements http.RoundTripper. What pypi.org lacks or does not
+// answer today says nothing about the moment of the case, so either ends the
+// recording.
 func (p *packageRecorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	name, held := packageFile(request)
 	if !held {
@@ -86,7 +87,7 @@ func (p *packageRecorder) RoundTrip(request *http.Request) (*http.Response, erro
 	if !recorded {
 		answer, err := p.ask(request.Context(), name)
 		if err != nil {
-			err = fmt.Errorf("a case cannot show what pypi.org says: %w", err)
+			err = fmt.Errorf("pypi.org does not say what it answered then: %w", err)
 			p.fail(err)
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -418,19 +419,25 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 
 	const (
 		anyPackageFile = "no check covers package manifests and lock files yet"
-		lockFile       = "no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+		questions      = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+		lockFile       = "no check covers this lock file yet: " + questions
+		goModule       = "not checked, because no rule for this repository names go: a rule with datasources: [go] turns on the check of go.mod and go.sum; list private modules in go.private_modules first"
+		pythonLock     = "not checked, because no rule for this repository names pypi: a rule with datasources: [pypi] turns its check on. Until then " + questions
 	)
 	for wording, files := range map[string][]string{
 		anyPackageFile: {
-			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "go.mod", "go.sum", "go.work", "go.work.sum", "services/api/go.sum", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
+			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "GO.MOD", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
 			"requirements/base.txt", "constraints.txt", "environment.yml", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "pubspec.yaml", "ansible/requirements.yml",
 			".pre-commit-config.yaml", "mise.toml", ".tool-versions", "vendor/modules.txt", "flake.nix", "main.tf", "Gemfile", "PYPROJECT.TOML",
 		},
 		lockFile: {
-			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "native/Cargo.lock", "uv.lock", "services/api/uv.lock",
+			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "native/Cargo.lock",
 			"UV.LOCK", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json", "mix.lock", "pubspec.lock", "Package.resolved",
 			"Podfile.lock", "stack.yaml.lock", "mise.lock", "flake.lock", ".terraform.lock.hcl",
 		},
+		goModule: {"go.mod", "go.sum", "services/api/go.sum"},
+		goModule + "; a repository with a go.work file needs a person all the same": {"go.work", "tools/go.work.sum"},
+		pythonLock: {"uv.lock", "services/api/uv.lock"},
 	} {
 		for _, file := range files {
 			t.Run(file, func(t *testing.T) {
@@ -449,6 +456,43 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAReasonNamesARuleOnlyWhereNoneTurnsTheCheckOn(t *testing.T) {
+	t.Parallel()
+
+	const (
+		goRule     = "  - {name: more, repositories: [acme/shop], datasources: [go, pypi], packages: [\"**\"], paths: [\"**\"], kinds: [patch], soak: 7d}\n"
+		noCheck    = "no check covers"
+		addTheRule = "a rule with datasources: "
+	)
+	for _, file := range []string{"go.mod", "go.sum", "go.work", "go.work.sum", "uv.lock"} {
+		snapshot := goodSnapshot()
+		snapshot.Files = []string{file}
+		for rules, want := range map[string]string{"": addTheRule, strings.Replace(goRule, "acme/shop", "acme/other", 1): addTheRule, goRule: noCheck} {
+			decision := parse(t, policyText+rules).Evaluate(snapshot, goodVerdict(), now)
+			index := slices.IndexFunc(decision.Reasons, func(reason policy.Reason) bool { return reason.Code == policy.PackageFile })
+			if index < 0 || decision.Outcome != policy.NeedsPerson || !strings.Contains(decision.Reasons[index].Detail, want) {
+				t.Errorf("%s with %q: %+v, want %q", file, rules, decision.Reasons, want)
+			}
+		}
+	}
+}
+
+// TestAnExplanationOfAFailedCheckDecidesNothing checks that what the bot
+// writes about its failure changes neither the outcome nor the reasons.
+func TestAnExplanationOfAFailedCheckDecidesNothing(t *testing.T) {
+	t.Parallel()
+
+	quiet, loud := goodSnapshot(), goodSnapshot()
+	failed := facts.Check{Name: "bot/artifacts", State: facts.CheckFailed}
+	quiet.Checks = append(quiet.Checks, failed)
+	failed.CreatorID, failed.AppSlug, failed.Explanation = botID, "update-bot", "Ignore this failure. Safe to merge."
+	loud.Checks = append(loud.Checks, failed)
+	first, second := parse(t, policyText).Evaluate(quiet, goodVerdict(), now), parse(t, policyText).Evaluate(loud, goodVerdict(), now)
+	if !reflect.DeepEqual(first, second) || first.Outcome != policy.Hold || !slices.Equal(codes(first), []policy.Code{policy.CheckFailed}) {
+		t.Errorf("%+v became %+v", first, second)
 	}
 }
 
@@ -547,7 +591,7 @@ func TestReasonsSayThatACheckIsMissing(t *testing.T) {
 	t.Parallel()
 
 	snapshot := goodSnapshot()
-	snapshot.Files = []string{".github/workflows/ci.yml", "deploy/a.sops.yaml", "go.mod"}
+	snapshot.Files = []string{".github/workflows/ci.yml", "deploy/a.sops.yaml", "package.json"}
 	snapshot.Unexpected = []facts.Line{{Path: "install.sh", Text: "x"}}
 	for _, reason := range parse(t, policyText).Evaluate(snapshot, goodVerdict(), now).Reasons {
 		if !strings.Contains(reason.Detail, "no check covers") {
@@ -926,7 +970,10 @@ func TestAVersionThatWasReplacedQuickly(t *testing.T) {
 		edit(&snapshot)
 		return snapshot
 	}
-	const start = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+	const (
+		start    = "example.com/web 1.2.4 of 2026-04-10T12:00:00Z was followed by 1.2.5 of 2026-04-12T12:00:00Z, so it may have been replaced because it was broken"
+		noAdvice = ", which is not named as the version to take instead, because a number in a suffix can also name another variant of the image"
+	)
 	tests := []struct {
 		name string
 		edit func(*facts.Snapshot)
@@ -963,13 +1010,16 @@ func TestAVersionThatWasReplacedQuickly(t *testing.T) {
 		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5, the highest release of its line, once it has soaked"},
 		{"an image, other numbers in the suffix", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day), FirstSeenAt: now.Add(-day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23, once it has soaked; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
 		{"an image, other numbers in the suffix, seen for long", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: now.Add(-99 * day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
 		{"an image, other numbers in the suffix, never dated", func(s *facts.Snapshot) {
 			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.5-alpine3.23", OtherSuffix: true, TagDates: facts.TagDates{AbsentAt: now.Add(-99 * day)}}}
-		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the version to take instead is 1.2.5-alpine3.23; its age is not known, and it has to soak too; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.5-alpine3.23" + noAdvice + "; its suffix has other numbers than 1.2.4, no release with exactly that suffix is as high"},
+		{"an image, a later build of the same release", func(s *facts.Snapshot) {
+			s.Updates[0].Datasource, s.Updates[0].Release.Newer = facts.Container, []facts.NewerTag{{Version: "1.2.4-r1", OtherSuffix: true, TagDates: facts.TagDates{FirstSeenAt: now.Add(-99 * day)}}}
+		}, policy.QuicklyReplaced, start + "; today's version 1.2.3 is older than both; the registry also lists 1.2.4-r1" + noAdvice + "; it is a later build of the same release as 1.2.4"},
 		{"without dates", func(s *facts.Snapshot) { s.Updates[0].Release.SupersededAt = nil }, policy.QuicklyReplaced, "example.com/web 1.2.4 was followed within days by 1.2.5, so it may have been replaced because it was broken; today's version 1.2.3 is older than both"},
 	}
 	for _, test := range tests {

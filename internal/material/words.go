@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
 )
 
 const (
@@ -147,6 +148,18 @@ func (n namedLines) relevance() relevance {
 		highest = max(highest, level)
 	}
 	return highest
+}
+
+// alone returns the lines that name an update by more than a level, without any
+// line around them.
+func (n namedLines) alone(name string, lines []string, level relevance) []review.Mention {
+	var found []review.Mention
+	for index, line := range lines {
+		if n[index] > level {
+			found = append(found, review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(line)})
+		}
+	}
+	return found
 }
 
 // namedIn does not look closer at a line that has something and is too long to

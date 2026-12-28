@@ -1,6 +1,9 @@
 package version
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // ShowsMove reports whether the tags leave nothing newer than current in its
 // line, although current has two numbers.
@@ -30,4 +33,23 @@ func ShowedMoveBefore(current, tag string) bool {
 	}
 	numbers := strings.TrimSuffix(strings.TrimLeft(current, marks), own.suffix)
 	return strings.HasPrefix(strings.TrimLeft(tag, marks), numbers+dot) || standsBehindVersion(current, own.suffix, tag)
+}
+
+// ShowsMoveInOneReading is what ShowsMove reports, found by reading the list once for all of its tags.
+func ShowsMoveInOneReading(current string, tags []string) bool {
+	own, _, found := lineOf(current)
+	return found && own.count == fewestComponents && movingIn(tags).has(current, own.suffix)
+}
+
+// LongerReleaseBefore is the rule that compared content only with a tag of
+// exactly one number more. Where it named a tag, LongerRelease must name the same.
+func LongerReleaseBefore(current string, tags []string) string {
+	own, from, found := lineOf(current)
+	if !found || own.count != fewestComponents || slices.ContainsFunc(tags, func(tag string) bool { return standsBehindVersion(current, own.suffix, tag) }) {
+		return ""
+	}
+	if longer := highestFirst(above(own.longer(from), from, tags)); len(longer) > 0 {
+		return longer[0]
+	}
+	return ""
 }

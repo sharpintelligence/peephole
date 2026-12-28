@@ -2,6 +2,7 @@ package change
 
 import (
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -11,10 +12,20 @@ const (
 	onlyYAMLBreaks = carriageReturn + "\u0085\u2028\u2029"
 )
 
+var dockerfileName = regexp.MustCompile(`^(?:(?:Dockerfile|Containerfile)(?:\..+)?|.+\.Dockerfile)$`)
+
 // IsYAML reports whether a file is YAML by its name.
 func IsYAML(filePath string) bool {
 	extension := path.Ext(filePath)
 	return extension == ".yaml" || extension == ".yml"
+}
+
+// IsDockerfile reports whether a file is a Dockerfile by its name, which is
+// Dockerfile or Containerfile, either of them with a dot and more behind it,
+// or something with .Dockerfile behind it. A name that IsYAML knows, such as
+// Dockerfile.yaml, is not one.
+func IsDockerfile(filePath string) bool {
+	return !IsYAML(filePath) && dockerfileName.MatchString(path.Base(filePath))
 }
 
 // LinesAgree reports whether the YAML parser counts the lines of a file as

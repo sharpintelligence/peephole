@@ -27,6 +27,10 @@ const (
 	fileName       = "uv.lock"
 	registrySource = `source = { registry = "https://pypi.org/simple" }`
 	wheelSuffix    = ".whl"
+
+	nameSeparator    = "-"
+	fileSeparators   = "-_."
+	versionSeparator = "-"
 )
 
 // File is a file that a block names, as the lock file writes it.
@@ -349,18 +353,17 @@ func fileProblems(name, oldVersion string, old []File, newVersion string, next [
 // tagsOf returns what follows the name and the version in the file name of
 // each wheel, such as cp313-cp313-win_amd64.whl.
 func tagsOf(name, release string, files []File) (tags, problems []string) {
-	prefix := strings.ReplaceAll(name, "-", "_") + "-" + release + "-"
 	urls := map[string]bool{}
 	for _, file := range files {
 		named := file.URL[strings.LastIndexByte(file.URL, '/')+1:]
-		switch found, isWheel := strings.CutPrefix(named, prefix); {
+		switch found, isWheel := afterNameAndVersion(named, name, release); {
 		case file.URL == "":
 			problems = append(problems, "a file is not written as uv writes a file of pypi.org")
 		case urls[file.URL]:
 			problems = append(problems, file.URL+" is named twice")
 		case !file.Wheel:
 		case !isWheel || !strings.HasSuffix(found, wheelSuffix):
-			problems = append(problems, fmt.Sprintf("the wheel %s is not named %s and its tags", named, prefix))
+			problems = append(problems, fmt.Sprintf("the wheel %s is not named %s-%s- and its tags, with the name in any case and any of - _ . between its words", named, strings.ReplaceAll(name, nameSeparator, "_"), release))
 		case slices.Contains(tags, found):
 			problems = append(problems, "two wheels are for "+strings.TrimSuffix(found, wheelSuffix))
 		default:
@@ -369,4 +372,35 @@ func tagsOf(name, release string, files []File) (tags, problems []string) {
 		urls[file.URL] = true
 	}
 	return tags, problems
+}
+
+// afterNameAndVersion returns what follows the name of a package, a hyphen,
+// a version and another hyphen at the start of a file name. The name may be
+// written in any case, and with any run of hyphens, underscores and dots where
+// the lock file writes a hyphen, which are the spellings pypi.org takes for
+// one project. The version has to be written as the lock file writes it.
+func afterNameAndVersion(named, name, release string) (rest string, found bool) {
+	rest = named
+	for index := range len(name) {
+		if name[index] == nameSeparator[0] {
+			separated := strings.TrimLeft(rest, fileSeparators)
+			if separated == rest {
+				return "", false
+			}
+			rest = separated
+			continue
+		}
+		if rest == "" || lowerASCII(rest[0]) != name[index] {
+			return "", false
+		}
+		rest = rest[1:]
+	}
+	return strings.CutPrefix(rest, versionSeparator+release+versionSeparator)
+}
+
+func lowerASCII(letter byte) byte {
+	if letter >= 'A' && letter <= 'Z' {
+		return letter + 'a' - 'A'
+	}
+	return letter
 }

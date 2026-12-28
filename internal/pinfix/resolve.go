@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -54,7 +55,7 @@ type KeySignatures interface {
 // Resolver works out the checksums that belong to the new version. Hosts
 // names, by host, the projects that publish their downloads outside GitHub.
 // Keys holds, by GitHub repository in lowercase, the OpenPGP keys that sign
-// the checksum files of a project's releases.
+// the checksum files of a project's releases. Now tells how old a release is.
 type Resolver struct {
 	Releases   Releases
 	Downloads  Downloads
@@ -62,6 +63,7 @@ type Resolver struct {
 	OpenPGP    KeySignatures
 	Hosts      map[string]Host
 	Keys       map[string]Keyring
+	Now        func() time.Time
 }
 
 // Evidence is where the new SHA-256 of one pin comes from. Signer is nil if
@@ -138,7 +140,7 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 		return Evidence{}, err
 	}
 	if !strings.EqualFold(previous.Repository, download.Repository) {
-		return Evidence{}, fmt.Errorf("the download moved from %s to %s", previous.Repository, download.Repository)
+		return Evidence{}, refuse("the download moved from %s to %s", previous.Repository, download.Repository)
 	}
 	if err := r.oldSumBelongs(ctx, credentialRepository, pin.Sum, previous, releases); err != nil {
 		return Evidence{}, err
@@ -148,24 +150,27 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 		return Evidence{}, err
 	}
 	asset, found := findAsset(release.Assets, download.Asset)
-	if !found {
-		return Evidence{}, fmt.Errorf("release %s of %s has no file %s", download.Tag, download.Repository, download.Asset)
-	}
 	sources, err := FindSources(release.Assets, download.Asset)
+	if !found {
+		err = refuse("release %s of %s has no file %s", download.Tag, download.Repository, download.Asset)
+	}
 	if err != nil {
-		return Evidence{}, err
+		return Evidence{}, r.notYet(ctx, credentialRepository, pin.Sum, previous, download, releases, err)
 	}
 	keys, listed := r.Keys[strings.ToLower(download.Repository)]
 	switch {
 	case listed && len(sources.Signatures) == 0:
-		return Evidence{}, fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
+		err = fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
 	case !listed && sources.Bundle == nil && len(sources.Signatures) > 0:
-		return Evidence{}, fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
-	case !listed:
-		sources.Signatures = nil
+		err = fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
+	default:
+		err = r.signedAsBefore(ctx, credentialRepository, previous, sources, releases)
 	}
-	if err := r.signedAsBefore(ctx, credentialRepository, previous, sources, releases); err != nil {
-		return Evidence{}, err
+	if err != nil {
+		return Evidence{}, r.notYet(ctx, credentialRepository, pin.Sum, previous, download, releases, err)
+	}
+	if !listed {
+		sources.Signatures = nil
 	}
 	file, err := r.Downloads.Fetch(ctx, sources.Checksums.URL, maxChecksumFileBytes)
 	if err != nil {
@@ -223,10 +228,10 @@ func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string
 		return Evidence{}, err
 	}
 	if previousHost != file.host {
-		return Evidence{}, fmt.Errorf("the download moved from %s to %s", previousHost, file.host)
+		return Evidence{}, refuse("the download moved from %s to %s", previousHost, file.host)
 	}
 	if stale.From == stale.To || !strings.Contains(pin.URL, stale.To) || strings.ReplaceAll(pin.URL, stale.To, stale.From) != pin.Previous {
-		return Evidence{}, fmt.Errorf("%s differs from the old address by more than %s", pin.URL, stale.Variable)
+		return Evidence{}, refuse("%s differs from the old address by more than %s", pin.URL, stale.Variable)
 	}
 	current, before := Download{Repository: file.project.Repository, Asset: file.name}, Download{Repository: file.project.Repository, Asset: previousName}
 	if current.Tag, err = file.project.tagFor(stale.To); err != nil {
@@ -387,7 +392,7 @@ func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum s
 	}
 	asset, found := findAsset(release.Assets, previous.Asset)
 	if !found {
-		return fmt.Errorf("release %s of %s has no file %s", previous.Tag, previous.Repository, previous.Asset)
+		return refuse("release %s of %s has no file %s", previous.Tag, previous.Repository, previous.Asset)
 	}
 	if asset.Digest != "" {
 		if asset.Digest != digestPrefix+sum {
@@ -407,6 +412,62 @@ func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum s
 		return fmt.Errorf("%w: the pinned sum is not the one %s lists for %s", ErrMismatch, sources.Checksums.Name, previous.Asset)
 	}
 	return nil
+}
+
+// notYet returns cause, which says why a download, its checksum file or the
+// signature of that file was not found in its release, or ErrNotUploaded in its
+// place if the file is likely to follow: the release has no such file, it is
+// younger than RetryAfter, and the old release makes the file likely. For a
+// download or a checksum file it does if the pinned sum is in its one checksum
+// file, and for a signature if its one checksum file has one of that kind. A
+// project that never publishes such a file is not waited for.
+func (r Resolver) notYet(ctx context.Context, credentialRepository, sum string, previous, download Download, releases map[Download]github.Release, cause error) error {
+	release, err := r.release(ctx, credentialRepository, download, releases)
+	if err != nil {
+		return err
+	}
+	before, err := r.release(ctx, credentialRepository, previous, releases)
+	if err != nil {
+		return err
+	}
+	_, uploaded := findAsset(release.Assets, download.Asset)
+	files, _ := checksumFiles(release.Assets, download.Asset)
+	known, own := checksumFiles(before.Assets, previous.Asset)
+	if len(files) > 1 || len(known) != 1 || release.PublishedAt == nil || r.Now().Sub(*release.PublishedAt) >= RetryAfter {
+		return cause
+	}
+	if uploaded && len(files) == 1 {
+		if !lacksSignature(release.Assets, files[0].Name, before.Assets, known[0].Name) {
+			return cause
+		}
+		return fmt.Errorf("%w: %s", ErrNotUploaded, cause.Error())
+	}
+	content, err := r.Downloads.Fetch(ctx, known[0].URL, maxChecksumFileBytes)
+	switch {
+	case Transient(err):
+		return fmt.Errorf("download %s of release %s: %w", known[0].Name, previous.Tag, err)
+	case err != nil:
+		return cause
+	}
+	if listed, err := SumFor(content, previous.Asset, own); err != nil || listed != sum {
+		return cause
+	}
+	return fmt.Errorf("%w: %s", ErrNotUploaded, cause.Error())
+}
+
+// lacksSignature reports whether the old checksum file has a Sigstore bundle or
+// an OpenPGP signature beside it and the new one has none of that kind.
+func lacksSignature(assets []github.Asset, name string, before []github.Asset, previous string) bool {
+	return slices.ContainsFunc([][]string{bundleSuffixes, openPGPSuffixes}, func(kind []string) bool {
+		return hasBeside(before, previous, kind) && !hasBeside(assets, name, kind)
+	})
+}
+
+func hasBeside(assets []github.Asset, name string, suffixes []string) bool {
+	return slices.ContainsFunc(suffixes, func(suffix string) bool {
+		_, found := findAsset(assets, name+suffix)
+		return found
+	})
 }
 
 // signedAsBefore refuses a checksum file without a signature when the
@@ -457,11 +518,14 @@ func (r Resolver) release(ctx context.Context, credentialRepository string, down
 		return release, nil
 	}
 	release, err := r.Releases.Release(ctx, credentialRepository, download.Repository, download.Tag)
+	if errors.Is(err, github.ErrNotFound) {
+		return github.Release{}, judgementError{cause: err}
+	}
 	if err != nil {
 		return github.Release{}, err
 	}
 	if release.Draft || release.Tag != download.Tag {
-		return github.Release{}, fmt.Errorf("%s has no published release %s", download.Repository, download.Tag)
+		return github.Release{}, refuse("%s has no published release %s", download.Repository, download.Tag)
 	}
 	releases[key] = release
 	return release, nil

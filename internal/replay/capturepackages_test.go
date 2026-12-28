@@ -161,7 +161,7 @@ func TestCaptureRefusesWhatPyPIDoesNotSay(t *testing.T) {
 			t.Parallel()
 
 			_, output, err := captureLock(t, test.prepare, nil)
-			if !errors.Is(err, replay.ErrCapture) || !strings.Contains(err.Error(), "a case cannot show what pypi.org says") || !strings.Contains(err.Error(), test.want) {
+			if !errors.Is(err, replay.ErrCapture) || !strings.Contains(err.Error(), "pypi.org does not say what it answered then") || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("error = %v, want %q", err, test.want)
 			}
 			if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
@@ -182,8 +182,12 @@ func TestCaptureAsksPyPINothingWithoutARuleForIt(t *testing.T) {
 	if asked, files := index.Requests(), filesBelow(t, output, replay.PyPIName); len(asked) != 0 || len(files) != 0 {
 		t.Errorf("asked for %v, recorded %v", asked, files)
 	}
-	if !slices.ContainsFunc(recorded.Gaps, func(gap string) bool { return strings.HasPrefix(gap, "no image scan") }) {
-		t.Errorf("gaps = %q", recorded.Gaps)
+	rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasGap(recorded, "no image scan") || len(rehearsal.Snapshot.Updates) != 0 || slices.Contains(rehearsal.Codes(), policy.AdvisoriesUnscanned) {
+		t.Errorf("gaps = %q, updates = %+v, codes = %v", recorded.Gaps, rehearsal.Snapshot.Updates, rehearsal.Codes())
 	}
 }
 

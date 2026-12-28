@@ -1,0 +1,30 @@
+{
+  "info": {
+    "name": "sklern",
+    "version": "0.0.5",
+    "yanked": false
+  },
+  "urls": [
+    {
+      "url": "https://files.pythonhosted.org/packages/9d/26/d9462d96a4b7bd1738bb5ad7a629727444ec2d993c21b0209688aa5f0757/sklern-0.0.5-py3-none-any.whl",
+      "packagetype": "bdist_wheel",
+      "size": 6125,
+      "upload_time_iso_8601": "2026-04-10T03:53:10.077135Z",
+      "yanked": false,
+      "digests": {
+        "sha256": "c95401b5aef60087f7d619561172e796596863ac245056cd90ec960204164acb"
+      }
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c4/ea/a53526f974014e36e3e00da3da6335c627d5b5aae6ebe2537fc40d86f6ac/sklern-0.0.5.tar.gz",
+      "packagetype": "sdist",
+      "size": 5869,
+      "upload_time_iso_8601": "2026-04-10T03:53:11.565863Z",
+      "yanked": false,
+      "digests": {
+        "sha256": "b5270a0130039856f61e4823e3c18e34d9e409af9eb13deaf2669a1e90a4b4d4"
+      }
+    }
+  ],
+  "vulnerabilities": []
+}

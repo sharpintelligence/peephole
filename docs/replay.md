@@ -29,7 +29,7 @@ Every review stands alone. In production a hold is final for its commit, so one 
 | `--only` | all | Names of cases, separated by commas |
 | `--runs` | `1` | How often to ask about each case. Models vary, so use at least 3. |
 | `--reviewer-alone` | off | Ask about every case, with prompts that do not say what code has checked |
-| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes that nothing asks for |
+| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes and `renamed_sources` that nothing asks for |
 | `--label` | models named in the verdicts | Name of this reviewer in the tables |
 | `--json` | none | Result file. It is written again after every review, so an interrupted run loses nothing. |
 | `--timeout`, `--pass-env` | as for `run-reviewer` | |
@@ -52,7 +52,7 @@ The report then has one `CODE CHECKS` column and one set of baseline rows for ea
 
 Under the second policy the exit code is 1 wherever the code checks conclude something else than the cases say. That is the finding: the first table marks those cases with `UNEXPECTED`, and the result file is written before.
 
-`--allow-unused-notes` is needed when the second policy names fewer release sources. A case holds the release notes of the sources of the policy it was recorded with, and without the flag a note that nothing asks for is an error. With it, such a note is accepted unless its repository is the source of an update under the policy of the run. The notes below the tables name the cases that have such notes, and the result file lists them in `not_used_under_this_policy`. An objection that points to one of them cannot be raised under that policy. Use the flag only for the second policy: it also accepts a note whose repository is misspelled.
+`--allow-unused-notes` is needed when the second policy names fewer release sources. A case holds the release notes of the sources of the policy it was recorded with, and without the flag a note that nothing asks for is an error. With it, such a note is accepted unless its repository is the source of an update under the policy of the run. The notes below the tables name the cases that have such notes, and the result file lists them in `not_used_under_this_policy`. An objection that points to one of them cannot be raised under that policy. Use the flag only for the second policy: it also accepts a note whose repository is misspelled. All of this holds for an entry of `renamed_sources` too, except that nothing lists the unused ones.
 
 **Record the cases with the policy that names the most release sources.** A case has no notes for a source that only another policy names, and a replay cannot tell that from an upstream repository without releases. The format does not record which repositories were asked, because recording with the right policy avoids the question.
 
@@ -187,18 +187,21 @@ release_notes:
 | `pull_request.base.moved_to` | Optional. The commit the base branch is at by now. The directory `moved` next to `case.yaml` then holds each file that is new or different there, with its path. Files that were removed cannot be shown. |
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
-| `checks` | `state` is `passed`, `skipped`, `pending` or `failed` |
-| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag. Production has it only for an image of Docker Hub and only while Docker Hub names the pinned digest, so for any other image, or if `serves` is not the pinned digest, the case is refused. It can only delay the soak, except for an official image, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, for a [GitHub Action](#github-actions) `github-actions` and for a [package of pypi.org](#python-lock-files) `pypi`, and for these only `package`, `version`, `digest` and `sightings` can be set. |
-| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content, and `returned_at`, the first time peephole saw that content again after the version was last `missing`, which lies between the other two. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. A version that was `missing` between two sightings of the content [soaks from `returned_at`](architecture.md#is-the-content-genuine) and from nothing earlier. Without a `returned_at` as late as that gap it counts as back since `last_seen_at`, or since `as_of` if the case serves the content. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, and for an action the commit its tag pointed to. For a package of pypi.org the soak does not start here but at [the upload time pypi.org states](architecture.md#python-lock-files), so its sightings are rarely needed. |
+| `checks` | `state` is `passed`, `skipped`, `pending` or `failed`. For a failed one, `explanation` is optional: what whoever reported it wrote about the failure. It changes no decision. `app_slug` is the name GitHub gives the App of a check run. |
+| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag. Production has it only for an image of Docker Hub and only while Docker Hub names the pinned digest, so for any other image, or if `serves` is not the pinned digest, the case is refused. It can only delay the soak, except for an official image, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, or if there is none the highest with two numbers more or more, such as `9.8.20260525.0` for `9.8`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, for a [GitHub Action](#github-actions) `github-actions` and for a [package of pypi.org](#python-lock-files) `pypi`, and for these only `package`, `version`, `digest` and `sightings` can be set. |
+| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content, and `returned_at`, the first time peephole saw that content again after the version was last `missing`, which lies between the other two. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. A version that was `missing` between two sightings of the content [soaks from `returned_at`](architecture.md#is-the-content-genuine) and from nothing earlier. Without a `returned_at` as late as that gap it counts as back since `last_seen_at`, or since `as_of` if the case serves the content. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, or that of its `go.mod` file if the module is [not built](architecture.md#go-modules), and for an action the commit its tag pointed to. For a package of pypi.org the soak does not start here but at [the upload time pypi.org states](architecture.md#python-lock-files), so its sightings are rarely needed. |
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
+| `renamed_sources` | Source repositories on GitHub that have another name by now, each with that name: `{acme/lib: acme/new-lib}`. It matters for a [Go module](#go-modules), which then needs a person. Upper and lower case do not matter in the earlier name. The repository of an action says it in [`full_name`](#github-actions) and cannot be named here. |
+| `not_found` | Paths in `go/` and `pypi/` that the service answered with "not found". See [what a service does not have](#what-a-service-does-not-have-or-does-not-answer). |
+| `no_answer` | Paths in `go/` and `pypi/` that the service did not answer |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
 | `gaps` | Facts that could not be recorded as they were |
 
 `scans.json` is a list. Each entry is the [answer of a scan worker](scanning.md#scan-api) without `id` and `claim`: `image`, `old_digest`, `new_digest`, `platforms`, and either `failure` or `scanner`, `database_built_at`, `images` and `not_offered`. Without an entry the update is not scanned, and the code checks hold.
 
-The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
+The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, an entry of `renamed_sources` that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes and `renamed_sources` that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
@@ -232,17 +235,16 @@ go/vulnerabilities/index/db.json
 go/vulnerabilities/index/modules.json
 ```
 
-Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
+Record exactly what is asked for. A file or a version in `sums` that nothing asks for is an error, and so is one that is asked for and neither recorded nor [listed as absent](#what-a-service-does-not-have-or-does-not-answer): the message names it. To find out what a new case needs, run it and add what the message names. Three dates in these files are compared with `as_of` and may not be after it: `Time` of an `.info` or `@latest` file, and `modified` and `withdrawn` of the vulnerability files. Nothing else is compared: `list` has no dates, so it can name a version that did not exist yet. Under a policy without a rule for Go modules in the repository none of the services is asked, so `go/` and the entries of `releases` for modules are ignored and the change counts as a package file.
 
-An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names.
+An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak. Everything else about a module comes from the files, so no other field can be set. The release notes of a module on `github.com` are in `release_notes` like any others, under the repository its path names. If GitHub calls that repository something else by now, name it in `renamed_sources` and leave its release notes out: peephole [does not read them](architecture.md#go-modules). `module-whose-repository-was-renamed` shows it.
 
-`cases/synthetic` has cases whose names start with `module-`. Copy one to start. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
+[`capture`](#capture-a-change-of-go-modules) records these files from a real pull request. To write a case by hand, copy one of `cases/synthetic` whose name starts with `module-`. A test of this repository lets the real go command read each of them, so that they describe builds that exist.
 
 **A replay does not show that the hashes in `go/sums` are those of the real checksum database.** The checksum database of a replay is a log of the recorded hashes, signed with a key that is made for that replay and kept nowhere. peephole verifies it exactly as it verifies the real one, so the replay shows what peephole does with these hashes, and nothing about where they come from.
 
 These cannot be recorded:
 
-- A service that does not answer, or that says a module or version does not exist. Every path that is asked for has to be there.
 - A checksum database that changes or contradicts itself between two lookups.
 - `go.private_modules`, because [a replay reads no `config.yaml`](#write-a-case). Only the built-in rules for private modules apply: the modules of the repository's owner and names that the public internet does not have.
 
@@ -291,7 +293,7 @@ actions/advisories/malware.json
 Record exactly what is asked for. A `repository.yaml`, a commit or an advisory list that nothing asks for is an error, and so is one that is asked for and missing: the message names the path. To find out what a new case needs, run it and add what the message names. These are asked about:
 
 - The repository of every action the change moves, with its old and its new commit.
-- The repository of every action that a composite action [pins inside](architecture.md#pins-inside-a-composite-action) and moves with the update, again with both commits. It has its own release notes and, if peephole had seen it, its own entry in `releases`.
+- The repository of every action that a composite action [pins inside](architecture.md#pins-inside-a-composite-action) and moves with the update, again with both commits. It has its own release notes and, if peephole had seen it, its own entry in `releases`. The cases whose names start with `action-pin-inside-` show one that is refused for each reason of its own.
 - Every repository that an entry of the two advisory lists names, because production asks which repository each name leads to today. One with only `id` and `default_branch` is enough. An entry counts for an action if it names its repository, or a name with the same `id`.
 
 A repository that is not public or does not exist has no directory. Name it in `private_sources`.
@@ -300,7 +302,7 @@ A repository that is not public or does not exist has no directory. Name it in `
 
 The releases and tags of such a repository have one place. Its release notes are in `release_notes` like any others, each for a release that `repository.yaml` lists with the same `published_at`, and an entry of `bare_tags` is one of its `tags` without a release. `published_at` of a release, `published_at`, `updated_at` and `withdrawn_at` of an advisory and the dates of `seen_before` may not be after `as_of`.
 
-An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak and show [a tag that moved](architecture.md#github-actions). The soak starts at the first sighting of the pinned commit, unless the pin dates the commit earlier: without an entry, the first push of the head commit by the author of the pull request, as `pushes` records it, starts the soak, so a case whose push is older than the soak does not wait with `releases: []`. The `published_at` of its release in `repository.yaml` can still delay the start. A sighting that is `missing` or has another commit, with `last_seen_at` at or after that push, takes the date of the push away, and the soak counts from the first sighting again. `action-pinned-before-peephole-looked` and `action-tag-gone-since-the-push` show both. Everything else about an action comes from the files, so no other field can be set. What peephole remembered of other tags cannot be recorded: a newer release counts from the date its publisher gives it.
+An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak and show [a tag that moved](architecture.md#github-actions). The soak starts at the first sighting of the pinned commit, unless the pin dates the commit earlier: without an entry, the first push of the head commit by the author of the pull request, as `pushes` records it, starts the soak, so a case whose push is older than the soak does not wait with `releases: []`. The `published_at` of its release in `repository.yaml` can still delay the start, as in `action-released-after-the-bot-pinned-it`. A sighting that is `missing` or has another commit, with `last_seen_at` at or after that push, takes the date of the push away, and the soak counts from the first sighting again. `action-pinned-before-peephole-looked` and `action-tag-gone-since-the-push` show both. Everything else about an action comes from the files, so no other field can be set. What peephole remembered of other tags cannot be recorded: a newer release counts from the date its publisher gives it.
 
 Under a policy without a rule for actions in the repository GitHub is asked nothing about them, so `actions/` and the entries of `releases` for actions are ignored and the workflow counts as a file that an update may not change.
 
@@ -334,7 +336,7 @@ pypi/releases/acme-example-glob/3.4.1.json
 pypi/index/acme-example-glob.json
 ```
 
-Record exactly what is asked for, as for Go modules: a file that nothing asks for is an error, and so is one that is asked for and missing, and the message names the path. For each package that moves, peephole asks about the old and the new version. If pypi.org states the files that the lock file names, it also asks for the list of versions, and then about every later version that can [replace a broken release](architecture.md#python-lock-files). If the comparison of the two texts finds a problem, nothing is asked, so such a case has no `pypi/`. The upload times in these files are compared with `as_of` and may not be after it. Nothing else is compared: the list of versions has no dates, and neither has an entry of `vulnerabilities` as peephole reads it. Under a policy without a rule for `pypi` in the repository pypi.org is not asked, so `pypi/` and the entries of `releases` for packages are ignored and the change counts as a package file.
+Record exactly what is asked for, as for Go modules: a file that nothing asks for is an error, and so is one that is asked for and neither recorded nor [listed as absent](#what-a-service-does-not-have-or-does-not-answer), and the message names the path. For each package that moves, peephole asks about the old and the new version. If pypi.org states the files that the lock file names, it also asks for the list of versions, and then about every later version that can [replace a broken release](architecture.md#python-lock-files). If the comparison of the two texts finds a problem, nothing is asked, so such a case has no `pypi/`. The upload times in these files are compared with `as_of` and may not be after it. Nothing else is compared: the list of versions has no dates, and neither has an entry of `vulnerabilities` as peephole reads it. Under a policy without a rule for `pypi` in the repository pypi.org is not asked, so `pypi/` and the entries of `releases` for packages are ignored and the change counts as a package file.
 
 An entry of `releases` is needed only for a version peephole had seen before, and no other field than its `sightings` can be set. No release notes of a package are collected, so `release_notes` has none for it, and with a rule for `pypi` an update that the code checks let through still ends with `review-impossible`, as in production.
 
@@ -344,8 +346,25 @@ An entry of `releases` is needed only for a version peephole had seen before, an
 
 These cannot be recorded:
 
-- pypi.org not answering, or saying that a package or version does not exist. Every path that is asked for has to be there.
 - An answer that changes between two requests.
+
+### What a service does not have or does not answer
+
+A path in `go/` or `pypi/` that is asked for and not recorded is an error, because somebody may have forgotten the file. If the service answered "not found", or did not answer, `case.yaml` says so:
+
+```yaml
+not_found:
+  - go/proxy/github.com/acme-example/quill/@v/v1.4.3.info
+  - pypi/releases/acme-example-glob/3.4.1.json
+no_answer:
+  - go/sums/github.com/acme-example/quill@v1.4.4
+```
+
+Each entry is the path the file would have, from the directory of the case. The hashes of a version have no file of their own: write `go/sums/<module>@<version>`, with capital letters as in `go/proxy`. A path in `not_found` is answered with the status 404. One in `no_answer` fails as a broken connection does, which peephole never takes for a missing version.
+
+An entry is refused if the case also records the path, if it is listed twice, or if no service has such a path. Like a file, it is an error if nothing asks for it, unless the policy has no rule for Go modules or for `pypi` in the repository. An entry holds for every request, so a service that answers only the second time cannot be shown.
+
+`module-gone-from-the-proxy`, `module-the-proxy-does-not-have` and `package-the-index-does-not-have` in `cases/synthetic` show a missing version, and `module-young-while-the-proxy-does-not-answer` and `package-young-while-the-index-does-not-answer` a service that does not answer. The reasons of a case need one that says more than `registry-unreachable`, `incomplete-data` or `advisories-unscanned`, as [everywhere](#write-a-case).
 
 ## Record a case
 
@@ -364,9 +383,29 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 - The title and the draft state are those it had. The description is left out.
 - The base is the commit the branch started from, not a later one.
 - Release notes that may have been touched later are left out, because GitHub does not show the earlier text.
-- The releases and tags of a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server) are left out altogether, and the server is not asked: a release there has no date of its last change, so nobody can tell whether its notes are those of then. `gaps` names the source. Add its releases to `release_notes` and its other tags to `bare_tags` as they were then.
-- Each tag counts as seen with the pinned digest from the push until then, if it still serves it today.
-- For a [`uv.lock` file](#python-lock-files) the answers of pypi.org are written to `pypi/`, cut down to what peephole reads. Files uploaded later are left out by their upload time. The list of versions is cut down to the new version and those that can replace it and had a file by then.
+- The releases and tags of a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server) are left out altogether, and the server is not asked: it does not say when notes were last changed. `gaps` names the source. Add its releases to `release_notes` and its other tags to `bare_tags` as they were then.
+- Each version counts as seen with the pinned digest from the push until then, if it still serves it today.
+
+Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
+
+What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, a source repository that is private or has another name today was private or had that name then, and the Go vulnerability database last changed when its newest entry that is unchanged since did.
+
+### Capture a change of Go modules
+
+If the policy has a rule for Go modules in the repository and the pull request changes `go.mod` or `go.sum`, `capture` also asks `proxy.golang.org`, `sum.golang.org` and `vuln.go.dev`, and writes the directory [`go`](#go-modules) with what they served as of the moment:
+
+- A `go.mod` file and the hashes of a version never change, so they are recorded as they are today, checked against the public checksum database.
+- `list` leaves out every version whose publisher dated it later, and a gap names them. When the proxy first had a version nobody says, only the date its publisher wrote, and a gap says that too.
+- `@latest` of a module without a tagged version is recorded as it is today, unless that version is dated later. Then the version the change moves to stands in, with a gap.
+- The list of modules with vulnerabilities is cut down to the modules the change moves, and to the module of the newest entry if that is another one. Entries that were published later are left out. So is one that was published before and changed later, because the database does not say what it said before: a gap names it, and without it the replay does not see that vulnerability. `db.json` gets the date of the newest entry that is left.
+
+It stops and leaves no case if a service does not answer or does not have something it is asked for, because that does not say what it answered then. If you know it, write [`not_found` or `no_answer`](#what-a-service-does-not-have-or-does-not-answer) by hand. It also stops if the publisher dated the version the change moves to after the moment, because a case cannot hold that. It also stops for a pull request on another GitHub than github.com if a module that moves has a path on `github.com`.
+
+**The names of the modules in the graph are sent to these services**, except the modules of the repository's owner and names that the public internet does not have. `capture` does not read [`go.private_modules`](configuration.md#configyaml), so name every other private module with `--private-module`. It takes one pattern as in `go.private_modules` and can be repeated. No service is asked about a module that matches. If the graph has one that only the pattern keeps private, `capture` stops and leaves no case, because a replay does not know the pattern.
+
+### Capture a change of a `uv.lock` file
+
+If the policy has a rule for `pypi` in the repository and the pull request changes a `uv.lock` file, `capture` also asks pypi.org, and writes the directory [`pypi`](#python-lock-files) with its answers, cut down to what peephole reads. Files uploaded later are left out by their upload time. The list of versions is cut down to the new version and those that can replace it and had a file by then.
 
 pypi.org does not date everything, and `gaps` says so:
 
@@ -377,15 +416,15 @@ pypi.org does not date everything, and `gaps` says so:
 | Whether a file that the lock file names and pypi.org does not state was there | A mismatch. If it was there, add the file to `releases/`, and the list of versions to `index/` with the answers about the later versions it names. |
 | When a later version without any file was there | Nothing. Add it to the list of versions and to `releases/` if it was there. |
 
-Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
+It stops and leaves no case if pypi.org does not answer, or does not have a version that the lock file moves from or to, because that does not say what it answered then. If you know it, write [`not_found` or `no_answer`](#what-a-service-does-not-have-or-does-not-answer) by hand.
 
-What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, and a source repository that is private today was private then.
+### What capture refuses
 
-`capture` cannot record a change of Go modules. If the policy has a rule for them in the repository and the pull request changes `go.mod` or `go.sum`, it stops before it writes anything. Write such a case [by hand](#go-modules). It also stops if pypi.org does not answer, or does not have a version that a `uv.lock` file moves from or to, because a case cannot show that.
+`capture` cannot record a change of a workflow whose actions the policy allows. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
 
-`capture` cannot record a change of a workflow whose actions the policy allows either. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
+### Scans and privacy
 
-`capture` does not scan images, and a change of nothing but `uv.lock` files needs no scan. `--scans` takes over a `scans.json` from a scan worker. Without it the code checks hold for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
+`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. A change of nothing but Go modules or `uv.lock` files needs none. Without it the code checks hold any other update for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
 
 A case holds a copy of the whole repository, with its names and its encrypted secrets. Keep it as private as the repository.
 

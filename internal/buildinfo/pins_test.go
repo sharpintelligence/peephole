@@ -9,13 +9,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const root = "../../"
 
 // pinnedTool finds the version of a tool where the repository pins one, as in
-// ARG HELM_VERSION=4.3.3 and syft-version: v1.57.2.
-var pinnedTool = regexp.MustCompile(`(?i)\b([a-z0-9]+)[-_]version\s*[:=]\s*["']?v?([0-9][0-9a-z.-]*)`)
+// ARG HELM_VERSION=4.3.3, syft-version: v1.57.2, cosign-release: v3.1.4 and
+// govulncheck_version := "v1.10.0".
+var pinnedTool = regexp.MustCompile(`(?i)\b([a-z0-9]+)[-_](?:version|release)\s*(?::=|[:=])\s*["']?v?([0-9][0-9a-z.-]*)`)
+
+// pinnedImage finds the tag and the digest of an image, as in
+// mirror.gcr.io/library/postgres:18-alpine@sha256:... in a command.
+var pinnedImage = regexp.MustCompile(`([\w.-]+):([\w.-]+)@(sha256:[0-9a-f]{64})`)
+
+// baseImage finds the images Dependabot reads, those in a FROM of the Dockerfile.
+var baseImage = regexp.MustCompile(`(?m)^FROM (?:--platform=\S+ )?(?:\S+/)?([\w.-]+):[\w.-]+@sha256:[0-9a-f]{64}`)
 
 // pinnedByAction finds the version of the tool an action installs, as in
 // uses: jdx/mise-action@... with version: 2026.10.10.
@@ -27,6 +37,10 @@ var (
 )
 
 var cooldown = regexp.MustCompile(`(?m)^ +default-days: ([0-9]+)$`)
+
+// numberedTag matches the tags that Renovate's versioning for images can read,
+// as 18-alpine and v8.30.1.
+var numberedTag = regexp.MustCompile(`^v?[0-9]+(?:\.[0-9]+)*\w*(?:-.*)?$`)
 
 var goImage = regexp.MustCompile(`(?im)^FROM .*\bgolang\b(?::([0-9.]+))?`)
 
@@ -47,6 +61,9 @@ type manager struct {
 	Files    []string `json:"managerFilePatterns"`
 	Versions []string `json:"matchStrings"`
 	Tool     string   `json:"depNameTemplate"`
+	Package  string   `json:"packageNameTemplate"`
+	Source   string   `json:"datasourceTemplate"`
+	Scheme   string   `json:"versioningTemplate"`
 }
 
 // manages follows Renovate: a file pattern between slashes is an expression,
@@ -59,12 +76,19 @@ func (m manager) manages(path string) bool {
 
 // versionsIn returns where the patterns find a current version.
 func (m manager) versionsIn(text string) map[int]bool {
+	return m.placesOf("currentValue", text)
+}
+
+func (m manager) placesOf(group, text string) map[int]bool {
 	found := map[int]bool{}
 	for _, pattern := range m.Versions {
 		expression := regexp.MustCompile(pattern)
-		group := 2 * expression.SubexpIndex("currentValue")
+		at := expression.SubexpIndex(group)
+		if at < 0 {
+			continue
+		}
 		for _, match := range expression.FindAllStringSubmatchIndex(text, -1) {
-			found[match[group]] = true
+			found[match[2*at]] = true
 		}
 	}
 	return found
@@ -173,6 +197,187 @@ func TestRenovateFindsEveryPinnedTool(t *testing.T) {
 		if pinned == 0 {
 			t.Errorf("no pinned tool was found with %s", expression)
 		}
+	}
+}
+
+func dependabotIgnores(t *testing.T, ecosystem string) []string {
+	t.Helper()
+	var known struct {
+		Updates []struct {
+			Ecosystem string              `yaml:"package-ecosystem"`
+			Ignore    []map[string]string `yaml:"ignore"`
+		} `yaml:"updates"`
+	}
+	if err := yaml.Unmarshal([]byte(filesWithTools(t)[".github/dependabot.yml"]), &known); err != nil {
+		t.Fatal(err)
+	}
+	for _, updates := range known.Updates {
+		if updates.Ecosystem != ecosystem {
+			continue
+		}
+		var names []string
+		for _, ignored := range updates.Ignore {
+			if len(ignored) != 1 || ignored["dependency-name"] == "" {
+				t.Errorf("dependabot.yml ignores only some updates: %v", ignored)
+			}
+			names = append(names, ignored["dependency-name"])
+		}
+		return names
+	}
+	t.Fatalf("dependabot.yml has no updates for %s", ecosystem)
+	return nil
+}
+
+func TestOneBotUpdatesEveryPinnedImage(t *testing.T) {
+	t.Parallel()
+
+	names := map[string]string{"golang": "go"}
+	known, ignored := renovate(t), dependabotIgnores(t, "docker")
+	pinned, seen := map[string]string{}, map[string]bool{}
+	for path, text := range filesWithTools(t) {
+		based := map[int]bool{}
+		for _, image := range baseImage.FindAllStringSubmatchIndex(text, -1) {
+			based[image[2]] = path == "Dockerfile"
+		}
+		for _, image := range pinnedImage.FindAllStringSubmatchIndex(text, -1) {
+			name, tag := text[image[2]:image[3]], text[image[4]:image[7]]
+			seen[name] = true
+			if earlier, isKnown := pinned[name]; isKnown && earlier != tag {
+				t.Errorf("%s has %s:%s, another place has %s", path, name, tag, earlier)
+			}
+			pinned[name] = tag
+
+			by := slices.IndexFunc(known.Managers, func(candidate manager) bool {
+				return candidate.manages(path) && candidate.versionsIn(text)[image[4]] && candidate.placesOf("currentDigest", text)[image[6]]
+			})
+			byDependabot := based[image[2]] && !slices.Contains(ignored, name)
+			if byRenovate := by >= 0; byRenovate == byDependabot {
+				t.Errorf("%s: %s is updated by Renovate: %t, by Dependabot: %t; want one of them", path, name, byRenovate, byDependabot)
+			}
+			if by < 0 {
+				continue
+			}
+			want := name
+			if other, isKnown := names[name]; isKnown {
+				want = other
+			}
+			if got := known.Managers[by].Tool; got != want {
+				t.Errorf("%s: Renovate updates %s as %s, want %s", path, name, got, want)
+			}
+		}
+	}
+	for _, name := range append([]string{"postgres", "gitleaks", "buildkit"}, ignored...) {
+		if !seen[name] {
+			t.Errorf("no pinned image is named %s", name)
+		}
+	}
+}
+
+func TestRenovateReadsTheAgeOfImagesFromDockerHub(t *testing.T) {
+	t.Parallel()
+
+	images := 0
+	for _, known := range renovate(t).Managers {
+		if known.Source != "docker" {
+			continue
+		}
+		images++
+		if host, _, _ := strings.Cut(known.Package, "/"); known.Package == "" || strings.ContainsAny(host, ".:") {
+			t.Errorf("%s is looked up as %q: only Docker Hub reports when a tag was pushed, and Renovate holds an update without a date for good", known.Tool, known.Package)
+		}
+	}
+	if images == 0 {
+		t.Error("no pattern in renovate.json is for an image")
+	}
+}
+
+// readsTag tells if Renovate can read the tag as a version. It asks for the date
+// of a tag only then.
+func (m manager) readsTag(tag string) bool {
+	if m.Scheme == "" {
+		return numberedTag.MatchString(tag)
+	}
+	expression, isExpression := strings.CutPrefix(m.Scheme, "regex:")
+	return isExpression && regexp.MustCompile(expression).MatchString(tag)
+}
+
+func TestRenovateReadsTheTagOfEveryImage(t *testing.T) {
+	t.Parallel()
+
+	files, tags := filesWithTools(t), 0
+	for _, known := range renovate(t).Managers {
+		if known.Source != "docker" {
+			continue
+		}
+		for path, text := range files {
+			if !known.manages(path) {
+				continue
+			}
+			places := known.versionsIn(text)
+			for _, image := range pinnedImage.FindAllStringSubmatchIndex(text, -1) {
+				if !places[image[4]] {
+					continue
+				}
+				tags++
+				if tag := text[image[4]:image[5]]; !known.readsTag(tag) {
+					t.Errorf("%s: Renovate cannot read %s of %s as a version with versioningTemplate %q, gets no date for it and holds its updates for good", path, tag, known.Tool, known.Scheme)
+				}
+			}
+		}
+	}
+	if tags == 0 {
+		t.Error("no pattern in renovate.json finds the tag of an image")
+	}
+}
+
+func TestReadsTag(t *testing.T) {
+	t.Parallel()
+
+	const buildx = `regex:^buildx-stable-(?<major>\d+)$`
+	for name, test := range map[string]struct {
+		scheme, tag string
+		want        bool
+	}{
+		"number and variant":         {tag: "18-alpine", want: true},
+		"release":                    {tag: "v8.30.1", want: true},
+		"word":                       {tag: "nonroot"},
+		"word before the number":     {tag: "buildx-stable-1"},
+		"expression":                 {scheme: buildx, tag: "buildx-stable-1", want: true},
+		"expression, other tag":      {scheme: buildx, tag: "latest"},
+		"scheme the test is not for": {scheme: "loose", tag: "buildx-stable-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := (manager{Scheme: test.scheme}).readsTag(test.tag); got != test.want {
+				t.Errorf("reads %s with %q: %t, want %t", test.tag, test.scheme, got, test.want)
+			}
+		})
+	}
+}
+
+func TestPinnedToolReadsEveryWayToPin(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string][]string{
+		"ARG HELM_VERSION=4.3.3":             {"helm 4.3.3"},
+		"syft-version: v1.57.2":              {"syft 1.57.2"},
+		"cosign-release: 'v3.1.4'":           {"cosign 3.1.4"},
+		`govulncheck_version := "v1.10.0"`:   {"govulncheck 1.10.0"},
+		"go-version-file: go.mod":            nil,
+		`version := env("A_VERSION", "1.2")`: nil,
+	} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+			for _, found := range pinsIn(text, pinnedTool) {
+				got = append(got, found.tool+" "+found.version)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("found %q, want %q", got, want)
+			}
+		})
 	}
 }
 

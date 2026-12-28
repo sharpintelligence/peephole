@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sharpintelligence/peephole/internal/change"
 )
 
 const versionPlaceholder = "{version}"
@@ -36,8 +38,8 @@ func (r Rule) Validate() error {
 	switch {
 	case r.File == "" || clean != r.File || path.IsAbs(clean) || strings.HasPrefix(clean, "../") || clean == "..":
 		return fmt.Errorf("%w: file %q must be a path inside the repository", ErrRule, r.File)
-	case !YAMLFile(r.File):
-		return fmt.Errorf("%w: file %q must be a YAML file", ErrRule, r.File)
+	case !change.IsYAML(r.File):
+		return fmt.Errorf("%w: file %q must be a YAML file, with a name that ends in .yml or .yaml", ErrRule, r.File)
 	case !keyPath.MatchString(r.Version):
 		return fmt.Errorf("%w: version %q must be keys joined with dots", ErrRule, r.Version)
 	case len(r.Checksums) == 0:

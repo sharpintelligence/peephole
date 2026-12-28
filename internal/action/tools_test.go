@@ -362,6 +362,50 @@ func TestWhatAnEntryOfTheGlobalDatabaseMeansForATool(t *testing.T) {
 	}
 }
 
+// TestARangeOfOneModulePathSaysNothingAboutAnotherMajorVersion asks both
+// sources, because maintainers write the same paths as the global database.
+func TestARangeOfOneModulePathSaysNothingAboutAnotherMajorVersion(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		ecosystem, path, versions    string
+		old, next                    string
+		introduced, unchanged, fixed string
+	}{
+		"below a fix":                          {"go", "example.org/tool/v3", "< 3.0.3", "2.6.3", "3.0.2", "[g]", "[]", "[]"},
+		"up to the new version":                {"go", "example.org/tool/v3", "<= 3.0.3", "v2.6.2", "v3.0.3", "[g]", "[]", "[]"},
+		"with a lower bound":                   {"go", "example.org/tool/v3", ">= 3.0.0, < 3.0.3", "2.6.3", "3.0.2", "[g]", "[]", "[]"},
+		"past the fix":                         {"go", "example.org/tool/v3", "< 3.0.3", "2.6.3", "3.0.3", "[]", "[]", "[]"},
+		"two digits":                           {"go", "example.org/tool/v10", "< 10.1.0", "9.4.0", "10.0.0", "[g]", "[]", "[]"},
+		"a major version that begins the same": {"go", "example.org/tool/v3", "< 31", "3.0.1", "30.0.0", "[]", "[g]", "[]"},
+		"back to an earlier major version":     {"go", "example.org/tool/v2", "<= 2.6.1", "3.0.3", "2.6.1", "[g]", "[]", "[]"},
+		"within the major version":             {"go", "example.org/tool/v3", "<= 3.0.3", "3.0.2", "3.0.3", "[]", "[g]", "[]"},
+		"within another major version":         {"go", "example.org/tool/v3", "<= 3.0.3", "2.6.1", "2.6.2", "[]", "[g]", "[]"},
+		"the path of the old version":          {"go", "example.org/tool/v2", "<= 2.6.1", "2.6.1", "3.0.3", "[]", "[]", "[g]"},
+		"a path without a major version":       {"go", "example.org/tool", "<= 3.0.4", "2.6.2", "3.0.3", "[]", "[g]", "[]"},
+		"a name of another ecosystem":          {"npm", "@example/tool/v3", "<= 3.0.3", "2.6.2", "3.0.3", "[]", "[g]", "[]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			vulnerability := fmt.Sprintf(`{"package":{"ecosystem":%q,"name":%q},"vulnerable_version_range":%q}`, test.ecosystem, test.path, test.versions)
+			var own github.RepositoryAdvisory
+			if err := json.Unmarshal(fmt.Appendf(nil, `{"ghsa_id":"GHSA-gggg-gggg-gggg","vulnerabilities":[%s]}`, vulnerability), &own); err != nil {
+				t.Fatal(err)
+			}
+			for source, asked := range map[string]*fakeRepositories{
+				"the repository":      {entries: map[string][]github.RepositoryAdvisory{"acme/tool": {own}}},
+				"the global database": {entries: map[string][]github.RepositoryAdvisory{"acme/tool": {}}, global: map[string][]github.GlobalAdvisory{test.ecosystem + " reviewed " + test.path: {globalEntry(t, "reviewed", vulnerability)}}},
+			} {
+				found, err := lookUpTool(t, asked, named(toolUpdate(test.old, test.next), facts.AdvisoryPackage{Ecosystem: test.ecosystem, Name: test.path}))
+				if err != nil || idsOf(found.Introduced) != test.introduced || idsOf(found.Unchanged) != test.unchanged || idsOf(found.Fixed) != test.fixed {
+					t.Errorf("%s: introduced %s, unchanged %s, fixed %s, %v", source, idsOf(found.Introduced), idsOf(found.Unchanged), idsOf(found.Fixed), err)
+				}
+			}
+		})
+	}
+}
+
 func TestADatabaseThatDoesNotAnswerLeavesAToolUnscanned(t *testing.T) {
 	t.Parallel()
 

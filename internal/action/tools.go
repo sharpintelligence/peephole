@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,7 +16,10 @@ const (
 	toolLookupName     = "advisories of the tools"
 	toolAdvisoriesName = "advisories of the tool's own repository"
 	reasonNoList       = "GitHub did not list the advisories of the tool's repository"
+	goEcosystem        = "go"
 )
+
+var majorOfModule = regexp.MustCompile(`/v([2-9]|[1-9][0-9]+)$`)
 
 // ToolDatabase lists what a repository publishes about its own
 // vulnerabilities, and what GitHub's global advisory database has about a
@@ -185,12 +189,30 @@ func (f *findings) report() facts.UpdateAdvisories {
 	return result
 }
 
+// affected is a range of versions of one package, as an advisory gives it.
+type affected struct {
+	of       facts.AdvisoryPackage
+	versions string
+}
+
+// arrivesWith reports whether the update moves the tool from another major
+// version to the one that the path of a Go module ends with. The old version
+// has another path then, and a range for this one says nothing about it.
+func (a affected) arrivesWith(update facts.Update) bool {
+	match := majorOfModule.FindStringSubmatch(a.of.Name)
+	return match != nil && a.of.Ecosystem == goEcosystem && hasMajor(update.NewVersion, match[1]) && !hasMajor(update.OldVersion, match[1])
+}
+
+func hasMajor(current, major string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(current, "v"), major+".")
+}
+
 // rangesOf returns the ranges for every package that a repository lists: the
 // repository is the tool.
-func rangesOf(entry github.RepositoryAdvisory) []string {
-	var ranges []string
+func rangesOf(entry github.RepositoryAdvisory) []affected {
+	var ranges []affected
 	for _, vulnerable := range entry.Vulnerabilities {
-		ranges = append(ranges, vulnerable.Range)
+		ranges = append(ranges, affected{facts.AdvisoryPackage{Ecosystem: vulnerable.Package.Ecosystem, Name: vulnerable.Package.Name}, vulnerable.Range})
 	}
 	return ranges
 }
@@ -198,11 +220,11 @@ func rangesOf(entry github.RepositoryAdvisory) []string {
 // rangesAbout returns the ranges for one package of an entry, which can be
 // about other packages as well. There is none if GitHub answered with an entry
 // that names the package in another way.
-func rangesAbout(entry github.GlobalAdvisory, wanted facts.AdvisoryPackage) []string {
-	var ranges []string
+func rangesAbout(entry github.GlobalAdvisory, wanted facts.AdvisoryPackage) []affected {
+	var ranges []affected
 	for _, vulnerable := range entry.Vulnerabilities {
 		if vulnerable.Package.Ecosystem == wanted.Ecosystem && strings.EqualFold(vulnerable.Package.Name, wanted.Name) {
-			ranges = append(ranges, vulnerable.Range)
+			ranges = append(ranges, affected{wanted, vulnerable.Range})
 		}
 	}
 	return ranges
@@ -211,13 +233,16 @@ func rangesAbout(entry github.GlobalAdvisory, wanted facts.AdvisoryPackage) []st
 // changeOf judges every range of an advisory by itself. A range that cannot be
 // read may cover the new version alone, and so may an advisory without any
 // range, so the advisory is new.
-func changeOf(ranges []string, update facts.Update) effect {
+func changeOf(ranges []affected, update facts.Update) effect {
 	found := unaffected
 	if len(ranges) == 0 {
 		return introduced
 	}
-	for _, versions := range ranges {
-		before, after := reachOf(versions, update.OldVersion), reachOf(versions, update.NewVersion)
+	for _, listed := range ranges {
+		before, after := reachOf(listed.versions, update.OldVersion), reachOf(listed.versions, update.NewVersion)
+		if listed.arrivesWith(update) {
+			before = outside
+		}
 		switch {
 		case after != outside && before != inside:
 			return introduced

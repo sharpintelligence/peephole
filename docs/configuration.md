@@ -392,13 +392,14 @@ tool_inputs:
     input: cosign-release
     repository: sigstore/cosign
     advisory_packages:
+      - {ecosystem: go, name: github.com/sigstore/cosign}
       - {ecosystem: go, name: github.com/sigstore/cosign/v2}
       - {ecosystem: go, name: github.com/sigstore/cosign/v3}
 ```
 
 - `ecosystem` is one of `actions`, `composer`, `erlang`, `go`, `maven`, `npm`, `nuget`, `other`, `pip`, `pub`, `rubygems`, `rust` and `swift`.
 - `name` is the full name of one package, without a version. Copy it from an entry of the database: only the exact name is found, and only case does not matter.
-- List several names if the tool has several. The path of a Go module changes with its major version, so add the new path before you allow a major update.
+- List several names if the tool has several. The path of a Go module changes with its major version, so add the new path before you allow a major update. Keep the path without a major version as well: the database has entries under it that cover later major versions, and a search for `/v3` does not find them.
 - If several entries of `tool_inputs` have the same `repository`, give each of them the same list.
 
 **A wrong name finds nothing, and nothing tells you.** The database answers it like a package without entries. Search the database for the name before you rely on it.

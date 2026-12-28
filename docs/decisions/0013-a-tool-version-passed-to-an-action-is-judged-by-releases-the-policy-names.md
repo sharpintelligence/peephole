@@ -44,11 +44,12 @@ An entry can also say under which names GitHub's global advisory database knows 
 
 ```yaml
 advisory_packages:
+  - {ecosystem: go, name: github.com/sigstore/cosign}
   - {ecosystem: go, name: github.com/sigstore/cosign/v2}
   - {ecosystem: go, name: github.com/sigstore/cosign/v3}
 ```
 
-Several are allowed because the path of a Go module changes with its major version. The reviewed entries and the malware entries about each package are then read as well, by the same rules. Malware in the new version is always new. An advisory that both sources have counts once, with the worse of the two answers. So the list only adds holds. If the database does not answer, the update is held as one that was not looked up. Every entry of a repository has the same list, as it has the same `release_tag`. peephole never derives a package from the repository, and without the list the global database is not asked.
+Several are allowed because the path of a Go module changes with its major version, and entries under the path without one can cover later major versions. The reviewed entries and the malware entries about each package are then read as well, by the same rules. Malware in the new version is always new. An advisory that both sources have counts once, with the worse of the two answers. So the list only adds holds. In both sources a range for a Go path that ends in a major version is not applied to an old version of another one when the update arrives at that major version, so what the update brings in counts as new. If the database does not answer, the update is held as one that was not looked up. Every entry of a repository has the same list, as it has the same `release_tag`. peephole never derives a package from the repository, and without the list the global database is not asked.
 
 Changing `tool_inputs` ends the open reviews, as changing `release_sources` does. A policy without the list has the digest it had before, so the field itself ends none.
 

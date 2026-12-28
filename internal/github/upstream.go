@@ -224,6 +224,10 @@ type RepositoryAdvisory struct {
 	Severity        string  `json:"severity"`
 	WithdrawnAt     *string `json:"withdrawn_at"`
 	Vulnerabilities []struct {
+		Package struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+		} `json:"package"`
 		Range string `json:"vulnerable_version_range"`
 	} `json:"vulnerabilities"`
 }

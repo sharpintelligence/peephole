@@ -28,8 +28,8 @@ const (
 )
 
 // RepositoryVersion is the name under which the ledger keeps the number of the
-// repository of an action, next to the versions of the action. No version can
-// have it.
+// repository of an action, a tool or a Go module, next to the versions. No
+// version can have it.
 const RepositoryVersion = "(repository)"
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
@@ -366,7 +366,7 @@ func (g gatherer) toolInputs(repository string) []change.ToolInput {
 	}
 	var tools []change.ToolInput
 	for _, tool := range g.policy.Tools() {
-		tools = append(tools, change.ToolInput{Action: tool.Action, Input: tool.Input, Repository: tool.Repository, ReleaseTag: tool.ReleaseTag})
+		tools = append(tools, change.ToolInput(tool))
 	}
 	return tools
 }
@@ -618,14 +618,15 @@ func (g gatherer) ageOf(moment time.Time) time.Duration {
 	return min(max(g.now().Sub(moment), 0), upstream.PollAnswerAge)
 }
 
-// identify remembers which repository the name of an action stands for. The
-// ledger keeps it next to the versions, under a name no version can have.
+// identify remembers which repository the name of an action or of a tool, or
+// the path of a Go module, stands for. The ledger keeps it next to the
+// versions, under a name no version can have.
 func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 	if update.Release.RepositoryID == 0 {
 		return nil
 	}
 	repository := facts.Update{
-		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package), NewVersion: RepositoryVersion,
+		Datasource: update.Datasource, Package: repositoryName(*update), NewVersion: RepositoryVersion,
 		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
 	}
 	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {
@@ -634,6 +635,17 @@ func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 	seen, err := g.ledger.Sightings(ctx, repository)
 	update.Release.AnotherRepository = seen.OtherContent
 	return err
+}
+
+// repositoryName is the name under which the ledger keeps the repository of an
+// update. All modules of a repository share it, however their paths are
+// written, because GitHub does not tell upper and lower case apart.
+func repositoryName(update facts.Update) string {
+	if update.Datasource != facts.Go {
+		return facts.ActionRepository(update.Package)
+	}
+	repository, _, _ := gomodule.GitHubRepository(update.Package)
+	return strings.ToLower(repository)
 }
 
 // shorten keeps the beginning of a text.

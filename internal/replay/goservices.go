@@ -76,8 +76,8 @@ type goServices struct {
 }
 
 // goClients are the production clients of the services, which ask goServices
-// instead of the network. Releases also looks up actions, in what the case
-// records of their repositories.
+// instead of the network. Releases also looks up actions and the
+// repositories of modules, in what the case records of them.
 type goClients struct {
 	modules         *gomodule.Client
 	releases        *upstream.Resolver
@@ -98,7 +98,7 @@ func newGoClients(answers *playback) (goClients, error) {
 	packages := pypi.NewClient(client)
 	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}).WithModuleRepositories(moduleRepositories{sources: answers}),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, States: &govulndb.HeldStates{}, Now: now},
 		packages:        &pypi.Enricher{Client: packages, Now: now},
 	}, nil

@@ -75,6 +75,7 @@ func TestNotesOfAToolThatCannotBeComplete(t *testing.T) {
 			f.extra = []string{"acme/tool@v1.2.4"}
 		}, "a version between the old and the new one has a tag and no release (acme/tool 1.2.4)"},
 		"the policy no longer names the tool": {unlisted, func(*fakeGitHub) {}, "the policy no longer names the repository that releases a tool (acme/elsewhere v1.2.4)"},
+		"the repository was renamed":          {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.renamed = map[string]string{"acme/tool": "acme/instrument"} }, "the repository that releases a tool has another name today (acme/tool v1.2.4)"},
 		"the repository is not public":        {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.private = map[string]bool{"acme/tool": true} }, "the repository that releases a tool is not public (acme/tool v1.2.4)"},
 	} {
 		gitHub := toolPublisher(t, nil)
@@ -132,6 +133,22 @@ func TestTheAdvisoriesOfAToolAreListedByWhatTheUpdateDoes(t *testing.T) {
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestTheReviewerLearnsWhichPackagesOfAToolWereSearchedFor(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	update.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}}
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key(), Unchanged: []facts.Advisory{{ID: "GHSA-3"}}}}}
+	prepared, err := newDesk(t, toolPublisher(t, nil), &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Updates: []facts.Update{update}, Advisories: report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "tool 1: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes 0 and keeps 1; a repository or a package without any says nothing about the tool"
+	if found := prepared.Material.Contents[2]; found.Text != want || !slices.Equal(found.Names, []string{"go example.org/tool"}) || found.Total != 1 {
+		t.Errorf("found %+v", found)
 	}
 }
 

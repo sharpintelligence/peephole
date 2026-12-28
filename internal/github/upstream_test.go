@@ -197,12 +197,15 @@ func TestAdvisoriesAreAskedForByEcosystem(t *testing.T) {
 
 	client := newClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		query := request.URL.Query()
-		if request.URL.Path != "/advisories" || query.Get("ecosystem") != "actions" || query.Get("type") != "malware" || query.Has("affects") {
+		if request.URL.Path != "/advisories" || query.Get("type") != "malware" || query.Has("affects") != (query.Get("ecosystem") == "go") || query.Has("affects") && query.Get("affects") != "example.org/tool/v3" {
 			t.Errorf("asked for %s", request.URL)
 		}
 		_, _ = writer.Write([]byte("[]"))
 	}))
 	if _, err := client.Upstream(repository).Advisories(t.Context(), "actions", "malware"); err != nil {
+		t.Error(err)
+	}
+	if _, err := client.Upstream(repository).AdvisoriesAbout(t.Context(), "go", "malware", "example.org/tool/v3"); err != nil {
 		t.Error(err)
 	}
 }

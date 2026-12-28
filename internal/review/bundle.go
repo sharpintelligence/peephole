@@ -22,7 +22,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 7
+	QuestionsVersion = 8
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit

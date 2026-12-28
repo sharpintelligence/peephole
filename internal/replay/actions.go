@@ -411,6 +411,13 @@ func (o OwnAdvisory) entry() github.RepositoryAdvisory {
 	return entry
 }
 
+// AdvisoriesAbout implements action.ToolDatabase. A case has no place for what
+// the global database lists about a package, and an empty answer would read as
+// a package without advisories.
+func (a actionAnswers) AdvisoriesAbout(_ context.Context, ecosystem, kind, name string) ([]github.GlobalAdvisory, error) {
+	return nil, a.answers.lacks("the policy names the package %s %s for a tool, and a case cannot record what the advisory database lists about a package (%s)", ecosystem, name, kind)
+}
+
 func ownAdvisoriesKey(name string) string {
 	return "advisories in " + repositoryPath(name)
 }

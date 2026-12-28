@@ -118,6 +118,20 @@ func TestAToolCaseRecordsExactlyWhatGitHubIsAsked(t *testing.T) {
 	}
 }
 
+func TestAToolCaseCannotAnswerForAPackageOfTheAdvisoryDatabase(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := replay.Load(t.Context(), changed(t, toolCase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := policyWith(t, "repository: "+quillTool+"}", "repository: "+quillTool+", advisory_packages: [{ecosystem: go, name: example.org/quill}]}")
+	want := "the policy names the package go example.org/quill for a tool, and a case cannot record what the advisory database lists about a package"
+	if _, err = replay.Rehearse(t.Context(), loaded, rules); !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
 func TestLoadRefusesWhatGitHubCouldNotHaveSaidAboutATool(t *testing.T) {
 	t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,11 @@ import (
 
 const (
 	webAddress = "https://github.com/"
+
+	// A case does not say which number GitHub gives a release source. These
+	// stand for the one it has, and for another one that its name had before.
+	sourceNumber        = 1
+	earlierSourceNumber = 2
 )
 
 var errNotRecorded = errors.New("not recorded in the case")
@@ -85,6 +91,11 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
 		}
 	}
+	for _, source := range p.recorded.ReplacedSources {
+		if p.asksModules && !p.used[replacedKey(source)] {
+			problems = append(problems, "no module of the change is in "+source+", which replaced_sources lists")
+		}
+	}
 	for _, source := range slices.Sorted(maps.Keys(p.recorded.RenamedSources)) {
 		if !p.used[renameKey(source)] && !spared(source) {
 			problems = append(problems, "nothing asks for the name of "+source+", which renamed_sources lists")
@@ -124,6 +135,10 @@ func noteKey(repository, tag string) string {
 
 func renameKey(repository string) string {
 	return "name of " + strings.ToLower(repository)
+}
+
+func replacedKey(repository string) string {
+	return "earlier repository of " + strings.ToLower(repository)
 }
 
 func (p *playback) PullRequest(context.Context, string, int) (github.PullRequest, error) {
@@ -211,9 +226,12 @@ func (p *playback) Checks(context.Context, string, string) ([]facts.Check, error
 // find returns what the case says about the version an update moves to. For a
 // Go module, an action or a tool that is only what peephole saw before, and
 // nothing if it is new. The ledger also asks what it saw behind the name of the
-// repository of an action or a tool.
+// repository of an action, a tool or a module.
 func (p *playback) find(update facts.Update) (Release, error) {
 	if update.NewVersion == controller.RepositoryVersion {
+		if update.Datasource == facts.Go {
+			return p.seenBehindSource(update.Package), nil
+		}
 		return p.seenBehind(update.Package), nil
 	}
 	for index, release := range p.recorded.Releases {
@@ -349,7 +367,7 @@ func (p *playback) Repository(ctx context.Context, _, source string) (github.Rep
 	if p.recordsAction(source) {
 		return actionAnswers{answers: p}.Repository(ctx, source)
 	}
-	return github.Repository{FullName: p.nameToday(source), Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
+	return github.Repository{ID: sourceNumber, FullName: p.nameToday(source), Public: !slices.Contains(p.recorded.PrivateSources, source)}, nil
 }
 
 // nameToday looks a release source up without regard to case, like GitHub does.
@@ -361,6 +379,29 @@ func (p *playback) nameToday(source string) string {
 		}
 	}
 	return source
+}
+
+// seenBehindSource returns what peephole saw behind the name of a module's
+// repository before. A case says only whether that was another repository.
+func (p *playback) seenBehindSource(name string) Release {
+	if !slices.ContainsFunc(p.recorded.ReplacedSources, func(source string) bool { return strings.EqualFold(source, name) }) {
+		return Release{}
+	}
+	p.used[replacedKey(name)] = true
+	return Release{Sightings: []Sighting{{Digest: strconv.Itoa(earlierSourceNumber), FirstSeenAt: p.recorded.AsOf, LastSeenAt: p.recorded.AsOf}}}
+}
+
+// moduleRepositories answers which repository the path of a module names, as
+// a playback or a recorder does for a release source.
+type moduleRepositories struct {
+	sources interface {
+		Repository(ctx context.Context, credentialRepository, name string) (github.Repository, error)
+	}
+	credentialRepository string
+}
+
+func (m moduleRepositories) Repository(ctx context.Context, name string) (github.Repository, error) {
+	return m.sources.Repository(ctx, m.credentialRepository, name)
 }
 
 func (p *playback) recordsAction(source string) bool {

@@ -99,8 +99,9 @@ type Desk struct {
 //
 // The repository is searched again whenever the base branch moved, before a
 // review is handed out and before an approval counts. The git tags that prove
-// a version are compared with their first use at the same moments, so not
-// while an approved change soaks. The decision is usable even with an error.
+// a version, or under which the release notes of a Go module were read, are
+// compared with their first use at the same moments, so not while an approved
+// change soaks. The decision is usable even with an error.
 func (d *Desk) Offer(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot) (policy.Decision, error) {
 	awaits := decision.AwaitsReview()
 	state, err := d.Store.SetOffered(ctx, lease, snapshot.Subject, awaits)
@@ -261,14 +262,14 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 			material.Unbuilt = append(material.Unbuilt, index+1)
 			continue
 		}
-		proven, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)
+		used, err := d.addNotes(ctx, snapshot.Subject.Repository, update, scanOf(snapshot, update), index+1, &material)
 		if err != nil {
 			return review.Material{}, nil, err
 		}
-		if len(proven) > 0 {
+		if used.rebuilt {
 			same = append(same, update)
-			proofs = append(proofs, proven...)
 		}
+		proofs = append(proofs, used.proofs...)
 	}
 	establishRebuilds(&material, same, snapshot)
 	addContents(&material, snapshot)

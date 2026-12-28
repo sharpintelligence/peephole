@@ -26,6 +26,7 @@ const (
 	toolPlaces       = "tool %d: its version is passed to an action as an input in %d places here"
 	toolCompared     = "tool %d: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before; it read no file, and it did not check what the action downloads"
 	toolAdvisories   = "tool %d: of the advisories that its repository publishes about itself, the update fixes %d and keeps %d; a repository that publishes none says nothing about the tool"
+	toolDatabases    = "tool %d: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes %d and keeps %d; a repository or a package without any says nothing about the tool"
 )
 
 var changeTexts = map[facts.ImageChangeKind]string{
@@ -134,7 +135,11 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if !scanned || scan.Unscanned != "" {
 		return
 	}
-	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(toolAdvisories, number, len(scan.Fixed), len(scan.Unchanged))})
+	text, packages := toolAdvisories, []string(nil)
+	for _, entry := range update.Tool.AdvisoryPackages {
+		text, packages = toolDatabases, append(packages, entry.String())
+	}
+	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(text, number, len(scan.Fixed), len(scan.Unchanged)), Names: packages, Total: len(packages)})
 	material.Contents = append(material.Contents, listed("tool", number, scan)...)
 }
 

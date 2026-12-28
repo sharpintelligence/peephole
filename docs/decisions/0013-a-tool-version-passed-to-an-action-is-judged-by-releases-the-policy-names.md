@@ -1,7 +1,7 @@
 # 0013: A tool version passed to an action is judged by the releases of a repository the policy names
 
 - Status: Accepted
-- Date: 2026-12-25
+- Date: 2026-12-27
 
 ## Context
 
@@ -15,17 +15,18 @@ Many workflows install a program through an action and name its version in an in
 
 An update bot proposes a new value for such an input like any other update. Until now no check read the line. It was a change of a workflow that nobody could explain, so each of these pull requests went to a person, however ordinary, and came back with every release of the tool.
 
-The value is text. It names no content, unlike the digest of an image, the hash of a Go module or the commit of an action. Nothing in the workflow says which repository releases the program, how the action turns the value into a download, or whether it downloads a release at all. Three questions follow, and each is expensive to answer differently later, because the answer is part of the public policy format, of what is stored about a version, or of whom an approval believes:
+The value is text. It names no content, unlike the digest of an image, the hash of a Go module or the commit of an action. Nothing in the workflow says which repository releases the program, how the action turns the value into a download, or whether it downloads a release at all. Four questions follow, and each is expensive to answer differently later, because the answer is part of the public policy format, of what is stored about a version, or of whom an approval believes:
 
 - who may say that an input of an action names a release of a repository;
 - how the value becomes the one release that is asked for, when some values carry a `v` and some do not;
-- what stands in for content: what the soak counts from, and what counts as a release that was changed.
+- what stands in for content: what the soak counts from, and what counts as a release that was changed;
+- under which name a database of vulnerabilities knows the program.
 
 A workflow runs with the token and the secrets of the repository ([0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md)), so a wrong answer lets a program of somebody else's choosing run there. Readers that interpret what a format could mean have been bypassed before; readers that compare the old text, the recorded change and the new text have not.
 
 ## Decision
 
-The policy has a list `tool_inputs`. An entry names an `action`, one `input` of it, the `repository` on GitHub that releases the tool, and optionally `release_tag`. The tie between the input and the repository is believed because the operator wrote it, as a release source is ([0010](0010-release-notes-from-hosts-the-policy-names.md)) and as a download host is ([0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)). It never comes from the pull request, from a comment for the update bot, from the bot's description or from an answer of a server. The action is a full name and never a pattern.
+The policy has a list `tool_inputs`. An entry names an `action`, one `input` of it, the `repository` on GitHub that releases the tool, and optionally `release_tag` and `advisory_packages`. The tie between the input and the repository is believed because the operator wrote it, as a release source is ([0010](0010-release-notes-from-hosts-the-policy-names.md)) and as a download host is ([0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)). It never comes from the pull request, from a comment for the update bot, from the bot's description or from an answer of a server. The action is a full name and never a pattern.
 
 Such an update has the datasource `github-releases` and the repository as its package. It can be approved only if a rule names that datasource. Without the list, or without such a rule for a repository, nothing changes: the line needs a person.
 
@@ -37,7 +38,18 @@ What stands in for content is a fingerprint of the release: the SHA-256 of the c
 
 The form of the fingerprint is fixed. With another form every release that was seen before would look changed.
 
-Known vulnerabilities come from one place: the advisories that the repository of the tool publishes about itself on GitHub. Every new entry holds the update, whatever its severity, and a range that cannot be read counts as new. An empty list is reported as what it is and is no sign that the tool is safe. A list that cannot be read is no list.
+Known vulnerabilities come from the advisories that the repository of the tool publishes about itself on GitHub. Every new entry holds the update, whatever its severity, and a range that cannot be read counts as new. An empty list is reported as what it is and is no sign that the tool is safe. A list that cannot be read is no list.
+
+An entry can also say under which names GitHub's global advisory database knows the tool. `advisory_packages` is a list, and each item has an `ecosystem` and a `name` as that database writes them:
+
+```yaml
+advisory_packages:
+  - {ecosystem: go, name: github.com/sigstore/cosign}
+  - {ecosystem: go, name: github.com/sigstore/cosign/v2}
+  - {ecosystem: go, name: github.com/sigstore/cosign/v3}
+```
+
+Several are allowed because the path of a Go module changes with its major version, and entries under the path without one can cover later major versions. The reviewed entries and the malware entries about each package are then read as well, by the same rules. Malware in the new version is always new. An advisory that both sources have counts once, with the worse of the two answers. So the list only adds holds. In both sources a range for a Go path that ends in a major version is not applied to an old version of another one when the update arrives at that major version, so what the update brings in counts as new. If the database does not answer, the update is held as one that was not looked up. Every entry of a repository has the same list, as it has the same `release_tag`. peephole never derives a package from the repository, and without the list the global database is not asked.
 
 Changing `tool_inputs` ends the open reviews, as changing `release_sources` does. A policy without the list has the digest it had before, so the field itself ends none.
 
@@ -122,13 +134,16 @@ Cons:
 - Files that GitHub received before it kept digests have none, so only their name and size are watched.
 - It says that the release stayed as it was. It does not say that the action downloads it, or that any file is what the project built.
 
-### I. GitHub's global advisory database, by an ecosystem and package named in the entry
+### I. GitHub's global advisory database as well, by ecosystems and packages named in the entry (chosen)
 
 Pros:
-- Covers advisories that others filed about the tool.
+- Covers advisories that others filed about the tool, also for a project that publishes none.
+- It is optional and can only hold an update, so nothing changes for an entry without it.
 
 Cons:
-- Needs an ecosystem and a package name for every tool, which is more public configuration and breaks when a module path changes with a major version.
+- More public configuration. A module path that changes with a major version has to be added.
+- The database answers a name that it does not have with an empty list, so a wrong name looks like a package without entries.
+- A package can have another numbering than the releases of the tool, and its ranges are compared all the same.
 
 ### J. The advisories of the tool's own repository (chosen)
 
@@ -140,7 +155,16 @@ Cons:
 - A project that publishes no advisories has an empty list, which proves little.
 - The ranges are free text. One that is written for another numbering than the tool's releases is compared all the same.
 
-A, the tag rule with one `v` removed, H and J were chosen. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J was preferred to I because it adds no configuration and cannot weaken anything; its limit is stated wherever its result is shown.
+### K. The global database, with a package that peephole derives from the repository
+
+Pros:
+- Needs no configuration.
+
+Cons:
+- It is a guess. A Go module path has a major version or a directory in it, or a host of its own, and tools in other languages have names that nothing on GitHub ties to the repository.
+- A wrong guess gives an empty list, and nobody wrote the name that would have to be corrected.
+
+A, the tag rule with one `v` removed, H, I and J were chosen. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
 
 ## Consequences
 
@@ -154,4 +178,6 @@ Tool versions anywhere else stay with a person: in `env`, in a script, in a Dock
 
 With a rule for `github-releases` and none for `github-actions`, workflows are read, so an action that moves in such a file is refused with `not-allowed` where it was refused with `workflow-change`. It needs a person either way.
 
-A replica of an older build does not know the datasource or a fingerprint in the ledger. A migration states both meanings, so that replica stops.
+A tool without `advisory_packages` is compared only with what its own repository publishes. With them, an entry that GitHub has not reviewed is still not found, because it names no package.
+
+A replica of an older build does not know the datasource, a fingerprint in the ledger or a tool with `advisory_packages`. Migrations state these meanings, so that replica stops.

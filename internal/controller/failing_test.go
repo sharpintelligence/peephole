@@ -283,6 +283,73 @@ func TestAnExaminationThatNeverEndsInADecisionReachesAPerson(t *testing.T) {
 	}
 }
 
+// picky refuses to record a decision together with the facts about its updates.
+type picky struct{ controller.Store }
+
+func (p picky) Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error) {
+	if len(snapshot.Updates) > 0 {
+		return 0, false, errDown
+	}
+	return p.Store.Record(ctx, lease, decision, snapshot, build)
+}
+
+// TestAFailureAfterTheFactsWereGatheredReachesAPerson has examinations that
+// gather every fact and then end without a decision.
+func TestAFailureAfterTheFactsWereGatheredReachesAPerson(t *testing.T) {
+	t.Parallel()
+
+	for name, prepare := range map[string]func(t *testing.T) (f *fixture, repair func()){
+		"the decision cannot be recorded": func(t *testing.T) (*fixture, func()) {
+			t.Helper()
+			f := newFixture(t)
+			f.soaked(t)
+			f.options.Store = picky{f.database}
+			return f, func() { f.options.Store = f.database }
+		},
+		"earlier merges are unknown": func(t *testing.T) (*fixture, func()) {
+			t.Helper()
+			m := newMerging(t)
+			m.options.Merging.Log = brokenLog{m.database, "before"}
+			return m.fixture, func() { m.options.Merging.Log = m.database }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, repair := prepare(t)
+			for _, step := range []struct {
+				passed  time.Duration
+				lasting bool
+			}{{0, false}, {23 * time.Hour, false}, {2 * time.Hour, true}} {
+				if _, err := f.pool.Exec(t.Context(), `UPDATE failing_examinations SET failing_since = failing_since - $1::interval, described_at = described_at - $1::interval`, step.passed); err != nil {
+					t.Fatal(err)
+				}
+				err := controller.New(f.options).Poll(t.Context())
+				if got := f.latest(t); !errors.Is(err, errDown) || (got.codes == lasting) != step.lasting || (got.outcome == policy.NeedsPerson) != step.lasting {
+					t.Errorf("another %s later: %+v, %v", step.passed, got, err)
+				}
+			}
+			repair()
+			err := controller.New(f.options).Poll(t.Context())
+			if got := f.latest(t); err != nil || strings.Contains(got.codes, lasting) {
+				t.Errorf("after the first success: %+v, %v", got, err)
+			}
+			if noted := f.noted(t); noted != 0 {
+				t.Errorf("%d failures are still noted", noted)
+			}
+		})
+	}
+}
+
+func (f *fixture) noted(t *testing.T) int {
+	t.Helper()
+	var noted int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM failing_examinations`).Scan(&noted); err != nil {
+		t.Fatal(err)
+	}
+	return noted
+}
+
 func TestWhatIsNoFailureOfAnUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -301,9 +368,8 @@ func TestWhatIsNoFailureOfAnUpdate(t *testing.T) {
 			f := newFixture(t)
 			prepare(f)
 			_ = controller.New(f.options).Poll(t.Context())
-			var noted int
-			if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM failing_examinations`).Scan(&noted); err != nil || noted != 0 {
-				t.Errorf("%d failures are noted, %v", noted, err)
+			if noted := f.noted(t); noted != 0 {
+				t.Errorf("%d failures are noted", noted)
 			}
 		})
 	}

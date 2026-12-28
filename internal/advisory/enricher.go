@@ -81,6 +81,7 @@ func (e *Enricher) Name() string {
 // It fails if ctx ended or a file of the repository cannot be read.
 func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 	report := &facts.AdvisoryReport{}
+	var failed []facts.FailedStep
 	for _, update := range snapshot.Updates {
 		if known, found := snapshot.Advisories.For(update); found {
 			report.Updates = append(report.Updates, known)
@@ -109,13 +110,17 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 			return err
 		case errors.As(err, &unscanned):
 			entry.Unscanned, entry.Final = unscanned.Reason, unscanned.Final
+			if !unscanned.Final {
+				failed = append(failed, facts.FailedStep{Step: "image scan of " + update.Package + " " + update.NewVersion, Cause: unscanned.Reason})
+			}
 		default:
 			e.Logger.WarnContext(ctx, "image scan not read", "package", update.Package, "error", err)
 			entry.Unscanned = reasonNoAnswer
+			failed = append(failed, facts.FailedStep{Step: "image scan of " + update.Package + " " + update.NewVersion, Cause: reasonNoAnswer})
 		}
 		report.Updates = append(report.Updates, entry)
 	}
-	snapshot.Advisories = report
+	snapshot.Advisories, snapshot.FailedSteps = report, append(snapshot.FailedSteps, failed...)
 	return nil
 }
 

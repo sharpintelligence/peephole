@@ -118,7 +118,7 @@ Every Go update is held, and the log says why in one of two ways:
 
 So do not rely on the `ERROR` record alone to be told. Go updates that are all held with these warnings at every poll are the sign that every process shows.
 
-The hold lasts until you act, because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
+The updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
 
 1. Keep the log record with the proof, and export the rows:
 
@@ -324,8 +324,8 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 
 - **The host is believed like the repository is**, because the reviewer reads what it serves. Name only a server whose operator you would believe about this image, and check that the repository there belongs to the image.
 - **The host is a name and nothing else:** lowercase letters, digits, hyphens and dots, such as `codeberg.org`. A scheme, a port, a path, an IP address or `github.com` is refused when the policy is loaded. So a server on another port, or below a path such as `example.org/git`, cannot be a source.
-- **No credentials are sent**, so the repository must be readable without signing in. There is no setting for a token. A server that turns away readers who are not signed in, with status 401 or 403, counts as one that does not answer: `serve` starts with a warning, and an update of that image stays on hold with an error in the log at every poll and does not reach a person.
-- **Redirects are not followed.** A server redirects after a repository was renamed or moved. `serve` then refuses to start, and while it runs an update that needs release notes goes to a person. A rebuild that git tags already proved is asked only for those tags, so it stays on hold with an error in the log at every poll until `serve` is started again. Write the new name into the policy once you have checked it.
+- **No credentials are sent**, so the repository must be readable without signing in. There is no setting for a token. A server that turns away readers who are not signed in, with status 401 or 403, counts as one that does not answer: `serve` starts with a warning, and an update of that image is held and [needs a person after a day](architecture.md#when-something-keeps-failing).
+- **Redirects are not followed.** A server redirects after a repository was renamed or moved. `serve` then refuses to start, and while it runs an update that needs release notes goes to a person. A rebuild that git tags already proved is asked only for those tags, so it is held first and [needs a person after a day](architecture.md#when-something-keeps-failing). Write the new name into the policy once you have checked it.
 - **Only HTTPS and public addresses.** A server in your own network, or one that resolves to a private address, cannot be reached. Proxy settings are ignored.
 - **What the server says is compared with what was asked:** the name of the repository, the tag of each release and the form of each git tag. A release that the server returns for another tag counts as no release: Forgejo ignores case there, so a release `v1.2.5-rc1` is not the one of an image tag `1.2.5-RC1`. Anything else that differs counts as incomplete, and nothing is decided on it. A link to release notes that the reviewer cites is built from the host, the repository and the tag in the policy and never taken from the answer.
 
@@ -339,7 +339,7 @@ With `forgejo`, peephole reads the repository, its git tags and its releases fro
 
 A rebuild that git tags proved costs one more request for each such tag at every poll, while it waits. That is one, or two if the source has no `release_tag` and the repository has the version with and without a `v`. peephole keeps no copies of the answers, so a small server may limit an installation with many such images.
 
-A server that answers with status 429 is not asked again for as long as its `Retry-After` says, for an hour at most, and for a minute if it does not say. Until then every update that needs the server stays on hold with an error in the log at every poll. Other updates go on. The wait is kept in memory only, so a restart ends it.
+A server that answers with status 429 is not asked again for as long as its `Retry-After` says, for an hour at most, and for a minute if it does not say. Until then every update that needs the server stays on hold with an error in the log at every poll, and [needs a person after a day](architecture.md#when-something-keeps-failing) of that. Other updates go on. The wait is kept in memory only, so a restart ends it.
 
 Forgejo is the only kind of server this is tested with and supported for. peephole does not check what kind of server answers, so a Gitea server named under `forgejo` is asked the same way, but that is not tested and not supported. Release notes that a project keeps on a web page or in the text of its tags are not read.
 

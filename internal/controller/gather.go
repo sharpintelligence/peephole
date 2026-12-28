@@ -197,6 +197,7 @@ func mustStop(ctx context.Context, err error) bool {
 func (g gatherer) markIncomplete(ctx context.Context, snapshot *facts.Snapshot, name string, err error) {
 	g.logger.WarnContext(ctx, "facts are incomplete", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "missing", name, "error", err)
 	snapshot.Incomplete = append(snapshot.Incomplete, name+" could not be read in full")
+	snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: name, Cause: err.Error()})
 }
 
 func describePull(repository string, pull github.PullRequest) facts.Snapshot {
@@ -223,7 +224,10 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	}
 	snapshot.Updates, snapshot.Unexpected, snapshot.SecretFiles = slices.Clone(found.Updates), found.Unexpected, found.SecretFiles
 	snapshot.LeftBehind = found.leftBehind
-	snapshot.Incomplete = append(snapshot.Incomplete, found.Incomplete...)
+	for _, missing := range found.Incomplete {
+		snapshot.Incomplete = append(snapshot.Incomplete, missing)
+		snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: missing, Cause: "there is none before or after the change"})
+	}
 	snapshot.WorkflowFiles = found.Workflows
 	if len(found.Updates) > 0 && !change.VersionsAgree(pull.Title, found.Updates) {
 		snapshot.TitleMismatch = "the diff does not move to the version the title announces: " + pull.Title
@@ -493,7 +497,9 @@ func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapsh
 
 func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) error {
 	if len(snapshot.Updates) > maxUpdates {
-		snapshot.Incomplete = append(snapshot.Incomplete, fmt.Sprintf("the change has %d updates, more than the %d that are looked up", len(snapshot.Updates), maxUpdates))
+		tooMany := fmt.Sprintf("the change has %d updates, more than the %d that are looked up", len(snapshot.Updates), maxUpdates)
+		snapshot.Incomplete = append(snapshot.Incomplete, tooMany)
+		snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: "registry lookups", Cause: tooMany})
 		return nil
 	}
 	for index := range snapshot.Updates {
@@ -504,6 +510,9 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 				return err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
+			if release.Availability == facts.Unreachable {
+				snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: strings.TrimSpace("registry lookup of " + update.Package + " " + update.NewVersion), Cause: err.Error()})
+			}
 		}
 		update.Release = release
 		if err := g.addSightings(ctx, update); err != nil {

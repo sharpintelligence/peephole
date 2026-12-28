@@ -65,10 +65,15 @@ func (s *Store) SaveComment(ctx context.Context, lease Lease, subject facts.Subj
 	return nil
 }
 
-// CloseMissing marks every pull request of the repository that is not in open as closed.
+// CloseMissing marks every pull request of the repository that is not in open as
+// closed, and forgets what failed on it.
 func (s *Store) CloseMissing(ctx context.Context, lease Lease, repository string, open []int) error {
 	err := s.underLease(ctx, lease, func(transaction pgx.Tx) error {
 		_, err := transaction.Exec(ctx, `UPDATE pull_requests SET open = false, closed_at = clock_timestamp() WHERE repository = $1 AND open AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
+		if err != nil {
+			return err
+		}
+		_, err = transaction.Exec(ctx, `DELETE FROM failing_examinations WHERE repository = $1 AND NOT (number = ANY (coalesce($2::integer[], '{}')))`, repository, open)
 		if err != nil {
 			return err
 		}

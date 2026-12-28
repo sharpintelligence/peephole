@@ -1,0 +1,42 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [advisory-introduced]
+  why: >-
+    The repository of the tool publishes an advisory with one upper limit for each release line. The new version
+    is above one limit and not above the other, so nobody can say that the advisory leaves it out.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/press
+  number: 504
+  title: "Update dependency acme-example/quill to v3.1.7"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: fe89d4a3125a27e27bc549f55c6834ba14063254}
+  base: {name: main, sha: 01e5c67c463b9d15db8a5f01920edaf505854c16}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: fe89d4a3125a27e27bc549f55c6834ba14063254, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: fe89d4a3125a27e27bc549f55c6834ba14063254, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: github-releases
+    package: acme-example/quill
+    version: v3.1.7
+    sightings:
+      - {digest: "sha256:d82490e96df52db4081c249345610f093a9ab0293f4cf3db6d2ea0f05ac483bc", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v3.1.7
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v3.1.7
+    text: |
+      ## Bug fixes
+
+      - Print the last page when it has no line break at its end.
+      - Name the page in the message about a missing font.
+
+      No commands or options changed.

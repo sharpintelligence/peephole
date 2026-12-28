@@ -1,0 +1,13 @@
+name: Setup kiln
+description: Puts the kiln command on the path.
+inputs:
+  kiln-version:
+    description: The version of kiln to install.
+    default: "1.9.4"
+runs:
+  using: composite
+  steps:
+    - uses: other-example/fetch-tool@b48b968010031b3289aae96acfde07a091e8b24a # v1.0.4
+      with:
+        tool: kiln
+        tool-version: ${{ inputs.kiln-version }}

@@ -506,3 +506,60 @@ func TestASourceOnAForgejoHostIsPlayedBackByItsHost(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyTheNewNameOfARenamedModuleKeepsItsNotesUnread(t *testing.T) {
+	t.Parallel()
+
+	const (
+		renamedCase = "module-whose-repository-was-renamed"
+		renamed     = "renamed_sources: {acme-example/quill: acme-example/quill-writer}\n"
+		inCapitals  = "renamed_sources: {Acme-Example/Quill: acme-example/quill-writer}\n"
+		notes       = "release_notes:\n  - {repository: acme-example/quill, tag: v1.4.3, published_at: 2026-05-01T10:00:00Z, url: 'https://github.com/acme-example/quill/releases/tag/v1.4.3', text: Fixes.}\n"
+		movedAway   = "the repository of the module has another name today"
+	)
+	for name, test := range map[string]struct {
+		replacement string
+		want        []string
+	}{
+		"renamed":                       {renamed, []string{movedAway}},
+		"renamed, written in capitals":  {inCapitals, []string{movedAway}},
+		"not renamed, with its notes":   {notes, nil},
+		"not renamed, without any note": {"", []string{"the source repository has no release for the new version"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, renamedCase)
+			edit(t, filepath.Join(directory, replay.CaseName), renamed, test.replacement)
+			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+			var reasons []string
+			for _, gap := range rehearsal.Material.Gaps {
+				reasons = append(reasons, gap.Reason)
+			}
+			if !slices.Equal(reasons, test.want) || rehearsal.Offered != (len(test.want) == 0) {
+				t.Errorf("gaps = %q, offered = %t, want %q", reasons, rehearsal.Offered, test.want)
+			}
+		})
+	}
+}
+
+func TestARenamedSourceNothingAsksForIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const (
+		mistyped = "renamed_sources: {acme-example/lanterm: acme-example/lamp}\nrelease_notes:"
+		refusal  = "nothing asks for the name of acme-example/lanterm, which renamed_sources lists"
+	)
+	directory := copyCase(t, plainCase)
+	edit(t, filepath.Join(directory, replay.CaseName), "release_notes:", mistyped)
+	loaded, err := replay.Load(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t)); !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), refusal) {
+		t.Errorf("error = %v, want %q", err, refusal)
+	}
+	if rehearsal, err := replay.RehearseUnderAnotherPolicy(t.Context(), loaded, syntheticPolicy(t)); err != nil || !rehearsal.CodeAsExpected() {
+		t.Errorf("under another policy: %v", err)
+	}
+}

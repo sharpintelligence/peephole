@@ -26,9 +26,9 @@ import (
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/upstream"
-	"github.com/sharpintelligence/peephole/internal/uvlock"
 )
 
 const (
@@ -90,8 +90,9 @@ type recorder struct {
 	baseTree   []github.TreeEntry
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
-	renamed    map[string]string
 	scans      []Scan
+	packages   *packageRecorder
+	pypi       *pypi.Client
 	failures   []error
 }
 
@@ -106,7 +107,7 @@ type releaseHistory struct {
 // Capture records a pull request in a new directory, reads it back and checks
 // that the replay sees exactly what was recorded.
 func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case, error) {
-	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, observed: map[facts.UpdateKey]facts.Observation{}, upstream: map[string]*releaseHistory{}, renamed: map[string]string{}}
+	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, observed: map[facts.UpdateKey]facts.Observation{}, upstream: map[string]*releaseHistory{}}
 	r.document = Document{Version: FormatVersion, Expect: request.Expect, Files: Files{Archive: archiveName}}
 	for _, step := range []func(context.Context, CaptureRequest) error{r.recordPull, r.recordTitle, r.recordCommits, r.recordChecks} {
 		if err := step(ctx, request); err != nil {
@@ -114,7 +115,9 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 		}
 	}
 	r.modules = newModuleRecorder(origin, request.PrivateModules, r.moment, r.gap)
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves)
+	r.packages = r.newPackageRecorder()
+	r.pypi = pypi.NewClient(&http.Client{Transport: r.packages})
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves).WithPackages(r.pypi)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -145,7 +148,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
-		err = answers.complaint()
+		err = answers.complaint(func(string) bool { return false })
 	}
 	if err != nil {
 		return err
@@ -278,9 +281,6 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions; write the case by hand")
 	}
-	if request.Policy.Names(request.Repository, facts.PyPI) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return uvlock.Reads(file.Path) }) {
-		return errors.New("it changes a uv.lock file, and capture cannot record what pypi.org said; write the case by hand")
-	}
 	r.comparison = comparison
 	if comparison.MergeBase != pull.Base.SHA {
 		r.gap("the base branch has moved since the branch started from it; production searches the merge of both, and the replay only the head commit, unless you add moved_to and the files")
@@ -335,9 +335,12 @@ func (r *recorder) recordScans(path string) error {
 }
 
 // missScans says that no scan is recorded, if an update needs one. Go modules
-// are looked up in the vulnerability database instead.
+// are looked up in the vulnerability database instead, and the packages of a
+// lock file on pypi.org.
 func (r *recorder) missScans(snapshot facts.Snapshot) {
-	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
+	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool {
+		return update.Datasource != facts.Go && update.Datasource != facts.PyPI
+	})
 	if len(r.scans) == 0 && needed {
 		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 	}
@@ -348,10 +351,11 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
+	packages := &pypi.Enricher{Client: r.pypi, Now: r.moment}
 	charts := &chartimage.Enricher{Files: r, Charts: r.sofar(), Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
 		PullRequests: r, Releases: r, Modules: r.modules.modules, Policy: r.policy, Ledger: r,
-		Enrichers: []controller.Enricher{r.modules.vulnerabilities, scanner, charts}, Logger: logger, Now: r.moment,
+		Enrichers: []controller.Enricher{r.modules.vulnerabilities, packages, scanner, charts}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
 	if err = errors.Join(slices.Concat(r.modules.failures, r.failures, []error{err})...); err != nil {
 		return view{}, err
@@ -369,7 +373,6 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.missForgejoSources(snapshot)
-	r.missRenamedSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
 }
@@ -407,19 +410,6 @@ func (r *recorder) missForgejoSources(snapshot facts.Snapshot) {
 		}
 		missed = append(missed, source.Key())
 		r.gap("the releases of %s are on a Forgejo host, which does not say when their notes were last changed, so they are left out; add them to release_notes and bare_tags as they were then", source.Key())
-	}
-}
-
-// missRenamedSources says which repositories have another name today than the
-// module they are named by. Production reads no release notes there, and a case
-// does not say what a repository is called.
-func (r *recorder) missRenamedSources(snapshot facts.Snapshot) {
-	desk := &material.Desk{Policy: r.policy, GitHubCom: true}
-	for _, update := range snapshot.Updates {
-		source, _ := desk.SourceOf(update)
-		if name, renamed := r.renamed[source.Repository]; renamed && update.Datasource == facts.Go {
-			r.gap("the repository %s of %s is called %s today; if it was so then, production read no release notes there, and the replay does", source.Repository, update.Package, name)
-		}
 	}
 }
 
@@ -470,6 +460,7 @@ func (r *recorder) write(directory string) error {
 	for path, content := range r.before {
 		contents[filepath.Join(BeforeName, filepath.FromSlash(path))] = []byte(content)
 	}
+	maps.Copy(contents, r.packages.files())
 	for name, content := range contents {
 		path := filepath.Join(directory, name)
 		if err := os.MkdirAll(filepath.Dir(path), caseDirectoryMode); err != nil {
@@ -572,16 +563,25 @@ func (r *recorder) resolveModule(ctx context.Context, update facts.Update, maxAg
 }
 
 // Resolve asks the registry and takes back what it can only have said later.
+// The answers of pypi.org are files of the case, and the packageRecorder has
+// taken back what was later before the resolver reads them.
 func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
 	if update.Datasource == facts.Go {
 		return r.resolveModule(ctx, update, maxAge)
 	}
+	r.packages.moves[update.Package] = update.NewVersion
 	release, err := r.resolver.Resolve(ctx, update, maxAge)
 	if err != nil {
 		r.failures = append(r.failures, err)
 		return release, err
 	}
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
+	if update.Datasource == facts.PyPI {
+		if release.Content == facts.ContentDiffers {
+			r.gap("the files pypi.org states for %s are not those the lock file names, and it does not say whether they were then; if they were, add them and the list of versions to %s", name, PyPIName)
+		}
+		return release, nil
+	}
 	if release.Content == facts.ContentDiffers {
 		r.gap("%s serves something else today than the change pins, and when that began is not known; add what it served then and when", name)
 	}
@@ -646,9 +646,8 @@ func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Si
 	return ledger.Sightings(ctx, update)
 }
 
-// Repository implements material.GitHub. Of the answer a case keeps only
-// whether the source is public, and the replay gives it the name that was
-// asked for.
+// Repository implements material.GitHub. Of the answer a case keeps whether
+// the source is public, and its name if that is another one than was asked for.
 func (r *recorder) Repository(ctx context.Context, repository, source string) (github.Repository, error) {
 	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
@@ -657,10 +656,13 @@ func (r *recorder) Repository(ctx context.Context, repository, source string) (g
 	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {
 		r.document.PrivateSources = append(r.document.PrivateSources, source)
 	}
-	if found.FullName != "" && !strings.EqualFold(found.FullName, source) {
-		r.renamed[source] = found.FullName
+	if found.Public && !strings.EqualFold(found.FullName, source) {
+		if r.document.RenamedSources == nil {
+			r.document.RenamedSources = map[string]string{}
+		}
+		r.document.RenamedSources[source] = found.FullName
 	}
-	return github.Repository{FullName: source, Public: found.Public}, nil
+	return r.sofar().Repository(ctx, repository, source)
 }
 
 // Tags leaves out the tags whose release came later.

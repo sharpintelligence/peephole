@@ -1,0 +1,19 @@
+diff --git a/go.mod b/go.mod
+index 820f0a5..ca095c8 100644
+--- a/go.mod
++++ b/go.mod
+@@ -2,4 +2,4 @@ module github.com/acme/ledger
+ 
+ go 1.24
+ 
+-require github.com/acme-example/quill v1.4.3
++require github.com/acme-example/quill v1.5.0
+diff --git a/go.sum b/go.sum
+index f2852ba..890dc47 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,2 +1,2 @@
+-github.com/acme-example/quill v1.4.3 h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=
+-github.com/acme-example/quill v1.4.3/go.mod h1:aR5+py6+KsFY26CvkkLexN/RMFKdhEcKO/xluC+5clk=
++github.com/acme-example/quill v1.5.0 h1:LB722R8AYotjzl4MLBDfXtnsbcIgrMqyTy/39Ksn0bk=
++github.com/acme-example/quill v1.5.0/go.mod h1:aR5+py6+KsFY26CvkkLexN/RMFKdhEcKO/xluC+5clk=

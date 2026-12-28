@@ -222,7 +222,7 @@ func TestCaptureRecordsWhatTheGoServicesServedThen(t *testing.T) {
 	for _, name := range []string{"go.mod", "go.sum"} {
 		write(t, filepath.Join(repository, name), string(readFile(t, filepath.Join(syntheticCases, retractedCase, "files", name))))
 	}
-	selected, err := selectedBy(t, repository, filepath.Join(root, "proxy"))
+	selected, err := selectedBy(t, repository, filepath.Join(root, "proxy"), nil)
 	if err != nil || selected[quill] != "v1.4.3" {
 		t.Errorf("the go command selects %v, %v", selected, err)
 	}
@@ -298,8 +298,13 @@ func TestCaptureOfModulesFollowsWhatTheServicesSay(t *testing.T) {
 			change: func(r recordedGitHub) {
 				r["/repos/acme-example/quill"].(object)["full_name"] = "acme-example/feather"
 			},
-			gap:   "the repository acme-example/quill of " + quill + " is called acme-example/feather today",
-			codes: []policy.Code{policy.Soaking},
+			codes: []policy.Code{policy.ReviewImpossible, policy.Soaking},
+			check: func(t *testing.T, _ string, rehearsal *replay.Rehearsal) {
+				t.Helper()
+				if want := map[string]string{"acme-example/quill": "acme-example/feather"}; !maps.Equal(rehearsal.Case.RenamedSources, want) {
+					t.Errorf("renamed = %v, want %v", rehearsal.Case.RenamedSources, want)
+				}
+			},
 		},
 		"go.sum has the version already": {
 			change: func(r recordedGitHub) {

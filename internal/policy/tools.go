@@ -11,9 +11,9 @@ import (
 )
 
 var (
-	toolAction     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`)
-	toolInputName  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	toolTagPattern = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*$`)
+	toolAction    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`)
+	toolInputName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	exactTag      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*$`)
 )
 
 // ToolInput says that an input of an action names a release of a repository on
@@ -59,6 +59,11 @@ func (p *Policy) ToolSource(repository string) (ReleaseSource, bool) {
 	return ReleaseSource{}, false
 }
 
+// oneExactTag reports whether a pattern gives one tag for one version.
+func oneExactTag(pattern string) bool {
+	return exactTag.MatchString(pattern) && strings.Count(pattern, versionMark) == 1
+}
+
 func (p *Policy) toolInputProblems(found *problemList) {
 	places, patterns := map[string]bool{}, map[string]string{}
 	for _, tool := range p.Tools() {
@@ -76,7 +81,7 @@ func (p *Policy) toolInputProblems(found *problemList) {
 		if !github.ValidRepository(tool.Repository) {
 			found.add("tool_inputs of %s: repository %q is not owner/name", tool.Action, tool.Repository)
 		}
-		if !toolTagPattern.MatchString(tool.ReleaseTag) || strings.Count(tool.ReleaseTag, versionMark) != 1 {
+		if !oneExactTag(tool.ReleaseTag) {
 			found.add("tool_inputs of %s: release_tag needs {version} once and nothing that stands for more than one tag", tool.Action)
 		}
 		repository := facts.GitHubReleases.Canonical(tool.Repository)

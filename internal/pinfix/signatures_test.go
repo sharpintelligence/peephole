@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -175,6 +176,7 @@ func TestResolveASignedDownload(t *testing.T) {
 		"three signatures":                   {files: map[string][]byte{"r.tgz.asc": armoredSignature(good), "r.tgz.sig": good, "r.tgz.gpg": good}, verified: []string{"r.tgz.sig", "r.tgz.asc", "r.tgz.gpg"}},
 		"a signature of another file":        {files: map[string][]byte{"other.tgz.asc": stranger}},
 		"a signature of another kind":        {files: map[string][]byte{"r.tgz.minisig": nil}},
+		"a bundle that is not read":          {files: map[string][]byte{"r.tgz.sigstore.json": []byte("no bundle")}},
 		"a key that is not listed":           {files: map[string][]byte{"r.tgz.asc": stranger}, text: "r.tgz.asc: "},
 		"one that verifies and one that not": {files: map[string][]byte{"r.tgz.sig": good, "r.tgz.asc": stranger}, text: "r.tgz.asc: "},
 		"a signature over other bytes":       {files: map[string][]byte{"r.tgz.asc": sign(sharedEd25519().PrivateKey, signedSums, nil)}, text: "verification failure"},
@@ -212,6 +214,20 @@ func TestResolveASignedDownload(t *testing.T) {
 				t.Errorf("verified %v", verified)
 			}
 		})
+	}
+}
+
+func TestASignatureOfTheDownloadIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	resolver := addAssets(releaseWithDownload(signedDownload, nil), "o/r@v1", map[string][]byte{"r.tgz.asc": nil})
+	releases := resolver.Releases.(recordedReleases).releases
+	young, published := releases["o/r@v2"], time.Now()
+	young.PublishedAt = &published
+	releases["o/r@v2"] = young
+	resolver.Now = func() time.Time { return published.Add(time.Minute) }
+	resolution, err := resolver.Resolve(t.Context(), "acme/shop", syntheticStale(syntheticDownload))
+	if err != nil || len(resolution.Evidence[0].DownloadKeys) != 0 {
+		t.Fatalf("resolution = %+v, %v", resolution, err)
 	}
 }
 

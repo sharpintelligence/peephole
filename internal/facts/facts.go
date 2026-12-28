@@ -202,6 +202,9 @@ const (
 // StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
+// WasGone is set only for a lookup of an image whose pinned content could not
+// be pulled and is not known to be back: the registry is then asked for all of
+// it, also if the tag serves it.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -228,6 +231,8 @@ type Update struct {
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
+
+	WasGone bool `json:"-"`
 }
 
 // Line names the line of the new version. For an action and for a tool a v in
@@ -339,8 +344,10 @@ const (
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
 // author named it then, not that the tag pointed to it, and it is left out
-// when the tag was seen without this commit at or after that push. NotServed
-// says that the registry answered and served nothing for the version without
+// when the tag was seen without this commit at or after that push. For an
+// image it is left out only when GoneAnswerAt is at or after that push: other
+// content under the tag is a rebuild and says nothing about the pinned one.
+// NotServed says that the registry answered and served nothing for the version without
 // saying that it does not have it. For an action GitHub named no commit: the
 // repository was not public under its name, or the tag pointed to something
 // that is no commit. The same two answers count for the repository and the
@@ -350,7 +357,7 @@ const (
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
-// served it.
+// served it. It is left out when GoneAnswerAt is at or after it.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -449,11 +456,15 @@ func (n NewerTag) SeenSince() time.Time {
 // that is not the pinned one. OtherAnswerAt is the last time the registry
 // answered for this version with anything but the pinned content, also that it
 // did not have the version, whether before or after it served the pinned
-// content. ReturnedAt is set if the registry did not have the version after it
-// first served the pinned content, and served that content again later: the
-// first time peephole saw it do so after the last such answer. It is a
-// sighting of peephole's own, never the time of the answer that the version
-// was missing. The others are set only for ContentMoved: MovedAt is when
+// content. GoneAnswerAt is the last time it answered that it did not have the
+// version, or that the pinned content could not be pulled while the version
+// served other content, whether before or after it served the pinned content.
+// ReturnedAt is set if the registry gave such an answer after it first served
+// the pinned content, and had that content again later: the first time
+// peephole saw it there after the last such answer, under the version or, if
+// that serves other content by now, when asked for the content itself. It is
+// never before the last answer that the content could not be pulled, and at
+// that very time if no return is known yet. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
@@ -467,16 +478,24 @@ type Sightings struct {
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 	OtherContent   bool       `json:"other_content,omitempty"`
 	OtherAnswerAt  time.Time  `json:"other_answer_at,omitzero"`
+	GoneAnswerAt   time.Time  `json:"gone_answer_at,omitzero"`
 	ReturnedAt     time.Time  `json:"returned_at,omitzero"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it
 // served and empty if it does not have the version. PushedAt is set only if
 // the registry reported when this content was pushed. Age is how long ago it answered.
+// The other two are about content that an image pins, whatever its tag serves:
+// Unpullable is what the registry said it no longer has in full, and Pullable
+// what it had in full when it was asked for it by its digest. Neither is a
+// sighting of the version, and both are empty if the registry was not asked or
+// the lookup was not complete.
 type Observation struct {
-	Digest   string
-	PushedAt *time.Time
-	Age      time.Duration
+	Digest     string
+	PushedAt   *time.Time
+	Age        time.Duration
+	Unpullable string
+	Pullable   string
 }
 
 // OldestAnswer is when the oldest of the registry's answers was given.
@@ -493,16 +512,17 @@ func (r Release) OldestAnswer() time.Time {
 // earlier, when the change pinned the digest of the image or the commit of
 // the action, or when the registry received it. None of the three counts
 // before ReturnedAt: a version that the registry did not have after it first
-// served the content is known again only from the first time it was seen
-// back. Where the
-// registry says by its own clock when it received the files of a package, in
-// UploadedAt, that time alone stands for the first time the content was known.
+// served the content, or content that could not be pulled for a time, is known
+// again only from the first time it was seen back. Where the registry says by
+// its own clock when it received the files of a package, in UploadedAt, that
+// time alone stands for the first time the content was known.
 // The soak keeps running when the version moves on to other content, but then
 // no longer from the date of the registry in ReceivedAt, which is about what
 // the tag serves now. It reports false until the content is confirmed, which
-// only a registry that has it can do.
+// only a registry that has it can do, and while it is Gone: the soak then
+// starts once the content is back.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.Content != ContentMatches && r.Content != ContentMoved {
+	if r.Gone != "" || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
 	switch {
@@ -540,8 +560,8 @@ func (r Release) SoaksFromReceipt() bool {
 }
 
 // SoaksFromReturn reports whether the soak starts exactly at ReturnedAt: the
-// version was gone for a time, and nothing dates the content later than the
-// first time it was seen back.
+// version or its pinned content was gone for a time, and nothing dates the
+// content later than the first time it was seen back.
 func (r Release) SoaksFromReturn() bool {
 	start, started := r.SoakStart()
 	return started && r.UploadedAt == nil && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)

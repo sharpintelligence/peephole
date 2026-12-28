@@ -67,6 +67,7 @@ func TestSoakStart(t *testing.T) {
 		"gone and back, pushed later":           {confirmed(facts.Release{Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen, PushedAt: &after}}), after},
 		"gone and back, the tag moved on":       {facts.Release{Availability: facts.Available, Content: facts.ContentMoved, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, seen},
 		"gone and back, uploaded":               {confirmed(facts.Release{UploadedAt: &before, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), before},
+		"gone now":                              {facts.Release{Availability: facts.Available, Content: facts.ContentMoved, Gone: "gone", Sightings: facts.Sightings{FirstSeenAt: before}}, time.Time{}},
 		"gone and back, other content":          {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, time.Time{}},
 	} {
 		if got, started := test.release.SoakStart(); !got.Equal(test.want) || started == test.want.IsZero() {

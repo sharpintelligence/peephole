@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -144,7 +145,7 @@ func (r *Resolver) remember(key string, release facts.Release) {
 }
 
 func cacheKey(update facts.Update) string {
-	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
+	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest, strconv.FormatBool(update.WasGone)}, "\x00")
 }
 
 func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {

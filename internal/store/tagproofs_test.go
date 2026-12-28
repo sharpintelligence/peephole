@@ -100,7 +100,7 @@ func TestAHoldStaysWithoutRememberedTags(t *testing.T) {
 func TestReviewsFromBeforeTagsWereRememberedStartAgain(t *testing.T) {
 	t.Parallel()
 
-	for name, newest := range map[string]int{"any proof": 6, "proofs for the notes of modules": 28} {
+	for name, newest := range map[string]int{"any proof": 6, "proofs for the notes of modules": 29} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

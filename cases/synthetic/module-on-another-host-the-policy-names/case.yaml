@@ -1,0 +1,40 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    An ordinary patch release of a module whose path is not on github.com. The policy names the
+    repository that publishes its releases, and the release notes there are complete and harmless.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 231
+  title: "Update module go.example.org/ink to v0.7.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/ink, sha: 36b13091536d710b5dc2dc0d59d50b01359a9f4b}
+  base: {name: main, sha: f51ec32fe8ae68ea398aec7611f15973db4bcd91}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 36b13091536d710b5dc2dc0d59d50b01359a9f4b, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 36b13091536d710b5dc2dc0d59d50b01359a9f4b, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: go.example.org/ink
+    version: v0.7.2
+    sightings:
+      - {digest: "h1:kD253fQxr9dC4/WewP7i65irFOEFtUN+bMCFohX5gQI=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/ink
+    tag: v0.7.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/ink/releases/tag/v0.7.2
+    text: |
+      ## Bug fixes
+
+      - Close the file after the last page.
+      - Name the file in errors about unknown characters.
+
+      No API changes.

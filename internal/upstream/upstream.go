@@ -55,6 +55,7 @@ type Resolver struct {
 	actions   Actions
 	modules   *gomodule.Client
 	owners    Repositories
+	ownerOf   func(path string) (name string, known bool)
 	packages  *pypi.Client
 	moves     func(facts.Update) bool
 	now       func() time.Time
@@ -81,11 +82,12 @@ type Repositories interface {
 	Repository(ctx context.Context, name string) (github.Repository, error)
 }
 
-// WithModuleRepositories has the resolver say which repository the path of a
-// Go module on github.com stands for. The answers must come from github.com
-// itself, because on another GitHub the same name is another repository.
-func (r *Resolver) WithModuleRepositories(repositories Repositories) *Resolver {
-	r.owners = repositories
+// WithModuleRepositories has the resolver say which repository stands behind
+// the name that nameOf gives for the path of a Go module. The answers must come
+// from github.com itself, because on another GitHub the same name is another
+// repository.
+func (r *Resolver) WithModuleRepositories(repositories Repositories, nameOf func(path string) (name string, known bool)) *Resolver {
+	r.owners, r.ownerOf = repositories, nameOf
 	return r
 }
 

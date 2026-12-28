@@ -116,13 +116,14 @@ func (d *Desk) namesakeElsewhere(update facts.Update) bool {
 
 // sourceOf returns the repository of an action, or for a tool the one the
 // operator names for it, with the form of its release tags, or for a Go module
-// the one its path names on github.com, or for an image the operator's mapping,
-// or for an image on GitHub's own registry the repository with the same owner
-// and name. What a path or an image names on github.com counts only if that is
-// the GitHub that is asked. An image's labels are never used: whoever publishes
-// the image writes them, and a package of pypi.org has no source for the same
-// reason: its publisher writes the addresses of its project. A mapping to a
-// Forgejo host is not known where no such host can be read.
+// the one its path names on github.com and elsewhere the operator's mapping, or
+// for an image the operator's mapping, or for an image on GitHub's own registry
+// the repository with the same owner and name. What a path or an image names on
+// github.com, and any source of a module, counts only if that is the GitHub that
+// is asked. An image's labels are never used: whoever publishes the image writes
+// them, and a package of pypi.org has no source for the same reason: its
+// publisher writes the addresses of its project. A mapping to a Forgejo host is
+// not known where no such host can be read.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
@@ -135,7 +136,10 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 		if !d.GitHubCom {
 			return policy.ReleaseSource{}, false
 		}
-		return moduleSource(update.Package)
+		if source, named := moduleSource(update.Package); named {
+			return source, true
+		}
+		return d.Policy.ModuleSource(update.Package)
 	}
 	if update.Datasource != facts.Container {
 		return policy.ReleaseSource{}, false

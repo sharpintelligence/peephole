@@ -92,7 +92,7 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 		}
 	}
 	for _, source := range p.recorded.ReplacedSources {
-		if p.asksModules && !p.used[replacedKey(source)] {
+		if p.asksModules && !p.used[replacedKey(source)] && !spared(source) {
 			problems = append(problems, "no module of the change is in "+source+", which replaced_sources lists")
 		}
 	}

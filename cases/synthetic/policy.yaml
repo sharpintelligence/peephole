@@ -32,6 +32,8 @@ tool_inputs:
 mise_tools:
   - {tool: loom, repository: acme-example/loom}
   - {tool: spindle, repository: acme-example/spindle}
+module_sources:
+  - {module: go.example.org/ink, repository: acme-example/ink}
 rules:
   - name: everyday updates
     repositories: [acme/shop]

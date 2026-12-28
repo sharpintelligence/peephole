@@ -1,0 +1,7 @@
+{
+  "body": "### Added\r\n\r\n- Add `go.opentelemetry.io/otel/semconv/v1.40.0` package.\r\n  The package contains semantic conventions from the `v1.40.0` version of the OpenTelemetry Semantic Conventions.\r\n  See the [migration documentation](./semconv/v1.40.0/MIGRATION.md) for information on how to upgrade from `go.opentelemetry.io/otel/semconv/v1.39.0`. (#7985)\r\n- Add `Err` and `SetErr` on `Record` in `go.opentelemetry.io/otel/log` to attach an error and set record exception attributes in `go.opentelemetry.io/otel/log/sdk`. (#7924)\r\n\r\n### Changed\r\n\r\n- `TracerProvider.ForceFlush` in `go.opentelemetry.io/otel/sdk/trace` joins errors together and continues iteration through SpanProcessors as opposed to returning the first encountered error without attempting exports on subsequent SpanProcessors. (#7856)\r\n\r\n### Fixed\r\n\r\n- Fix missing `request.GetBody` in `go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp` to correctly handle HTTP2 GOAWAY frame. (#7931)\r\n- Fix semconv v1.39.0 generated metric helpers skipping required attributes when extra attributes were empty. (#7964)\r\n- Preserve W3C TraceFlags bitmask (including the random Trace ID flag) during trace context extraction and injection in `go.opentelemetry.io/otel/propagation`. (#7834)\r\n\r\n### Removed\r\n\r\n- Drop support for [Go 1.24]. (#7984)\n",
+  "draft": false,
+  "html_url": "https://github.com/open-telemetry/opentelemetry-go/releases/tag/v1.42.0",
+  "prerelease": false,
+  "tag_name": "v1.42.0"
+}

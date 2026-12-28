@@ -451,7 +451,7 @@ func TestCaptureOfModulesNeedsGitHubCom(t *testing.T) {
 		withModules(r)
 		r.Policy = modulePolicy(t)
 	})
-	if err == nil || !strings.Contains(err.Error(), "the path of "+quill+" says where its releases are only on github.com") {
+	if err == nil || !strings.Contains(err.Error(), "the releases of the module "+quill+" are read only from github.com") {
 		t.Errorf("error = %v", err)
 	}
 }

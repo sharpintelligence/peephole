@@ -45,6 +45,7 @@ type Policy struct {
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 	ToolInputs     []ToolInput                `yaml:"tool_inputs"`
 	MiseTools      []MiseTool                 `yaml:"mise_tools"`
+	ModuleSources  []ModuleSource             `yaml:"module_sources"`
 
 	digest string
 }
@@ -150,6 +151,7 @@ func (p *Policy) problems() []string {
 	}
 	p.releaseSourceProblems(&found)
 	p.toolProblems(&found)
+	p.moduleSourceProblems(&found)
 	p.Advisories.problems(&found)
 	for _, repository := range p.UnbuiltPass {
 		if !github.ValidRepository(repository) {

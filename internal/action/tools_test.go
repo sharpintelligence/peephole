@@ -284,6 +284,42 @@ func TestAnEntryThatTheRepositoryOfTheToolDoesNotPublish(t *testing.T) {
 	}
 }
 
+// TestALimitForEachReleaseLine uses what GitHub answered about cosign on
+// 2026-12-28, without descriptions and credits. Its maintainers wrote
+// "<= v3.0.5, <= v2.6.2" in the first advisory and "<= 2.6.1, <= 3.0.3" in the
+// second.
+func TestALimitForEachReleaseLine(t *testing.T) {
+	t.Parallel()
+
+	const first, second = "GHSA-w6c6-c85g-mmv6", "GHSA-whqx-f9j3-ch6m"
+	for name, test := range map[string]struct {
+		old, next                    string
+		introduced, unchanged, fixed []string
+	}{
+		"from a fixed line into an affected one": {"v2.6.3", "v3.0.3", []string{first, second}, nil, nil},
+		"both lines are affected":                {"v2.6.1", "v3.0.3", nil, []string{first, second}, nil},
+		"fixed in one of them":                   {"v3.0.3", "v3.0.4", []string{first}, nil, nil},
+		"over the last fix":                      {"v3.0.5", "v3.0.6", nil, nil, nil},
+		"from the first line over the last fix":  {"v2.6.1", "v3.0.6", nil, nil, []string{first, second}},
+		"later versions":                         {"v3.1.6", "v3.1.7", nil, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source := &fakeRepositories{entries: map[string][]github.RepositoryAdvisory{"acme/tool": recorded[github.RepositoryAdvisory](t, "cosign_repository_advisories.json")}}
+			found, err := lookUpTool(t, source, toolUpdate(test.old, test.next))
+			if err != nil || found.Unscanned != "" {
+				t.Fatalf("found %+v, %v", found, err)
+			}
+			for list, pair := range map[string][2][]string{"introduced": {fullIDs(found.Introduced), test.introduced}, "unchanged": {fullIDs(found.Unchanged), test.unchanged}, "fixed": {fullIDs(found.Fixed), test.fixed}} {
+				if !slices.Equal(pair[0], pair[1]) {
+					t.Errorf("%s = %q, want %q", list, pair[0], pair[1])
+				}
+			}
+		})
+	}
+}
+
 func fullIDs(advisories []facts.Advisory) []string {
 	var ids []string
 	for _, advisory := range advisories {

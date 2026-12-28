@@ -20,6 +20,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/govulndb"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
@@ -85,7 +86,7 @@ type goClients struct {
 	packages        *pypi.Enricher
 }
 
-func newGoClients(answers *playback) (goClients, error) {
+func newGoClients(answers *playback, rules *policy.Policy) (goClients, error) {
 	signer, verifier, err := note.GenerateKey(rand.Reader, checksumHost)
 	if err != nil {
 		return goClients{}, err
@@ -98,7 +99,7 @@ func newGoClients(answers *playback) (goClients, error) {
 	packages := pypi.NewClient(client)
 	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}).WithModuleRepositories(moduleRepositories{sources: answers}),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}).WithModuleRepositories(moduleRepositories{sources: answers}, rules.ModuleRepository),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, States: &govulndb.HeldStates{}, Now: now},
 		packages:        &pypi.Enricher{Client: packages, Now: now},
 	}, nil

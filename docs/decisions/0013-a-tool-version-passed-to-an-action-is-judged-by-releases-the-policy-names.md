@@ -433,7 +433,7 @@ Pros:
 
 Cons:
 - It covers only files of GitHub releases, and without more settings only tools whose value is the whole tag.
-- It needs a second entry in the settings for each argument, below the one for the version and with the same name. In the other order the bot gives up the branch, and then there is no pull request.
+- It needs a second entry in the settings for each argument, above the one for the version and with the same name. The bot applies the entries from last to first and has to change the version first. In the other order it gives up the branch, and then there is no pull request.
 - It depends on how the bot applies several changes to one file, which it can change.
 - The bot does not verify a signature. A fix does where there is one, so an approval rests on the digest that GitHub states and not on a signature.
 

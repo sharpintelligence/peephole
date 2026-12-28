@@ -76,20 +76,7 @@
     },
     {
       "customType": "regex",
-      "description": "uv for the tests in the Dockerfile, named as in mise.toml so that one pull request updates both",
-      "managerFilePatterns": [
-        "/^Dockerfile$/"
-      ],
-      "matchStrings": [
-        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "uv",
-      "packageNameTemplate": "astral-sh/uv"
-    },
-    {
-      "customType": "regex",
-      "description": "checksums of uv in the Dockerfile, one for each platform, named as the version above so that one pull request updates all of them, and placed below it because Renovate changes the version first only then",
+      "description": "checksums of uv in the Dockerfile, one for each platform, named as the version below so that one pull request updates all of them, and placed above it because Renovate applies the entries of a branch from last to first and has to change the version first",
       "managerFilePatterns": [
         "/^Dockerfile$/"
       ],
@@ -99,6 +86,19 @@
         "(?m)^ADD --checksum=sha256:(?<currentDigest>[0-9a-f]{64}) https://github\\.com/astral-sh/uv/releases/download/\\$\\{UV_VERSION\\}/\\S+ /\\S+$"
       ],
       "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "description": "uv for the tests in the Dockerfile, named as in mise.toml so that one pull request updates both",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$"
+      ],
+      "datasourceTemplate": "github-releases",
       "depNameTemplate": "uv",
       "packageNameTemplate": "astral-sh/uv"
     },

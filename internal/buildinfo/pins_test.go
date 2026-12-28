@@ -575,6 +575,11 @@ func usesOf(argument, text string) map[int]string {
 
 // checksumProblems returns the arguments whose checksums Renovate is asked to
 // write, and what would keep it from writing all of them.
+//
+// The manager of the checksums has to stand before that of the version, because
+// Renovate applies the updates of a branch in the reverse of the configured
+// order: branchifyUpgrades puts each one in front of those before it. That is
+// not documented. It was observed by running Renovate 45.57.0.
 func (s settings) checksumProblems(dockerfile string) (written, problems []string) {
 	complain := func(format string, values ...any) { problems = append(problems, fmt.Sprintf(format, values...)) }
 	for index, known := range s.Managers {
@@ -622,8 +627,8 @@ func (s settings) checksumProblems(dockerfile string) (written, problems []strin
 		if name := s.Managers[version].Tool; name != known.Tool {
 			complain("%s: the version is updated as %s, in a pull request without the checksums", known.Tool, name)
 		}
-		if version > index {
-			complain("%s: the manager of the checksums stands before that of the version: Renovate reads the file again after each change, still finds the old version beside the new checksum, and gives up the branch", known.Tool)
+		if version < index {
+			complain("%s: the manager of the version stands before that of the checksums: Renovate applies the managers of a branch from last to first, still finds the old version beside the new checksum, and gives up the branch", known.Tool)
 		}
 	}
 	return written, problems
@@ -673,7 +678,7 @@ func TestChecksumProblemsAreFound(t *testing.T) {
 		"line on another host":      {dockerfile: plain + strings.ReplaceAll(first, "github.com", "example.org"), want: "leave this line behind"},
 		"line above the version":    {dockerfile: first + plain, want: "leave this line behind"},
 		"no checksum":               {dockerfile: "ARG UV_VERSION=1.2.3\n", want: "find no checksum"},
-		"checksums first":           {dockerfile: plain, swap: true, want: "gives up the branch"},
+		"version first":             {dockerfile: plain, swap: true, want: "gives up the branch"},
 		"another name":              {dockerfile: plain, change: func(_, checksums *manager) { checksums.Tool = "astral-sh/uv" }, want: "without the checksums"},
 		"another repository":        {dockerfile: plain, change: func(_, checksums *manager) { checksums.Package = "acme/uv" }, want: "is not below https://github.com/acme/uv/"},
 		"another strategy":          {dockerfile: plain, change: func(_, checksums *manager) { checksums.Strategy = "any" }, want: "find no checksum"},
@@ -693,7 +698,7 @@ func TestChecksumProblemsAreFound(t *testing.T) {
 				t.Fatalf("renovate.json has %d managers for uv, want one for the version and one for the checksums", len(managers))
 			}
 			if test.change != nil {
-				test.change(&managers[0], &managers[1])
+				test.change(&managers[1], &managers[0])
 			}
 			if test.swap {
 				slices.Reverse(managers)

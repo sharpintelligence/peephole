@@ -48,7 +48,9 @@ So mise holds a file against the checksum of the lock file, and nothing in the l
 
 A Dockerfile can give the version of a tool to an `ARG` above its first stage, put it into the addresses of `ADD` lines and have the checksum of each download beside it. The Dockerfile of this repository has five tools of this kind. An update of one changes the version and the checksum of every platform, and nothing else.
 
-**No update bot writes these checksums today.** The settings of the bot of this repository match the value of the `ARG` and nothing more, so its pull requests move the version alone and the build fails. They become complete by a commit of a person, or by a [fix](0002-fixes-on-own-branches.md) that peephole proposes. The pull requests seen so far are of this kind, one with the same version in a workflow and one with it in `mise.toml`.
+**An update bot does not write these checksums by itself.** With settings that match only the value of the `ARG`, its pull requests move the version alone and the build fails. The ones seen so far are of this kind, one with the same version in a workflow and one with it in `mise.toml`. They become complete by a commit of a person, or by a [fix](0002-fixes-on-own-branches.md) that peephole proposes.
+
+Renovate has a datasource for the checksums of release files, `github-release-attachments`. It finds the file with the old checksum in the old release and returns the checksum of the same file in the new one. It asks GitHub for a release by the version exactly as the Dockerfile has it, so without more settings it works only where this value is the whole tag. Of the five tools that is true for uv. The tags of Syft, Grype and kustomize have a prefix that the value lacks, and helm is not a file of a GitHub release at all.
 
 As with the lock file of mise, what is beside the version ties it to content. BuildKit refuses a download whose content does not have the checksum, whatever address it asked. What the checksum belongs to is only in the address, and to know the address the value has to be put into it. The rules for that are those of a language: a stage can give the argument another value, a line can go on in the next one, and a text of several lines can hold what looks like an instruction. The table shows what the BuildKit of Docker 29.4.2 did with such forms, on a server of the tests in place of every host. These are observations of one version, and CI repeats them with the one it has.
 
@@ -136,7 +138,9 @@ Then every download is compared with the release that has exactly the tag. The a
 
 The address only decides with which file of the release a checksum is compared. If BuildKit asked for another one than peephole worked out, it would get content without this checksum and stop.
 
-**A fix is still never approved.** It would move the version and the checksums together, but one of its commits is peephole's own, and only the work of the bot qualifies ([0001](0001-two-key-approval.md), [0002](0002-fixes-on-own-branches.md)). So this list settles no update of this repository until a bot writes the checksums as well.
+**A fix is still never approved.** It would move the version and the checksums together, but one of its commits is peephole's own, and only the work of the bot qualifies ([0001](0001-two-key-approval.md), [0002](0002-fixes-on-own-branches.md)). The way to an approval is a commit of the bot that has the version and all of the checksums. Where the bot can find them, its settings ask it for them. In this repository that is uv.
+
+A checksum earns no trust by the bot having written it. It is compared with the digest that GitHub states like any other, and who computed it makes no difference to the comparison. The two keys stay independent. A checksum that the bot leaves behind or gets wrong needs a person.
 
 ### One tool in several places
 
@@ -160,8 +164,8 @@ One rule of the policy must cover every file of the update: the workflows, the D
 
 Of these only the first two were seen as real updates that were held. Each lacks something that would have to be decided first:
 
-- **A version in an `ARG` that moves without its checksums, and the fix that completes it.** The first does not build. To approve the second, peephole would have to approve what it wrote itself, which is a change of [0001](0001-two-key-approval.md) and [0002](0002-fixes-on-own-branches.md) and not of this record.
-- **A download in a Dockerfile from another host than github.com**, such as that of helm. GitHub states no digest of it. The hosts and keys of the configuration for fixes are trusted for proposals that a person merges, and nobody decided that an approval may rest on them.
+- **A version in an `ARG` that moves without its checksums, and the fix that completes it.** The first does not build. To approve the second, peephole would have to approve what it wrote itself, which is against [0001](0001-two-key-approval.md) and [0002](0002-fixes-on-own-branches.md). In this repository these are Syft, Grype and kustomize, whose tags have a prefix that the value of the `ARG` lacks, and helm, which is on a host of its own. The settings of the bot ask for no checksum of these four.
+- **A download in a Dockerfile from another host than github.com**, such as that of helm. GitHub states no digest of it, and the datasource of the bot does not know the host, so no checksum of it is written either. The hosts and keys of the configuration for fixes are trusted for proposals that a person merges, and nobody decided that an approval may rest on them.
 - **Every other form in a Dockerfile**: `$NAME` or a default in the address, an address with two arguments, `ADD` with another option, a value with a `v` or a suffix or one that a stage sets, a version in `ENV` or in a command, and one tool in two Dockerfiles or under two arguments.
 - **Versions in `env` and in scripts.** Nothing ties the text to any content, and to know what it does a shell would have to be interpreted.
 - **Inputs that a composite action hands to an inner action, and the `with` of a job that calls a reusable workflow.** The definition that receives the value is not compared, so nobody knows what it does with it.
@@ -419,7 +423,53 @@ Cons:
 - Hosts and keys that were written down for proposals would vouch for approvals.
 - peephole would download code of an update.
 
-A, the tag rule with one `v` removed, H, I and J were chosen for all kinds, L and P for tools of `mise.toml`, V and P for tools that a Dockerfile downloads, and S for a tool in several places, first for two and then for all three. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
+### AB. The bot writes the checksums in its own commit through its datasource for release files (chosen, where the value is the tag)
+
+Pros:
+- The bot proposes and peephole judges, so the two keys stay independent and no rule about who may write changes.
+- The comparison of P applies as it is. A wrong checksum is held whoever wrote it.
+- Settings of the bot are enough. There is no new service, identity or credential, and the hosted bot is enough.
+- The pull request of the bot can build without a commit of anybody else.
+
+Cons:
+- It covers only files of GitHub releases, and without more settings only tools whose value is the whole tag.
+- It needs a second entry in the settings for each argument, below the one for the version and with the same name. In the other order the bot gives up the branch, and then there is no pull request.
+- It depends on how the bot applies several changes to one file, which it can change.
+- The bot does not verify a signature. A fix does where there is one, so an approval rests on the digest that GitHub states and not on a signature.
+
+### AC. A task after the update in a self-hosted bot computes the checksums
+
+Pros:
+- It could cover every host and every form of a tag, helm among them.
+- It could verify signatures.
+
+Cons:
+- Code that downloads and verifies runs with the credential of the bot, for every update.
+- A self-hosted bot has to be run and needs an identity of its own whose commits are signed.
+- Each repository needs scripts for its own forms.
+
+### AD. peephole approves its own fix
+
+Pros:
+- Every tool that a fix covers would be settled, helm among them, with the signatures that a fix verifies.
+- The bot needs no settings.
+
+Cons:
+- The proposer would approve its own text. That is no longer two independent keys, and one mistake in peephole would be enough for a wrong merge.
+- [0001](0001-two-key-approval.md), [0002](0002-fixes-on-own-branches.md) and the check of the author when merging would have to change.
+- A stolen credential for fixes could write what is then approved.
+
+### AE. A person completes every such pull request
+
+Pros:
+- Nothing changes, and nothing new can go wrong.
+- A person looks at every new version of these tools.
+
+Cons:
+- Each update costs a person the same mechanical work, or the review of a fix.
+- `dockerfile_args` would settle no update of this repository.
+
+A, the tag rule with one `v` removed, H, I and J were chosen for all kinds, L and P for tools of `mise.toml`, V and P for tools that a Dockerfile downloads, and S for a tool in several places, first for two and then for all three. For the question who writes the checksums of a Dockerfile, AB was chosen where the bot can find them, and AE stays for the rest, with a fix as help. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown. AB was preferred to AC and AD because it is the only one that settles updates and leaves both keys, every credential and the comparison as they are. That it covers one tool of five at first was accepted: for the others the result is the same as before.
 
 ## Consequences
 
@@ -431,7 +481,7 @@ A project that releases almost daily mostly still reaches a person: its release 
 
 An ordinary update of a tool in `mise.toml` and `mise.lock` can be approved in the same way, with an entry of `mise_tools`. For it the address and the checksum of every platform are those of the release. peephole does not see whether the repository installs with the lock file, or which other configuration of mise applies: `mise.local.toml`, files for environments, settings and variables. The attestations that `provenance` speaks of are not verified. A new version of mise that writes a line peephole does not know, or stops writing `checksum_source`, sends such updates to a person until the list follows. The real mise judges the list in the tests, and nowhere else.
 
-An update of a tool that a Dockerfile downloads can be approved with an entry of `dockerfile_args` when the version and all of its checksums move together in the bot's own commit. No bot is known to do that for the Dockerfile of this repository, so its updates stay with a person for now. peephole does not see how the image is built, whether a build gives the argument another value, or what a program does that reads the argument from its environment. A stage that declares the argument has it there, and so has every stage built on it, although no line names it. What such a program gets is another released version of the same tool, three plain numbers. A name that is put together from pieces would go unseen in the same way. The real BuildKit judges the comparison in the tests, and nowhere else.
+An update of a tool that a Dockerfile downloads can be approved with an entry of `dockerfile_args` when the version and all of its checksums move together in the bot's own commit. The settings of the bot of this repository ask for the checksums of uv. Updates of helm, kustomize, Syft and Grype stay with a person. Such an approval rests on the digest that GitHub states, the soak, the fingerprint and the advisories. The signature that a fix would verify is not looked at. peephole does not see how the image is built, whether a build gives the argument another value, or what a program does that reads the argument from its environment. A stage that declares the argument has it there, and so has every stage built on it, although no line names it. What such a program gets is another released version of the same tool, three plain numbers. A name that is put together from pieces would go unseen in the same way. The real BuildKit judges the comparison in the tests, and nowhere else.
 
 A tool that is in several kinds of place can be approved when all of them move together. Two inputs, two names in `mise.toml` for one repository, two arguments or Dockerfiles, and different versions in two places stay with a person.
 

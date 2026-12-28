@@ -494,7 +494,7 @@ dockerfile_args:
 | `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default |
 | `advisory_packages` | Optional. The names of the tool in GitHub's global advisory database, as [above](#known-vulnerabilities-of-a-tool) |
 
-**This covers only a pull request that moves the version and every checksum next to it.** An update bot that cannot compute checksums, as Renovate with a rule for the `ARG` alone, leaves them behind. Its pull request needs a person as before, and peephole can [propose the checksums](fixes.md). It never approves that proposal.
+**This covers only a pull request that moves the version and every checksum next to it.** An update bot that cannot compute checksums, as Renovate with a rule for the `ARG` alone, leaves them behind. Its pull request needs a person as before, and peephole can [propose the checksums](fixes.md). It never approves that proposal. A pull request can be approved only if the bot's own commits carry the version and every checksum. Some bots can write the checksums from the files of the release if their settings ask for it. peephole compares them with GitHub's digests in the same way, whoever computed them.
 
 An entry counts for every Dockerfile of every repository that has a rule for `github-releases` whose `paths` cover it. If `tool_inputs` or `mise_tools` names the same repository, each entry needs the same `release_tag` and `advisory_packages`, and the repository in the same letters. The Dockerfile has to have [one of the forms that are compared](architecture.md#tools-that-a-dockerfile-downloads), and the download has to be a file of the release on `github.com`: the hosts and keys under `fixes` count for fixes only.
 

@@ -1,6 +1,7 @@
 package pinfix
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,23 +40,26 @@ type Releases interface {
 type Downloads interface {
 	Fetch(ctx context.Context, address string, limit int64) ([]byte, error)
 	Digest(ctx context.Context, address string, limit int64) (string, error)
+	Stream(ctx context.Context, address string, limit int64, to io.Writer) error
 }
 
-// Signatures verify a Sigstore bundle for a checksum file.
+// Signatures verify a Sigstore bundle for a file, or for the SHA-256 in hex of
+// a file that is not kept.
 type Signatures interface {
 	Verify(file, signature []byte, repository, tag, branch string) (Signer, error)
+	VerifyDigest(sum string, signature []byte, repository, tag, branch string) (Signer, error)
 }
 
-// KeySignatures verify a detached OpenPGP signature for a checksum file under
-// the keys of its project, and name the primary key that it verifies against.
+// KeySignatures verify a detached OpenPGP signature for a file under the keys
+// of its project, and name the primary key that it verifies against.
 type KeySignatures interface {
-	Verify(file, signature []byte, keys Keyring) (string, error)
+	Verify(file io.Reader, signature []byte, keys Keyring) (string, error)
 }
 
 // Resolver works out the checksums that belong to the new version. Hosts
 // names, by host, the projects that publish their downloads outside GitHub.
 // Keys holds, by GitHub repository in lowercase, the OpenPGP keys that sign
-// the checksum files of a project's releases. Now tells how old a release is.
+// the files of a project's releases. Now tells how old a release is.
 type Resolver struct {
 	Releases   Releases
 	Downloads  Downloads
@@ -68,11 +72,11 @@ type Resolver struct {
 
 // Evidence is where the new SHA-256 of one pin comes from. Signer is nil if
 // the checksum file has no Sigstore bundle, and Keys is empty if no OpenPGP
-// signature was verified. GitHubDigest says whether
-// GitHub's own digest of the file was compared as well. Host is set for a
-// download outside GitHub: Download then names the release whose notes state
-// the sum, Notes is the address of those notes, and Checksums is a file on
-// the host.
+// signature was verified for it. DownloadKeys are the verified OpenPGP
+// signatures of the download itself. GitHubDigest says whether GitHub's own
+// digest of the file was compared as well. Host is set for a download outside
+// GitHub: Download then names the release whose notes state the sum, Notes is
+// the address of those notes, and Checksums is a file on the host.
 type Evidence struct {
 	Pin          Pin
 	Download     Download
@@ -80,6 +84,7 @@ type Evidence struct {
 	Checksums    github.Asset
 	Signer       *Signer
 	Keys         []KeySignature
+	DownloadKeys []KeySignature
 	GitHubDigest bool
 	Host         string
 	Notes        string
@@ -104,10 +109,13 @@ func (r Resolution) Sums() map[int]string {
 // a release of the same repository as the old one. Its sum must be the same in
 // the release's checksum file, in GitHub's digest of the file where GitHub
 // has one, and in the SHA-256 of the downloaded file itself. A Sigstore bundle
-// for the checksum file must verify. So must every OpenPGP signature for it
-// if Keys lists keys for the repository; without keys such a signature means
-// no fix, unless a bundle is beside it. The pinned sum must be the old
-// release's for the old download. A download outside GitHub must come from a host in Hosts, and its
+// for the checksum file must verify. If Keys lists keys for the repository, the
+// checksum file must have an OpenPGP signature, and every one for it and for
+// the download itself must verify, except a signature of cosign beside a
+// bundle that verifies. Without keys an OpenPGP signature for the checksum
+// file means no fix, unless a bundle is beside it. The pinned sum must be the
+// old release's for the old download; no signature of the old release is
+// verified. A download outside GitHub must come from a host in Hosts, and its
 // sum must be the same in the checksum files beside it, in the notes of the
 // project's release and in the downloaded file. No signature may be
 // found for it in the releases or on the host. credentialRepository is the
@@ -160,7 +168,7 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 	keys, listed := r.Keys[strings.ToLower(download.Repository)]
 	switch {
 	case listed && len(sources.Signatures) == 0:
-		err = fmt.Errorf("%w: fixes.keys lists keys for %s, and release %s has no OpenPGP signature for %s", ErrSignature, download.Repository, download.Tag, sources.Checksums.Name)
+		err = lacksOpenPGP(download, sources.Checksums)
 	case !listed && sources.Bundle == nil && len(sources.Signatures) > 0:
 		err = fmt.Errorf("%w: %s, and fixes.keys lists no keys for %s", ErrUnverifiable, sources.Signatures[0].Name, download.Repository)
 	default:
@@ -170,20 +178,23 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 		return Evidence{}, r.notYet(ctx, credentialRepository, pin.Sum, previous, download, releases, err)
 	}
 	if !listed {
-		sources.Signatures = nil
+		sources.Signatures, sources.Download.Signatures = nil, nil
 	}
 	file, err := r.Downloads.Fetch(ctx, sources.Checksums.URL, maxChecksumFileBytes)
 	if err != nil {
 		return Evidence{}, fmt.Errorf("download %s: %w", sources.Checksums.Name, err)
 	}
 	evidence := Evidence{Pin: pin, Download: download, Checksums: sources.Checksums}
-	if evidence.Keys, err = r.verifyKeys(ctx, file, sources.Signatures, keys); err != nil {
-		return Evidence{}, err
-	}
 	if sources.Bundle != nil {
-		if evidence.Signer, err = r.verify(ctx, credentialRepository, download, file, *sources.Bundle); err != nil {
+		if evidence.Signer, err = r.verifyBundle(ctx, credentialRepository, download, file, *sources.Bundle); err != nil {
 			return Evidence{}, err
 		}
+	}
+	if evidence.Keys, err = r.verifyKeys(ctx, file, sources.Beside, keys); err != nil {
+		return Evidence{}, err
+	}
+	if listed && len(evidence.Keys) == 0 {
+		return Evidence{}, lacksOpenPGP(download, sources.Checksums)
 	}
 	if evidence.New, err = SumFor(file, download.Asset, sources.Own); err != nil {
 		return Evidence{}, err
@@ -197,10 +208,11 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 		}
 		evidence.GitHubDigest = true
 	}
-	actual, err := r.Downloads.Digest(ctx, pin.URL, maxArtifactBytes)
+	actual, verified, err := r.digest(ctx, credentialRepository, download, pin.URL, sources.Download, keys)
 	if err != nil {
-		return Evidence{}, fmt.Errorf("download %s: %w", download.Asset, err)
+		return Evidence{}, err
 	}
+	evidence.DownloadKeys = verified
 	if actual != evidence.New {
 		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the checksum file has %s", ErrMismatch, download.Asset, actual, evidence.New)
 	}
@@ -384,7 +396,9 @@ func combinedChecksums(assets []github.Asset) (string, bool) {
 
 // oldSumBelongs checks that the pinned sum is the one the old release has for
 // the old download, by GitHub's digest or else by its checksum file, so that
-// a checksum paired with the wrong download is never replaced.
+// a checksum paired with the wrong download is never replaced. The signature of
+// that file is not verified: it only says which file the merged sum belongs to,
+// and the new sum rests on the new release alone.
 func (r Resolver) oldSumBelongs(ctx context.Context, credentialRepository, sum string, previous Download, releases map[Download]github.Release) error {
 	release, err := r.release(ctx, credentialRepository, previous, releases)
 	if err != nil {
@@ -494,24 +508,6 @@ func (r Resolver) signedAsBefore(ctx context.Context, credentialRepository strin
 	return nil
 }
 
-// verifyKeys checks every OpenPGP signature of a checksum file and reports
-// the key behind each.
-func (r Resolver) verifyKeys(ctx context.Context, file []byte, signatures []github.Asset, keys Keyring) ([]KeySignature, error) {
-	var verified []KeySignature
-	for _, asset := range signatures {
-		signature, err := r.Downloads.Fetch(ctx, asset.URL, maxBundleBytes)
-		if err != nil {
-			return nil, fmt.Errorf("download %s: %w", asset.Name, err)
-		}
-		fingerprint, err := r.OpenPGP.Verify(file, signature, keys)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", asset.Name, err)
-		}
-		verified = append(verified, KeySignature{Asset: asset, Fingerprint: fingerprint})
-	}
-	return verified, nil
-}
-
 func (r Resolver) release(ctx context.Context, credentialRepository string, download Download, releases map[Download]github.Release) (github.Release, error) {
 	key := Download{Repository: download.Repository, Tag: download.Tag}
 	if release, known := releases[key]; known {
@@ -531,22 +527,6 @@ func (r Resolver) release(ctx context.Context, credentialRepository string, down
 	return release, nil
 }
 
-func (r Resolver) verify(ctx context.Context, credentialRepository string, download Download, file []byte, bundle github.Asset) (*Signer, error) {
-	signature, err := r.Downloads.Fetch(ctx, bundle.URL, maxBundleBytes)
-	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", bundle.Name, err)
-	}
-	branch, err := r.Releases.DefaultBranch(ctx, credentialRepository, download.Repository)
-	if err != nil {
-		return nil, err
-	}
-	signer, err := r.Signatures.Verify(file, signature, download.Repository, download.Tag, branch)
-	if err != nil {
-		return nil, err
-	}
-	return &signer, nil
-}
-
 func findAsset(assets []github.Asset, name string) (github.Asset, bool) {
 	for _, asset := range assets {
 		if asset.Name == name {
@@ -563,32 +543,25 @@ type HTTPDownloads struct {
 
 // Fetch returns a file of at most limit bytes.
 func (d HTTPDownloads) Fetch(ctx context.Context, address string, limit int64) ([]byte, error) {
-	var content []byte
-	err := d.read(ctx, address, func(body io.Reader) error {
-		var err error
-		content, err = readAtMost(body, limit)
-		return err
-	})
-	return content, err
+	var content bytes.Buffer
+	if err := d.Stream(ctx, address, limit, &content); err != nil {
+		return nil, err
+	}
+	return content.Bytes(), nil
 }
 
 // Digest returns the SHA-256 of a file of at most limit bytes, in hex.
 func (d HTTPDownloads) Digest(ctx context.Context, address string, limit int64) (string, error) {
 	hash := sha256.New()
-	err := d.read(ctx, address, func(body io.Reader) error {
-		copied, err := io.Copy(hash, io.LimitReader(body, limit+1))
-		if err == nil && copied > limit {
-			err = fmt.Errorf("larger than %d bytes", limit)
-		}
-		return err
-	})
-	if err != nil {
+	if err := d.Stream(ctx, address, limit, hash); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (d HTTPDownloads) read(ctx context.Context, address string, consume func(io.Reader) error) error {
+// Stream writes a file of at most limit bytes to a writer as it arrives. A
+// larger file is an error, after the writer got one byte more than limit.
+func (d HTTPDownloads) Stream(ctx context.Context, address string, limit int64, to io.Writer) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
 	if err != nil {
 		return err
@@ -601,16 +574,12 @@ func (d HTTPDownloads) read(ctx context.Context, address string, consume func(io
 	if response.StatusCode != http.StatusOK {
 		return &DownloadStatusError{Status: response.StatusCode}
 	}
-	return consume(response.Body)
-}
-
-func readAtMost(body io.Reader, limit int64) ([]byte, error) {
-	content, err := io.ReadAll(io.LimitReader(body, limit+1))
+	copied, err := io.Copy(to, io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if int64(len(content)) > limit {
-		return nil, fmt.Errorf("larger than %d bytes", limit)
+	if copied > limit {
+		return fmt.Errorf("larger than %d bytes", limit)
 	}
-	return content, nil
+	return nil
 }

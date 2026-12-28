@@ -217,7 +217,7 @@ func TestOpenPGPAcceptsOneShapeOfSignature(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			signed := signed()
-			fingerprint, err := OpenPGP{Now: clockAt(verifiedAt)}.Verify(signed.file, signed.signature, signed.keys)
+			fingerprint, err := OpenPGP{Now: clockAt(verifiedAt)}.Verify(bytes.NewReader(signed.file), signed.signature, signed.keys)
 			if err != nil || !slices.Contains(signed.keys.Fingerprints(), fingerprint) || len(fingerprint) != 40 || fingerprint != strings.ToUpper(fingerprint) {
 				t.Fatalf("Verify = %q, %v", fingerprint, err)
 			}
@@ -385,7 +385,7 @@ func TestOpenPGPRefusesEverythingElse(t *testing.T) {
 			if !test.now.IsZero() {
 				now = test.now
 			}
-			fingerprint, err := OpenPGP{Now: clockAt(now)}.Verify(signed.file, signed.signature, signed.keys)
+			fingerprint, err := OpenPGP{Now: clockAt(now)}.Verify(bytes.NewReader(signed.file), signed.signature, signed.keys)
 			if !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), test.want) || fingerprint != "" {
 				t.Fatalf("Verify = %q, %v", fingerprint, err)
 			}
@@ -401,14 +401,14 @@ func TestOpenPGPJudgesAKeyNowAndNotWhenItSigned(t *testing.T) {
 	t.Parallel()
 	signed := signedBy(newKey(func(config *packet.Config) { config.KeyLifetimeSecs = yearSeconds }), nil)
 	expires := keyBorn.Add(yearSeconds * time.Second)
-	if _, err := (OpenPGP{Now: clockAt(expires)}).Verify(signed.file, signed.signature, signed.keys); err != nil {
+	if _, err := (OpenPGP{Now: clockAt(expires)}).Verify(bytes.NewReader(signed.file), signed.signature, signed.keys); err != nil {
 		t.Fatalf("at the last second of the key: %v", err)
 	}
-	if _, err := (OpenPGP{Now: clockAt(expires.Add(time.Second))}).Verify(signed.file, signed.signature, signed.keys); !errors.Is(err, ErrSignature) {
+	if _, err := (OpenPGP{Now: clockAt(expires.Add(time.Second))}).Verify(bytes.NewReader(signed.file), signed.signature, signed.keys); !errors.Is(err, ErrSignature) {
 		t.Fatalf("a second after the key expired: %v", err)
 	}
 	longer := signedBy(newKey(nil), expiringAfter(yearSeconds))
-	if _, err := (OpenPGP{Now: clockAt(signedAt.Add(yearSeconds * time.Second))}).Verify(longer.file, longer.signature, longer.keys); err != nil {
+	if _, err := (OpenPGP{Now: clockAt(signedAt.Add(yearSeconds * time.Second))}).Verify(bytes.NewReader(longer.file), longer.signature, longer.keys); err != nil {
 		t.Fatalf("at the last second of the signature: %v", err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
@@ -23,7 +24,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 12
+	QuestionsVersion = 13
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -458,9 +459,11 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images, Actions, Modules, Tools and Packages what kinds
 // of update there are. A tool is Passed to an action as an input, Managed in
-// mise.toml, or InBoth places at one version. MiseLines says that lines of
-// mise.toml or mise.lock can be shown, which code refuses as a source whatever
-// is updated.
+// mise.toml, or InBoth places at one version. It can also be Built, which is an
+// argument of a Dockerfile, and then be BuiltAndMore if it is in one of the
+// other places too. MiseLines says that lines of mise.toml or mise.lock can be
+// shown, and BuildLines the same of a Dockerfile, of which code refuses some as
+// a source whatever is updated.
 type promptData struct {
 	place
 	nouns
@@ -475,6 +478,8 @@ type promptData struct {
 	Managed    bool
 	InBoth     bool
 	MiseLines  bool
+	Built      bool
+	BuildLines bool
 	Packages   bool
 	Settings   bool
 	NotHere    bool
@@ -497,6 +502,8 @@ type promptData struct {
 	Findings   []string
 	Contents   []string
 	Names      string
+
+	BuiltAndMore bool
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
@@ -509,6 +516,9 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.MiseLines = data.Managed || slices.ContainsFunc(material.Mentions, func(line Mention) bool {
 		return slices.Contains([]string{facts.MiseConfig, facts.MiseLock}, path.Base(line.Path))
 	})
+	data.Built = slices.ContainsFunc(snapshot.Updates, built)
+	data.BuildLines = data.Built || slices.ContainsFunc(material.Mentions, func(line Mention) bool { return change.IsDockerfile(line.Path) })
+	data.BuiltAndMore = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return built(update) && (managed(update) || passed(update)) })
 	data.Passed = slices.ContainsFunc(snapshot.Updates, passed)
 	data.InBoth = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return managed(update) && passed(update) })
 	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)
@@ -627,8 +637,12 @@ func managed(update facts.Update) bool {
 	return update.Tool != nil && update.Tool.Managed()
 }
 
+func built(update facts.Update) bool {
+	return update.Tool != nil && update.Tool.Built()
+}
+
 func passed(update facts.Update) bool {
-	return nounOf(update) == toolNoun && (!managed(update) || update.Tool.Passed())
+	return nounOf(update) == toolNoun && (!managed(update) && !built(update) || update.Tool.Passed())
 }
 
 // nouns is how a prompt speaks of what is updated. Images and actions come
@@ -645,7 +659,8 @@ type nouns struct {
 }
 
 // nounsOf names the kinds of update that there are, in a fixed order. A tool
-// is one whose version a workflow passes to an action or mise.toml names.
+// is one whose version a workflow passes to an action, or mise.toml or an
+// argument of a Dockerfile names.
 func nounsOf(data promptData) nouns {
 	var kinds []nouns
 	if data.Images {
@@ -681,13 +696,17 @@ func describeUpdates(snapshot facts.Snapshot) string {
 
 // placeOf says where an update stands: in files of the repository, inside
 // another action of the same change, or for the version of a tool in the input
-// of an action that carries it, under its name in mise.toml, or both.
+// of an action that carries it, under its name in mise.toml, as an argument of a
+// Dockerfile, or several of them.
 func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 	inner := update.Inside
 	if tool := update.Tool; tool != nil {
 		var names []string
 		if tool.Managed() {
 			names = append(names, fmt.Sprintf("as the tool %s in %s", tool.Name, facts.MiseConfig))
+		}
+		if tool.Built() {
+			names = append(names, fmt.Sprintf("as the argument %s in %s", tool.Argument, update.Dockerfile()))
 		}
 		if tool.Passed() {
 			var places []string

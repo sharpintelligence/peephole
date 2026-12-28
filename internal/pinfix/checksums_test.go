@@ -15,6 +15,9 @@ func TestParseDownload(t *testing.T) {
 		"https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz": {
 			Repository: "kubernetes-sigs/kustomize", Tag: "kustomize/v5.8.3", Asset: "kustomize_v5.8.3_linux_amd64.tar.gz",
 		},
+		"https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz": {
+			Repository: "kubernetes-sigs/kustomize", Tag: "kustomize/v5.8.3", Asset: "kustomize_v5.8.3_linux_amd64.tar.gz",
+		},
 	} {
 		if got, err := ParseDownload(address); err != nil || got != want {
 			t.Errorf("ParseDownload(%q) = %+v, %v", address, got, err)
@@ -27,7 +30,12 @@ func TestParseDownload(t *testing.T) {
 		"https://github.com/o/r/releases/download/v1/a.tgz?x=1",
 		"https://github.com/o/r/releases/download/v1/a.tgz#x",
 		"https://user@github.com/o/r/releases/download/v1/a.tgz",
-		"https://github.com/o/r/releases/download/v1/dir/a.tgz",
+		"https://github.com/o/r/releases/download/a.tgz",
+		"https://github.com/o/r/releases/download/v1/",
+		"https://github.com/o/r/releases/download/a//v1/a.tgz",
+		"https://github.com/o/r/releases/download/./v1/a.tgz",
+		"https://github.com/o/r/releases/download/../../../../x/y/releases/download/v1/a.tgz",
+		"https://github.com/o/r/releases/download/%2E%2E/v1/a.tgz",
 		"https://github.com/o/r/releases/download//a.tgz",
 		"https://github.com/-o/r/releases/download/v1/a.tgz",
 		"https://github.com/o/r/releases/download/v1/%zz",

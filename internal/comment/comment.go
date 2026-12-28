@@ -204,7 +204,7 @@ func describe(update facts.Update) string {
 		dated += ", not built"
 	}
 	dated += lockAdvice(update)
-	return fmt.Sprintf("%s%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), passedTo(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
+	return fmt.Sprintf("%s%s%s %s to %s (%s, %s, %s)", safetext.Code(update.Package, nameLimit), inside(update), carriedBy(update), safetext.Code(before, nameLimit), safetext.Code(after, nameLimit), update.Datasource, update.Kind, dated)
 }
 
 // lockAdvice says who names a package of a lock file, and which other packages

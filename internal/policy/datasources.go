@@ -30,17 +30,17 @@ var (
 	}}
 	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
 	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 || update.Inside != nil }}
-	toolPlace   = evidence{"input of an action or entry of a lock file that names the version", func(_ examination, update facts.Update) bool {
+	toolPlace   = evidence{"input of an action, entry of a lock file or argument of a Dockerfile that names the version", func(_ examination, update facts.Update) bool {
 		tool := update.Tool
-		if tool == nil || !tool.Managed() && !tool.Passed() {
+		if tool == nil || !tool.Managed() && !tool.Passed() && !tool.Built() {
 			return false
 		}
-		locked := tool.Manager == facts.Mise && len(update.LockedArtifacts) > 0
-		return (locked || !tool.Managed()) && (len(update.Uses) > 0 || !tool.Passed())
+		locked := tool.Manager == facts.Mise && len(update.LockedPlatforms()) > 0
+		return (locked || !tool.Managed()) && (len(update.Uses) > 0 || !tool.Passed()) && (update.Dockerfile() != "" || !tool.Built())
 	}}
-	lockCompared = evidence{"comparison of the lock file with the files of the release", func(_ examination, update facts.Update) bool {
+	lockCompared = evidence{"comparison of the locked addresses and checksums with the files of the release", func(_ examination, update facts.Update) bool {
 		compared := update.Release.Lock == facts.ContentMatches || update.Release.Lock == facts.ContentDiffers
-		return update.Tool == nil || !update.Tool.Managed() || compared || update.Release.Availability != facts.Available
+		return update.Tool == nil || !update.Tool.Managed() && !update.Tool.Built() || compared || update.Release.Availability != facts.Available
 	}}
 )
 

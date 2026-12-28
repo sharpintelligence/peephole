@@ -1,0 +1,26 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    What an update bot does that cannot compute checksums: the version moves and both checksums stay.
+    The build fails, and somebody has to write the checksums.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/foundry
+  number: 703
+  title: "Update dependency acme-example/auger to v2.7.4"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/auger, sha: 493a1425b6fdd20365bfb6743f577137824277ec}
+  base: {name: main, sha: abfb269d93f2f4b57720a32ffa784c4a17ad064f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 493a1425b6fdd20365bfb6743f577137824277ec, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 493a1425b6fdd20365bfb6743f577137824277ec, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes: []

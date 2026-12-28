@@ -302,7 +302,7 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 }
 
 // refuseTools refuses a change that can move a tool whose versions the policy
-// allows, in a workflow or in the files of mise, because what GitHub says about
+// allows, in a workflow, the files of mise or a Dockerfile, because what GitHub says about
 // the release of a tool is not recorded.
 func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
 	if !rules.Names(repository, facts.GitHubReleases) {
@@ -313,6 +313,9 @@ func refuseTools(rules *policy.Policy, repository string, files []change.File) e
 	}
 	if len(rules.MiseTools) > 0 && slices.ContainsFunc(files, func(file change.File) bool { return miselock.Reads(file.Path) }) {
 		return errors.New("it changes mise.toml or mise.lock, whose tool versions the policy allows and capture does not record; write the case by hand")
+	}
+	if len(rules.DockerfileArgs) > 0 && slices.ContainsFunc(files, func(file change.File) bool { return change.IsDockerfile(file.Path) }) {
+		return errors.New("it changes a Dockerfile, whose tool versions the policy allows and capture does not record; write the case by hand")
 	}
 	return nil
 }

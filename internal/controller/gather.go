@@ -309,6 +309,12 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 			}
 		}
 	}
+	arguments := g.toolArguments(subject.Repository)
+	for index := range files {
+		if change.IsDockerfile(files[index].Path) {
+			files[index].Arguments = arguments
+		}
+	}
 	var moduleFiles []change.File
 	var result reading
 	if g.modules != nil && g.policy != nil && g.policy.Names(subject.Repository, facts.Go) {
@@ -390,6 +396,19 @@ func (g gatherer) toolInputs(repository string) []change.ToolInput {
 		tools = append(tools, change.ToolInput(tool))
 	}
 	return tools
+}
+
+// toolArguments returns the arguments of Dockerfiles that name the version of a
+// tool, under the same condition as toolInputs.
+func (g gatherer) toolArguments(repository string) []change.ToolArgument {
+	if g.policy == nil || !g.policy.Names(repository, facts.GitHubReleases) {
+		return nil
+	}
+	var arguments []change.ToolArgument
+	for _, listed := range g.policy.ArgumentsOfDockerfiles() {
+		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages})
+	}
+	return arguments
 }
 
 // leftBehind names the versions that moved while the checksums paired with

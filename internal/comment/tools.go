@@ -15,21 +15,27 @@ func ofTool(scan facts.UpdateAdvisories) bool {
 	return scan.Update.Datasource == facts.GitHubReleases
 }
 
-// passedTo names the input that carries the version of a tool, its name in
-// mise.toml, or both.
-func passedTo(update facts.Update) string {
+// carriedBy names every place that carries the version of a tool: its name in
+// mise.toml, an argument of a Dockerfile, and the input of an action.
+func carriedBy(update facts.Update) string {
 	if update.Tool == nil {
 		return ""
 	}
-	input := fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
-	if !update.Tool.Managed() {
-		return input
+	var places []string
+	if update.Tool.Managed() {
+		places = append(places, fmt.Sprintf("is %s in %s", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig))
 	}
-	name := fmt.Sprintf(", which is %s in %s", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig)
+	if update.Tool.Built() {
+		places = append(places, fmt.Sprintf("is the argument %s of %s", safetext.Code(update.Tool.Argument, nameLimit), safetext.Code(update.Dockerfile(), nameLimit)))
+	}
+	input := fmt.Sprintf("passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
+	if len(places) == 0 {
+		return " " + input
+	}
 	if update.Tool.Passed() {
-		name += " and is" + input
+		places = append(places, "is "+input)
 	}
-	return name + ","
+	return ", which " + strings.Join(places, " and ") + ","
 }
 
 const (
@@ -39,13 +45,16 @@ const (
 	managedTools = "\n**Tool versions in mise.toml**\n\n" +
 		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared every address and checksum of mise.lock with the files of the release and the checksums that GitHub states for them. " +
 		"It did not download a file, and it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n"
+	builtTools = "\n**Tool versions in an ARG of a Dockerfile**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared the checksum of every download that has the version in its address with the one that GitHub states for the file of the release at this address. " +
+		"It did not download a file. It did not check how the image is built, whether a build gets another value with --build-arg, or what a program does that reads the argument in a step of the build.\n\n"
 )
 
 // renderTools says what was compared for the version of a tool, and what was
 // not: nobody looked at what an action downloads or what is in the files. A
-// tool that is passed to an action and stands in mise.toml is in both lists.
+// tool whose version stands in several kinds of place is in the list of each.
 func renderTools(updates []facts.Update) string {
-	var passed, managed []facts.Update
+	var passed, managed, built []facts.Update
 	for _, update := range updates {
 		if update.Tool == nil {
 			continue
@@ -56,8 +65,11 @@ func renderTools(updates []facts.Update) string {
 		if update.Tool.Managed() {
 			managed = append(managed, update)
 		}
+		if update.Tool.Built() {
+			built = append(built, update)
+		}
 	}
-	return listTools(passedTools, passed, placesOfInput) + listTools(managedTools, managed, platformsLocked)
+	return listTools(passedTools, passed, placesOfInput) + listTools(managedTools, managed, platformsLocked) + listTools(builtTools, built, downloads)
 }
 
 func placesOfInput(update facts.Update) string {
@@ -69,7 +81,15 @@ func placesOfInput(update facts.Update) string {
 }
 
 func platformsLocked(update facts.Update) string {
-	return fmt.Sprintf("for %d platforms of %s", len(update.LockedArtifacts), facts.MiseLock)
+	return fmt.Sprintf("for %d platforms of %s", len(update.LockedPlatforms()), facts.MiseLock)
+}
+
+func downloads(update facts.Update) string {
+	var places []string
+	for _, line := range update.LockedLines() {
+		places = append(places, safetext.Code(line, nameLimit))
+	}
+	return "with the checksums at " + listSome(places)
 }
 
 func listTools(heading string, updates []facts.Update, where func(facts.Update) string) string {
@@ -79,22 +99,29 @@ func listTools(heading string, updates []facts.Update, where func(facts.Update) 
 	var text strings.Builder
 	text.WriteString(heading)
 	for _, update := range updates[:min(len(updates), listLimit)] {
-		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), passedTo(update), where(update),
+		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), carriedBy(update), where(update),
 			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release), locked(update))
 	}
 	writeHidden(&text, len(updates))
 	return text.String()
 }
 
-// locked says what came of the comparison with the lock file.
+// locked says what came of the comparison with the lock file and the Dockerfile.
 func locked(update facts.Update) string {
+	var files []string
+	if update.Tool.Built() {
+		files = append(files, safetext.Code(update.Dockerfile(), nameLimit))
+	}
+	if update.Tool.Managed() {
+		files = append(files, facts.MiseLock)
+	}
 	switch {
-	case !update.Tool.Managed() || update.Release.Lock == facts.ContentMatches:
+	case len(files) == 0 || update.Release.Lock == facts.ContentMatches:
 		return ""
 	case update.Release.Lock == facts.ContentDiffers:
-		return "; mise.lock names something else"
+		return "; " + strings.Join(files, " or ") + " names something else"
 	default:
-		return "; mise.lock was not compared"
+		return "; " + strings.Join(files, " or ") + " was not compared"
 	}
 }
 

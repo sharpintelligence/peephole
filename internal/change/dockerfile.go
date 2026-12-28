@@ -2,7 +2,6 @@ package change
 
 import (
 	"regexp"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -13,8 +12,9 @@ import (
 // here-document.
 var fromLine = regexp.MustCompile(`^(FROM (?:--platform=\S+ )?)(\S+)((?: AS [A-Za-z0-9_.-]+)?)$`)
 
-func readDockerfile(before, after []byte) (pins []pin, problems []string) {
-	old, next := strings.Split(string(before), lineBreak), strings.Split(string(after), lineBreak)
+// movedBases finds the stages whose base image went to another tag or digest.
+func movedBases(old, next []string) []pin {
+	var pins []pin
 	for index := range min(len(old), len(next)) {
 		from, to := fromLine.FindStringSubmatch(old[index]), fromLine.FindStringSubmatch(next[index])
 		if old[index] == next[index] || from == nil || to == nil {
@@ -27,5 +27,5 @@ func readDockerfile(before, after []byte) (pins []pin, problems []string) {
 			})
 		}
 	}
-	return pins, nil
+	return pins
 }

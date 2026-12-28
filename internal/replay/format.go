@@ -248,8 +248,8 @@ type SourceFile struct {
 
 // ActionRepository is the content of repository.yaml below ActionsName: what
 // GitHub said about the repository of an action, or of a tool whose version is
-// passed to one or stands in mise.toml. FullName is set only if the name leads to a repository of
-// another name by now. Tags, Branches, Releases and Advisories are complete:
+// passed to one or stands in mise.toml or in a Dockerfile. FullName is set only
+// if the name leads to a repository of another name by now. Tags, Branches, Releases and Advisories are complete:
 // one that is not listed was not there. Releases are newest first. Advisories
 // is what the repository publishes about itself. Only a tool is asked for it,
 // and then the list has to be there, if only as an empty one. SeenBefore is the
@@ -293,7 +293,7 @@ type ActionRelease struct {
 // ReleaseFile is a file of a release. Digest is GitHub's own checksum of it, as
 // "sha256:<hex>", and empty for a file from before GitHub kept one. URL is the
 // address it is downloaded from, and APIURL that of the same file at GitHub's
-// API. Only a mise.lock file is compared with them.
+// API. Only a mise.lock file is compared with both, and a Dockerfile with URL.
 type ReleaseFile struct {
 	Name   string `yaml:"name"`
 	Size   int64  `yaml:"size"`

@@ -19,6 +19,8 @@ required_checks:
     - {name: test, app_id: 15368}
   acme/mill:
     - {name: test, app_id: 15368}
+  acme/foundry:
+    - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["acme-example/stamp-tool"]
 unbuilt_modules_need_no_rule: [acme/ledger]
@@ -33,6 +35,9 @@ tool_inputs:
 mise_tools:
   - {tool: loom, repository: acme-example/loom}
   - {tool: spindle, repository: acme-example/spindle}
+dockerfile_args:
+  - {arg: AUGER_VERSION, repository: acme-example/auger}
+  - {arg: SPINDLE_VERSION, repository: acme-example/spindle}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}
   - {module: github.com/acme-example/tally, changelog: CHANGELOG.md}
@@ -110,5 +115,12 @@ rules:
     datasources: [github-releases]
     packages: ["acme-example/spindle"]
     paths: [".github/workflows/*", "mise.toml", "mise.lock"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: tools of an image and of what surrounds it
+    repositories: [acme/foundry]
+    datasources: [github-releases]
+    packages: ["acme-example/*"]
+    paths: ["build/Dockerfile", ".github/workflows/*", "mise.toml", "mise.lock"]
     kinds: [patch, minor]
     soak: 7d

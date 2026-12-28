@@ -302,6 +302,7 @@ func TestACaseOfAToolOfMiseIsJudgedByWhatItRecords(t *testing.T) {
 		miseCase    = "mise-tool-patch"
 		loomAnswers = "actions/acme-example/loom/repository.yaml"
 		address     = "        url: https://github.com/acme-example/loom/releases/download/v2.4.1/loom-2.4.1-linux-x64.tar.gz\n"
+		apiAddress  = "        api_url: https://api.github.com/repos/acme-example/loom/releases/assets/3135302680\n"
 	)
 	for name, test := range map[string]struct {
 		change func(*testing.T, string)
@@ -309,12 +310,13 @@ func TestACaseOfAToolOfMiseIsJudgedByWhatItRecords(t *testing.T) {
 		load   string
 		replay string
 	}{
-		"as recorded":                {func(*testing.T, string) {}, []policy.Code{}, "", ""},
-		"another file at the API":    {replaced(loomAnswers, "releases/assets/", "releases/assets/9"), []policy.Code{policy.ContentMismatch}, "", ""},
-		"a file of another address":  {replaced(loomAnswers, "v2.4.1/loom-2.4.1-linux-arm64", "v2.4.1/loom-2.4.1-linux-arm"), []policy.Code{policy.ContentMismatch}, "", ""},
-		"a file with one address":    {replaced(loomAnswers, address, ""), nil, "the file loom-2.4.1-linux-x64.tar.gz of v2.4.1 needs both url and api_url as https addresses, or neither", ""},
-		"a file without any address": {withoutAddresses(loomAnswers), nil, "", loomAnswers + " does not give url and api_url of the file loom-2.4.1-linux-arm64.tar.gz of v2.4.1, which mise.lock is compared with"},
-		"nothing about the release":  {removed("actions"), nil, "", loomAnswers + " is asked for and not there"},
+		"as recorded":                           {func(*testing.T, string) {}, []policy.Code{}, "", ""},
+		"another file at the API":               {replaced(loomAnswers, "releases/assets/", "releases/assets/9"), []policy.Code{policy.ContentMismatch}, "", ""},
+		"a file of another address":             {replaced(loomAnswers, "v2.4.1/loom-2.4.1-linux-arm64", "v2.4.1/loom-2.4.1-linux-arm"), []policy.Code{policy.ContentMismatch}, "", ""},
+		"a file with one address":               {replaced(loomAnswers, address, ""), nil, "the file loom-2.4.1-linux-x64.tar.gz of v2.4.1 needs url as an https address, and may have api_url as another one beside it", ""},
+		"a file without any address":            {withoutAddresses(loomAnswers), nil, "", loomAnswers + " does not give url of the file loom-2.4.1-linux-arm64.tar.gz of v2.4.1, which mise.lock is compared with"},
+		"a file without the address at the API": {replaced(loomAnswers, apiAddress, ""), nil, "", loomAnswers + " does not give api_url of the file loom-2.4.1-linux-x64.tar.gz of v2.4.1, which mise.lock is compared with"},
+		"nothing about the release":             {removed("actions"), nil, "", loomAnswers + " is asked for and not there"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -356,5 +358,49 @@ func withoutAddresses(name string) func(*testing.T, string) {
 			}
 		}
 		write(t, filepath.Join(directory, name), strings.Join(kept, ""))
+	}
+}
+
+// TestACaseOfAToolOfADockerfileIsJudgedByWhatItRecords changes one answer of
+// GitHub about the release under a Dockerfile that agrees with it. Its files
+// have no address at the API, which only a lock file names.
+func TestACaseOfAToolOfADockerfileIsJudgedByWhatItRecords(t *testing.T) {
+	t.Parallel()
+
+	const (
+		argumentCase = "dockerfile-arg-patch"
+		answers      = "actions/acme-example/auger/repository.yaml"
+	)
+	for name, test := range map[string]struct {
+		change func(*testing.T, string)
+		codes  []policy.Code
+		replay string
+	}{
+		"as recorded":               {func(*testing.T, string) {}, []policy.Code{}, ""},
+		"a file of another address": {replaced(answers, "v2.7.4/auger-2.7.4-linux-arm64", "v2.7.4/auger-2.7.4-linux-arm"), []policy.Code{policy.ContentMismatch}, ""},
+		"a file without an address": {withoutAddresses(answers), nil, answers + " does not give url of the file auger-2.7.4-linux-arm64.tar.gz of v2.7.4, which build/Dockerfile is compared with"},
+		"nothing about the release": {removed("actions"), nil, answers + " is asked for and not there"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			loaded, err := replay.Load(t.Context(), changed(t, argumentCase, test.change))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, syntheticPolicy(t))
+			if test.replay != "" {
+				if !errors.Is(err, replay.ErrCase) || !strings.Contains(err.Error(), test.replay) {
+					t.Errorf("error = %v, want %q", err, test.replay)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.codes) {
+				t.Errorf("codes = %v, want %v\n%+v", codes, test.codes, rehearsal.Code.Reasons)
+			}
+		})
 	}
 }

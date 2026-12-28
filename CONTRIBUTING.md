@@ -42,6 +42,12 @@ Tests that let the real mise judge the comparison of `mise.toml` and `mise.lock`
 export PEEPHOLE_MISE="$HOME/.local/bin/mise"
 ```
 
+Tests that let the real BuildKit judge the comparison of versions in an `ARG` of a `Dockerfile` are skipped unless `PEEPHOLE_DOCKER` names `docker` by its full path. They build stages from scratch that download made-up files from a local test server, so the builder has to reach the loopback address of the machine, as the one of Docker does on Linux. They pull no image, and remove the image they make and what they put into the build cache. CI fails without them:
+
+```sh
+export PEEPHOLE_DOCKER="$(command -v docker)"
+```
+
 Tests that let GnuPG sign and judge OpenPGP signatures are skipped unless `PEEPHOLE_GPG` and `PEEPHOLE_GPGV` name `gpg` and `gpgv` by their full paths. Run them when you change which signatures or keys a [fix](docs/fixes.md#projects-that-sign-with-gpg) accepts. CI fails without them.
 
 `go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
@@ -90,7 +96,7 @@ done
 
 ## Updating the pinned tools
 
-helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version has been out for 7 days (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the two `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). For the tools released on GitHub, `peephole preview-fix --repository sharpintelligence/peephole --number <pull request>` prints those values, checked against the signed checksum file and the downloads ([fixes](docs/fixes.md)). helm is downloaded from `get.helm.sh` and signed with GPG, so for helm add `--config` with a configuration that lists that host and the keys of helm's maintainers, [as described there](docs/fixes.md#downloads-outside-github-releases). Without it the command refuses helm. Syft is also pinned in the release workflow, and Renovate updates both.
+helm, kustomize, Syft and Grype are pinned in the `Dockerfile` by an `ARG` for the version and a SHA-256 for each architecture. Renovate opens a pull request when a new version has been out for 7 days (see `renovate.json`), but it cannot compute checksums, so the image build in CI fails until a person replaces the two `--checksum` values of that tool with the ones the project publishes for the release (its `checksums.txt`, or for helm the `.sha256sum` files). For the tools released on GitHub, `peephole preview-fix --repository sharpintelligence/peephole --number <pull request>` prints those values, checked against the signed checksum file and the downloads ([fixes](docs/fixes.md)). helm is downloaded from `get.helm.sh` and signed with GPG, so for helm add `--config` with a configuration that lists that host and the keys of helm's maintainers, [as described there](docs/fixes.md#downloads-outside-github-releases). Without it the command refuses helm. Syft is also pinned in the release workflow, and Renovate updates both. A pull request that a person or peephole completed in this way always needs a person, also where the policy [lists the argument](docs/configuration.md#tools-that-a-dockerfile-downloads).
 
 The tools of `mise.toml` get pull requests from Renovate too, with the checksums in `mise.lock`. golangci-lint is also pinned in the CI workflow, and one pull request updates both. A test fails if the two versions differ, or if `mise.lock` was left behind. In that case run `mise lock` on the branch. Renovate updates the mise version in the CI workflow as well.
 

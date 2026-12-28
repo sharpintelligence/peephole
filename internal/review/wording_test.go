@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	wordingVersion = 12
-	wordingDigest  = "3674d165e73f1023aa75a32ee3b19ffeefcf00b131031c98018740e4c3d2304f"
+	wordingVersion = 13
+	wordingDigest  = "844af25175638391b420c516df828b22d00e6d88d4b3159b53b06ca1581384a7"
 )
 
 // tooLong does not fit a prompt.
@@ -57,7 +57,7 @@ func TestTheVersionOfTheQuestionsIsRaisedWithTheirWording(t *testing.T) {
 			addPrompts(t, sum, review.NewBundles, facts.Snapshot{Title: tooLong, Updates: updates}, review.Material{Contents: []review.Content{{Text: "something", Names: []string{tooLong}, Total: 1}}})
 		}
 	}
-	for _, update := range []facts.Update{miseTool(), toolInBoth()} {
+	for _, update := range []facts.Update{miseTool(), toolInBoth(), builtTool(), toolEverywhere()} {
 		addPrompts(t, sum, review.NewBundles, facts.Snapshot{Updates: []facts.Update{update}}, review.Material{})
 		addPrompts(t, sum, review.NewBundlesWithoutCode, facts.Snapshot{Updates: []facts.Update{update}}, review.Material{})
 	}
@@ -78,7 +78,7 @@ func everyUpdate() facts.Snapshot {
 	inner := facts.Update{Datasource: facts.GitHubActions, Package: "acme/cache", Inside: &facts.InnerUse{Action: "acme/setup", Commit: "new"}}
 	stray := facts.Update{Datasource: facts.GitHubActions, Package: "acme/cache", Inside: &facts.InnerUse{Action: "acme/other", Commit: "new", Step: 1}}
 	return facts.Snapshot{Title: "Update all", Updates: []facts.Update{
-		{Datasource: facts.Container, Package: "web", Files: []string{"web.yaml"}}, action, inner, stray, goModule("example.org/lib"), toolVersion(), miseTool(), lockedPackage(),
+		{Datasource: facts.Container, Package: "web", Files: []string{"web.yaml"}}, action, inner, stray, goModule("example.org/lib"), toolVersion(), miseTool(), builtTool(), lockedPackage(),
 	}}
 }
 

@@ -101,22 +101,26 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	return release, nil
 }
 
-// lockProblem says what the first entry of a lock file differs in from the
-// files of the release. Both of its addresses must be those of one file, and
+// lockProblem says what the first entry of a lock file, or the first line of a
+// Dockerfile that downloads the tool, differs in from the files of the release. Both of its addresses must be those of one file, and
 // its checksum the one that GitHub itself states for that file. No file is
 // downloaded, so one without such a checksum differs.
 func lockProblem(locked []facts.LockedArtifact, assets []github.Asset) string {
 	for _, artifact := range locked {
+		place := artifact.Platform
+		if artifact.File != "" {
+			place = fmt.Sprintf("line %d of %s", artifact.Line, artifact.File)
+		}
 		same := slices.DeleteFunc(slices.Clone(assets), func(asset github.Asset) bool { return asset.URL != artifact.URL })
 		switch {
 		case len(same) != 1:
-			return "the address for " + artifact.Platform + " is not that of one file of the release"
+			return "the address for " + place + " is not that of one file of the release"
 		case same[0].Digest == "":
-			return "GitHub states no checksum of the file for " + artifact.Platform
+			return "GitHub states no checksum of the file for " + place
 		case same[0].Digest != artifact.Checksum:
-			return "the checksum for " + artifact.Platform + " is not the one that GitHub states for the file"
+			return "the checksum for " + place + " is not the one that GitHub states for the file"
 		case artifact.APIURL != "" && same[0].APIURL != artifact.APIURL:
-			return "the address at GitHub's API for " + artifact.Platform + " is not that of the same file"
+			return "the address at GitHub's API for " + place + " is not that of the same file"
 		}
 	}
 	return ""

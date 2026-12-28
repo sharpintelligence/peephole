@@ -1,0 +1,62 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    An ordinary bug fix release of a project without releases. The policy names the file that has its
+    changes, and that file only gained the entry of the new version.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 327
+  title: "Update docker.io/acmeexample/gauge to 3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/gauge, sha: 654f8350abd12b96e267f46b4a8d06b980b88aec}
+  base: {name: main, sha: b10310d9130c8ac8a71a264fabeb3b298fee4232}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 654f8350abd12b96e267f46b4a8d06b980b88aec, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 654f8350abd12b96e267f46b4a8d06b980b88aec, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "docker.io/acmeexample/gauge"
+    version: "3.4.1"
+    digest: sha256:a773409e55a55b4b78287dc00bce03adb30a404c6a993cecfbda3c662417d0b0
+    availability: available
+    serves: sha256:a773409e55a55b4b78287dc00bce03adb30a404c6a993cecfbda3c662417d0b0
+    sightings:
+      - {digest: sha256:a773409e55a55b4b78287dc00bce03adb30a404c6a993cecfbda3c662417d0b0, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/gauge, tag: v3.4.0}
+  - {repository: acme-example/gauge, tag: v3.4.1}
+source_files:
+  - repository: acme-example/gauge
+    tag: v3.4.0
+    path: docs/NEWS.md
+    text: |
+      News of gauge
+      =============
+
+      3.4.0
+      -----
+
+      - Show the pressure in bar as well.
+  - repository: acme-example/gauge
+    tag: v3.4.1
+    path: docs/NEWS.md
+    text: |
+      News of gauge
+      =============
+
+      3.4.1
+      -----
+
+      - Correct the scale of the axis after a restart.
+
+      3.4.0
+      -----
+
+      - Show the pressure in bar as well.

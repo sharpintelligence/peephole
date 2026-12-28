@@ -20,8 +20,10 @@ release_sources:
   - {image: docker.io/acmeexample/anvil, repository: acme-example/anvil}
   - {image: docker.io/acmeexample/bellows, repository: acme-example/bellows, forgejo: git.example.org}
   - {image: ghcr.io/acme-example/quarry, repository: acme-example/quarry, image_tag: "v{version}-alpine*", release_tag: "v{version}"}
+  - {image: docker.io/acmeexample/gauge, repository: acme-example/gauge, changelog: docs/NEWS.md}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}
+  - {module: github.com/acme-example/tally, changelog: CHANGELOG.md}
 rules:
   - name: everyday updates
     repositories: [acme/shop]

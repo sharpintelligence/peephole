@@ -1,0 +1,64 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The project has no releases, and its changelog gained one entry between the two tags. Reading now
+    stops at an empty line unless an option is passed, and this repository passes it already.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 323
+  title: "Update module github.com/acme-example/tally to v1.7.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/tally, sha: 888c82da588f5cf48d5e71e3cef305191aeb9a8d}
+  base: {name: main, sha: 0880590e058f62dd66ca5ccd2d77e14b1c80d811}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 888c82da588f5cf48d5e71e3cef305191aeb9a8d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 888c82da588f5cf48d5e71e3cef305191aeb9a8d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/tally
+    version: v1.7.0
+    sightings:
+      - {digest: "h1:v90yhKOWqKM34DUeO71dxPY5nodxcbYCLj+BKDl/g8g=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/tally, tag: v1.6.0}
+  - {repository: acme-example/tally, tag: v1.6.1}
+  - {repository: acme-example/tally, tag: v1.7.0}
+source_files:
+  - repository: acme-example/tally
+    tag: v1.6.1
+    path: CHANGELOG.md
+    text: |
+      # Changes
+
+      ## 1.6.1
+
+      - Name the file in errors about unknown currencies.
+
+      ## 1.6.0
+
+      - Sums can be printed with a thousands separator.
+  - repository: acme-example/tally
+    tag: v1.7.0
+    path: CHANGELOG.md
+    text: |
+      # Changes
+
+      ## 1.7.0
+
+      - Read stops at the first empty line. Pass `tally.WholeFile` to read on, as before.
+      - Read is faster for files with many short lines.
+
+      ## 1.6.1
+
+      - Name the file in errors about unknown currencies.
+
+      ## 1.6.0
+
+      - Sums can be printed with a thousands separator.

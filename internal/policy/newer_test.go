@@ -107,6 +107,37 @@ func TestAReleaseWithOtherNumbersInTheSuffixHoldsLikeOneOfTheLine(t *testing.T) 
 	}
 }
 
+func TestALaterBuildOfTheSameReleaseHoldsLikeAReleaseWithOtherNumbers(t *testing.T) {
+	t.Parallel()
+
+	const bot = ", and an update bot that keeps the suffix will not propose it"
+	soaked, seenSince := facts.TagDates{FirstSeenAt: now.Add(-14 * day)}, facts.TagDates{FirstSeenAt: now.Add(-14*day + 1)}
+	for name, test := range map[string]struct {
+		pinned string
+		newer  facts.NewerTag
+		held   bool
+		says   string
+	}{
+		"a later build, never dated":         {"1.2.3-r5", facts.NewerTag{Version: "1.2.3-r6", OtherSuffix: true}, true, "the registry also lists 1.2.3-r6, which was there when peephole first looked; it is a later build of the same release as 1.2.3-r5" + bot},
+		"a later build seen for two soaks":   {"v1.30.2-k3s1", facts.NewerTag{Version: "v1.30.2-k3s2", OtherSuffix: true, TagDates: soaked}, true, "; it is a later build of the same release as v1.30.2-k3s1" + bot},
+		"a later build seen since":           {"v1.30.2-rke2r1", facts.NewerTag{Version: "v1.30.2-rke2r2", OtherSuffix: true, TagDates: seenSince}, false, "; it is a later build of the same release as v1.30.2-rke2r1" + bot},
+		"a higher release that starts again": {"1.2.3-r5", facts.NewerTag{Version: "1.2.4-r0", OtherSuffix: true}, true, "; its suffix has other numbers than 1.2.3-r5, no release with exactly that suffix is as high" + bot},
+	} {
+		snapshot := goodSnapshot()
+		update := &snapshot.Updates[0]
+		update.OldVersion, update.NewVersion, update.Kind, update.Release.Newer = test.pinned, test.pinned, version.Digest, []facts.NewerTag{test.newer}
+		scanned(&snapshot)
+		decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+		index := slices.IndexFunc(decision.Reasons, func(reason policy.Reason) bool { return reason.Code == policy.NewerRelease })
+		if held := index >= 0; held != test.held || held && (decision.Outcome != policy.Hold || !strings.HasSuffix(decision.Reasons[index].Detail, test.says)) || !held && decision.Outcome != policy.Merge {
+			t.Errorf("%s: %+v", name, decision)
+		}
+		if len(decision.Notes) != 1 || !strings.HasSuffix(decision.Notes[0], test.says) {
+			t.Errorf("%s: notes = %q", name, decision.Notes)
+		}
+	}
+}
+
 func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 	t.Parallel()
 
@@ -134,6 +165,39 @@ func TestAListOfTagsThatIsMissingHolds(t *testing.T) {
 			return reason.Code == policy.TagsUnlisted && reason.Outcome == policy.Hold
 		}); got != test.holds {
 			t.Errorf("%s: %+v", name, decision.Reasons)
+		}
+	}
+}
+
+// TestAPinWithAZeroInFrontOfANumberIsNotCheckedForANewerRelease has image
+// tags that count months and no releases. Nothing lists their tags, so no
+// newer release and no missing list holds them.
+func TestAPinWithAZeroInFrontOfANumberIsNotCheckedForANewerRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		before, pinned string
+		checked        bool
+	}{
+		{"2026.05.1", "2026.05.2", false},
+		{"v2026.05.1-alpine", "v2026.05.2-alpine", false},
+		{"22.04", "22.04", false},
+		{"1.02.3", "1.02.4", false},
+		{"2026.5.1", "2026.5.2", true},
+		{"2026.10.1", "2026.10.2", true},
+	} {
+		for _, listed := range []bool{true, false} {
+			snapshot := goodSnapshot()
+			update := &snapshot.Updates[0]
+			update.OldVersion, update.NewVersion, update.Kind, update.Release.TagsListed = test.before, test.pinned, version.Classify(test.before, test.pinned), listed
+			scanned(&snapshot)
+			if update.NamesRelease() != test.checked {
+				t.Errorf("%s names a release: %t", test.pinned, !test.checked)
+			}
+			decision := parse(t, policyText).Evaluate(snapshot, goodVerdict(), now)
+			if held := slices.Contains(codes(decision), policy.TagsUnlisted); held != (test.checked && !listed) || !held && decision.Outcome != policy.Merge {
+				t.Errorf("%s, listed %t: %+v", test.pinned, listed, decision)
+			}
 		}
 	}
 }

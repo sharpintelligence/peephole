@@ -315,7 +315,7 @@ func search(material *review.Material, name string, content []byte, wanted needl
 		paragraphs = inPlace(content, paragraphs)
 	}
 	mention := func(index int) review.Mention {
-		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.at(index), Title: titles.besides(index)}
+		line := review.Mention{Path: review.Visible(name), Line: index + 1, Text: review.Visible(strings.TrimSuffix(lines[index], "\r")), Heading: titles.levelAt(index) > 0, Level: titles.levelAt(index), Title: titles.besides(index)}
 		_, line.Setting = slices.BinarySearch(settings, index)
 		if len(line.Text) > maxContextLine && named[index] <= unrelated && !line.Setting && (!changed || !belongsTogether.MatchString(lines[index])) {
 			line.Text, line.More.Within = clip(line.Text), true
@@ -360,7 +360,7 @@ func blocksOf(lines []string) []block {
 
 // paragraphsWith returns the lines of every paragraph in which something is
 // named, each with the paragraph before it, which often introduces a list, and
-// the nearest heading above both, in order. It also returns where a paragraph
+// the headings above both, in order. It also returns where a paragraph
 // goes on that is too long to show.
 func (n needles) paragraphsWith(lines []string, named namedLines, titles headings) (shown []int, goesOn map[int]review.More) {
 	blocks := blocksOf(lines)
@@ -390,9 +390,11 @@ func (n needles) paragraphsWith(lines []string, named namedLines, titles heading
 		if first > around.first {
 			goesOn[first] = review.More{Above: true, Below: goesOn[first].Below}
 		}
-		if title := titles.above(first); title >= next && title < first {
-			goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
-			show(title, title)
+		for _, title := range titles.above(first) {
+			if title >= next {
+				goesOn[title] = review.More{Above: title > 0 && titles.besides(title-1)}
+				show(title, title)
+			}
 		}
 		show(first, last)
 	}

@@ -106,12 +106,16 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			return err
 		},
 		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
-		"poll":         func(ctx context.Context) error { return old.RecordPoll(ctx, "a/b", time.Now(), store.PollOK) },
-		"token":        func(ctx context.Context) error { _, _, err := old.CreateRunnerToken(ctx, "other"); return err },
-		"revocation":   func(ctx context.Context) error { return old.RevokeToken(ctx, d.runner) },
-		"wanted scan":  func(ctx context.Context) error { _, err := old.WantScan(ctx, imagescan.Target{Image: "x"}); return err },
-		"scan":         func(ctx context.Context) error { _, _, err := old.ClaimScan(ctx, time.Hour); return err },
-		"scan result":  func(ctx context.Context) error { _, err := old.FinishScan(ctx, imagescan.Result{}); return err },
+		"vulnerability database": func(ctx context.Context) error {
+			_, err := old.SaveState(ctx, "https://vulnerabilities.example.com", time.Now())
+			return err
+		},
+		"poll":        func(ctx context.Context) error { return old.RecordPoll(ctx, "a/b", time.Now(), store.PollOK) },
+		"token":       func(ctx context.Context) error { _, _, err := old.CreateRunnerToken(ctx, "other"); return err },
+		"revocation":  func(ctx context.Context) error { return old.RevokeToken(ctx, d.runner) },
+		"wanted scan": func(ctx context.Context) error { _, err := old.WantScan(ctx, imagescan.Target{Image: "x"}); return err },
+		"scan":        func(ctx context.Context) error { _, _, err := old.ClaimScan(ctx, time.Hour); return err },
+		"scan result": func(ctx context.Context) error { _, err := old.FinishScan(ctx, imagescan.Result{}); return err },
 	} {
 		if err := write(t.Context()); !errors.Is(err, store.ErrNewerSchema) || !refusedWith(err, review.Outdated) {
 			t.Errorf("%s: %v", name, err)
@@ -171,20 +175,26 @@ func TestABuildThatDoesNotKnowUnbuiltModulesStops(t *testing.T) {
 	}
 }
 
-// TestABuildThatTakesAHeadingForProofStops has the last build that accepts any
-// shown line of a document as a source.
-func TestABuildThatTakesAHeadingForProofStops(t *testing.T) {
+// TestABuildThatKnowsLessAboutHeadingsStops has the last build that accepts any
+// shown line of a document as a source, and the last one that repeats only the
+// nearest heading in a part.
+func TestABuildThatKnowsLessAboutHeadingsStops(t *testing.T) {
 	t.Parallel()
 
-	const newestMigrationWithoutHeadings = 18
-	d, databaseURL := openDesk(t)
-	earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigrationWithoutHeadings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(earlier.Close)
-	if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
-		t.Fatalf("error = %v", err)
+	for name, newestMigration := range map[string]int{"takes a heading for proof": 18, "knows no levels": 26} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			d, databaseURL := openDesk(t)
+			earlier, err := store.OpenEarlier(t.Context(), databaseURL, newestMigration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(earlier.Close)
+			if _, err := earlier.Claim(t.Context(), d.runner, d.offers(t)[0].ID, limits); !errors.Is(err, store.ErrNewerSchema) {
+				t.Fatalf("error = %v", err)
+			}
+		})
 	}
 }
 

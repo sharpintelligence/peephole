@@ -54,7 +54,7 @@ func (p *playback) unaskedPackages() []string {
 			unused = append(unused, "nothing asks for "+serviceKey(PyPIName, name))
 		}
 	}
-	return unused
+	return append(unused, p.unaskedAbsences(PyPIName)...)
 }
 
 type datedRelease struct {

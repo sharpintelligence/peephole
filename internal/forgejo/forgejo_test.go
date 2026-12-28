@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/forgejo"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -37,6 +38,7 @@ type answer struct {
 	body     string
 	kind     string
 	location string
+	wait     string
 }
 
 type server struct {
@@ -83,6 +85,9 @@ func serve(t *testing.T, answers map[string]answer) (*forgejo.Client, *server) {
 		writer.Header().Set("Set-Cookie", "session=1; Path=/")
 		if found.location != "" {
 			writer.Header().Set("Location", found.location)
+		}
+		if found.wait != "" {
+			writer.Header().Set("Retry-After", found.wait)
 		}
 		writer.WriteHeader(cmpOr(found.status, http.StatusOK))
 		_, _ = writer.Write([]byte(body))
@@ -317,6 +322,90 @@ func TestNothingIsKeptBetweenRequests(t *testing.T) {
 	if asked := seen.requests(); len(asked) != 4 {
 		t.Errorf("requests = %v", asked)
 	}
+}
+
+func TestAHostWithTooManyRequestsIsLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, time.May, 20, 12, 0, 0, 0, time.UTC)
+	for name, test := range map[string]struct {
+		asks string
+		wait time.Duration
+	}{
+		"seconds":           {"600", 10 * time.Minute},
+		"a date":            {start.Add(5 * time.Minute).Format(http.TimeFormat), 5 * time.Minute},
+		"more than an hour": {"86400", time.Hour},
+		"nothing":           {"", time.Minute},
+		"no wait":           {"0", time.Minute},
+		"not readable":      {"soon", time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answers := map[string]answer{api: {status: http.StatusTooManyRequests, body: "repository.json", wait: test.asks}}
+			client, seen := serve(t, answers)
+			moment := start
+			client.Now = func() time.Time { return moment }
+			refused := func(err error) {
+				t.Helper()
+				var limited *forgejo.LimitError
+				if !errors.As(err, &limited) || limited.Host != host || !limited.Until.Equal(start.Add(test.wait)) || kindOf(err) != "failed" {
+					t.Errorf("error = %v, want a wait until %v", err, start.Add(test.wait))
+				}
+				var stopsEverything *github.RateLimitError
+				if errors.As(err, &stopsEverything) {
+					t.Errorf("%v counts as the limit of GitHub", err)
+				}
+			}
+			_, err := client.Repository(t.Context(), host, repository)
+			refused(err)
+			moment = start.Add(test.wait - time.Second)
+			_, err = client.Repository(t.Context(), host, repository)
+			refused(err)
+			_, err = client.Tags(t.Context(), host, repository, "v4.6")
+			refused(err)
+			_, err = client.Release(t.Context(), host, repository, "v6.4")
+			refused(err)
+			if asked := seen.requests(); !slices.Equal(asked, []string{api}) {
+				t.Errorf("requests during the wait = %v", asked)
+			}
+			moment = start.Add(test.wait)
+			if tags, err := client.Tags(t.Context(), host, repository, "v9"); err != nil || len(tags) != 0 {
+				t.Errorf("after the wait: %v, %v", tags, err)
+			}
+			if asked := seen.requests(); len(asked) != 2 {
+				t.Errorf("requests after the wait = %v", asked)
+			}
+		})
+	}
+}
+
+func TestALimitIsThatOfOneHost(t *testing.T) {
+	t.Parallel()
+
+	const other = "other.example"
+	client := &forgejo.Client{HTTP: &http.Client{Transport: roundTrip(func(request *http.Request) *http.Response {
+		recorder := httptest.NewRecorder()
+		if request.URL.Host == host {
+			recorder.WriteHeader(http.StatusTooManyRequests)
+		} else {
+			recorder.WriteHeader(http.StatusNotFound)
+		}
+		return recorder.Result()
+	})}}
+	var limited *forgejo.LimitError
+	if _, err := client.Tags(t.Context(), host, repository, "v"); !errors.As(err, &limited) {
+		t.Errorf("error = %v, want a limit", err)
+	}
+	if _, err := client.Tags(t.Context(), other, repository, "v"); err != nil {
+		t.Errorf("another host: %v", err)
+	}
+}
+
+type roundTrip func(*http.Request) *http.Response
+
+func (r roundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
+	return r(request), nil
 }
 
 func TestOnlyAHostIsAsked(t *testing.T) {

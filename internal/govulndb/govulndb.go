@@ -8,13 +8,15 @@
 // The database says when it last changed, which can be weeks ago, so that
 // time is no age. It is compared instead: the list of modules and every
 // opened entry must be of the state the database says it has, and that state
-// must not be older than one seen before.
+// must not be older than the newest one used before, also by another replica
+// or before a restart.
 //
 // Two things are taken for granted about the database. The entry that changed
 // last names an affected module, or else the list of modules would not show
 // the state of the database. And the time of the last change never goes
 // back. If either stops being true, the Go updates stay unscanned, which
-// holds them, until the database changes again or peephole is started again.
+// holds them, until the database changes again or an operator deletes the
+// remembered state.
 package govulndb
 
 import (
@@ -27,7 +29,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -62,18 +63,17 @@ const (
 	mixedIndex doubt = "the list of modules of the Go vulnerability database is of another state than the database says it has"
 	mixedEntry doubt = "an entry of the Go vulnerability database is of another state than its list of modules"
 	rolledBack doubt = "the Go vulnerability database is older than the one that answered before"
+	unknownAge doubt = "peephole could not look up or save which state of the Go vulnerability database it used last"
 )
 
 // Enricher adds an entry for every Go module to the advisory report. Other
-// updates are left to the scanners that know them. It remembers the newest
-// state of the database that it used, so it must not be copied.
+// updates are left to the scanners that know them. States has the newest state
+// of the database that was used, and is required.
 type Enricher struct {
 	HTTP     *http.Client
 	Database string
+	States   States
 	Now      func() time.Time
-
-	mutex  sync.Mutex
-	newest time.Time
 }
 
 type state struct {
@@ -141,7 +141,8 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 }
 
 // compare remembers the state of the database only once everything in the
-// answer was compared, so that one bad answer does not rule out the next.
+// answer was compared, so that one bad answer does not rule out the next. If
+// another replica has used a newer state by then, this one does not count.
 func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts.UpdateAdvisories, error) {
 	asked := e.Now()
 	current, err := e.state(ctx, asked)
@@ -183,10 +184,12 @@ func (e *Enricher) compare(ctx context.Context, modules []facts.Update) ([]facts
 		}
 		entries = append(entries, result)
 	}
-	e.mutex.Lock()
-	defer e.mutex.Unlock()
-	if current.After(e.newest) {
-		e.newest = current
+	newest, err := e.States.SaveState(ctx, e.Database, current)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", unknownAge, err)
+	}
+	if err := notBefore(current, newest); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
@@ -198,18 +201,24 @@ func (e *Enricher) state(ctx context.Context, asked time.Time) (time.Time, error
 	if err := e.fetch(ctx, statePath, &current); err != nil {
 		return time.Time{}, err
 	}
-	e.mutex.Lock()
-	newest := e.newest
-	e.mutex.Unlock()
 	switch {
 	case current.Modified.IsZero():
 		return time.Time{}, undated
 	case current.Modified.After(asked.Add(facts.ClockTolerance)):
 		return time.Time{}, fmt.Errorf("%w: %s", fromFuture, current.Modified.Format(time.RFC3339))
-	case current.Modified.Before(newest):
-		return time.Time{}, fmt.Errorf("%w: it last changed at %s, and the one before at %s", rolledBack, current.Modified.Format(time.RFC3339), newest.Format(time.RFC3339))
 	}
-	return current.Modified, nil
+	newest, err := e.States.NewestState(ctx, e.Database)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: %w", unknownAge, err)
+	}
+	return current.Modified, notBefore(current.Modified, newest)
+}
+
+func notBefore(current, newest time.Time) error {
+	if current.Before(newest) {
+		return fmt.Errorf("%w: it last changed at %s, and the one before at %s", rolledBack, current.UTC().Format(time.RFC3339), newest.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 // affectedModules returns the entries of each module. The newest of them all

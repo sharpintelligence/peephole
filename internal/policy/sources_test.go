@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,12 +189,22 @@ func TestVersionsInReleaseTags(t *testing.T) {
 	}
 }
 
-func TestOtherSpelling(t *testing.T) {
+func TestSpellings(t *testing.T) {
 	t.Parallel()
 
-	for pattern, want := range map[string]string{"": "", "v{version}": "{version}", "{version}": "v{version}", "release-v{version}-ce": "release-{version}-ce", "REL_{version_}": "REL_v{version_}"} {
-		if got := (policy.ReleaseSource{ReleaseTag: pattern}).OtherSpelling().ReleaseTag; got != want {
-			t.Errorf("%q: other spelling %q, want %q", pattern, got, want)
+	for pattern, want := range map[string][]string{
+		"": {""}, "v{version}": {"v{version}", "{version}"}, "{version}": {"{version}", "v{version}"},
+		"release-v{version}-ce": {"release-v{version}-ce", "release-{version}-ce"}, "REL_{version_}": {"REL_{version_}", "REL_v{version_}"},
+	} {
+		var got []string
+		for _, spelling := range (policy.ReleaseSource{Image: "web", Repository: "acme/web", ReleaseTag: pattern}).Spellings() {
+			if spelling.Image != "web" || spelling.Repository != "acme/web" {
+				t.Errorf("%q: another source %+v", pattern, spelling)
+			}
+			got = append(got, spelling.ReleaseTag)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q: spellings %q, want %q", pattern, got, want)
 		}
 	}
 }

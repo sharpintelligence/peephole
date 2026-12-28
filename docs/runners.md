@@ -165,7 +165,7 @@ All requests carry `Authorization: Bearer <token>`. The API listens on `reviews.
   "expires_at": "2026-01-02T03:49:05Z",
   "bundle": {
     "bundle_version": 1,
-    "questions_version": 6,
+    "questions_version": 7,
     "part": 1,
     "parts": 1,
     "facts": {"title": "…", "updates": [], "checks": [], "commits": []},
@@ -220,7 +220,7 @@ These files can add, replace or remove what is shown. The prompt says so, repeat
 - is the value of a key such as `image`, `repository` or `chart`, or the base of a build (`FROM postgres`), or
 - is close to a version, to the major number of the old or new one, or to a word such as `version`, `tag` or `image`, in the same line or with such a key in the line above or below.
 
-If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the paragraph before that one, which often introduces a list. In a Markdown file (`.md`, `.mdx`, `.markdown`), the nearest heading above them is shown as well, with its line number and `heading`: `true`. That is a line that begins with `#` or is underlined with `=` or `-`. One in a block of code or an HTML comment does not count. Of an underlined one, only the last line of its text is shown. Where its other lines and the underline are shown with a paragraph, they have `title`: `true`. The lines between the heading and the paragraph are left out, and headings above the nearest one too. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
+If one prompt has room for it, `mentions` also has every other line with the word, and each line with its **paragraph**: the lines before and after it up to a blank one, at most 40 on each side, and the paragraph before that one, which often introduces a list. In a Markdown file (`.md`, `.mdx`, `.markdown`), the nearest heading above them is shown as well, and above that one each heading of a higher level, so at most six. Each has its line number, `heading`: `true` and its `level` from 1, the highest, to 6. A heading is a line that begins with `#` or is underlined with `=` or `-`. One in a block of code does not count, and neither does one in an HTML comment that a line begins with. HTML headings such as `<h2>` and the headings of other formats are not recognised. Of an underlined one, only the last line of its text is shown. Where its other lines and the underline are shown with a paragraph, they have `title`: `true`. The lines between a heading and what is shown below it are left out, and so are the other headings above. Where a paragraph goes on, `more` says so (`{"above": true}`), and the prompt does too.
 
 If there is no room, the paragraphs of all these lines are in `other_lines`, divided over [further parts](#reviews-in-parts) of the review, and `mentions` has only the lines that count, with their closest neighbours. No line is left out: if the paragraphs do not fit into the parts, the update goes to a person, with the number of lines.
 
@@ -235,7 +235,7 @@ Lines with a name or the word are shown whole, whatever their length. A line aro
 Two things are divided into parts when they do not fit one prompt (48 KiB):
 
 - <a id="long-release-notes"></a>**Long release notes**, by whole releases. Every part has the questions about release notes. `companion_pins` is asked only with the first.
-- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 96 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before. A part that begins in the middle of a section repeats its heading.
+- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 96 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before. A part that begins in the middle of a section repeats its heading and those of a higher level above it. If there is no room for all of them, the highest are left out first and `more` says so.
 
 Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 

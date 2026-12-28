@@ -340,35 +340,22 @@ func TestAReviewerIsToldWhichModuleIsNotBuilt(t *testing.T) {
 // repository of the case, with the proxy of the case and nothing else. It has
 // to select the version each update moves to, and to find in go.sum the hash
 // of every go.mod file it reads, so the cases describe builds that exist.
+// Where the case lists a .mod or .info file of the proxy as absent, the go
+// command has to fail for want of one of those it lists.
 func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 	t.Parallel()
 
 	judged := 0
 	for _, rehearsal := range synthetic(t) {
-		proxy, err := filepath.Abs(filepath.Join(syntheticCases, rehearsal.Case.Name, "go/proxy"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		directory := filepath.Join(syntheticCases, rehearsal.Case.Name)
 		moves := slices.ContainsFunc(rehearsal.Snapshot.Updates, func(update facts.Update) bool { return update.Datasource == facts.Go })
-		if _, err := os.Stat(proxy); err != nil || !moves {
+		if _, err := os.Stat(filepath.Join(directory, "go/proxy")); err != nil || !moves && len(filesTheGoCommandMisses(rehearsal)) == 0 {
 			continue
 		}
 		judged++
 		t.Run(rehearsal.Case.Name, func(t *testing.T) {
 			t.Parallel()
-
-			selected, err := selectedBy(t, filepath.Join(syntheticCases, rehearsal.Case.Name, "files"), proxy)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, update := range rehearsal.Snapshot.Updates {
-				if update.Datasource == facts.Go && selected[update.Package] != update.NewVersion {
-					t.Errorf("the go command selects %s %s, and the replay says %s", update.Package, selected[update.Package], update.NewVersion)
-				}
-			}
-			if len(selected) == 0 {
-				t.Error("the go command selects no module")
-			}
+			judgeWithTheGoCommand(t, rehearsal, directory)
 		})
 	}
 	if judged == 0 {
@@ -378,8 +365,9 @@ func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 
 // proxyWithDates copies the proxy of a case and adds what only the go command
 // asks for: the .info file of a version that does not move. peephole does not
-// ask for its date, so no case may record it.
-func proxyWithDates(t *testing.T, proxy string) string {
+// ask for its date, so no case may record it. A file the case lists as absent
+// stays absent.
+func proxyWithDates(t *testing.T, proxy string, absent []string) string {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.CopyFS(directory, os.DirFS(proxy)); err != nil {
@@ -388,7 +376,11 @@ func proxyWithDates(t *testing.T, proxy string) string {
 	var undated []string
 	err := filepath.WalkDir(directory, func(path string, _ fs.DirEntry, err error) error {
 		if version, isModuleFile := strings.CutSuffix(path, ".mod"); isModuleFile {
-			if _, missing := os.Stat(version + ".info"); missing != nil {
+			relative, outside := filepath.Rel(directory, version+".info")
+			if outside != nil {
+				return outside
+			}
+			if _, missing := os.Stat(version + ".info"); missing != nil && !slices.Contains(absent, "go/proxy/"+filepath.ToSlash(relative)) {
 				undated = append(undated, version)
 			}
 		}
@@ -403,10 +395,66 @@ func proxyWithDates(t *testing.T, proxy string) string {
 	return directory
 }
 
+// TestTheGoCommandJudgesACaseWithAnAbsenceItDoesNotNotice lists paths as
+// absent that peephole asks for and the go command does not need.
+func TestTheGoCommandJudgesACaseWithAnAbsenceItDoesNotNotice(t *testing.T) {
+	t.Parallel()
+
+	for name, changes := range map[string][]change{
+		"list of versions": {{file: quillFiles + "list"}, listing("not_found", quillFiles+"list")},
+		"latest version":   {noVersions, listing("not_found", latestOfQuill)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, moduleCase)
+			for _, change := range changes {
+				change.apply(t, directory)
+			}
+			judgeWithTheGoCommand(t, rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0], directory)
+		})
+	}
+}
+
+// filesTheGoCommandMisses are the absent files of the proxy that go list -m all
+// reads. It asks for no list of versions and for no latest version.
+func filesTheGoCommandMisses(rehearsal *replay.Rehearsal) []string {
+	return slices.DeleteFunc(slices.Concat(rehearsal.Case.NotFound, rehearsal.Case.NoAnswer), func(path string) bool {
+		return !strings.HasPrefix(path, "go/proxy/") || !strings.HasSuffix(path, ".mod") && !strings.HasSuffix(path, ".info")
+	})
+}
+
+func judgeWithTheGoCommand(t *testing.T, rehearsal *replay.Rehearsal, directory string) {
+	t.Helper()
+	proxy, err := filepath.Abs(filepath.Join(directory, "go/proxy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	missed := filesTheGoCommandMisses(rehearsal)
+	selected, err := selectedBy(t, filepath.Join(directory, "files"), proxy, missed)
+	if len(missed) > 0 {
+		if err == nil || !slices.ContainsFunc(missed, func(path string) bool { return strings.Contains(err.Error(), strings.TrimPrefix(path, "go/proxy/")) }) {
+			t.Errorf("the go command does without %v: %v", missed, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range rehearsal.Snapshot.Updates {
+		if update.Datasource == facts.Go && selected[update.Package] != update.NewVersion {
+			t.Errorf("the go command selects %s %s, and the replay says %s", update.Package, selected[update.Package], update.NewVersion)
+		}
+	}
+	if len(selected) == 0 {
+		t.Error("the go command selects no module")
+	}
+}
+
 // selectedBy returns the version of every module the go command selects for a
 // copy of a repository. It reaches nothing but the proxy in the directory, and
 // it changes neither go.mod nor go.sum.
-func selectedBy(t *testing.T, repository, proxy string) (map[string]string, error) {
+func selectedBy(t *testing.T, repository, proxy string, absent []string) (map[string]string, error) {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.CopyFS(directory, os.DirFS(repository)); err != nil {
@@ -415,7 +463,7 @@ func selectedBy(t *testing.T, repository, proxy string) (map[string]string, erro
 	command := exec.CommandContext(context.WithoutCancel(t.Context()), "go", "list", "-mod=readonly", "-m", "all")
 	command.Dir = directory
 	command.Env = append(os.Environ(),
-		"GOENV=off", "GOPROXY=file://"+proxyWithDates(t, proxy), "GOSUMDB=off", "GONOPROXY=none", "GOPRIVATE=", "GOFLAGS=-modcacherw", "GOWORK=off", "GOTOOLCHAIN=local", "GO111MODULE=on",
+		"GOENV=off", "GOPROXY=file://"+proxyWithDates(t, proxy, absent), "GOSUMDB=off", "GONOPROXY=none", "GOPRIVATE=", "GOFLAGS=-modcacherw", "GOWORK=off", "GOTOOLCHAIN=local", "GO111MODULE=on",
 		"GOMODCACHE="+t.TempDir())
 	output, err := command.Output()
 	var failed *exec.ExitError

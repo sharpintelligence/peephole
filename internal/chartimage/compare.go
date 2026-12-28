@@ -53,7 +53,8 @@ type Result struct {
 // a build suffix, where the new chart has another default. A tag counts only
 // if an image of the same name stands with it, or if none does, the tag is
 // where the chart has it. Then nothing else in the directory is installed, or
-// the tag is below the key that a wrapper chart has for this chart alone.
+// the tag is below the key that a wrapper chart has for this chart alone, which
+// is its alias if it has one.
 // NotCompared says why nothing was compared. Then nothing is reported at all,
 // because what could not be read may be another installation.
 func Compare(name string, old, next Chart, files []File) Result {
@@ -92,17 +93,21 @@ func Compare(name string, old, next Chart, files []File) Result {
 		return nothing(severalUses, name)
 	}
 	defaults := pair(old, next, before.images, after.images)
-	place := namedOnly
+	key, place := keyOf(name, charts), namedOnly
 	switch {
 	case installed > 1:
 	case len(charts) == 1:
 		place = anywhere
-	case haveOneWrapper(written) && hasOwnKey(name, charts):
+	case haveOneWrapper(written) && hasOwnKey(name, key, charts):
 		place = belowOwnKey
 	}
 	for index, file := range files {
+		keys := []string{key}
+		if place == anywhere && written[index].hasReferences {
+			keys = append(keys, name)
+		}
 		for _, own := range written[index].images {
-			result.look(file.Path, name, own, defaults, place)
+			result.look(file.Path, own, defaults, keys, place)
 		}
 	}
 	return result
@@ -129,12 +134,23 @@ func haveOneWrapper(files []content) bool {
 	return withCharts == 1
 }
 
+// keyOf returns the key below which a chart has its values: its alias if it is
+// a dependency with one, and its name otherwise.
+func keyOf(name string, charts []installation) string {
+	for _, chart := range charts {
+		if chart.name == name && chart.key != "" {
+			return chart.key
+		}
+	}
+	return name
+}
+
 // hasOwnKey reports whether all charts are dependencies, and this one alone
-// has its values below its name.
-func hasOwnKey(name string, charts []installation) bool {
+// has its values below the key.
+func hasOwnKey(name, key string, charts []installation) bool {
 	found := false
 	for _, chart := range charts {
-		if chart.key == "" || (chart.key == name) != (chart.name == name) {
+		if chart.key == "" || (chart.key == key) != (chart.name == name) {
 			return false
 		}
 		found = found || chart.name == name
@@ -145,14 +161,14 @@ func hasOwnKey(name string, charts []installation) bool {
 // look compares one image of a file with the defaults. An image that has the
 // name the chart no longer uses is only remarked on, because its tags and
 // those of the new place need not match.
-func (r *Result) look(path, chart string, own image, defaults []move, place unnamed) {
+func (r *Result) look(path string, own image, defaults []move, keys []string, place unnamed) {
 	for _, moved := range defaults {
 		isNamed := own.names(moved.image)
 		if isNamed && moved.now != "" {
 			r.Remarks = append(r.Remarks, fmt.Sprintf(elsewhere, path, own.line, own.name(), moved.now))
 			return
 		}
-		if own.tag != "" && isLeft(own.tag, moved.old, moved.next) && (isNamed || own.standsFor(moved.image, chart, place)) {
+		if own.tag != "" && isLeft(own.tag, moved.old, moved.next) && (isNamed || own.standsFor(moved.image, keys, place)) {
 			r.Stale = append(r.Stale, facts.StaleImage{Path: path, Line: own.line, Tag: own.tag, Of: moved.of, Old: moved.old, New: moved.next})
 			return
 		}
@@ -242,26 +258,26 @@ func (i image) names(other image) bool {
 }
 
 // standsFor reports whether a tag without a name stands where a chart has an
-// image: at the root of values, below the chart's name or below the values of
-// an object. Where other charts are installed too, only the chart's name at the
-// root of a file counts. Items of a list cannot be told apart.
-func (i image) standsFor(other image, chart string, place unnamed) bool {
+// image: at the root of values, below a key of the chart or below the values of
+// an object. Where other charts are installed too, only a key of the chart at
+// the root of a file counts. Items of a list cannot be told apart.
+func (i image) standsFor(other image, keys []string, place unnamed) bool {
 	rest := len(i.keys) - len(other.keys)
 	if i.repository != "" || slices.Contains(i.keys, listItem) || rest < 0 || !slices.Equal(i.keys[rest:], other.keys) {
 		return false
 	}
 	switch place {
 	case anywhere:
-		return rest == 0 || isAboveValues(i.keys[rest-1], chart)
+		return rest == 0 || isAboveValues(i.keys[rest-1], keys)
 	case belowOwnKey:
-		return rest == 1 && i.keys[0] == chart && !i.inText
+		return rest == 1 && slices.Contains(keys, i.keys[0]) && !i.inText
 	case namedOnly:
 	}
 	return false
 }
 
-func isAboveValues(key, chart string) bool {
-	return key == chart || slices.Contains(underValues, key)
+func isAboveValues(key string, own []string) bool {
+	return slices.Contains(own, key) || slices.Contains(underValues, key)
 }
 
 // isLeft reports whether a tag is the old version and not the new one. With a

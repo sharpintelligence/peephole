@@ -1,0 +1,35 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The only higher tag is v3.13 on Alpine 3.23, and v3.13.1 beside it shows that it moves with its
+    patch releases. A tag that moves is no release that the pinned line lacks, so nothing here is
+    known to be newer.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 318
+  title: "Update ghcr.io/acme-example/quarry:v3.12-alpine3.22 Docker digest to 6ff634f"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quarry, sha: 8d2f6a1c4e7b9053f1a2c6d8e4b7095a3c1f6e2d}
+  base: {name: main, sha: 1b9e4d7c2a5f80361c7e9a4b2d6f8e0c5a3b7d19}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8d2f6a1c4e7b9053f1a2c6d8e4b7095a3c1f6e2d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8d2f6a1c4e7b9053f1a2c6d8e4b7095a3c1f6e2d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/quarry"
+    version: "v3.12-alpine3.22"
+    digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    availability: available
+    serves: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530
+    tags: [{tag: v3.13-alpine3.23, first_seen_at: 2026-05-02T08:00:00Z}, {tag: v3.13.1-alpine3.23, first_seen_at: 2026-05-02T08:00:00Z}, {tag: v3.11-alpine3.22}]
+    sightings:
+      - {digest: sha256:6ff634fac169e22c9205a986dfd568fdeb56094dd3c33c74c65b6feb4add9530, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/quarry, tag: v3.12}

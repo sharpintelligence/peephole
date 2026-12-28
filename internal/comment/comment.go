@@ -39,6 +39,7 @@ var outcomeText = map[policy.Outcome]string{
 // request, a registry or a reviewer sits in a code span.
 func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	var top, text strings.Builder
+	besideChange := 0
 	write := func(format string, values ...any) { _, _ = fmt.Fprintf(&text, format, values...) }
 
 	_, _ = fmt.Fprintf(&top, "### peephole: %s\n\n", outcomeText[decision.Outcome])
@@ -53,6 +54,9 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 				break
 			}
 			write("- %s (%s): %s\n", reason.Code, outcomeText[reason.Outcome], safetext.Code(reason.Detail, detailLimit))
+			if reason.Code == policy.UnexpectedChange {
+				besideChange = text.Len()
+			}
 		}
 	}
 	text.WriteString(renderFailures(snapshot))
@@ -86,7 +90,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
 	writeRollback(write, snapshot.Rollback)
-	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion)}
+	return Text{top: top.String(), body: text.String(), policy: shorten(decision.PolicyVersion), besideChange: besideChange}
 }
 
 // renderFailures quotes what the author of the pull request, the update bot,
@@ -108,8 +112,23 @@ func renderFailures(snapshot facts.Snapshot) string {
 }
 
 // Text is a comment that lacks the number of its decision, so that it can be
-// written before the decision is recorded.
-type Text struct{ top, body, policy string }
+// written before the decision is recorded. besideChange is where in the body
+// the unexpected changes end, and zero if it names none.
+type Text struct {
+	top, body, policy string
+	besideChange      int
+}
+
+// WithFix links the pull request that peephole proposed for the checksums an
+// update left behind, under the unexpected changes. A comment that names no
+// such change stays as it is.
+func (t Text) WithFix(number int, address string) Text {
+	if t.besideChange > 0 {
+		link := safetext.Link(fmt.Sprintf("#%d", number), address, nameLimit)
+		t.body = t.body[:t.besideChange] + "  - peephole proposed the checksums for this commit in " + link + ", for a person to review\n" + t.body[t.besideChange:]
+	}
+	return t
+}
 
 // WithMerging says that peephole asks for merges, and what came of it if
 // anything did.

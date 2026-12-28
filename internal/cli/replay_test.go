@@ -102,6 +102,7 @@ func TestReplayRefusesBadArguments(t *testing.T) {
 		"capture with a typo": {append(capture, "--numbr", "1"), cli.ExitUsage, "numbr"},
 		"capture of what code catches without a reason": {append(capture[:len(capture):len(capture)], "--expect", "hold", "--caught-by", "code", "--objection", "companion_pins=yes@a.yaml:1"), cli.ExitUsage, "--reason"},
 		"capture with half an objection":                {append(capture, "--objection", "migrations"), cli.ExitUsage, "question=answer@source"},
+		"capture with a bad private module":             {append(capture, "--private-module", "git.example//lib"), cli.ExitUsage, "bad module pattern"},
 		"capture at no time":                            {append(capture, "--at", "yesterday"), cli.ExitUsage, "--at"},
 		"capture without a policy":                      {[]string{"capture", "--repository", "acme/shop", "--number", "7", "--expect", "merge", "--why", "routine", "--output", filepath.Join(t.TempDir(), "case")}, cli.ExitFailure, "policy.yaml"},
 		"capture at a bad API":                          {append(capture, "--token-file", broken, "--api-url", "nowhere"), cli.ExitFailure, "API URL"},
@@ -136,7 +137,7 @@ func TestReplayCaptureWritesACase(t *testing.T) {
 
 	head, base := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	answers := map[string]string{
-		"/repos/acme/shop/pulls/7":                         `{"number":7,"title":"Change a word","state":"open","user":{"id":5,"login":"bot"},"commits":1,"changed_files":1,"head":{"ref":"x","sha":"` + head + `","repo":{"full_name":"acme/shop"}},"base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"acme/shop","default_branch":"main"}}}`,
+		"/repos/acme/shop/pulls/7":                         `{"number":7,"title":"Change a word","body":"One word.","state":"open","user":{"id":5,"login":"bot"},"commits":1,"changed_files":1,"head":{"ref":"x","sha":"` + head + `","repo":{"full_name":"acme/shop"}},"base":{"ref":"main","sha":"` + base + `","repo":{"full_name":"acme/shop","default_branch":"main"}}}`,
 		"/repos/acme/shop/activity":                        `[{"actor":{"id":5,"login":"bot"},"activity_type":"branch_creation","after":"` + head + `","timestamp":"2026-05-02T12:00:00Z"}]`,
 		"/repos/acme/shop/issues/7/events":                 `[]`,
 		"/repos/acme/shop/compare/" + base + "..." + head:  `{"total_commits":1,"merge_base_commit":{"sha":"` + base + `"},"commits":[{"sha":"` + head + `","parents":[{"sha":"` + base + `"}]}],"files":[{"filename":"a.txt","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`,
@@ -155,9 +156,9 @@ func TestReplayCaptureWritesACase(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	output := filepath.Join(t.TempDir(), "word")
-	arguments := []string{"capture", "--repository", "acme/shop", "--number", "7", "--at", "2026-05-03T00:00:00Z", "--expect", "needs-person", "--caught-by", "code", "--reason", "no-update", "--why", "No update.", "--policy", filepath.Join(syntheticCases, "policy.yaml"), "--api-url", server.URL, "--output", output}
+	arguments := []string{"capture", "--repository", "acme/shop", "--number", "7", "--at", "2026-05-03T00:00:00Z", "--expect", "needs-person", "--caught-by", "code", "--reason", "no-update", "--why", "No update.", "--private-module", "git.example/**", "--policy", filepath.Join(syntheticCases, "policy.yaml"), "--api-url", server.URL, "--output", output}
 	code, stdout, stderr := replay(t, arguments...)
-	if code != cli.ExitSuccess || !strings.Contains(stdout, "as it was at 2026-05-03T00:00:00Z") || !strings.Contains(stdout, "gap: no image scan") {
+	if code != cli.ExitSuccess || !strings.Contains(stdout, "as it was at 2026-05-03T00:00:00Z") || !strings.Contains(stdout, "gap: the description is left out") || strings.Contains(stdout, "no image scan") {
 		t.Fatalf("code %d\n%s\n%s", code, stdout, stderr)
 	}
 	content, err := os.ReadFile(filepath.Join(output, "case.yaml")) //nolint:gosec // a temporary file

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/module"
 
 	"github.com/sharpintelligence/peephole/internal/advisory"
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -22,7 +23,6 @@ import (
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -43,15 +43,17 @@ var ErrCapture = errors.New("cannot record this pull request")
 // Commit defaults to the current head, and At to the last moment at which
 // that commit was the head of the open pull request. Policy says where the
 // releases of images are published, and Scans names a file with the image scans.
+// PrivateModules holds patterns as in GOPRIVATE of modules nobody is asked about.
 type CaptureRequest struct {
-	Repository string
-	Number     int
-	Commit     string
-	At         time.Time
-	Expect     Expectation
-	Scans      string
-	Policy     *policy.Policy
-	Output     string
+	Repository     string
+	Number         int
+	Commit         string
+	At             time.Time
+	Expect         Expectation
+	Scans          string
+	Policy         *policy.Policy
+	Output         string
+	PrivateModules []string
 }
 
 // Complete reports whether the request says everything a case needs.
@@ -62,12 +64,14 @@ func (r CaptureRequest) Complete() bool {
 }
 
 // Origin is where a case is recorded from. HTTP must be safe to use with
-// addresses taken from a pull request.
+// addresses taken from a pull request. ChecksumKeys are the keys that must
+// have signed what the checksum database of Go says.
 type Origin struct {
-	GitHub    *github.Client
-	HTTP      *http.Client
-	DockerHub string
-	Now       func() time.Time
+	GitHub       *github.Client
+	HTTP         *http.Client
+	DockerHub    string
+	ChecksumKeys []string
+	Now          func() time.Time
 }
 
 // recorder stands between production code and the network. It passes on only
@@ -75,6 +79,8 @@ type Origin struct {
 type recorder struct {
 	origin     Origin
 	resolver   *upstream.Resolver
+	modules    *moduleRecorder
+	services   map[string][]byte
 	document   Document
 	headPushed time.Time
 	comparison github.Comparison
@@ -106,7 +112,8 @@ func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case,
 			return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 		}
 	}
-	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithMovingTags(request.Policy.TagMoves)
+	r.modules = newModuleRecorder(origin, request.PrivateModules, r.moment, r.gap)
+	r.resolver = upstream.New(origin.HTTP, origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(request.Policy.TagMoves)
 	if err := r.recordScans(request.Scans); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCapture, err)
 	}
@@ -267,9 +274,6 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	if !comparison.Linear {
 		return errors.New("its branch contains a merge, which a case cannot show and production always holds")
 	}
-	if request.Policy.Names(request.Repository, facts.Go) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return gomodule.Reads(file.Path) }) {
-		return errors.New("it changes Go modules, and capture cannot record what their proxy, checksum database and vulnerability database said; write the case by hand")
-	}
 	if request.Policy.Names(request.Repository, facts.GitHubActions) && slices.ContainsFunc(comparison.Files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions; write the case by hand")
 	}
@@ -313,7 +317,6 @@ func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) err
 // made then, so its data gets the date of asOf and the difference is a gap.
 func (r *recorder) recordScans(path string) error {
 	if path == "" {
-		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
 		return nil
 	}
 	scans, err := ReadScans(path, r.origin.Now())
@@ -330,6 +333,15 @@ func (r *recorder) recordScans(path string) error {
 	return nil
 }
 
+// missScans says that no scan is recorded, if an update needs one. Go modules
+// are looked up in the vulnerability database instead.
+func (r *recorder) missScans(snapshot facts.Snapshot) {
+	needed := slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return update.Datasource != facts.Go })
+	if len(r.scans) == 0 && needed {
+		r.gap("no image scan is recorded, so the code checks hold with %s; add %s", policy.AdvisoriesUnscanned, ScansName)
+	}
+}
+
 // look lets production code look at the pull request through the recorder.
 func (r *recorder) look(ctx context.Context) (view, error) {
 	pull := r.document.PullRequest
@@ -337,11 +349,16 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: r.sofar()}, Files: r, Logger: logger}
 	charts := &chartimage.Enricher{Files: r, Charts: r.sofar(), Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
-		PullRequests: r, Releases: r, Ledger: r, Enrichers: []controller.Enricher{scanner, charts}, Logger: logger, Now: r.moment,
+		PullRequests: r, Releases: r, Modules: r.modules.modules, Policy: r.policy, Ledger: r,
+		Enrichers: []controller.Enricher{r.modules.vulnerabilities, scanner, charts}, Logger: logger, Now: r.moment,
 	}, pull.Repository, pull.Number)
-	if err = errors.Join(append(r.failures, err)...); err != nil {
+	if err = errors.Join(slices.Concat(r.modules.failures, r.failures, []error{err})...); err != nil {
 		return view{}, err
 	}
+	if r.services, err = r.modules.record(ctx, snapshot); err != nil {
+		return view{}, err
+	}
+	r.missScans(snapshot)
 	r.policy.SettleTags(&snapshot)
 	if err := r.refuseOtherSources(snapshot); err != nil {
 		return view{}, err
@@ -366,6 +383,9 @@ func (r *recorder) refuseOtherSources(snapshot facts.Snapshot) error {
 	for _, update := range snapshot.Updates {
 		_, there := replayed.SourceOf(update)
 		if _, known := here.SourceOf(update); there && !known {
+			if update.Datasource == facts.Go {
+				return fmt.Errorf("the path of %s says where its releases are only on github.com, and it is recorded from another GitHub", update.Package)
+			}
 			return fmt.Errorf("the name of %s says where its releases are only on github.com, and it is recorded from another GitHub: name its repository in release_sources", update.Package)
 		}
 	}
@@ -428,6 +448,9 @@ func (r *recorder) write(directory string) error {
 		if contents[ScansName], err = json.Marshal(r.scans); err != nil {
 			return errors.Join(err, os.Remove(directory))
 		}
+	}
+	for path, content := range r.services {
+		contents[filepath.Join(GoName, filepath.FromSlash(path))] = content
 	}
 	for path, content := range r.before {
 		contents[filepath.Join(BeforeName, filepath.FromSlash(path))] = []byte(content)
@@ -503,8 +526,41 @@ func (r *recorder) BranchHead(ctx context.Context, repository, branch string) (s
 	return r.sofar().BranchHead(ctx, repository, branch)
 }
 
+// recordSighting assumes that peephole saw a version serve the pinned content
+// since the push, if it still does.
+func (r *recorder) recordSighting(update facts.Update, content facts.ContentState) []Sighting {
+	if content != facts.ContentMatches {
+		return nil
+	}
+	r.gap("what peephole itself saw the registries serve is not known; it is recorded as if each version had served the pinned digest from the push until then")
+	return []Sighting{{Digest: update.NewDigest, FirstSeenAt: r.headPushed, LastSeenAt: r.document.AsOf}}
+}
+
+// recordRelease keeps one entry for each version and digest.
+func (r *recorder) recordRelease(recorded Release) {
+	if !slices.ContainsFunc(r.document.Releases, func(known Release) bool {
+		return known.Package == recorded.Package && known.Version == recorded.Version && known.Digest == recorded.Digest
+	}) {
+		r.document.Releases = append(r.document.Releases, recorded)
+	}
+}
+
+// resolveModule looks a Go module up in what the services said then. The files
+// of the case say all of it, except what peephole saw before.
+func (r *recorder) resolveModule(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
+	r.modules.moving = module.Version{Path: update.Package, Version: update.NewVersion}
+	release, err := r.resolver.Resolve(ctx, update, maxAge)
+	if seen := r.recordSighting(update, release.Content); len(seen) > 0 {
+		r.recordRelease(Release{Datasource: update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest, Sightings: seen})
+	}
+	return release, err
+}
+
 // Resolve asks the registry and takes back what it can only have said later.
 func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {
+	if update.Datasource == facts.Go {
+		return r.resolveModule(ctx, update, maxAge)
+	}
 	release, err := r.resolver.Resolve(ctx, update, maxAge)
 	if err != nil {
 		r.failures = append(r.failures, err)
@@ -550,15 +606,8 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		Datasource:   update.Datasource, Package: update.Package, Version: update.NewVersion, Digest: update.NewDigest,
 		Availability: release.Availability, Serves: release.ServedDigest, URL: release.Source, PublishedAt: release.PublishedAt,
 	}
-	if release.Content == facts.ContentMatches {
-		r.gap("what peephole itself saw the registries serve is not known; it is recorded as if each tag had served the pinned digest from the push until then")
-		recorded.Sightings = []Sighting{{Digest: update.NewDigest, FirstSeenAt: r.headPushed, LastSeenAt: r.document.AsOf}}
-	}
-	if !slices.ContainsFunc(r.document.Releases, func(known Release) bool {
-		return known.Package == recorded.Package && known.Version == recorded.Version && known.Digest == recorded.Digest
-	}) {
-		r.document.Releases = append(r.document.Releases, recorded)
-	}
+	recorded.Sightings = r.recordSighting(update, release.Content)
+	r.recordRelease(recorded)
 	return release, nil
 }
 

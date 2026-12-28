@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
@@ -224,27 +226,144 @@ func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	}
 }
 
-// TestALockFileUpdateIsNotOfferedForReview runs the controller with the desk
-// that collects what a reviewer reads, which has no release notes of a package.
-func TestALockFileUpdateIsNotOfferedForReview(t *testing.T) {
+// TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete runs the
+// controller with the desk that collects what a reviewer reads.
+func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 	t.Parallel()
 
-	f, _ := withLock(t, lockPolicy)
+	const sources = "\npackage_sources: [{package: Acme_Example.Glob, repository: acme/glob}]\n"
+	for name, test := range map[string]struct {
+		rules   string
+		release string
+		outcome policy.Outcome
+		codes   string
+		offered int
+		asked   int
+		comment string
+	}{
+		"named, with a release":    {lockPolicy + sources, "acme/glob@v3.4.1", policy.Hold, "verdict-missing", 1, 1, ""},
+		"named, without a release": {lockPolicy + sources, "acme/glob@v3.4.0", policy.NeedsPerson, "review-impossible verdict-missing", 0, 1, "no release for the new version"},
+		"not named":                {lockPolicy, "acme/glob@v3.4.1", policy.NeedsPerson, "review-impossible verdict-missing", 0, 0, "package_sources names no repository for the package"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, index := withLock(t, test.rules)
+			f.askIndexAndOwners(index, owners{"acme/glob": publisherNumber})
+			database := f.options.Store.(*store.Store)
+			upstream := &publishers{releases: map[string]string{test.release: "Fixes a crash."}}
+			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.outcome != test.outcome || got.codes != test.codes || got.codeOutcome != policy.Merge {
+				t.Errorf("decision = %+v", got)
+			}
+			offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
+			if err != nil || len(offers) != test.offered || len(upstream.asked) != test.asked {
+				t.Errorf("%d offers, %v, asked about %q", len(offers), err, upstream.asked)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+				t.Errorf("the comment does not say %q: %s", test.comment, text)
+			}
+		})
+	}
+}
+
+// owners is what GitHub says about the repository of each package.
+type owners map[string]int64
+
+func (o owners) Repository(_ context.Context, name string) (github.Repository, error) {
+	number, known := o[name]
+	if !known {
+		return github.Repository{}, github.ErrNotFound
+	}
+	return github.Repository{ID: number, FullName: name, Public: true}, nil
+}
+
+// askIndexAndOwners forgets what the index and GitHub answered before.
+func (f *fixture) askIndexAndOwners(index *pypitest.Index, numbers owners) {
+	f.options.Releases = upstream.New(index.Client(), upstream.DockerHub, time.Now).WithPackages(pypi.NewClient(index.Client())).WithReleaseRepositories(numbers, f.options.Policy.ReleaseRepository)
+}
+
+// TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags runs the controller
+// twice against a database that remembers what the first poll saw.
+func TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags(t *testing.T) {
+	t.Parallel()
+
+	const list = lockPolicy + "\npackage_sources: [{package: acme-example-glob, repository: Acme/glob.kit}]\n"
+	for name, test := range map[string]struct {
+		rules   string
+		numbers owners
+		object  string
+		outcome policy.Outcome
+		codes   string
+		comment string
+	}{
+		"nothing changed":                                              {list, owners{"Acme/glob.kit": 7}, "first", policy.Hold, "verdict-missing", ""},
+		"another repository has the name":                              {list, owners{"Acme/glob.kit": 8}, "first", policy.NeedsPerson, "repository-replaced verdict-missing", "the name of its repository belonged to another repository before"},
+		"another repository has the name, written otherwise":           {strings.Replace(list, "Acme/glob.kit", "acme/Glob.kit", 1), owners{"acme/Glob.kit": 8}, "first", policy.NeedsPerson, "repository-replaced", "the name of its repository belonged to another repository before"},
+		"the entry names a repository that pypi.org would spell alike": {strings.Replace(list, "Acme/glob.kit", "Acme/glob-kit", 1), owners{"Acme/glob-kit": 8}, "first", policy.Hold, "verdict-missing", ""},
+		"the tag moved":                                                {list, owners{"Acme/glob.kit": 7}, "second", policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v3.4.1 of Acme/glob.kit points to second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, index := withLock(t, list)
+			poll := func(object string, numbers owners) logged {
+				t.Helper()
+				sources := &publishers{numbers: numbers, releases: map[string]string{}, objects: map[string]string{}}
+				for repository := range numbers {
+					sources.releases[repository+"@v3.4.1"], sources.objects[repository+"@v3.4.1"] = "Fixes a crash.", object
+				}
+				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+				f.askIndexAndOwners(index, numbers)
+				return f.poll(t)
+			}
+			if got := poll("first", owners{"Acme/glob.kit": 7}); got.outcome != policy.Hold || got.codes != "verdict-missing" {
+				t.Fatalf("the first decision = %+v", got)
+			}
+			rules, err := policy.Parse([]byte(test.rules))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.options.Policy = rules
+			if got := poll(test.object, test.numbers); got.outcome != test.outcome || !strings.Contains(got.codes, test.codes) {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+				t.Errorf("the comment does not say %q: %s", test.comment, text)
+			}
+		})
+	}
+}
+
+// TestARepositoryThatShowsItselfOnlyToTheDeskIsNotRead has a repository that
+// GitHub does not show while the facts are collected, and shows a moment later.
+func TestARepositoryThatShowsItselfOnlyToTheDeskIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	const name = "acme/glob"
+	f, index := withLock(t, lockPolicy+"\npackage_sources: [{package: acme-example-glob, repository: "+name+"}]\n")
 	database := f.options.Store.(*store.Store)
-	sources := &publishers{}
-	f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
+	f.options.Reviews = &material.Desk{
+		GitHub: &publishers{releases: map[string]string{name + "@v3.4.1": "Fixes a crash."}},
+		Store:  database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true,
 	}
-	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "review-impossible verdict-missing" || got.codeOutcome != policy.Merge {
-		t.Errorf("decision = %+v", got)
-	}
-	offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
-	if err != nil || len(offers) != 0 || len(sources.asked) != 0 {
-		t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
-	}
-	if text := f.gitHub.comments[firstComment]; !strings.Contains(text, "release notes of a package from pypi.org are not collected yet") {
-		t.Errorf("the comment does not say why: %s", text)
+	for _, step := range []struct {
+		numbers owners
+		offered int
+	}{{owners{}, 0}, {owners{name: publisherNumber}, 1}} {
+		f.askIndexAndOwners(index, step.numbers)
+		if err := controller.New(f.options).Poll(t.Context()); (err == nil) != (step.offered == 1) {
+			t.Errorf("with the numbers %v the poll ended with %v", step.numbers, err)
+		}
+		if got := f.latest(t); got.outcome != policy.Hold {
+			t.Errorf("with the numbers %v the decision = %+v", step.numbers, got)
+		}
+		if offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1}); err != nil || len(offers) != step.offered {
+			t.Errorf("with the numbers %v there are %d offers, %v", step.numbers, len(offers), err)
+		}
 	}
 }
 

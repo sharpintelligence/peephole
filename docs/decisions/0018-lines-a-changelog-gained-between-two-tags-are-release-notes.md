@@ -1,7 +1,7 @@
-# 0017: A file of the source repository counts as release notes only as the lines it gained between two tags
+# 0018: A file of the source repository counts as release notes only as the lines it gained between two tags
 
 - Status: Accepted
-- Date: 2026-12-27
+- Date: 2026-12-28
 
 ## Context
 
@@ -20,7 +20,7 @@ The files of the two projects at their tags show how much of this is common. In 
 
 **The operator names the file.** An entry of `release_sources` or `module_sources` may carry `changelog: <path>`, the path of one file from the root of its repository on GitHub. peephole never looks for a file by itself. `changelog` and `forgejo` exclude each other.
 
-**A module whose path is on github.com can be listed for this alone.** Its entry has `module` and `changelog`, and `repository` and `release_tag` are refused, because the path says both ([0016](0016-release-notes-of-a-module-from-a-repository-the-policy-names.md)). So an entry cannot lead a module on github.com to another repository.
+**A module whose path is on github.com can be listed for this alone.** Its entry has `module` and `changelog`, and `repository` and `release_tag` are refused, because the path says both ([0017](0017-release-notes-of-a-module-from-a-repository-the-policy-names.md)). So an entry cannot lead a module on github.com to another repository.
 
 **The file counts only for the module the entry names**, in any major version. A module below it has versions of its own, whose numbers can be the same, and keeps its releases or a person, also when the entry covers it.
 

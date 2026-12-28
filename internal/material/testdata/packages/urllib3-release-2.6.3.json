@@ -1,0 +1,7 @@
+{
+  "body": "## 🚀 urllib3 is fundraising for HTTP/2 support\r\n\r\n[urllib3 is raising ~$40,000 USD](https://sethmlarson.dev/urllib3-is-fundraising-for-http2-support) to release HTTP/2 support and ensure long-term sustainable maintenance of the project after a sharp decline in financial support. If your company or organization uses Python and would benefit from HTTP/2 support in Requests, pip, cloud SDKs, and thousands of other projects [please consider contributing financially](https://opencollective.com/urllib3) to ensure HTTP/2 support is developed sustainably and maintained for the long-haul.\r\n\r\nThank you for your support.\r\n\r\n## Changes\r\n\r\n- Fixed a security issue where decompression-bomb safeguards of the streaming API were bypassed when HTTP redirects were followed. (CVE-2026-21441 reported by @D47A, 8.9 High, GHSA-38jv-5279-wg99)\r\n- Started treating `Retry-After` times greater than 6 hours as 6 hours by default. (https://github.com/urllib3/urllib3/issues/3743)\r\n- Fixed `urllib3.connection.VerifiedHTTPSConnection` on Emscripten. (https://github.com/urllib3/urllib3/issues/3752)",
+  "draft": false,
+  "html_url": "https://github.com/urllib3/urllib3/releases/tag/2.6.3",
+  "prerelease": false,
+  "tag_name": "2.6.3"
+}

@@ -1,0 +1,8 @@
+[
+{"ref": "refs/tags/v2.32.0", "object": {"sha": "c8e3a8047fc9a57a458d459ab75c0fe8f6d4f990", "type": "tag"}},
+{"ref": "refs/tags/v2.32.1", "object": {"sha": "31ce0e2752331d9e1437d4e3a5a9d4037235d8eb", "type": "tag"}},
+{"ref": "refs/tags/v2.32.2", "object": {"sha": "42fd321bf54290135de00306e4e24b1d6a27b046", "type": "tag"}},
+{"ref": "refs/tags/v2.32.3", "object": {"sha": "61e2240f283f15780ac2d0e2cfefb0fd6fdab627", "type": "tag"}},
+{"ref": "refs/tags/v2.32.4", "object": {"sha": "1aeea754f669c441931f1e8b4f1f6bff7cf20549", "type": "tag"}},
+{"ref": "refs/tags/v2.32.5", "object": {"sha": "b25c87d7cb8d6a18a37fa12442b5f883f9e41741", "type": "commit"}}
+]

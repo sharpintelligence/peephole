@@ -1,0 +1,6 @@
+[project]
+name = "acme-example-app"
+version = "0.1.0"
+requires-python = ">=3.9"
+# We kept acme-example-glob at 3.3 until February. The scanners at the gate are certified for all of 3.4 now.
+dependencies = ["acme-example-glob","acme-example-match","acme-example-fast"]

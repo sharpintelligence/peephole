@@ -52,3 +52,29 @@ func TestAToolOfMiseSaysWhatWasCompared(t *testing.T) {
 		}
 	}
 }
+
+// TestAToolInAnInputAndInMiseIsInBothLists says of one update what was
+// compared, and what was not, in either place.
+func TestAToolInAnInputAndInMiseIsInBothLists(t *testing.T) {
+	t.Parallel()
+
+	const (
+		named = "- `acme/tool`, which is `quill` in mise.toml and is passed to `acme/setup-tool` as `tool-version`, "
+		seen  = ": release `v1.2.4`, with the commit of its tag and its files as peephole first saw them on 2026-05-03"
+	)
+	for lock, said := range map[facts.ContentState]string{facts.ContentMatches: "", facts.ContentDiffers: "; mise.lock names something else", "": "; mise.lock was not compared"} {
+		update := miseTool()
+		update.Uses, update.Tool.Action, update.Tool.Input = toolUpdate().Uses, "acme/setup-tool", "tool-version"
+		update.Release.Lock = lock
+		text := comment.Render(policy.Decision{}, facts.Snapshot{Updates: []facts.Update{update}}).Numbered(1)
+		for _, want := range []string{
+			named + "`1.2.3` to `1.2.4` (github-releases, patch, published 2026-05-01)\n",
+			"It did not check that the action downloads this release, and it did not read the files.\n\n" + named + "at `.github/workflows/ci.yml:14`, `.github/workflows/release.yml:30`" + seen + said + "\n",
+			"it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n" + named + "for 7 platforms of mise.lock" + seen + said + "\n",
+		} {
+			if strings.Count(text, want) != 1 {
+				t.Errorf("lock %q: %q is not there once in\n%s", lock, want, text)
+			}
+		}
+	}
+}

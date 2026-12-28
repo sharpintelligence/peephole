@@ -589,20 +589,24 @@ func TestOnlyTheNewNameOfARenamedModuleKeepsItsNotesUnread(t *testing.T) {
 	}
 }
 
-func TestAReplacedSourceThatHoldsNoModuleIsRefused(t *testing.T) {
+func TestAReplacedSourceThatPublishesNoUpdateIsRefused(t *testing.T) {
 	t.Parallel()
 
-	const replaced = "replaced_sources: [acme-example/quill]\n"
-	for name, test := range map[string]struct{ replacement, refusal string }{
-		"in capitals":          {"replaced_sources: [Acme-Example/Quill]\n", ""},
-		"of no updated module": {"replaced_sources: [acme-example/quill, acme-example/quilt]\n", "no module of the change is in acme-example/quilt, which replaced_sources lists"},
-		"on another host":      {"replaced_sources: [git.example.org/acme-example/quill]\n", "is not the owner/name of a repository on GitHub"},
+	const (
+		module, ofTheModule  = "module-under-a-name-that-changed-hands", "replaced_sources: [acme-example/quill]\n"
+		python, ofThePackage = "package-under-a-name-that-changed-hands", "replaced_sources: [acme-example/glob]\n"
+	)
+	for name, test := range map[string]struct{ from, replaced, replacement, refusal string }{
+		"in capitals":           {module, ofTheModule, "replaced_sources: [Acme-Example/Quill]\n", ""},
+		"of no updated module":  {module, ofTheModule, "replaced_sources: [acme-example/quill, acme-example/quilt]\n", "no module or package of the change is in acme-example/quilt, which replaced_sources lists"},
+		"on another host":       {module, ofTheModule, "replaced_sources: [git.example.org/acme-example/quill]\n", "is not the owner/name of a repository on GitHub"},
+		"of no updated package": {python, ofThePackage, "replaced_sources: [acme-example/glob, acme-example/brace]\n", "no module or package of the change is in acme-example/brace, which replaced_sources lists"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			directory := copyCase(t, "module-under-a-name-that-changed-hands")
-			edit(t, filepath.Join(directory, replay.CaseName), replaced, test.replacement)
+			directory := copyCase(t, test.from)
+			edit(t, filepath.Join(directory, replay.CaseName), test.replaced, test.replacement)
 			loaded, err := replay.Load(t.Context(), directory)
 			var rehearsal *replay.Rehearsal
 			if err == nil {

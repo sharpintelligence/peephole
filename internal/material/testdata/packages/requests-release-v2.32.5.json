@@ -1,0 +1,7 @@
+{
+  "body": "2.32.5 (2025-08-18)\r\n-------------------\r\n\r\n**Bugfixes**\r\n\r\n- The SSLContext caching feature originally introduced in 2.32.0 has created\r\n  a new class of issues in Requests that have had negative impact across a number\r\n  of use cases. The Requests team has decided to revert this feature as long term\r\n  maintenance of it is proving to be unsustainable in its current iteration.\r\n\r\n**Deprecations**\r\n- Added support for Python 3.14.\r\n- Dropped support for Python 3.8 following its end of support.",
+  "draft": false,
+  "html_url": "https://github.com/psf/requests/releases/tag/v2.32.5",
+  "prerelease": false,
+  "tag_name": "v2.32.5"
+}

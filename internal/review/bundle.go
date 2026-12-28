@@ -23,7 +23,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 10
+	QuestionsVersion = 12
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -457,9 +457,10 @@ var sectionsOf = map[Question][]Section{
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images, Actions, Modules, Tools and Packages what kinds
-// of update there are. A tool is Passed to an action as an input, or Managed
-// in mise.toml. MiseLines says that lines of mise.toml or mise.lock can be shown,
-// which code refuses as a source whatever is updated.
+// of update there are. A tool is Passed to an action as an input, Managed in
+// mise.toml, or InBoth places at one version. MiseLines says that lines of
+// mise.toml or mise.lock can be shown, which code refuses as a source whatever
+// is updated.
 type promptData struct {
 	place
 	nouns
@@ -472,6 +473,7 @@ type promptData struct {
 	Tools      bool
 	Passed     bool
 	Managed    bool
+	InBoth     bool
 	MiseLines  bool
 	Packages   bool
 	Settings   bool
@@ -507,7 +509,8 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.MiseLines = data.Managed || slices.ContainsFunc(material.Mentions, func(line Mention) bool {
 		return slices.Contains([]string{facts.MiseConfig, facts.MiseLock}, path.Base(line.Path))
 	})
-	data.Passed = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun && !managed(update) })
+	data.Passed = slices.ContainsFunc(snapshot.Updates, passed)
+	data.InBoth = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return managed(update) && passed(update) })
 	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
 	data.nouns = nounsOf(data)
@@ -624,6 +627,10 @@ func managed(update facts.Update) bool {
 	return update.Tool != nil && update.Tool.Managed()
 }
 
+func passed(update facts.Update) bool {
+	return nounOf(update) == toolNoun && (!managed(update) || update.Tool.Passed())
+}
+
 // nouns is how a prompt speaks of what is updated. Images and actions come
 // first, as they did before modules were asked about.
 type nouns struct {
@@ -674,20 +681,22 @@ func describeUpdates(snapshot facts.Snapshot) string {
 
 // placeOf says where an update stands: in files of the repository, inside
 // another action of the same change, or for the version of a tool in the input
-// of an action that carries it or under its name in mise.toml.
+// of an action that carries it, under its name in mise.toml, or both.
 func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 	inner := update.Inside
-	if managed(update) {
-		return fmt.Sprintf("in %s, as the tool %s in %s; its release has the tag %s",
-			strings.Join(update.Files, ", "), update.Tool.Name, facts.MiseConfig, update.Tool.Tag(update.NewVersion))
-	}
 	if tool := update.Tool; tool != nil {
-		var places []string
-		for _, use := range update.Uses {
-			places = append(places, use.Place())
+		var names []string
+		if tool.Managed() {
+			names = append(names, fmt.Sprintf("as the tool %s in %s", tool.Name, facts.MiseConfig))
 		}
-		return fmt.Sprintf("in %s, as the input %s of the action %s at %s; its release has the tag %s",
-			strings.Join(update.Files, ", "), tool.Input, tool.Action, strings.Join(places, ", "), tool.Tag(update.NewVersion))
+		if tool.Passed() {
+			var places []string
+			for _, use := range update.Uses {
+				places = append(places, use.Place())
+			}
+			names = append(names, fmt.Sprintf("as the input %s of the action %s at %s", tool.Input, tool.Action, strings.Join(places, ", ")))
+		}
+		return fmt.Sprintf("in %s, %s; its release has the tag %s", strings.Join(update.Files, ", "), strings.Join(names, " and "), tool.Tag(update.NewVersion))
 	}
 	if inner == nil {
 		return "in " + strings.Join(update.Files, ", ")

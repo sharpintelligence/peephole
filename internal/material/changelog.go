@@ -15,6 +15,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
+	"github.com/sharpintelligence/peephole/internal/store"
 )
 
 const (
@@ -29,57 +30,66 @@ const (
 	tagAmbiguous       = "a version has two tags that point to different things"
 )
 
-// changelog is the changelog file of a source at the tag of one version.
+// changelog is the changelog file of a source at one version. All tags of the
+// version point to the same object.
 type changelog struct {
-	tag  github.Tag
+	tags []github.Tag
 	file github.File
+}
+
+func (c changelog) tag() github.Tag {
+	return c.tags[0]
 }
 
 // addChangelog adds the lines that the changelog file of a source gained from
 // the tag of the old version to that of the new one, as one release note. The
 // lines are found by comparing the two files and never by reading headings,
 // and they have to name each of the releases, which are those the update
-// brings. Anything else is a gap.
-func (d *Desk) addChangelog(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, before, after string, material *review.Material) error {
+// brings. Anything else is a gap. It returns the git tags of both versions: a
+// tag that points elsewhere, also that of the old version, changes which lines
+// were gained, so both must stay what they were when they were first compared.
+func (d *Desk) addChangelog(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, before, after string, material *review.Material) ([]store.TagProof, error) {
 	miss := func(reason, place string) {
 		material.Miss(review.NotesSection, reason, fmt.Sprintf("%s, %s %s", describe(update), source.Changelog, place))
 	}
 	if longer := slices.IndexFunc(releases, func(found release) bool { return strings.HasPrefix(found.name, after+".") }); longer >= 0 {
 		miss(changelogOutgrown, "for "+releases[longer].name)
-		return nil
+		return nil, nil
 	}
+	var proofs []store.TagProof
 	var sides [2]changelog
 	for index, version := range []string{before, after} {
 		found, gap, err := d.changelogOf(ctx, repository, source, version)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if gap != "" {
 			miss(gap, "of "+version)
-			return nil
+			return proofs, nil
 		}
 		sides[index] = found
+		proofs = append(proofs, proofsOf(source, found.tags)...)
 	}
 	older, newer := sides[0], sides[1]
 	if bytes.Equal(older.file.Content, newer.file.Content) {
-		miss(changelogUnchanged, fmt.Sprintf("at %s and %s", older.tag.Name, newer.tag.Name))
-		return nil
+		miss(changelogUnchanged, fmt.Sprintf("at %s and %s", older.tag().Name, newer.tag().Name))
+		return proofs, nil
 	}
 	gained, differs, inserted := insertedRun(string(older.file.Content), string(newer.file.Content))
 	if !inserted {
-		miss(changelogRewritten, fmt.Sprintf("at %s, from line %d", older.tag.Name, differs))
-		return nil
+		miss(changelogRewritten, fmt.Sprintf("at %s, from line %d", older.tag().Name, differs))
+		return proofs, nil
 	}
 	for _, found := range releases {
 		if !namesVersion(gained, found.name) {
 			miss(changelogUnnamed, "without "+found.name)
-			return nil
+			return proofs, nil
 		}
 	}
 	addNote(material, review.ReleaseNote{
-		Package: update.Package, From: older.tag.Name, Version: newer.tag.Name, File: source.Changelog, URL: addressAt(newer.file.URL, newer.tag), Text: gained,
+		Package: update.Package, From: older.tag().Name, Version: newer.tag().Name, File: source.Changelog, URL: addressAt(newer.file.URL, newer.tag()), Text: gained,
 	})
-	return nil
+	return proofs, nil
 }
 
 // changelogOf reads the changelog file at the tag that is exactly the version,
@@ -116,7 +126,7 @@ func (d *Desk) changelogOf(ctx context.Context, repository string, source policy
 	case errors.Is(err, github.ErrNoFile), err == nil && !isText(file.Content):
 		return changelog{}, changelogNotText, nil
 	}
-	return changelog{tag: tags[0], file: file}, "", err
+	return changelog{tags: tags, file: file}, "", err
 }
 
 func isText(content []byte) bool {

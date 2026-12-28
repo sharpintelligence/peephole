@@ -18,11 +18,12 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0010](0010-release-notes-from-hosts-the-policy-names.md) | Release notes come from a host other than GitHub only when the policy names it | Accepted | 2026-12-24 |
 | [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) | OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto | Accepted | 2026-12-27 |
 | [0012](0012-a-case-records-what-the-go-services-served.md) | A replay case records what the Go services served, and its checksum log is signed for the run | Accepted | 2026-12-25 |
-| [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action or named in mise.toml is judged by the releases of a repository the policy names | Accepted | 2026-12-27 |
+| [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action or named in mise.toml is judged by the releases of a repository the policy names | Accepted | 2026-12-28 |
 | [0014](0014-a-case-records-what-github-said-about-an-action.md) | A replay case records what GitHub said about an action as facts in its own layout | Accepted | 2026-12-27 |
 | [0015](0015-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md) | A default that a runner computes is accepted only as the same text or a listed text | Accepted | 2026-12-25 |
 | [0016](0016-the-proof-of-a-forked-checksum-log-is-kept-and-a-saved-head-is-set-aside-by-command.md) | The proof of a forked checksum log is kept, and a saved head is set aside by command | Accepted | 2026-12-28 |
 | [0017](0017-release-notes-of-a-module-from-a-repository-the-policy-names.md) | Release notes of a Go module outside github.com come from a repository the policy names | Accepted | 2026-12-28 |
+| [0018](0018-lines-a-changelog-gained-between-two-tags-are-release-notes.md) | A file of the source repository counts as release notes only as the lines it gained between two tags | Accepted | 2026-12-28 |
 
 ## When to write one
 

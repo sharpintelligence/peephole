@@ -1,0 +1,2 @@
+# has to be the release that services/api uses
+acme-example-glob==3.4.0

@@ -120,20 +120,39 @@ func sameInputTwice(inputs *yaml.Node, input string) bool {
 
 // OneTargetForATool takes back every update of a tool that the change moves in
 // more than one way: to two versions, from two versions, through two different
-// inputs, or through an input and mise.toml. Each of them would be asked about
+// inputs, or under two names of mise.toml. Each of them would be asked about
 // alone, and one answer would be taken for all. Their lines then need a person,
-// or their files where no line of a workflow is known.
+// or their files where no line of a workflow is known. One input and mise.toml
+// that move a tool between the same two versions are one way, and become one
+// update with the evidence of both. Unexpected lines stay on the list, and any
+// of them needs a person whether updates are joined or not.
 func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts.Update, []facts.Line) {
-	count := map[string]int{}
+	moves := map[string][]facts.Update{}
 	for _, update := range updates {
 		if update.Datasource == facts.GitHubReleases {
-			count[update.Datasource.Canonical(update.Package)]++
+			name := update.Datasource.Canonical(update.Package)
+			moves[name] = append(moves[name], update)
+		}
+	}
+	joined := map[string]facts.Update{}
+	for name, found := range moves {
+		if one, same := sameTarget(found); same {
+			joined[name] = one
 		}
 	}
 	var kept []facts.Update
+	placed := map[string]bool{}
 	for _, update := range updates {
-		if update.Datasource != facts.GitHubReleases || count[update.Datasource.Canonical(update.Package)] == 1 {
+		name := update.Datasource.Canonical(update.Package)
+		if update.Datasource != facts.GitHubReleases || len(moves[name]) == 1 {
 			kept = append(kept, update)
+			continue
+		}
+		if one, same := joined[name]; same {
+			if !placed[name] {
+				kept = append(kept, one)
+			}
+			placed[name] = true
 			continue
 		}
 		if len(update.Uses) == 0 {
@@ -148,4 +167,35 @@ func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts
 		}
 	}
 	return kept, unexpected
+}
+
+// sameTarget joins the update of one input with that of mise.toml. Everything
+// that both say about the tool must be the same, apart from a v in front of the
+// versions, so that nothing has to be chosen. The versions of mise.toml are
+// kept: they do not depend on how a workflow writes them.
+func sameTarget(moves []facts.Update) (facts.Update, bool) {
+	const places = 2
+	if len(moves) != places || moves[0].Tool == nil || moves[1].Tool == nil {
+		return facts.Update{}, false
+	}
+	input, managed := moves[0], moves[1]
+	if input.Tool.Managed() {
+		input, managed = managed, input
+	}
+	if input.Tool.Managed() || !input.Tool.Passed() || !managed.Tool.Managed() || managed.Tool.Passed() || !sayTheSame(input, managed) {
+		return facts.Update{}, false
+	}
+	tool := *managed.Tool
+	tool.Action, tool.Input = input.Tool.Action, input.Tool.Input
+	one := managed
+	one.Tool, one.Uses, one.Files = &tool, input.Uses, slices.Concat(input.Files, managed.Files)
+	return one, true
+}
+
+func sayTheSame(input, managed facts.Update) bool {
+	return input.Package == managed.Package && input.Registry == managed.Registry && input.Kind == managed.Kind &&
+		facts.ToolVersion(input.OldVersion) == facts.ToolVersion(managed.OldVersion) &&
+		facts.ToolVersion(input.NewVersion) == facts.ToolVersion(managed.NewVersion) &&
+		input.OldDigest == managed.OldDigest && input.NewDigest == managed.NewDigest &&
+		input.Tool.ReleaseTag == managed.Tool.ReleaseTag && slices.Equal(input.Tool.AdvisoryPackages, managed.Tool.AdvisoryPackages)
 }

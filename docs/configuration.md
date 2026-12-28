@@ -206,10 +206,13 @@ release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
 tool_inputs:
   - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
+  - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
 mise_tools:
   - {tool: golangci-lint, repository: golangci/golangci-lint}
 module_sources:
   - {module: google.golang.org/grpc, repository: grpc/grpc-go}
+package_sources:
+  - {package: requests, repository: psf/requests}
 rules:
   - name: everyday images
     datasources: [docker]
@@ -244,7 +247,7 @@ rules:
   - name: tools of mise
     datasources: [github-releases]
     packages: ["golangci/golangci-lint"]
-    paths: ["**/mise.toml", "**/mise.lock"]
+    paths: [".github/workflows/*", "**/mise.toml", "**/mise.lock"]
     kinds: [patch, minor]
     soak: 7d
 ```
@@ -258,8 +261,9 @@ rules:
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions), the advisories about [a tool](architecture.md#a-tool-version-passed-to-an-action) and the list of pypi.org for [Python lock files](architecture.md#python-lock-files) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
-| `module_sources` | Optional. Where the releases of Go modules are published whose path is not on `github.com`, and the changelog files of modules on any host, see [below](#go-modules-on-other-hosts) |
 | `mise_tools` | Optional. Tools of `mise.toml` files, and the repository that releases each, see [below](#tools-of-mise) |
+| `module_sources` | Optional. Where the releases of Go modules are published whose path is not on `github.com`, and the changelog files of modules on any host, see [below](#go-modules-on-other-hosts) |
+| `package_sources` | Optional. Where the releases of packages of pypi.org are published, see [below](#packages-of-pypiorg) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
@@ -272,9 +276,9 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 - `datasources`: `docker` for images, `go` for Go modules, `github-actions` for actions, `github-releases` for [tool versions passed to actions](#tool-versions-passed-to-actions) and [tools of mise](#tools-of-mise), and `pypi` for the packages of a `uv.lock` file. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
 - [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. A rule also decides about the actions that an allowed action [pins inside](architecture.md#pins-inside-a-composite-action): when `acme/tools` moves its pin of `other/attest`, a rule must allow `other/attest` too, with its own kinds and soak, or the update needs a person. The `paths` of that rule are matched against the workflows that use the action around it, and all of them must match: the workflows of every updated action that moves this pin, and those that name the inner action in a step of their own. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
 - [Tool versions](#tool-versions-passed-to-actions) are off until a rule names `github-releases` and `tool_inputs` lists the input. The package is the repository of the tool, such as `sigstore/cosign`. With such a rule peephole reads the workflows of the repository, so an action that moves in the same file is then refused with `not-allowed` unless a rule for `github-actions` allows it, where it was refused with `workflow-change` before. It needs a person either way. The kind `digest` never applies.
-- [Tools of mise](#tools-of-mise) are off until a rule names `github-releases` and `mise_tools` lists the tool. The package is the repository of the tool, and `paths` must cover both `mise.toml` and `mise.lock`. The kind `digest` never applies.
+- [Tools of mise](#tools-of-mise) are off until a rule names `github-releases` and `mise_tools` lists the tool. The package is the repository of the tool, and `paths` must cover both `mise.toml` and `mise.lock`. If a pull request moves the tool [in an input of an action as well](architecture.md#one-tool-in-an-input-and-in-misetoml), the `paths` of one rule must cover the workflows, `mise.toml` and `mise.lock`. Two rules that each cover some of them give `not-allowed`. The kind `digest` never applies.
 - For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules publishes no GitHub releases and has no [changelog file](#a-changelog-file-as-release-notes) that the policy names, or is not on `github.com` and [`module_sources`](#go-modules-on-other-hosts) does not name its repository, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
-- [Python lock files](architecture.md#python-lock-files) are off until a rule names `pypi`. Then the names and versions of the packages that move are sent to pypi.org; a package from another index is never asked about and needs a person. A pull request needs a rule for every package that moves, also if only other packages depend on it. `paths` is matched against the path of the lock file, such as `services/api/uv.lock`, and a package name counts in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same package. The kind `digest` never applies. With `reviews.enabled`, such a pull request always needs a person, because no release notes of packages are collected, so nothing of it is merged yet. peephole does not check that the packages install together, so a check in `required_checks` must install from the lock file and run the tests.
+- [Python lock files](architecture.md#python-lock-files) are off until a rule names `pypi`. Then the names and versions of the packages that move are sent to pypi.org; a package from another index is never asked about and needs a person. A pull request needs a rule for every package that moves, also if only other packages depend on it. `paths` is matched against the path of the lock file, such as `services/api/uv.lock`, and a package name counts in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same package. The kind `digest` never applies. With `reviews.enabled`, a pull request also needs a person if [`package_sources`](#packages-of-pypiorg) does not name the repository of each of these packages, or if one of them publishes no GitHub releases, and always if `github.api_url` is not github.com. peephole does not check that the packages install together, so a check in `required_checks` must install from the lock file and run the tests.
 
   ```yaml
   - name: python packages
@@ -488,7 +492,7 @@ mise_tools:
 | `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default |
 | `advisory_packages` | Optional. The names of the tool in GitHub's global advisory database, as [above](#known-vulnerabilities-of-a-tool) |
 
-An entry counts for every `mise.toml` of every repository that has a rule for `github-releases`. If `tool_inputs` or another entry names the same repository, each needs the same `release_tag` and `advisory_packages`.
+An entry counts for every `mise.toml` of every repository that has a rule for `github-releases`. If `tool_inputs` or another entry names the same repository, each needs the same `release_tag` and `advisory_packages`. Write the repository in the same letters too: otherwise a pull request that moves the tool [in both places](architecture.md#one-tool-in-an-input-and-in-misetoml) needs a person. It also needs one rule whose `paths` cover the workflows, `mise.toml` and `mise.lock`.
 
 **The tie between the tool and the repository is believed because you wrote it.** peephole does not derive it from the `backend` in `mise.lock` and does not compare the two. A wrong entry approves nothing by itself: the addresses in `mise.lock` must be those of files of that repository's release.
 
@@ -547,7 +551,36 @@ An entry says where release notes are looked for, and peephole remembers [which 
 
 Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Holds stay. Neither `serve` nor `config validate` asks GitHub whether the repositories exist.
 
-Packages of pypi.org have no such setting. Their release notes are not read at all, see [Python lock files](architecture.md#python-lock-files). An action on a Forgejo server needs a person.
+### Packages of pypi.org
+
+The name of a package says nothing about where its releases are, and what pypi.org shows about a project is written by its publisher. So you say it:
+
+```yaml
+package_sources:
+  - {package: requests, repository: psf/requests}
+  - {package: urllib3, repository: urllib3/urllib3, release_tag: "{version}"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `package` | The name of one package, in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same. No pattern. Each package can be listed once. |
+| `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the package |
+| `release_tag` | Optional, `v{version}` by default. The tag of its releases, with `{version}` once for the version as pypi.org writes it. Write `"{version}"` for tags without a `v`, and for example `"glob-v{version}"` where a repository releases several packages. |
+
+An entry covers this one package. Several packages can name the same repository, also with the same `release_tag` if they are released together.
+
+**The tie between the package and the repository is believed because you wrote it.** peephole does not check that the package is built from that repository. A link on pypi.org proves nothing by itself, unless pypi.org shows it as verified. Nothing in a pull request can add an entry, and peephole does not read the links.
+
+An entry says where release notes are looked for, and peephole remembers [which repository is behind the name](architecture.md#python-lock-files), also if reviews are off. So with an entry GitHub is asked about the repository, and the update is held while it does not answer. The package still needs a rule that names `pypi`, and what else sends the update to a person is listed under [Python lock files](architecture.md#python-lock-files). In particular:
+
+- **Every package that moves needs an entry**, also one that only other packages depend on.
+- **A repository that publishes no GitHub releases does not help**, and neither does one whose tags write the version in another way than pypi.org, such as `2025.10.05` for `2025.10.5`.
+- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry. If another repository takes over the name, they go to a person with the reason `repository-replaced`.
+- The repository must be on GitHub, and `github.api_url` must be github.com. Repositories on a Forgejo server are not supported for packages.
+
+Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Another spelling of a name or the default `release_tag` written out is no change. Holds stay. Neither `serve` nor `config validate` asks GitHub whether the repositories exist.
+
+An action on a Forgejo server needs a person.
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

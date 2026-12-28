@@ -1,0 +1,36 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: migrations
+      answer: yes
+      sources: ["https://github.com/acme-example/glob/releases/tag/v3.4.1", "services/api/main.py:8"]
+  why: >-
+    The new version converts a file index when it opens it, and the version before cannot read the
+    result. This repository keeps its names in such an index.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 326
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: b5f82b3960ec4ca03edda0d02580aa82d267887e}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: b5f82b3960ec4ca03edda0d02580aa82d267887e, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: b5f82b3960ec4ca03edda0d02580aa82d267887e, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      - An index can hold the time at which a name was added.
+      - `open_index` converts a file index to a new layout. 3.4.0 does not read it. A Postgres index stays as it is.

@@ -15,7 +15,6 @@ const (
 	moduleVersionTag = versionLetter + versionMark
 	clonedSuffix     = ".git"
 	pathSeparator    = "/"
-	repositoryParts  = 3
 )
 
 // ModuleSource says which repository on GitHub publishes the releases of a Go
@@ -69,24 +68,18 @@ func onGitHub(path string) bool {
 	return host == gitHubHost
 }
 
-// ModuleOnGitHub returns the repository the go command reads a module from,
-// and the tags its versions have there. Only the fixed rule for github.com is
-// used: the repository is the first three elements of the path, and a module
-// in a directory below has that directory in front of its tags. Nothing is
-// asked or guessed for other hosts.
-func ModuleOnGitHub(path string) (ReleaseSource, bool) {
-	if module.CheckPath(path) != nil {
+// moduleOnGitHub returns the repository that the path of a module names on
+// github.com, and the tags its versions have there: a module in a directory of
+// the repository has that directory in front of its tags.
+func moduleOnGitHub(path string) (ReleaseSource, bool) {
+	repository, directory, known := gomodule.GitHubRepository(path)
+	if !known {
 		return ReleaseSource{}, false
 	}
-	parts := strings.Split(unversioned(path), pathSeparator)
-	if len(parts) < repositoryParts || !onGitHub(path) {
-		return ReleaseSource{}, false
+	tag := moduleVersionTag
+	if directory != "" {
+		tag = directory + pathSeparator + moduleVersionTag
 	}
-	repository := strings.Join(parts[1:repositoryParts], pathSeparator)
-	if !github.ValidRepository(repository) || strings.HasSuffix(repository, clonedSuffix) {
-		return ReleaseSource{}, false
-	}
-	tag := strings.Join(append(parts[repositoryParts:], moduleVersionTag), pathSeparator)
 	return ReleaseSource{Image: path, Repository: repository, ImageTag: moduleVersionTag, ReleaseTag: tag}, true
 }
 
@@ -96,7 +89,7 @@ func ModuleOnGitHub(path string) (ReleaseSource, bool) {
 // the operator named, from the longest entry that covers it.
 func (p *Policy) ModuleSource(path string) (ReleaseSource, bool) {
 	if onGitHub(path) {
-		source, known := ModuleOnGitHub(path)
+		source, known := moduleOnGitHub(path)
 		if index := slices.IndexFunc(p.ModuleSources, func(entry ModuleSource) bool { return entry.root() == unversioned(path) }); known && index >= 0 {
 			source.Changelog = p.ModuleSources[index].Changelog
 		}
@@ -120,17 +113,6 @@ func (p *Policy) ModuleSource(path string) (ReleaseSource, bool) {
 	return found, longest > 0
 }
 
-// ModuleRepository returns the repository on GitHub, as owner/name, whose
-// releases are believed to be those of a Go module: the one that its path names
-// on github.com, and elsewhere the one that the operator named.
-func (p *Policy) ModuleRepository(path string) (string, bool) {
-	if repository, _, known := gomodule.GitHubRepository(path); known {
-		return repository, true
-	}
-	source, known := p.ModuleSource(path)
-	return source.Repository, known
-}
-
 func (p *Policy) moduleSourceProblems(found *problemList) {
 	seen := map[string]bool{}
 	for _, source := range p.ModuleSources {
@@ -146,16 +128,22 @@ func (p *Policy) moduleSourceProblems(found *problemList) {
 			found.add("module_sources of %s: %s", source.Module, problem)
 		}
 		if onGitHub(source.Module) {
-			if _, known := ModuleOnGitHub(source.Module); !known || source.Changelog == "" || source.Repository != "" || source.ReleaseTag != "" {
+			if _, known := moduleOnGitHub(source.Module); !known || source.Changelog == "" || source.Repository != "" || source.ReleaseTag != "" {
 				found.add("module_sources: %s is on github.com, where the path names the repository and its tags, so the entry needs changelog and can have nothing else", source.Module)
 			}
 			continue
 		}
-		if !github.ValidRepository(source.Repository) || strings.HasSuffix(source.Repository, clonedSuffix) {
-			found.add("module_sources of %s: repository %q is not owner/name", source.Module, source.Repository)
-		}
-		if source.ReleaseTag != "" && !oneExactTag(source.ReleaseTag) {
-			found.add("module_sources of %s: release_tag needs {version} once and nothing that stands for more than one tag", source.Module)
-		}
+		found.checkPublisher("module_sources of "+source.Module, source.Repository, cmp.Or(source.ReleaseTag, moduleVersionTag))
+	}
+}
+
+// checkPublisher checks the repository and the release tag of an entry that
+// names where something other than an image is released.
+func (l *problemList) checkPublisher(entry, repository, releaseTag string) {
+	if !github.ValidRepository(repository) || strings.HasSuffix(repository, clonedSuffix) {
+		l.add("%s: repository %q is not owner/name", entry, repository)
+	}
+	if !oneExactTag(releaseTag) {
+		l.add("%s: release_tag needs {version} once and nothing that stands for more than one tag", entry)
 	}
 }

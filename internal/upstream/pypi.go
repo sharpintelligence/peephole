@@ -40,8 +40,18 @@ func (r *Resolver) WithPackages(client *pypi.Client) *Resolver {
 // later version of the same line that was first uploaded soon after this one
 // was replaces it. A later version that pypi.org lists and cannot be asked
 // about, or that has no file, fails the lookup: it is asked about again. Files
-// says which of the named files pypi.org states.
+// says which of the named files pypi.org states. The repository that the policy
+// names for the package is identified as that of a Go module is.
 func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (facts.Release, error) {
+	release, err := r.publishedPackage(ctx, update)
+	if err != nil {
+		return release, err
+	}
+	release.RepositoryID, err = r.releaseRepository(ctx, update)
+	return release, err
+}
+
+func (r *Resolver) publishedPackage(ctx context.Context, update facts.Update) (facts.Release, error) {
 	release := facts.Release{Source: pypi.PageOf(update.Package, update.NewVersion)}
 	published, err := r.packages.Release(ctx, update.Package, update.NewVersion)
 	if errors.Is(err, pypi.ErrMissing) || errors.Is(err, pypi.ErrAnother) {

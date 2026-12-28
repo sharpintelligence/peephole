@@ -55,7 +55,7 @@ type Resolver struct {
 	actions   Actions
 	modules   *gomodule.Client
 	owners    Repositories
-	ownerOf   func(path string) (name string, known bool)
+	ownerOf   func(facts.Update) (name string, known bool)
 	packages  *pypi.Client
 	moves     func(facts.Update) bool
 	now       func() time.Time
@@ -82,11 +82,11 @@ type Repositories interface {
 	Repository(ctx context.Context, name string) (github.Repository, error)
 }
 
-// WithModuleRepositories has the resolver say which repository stands behind
-// the name that nameOf gives for the path of a Go module. The answers must come
-// from github.com itself, because on another GitHub the same name is another
-// repository.
-func (r *Resolver) WithModuleRepositories(repositories Repositories, nameOf func(path string) (name string, known bool)) *Resolver {
+// WithReleaseRepositories has the resolver say which repository stands behind
+// the name that nameOf gives for a Go module or a package of pypi.org. The
+// answers must come from github.com itself, because on another GitHub the same
+// name is another repository.
+func (r *Resolver) WithReleaseRepositories(repositories Repositories, nameOf func(facts.Update) (name string, known bool)) *Resolver {
 	r.owners, r.ownerOf = repositories, nameOf
 	return r
 }
@@ -174,6 +174,32 @@ func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.
 		return r.pythonPackage(ctx, update)
 	}
 	return facts.Release{}, errUnsupported
+}
+
+// releaseRepository returns GitHub's number for the repository that publishes a
+// module or a package. It also counts when GitHub gives the repository another
+// name by now, so that somebody who takes over the old name later is noticed.
+// Without an answer that has a number the lookup fails. There is none if the
+// repository is not known, or is private or gone.
+func (r *Resolver) releaseRepository(ctx context.Context, update facts.Update) (int64, error) {
+	if r.owners == nil {
+		return 0, nil
+	}
+	name, known := r.ownerOf(update)
+	if !known {
+		return 0, nil
+	}
+	repository, err := r.owners.Repository(ctx, name)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return 0, nil
+	case err != nil:
+		return 0, err
+	case repository.ID == 0:
+		return 0, fmt.Errorf("%w: the repository %s has no number", github.ErrIncomplete, name)
+	default:
+		return repository.ID, nil
+	}
 }
 
 type statusError int

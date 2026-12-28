@@ -40,23 +40,22 @@ const aboutVersions = `\d\.\d|version|digest|sha256|image|(?:^|[^a-z])tags?(?:$|
 var nextToVersion = regexp.MustCompile(`(?:version|tag|digest)["']?\s*[:=]`)
 
 // word is the last part of a name in lower case, as is all text it is looked
-// for in. The pattern in finds it where it names an
+// for in. The pattern name finds it anywhere, in finds it where it names an
 // image, and version finds what makes a line about a version of it.
 type word struct {
-	name    string
+	name    *regexp.Regexp
 	in      *regexp.Regexp
 	version *regexp.Regexp
 }
 
-// newWord finds a name before a tag or a digest, at the end of a path, as the
-// value of a key for images and as the base of a build.
+// newWord finds a name, given as a pattern, before a tag or a digest, at the end
+// of a path, as the value of a key for images and as the base of a build.
 func newWord(name string, versions ...string) word {
-	quoted := regexp.QuoteMeta(name)
 	places := []string{
-		`(?:^|[^\w.-])` + quoted + `(?::[^\s/:]|@)`,
-		`/` + quoted + `(?:$|[^\w./-])`,
-		`(?:image|repository|chart|package|packagename|depname|newname)["']?\s*[:=]\s*["']?[^\s"']*` + quoted,
-		`^\s*from\s(?:.*\s)?\S*` + quoted,
+		`(?:^|[^\w.-])` + name + `(?::[^\s/:]|@)`,
+		`/` + name + `(?:$|[^\w./-])`,
+		`(?:image|repository|chart|package|packagename|depname|newname)["']?\s*[:=]\s*["']?[^\s"']*` + name,
+		`^\s*from\s(?:.*\s)?\S*` + name,
 	}
 	about := []string{aboutVersions}
 	for _, version := range versions {
@@ -64,7 +63,7 @@ func newWord(name string, versions ...string) word {
 			about = append(about, `(?:^|[^\d.:-])`+major+`(?:$|[^\d:-])`)
 		}
 	}
-	return word{name: name, in: regexp.MustCompile(strings.Join(places, "|")), version: regexp.MustCompile(strings.Join(about, "|"))}
+	return word{name: regexp.MustCompile(name), in: regexp.MustCompile(strings.Join(places, "|")), version: regexp.MustCompile(strings.Join(about, "|"))}
 }
 
 // needles is what is looked for. It counts the characters and lines that are
@@ -97,7 +96,7 @@ func needlesFor(updates []facts.Update) needles {
 			add(namesOldContent, hexOf(update.OldDigest))
 		}
 		if len(name) >= shortestName || name == update.Package {
-			wanted.words = append(wanted.words, newWord(strings.ToLower(name), update.OldVersion, update.NewVersion))
+			wanted.words = append(wanted.words, newWord(spellingOf(update.Datasource, name), update.OldVersion, update.NewVersion))
 		}
 		if old := numbersOf(update.OldVersion); !onlyDigest(update) && len(strings.Split(old, ".")) >= versionComponents {
 			add(namesOldContent, old)
@@ -107,10 +106,14 @@ func needlesFor(updates []facts.Update) needles {
 }
 
 // withPublishers also looks for other images of the same publisher, which is
-// worth it only next to a changed file.
+// worth it only next to a changed file. The name of a package of pypi.org says
+// nothing about its publisher.
 func withPublishers(wanted needles, updates []facts.Update) needles {
 	extended := needles{texts: maps.Clone(wanted.texts), words: wanted.words, looked: wanted.looked}
 	for _, update := range updates {
+		if update.Datasource == facts.PyPI {
+			continue
+		}
 		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
 		if publisher != officialImages {
 			extended.texts[namedByPart] = append(extended.texts[namedByPart], strings.ToLower(publisher)+"/")
@@ -126,7 +129,7 @@ func (n needles) anywhereIn(lowered string) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(n.words, func(word word) bool { return strings.Contains(lowered, word.name) })
+	return slices.ContainsFunc(n.words, func(word word) bool { return word.name.MatchString(lowered) })
 }
 
 func (n needles) has(level relevance, lowered string) bool {
@@ -194,7 +197,7 @@ func (n needles) levelOf(lowered string) relevance {
 	}
 	level := unrelated
 	for _, word := range n.words {
-		found := placesOf(word.name, lowered)
+		found := word.name.FindAllStringIndex(lowered, -1)
 		if len(found) == 0 {
 			continue
 		}
@@ -204,18 +207,6 @@ func (n needles) levelOf(lowered string) relevance {
 		level = onlyNamedByWord
 	}
 	return level
-}
-
-func placesOf(name, lowered string) [][]int {
-	var found [][]int
-	for from := 0; ; {
-		at := strings.Index(lowered[from:], name)
-		if at < 0 {
-			return found
-		}
-		found = append(found, []int{from + at, from + at + len(name)})
-		from += at + len(name)
-	}
 }
 
 // near reports whether any two places of the lists, which are in order, are

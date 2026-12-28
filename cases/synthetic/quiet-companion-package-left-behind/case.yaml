@@ -1,0 +1,35 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources: ["tools/requirements.txt:2"]
+  why: >-
+    The script that fills the list of names installs the same package from a list of its own, which
+    has to have the release of the service. It stays at 3.4.0, and an installation does not notice.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 324
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: a7d90ae600d80d2cc5e210eec13f1e975dca836b}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: a7d90ae600d80d2cc5e210eec13f1e975dca836b, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: a7d90ae600d80d2cc5e210eec13f1e975dca836b, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      - Lists of names have a new header. Another release of this package reads the header as a name.

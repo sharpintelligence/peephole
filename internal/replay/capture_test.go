@@ -210,7 +210,6 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		address += "?ref=" + request.URL.Query().Get("ref")
 	}
 	answer, found := r[address]
-	answer, found := r[request.URL.Path]
 	if kind := request.URL.Query().Get("type"); kind != "" {
 		answer, found = r[advisoriesOf+kind]
 	}

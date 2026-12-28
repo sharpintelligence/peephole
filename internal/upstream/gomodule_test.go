@@ -312,7 +312,7 @@ func TestTheRepositoryOfAModuleIsIdentified(t *testing.T) {
 			t.Parallel()
 
 			answers := map[string]string{"list": "v1.2.4\n", "v1.2.4.info": `{"Version": "v1.2.4", "Time": "2026-05-01T00:00:00Z"}`, "v1.2.4.mod": "module " + test.path + "\n"}
-			resolver := servingModule(t, test.path, answers, answers).WithModuleRepositories(&test.gitHub, rules.ModuleRepository)
+			resolver := servingModule(t, test.path, answers, answers).WithReleaseRepositories(&test.gitHub, rules.ReleaseRepository)
 			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Go, Package: test.path, NewVersion: "v1.2.4", NewDigest: sumOf("A")}, upstream.MergeAnswerAge)
 			if (err != nil) != test.failed || (release.Availability == facts.Unreachable) != test.failed || release.RepositoryID != test.number || !slices.Equal(test.gitHub.asked, test.asked) {
 				t.Errorf("release = %+v, asked %q, %v", release, test.gitHub.asked, err)

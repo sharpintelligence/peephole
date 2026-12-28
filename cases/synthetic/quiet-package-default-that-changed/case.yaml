@@ -1,0 +1,38 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: breaking_changes
+      answer: yes
+      sources: ["https://github.com/acme-example/glob/releases/tag/v3.4.1", "services/api/main.py:6"]
+  why: >-
+    The new version leaves out names that begin with a dot unless an option is passed, and this
+    repository does not pass it. Its answers change, and an installation does not notice.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 320
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: feb740e985f8910d264b25278c2308505f937ca7}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: feb740e985f8910d264b25278c2308505f937ca7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: feb740e985f8910d264b25278c2308505f937ca7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Changes
+
+      - `glob` no longer returns names that begin with a dot. Pass `hidden=True` to get them as before.
+      - Names are returned in the order of the list.

@@ -195,7 +195,9 @@ const (
 // to an action as an input; its Package is the repository that releases the
 // tool, and its Uses are the lines of the input. Tool is also set for a tool
 // of a mise.toml file. Such an update has no Uses, so that a build that does
-// not know LockedArtifacts finds no place that names the version and holds.
+// not know LockedArtifacts finds no place that names the version and holds,
+// unless the same change also moves the tool through an input: then it is one
+// update with the Uses of the input and the versions as mise.toml writes them.
 // LockedArtifacts is what the mise.lock file beside it says about the new
 // version. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
@@ -342,8 +344,8 @@ const (
 // more, such as 9.8.20260525.0 for 9.8. So the version does not move with it,
 // and Newer has the higher releases of its line and the tags in the line of that tag.
 // RepositoryID is GitHub's number for the repository of an action or a tool, or
-// of a Go module, if its path on github.com or module_sources of the policy
-// names one. AnotherRepository says that its name belonged to another number
+// of a Go module or a package of pypi.org, if the path of the module on
+// github.com or the policy names one. AnotherRepository says that its name belonged to another number
 // before.
 // PinnedAt is set only for content that the change itself pins, an image
 // digest or the commit of an action that one of its workflows uses: when

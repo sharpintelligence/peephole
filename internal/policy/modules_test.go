@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
@@ -81,7 +82,7 @@ func TestAnEntryAddsOnlyAFileToAPathOnGitHub(t *testing.T) {
 
 	unchecked := &policy.Policy{ModuleSources: []policy.ModuleSource{{Module: "github.com/acme/lib", Repository: "acme/other", ReleaseTag: "release-{version}", Changelog: "NEWS"}}}
 	for path, changelog := range map[string]string{"github.com/acme/lib": "NEWS", "github.com/acme/lib/v2": "NEWS", "github.com/acme/lib/sub": "", "github.com/acme/library": "", "github.com/acme/lib/v2/sub": ""} {
-		want, _ := policy.ModuleOnGitHub(path)
+		want, _ := new(policy.Policy).ModuleSource(path)
 		want.Changelog = changelog
 		if source, known := unchecked.ModuleSource(path); !known || source != want {
 			t.Errorf("%s: source = %+v, %t, want %+v", path, source, known, want)
@@ -128,7 +129,7 @@ func TestTheRepositoryOfAModuleIsNamedByItsPathOrByThePolicy(t *testing.T) {
 		"github.com/go.example.org/kit/": "",
 		"":                               "",
 	} {
-		if repository, known := parsed.ModuleRepository(path); repository != want || known != (want != "") {
+		if repository, known := parsed.ReleaseRepository(facts.Update{Datasource: facts.Go, Package: path}); repository != want || known != (want != "") {
 			t.Errorf("%q: repository = %q, %t, want %q", path, repository, known, want)
 		}
 	}

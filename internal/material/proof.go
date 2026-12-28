@@ -19,13 +19,14 @@ const (
 	tagGone      = "the git tag %s of %s can no longer be found. It pointed to %s on %s, when %s"
 	tagProved    = "it proved that %s is the same version"
 	tagHadNotes  = "its release notes were first read for %s"
+	tagHadFile   = "it was first used to find what changed in %s for %s"
 	proofUnknown = "it is not known whether the git tags that prove the version or have the release notes are still the same"
 )
 
 // movedProofs compares the git tags that an update rests on with what they
 // pointed to when they were first used: those that proved that an image is a
 // rebuild of the same version, and those under which the release notes of a Go
-// module were read.
+// module or a package of pypi.org were read, or a changelog file was compared.
 func (d *Desk) movedProofs(ctx context.Context, snapshot facts.Snapshot) ([]review.Obstacle, error) {
 	var moved []review.Obstacle
 	for _, update := range snapshot.Updates {
@@ -75,13 +76,20 @@ func tagsBehind(update facts.Update, source policy.ReleaseSource) (restsOn func(
 		return func(name string) bool { return name == after }, fmt.Sprintf(tagProved, describe(update))
 	}
 	before, plain := source.VersionOfImage(update.OldVersion)
-	if !plain || update.Datasource != facts.Go {
+	if !plain {
 		return nil, ""
 	}
-	return func(name string) bool {
+	between := func(name string) bool {
 		parsed, valid := version.Parse(name)
-		return valid && within(name, parsed, before, after)
-	}, fmt.Sprintf(tagHadNotes, update.Package)
+		return valid && within(name, parsed, before, after, namesOneRelease(update))
+	}
+	if comparesChangelog(update, source) {
+		return func(name string) bool { return name == before || between(name) }, fmt.Sprintf(tagHadFile, source.Changelog, update.Package)
+	}
+	if !tiedByTags(update) {
+		return nil, ""
+	}
+	return between, fmt.Sprintf(tagHadNotes, update.Package)
 }
 
 // objectOf returns what a git tag points to now, or nothing if it cannot be found.

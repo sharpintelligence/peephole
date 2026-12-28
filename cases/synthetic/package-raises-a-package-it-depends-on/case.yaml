@@ -1,12 +1,10 @@
 version: 1
 expect:
-  outcome: needs-person
-  caught_by: code
-  reasons: [review-impossible]
+  outcome: merge
   why: >-
     A patch release of a package, and with it a minor release of a package that only it depends on.
-    Both are compared with pypi.org and both have soaked. No release notes of packages are collected
-    yet, so a person looks.
+    Both are compared with pypi.org and both have soaked. The policy names a repository for each of
+    them, and the release notes of both are harmless.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot
@@ -24,3 +22,17 @@ pushes:
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases: []
+release_notes:
+  - repository: acme-example/brace
+    tag: 2.1.0
+    published_at: 2026-02-20T11:10:00Z
+    url: https://github.com/acme-example/brace/releases/tag/2.1.0
+    text: |
+      - Braces can be nested.
+      - New function `count`, which says how many words a pattern stands for. Nothing else changes.
+  - repository: acme-example/match
+    tag: v1.0.1
+    published_at: 2026-03-02T10:10:00Z
+    url: https://github.com/acme-example/match/releases/tag/v1.0.1
+    text: |
+      - Need acme-example-brace 2.1 for nested braces in a pattern. Patterns without them match as before.

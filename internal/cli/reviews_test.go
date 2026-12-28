@@ -43,7 +43,7 @@ func TestReviewsAreMarkedWithTheirSourcesAndTheGitHubTheseAreOn(t *testing.T) {
 
 	const lists = "version: 1\nupdate_bot: {id: 4242, login: bot}\n"
 	marks := map[string]bool{}
-	for _, text := range []string{lists, lists + "module_sources: [{module: go.example.org/lib, repository: acme/lib}]\n"} {
+	for _, text := range []string{lists, lists + "module_sources: [{module: go.example.org/lib, repository: acme/lib}]\n", lists + "package_sources: [{package: acme-lib, repository: acme/lib}]\n"} {
 		rules, err := policy.Parse([]byte(text))
 		if err != nil {
 			t.Fatal(err)
@@ -64,8 +64,8 @@ func TestReviewsAreMarkedWithTheirSourcesAndTheGitHubTheseAreOn(t *testing.T) {
 			marks[desk.Sources] = true
 		}
 	}
-	if len(marks) != 4 {
-		t.Errorf("a list of module sources does not change the mark: %v", marks)
+	if len(marks) != 6 {
+		t.Errorf("a list of sources does not change the mark: %v", marks)
 	}
 }
 

@@ -25,6 +25,7 @@ const (
 	hostLetters      = "abcdefghijklmnopqrstuvwxyz"
 	hyphen           = "-"
 	gitHubHost       = "github.com"
+	maxChangelogPath = 200
 )
 
 var (
@@ -32,6 +33,7 @@ var (
 	leadingVersion     = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*`)
 	leadingUnderscored = regexp.MustCompile(`^[0-9]+(_[0-9]+)*`)
 	tagPattern         = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*\*?$`)
+	changelogPath      = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 )
 
 // ReleaseSource names the repository in which an image's releases are
@@ -45,12 +47,17 @@ var (
 // Repository is on GitHub unless Forgejo names the host of a Forgejo server
 // that has it. The host is believed because the operator wrote it, like the
 // repository.
+//
+// Changelog is the path of a file from the root of a repository on GitHub. The
+// lines it gains between the tags of two versions are then the release notes,
+// and the releases of the repository are not.
 type ReleaseSource struct {
 	Image      string `yaml:"image" json:"image"`
 	Repository string `yaml:"repository" json:"repository"`
 	ImageTag   string `yaml:"image_tag" json:"image_tag"`
 	ReleaseTag string `yaml:"release_tag" json:"release_tag"`
 	Forgejo    string `yaml:"forgejo" json:"forgejo,omitempty"`
+	Changelog  string `yaml:"changelog" json:"changelog,omitempty"`
 }
 
 // Key identifies the repository of the source among all hosts: owner/name on
@@ -210,7 +217,23 @@ func (p *Policy) releaseSourceProblems(found *problemList) {
 		if strings.HasSuffix(source.ReleaseTag, anyText) {
 			found.add("release_sources of %s: release_tag must not end in *", source.Image)
 		}
+		if problem := changelogProblem(source.Changelog); problem != "" {
+			found.add("release_sources of %s: %s", source.Image, problem)
+		}
+		if source.Changelog != "" && source.Forgejo != "" {
+			found.add("release_sources of %s: a changelog file is read only from GitHub, so changelog and forgejo exclude each other", source.Image)
+		}
 	}
+}
+
+// changelogProblem says why a path is not in the one form that names a file
+// below the root of a repository.
+func changelogProblem(path string) string {
+	upwards := func(element string) bool { return strings.Trim(element, dot) == "" }
+	if path == "" || len(path) <= maxChangelogPath && changelogPath.MatchString(path) && !slices.ContainsFunc(strings.Split(path, pathSeparator), upwards) {
+		return ""
+	}
+	return fmt.Sprintf("changelog %q must be the path of one file from the root of the repository, such as docs/CHANGELOG.md, of at most %d letters, digits, dots, hyphens, underscores and slashes", path, maxChangelogPath)
 }
 
 // forgejoHostProblem says why a host is not in the one form that names a

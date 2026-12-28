@@ -520,7 +520,7 @@ Off until a rule names `github-releases` and [`dockerfile_args`](configuration.m
 **What may differ.** peephole does not work out what a Dockerfile does. It puts the new values into the old text, and the result must be the new text exactly:
 
 - the value of the one line `ARG NAME=1.2.3` above the first `FROM`: three plain numbers, without a `v`, quotes, a suffix or a zero in front;
-- the 64 digits of the checksum on every line of the form `ADD --checksum=sha256:<digits> https://github.com/<path with ${NAME}> /<path>`, with no other option, no other argument in the address and nothing behind it. All of them must differ from before, and there are at most 20.
+- the 64 digits of the checksum on every line of the form `ADD --checksum=sha256:<digits> https://github.com/<path with ${NAME}> /<path>`, or with a host that [the policy lists for the tool](configuration.md#downloads-from-other-hosts), with no other option, no other argument in the address and nothing behind it. All of them must differ from before, and there are at most 20.
 
 **What must stand around them.** A line can look like one of these and be a part of something longer, so the lines around it must have a known form too:
 
@@ -533,12 +533,29 @@ If the version moves with a checksum and one of these does not hold, the `unexpe
 
 **The downloads are compared with the release.**
 
-| Check for every download | Otherwise |
+| Check for every download from `github.com` | Otherwise |
 | --- | --- |
 | The address with the version put in is that of exactly one file of the release with the tag that the policy's pattern gives, letter for letter | `content-mismatch`, a person |
 | The checksum is the SHA-256 that GitHub itself states for that file. A file for which GitHub states none, as for old releases, does not pass | `content-mismatch`, a person |
 
-peephole downloads no file, and uses [no checksum file and no signature](#tools-of-mise), as for tools of mise. BuildKit refuses content that does not have the checksum, whatever address it comes from.
+For these peephole downloads no file, and uses [no checksum file and no signature](#tools-of-mise), as for tools of mise. BuildKit refuses content that does not have the checksum, whatever address it comes from.
+
+### Downloads from other hosts than github.com
+
+GitHub states no checksum of a file on another host. A download from one needs a person unless the policy [lists the host for the tool](configuration.md#downloads-from-other-hosts). Then peephole works out the checksum as it does [for a fix](fixes.md#downloads-outside-github-releases), and the update passes only if the Dockerfile has exactly this one. All of these must agree:
+
+- the notes of the new release, on a line with the whole address, and the notes of the old release with the old address and the old checksum;
+- every checksum file beside the download, each signed in the GitHub release with an OpenPGP key that `fixes.keys` lists for the project;
+- the file itself, which peephole downloads to compute its SHA-256. It is neither kept, nor unpacked, nor run.
+
+| What happens | Result |
+| --- | --- |
+| Something differs, is missing, is not signed or cannot be verified, also a download that answers 404 or a key that is not listed | `content-mismatch`, a person. The reason names the line and the cause |
+| The host or GitHub does not answer, answers with 408, 429 or 500 and above, or breaks off | The update is held and asked about again |
+
+The address on the line must be plain: no port, user or escape, and in its path only letters, digits, dots, dashes, underscores, plus signs and tildes. Otherwise the reason is `unexpected-change`. One argument can have downloads from `github.com` and from such a host. Each is compared in its own way, and all must pass.
+
+A confirmed file is not downloaded again for 24 hours, unless one of the two releases changes or peephole restarts. The fingerprint that peephole [watches](#a-tool-version-passed-to-an-action) covers the files of the GitHub release, among them the signatures, and neither its notes nor the files on the host. If the host replaces the file later, BuildKit refuses it, because the checksum is in the Dockerfile.
 
 ### What peephole cannot see of a tool in a Dockerfile
 
@@ -546,8 +563,9 @@ peephole downloads no file, and uses [no checksum file and no signature](#tools-
 - What a program does with the value. In a stage that declares the argument, and in every stage built on it, a command can read it from its environment without naming it in the Dockerfile. The value it gets is another released version of the same tool, three plain numbers.
 - That a file is the right one for its platform. Its address is the same as before apart from the version.
 - What is in any file, and that the release belongs to the tool: the second is your statement in the policy.
+- That a signed file on another host is the one of this version, if its name does not have the version in it. Whoever can change the release and the host could then offer an older file that the project signed.
 
-These need a person: downloads from other hosts than `github.com`, an address with two arguments, `ADD` with another option such as `--chown` or `--unpack`, a version in `ENV` or in a command, a value that a stage sets itself, one tool in two Dockerfiles or under two arguments, and every change of the version without its checksums.
+These need a person: downloads from hosts that the policy does not list for the tool, an address with two arguments, `ADD` with another option such as `--chown` or `--unpack`, a version in `ENV` or in a command, a value that a stage sets itself, one tool in two Dockerfiles or under two arguments, and every change of the version without its checksums.
 
 A reviewer gets the release notes between the two versions and the lines of the Dockerfile. A line that only declares an argument, gives one a version or a number, or adds one address with a checksum is not accepted as proof of how anything is used. [ADR 0013](decisions/0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) records why it is built this way, and what the real BuildKit did with other forms.
 

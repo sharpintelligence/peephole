@@ -493,14 +493,45 @@ dockerfile_args:
 | `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the tool |
 | `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default |
 | `advisory_packages` | Optional. The names of the tool in GitHub's global advisory database, as [above](#known-vulnerabilities-of-a-tool) |
+| `hosts` | Optional. Hosts other than `github.com` from which the project publishes the downloads, see [below](#downloads-from-other-hosts). None by default |
 
 **This covers only a pull request that moves the version and every checksum next to it.** An update bot that cannot compute checksums, as Renovate with a rule for the `ARG` alone, leaves them behind. Its pull request needs a person as before, and peephole can [propose the checksums](fixes.md). It never approves that proposal.
 
-An entry counts for every Dockerfile of every repository that has a rule for `github-releases` whose `paths` cover it. If `tool_inputs` or `mise_tools` names the same repository, each entry needs the same `release_tag` and `advisory_packages`, and the repository in the same letters. The Dockerfile has to have [one of the forms that are compared](architecture.md#tools-that-a-dockerfile-downloads), and the download has to be a file of the release on `github.com`: the hosts and keys under `fixes` count for fixes only.
+An entry counts for every Dockerfile of every repository that has a rule for `github-releases` whose `paths` cover it. If `tool_inputs` or `mise_tools` names the same repository, each entry needs the same `release_tag` and `advisory_packages`, and the repository in the same letters. The Dockerfile has to have [one of the forms that are compared](architecture.md#tools-that-a-dockerfile-downloads), and the download has to be a file of the release on `github.com`, or come from a host in `hosts`.
 
 **The tie between the argument and the repository is believed because you wrote it.** A wrong entry approves nothing by itself: each download must be a file of that repository's release. Write its address as GitHub does. For a tag with a slash that is `/` and not `%2F`, with which the update ends in `content-mismatch`.
 
 Changing the list voids open reviews and approvals, as changing `tool_inputs` does.
+
+#### Downloads from other hosts
+
+Some projects publish their files on a host of their own and only sign them in their GitHub releases, as helm does on `get.helm.sh`. List such a host in the policy:
+
+```yaml
+dockerfile_args:
+  - {arg: HELM_VERSION, repository: helm/helm, hosts: [get.helm.sh]}
+```
+
+and say in the configuration whose it is and which keys count:
+
+```yaml
+fixes:
+  hosts:
+    get.helm.sh:
+      repository: helm/helm
+      tag: v{version}
+  keys:
+    helm/helm:
+      file: /etc/peephole/keys/helm.asc
+      fingerprints:
+        - 0123456789ABCDEF0123456789ABCDEF01234567   # one for each maintainer who signs releases
+```
+
+**With a host in the policy, [`fixes.hosts`](fixes.md#downloads-outside-github-releases) and [`fixes.keys`](fixes.md#projects-that-sign-with-gpg) carry approvals and not only proposals.** Both are then required, also with `fixes.enabled: false`, which switches off nothing but the pull requests of fixes. `serve` does not start, and `config validate` fails, if a host of the policy is missing from `fixes.hosts`, has another repository or another tag there than `repository` and `release_tag` say, if `fixes.keys` has no entry for the repository, or if a key file cannot be read. A host that only `fixes.hosts` lists counts for fixes alone.
+
+- A host is matched exactly, in lowercase and without a port: `get.helm.sh` covers neither `mirror.get.helm.sh` nor `helm.sh`. It can belong to one repository only, so do not list one that several projects share.
+- An update passes only if the checksum it wrote is the one that peephole would have [put into a fix](fixes.md#downloads-outside-github-releases). peephole downloads each file to compute it, and [nothing runs](architecture.md#downloads-from-other-hosts-than-githubcom).
+- A project that signs nothing, or signs with something else than OpenPGP, stays with a person.
 
 ### Go modules on other hosts
 

@@ -1,7 +1,7 @@
 # 0008: A download host belongs to a project when configuration names it and the project's release notes name the file
 
 - Status: Accepted
-- Date: 2026-12-27
+- Date: 2026-12-28
 
 ## Context
 
@@ -25,6 +25,7 @@ peephole fixes the checksum of a download outside GitHub only on a host that `fi
 - Every other signature means no fix, because one that is found is not passed over: any signature without listed keys, any that is not OpenPGP, one for a checksum file that the host does not have, one on the host, and one in the old release that the new release lacks. The signatures of the old release are not verified.
 - A signature is looked for under the names a signature usually has, for the old and the new version: for the file and its checksum files in each release and beside the download on the host, and for a checksum file for all downloads in each release. A signature anywhere else is not found.
 - A checksum file for all downloads in either release means no fix, because it is not compared.
+- The same comparison also judges a checksum that an update wrote into a Dockerfile, if the policy lists the host as well and `fixes.keys` has keys of the project ([ADR 0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md)). `fixes.hosts` alone never carries an approval.
 - The pull request names each verified signature and its key. Without one it says that no signature was found, and where peephole looked.
 
 ## Options considered

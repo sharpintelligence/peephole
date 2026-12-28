@@ -138,6 +138,8 @@ helm's maintainers sign with keys of their own, and two releases in a row can ha
 
 With verified signatures the pull request names each of them and the key it verifies against. For a project that publishes no signature it says in bold that none was found: the new sum rests on the host and the notes of the project's GitHub release agreeing. Everyone who can edit the release can change the notes. Notes that GitHub or a release tool generates also carry the titles of merged changes, so a line with an address and a sum can come from whoever wrote such a title.
 
+**The same comparison can carry an approval.** If [`dockerfile_args`](configuration.md#downloads-from-other-hosts) of the policy lists the host as well, a pull request of the bot that moves the version and all checksums in a Dockerfile can pass without a person. That needs the keys of the project, and a fix itself is still never approved.
+
 peephole fetches the checksum files and the download from a listed host, and from wherever that host redirects, over public HTTPS only. A [rule](#pair-versions-and-checksums-by-rule) may name an address on a listed host too.
 
 ## The pull request
@@ -207,7 +209,7 @@ fixes:
 | `fixes.api_url` | `github.api_url` | Where the branches and pull requests of fixes are written, for a proxy that holds the credential and enforces the prefix itself |
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
 | `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. The rules also word [the reason on the bot's pull request](#what-the-bots-pull-request-says), whether or not `fixes.enabled` is set. |
-| `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags |
+| `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags. The policy can [let approvals rest on one](configuration.md#downloads-from-other-hosts), whether or not `fixes.enabled` is set |
 | `fixes.keys` | none | [OpenPGP keys](#projects-that-sign-with-gpg) that sign the checksum files and downloads of a project, by the project's GitHub repository: a file of public keys and the fingerprints that count |
 
 The credential is used for nothing but the branches and pull requests of fixes: it writes the branches, opens the pull requests, and changes the title and description of a fix and closes it. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
@@ -251,7 +253,7 @@ fixes:
 | `file` | A file on peephole's disk with the project's public keys: exactly one block of ASCII armor, from `-----BEGIN PGP PUBLIC KEY BLOCK-----` to its end, and nothing else. It may hold more keys than are listed. A listed key needs its own signature over its user ID, which `gpg --export` always writes. |
 | `fingerprints` | The primary keys in the file that may sign, each by its full fingerprint of 40 hex digits, without blanks. A key ID or the fingerprint of a subkey is refused. |
 
-The list is for the whole installation. peephole reads each file once, when `serve` starts with `fixes.enabled: true`, and does not start if a file cannot be read or lacks a listed key. `config validate` reads them in the same way and reports the same errors, so run it where the files are. While fixes are off neither reads them: to check the files before you switch fixes on, validate a configuration with `fixes.enabled: true`. `preview-fix --config` reads them in any case. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
+The list is for the whole installation. peephole reads each file once, when `serve` starts with `fixes.enabled: true`, and does not start if a file cannot be read or lacks a listed key. `config validate` reads them in the same way and reports the same errors, so run it where the files are. While fixes are off neither reads them, unless the policy [lists a download host](configuration.md#downloads-from-other-hosts): to check the files before you switch fixes on, validate a configuration with `fixes.enabled: true`. `preview-fix --config` reads them in any case. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
 
 **Get the key** from where the project publishes it, and compare its fingerprint with one the project states somewhere else, such as its documentation or its website over HTTPS:
 

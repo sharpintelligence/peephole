@@ -129,7 +129,7 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	case errors.Is(err, errUnsupported):
 		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed}, nil
 	default:
-		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed, Files: release.Files}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	}
 	r.remember(key, release)
 	return release, nil

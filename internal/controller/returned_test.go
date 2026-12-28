@@ -10,6 +10,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/pypi/pypitest"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 	"github.com/sharpintelligence/peephole/internal/upstream/registrytest"
 )
@@ -73,6 +74,47 @@ func absentModule(t *testing.T) absence {
 	return absentRelease(f)
 }
 
+func absentPackage(t *testing.T) absence {
+	t.Helper()
+	return awayPackage(t, func(index *pypitest.Index, there bool) {
+		status := http.StatusNotFound
+		if there {
+			status = 0
+		}
+		index.Answer(globPage, status, "")
+	})
+}
+
+func packageWithoutFiles(t *testing.T) absence {
+	t.Helper()
+	return awayPackage(t, publishGlob(nil))
+}
+
+func packageWithoutAWheel(t *testing.T) absence {
+	t.Helper()
+	return awayPackage(t, publishGlob(globAt("3.4.1", globUploaded).Files[:1]))
+}
+
+// publishGlob has the index state only some files while the package is away.
+func publishGlob(away []pypitest.File) func(*pypitest.Index, bool) {
+	return func(index *pypitest.Index, there bool) {
+		files := away
+		if there {
+			files = globAt("3.4.1", globUploaded).Files
+		}
+		index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: files})
+	}
+}
+
+func awayPackage(t *testing.T, set func(index *pypitest.Index, there bool)) absence {
+	t.Helper()
+	f, index := withLock(t, lockPolicy)
+	turn := func(there bool) func() {
+		return func() { set(index, there); f.askIndex(index) }
+	}
+	return absence{f, turn(false), turn(true)}
+}
+
 func absentTool(t *testing.T) absence {
 	t.Helper()
 	f, host := newToolFixture(t)
@@ -120,8 +162,11 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 		"refused image that the bot pinned before":                    {refusedImage, 10 * day, "verdict-missing", policy.ContentUnverified},
 		"image whose content could not be pulled under a moved tag":   {unpullableImage, 0, "soaking verdict-missing", policy.ContentGone},
 		"image the bot pinned before that could not be pulled either": {unpullableImage, 10 * day, "verdict-missing", policy.ContentGone},
-		"module":       {absentModule, 0, "soaking verdict-missing", policy.ReleaseMissing},
-		"tool version": {absentTool, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"module":                                 {absentModule, 0, "soaking verdict-missing", policy.ReleaseMissing},
+		"package":                                {absentPackage, 0, "verdict-missing", policy.ReleaseMissing},
+		"package version without any file":       {packageWithoutFiles, 0, "verdict-missing", policy.ContentMismatch},
+		"package of which a named file was gone": {packageWithoutAWheel, 0, "verdict-missing", policy.ContentMismatch},
+		"tool version":                           {absentTool, 0, "soaking verdict-missing", policy.ReleaseMissing},
 		"tool version whose repository was not public": {hiddenTool, 0, "soaking verdict-missing", policy.ContentUnverified},
 		"tool version whose tag named no commit":       {untaggedTool, 0, "soaking verdict-missing", policy.RegistryUnreachable},
 	} {

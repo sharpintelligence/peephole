@@ -352,8 +352,8 @@ const (
 // repository was not public under its name, or the tag pointed to something
 // that is no commit. The same two answers count for the repository and the
 // release tag of a tool. For an image the registry refused to say what the tag
-// serves to somebody without an account. The ledger keeps that as the version
-// missing.
+// serves to somebody without an account. For a package of pypi.org the version
+// has no file at all. The ledger keeps that as the version missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
@@ -387,6 +387,11 @@ type Release struct {
 	// numbers in the suffix, for the memory of when each was there.
 	LineTags  []string `json:"-"`
 	NotServed bool     `json:"-"`
+
+	// Files says of the address of each file that a lock file names whether
+	// pypi.org states that file for the version. It is nil if the version was
+	// not found.
+	Files map[string]bool `json:"-"`
 
 	// ListFailure is the error behind TagsUnlisted, if there is one.
 	ListFailure string `json:"-"`
@@ -468,6 +473,10 @@ func (n NewerTag) SeenSince() time.Time {
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
+//
+// For a package of pypi.org all of this is about the version and not about the
+// files that one lock file names, except that ReturnedAt is also when one of
+// these files was there again after pypi.org had stopped to state it.
 type Sightings struct {
 	FirstSeenAt    time.Time  `json:"first_seen_at"`
 	LastSeenAt     time.Time  `json:"last_seen_at,omitzero"`
@@ -489,13 +498,15 @@ type Sightings struct {
 // Unpullable is what the registry said it no longer has in full, and Pullable
 // what it had in full when it was asked for it by its digest. Neither is a
 // sighting of the version, and both are empty if the registry was not asked or
-// the lookup was not complete.
+// the lookup was not complete. Files is what Release says of the files of a
+// package.
 type Observation struct {
 	Digest     string
 	PushedAt   *time.Time
 	Age        time.Duration
 	Unpullable string
 	Pullable   string
+	Files      map[string]bool
 }
 
 // OldestAnswer is when the oldest of the registry's answers was given.
@@ -510,12 +521,12 @@ func (r Release) OldestAnswer() time.Time {
 // never before a date the registry reports or the publisher claims. The
 // content was known when the registry was seen to serve it or, if that was
 // earlier, when the change pinned the digest of the image or the commit of
-// the action, or when the registry received it. None of the three counts
+// the action, or when the registry received it. Where the registry says by
+// its own clock when it received the files of a package, in UploadedAt, that
+// time alone stands for the first time the content was known. None of these counts
 // before ReturnedAt: a version that the registry did not have after it first
 // served the content, or content that could not be pulled for a time, is known
-// again only from the first time it was seen back. Where the registry says by
-// its own clock when it received the files of a package, in UploadedAt, that
-// time alone stands for the first time the content was known.
+// again only from the first time it was seen back.
 // The soak keeps running when the version moves on to other content, but then
 // no longer from the date of the registry in ReceivedAt, which is about what
 // the tag serves now. It reports false until the content is confirmed, which
@@ -538,9 +549,9 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
 			start = *r.ReceivedAt
 		}
-		if r.ReturnedAt.After(start) {
-			start = r.ReturnedAt
-		}
+	}
+	if r.ReturnedAt.After(start) {
+		start = r.ReturnedAt
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
@@ -564,5 +575,5 @@ func (r Release) SoaksFromReceipt() bool {
 // content later than the first time it was seen back.
 func (r Release) SoaksFromReturn() bool {
 	start, started := r.SoakStart()
-	return started && r.UploadedAt == nil && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
+	return started && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
 }

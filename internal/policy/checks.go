@@ -141,7 +141,7 @@ var compiledChecks = []compiledCheck{
 	{ReleaseMissing, Hold, releasesThat(missing)},
 	{ReleaseWithdrawn, Hold, releasesThat(withdrawn)},
 	{ReleaseSuperseded, Hold, examination.superseded},
-	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
+	{ContentMismatch, NeedsPerson, examination.contentDiffers},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
@@ -482,12 +482,22 @@ func withdrawn(release facts.Release) (string, bool) {
 	return release.Withdrawn, release.Withdrawn != ""
 }
 
-func contentDiffers(release facts.Release) (string, bool) {
-	text := "the pinned content is not what the registry serves for this version"
-	if !release.OtherContent {
-		text += ", and peephole never saw it there"
+// contentDiffers also says that peephole never saw the pinned content. Of a
+// package of pypi.org it does not know that, because it remembers the version
+// and not what each lock file says about the files.
+func (e examination) contentDiffers() []string {
+	var found []string
+	for _, update := range e.snapshot.Updates {
+		if update.Release.Content != facts.ContentDiffers {
+			continue
+		}
+		text := describe(update) + ": the pinned content is not what the registry serves for this version"
+		if !update.Release.OtherContent && update.Datasource != facts.PyPI {
+			text += ", and peephole never saw it there"
+		}
+		found = append(found, text)
 	}
-	return text, release.Content == facts.ContentDiffers
+	return found
 }
 
 func contentUnverified(release facts.Release) (string, bool) {

@@ -3,6 +3,7 @@ package store_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -355,5 +356,118 @@ func TestContentThatCouldNotBePulledLeavesOthersAlone(t *testing.T) {
 	err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM soak_ledger WHERE content = 'pinned' AND version = '1.2.4' AND package = 'docker.io/library/web'), (SELECT count(*) FROM soak_ledger_gone)`).Scan(&sightings, &gaps)
 	if err != nil || sightings != 0 || gaps != 1 {
 		t.Errorf("%d sightings and %d gaps, %v, want one gap and no sighting", sightings, gaps, err)
+	}
+}
+
+const (
+	source = "https://files.pythonhosted.org/packages/kiln-1.2.4.tar.gz"
+	wheel  = "https://files.pythonhosted.org/packages/kiln-1.2.4-py3-none-any.whl"
+)
+
+func kiln(files ...string) facts.Update {
+	return facts.Update{Datasource: facts.PyPI, Package: "kiln", NewVersion: "1.2.4", NewDigest: facts.VersionPublished, LockedFiles: files}
+}
+
+func TestFilesReturnedAt(t *testing.T) {
+	t.Parallel()
+
+	type answer struct {
+		ago   time.Duration
+		files map[string]bool
+	}
+	both, onlySource, onlyWheel := map[string]bool{source: true, wheel: true}, map[string]bool{source: true, wheel: false}, map[string]bool{source: false, wheel: true}
+	for name, test := range map[string]struct {
+		answers []answer
+		named   []string
+		want    time.Duration
+	}{
+		"there all the time":                {[]answer{{9 * day, both}, {day, both}}, []string{source, wheel}, 0},
+		"gone and back":                     {[]answer{{9 * day, both}, {5 * day, onlySource}, {3 * day, both}, {day, both}}, []string{source, wheel}, 3 * day},
+		"gone and back, not named":          {[]answer{{9 * day, both}, {5 * day, onlySource}, {3 * day, both}}, []string{source}, 0},
+		"both gone, one after the other":    {[]answer{{9 * day, both}, {8 * day, onlySource}, {6 * day, onlyWheel}, {4 * day, both}}, []string{source, wheel}, 4 * day},
+		"gone now":                          {[]answer{{9 * day, both}, {5 * day, onlySource}}, []string{source, wheel}, 0},
+		"missing before it was first there": {[]answer{{9 * day, onlySource}, {5 * day, both}}, []string{source, wheel}, 0},
+		"a file nobody asked about":         {[]answer{{9 * day, both}}, []string{"https://files.example.com/kiln"}, 0},
+		"no file is named":                  {[]answer{{9 * day, both}}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			for _, answer := range test.answers {
+				if err := database.Observe(t.Context(), kiln(), facts.Observation{Digest: facts.VersionPublished, Age: answer.ago, Files: answer.files}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := database.FilesReturnedAt(t.Context(), kiln(test.named...)); err != nil || !happened(got, test.want) {
+				t.Errorf("returned at %v, want %v ago, %v", got, test.want, err)
+			}
+			another := kiln(test.named...)
+			another.NewVersion = "1.2.5"
+			if got, err := database.FilesReturnedAt(t.Context(), another); err != nil || !got.IsZero() {
+				t.Errorf("another version returned at %v, %v", got, err)
+			}
+			if seen, err := database.Sightings(t.Context(), kiln()); err != nil || !happened(seen.FirstSeenAt, 9*day) || !seen.ReturnedAt.IsZero() || seen.OtherContent {
+				t.Errorf("the version was seen as %+v, %v", seen, err)
+			}
+		})
+	}
+}
+
+// TestFilesThatWereNeverThereLeaveNoTrace has a lock file that names files
+// nobody published, one of them at an address that is too long for a key.
+func TestFilesThatWereNeverThereLeaveNoTrace(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	long := "https://files.example.com/" + strings.Repeat("0123456789abcdef", 1000)
+	files := map[string]bool{source: true, wheel: false, long: false}
+	for range 2 {
+		if err := database.Observe(t.Context(), kiln(), facts.Observation{Digest: facts.VersionPublished, Files: files}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows int
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger`).Scan(&rows); err != nil || rows != 2 {
+		t.Errorf("%d rows, want the version and one file, %v", rows, err)
+	}
+}
+
+func TestFilesReturnedAtSaysThatTheDatabaseFailed(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	database.Close()
+	if _, err := database.FilesReturnedAt(t.Context(), kiln(source)); err == nil {
+		t.Error("a closed database gives an answer")
+	}
+}
+
+// TestTheContentOfAPackageBecomesItsVersion upgrades a ledger that kept what
+// each lock file named as other content of the version.
+func TestTheContentOfAPackageBecomesItsVersion(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutPackageFiles = 31
+	database, pool := upgradedFrom(t, newestMigrationWithoutPackageFiles, `
+		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, returned_at) VALUES
+			('pypi', '', 'kiln', '1.2.4', 'sha256:a', now() - interval '9 days', now() - interval '4 days', now() - interval '5 days'),
+			('pypi', '', 'kiln', '1.2.4', 'sha256:b', now() - interval '8 days', now() - interval '2 days', NULL),
+			('pypi', '', 'kiln', '1.2.4', 'missing', now() - interval '6 days', now() - interval '6 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'sha256:a', now() - interval '9 days', now() - interval '9 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'missing', now() - interval '6 days', now() - interval '6 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'sha256:b', now() - interval '3 days', now() - interval '3 days', NULL),
+			('docker', '', 'docker.io/library/web', '1.2.4', 'sha256:a', now() - interval '9 days', now() - interval '9 days', NULL)`)
+	for version, want := range map[string]struct{ last, returned time.Duration }{"1.2.4": {2 * day, 5 * day}, "1.2.5": {3 * day, 3 * day}} {
+		update := kiln()
+		update.NewVersion = version
+		seen, err := database.Sightings(t.Context(), update)
+		if err != nil || seen.OtherContent || !happened(seen.FirstSeenAt, 9*day) || !happened(seen.LastSeenAt, want.last) || !happened(seen.ReturnedAt, want.returned) {
+			t.Errorf("%s: %+v, %v", version, seen, err)
+		}
+	}
+	var digests string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(datasource, ' ') FROM soak_ledger WHERE content LIKE 'sha256:%'`).Scan(&digests); err != nil || digests != "docker" {
+		t.Errorf("digests are left for %q, %v", digests, err)
 	}
 }

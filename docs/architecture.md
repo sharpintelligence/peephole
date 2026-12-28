@@ -542,7 +542,7 @@ peephole downloads no file, and uses [no checksum file and no signature](#tools-
 
 ### What peephole cannot see of a tool in a Dockerfile
 
-- How the image is built. `--build-arg` can give the argument another value. So can the base image of the stage, if its own environment has a variable of the same name. BuildKit then asks for another address, and the checksum does not fit what it gets.
+- How the image is built. `--build-arg` can give the argument another value. BuildKit then asks for another address, and the checksum does not fit what it gets.
 - What a program does with the value. In a stage that declares the argument, and in every stage built on it, a command can read it from its environment without naming it in the Dockerfile. The value it gets is another released version of the same tool, three plain numbers.
 - That a file is the right one for its platform. Its address is the same as before apart from the version.
 - What is in any file, and that the release belongs to the tool: the second is your statement in the policy.

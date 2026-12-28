@@ -216,21 +216,26 @@ func imageWithEnvironment(t *testing.T, variable string) string {
 	return name
 }
 
-// TestTheEnvironmentOfABaseImageIsNotSeen has a base image that sets a variable
-// of the argument's name. The comparison reads the Dockerfile and cannot know.
-// BuildKit takes the other value and stops at the checksum.
-func TestTheEnvironmentOfABaseImageIsNotSeen(t *testing.T) {
+// TestAnArgumentWinsOverTheEnvironmentOfABaseImage has a base image that sets a
+// variable of the argument's name, which the comparison cannot know. The
+// argument that the stage has to declare gives the version all the same. The
+// build without it shows that the image does set the variable.
+func TestAnArgumentWinsOverTheEnvironmentOfABaseImage(t *testing.T) {
 	t.Parallel()
 	needsDocker(t)
 
-	image := imageWithEnvironment(t, "TOOL_VERSION=9.9.9")
-	source := bumped(dockerfilePath, lines(valueLine, "FROM "+image+" AS tools-amd64", bareLine, addTool("linux_amd64")))
+	const stage = "tools-amd64"
+	from, add := "FROM "+imageWithEnvironment(t, "TOOL_VERSION=9.9.9")+" AS "+stage, addTool("linux_amd64")
+	source := bumped(dockerfilePath, lines(valueLine, from, bareLine, add))
 	if _, result := judge(t, []change.File{source.file()}); len(result.Updates) != 1 || len(result.Unexpected) != 0 {
 		t.Fatalf("the file is not compared\n%s", explain(result))
 	}
-	asked, err := newBuilds(t).build(t, source.after, "tools-amd64")
-	if want := []string{toolBase + "v9.9.9/tool_9.9.9_linux_amd64"}; err == nil || !slices.Equal(asked, want) {
-		t.Errorf("asked for %q, want %q: %v", asked, want, err)
+	if asked, err := newBuilds(t).build(t, source.after, stage); err != nil || !slices.Equal(asked, []string{newFile}) {
+		t.Errorf("asked for %q, want %q: %v", asked, newFile, err)
+	}
+	other := toolBase + "v9.9.9/tool_9.9.9_linux_amd64"
+	if asked, err := newBuilds(t).build(t, bumped(dockerfilePath, lines(valueLine, from, add)).after, stage); err == nil || !slices.Equal(asked, []string{other}) {
+		t.Errorf("without the argument: asked for %q, want %q: %v", asked, other, err)
 	}
 }
 

@@ -291,10 +291,10 @@ func TestTheReviewerLearnsWhatWasComparedForAToolOfADockerfile(t *testing.T) {
 		update facts.Update
 		want   []string
 	}{
-		"alone": {alone, []string{built, asked + "the Dockerfile" + readNone + " [v1.2.4] 1"}},
+		"alone": {alone, []string{built, asked + "the downloads of this version in the Dockerfile" + readNone + " [v1.2.4] 1"}},
 		"everywhere": {everywhere, []string{
 			built, "tool 1: mise.toml names its version, and mise.lock an address and a checksum for 1 platforms [linux-x64] 1",
-			asked + "the Dockerfile and of mise.lock" + readNone + ", and it did not check whether this repository installs with mise.lock, and it did not check what the action downloads [v1.2.4] 1",
+			asked + "the downloads of this version in the Dockerfile and of mise.lock" + readNone + ", and it did not check whether this repository installs with mise.lock, and it did not check what the action downloads [v1.2.4] 1",
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

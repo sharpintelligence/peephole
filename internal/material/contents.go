@@ -142,7 +142,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if update.Tool.Built() {
 		lines := update.LockedLines()
 		add(fmt.Sprintf(toolBuilt, number, len(lines)), lines)
-		lockedIn, unchecked = append(lockedIn, "the Dockerfile"), append(unchecked, "how the image is built or whether a build gives the argument another value")
+		lockedIn, unchecked = append(lockedIn, "the downloads of this version in the Dockerfile"), append(unchecked, "how the image is built or whether a build gives the argument another value")
 	}
 	if update.Tool.Managed() {
 		platforms := update.LockedPlatforms()

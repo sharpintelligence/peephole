@@ -195,7 +195,9 @@ const (
 // to an action as an input; its Package is the repository that releases the
 // tool, and its Uses are the lines of the input. Tool is also set for a tool
 // of a mise.toml file. Such an update has no Uses, so that a build that does
-// not know LockedArtifacts finds no place that names the version and holds.
+// not know LockedArtifacts finds no place that names the version and holds,
+// unless the same change also moves the tool through an input: then it is one
+// update with the Uses of the input and the versions as mise.toml writes them.
 // LockedArtifacts is what the mise.lock file beside it says about the new
 // version. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.

@@ -80,6 +80,73 @@ func TestExactReasonsForToolsOfMise(t *testing.T) {
 	}
 }
 
+// goodToolInBoth moves the tool in two workflows as well.
+func goodToolInBoth() facts.Snapshot {
+	snapshot := goodMiseTool()
+	workflows := []string{workflowFile, ".github/workflows/release.yml"}
+	snapshot.Files, snapshot.WorkflowFiles = slices.Concat(workflows, snapshot.PackageFiles), workflows
+	update := &snapshot.Updates[0]
+	update.Files = snapshot.Files
+	update.Uses = []facts.ActionUse{{Path: workflows[0], Line: 12}, {Path: workflows[1], Line: 9}}
+	update.Tool.Action, update.Tool.Input = "acme/setup-tool", "tool-version"
+	return snapshot
+}
+
+func TestExactReasonsForAToolInAnInputAndInMise(t *testing.T) {
+	t.Parallel()
+
+	const (
+		said     = miseSaid + " and is passed to acme/setup-tool as tool-version"
+		noPlace  = "evidence-missing (hold): " + said + ": there is no input of an action or entry of a lock file that names the version"
+		workflow = `".github/workflows/*"`
+		files    = `"**/mise.toml", "**/mise.lock"`
+		all      = workflow + ", " + files
+		differs  = "the checksum for linux-x64 is not the one that GitHub states for the file"
+	)
+	nothing := func(*facts.Snapshot) {}
+	for name, test := range map[string]struct {
+		paths   string
+		change  func(*facts.Snapshot)
+		want    []string
+		refused bool
+	}{
+		"one rule covers every file":     {all, nothing, nil, false},
+		"a rule for the workflows":       {workflow, nothing, nil, true},
+		"a rule for the files of mise":   {files, nothing, nil, true},
+		"a rule for one workflow":        {`"` + workflowFile + `", ` + files, nothing, nil, true},
+		"a rule without the lock file":   {workflow + `, "**/mise.toml"`, nothing, nil, true},
+		"no line of the input is known":  {all, func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, []string{noPlace}, false},
+		"nothing is locked":              {all, func(s *facts.Snapshot) { s.Updates[0].LockedArtifacts = nil }, []string{noPlace}, false},
+		"another manager":                {all, func(s *facts.Snapshot) { s.Updates[0].Tool.Manager = "other" }, []string{noPlace}, false},
+		"the lock file was not compared": {all, func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, []string{"evidence-missing (hold): " + said + ": there is no comparison of the lock file with the files of the release"}, false},
+		"the lock file names something else": {all, func(s *facts.Snapshot) {
+			s.Updates[0].Release.Lock, s.Updates[0].Release.LockProblem = facts.ContentDiffers, differs
+		}, []string{"content-mismatch (needs-person): " + said + ": mise.lock names an address or a checksum that the release does not have: " + differs}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			snapshot := goodToolInBoth()
+			test.change(&snapshot)
+			verdict := goodVerdict()
+			verdict.Subject = snapshot.Subject
+			text := strings.Replace(toolPolicy, `packages: ["acme/*"]
+    paths: [".github/workflows/*"]`, `packages: ["acme/*"]
+    paths: [`+test.paths+`]`, 1) + miseEntry
+			decision := parse(t, text).Evaluate(snapshot, verdict, now)
+			if test.refused {
+				if decision.CodeOutcome != policy.NeedsPerson || !slices.Contains(codes(decision), policy.NotAllowed) {
+					t.Errorf("reasons = %+v", decision.Reasons)
+				}
+				return
+			}
+			if got := reasonsOf(decision); !slices.Equal(got, test.want) {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(test.want, "\n"))
+			}
+		})
+	}
+}
+
 // TestABuildThatDoesNotKnowToolsOfMiseHolds takes away what such a build does
 // not read. What is left has no input and no place, which it held already
 // before there were such tools.

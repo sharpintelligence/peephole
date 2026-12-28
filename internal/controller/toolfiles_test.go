@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
@@ -54,6 +56,56 @@ func newMiseFixture(t *testing.T) (*fixture, *toolHost) {
 	return f, host
 }
 
+// passes makes a workflow of the same pull request move the tool as well.
+func (f *fixture) passes(t *testing.T, old, next string) {
+	t.Helper()
+	f.rules(t, toolRules(miseTools+toolInputs))
+	f.changes("mise.toml", "mise.lock", workflowPath)
+	f.has("fork", workflowPath, installing(oldCommit, "v1.2.3", old))
+	f.has(head, workflowPath, installing(oldCommit, "v1.2.3", next))
+}
+
+// TestAToolInAnInputAndInMiseIsOneUpdate keeps the row of the ledger in the
+// spelling of mise.toml, whether the workflow writes a v or not.
+func TestAToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
+	t.Parallel()
+
+	for _, mark := range []string{"v", ""} {
+		t.Run("with "+mark+"1.2.4", func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newMiseFixture(t)
+			f.passes(t, mark+"1.2.3", mark+"1.2.4")
+			if got := f.poll(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
+				t.Fatalf("first look: %+v", got)
+			}
+			updates := f.stored(t)
+			if len(updates) != 1 {
+				t.Fatalf("updates = %+v", updates)
+			}
+			update := updates[0]
+			if update.OldVersion != "1.2.3" || update.NewVersion != "1.2.4" || !reflect.DeepEqual(update.Uses, []facts.ActionUse{{Path: workflowPath, Line: 8}}) ||
+				!reflect.DeepEqual(update.Tool, &facts.ToolInput{Action: "acme/tools", Input: "tool-version", Manager: facts.Mise, Name: "quill", ReleaseTag: "v{version}"}) ||
+				!slices.Equal(update.Files, []string{workflowPath, "mise.toml", "mise.lock"}) || len(update.LockedArtifacts) != len(miselocktest.Platforms()) || update.Release.Lock != facts.ContentMatches {
+				t.Errorf("update = %+v", update)
+			}
+			var versions []string
+			rows, err := f.pool.Query(t.Context(), `SELECT DISTINCT version FROM soak_ledger WHERE datasource = 'github-releases' AND version <> '(repository)'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if versions, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(versions, []string{"1.2.4"}) {
+				t.Errorf("the ledger has %q, %v", versions, err)
+			}
+			f.soaked(t)
+			f.ask(host)
+			if got := f.poll(t); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+				t.Errorf("after the soak: %+v", got)
+			}
+		})
+	}
+}
+
 func TestAToolOfMiseSoaksFromItsFirstSighting(t *testing.T) {
 	t.Parallel()
 
@@ -88,6 +140,7 @@ func TestChangesOfMiseFilesThatTheCodeRefuses(t *testing.T) {
 		unread    = "no-update unexpected-change verdict-missing"
 		notPaired = "a version in mise.toml is compared only if exactly one mise.toml and the mise.lock beside it change"
 		covered   = ": no check covers this change yet: "
+		moved     = " here, and this change moves it in another way elsewhere"
 	)
 	next := quill.At("1.2.4")
 	for name, test := range map[string]struct {
@@ -155,17 +208,37 @@ func TestChangesOfMiseFilesThatTheCodeRefuses(t *testing.T) {
 		"a title with another version": {func(_ *testing.T, f *fixture, _ *toolHost) {
 			f.gitHub.pulls[0].Title = "Update dependency quill to v1.3.0"
 		}, "title-mismatch verdict-missing", nil},
-		"an input of an action moves the tool too": {func(t *testing.T, f *fixture, _ *toolHost) {
+		"an input of an action moves the tool to another version": {func(t *testing.T, f *fixture, _ *toolHost) {
 			t.Helper()
-			f.rules(t, toolRules(miseTools+toolInputs))
-			f.changes("mise.toml", "mise.lock", workflowPath)
-			f.has("fork", workflowPath, installing(oldCommit, "v1.2.3", "v1.2.3"))
-			f.has(head, workflowPath, installing(oldCommit, "v1.2.3", "v1.2.4"))
+			f.passes(t, "v1.2.3", "v1.2.5")
 		}, unread, map[policy.Code][]string{policy.UnexpectedChange: {
-			workflowPath + covered + "(line 8) acme/tool goes from v1.2.3 to v1.2.4 here, and this change moves it in another way elsewhere",
-			"mise.lock" + covered + "acme/tool goes from 1.2.3 to 1.2.4 here, and this change moves it in another way elsewhere",
-			"mise.toml" + covered + "acme/tool goes from 1.2.3 to 1.2.4 here, and this change moves it in another way elsewhere",
+			workflowPath + covered + "(line 8) acme/tool goes from v1.2.3 to v1.2.5" + moved, "mise.lock" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved, "mise.toml" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved,
 		}}},
+		"an input of an action moves the tool from another version": {func(t *testing.T, f *fixture, _ *toolHost) {
+			t.Helper()
+			f.passes(t, "v1.2.2", "v1.2.4")
+		}, unread, map[policy.Code][]string{policy.UnexpectedChange: {
+			workflowPath + covered + "(line 8) acme/tool goes from v1.2.2 to v1.2.4" + moved, "mise.lock" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved, "mise.toml" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved,
+		}}},
+		"an input moves the tool too, and another line of the workflow changes": {func(t *testing.T, f *fixture, _ *toolHost) {
+			t.Helper()
+			f.passes(t, "v1.2.3", "v1.2.4 # checked")
+		}, unread, map[policy.Code][]string{policy.UnexpectedChange: {
+			workflowPath + covered + "          tool-version: v1.2.4 # checked", workflowPath + covered + "(line 8) acme/tool goes from v1.2.3 to v1.2.4" + moved,
+			"mise.lock" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved, "mise.toml" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved,
+		}}},
+		"an input moves the tool too, and another line of the lock file changes": {func(t *testing.T, f *fixture, _ *toolHost) {
+			t.Helper()
+			f.passes(t, "v1.2.3", "v1.2.4")
+			f.has(head, "mise.lock", strings.Replace(miselocktest.Lock(anvil, next), "github:acme/anvil", "github:mallory/anvil", 1))
+		}, "soaking unexpected-change verdict-missing", map[policy.Code][]string{policy.UnexpectedChange: {
+			"mise.lock" + covered + "line 7: only the version, the addresses and the checksums of a tool that mise.toml moves may differ",
+		}}},
+		"an input moves the tool too, and a checksum is not that of the release": {func(t *testing.T, f *fixture, _ *toolHost) {
+			t.Helper()
+			f.passes(t, "v1.2.3", "v1.2.4")
+			f.has(head, "mise.lock", strings.ReplaceAll(miselocktest.Lock(anvil, next), next.Asset("linux-x64").Digest, "sha256:"+strings.Repeat("e", 64)))
+		}, "content-mismatch verdict-missing", nil},
 		"no entry in the policy": {func(t *testing.T, f *fixture, _ *toolHost) { t.Helper(); f.rules(t, toolRules("")) }, "no-update package-file unexpected-change verdict-missing", nil},
 		"no rule in the policy":  {func(t *testing.T, f *fixture, _ *toolHost) { t.Helper(); f.rules(t, policyText+miseTools) }, "no-update package-file unexpected-change verdict-missing", nil},
 	} {

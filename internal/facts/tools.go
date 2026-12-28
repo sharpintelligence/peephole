@@ -22,7 +22,8 @@ const (
 // ToolInput says how a repository names the version of a tool: a workflow as
 // the input Input of the action Action, both in lower case, or the file of a
 // version manager, where Manager is that program and Name what it calls the
-// tool. ReleaseTag is the pattern of the release tags in the repository of the
+// tool, or both if a change moves the tool in both places between the same two
+// versions. ReleaseTag is the pattern of the release tags in the repository of the
 // tool, as the policy gives it. None of it comes from the pull request.
 // AdvisoryPackages are the names under which GitHub's global advisory database
 // is searched for the tool, which the policy gives as well.
@@ -35,10 +36,16 @@ type ToolInput struct {
 	AdvisoryPackages []AdvisoryPackage `json:"advisory_packages,omitempty"`
 }
 
-// Managed reports whether the version stands in the file of a version manager
-// and not in the input of an action.
+// Managed reports whether the version stands in the file of a version manager.
+// It can stand in the input of an action as well.
 func (t ToolInput) Managed() bool {
 	return t.Manager != ""
+}
+
+// Passed reports whether a workflow passes the version to an action as an
+// input. It can stand in the file of a version manager as well.
+func (t ToolInput) Passed() bool {
+	return t.Action != ""
 }
 
 // LockedArtifact is what a lock file says about the file of a tool for one

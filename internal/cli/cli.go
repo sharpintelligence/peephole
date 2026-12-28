@@ -47,6 +47,9 @@ Commands:
   token create --config <file> <name>   create a runner token and print it once
   token list --config <file>        list runner tokens without their secrets
   token revoke --config <file> <id> end a runner token at once
+  checksum-log show --config <file> print the saved states of the Go checksum database and what contradicted them
+  checksum-log set-aside --config <file> <key>
+                                    stop comparing with the saved state of a key, and trust the next one
   run-reviewer --url <address> --token-file <file> -- <command>
                                     claim reviews and run a command for each
   scan-token                        create a token for a scan worker
@@ -92,6 +95,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runConfig(rest, stdout, stderr)
 	case tokenCommand:
 		return runToken(ctx, rest, stdout, stderr)
+	case checksumLogCommand:
+		return runChecksumLog(ctx, rest, stdout, stderr)
 	case reviewerCommand:
 		return runReviewer(ctx, rest, stderr)
 	case replayCommand:

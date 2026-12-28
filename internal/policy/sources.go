@@ -163,17 +163,17 @@ func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
 // the one that the path of a module names on github.com, and otherwise the one
 // that the operator named. No other update has one here.
 func (p *Policy) ReleaseRepository(update facts.Update) (string, bool) {
-	var source ReleaseSource
-	var known bool
-	switch {
-	case update.Datasource == facts.PyPI:
-		source, known = p.PackageSource(update.Package)
-	case update.Datasource == facts.Go:
-		if repository, _, named := gomodule.GitHubRepository(update.Package); named {
-			return repository, true
-		}
-		source, known = p.ModuleSource(update.Package)
+	if update.Datasource == facts.PyPI {
+		source, known := p.PackageSource(update.Package)
+		return source.Repository, known
 	}
+	if update.Datasource != facts.Go {
+		return "", false
+	}
+	if repository, _, known := gomodule.GitHubRepository(update.Package); known {
+		return repository, true
+	}
+	source, known := p.ModuleSource(update.Package)
 	return source.Repository, known
 }
 

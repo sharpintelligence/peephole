@@ -361,7 +361,7 @@ Production reads no file and no branch of the repository of a tool. So `commits/
 printf '%s' '{"commit":"01892cf6878bbcf6089aa80f1e326bc4a8f89dea","files":[{"name":"checksums.txt","size":198,"digest":"sha256:d3be…"}]}' | shasum -a 256
 ```
 
-Write it with `sha256:` in front. The fields stand in this order, a file without a checksum has `"digest":""`, and a release without files has `"files":[]`. With any other `digest` than that of the recorded release the update ends with `tag-moved`. The soak starts at the first sighting, or at `published_at` of the release if that is later. The push never dates a tool version, so with `releases: []` it starts at `as_of`. `package` is the repository as `tool_inputs` names it, and `version` the value in the workflow.
+Write it with `sha256:` in front. The fields stand in this order, a file without a checksum has `"digest":""`, and a release without files has `"files":[]`. With any other `digest` than that of the recorded release the update ends with `tag-moved`. The soak starts at the first sighting, or at `published_at` of the release if that is later. The push never dates a tool version, so with `releases: []` it starts at `as_of`. `package` is the repository as `tool_inputs` names it, and `version` the value in the workflow, or that of `mise.toml` if the change moves the tool [in both places](#tools-of-mise).
 
 Under a policy without a rule for tool versions in the repository nothing is asked about them, so their entries of `releases` are ignored, and so is a `repository.yaml` with `advisories` whose repository `tool_inputs` or such an entry names. If the policy has a rule for actions there, any other `repository.yaml` that nothing asks for is an error. With `--allow-unused-notes` one with `advisories` is accepted too, because another policy may not name the tool.
 
@@ -382,7 +382,7 @@ If the policy has a rule for `github-releases` in the repository and its [`mise_
 
 `url` is what GitHub calls `browser_download_url`, and `api_url` its `url`. A file without them is an error here, because production would take it for one that the lock file does not name. The addresses are not part of the `digest` of a sighting. `version` in `releases` is written as in `mise.toml`, without a `v`.
 
-`cases/synthetic` has cases whose names start with `mise-tool-`: one that merges, one that still soaks, one with a checksum the release does not have, one whose lock file loses the line about attestations, and one with a tool that the policy does not list.
+`cases/synthetic` has cases whose names start with `mise-tool-`: one that merges, one that still soaks, one with a checksum the release does not have, one whose lock file loses the line about attestations, and one with a tool that the policy does not list. `tool-in-an-input-and-in-mise` moves [one tool in both places](architecture.md#one-tool-in-an-input-and-in-misetoml) and merges, and `tool-in-an-input-and-in-mise-at-two-versions` needs a person. The `version` in `releases` of such a case is that of `mise.toml`, also if the workflow has a `v`.
 
 ### Python lock files
 

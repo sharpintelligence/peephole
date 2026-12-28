@@ -1,7 +1,7 @@
 # 0013: A tool version passed to an action or named in mise.toml is judged by the releases of a repository the policy names
 
 - Status: Accepted
-- Date: 2026-12-27
+- Date: 2026-12-28
 
 ## Context
 
@@ -50,7 +50,7 @@ The policy has a list `tool_inputs`. An entry names an `action`, one `input` of 
 
 Such an update has the datasource `github-releases` and the repository as its package. It can be approved only if a rule names that datasource. Without the list, or without such a rule for a repository, nothing changes: the line needs a person.
 
-The reader records one thing: the scalar value of a listed input of a step went from one version to another. Both values are three numbers with or without a `v`, none with a zero in front, both written the same way, in a step whose action is pinned by a full commit and is the same before and after. Whether the file is explained is still decided by putting the recorded edit into the old text and comparing the result with the new text, so a comment, a quote, a space or another input that changed keeps the file with a person. A tool that one change moves in more than one way, to two versions or through two inputs, is not read at all.
+The reader records one thing: the scalar value of a listed input of a step went from one version to another. Both values are three numbers with or without a `v`, none with a zero in front, both written the same way, in a step whose action is pinned by a full commit and is the same before and after. Whether the file is explained is still decided by putting the recorded edit into the old text and comparing the result with the new text, so a comment, a quote, a space or another input that changed keeps the file with a person. A tool that one change moves in more than one way, to two versions or through two inputs, is not read at all. One input and `mise.toml` together are the only exception, see [below](#one-tool-in-an-input-and-in-misetoml).
 
 `{version}` is the value without one `v` in front. The release tag is `release_tag` with that put in, and `release_tag` is `v{version}` when it is left out. Only a release with exactly this tag counts. No other spelling is tried, and a release that answers under another tag is no release. A repository has one pattern.
 
@@ -88,9 +88,24 @@ These values are put into the old texts, only at the recognised lines, and the r
 
 Then every platform of the new entry is compared with the release that has exactly the tag. `url` must be the address of exactly one of its files, `checksum` the digest that GitHub itself states for this file, and `url_api` the address of the same file, because mise falls back to it. A file without a digest does not pass. Anything else is a `content-mismatch` and needs a person. No file is downloaded, and the checksum files and signatures of [0003](0003-sigstore-for-checksum-files.md), [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) and [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) are not used. The digest is stated by GitHub and not by the project that is being checked, and it is part of the fingerprint, so a file that is replaced later shows as `tag-moved`.
 
-Such an update has no `uses`. A build that does not know tools of `mise.toml` finds no place that names the version and holds it.
+Such an update has no `uses`, unless the same change moves the tool through an input as well. Without them, a build that does not know tools of `mise.toml` finds no place that names the version and holds it.
 
-A tool that one change moves through an input and through `mise.toml` is not read, like any tool that moves in more than one way.
+### One tool in an input and in mise.toml
+
+A repository can use one tool in both places, such as a linter that the workflow gets through an action and people install with mise. The bot then moves both in one pull request. Such a tool becomes one update if all of this holds:
+
+1. The change has exactly two updates of the repository: one of an input, in as many steps and workflows as there are, and one of `mise.toml` with `mise.lock`.
+2. The old versions are the same, and so are the new ones, apart from one `v` in front in the workflow. This is the rule by which both name the release tag.
+3. Everything else that both say about the tool is the same: the repository as the policy writes it, the kind of update, `release_tag` and `advisory_packages`. Nothing is ever chosen between two answers.
+4. No line of any of these files is unexplained.
+
+Otherwise the two are not joined, and the change needs a person as before.
+
+This accepts no text that was not accepted before. The workflow is still explained by its own comparison alone, and the two files of mise by theirs. The rule compares two results that each passed, and does not interpret either. The update carries the evidence of both kinds, `uses` and the locked files, and every check of either kind applies. One release is asked about once, and one answer covers one release.
+
+The update is recorded under the versions as `mise.toml` writes them, without a `v`. They do not depend on how a workflow writes the value, so the key of the update and the row in the ledger are the same for every repository that moves the tool in this way. With another spelling the soak of every release that was seen before would start again.
+
+One rule of the policy must cover every file of the update: the workflows, `mise.toml` and `mise.lock`.
 
 ### What stays with a person
 
@@ -273,7 +288,34 @@ Pros:
 Cons:
 - As the table shows, mise installs whatever file the lock file names.
 
-A, the tag rule with one `v` removed, H, I and J were chosen for both kinds, and L and P for tools of `mise.toml`. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
+### S. A tool in an input and in `mise.toml` is one update if both go between the same two versions (chosen)
+
+Pros:
+- It adds no accepted difference to either format, and both kinds of evidence are needed.
+- Such a tool no longer needs a person at every update.
+
+Cons:
+- The policy needs a rule whose paths cover both places.
+- Everything that reads an update has to know that a tool can have two kinds of place.
+
+### T. Such a tool stays with a person
+
+Pros:
+- Nothing to build.
+
+Cons:
+- Every update of a tool that the workflows and mise share is held for good, although each half would pass alone. That adds no safety.
+
+### U. Two updates side by side, each judged alone
+
+Pros:
+- No new kind of update.
+
+Cons:
+- The two have the same key when the input has no `v`, so one answer would be taken for both.
+- With a `v` in the input the same release would be asked about and watched twice.
+
+A, the tag rule with one `v` removed, H, I and J were chosen for both kinds, L and P for tools of `mise.toml`, and S for a tool in both places. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
 
 ## Consequences
 
@@ -285,10 +327,12 @@ A project that releases almost daily mostly still reaches a person: its release 
 
 An ordinary update of a tool in `mise.toml` and `mise.lock` can be approved in the same way, with an entry of `mise_tools`. For it the address and the checksum of every platform are those of the release. peephole does not see whether the repository installs with the lock file, or which other configuration of mise applies: `mise.local.toml`, files for environments, settings and variables. The attestations that `provenance` speaks of are not verified. A new version of mise that writes a line peephole does not know, or stops writing `checksum_source`, sends such updates to a person until the list follows. The real mise judges the list in the tests, and nowhere else.
 
+A tool that is in an input and in `mise.toml` can be approved when both move together. Two inputs beside `mise.toml`, two names in `mise.toml` for one repository, and different versions in the two places stay with a person.
+
 Tool versions anywhere else stay with a person: in `env`, in a script, in a Dockerfile, in other files of version managers, inside a composite action or a reusable workflow, and tools that are not released on GitHub. A value with a suffix, with two numbers or with a word, a value that gains or loses its `v`, and an input of an action that is named by a tag all stay with a person too.
 
 With a rule for `github-releases` and none for `github-actions`, workflows are read, so an action that moves in such a file is refused with `not-allowed` where it was refused with `workflow-change`. It needs a person either way.
 
 A tool without `advisory_packages` is compared only with what its own repository publishes. With them, an entry that GitHub has not reviewed is still not found, because it names no package.
 
-A replica of an older build does not know the datasource, a fingerprint in the ledger, a tool with `advisory_packages` or a tool of `mise.toml`. Migrations state these meanings, so that replica stops.
+A replica of an older build does not know the datasource, a fingerprint in the ledger, a tool with `advisory_packages`, a tool of `mise.toml` or a tool in both places. The last it would describe as a tool of `mise.toml` alone, so a review it hands out would be about something else. Migrations state these meanings, so that replica stops.

@@ -26,11 +26,11 @@ const (
 // queries can hold signatures of downloads.
 var queries = regexp.MustCompile(`\?[^\s"']+`)
 
-// describeError words an error for the decision and its comment. A long one
-// loses its middle, because it starts with what was tried and ends with why
-// that failed.
-func describeError(err error) string {
-	text := []rune(safetext.Line(queries.ReplaceAllString(err.Error(), withoutQuery), causeReadTo))
+// describeCause words the text of an error for the decision and its comment. A
+// long one loses its middle, because it starts with what was tried and ends
+// with why that failed.
+func describeCause(cause string) string {
+	text := []rune(safetext.Line(queries.ReplaceAllString(cause, withoutQuery), causeReadTo))
 	if len(text) <= maxCause {
 		return string(text)
 	}
@@ -39,9 +39,14 @@ func describeError(err error) string {
 }
 
 // addFailures notes what failed and sends a change to a person if something
-// has failed at every examination for too long.
+// has failed at every examination for too long. Every cause passes here before
+// it is stored or shown.
 func (c *Controller) addFailures(ctx context.Context, lease store.Lease, decision policy.Decision, failed []facts.FailedStep) (policy.Decision, error) {
-	failing, err := c.options.Store.NoteFailures(ctx, lease, decision.Subject, failed, decision.DecidedAt)
+	described := make([]facts.FailedStep, len(failed))
+	for index, step := range failed {
+		described[index] = facts.FailedStep{Step: step.Step, Cause: describeCause(step.Cause)}
+	}
+	failing, err := c.options.Store.NoteFailures(ctx, lease, decision.Subject, described, decision.DecidedAt)
 	if err != nil {
 		return decision, err
 	}
@@ -56,7 +61,7 @@ func (c *Controller) noteUnexamined(ctx context.Context, lease store.Lease, know
 	defer cancel()
 	known.CollectedAt = c.options.Now()
 	unexamined := c.options.Policy.Unexamined(known.Subject, known.CollectedAt)
-	decision, err := c.addFailures(ctx, lease, unexamined, []facts.FailedStep{{Step: examinationStep, Cause: describeError(cause)}})
+	decision, err := c.addFailures(ctx, lease, unexamined, []facts.FailedStep{{Step: examinationStep, Cause: cause.Error()}})
 	if err != nil || len(decision.Reasons) == 0 {
 		return err
 	}

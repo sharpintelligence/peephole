@@ -18,14 +18,17 @@ const (
 )
 
 // FailedSteps returns the failures that hold a change: those met while its
-// facts were gathered, and lists of tags that could not be read. A list counts
-// only if the change needs one.
-func (p *Policy) FailedSteps(snapshot facts.Snapshot) []facts.FailedStep {
+// facts were gathered, lists of tags that could not be read, and scans whose
+// data nobody has renewed in time. A list counts only if the change needs one.
+func (p *Policy) FailedSteps(snapshot facts.Snapshot, now time.Time) []facts.FailedStep {
 	failed := slices.Clone(snapshot.FailedSteps)
-	input := examination{policy: p, snapshot: snapshot}
+	input := examination{policy: p, snapshot: snapshot, now: now}
 	for _, update := range snapshot.Updates {
 		if update.Release.ListFailure != "" && input.lacksTags(update) {
 			failed = append(failed, facts.FailedStep{Step: "list of tags for " + describe(update), Cause: update.Release.ListFailure})
+		}
+		if _, problem := input.scanOf(update); problem == outdatedData {
+			failed = append(failed, facts.FailedStep{Step: "vulnerability data for " + describe(update), Cause: problem})
 		}
 	}
 	return failed

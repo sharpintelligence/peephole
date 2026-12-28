@@ -197,7 +197,7 @@ func mustStop(ctx context.Context, err error) bool {
 func (g gatherer) markIncomplete(ctx context.Context, snapshot *facts.Snapshot, name string, err error) {
 	g.logger.WarnContext(ctx, "facts are incomplete", "repository", snapshot.Subject.Repository, "number", snapshot.Subject.Number, "missing", name, "error", err)
 	snapshot.Incomplete = append(snapshot.Incomplete, name+" could not be read in full")
-	snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: name, Cause: describeError(err)})
+	snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: name, Cause: err.Error()})
 }
 
 func describePull(repository string, pull github.PullRequest) facts.Snapshot {
@@ -511,7 +511,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 			g.logger.WarnContext(ctx, "registry lookup failed", "package", update.Package, "error", err)
 			if release.Availability == facts.Unreachable {
-				snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: strings.TrimSpace("registry lookup of " + update.Package + " " + update.NewVersion), Cause: describeError(err)})
+				snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: strings.TrimSpace("registry lookup of " + update.Package + " " + update.NewVersion), Cause: err.Error()})
 			}
 		}
 		update.Release = release

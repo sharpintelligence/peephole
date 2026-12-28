@@ -41,7 +41,7 @@ Every variant an image offers for the platforms in `scan.platforms` is scanned. 
 
 The second and third of these do not end by themselves, and neither does a missing digest. They have the reason `scan-impossible` instead, and such an image needs a person for every update. If only the distribution of the old image lacks data, the update is judged: the gap can make the old image look better than it is, never the new one.
 
-A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. An update without a usable scan at every poll for more than 24 hours [needs a person](architecture.md#when-something-keeps-failing). A good result is renewed every day while the pull request is open. If renewing fails, or a worker delivers a result from an older database, the last result counts until its data is too old.
+A failed scan is tried again after 5 minutes, then later each time, up to every 6 hours. An update without a usable scan at every poll for more than 24 hours [needs a person](architecture.md#when-something-keeps-failing). A good result is renewed every day while the pull request is open. If renewing fails, or a worker delivers a result from an older database, the last result counts until its data is [too old](configuration.md#policyyaml). From then on it is no usable scan either.
 
 A clean result means that no vulnerability is known. It does not cover malware nobody has reported, software copied into an image without package metadata, or configuration.
 

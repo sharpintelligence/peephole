@@ -283,6 +283,17 @@ func TestAnExaminationThatNeverEndsInADecisionReachesAPerson(t *testing.T) {
 	}
 }
 
+func TestAFailureThatCannotBeNotedLeavesNoDecision(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.gitHub.failures["pushes"] = errors.New("no answer")
+	f.options.Store = &faultyStore{Store: f.options.Store, failing: "failures", calls: map[string]int{}}
+	if err := controller.New(f.options).Poll(t.Context()); !errors.Is(err, errDown) || len(f.decisions(t)) != 0 {
+		t.Errorf("error = %v, decisions = %+v", err, f.decisions(t))
+	}
+}
+
 // picky refuses to record a decision together with the facts about its updates.
 type picky struct{ controller.Store }
 
@@ -375,6 +386,17 @@ func TestWhatIsNoFailureOfAnUpdate(t *testing.T) {
 	}
 }
 
+// oldScan has a result from a database that nobody has renewed for a month.
+type oldScan struct{ scan }
+
+func (o oldScan) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
+	err := o.scan.Enrich(ctx, snapshot)
+	for index := range snapshot.Advisories.Updates {
+		snapshot.Advisories.Updates[index].DataFrom = time.Now().Add(-30 * day)
+	}
+	return err
+}
+
 func TestEveryGapInTheFactsIsAFailedStep(t *testing.T) {
 	t.Parallel()
 
@@ -382,10 +404,15 @@ func TestEveryGapInTheFactsIsAFailedStep(t *testing.T) {
 		prepare func(*fixture)
 		want    string
 	}{
-		"step":             {func(f *fixture) { f.gitHub.failures["pushes"] = errDown }, "push history: down"},
-		"enricher":         {func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} }, "advisory scan: down"},
-		"verdict":          {func(f *fixture) { f.options.Verdicts = verdicts{err: errDown} }, "reviewer verdict: down"},
-		"empty file":       {func(f *fixture) { f.gitHub.contents[head+" deploy/values.yaml"] = "" }, "content of deploy/values.yaml: there is none before or after the change"},
+		"step":       {func(f *fixture) { f.gitHub.failures["pushes"] = errDown }, "push history: down"},
+		"enricher":   {func(f *fixture) { f.options.Enrichers = []controller.Enricher{scan{err: errDown}} }, "advisory scan: down"},
+		"verdict":    {func(f *fixture) { f.options.Verdicts = verdicts{err: errDown} }, "reviewer verdict: down"},
+		"empty file": {func(f *fixture) { f.gitHub.contents[head+" deploy/values.yaml"] = "" }, "content of deploy/values.yaml: there is none before or after the change"},
+		"list of tags": {func(f *fixture) {
+			release := &f.releases.release
+			release.TagsListed, release.TagsUnlisted, release.ListFailure = false, "it took too long", "read https://registry.example/list?last=secret: down"
+		}, "list of tags for registry.example/web 1.2.4: read https://registry.example/list?…: down"},
+		"old scan":         {func(f *fixture) { f.options.Enrichers = []controller.Enricher{oldScan{}} }, "vulnerability data for registry.example/web 1.2.4: the advisory data is older than the policy allows"},
 		"too many updates": {func(f *fixture) { manyUpdates(f.gitHub) }, "registry lookups: the change has 201 updates, more than the 200 that are looked up"},
 	} {
 		t.Run(name, func(t *testing.T) {

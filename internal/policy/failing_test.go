@@ -78,7 +78,7 @@ func TestAListNobodyNeedsIsNoFailure(t *testing.T) {
 		test.edit(&snapshot.Updates[0])
 		rules := parse(t, policyText)
 		var got []string
-		for _, failed := range rules.FailedSteps(snapshot) {
+		for _, failed := range rules.FailedSteps(snapshot, now) {
 			got = append(got, failed.Step)
 		}
 		if !slices.Equal(got, test.want) || len(snapshot.FailedSteps) != 1 {
@@ -89,6 +89,32 @@ func TestAListNobodyNeedsIsNoFailure(t *testing.T) {
 		})
 		if holds != (len(got) > 1) && name != "it gives no list" {
 			t.Errorf("%s: held = %t", name, holds)
+		}
+	}
+}
+
+// TestOnlyAScanWithOldDataIsAFailureOfItsOwn leaves a missing scan to the step
+// that did not get it, and one that can never work to scan-impossible.
+func TestOnlyAScanWithOldDataIsAFailureOfItsOwn(t *testing.T) {
+	t.Parallel()
+
+	outdated := []facts.FailedStep{{Step: "vulnerability data for registry.example/acme/web 1.2.4", Cause: "the advisory data is older than the policy allows"}}
+	for name, test := range map[string]struct {
+		edit func(*facts.Snapshot)
+		want []facts.FailedStep
+	}{
+		"as old as allowed": {func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5 * day) }, nil},
+		"too old":           {func(s *facts.Snapshot) { s.Advisories.Updates[0].DataFrom = now.Add(-5*day - time.Second) }, outdated},
+		"no scan":           {func(s *facts.Snapshot) { s.Advisories = nil }, nil},
+		"unfinished":        {func(s *facts.Snapshot) { s.Advisories.Updates[0].Unscanned = "not finished" }, nil},
+		"impossible": {func(s *facts.Snapshot) {
+			s.Advisories.Updates[0].Unscanned, s.Advisories.Updates[0].Final = "no package", true
+		}, nil},
+	} {
+		snapshot := goodSnapshot()
+		test.edit(&snapshot)
+		if got := parse(t, policyText).FailedSteps(snapshot, now); !slices.Equal(got, test.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, test.want)
 		}
 	}
 }

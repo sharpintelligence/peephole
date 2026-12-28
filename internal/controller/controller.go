@@ -483,9 +483,10 @@ func (c *Controller) recordWithoutFacts(ctx context.Context, lease store.Lease, 
 	return errors.Join(failed, c.publish(ctx, &held))
 }
 
-// decide does everything that can fail before it records the decision, which
-// is its last step. It keeps the subject it worked on for the hold that
-// follows a panic.
+// decide does everything a decision depends on before it records the decision.
+// Only then does it forget the failures of earlier examinations, because one
+// that ends without a decision is a failure too. It keeps the subject it
+// worked on for the hold that follows a panic.
 func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge time.Duration) (conclusion, error) {
 	repository, number := known.Subject.Repository, known.Subject.Number
 	lease, acquired, err := c.acquire(ctx, repository)
@@ -525,16 +526,18 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 	if c.options.Reviews != nil {
 		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
 	}
-	failed := c.options.Policy.FailedSteps(snapshot)
+	failed := c.options.Policy.FailedSteps(snapshot, decision.DecidedAt)
 	if offering != nil {
-		failed = append(failed, facts.FailedStep{Step: reviewStep, Cause: describeError(offering)})
+		failed = append(failed, facts.FailedStep{Step: reviewStep, Cause: offering.Error()})
 	}
 	if recovering || c.broken[pullName(snapshot.Subject)] {
 		decision = decision.AfterFailure()
 	}
-	decision, err = c.addFailures(ctx, lease, decision, failed)
-	if err != nil {
-		return conclusion{}, errors.Join(offering, err)
+	if len(failed) > 0 {
+		decision, err = c.addFailures(ctx, lease, decision, failed)
+		if err != nil {
+			return conclusion{}, errors.Join(offering, err)
+		}
 	}
 	decision, notMerged, err := c.afterRequests(ctx, decision, snapshot, previous.ID)
 	if err != nil {
@@ -553,7 +556,10 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 		return conclusion{}, errors.Join(offering, err)
 	}
 	delete(c.broken, pullName(snapshot.Subject))
-	return made, offering
+	if len(failed) == 0 {
+		_, err = c.options.Store.NoteFailures(ctx, lease, snapshot.Subject, nil, decision.DecidedAt)
+	}
+	return made, errors.Join(offering, err)
 }
 
 func (c *Controller) render(decision policy.Decision, snapshot facts.Snapshot) comment.Text {

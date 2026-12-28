@@ -562,6 +562,7 @@ What counts as a failure:
 
 - a service or registry that does not answer, or whose answer cannot be used: GitHub, a registry, the Go proxy or checksum database, pypi.org, a Forgejo server or a vulnerability database,
 - [an image scan](scanning.md#what-is-not-scanned) that failed or did not finish, unless it can never work, which needs a person at once,
+- a scan result whose vulnerability data is older than the policy allows, for example because the scan worker no longer runs,
 - a list of tags that could not be read, if the update needs one. A registry that says it gives no list, or a list that lacks what it should have, is an answer and stays a hold,
 - facts that peephole does not gather in full, such as those of a pull request with more than 200 updates,
 - material for the reviewer that could not be collected or compared again,

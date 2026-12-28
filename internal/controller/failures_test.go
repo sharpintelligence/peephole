@@ -117,7 +117,7 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		"sightings":  {after: []string{"snapshot", "record", "comment"}, reads: 1},
 		"snapshot":   {after: []string{"record", "comment"}, reads: 2},
 		"last":       {after: []string{"record", "comment"}, reads: 2},
-		"failures":   {after: []string{"record", "comment"}, reads: 2},
+		"failures":   {reads: 2, comments: 1, recorded: 1},
 		"record":     {after: []string{"comment"}, reads: 2},
 		"comment":    {reads: 2, comments: 1, recorded: 1},
 		"lease":      {acquire: 2, after: []string{"snapshot", "record", "comment"}},

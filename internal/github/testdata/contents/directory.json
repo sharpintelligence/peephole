@@ -1,0 +1,32 @@
+[
+  {
+    "type": "file",
+    "path": "doc/.gitignore",
+    "size": 24
+  },
+  {
+    "type": "file",
+    "path": "doc/LZMA2.md",
+    "size": 3219
+  },
+  {
+    "type": "file",
+    "path": "doc/make-docs",
+    "size": 85
+  },
+  {
+    "type": "file",
+    "path": "doc/md.css",
+    "size": 279
+  },
+  {
+    "type": "dir",
+    "path": "doc/relnotes",
+    "size": 0
+  },
+  {
+    "type": "file",
+    "path": "doc/xz-issues.md",
+    "size": 1930
+  }
+]

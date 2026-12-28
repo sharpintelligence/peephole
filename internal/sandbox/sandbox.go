@@ -27,7 +27,6 @@ const EnterCommand = "sandbox-enter"
 const (
 	maxErrorBytes   = 4 << 10
 	cutMark         = "\n[...]\n"
-	collectDelay    = time.Second
 	processorCount  = 2
 	percent         = 100
 	softMemoryShare = 75
@@ -74,7 +73,8 @@ type confinement struct {
 // Run starts the program, waits for it and returns what it wrote. The error
 // of a program that failed holds the first and the last 4 KiB of what it wrote
 // to standard error, with a line of its own between them where text is left
-// out.
+// out. A program that has ended leaves its output to be read, and Run waits for
+// all of it as long as the time limit allows, so a busy machine cuts nothing off.
 func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	if information, err := os.Stat(program.Path); err != nil || information.IsDir() {
 		return nil, fmt.Errorf("%w: %s", ErrToolMissing, filepath.Base(program.Path))
@@ -107,7 +107,7 @@ func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	command.Stdout, command.Stderr = output, messages
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
-	command.WaitDelay = collectDelay
+	command.WaitDelay = limits.Time
 	err = command.Run()
 	switch {
 	case output.exceeded:

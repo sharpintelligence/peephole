@@ -752,17 +752,32 @@ func TestTheRecipeInTheDocsIsWhatRenovateIsAskedForHere(t *testing.T) {
 	if block == nil {
 		t.Fatal("docs/configuration.md has no recipe for the checksums")
 	}
-	var documented settings
-	if err := json.Unmarshal(block[1], &documented); err != nil {
+	configured, err := os.ReadFile(root + "renovate.json")
+	if err != nil {
 		t.Fatal(err)
 	}
-	var own []manager
-	for _, known := range renovate(t).Managers {
-		if known.Tool == "uv" {
-			own = append(own, known)
-		}
+	documented := fieldsOfManagers(t, block[1])
+	own := slices.DeleteFunc(fieldsOfManagers(t, configured), func(fields map[string]any) bool {
+		return fields["depNameTemplate"] != "uv"
+	})
+	if len(own) == 0 || !reflect.DeepEqual(documented, own) {
+		t.Errorf("the recipe has %v, renovate.json has %v for uv", documented, own)
 	}
-	if len(own) == 0 || !reflect.DeepEqual(documented.Managers, own) {
-		t.Errorf("the recipe has %+v, renovate.json has %+v for uv", documented.Managers, own)
+}
+
+// fieldsOfManagers returns every field but the description, also those that
+// manager does not declare.
+func fieldsOfManagers(t *testing.T, text []byte) []map[string]any {
+	t.Helper()
+
+	var known struct {
+		Managers []map[string]any `json:"customManagers"`
 	}
+	if err := json.Unmarshal(text, &known); err != nil {
+		t.Fatal(err)
+	}
+	for _, fields := range known.Managers {
+		delete(fields, "description")
+	}
+	return known.Managers
 }

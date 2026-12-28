@@ -126,6 +126,9 @@ func movedArgument(argument ToolArgument, old, next []string) (*pin, string) {
 		if next[index] == argumentStart+argument.Argument && same(index) {
 			continue
 		}
+		if len(found.artifacts) == maxDownloads {
+			return refuse(at, fmt.Sprintf("it is in more than %d downloads", maxDownloads))
+		}
 		changed, artifact, problem := movedDownload(argument.Argument, to, old[index], next[index])
 		if problem == "" {
 			problem = strangeStage(argument.Argument, next, index)
@@ -135,9 +138,6 @@ func movedArgument(argument ToolArgument, old, next []string) (*pin, string) {
 		}
 		changed.line, artifact.Line = index, index+1
 		found.edits, found.artifacts = append(found.edits, changed), append(found.artifacts, artifact)
-	}
-	if len(found.artifacts) > maxDownloads {
-		return refuse(at, fmt.Sprintf("it is in more than %d downloads", maxDownloads))
 	}
 	return &found, ""
 }

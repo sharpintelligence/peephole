@@ -107,41 +107,56 @@ Builds from before this check do not have it and cannot learn it: upgrading from
 
 #### When the checksum database contradicts itself
 
-For [Go modules](architecture.md#go-modules), the table `checksum_log_heads` holds the newest signed state of the checksum database that peephole has seen, one row for each of the two keys. Everything the database says later must continue it. The database can contradict itself in two ways. Both log a record at level `ERROR` with the message `the checksum database contradicts itself` and the fields `verifier` (the key), `database`, `kind`, `version` (the one that was asked for) and `proof`, and the warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`. The `kind` says which of the two it is.
+For [Go modules](architecture.md#go-modules), peephole saves the newest signed state of the checksum database that it has seen, one for each of the two keys, in the table `checksum_log_heads`. Everything the database says later must continue it. The database can contradict itself in two ways. Both log a record at level `ERROR` with the message `the checksum database contradicts itself` and the fields `verifier` (the key), `database`, `kind`, `version` (the one that was asked for) and `proof` or `evidence`, and the warnings that follow, `facts are incomplete` or `registry lookup failed`, have the same message in `error`. The `kind` says what was found. Both keys are asked every time, and an error names each key that failed.
 
 ##### A log that does not continue the one seen before
 
-Every Go update is held, and the log says why in one of two ways:
+Every peephole that meets this logs the `ERROR` record once for each key since its start: also after a restart, also another replica. An alert on the message therefore works on every replica, except in the second of the two cases below the table. What was found is saved in the table `checksum_log_forks`, the first time for each key, as one of two things:
 
-- A peephole that itself downloaded parts of the earlier log can prove the difference. It logs the `ERROR` record once for each key, with both signed trees in `proof`.
-- Every other peephole has the saved state but nothing to prove the difference with: a process that started after the log changed, for example after a restart or a deploy, another replica, and a process that has run for so long that it dropped what it had downloaded. Its warnings end in `checking tree#<number>: downloaded inconsistent tile`, and there is no `ERROR` record and no proof in the log.
+| | Proof | Marker |
+| --- | --- | --- |
+| Found when | The database signed a tree that does not contain the saved one | The database answers for the saved state with hashes that do not belong to it, and there is no signed tree that proves another history |
+| `kind` in the log | `a log that does not continue the one seen before` | `a saved state that the log no longer serves, without a proof` |
+| Contains | Both signed trees, and the hashes that show that one does not continue the other, in `proof` | The saved state, and the tree served now if the key signed it, in `evidence` |
+| Holds | Every Go update on every replica until you set the key aside, even if the database serves the first log again. The database is not asked with that key meanwhile | The same, but the database is still asked, because it can yet give the proof |
 
-So do not rely on the `ERROR` record alone to be told. Go updates that are all held with these warnings at every poll are the sign that every process shows.
+If the proof or marker was saved before, the log record has `seen_at`, the time it was saved.
 
-The updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the row to get updates moving.** It is the only evidence, and without it peephole believes whatever the database says next.
+A marker is not signed: anything between peephole and the database can cause one, such as a broken cache. It holds all the same, also after the cause is gone, because peephole cannot tell a broken cache from another log.
 
-1. Keep the log record with the proof, and export the rows:
+Two cases show less than there is:
 
-   ```sql
-   SELECT verifier, encode(head, 'escape') AS head, saved_at FROM checksum_log_heads;
+- If the signed tree served now is smaller than the saved one, a peephole that did not download the earlier log itself has at most a marker.
+- If the database fails to answer a request, or says that a part of the log is missing, nothing is saved and there is no `ERROR` record, because that also happens when it is down or an old copy answers. The Go updates that needed the answer are held all the same, with a warning at every poll. A rewritten log that is shorter than the saved one looks like this until it has grown.
+
+So do not rely on the `ERROR` record alone: also watch for Go updates that are all held with the same warning at every poll.
+
+With a proof or a marker the updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the rows to get updates moving.** They are the only evidence, and without them peephole believes whatever the database says next.
+
+1. Keep what was found. This prints the saved states, the proofs and the markers, and changes nothing:
+
+   ```sh
+   peephole checksum-log show --config config.yaml > checksum-log.txt
    ```
 
-2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine.
+   Characters that a terminal could obey are printed as escapes, such as `\x1b`.
+
+2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine. For a marker, look for a cache or proxy between peephole and the checksum database, and repair it before you go on.
 3. Compare with a go command you trust on another machine and network. `go mod download` of any module makes it check the log, and `$(go env GOPATH)/pkg/sumdb/sum.golang.org/latest` then holds the signed state it accepted. If the go command reports a security error as well, the public log has forked.
 4. If the public log has forked, report the proof to the [Go security team](https://go.dev/doc/security/policy) and leave Go updates held. Merge what you need yourself, after checking it by other means.
-5. Only when the cause is explained and the saved state is known to be the wrong one, stop every replica and set the rows aside under another name. Do not delete them:
+5. Only when the cause is explained, and the saved state is known to be the wrong one or the cause of a marker is gone, stop every replica and set the key aside, as `show` prints it:
 
-   ```sql
-   UPDATE checksum_log_heads SET verifier = verifier || ' set aside 2026-01-31' WHERE verifier NOT LIKE '% set aside %';
+   ```sh
+   peephole checksum-log set-aside --config config.yaml sum.golang.org+033de0ae
    ```
 
-   Then start peephole again. Both rows are set aside, because the keys are checked one after the other and the log names only the first.
+   Repeat it for each key that `show` lists with the wrong state or with a marker. Then start peephole again. The command cannot tell whether a replica still runs. One that does can save the old state again from its memory, and the next answer of the database is then a new proof against it: every Go update is held again, and you have to stop every replica and set the key aside once more.
 
-Setting the rows aside makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
+Setting a key aside renames its saved state, proof and marker to the key followed by ` set aside ` and the time. Nothing is deleted, and `show` still prints them. It makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
 
 ##### A record of another version than the one asked for
 
-The database, or whatever answered in its place, returned a record that is in its signed log but belongs to another version. Only the updates that need the version asked for are held. Nothing is saved in `checksum_log_heads`, every other version is still accepted, and the hold ends by itself once the database answers what it was asked. The steps above do nothing for it.
+The database, or whatever answered in its place, returned a record that is in its signed log but belongs to another version. Only the updates that need the version asked for are held. Nothing about it is saved in the database, every other version is still accepted, and the hold ends by itself once the database answers what it was asked. The steps above do nothing for it.
 
 The `ERROR` record is logged once for each key and each version asked for, with the record that came back in `proof`. After 16 versions since the start, one record with the message `further records of another version are not logged` follows, and the warnings of later ones end in `the log has the proof of earlier ones only`.
 

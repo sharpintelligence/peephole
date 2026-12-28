@@ -76,7 +76,8 @@ type Resolver struct {
 // signatures of the download itself. GitHubDigest says whether GitHub's own
 // digest of the file was compared as well. Host is set for a download outside
 // GitHub: Download then names the release whose notes state the sum, Notes is
-// the address of those notes, and Checksums is a file on the host.
+// the address of those notes, Checksums is a file on the host, and Keys are the
+// signatures of every checksum file beside the download.
 type Evidence struct {
 	Pin          Pin
 	Download     Download
@@ -117,9 +118,11 @@ func (r Resolution) Sums() map[int]string {
 // old release's for the old download; no signature of the old release is
 // verified. A download outside GitHub must come from a host in Hosts, and its
 // sum must be the same in the checksum files beside it, in the notes of the
-// project's release and in the downloaded file. No signature may be
-// found for it in the releases or on the host. credentialRepository is the
-// watched repository whose credential reads the release.
+// project's release and in the downloaded file. With keys for the project the
+// release must have an OpenPGP signature for each of those checksum files, and
+// every one for them and for the download must verify. Without keys no
+// signature may be found. credentialRepository is the watched repository whose
+// credential reads the release.
 func (r Resolver) Resolve(ctx context.Context, credentialRepository string, stale Stale) (Resolution, error) {
 	resolution := Resolution{Stale: stale}
 	releases := map[Download]github.Release{}
@@ -165,7 +168,7 @@ func (r Resolver) resolvePin(ctx context.Context, credentialRepository string, s
 	if err != nil {
 		return Evidence{}, r.notYet(ctx, credentialRepository, pin.Sum, previous, download, releases, err)
 	}
-	keys, listed := r.Keys[strings.ToLower(download.Repository)]
+	keys, listed := r.keysOf(download.Repository)
 	switch {
 	case listed && len(sources.Signatures) == 0:
 		err = lacksOpenPGP(download, sources.Checksums)
@@ -226,14 +229,17 @@ type hostedFile struct {
 }
 
 // resolveHosted finds the new SHA-256 of a download on a host that
-// configuration ties to a GitHub repository. Nothing here is signed, so every
-// source is compared with every other: the notes of the project's releases
-// must name the old address with the pinned sum and the new address with the
-// new one, and the checksum files beside the download and the downloaded file
-// must agree with them. A signature for the file or its checksum files, in
-// either release or beside the download of either version, means no fix,
-// because none can be verified here. So does a checksum file for all
-// downloads in either release, which is not compared.
+// configuration ties to a GitHub repository. Every source is compared with
+// every other: the notes of the project's releases must name the old address
+// with the pinned sum and the new address with the new one, and the checksum
+// files beside the download and the downloaded file must agree with them. If
+// Keys lists keys for the repository, the release must have an OpenPGP
+// signature for each checksum file, every one for them and for the download
+// must verify, and one of the checksum files must name the download. Any other
+// signature for them means no fix: one of another kind, one without keys, one
+// for a checksum file that the host does not have, one on the host, and one
+// that only the old release has. So does a checksum file for all downloads in
+// either release, which is not compared.
 func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string, stale Stale, pin Pin, file hostedFile, releases map[Download]github.Release) (Evidence, error) {
 	previousHost, previousName, err := ParseHosted(pin.Previous)
 	if err != nil {
@@ -263,25 +269,15 @@ func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string
 	if err != nil {
 		return Evidence{}, err
 	}
-	for _, published := range []struct {
-		release  github.Release
-		download Download
-	}{{release, current}, {old, before}} {
-		if combined, found := combinedChecksums(published.release.Assets); found {
-			return Evidence{}, fmt.Errorf("%w: release %s of %s has %s", ErrCombined, published.download.Tag, published.download.Repository, combined)
-		}
-	}
-	if signature, signed := signatureFor(release.Assets, current.Asset); signed {
-		return Evidence{}, fmt.Errorf("the project publishes the signature %s, and %w", signature, ErrHostedSignature)
-	}
-	if signature, signed := signatureFor(old.Assets, before.Asset); signed {
-		return Evidence{}, fmt.Errorf("%w: release %s has no signature for %s, and the release of the old version has %s", ErrSignature, current.Tag, current.Asset, signature)
+	keys, listed := r.keysOf(current.Repository)
+	if err := comparableReleases(release, old, current, before, listed); err != nil {
+		return Evidence{}, err
 	}
 	evidence := Evidence{Pin: pin, Download: current, Host: file.host, Notes: release.URL}
 	if evidence.New, err = NotesSum(release.Body, pin.URL); err != nil {
 		return Evidence{}, err
 	}
-	if evidence.Checksums, err = r.hostedChecksums(ctx, pin.URL, current.Asset, evidence.New); err != nil {
+	if evidence.Checksums, evidence.Keys, err = r.hostedChecksums(ctx, pin.URL, current, evidence.New, release.Assets, keys, listed); err != nil {
 		return Evidence{}, err
 	}
 	if evidence.New == pin.Sum {
@@ -292,7 +288,7 @@ func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string
 		return Evidence{}, err
 	}
 	if signature != "" {
-		return Evidence{}, fmt.Errorf("the project publishes the signature %s, and %w", signature, ErrHostedSignature)
+		return Evidence{}, fmt.Errorf("%w: the host has %s, and only signatures in the release are verified", ErrHostedSignature, signature)
 	}
 	if signature, err = r.hostedSignature(ctx, pin.Previous); err != nil {
 		return Evidence{}, err
@@ -300,42 +296,99 @@ func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string
 	if signature != "" {
 		return Evidence{}, fmt.Errorf("%w: %s has no signature beside it, and the old version has %s", ErrSignature, pin.URL, signature)
 	}
-	actual, err := r.Downloads.Digest(ctx, pin.URL, maxArtifactBytes)
+	actual, verified, err := r.digest(ctx, credentialRepository, current, pin.URL, besideFile(release.Assets, current.Asset), keys)
 	if err != nil {
-		return Evidence{}, fmt.Errorf("download %s: %w", current.Asset, err)
+		return Evidence{}, err
 	}
+	evidence.DownloadKeys = verified
 	if actual != evidence.New {
 		return Evidence{}, fmt.Errorf("%w: %s downloads as %s, the release notes have %s", ErrMismatch, current.Asset, actual, evidence.New)
 	}
 	return evidence, nil
 }
 
+// comparableReleases refuses the releases of a hosted download if they hold a
+// file that would have to be passed over: a checksum file for all downloads, a
+// signature in the new release that cannot be verified, or one in the old
+// release that the new one lacks.
+func comparableReleases(release, old github.Release, current, before Download, listed bool) error {
+	for _, published := range []struct {
+		release  github.Release
+		download Download
+	}{{release, current}, {old, before}} {
+		if combined, found := combinedChecksums(published.release.Assets); found {
+			return fmt.Errorf("%w: release %s of %s has %s", ErrCombined, published.download.Tag, published.download.Repository, combined)
+		}
+	}
+	verifiable := signedNames(current.Asset, openPGPSuffixes)
+	for _, signature := range signaturesFor(release.Assets, current.Asset) {
+		switch {
+		case !listed:
+			return fmt.Errorf("%w: release %s of %s has %s, and fixes.keys lists no keys for %s", ErrHostedSignature, current.Tag, current.Repository, signature, current.Repository)
+		case !slices.Contains(verifiable, signature):
+			return fmt.Errorf("%w: release %s of %s has %s, which is not named like an OpenPGP signature of the download or of its own checksum files", ErrHostedSignature, current.Tag, current.Repository, signature)
+		}
+	}
+	for _, signature := range signaturesFor(old.Assets, before.Asset) {
+		kind, named := strings.CutPrefix(signature, before.Asset)
+		if _, kept := findAsset(release.Assets, current.Asset+kind); !named || !kept {
+			return fmt.Errorf("%w: release %s has no such signature for %s, and the release of the old version has %s", ErrSignature, current.Tag, current.Asset, signature)
+		}
+	}
+	return nil
+}
+
 // hostedChecksums reads the checksum files beside a download. A file the host
-// does not have is passed over, but one must exist, and each must hold the
-// sum that is wanted. It returns the first.
-func (r Resolver) hostedChecksums(ctx context.Context, address, name, want string) (github.Asset, error) {
+// does not have is passed over unless the release signs it, but one must
+// exist, and each must hold the sum that is wanted. With listed keys each must
+// also have an OpenPGP signature in the release, all of them must verify, and
+// one of the files must name the download: a signed sum alone could be the one
+// of an older release. It returns the first file, and the signatures of all.
+func (r Resolver) hostedChecksums(ctx context.Context, address string, download Download, want string, assets []github.Asset, keys Keyring, listed bool) (github.Asset, []KeySignature, error) {
 	var found []github.Asset
+	var verified []KeySignature
+	named := false
 	for _, suffix := range ownSuffixes {
-		content, err := r.Downloads.Fetch(ctx, address+suffix, maxChecksumFileBytes)
+		file, beside := github.Asset{Name: download.Asset + suffix, URL: address + suffix}, besideFile(assets, download.Asset+suffix)
+		content, err := r.Downloads.Fetch(ctx, file.URL, maxChecksumFileBytes)
 		if errors.Is(err, ErrAbsent) {
+			if len(beside.Signatures) > 0 {
+				return github.Asset{}, nil, fmt.Errorf("%w: release %s of %s has %s, and the host has no %s", ErrHostedSignature, download.Tag, download.Repository, beside.Signatures[0].Name, file.Name)
+			}
 			continue
 		}
 		if err != nil {
-			return github.Asset{}, fmt.Errorf("download %s%s: %w", name, suffix, err)
+			return github.Asset{}, nil, fmt.Errorf("download %s: %w", file.Name, err)
 		}
-		listed, err := SumFor(content, name, true)
+		if listed {
+			signatures, err := r.verifyKeys(ctx, content, beside, keys)
+			if err != nil {
+				return github.Asset{}, nil, err
+			}
+			if len(signatures) == 0 {
+				return github.Asset{}, nil, lacksOpenPGP(download, file)
+			}
+			verified = append(verified, signatures...)
+		}
+		sum, err := SumFor(content, download.Asset, true)
 		if err != nil {
-			return github.Asset{}, err
+			return github.Asset{}, nil, err
 		}
-		if listed != want {
-			return github.Asset{}, fmt.Errorf("%w: %s%s has %s, the release notes %s", ErrMismatch, name, suffix, listed, want)
+		if sum != want {
+			return github.Asset{}, nil, fmt.Errorf("%w: %s has %s, the release notes %s", ErrMismatch, file.Name, sum, want)
 		}
-		found = append(found, github.Asset{Name: name + suffix, URL: address + suffix})
+		if _, err := SumFor(content, download.Asset, false); err == nil {
+			named = true
+		}
+		found = append(found, file)
 	}
 	if len(found) == 0 {
-		return github.Asset{}, fmt.Errorf("%w beside %s", ErrNoChecksums, address)
+		return github.Asset{}, nil, fmt.Errorf("%w beside %s", ErrNoChecksums, address)
 	}
-	return found[0], nil
+	if listed && !named {
+		return github.Asset{}, nil, fmt.Errorf("%w: no signed checksum file beside %s names %s, so the signed sum could be the one of another release", ErrSignature, address, download.Asset)
+	}
+	return found[0], verified, nil
 }
 
 // hostedSignature looks beside a download for a signature of it or of one of
@@ -343,7 +396,7 @@ func (r Resolver) hostedChecksums(ctx context.Context, address, name, want strin
 // it finds. A file the host does not have is passed over, and any other
 // failure is an error.
 func (r Resolver) hostedSignature(ctx context.Context, address string) (string, error) {
-	for _, target := range signedNames(address) {
+	for _, target := range signedNames(address, signatureSuffixes) {
 		_, err := r.Downloads.Fetch(ctx, target, maxBundleBytes)
 		if errors.Is(err, ErrAbsent) {
 			continue
@@ -356,33 +409,38 @@ func (r Resolver) hostedSignature(ctx context.Context, address string) (string, 
 	return "", nil
 }
 
-func signedNames(name string) []string {
+func signedNames(name string, suffixes []string) []string {
 	var names []string
 	for _, target := range append([]string{""}, ownSuffixes...) {
-		for _, suffix := range signatureSuffixes {
+		for _, suffix := range suffixes {
 			names = append(names, name+target+suffix)
 		}
 	}
 	return names
 }
 
-// signatureFor finds a file of a release that signs a download, one of its
+// signaturesFor lists the files of a release that sign a download, one of its
 // checksum files or a checksum file for all downloads, whatever the kind of
-// signature.
-func signatureFor(assets []github.Asset, name string) (string, bool) {
-	signed := signedNames(name)
+// signature and the capitals in its name.
+func signaturesFor(assets []github.Asset, name string) []string {
+	signed := signedNames(name, signatureSuffixes)
+	var found []string
 	for _, asset := range assets {
 		lower := strings.ToLower(asset.Name)
-		for _, suffix := range signatureSuffixes {
-			if strings.HasSuffix(lower, suffix) && hasSuffix(strings.TrimSuffix(lower, suffix), combinedSuffixes) {
-				return asset.Name, true
-			}
-		}
-		if slices.ContainsFunc(signed, func(candidate string) bool { return strings.EqualFold(asset.Name, candidate) }) {
-			return asset.Name, true
+		signsAll := slices.ContainsFunc(signatureSuffixes, func(suffix string) bool {
+			target, cut := strings.CutSuffix(lower, suffix)
+			return cut && hasSuffix(target, combinedSuffixes)
+		})
+		if signsAll || slices.ContainsFunc(signed, func(candidate string) bool { return strings.EqualFold(asset.Name, candidate) }) {
+			found = append(found, asset.Name)
 		}
 	}
-	return "", false
+	return found
+}
+
+func (r Resolver) keysOf(repository string) (Keyring, bool) {
+	keys, listed := r.Keys[strings.ToLower(repository)]
+	return keys, listed
 }
 
 func combinedChecksums(assets []github.Asset) (string, bool) {

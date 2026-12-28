@@ -42,8 +42,9 @@ var (
 	// ErrUnverifiable means that the checksum file is signed in a way peephole
 	// cannot check, or with keys that the configuration does not list.
 	ErrUnverifiable = errors.New("the checksum file has a signature peephole cannot verify")
-	// ErrHostedSignature means that the project signs a download outside GitHub.
-	ErrHostedSignature = errors.New("no signature is verified for a download outside GitHub")
+	// ErrHostedSignature means that a download outside GitHub has a signature
+	// peephole cannot check, or one without keys that the configuration lists.
+	ErrHostedSignature = errors.New("the download outside GitHub has a signature peephole cannot verify")
 	// ErrCombined means that a release of a project with a download host has a
 	// checksum file for all its downloads.
 	ErrCombined = errors.New("a checksum file for all downloads is not compared for a download outside GitHub")

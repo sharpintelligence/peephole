@@ -25,6 +25,7 @@ const mergedInto = "base"
 type publishers struct {
 	releases map[string]string
 	objects  map[string]string
+	gone     bool
 	asked    []string
 }
 
@@ -53,6 +54,9 @@ func (p *publishers) Blob(context.Context, string, string) ([]byte, error) {
 
 func (p *publishers) Repository(_ context.Context, _, name string) (github.Repository, error) {
 	p.asked = append(p.asked, name)
+	if p.gone {
+		return github.Repository{}, github.ErrNotFound
+	}
 	return github.Repository{FullName: name, Public: true}, nil
 }
 
@@ -165,5 +169,33 @@ func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 				t.Errorf("the comment does not say %q: %s", test.comment, text)
 			}
 		})
+	}
+}
+
+// TestANameThatWasGoneInBetweenIsStillKnown has a repository without a number
+// between the two numbers, so only what the first poll recorded shows that the
+// name changed hands.
+func TestANameThatWasGoneInBetweenIsStillKnown(t *testing.T) {
+	t.Parallel()
+
+	f, modules := withModules(t, modulePolicy)
+	modules.result.Updates[0].Package = "github.com/acme/lib"
+	sources := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
+	f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+	f.soaked(t)
+	for _, poll := range []struct {
+		number   int64
+		outcome  policy.Outcome
+		code     string
+		replaced bool
+	}{{7, policy.Hold, "verdict-missing", false}, {0, policy.NeedsPerson, "review-impossible", false}, {8, policy.NeedsPerson, "repository-replaced", true}} {
+		f.releases.release.RepositoryID, sources.gone = poll.number, poll.number == 0
+		if err := controller.New(f.options).Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		got := f.latest(t)
+		if got.outcome != poll.outcome || !strings.Contains(got.codes, poll.code) || strings.Contains(got.codes, "repository-replaced") != poll.replaced {
+			t.Errorf("with the number %d the decision = %+v, want %s because of %s", poll.number, got, poll.outcome, poll.code)
+		}
 	}
 }

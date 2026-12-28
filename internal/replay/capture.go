@@ -524,10 +524,13 @@ func (r *recorder) Resolve(ctx context.Context, update facts.Update, maxAge time
 		r.failures = append(r.failures, err)
 		return release, err
 	}
+	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Datasource == facts.PyPI {
+		if release.Content == facts.ContentDiffers {
+			r.gap("the files pypi.org states for %s are not those the lock file names, and it does not say whether they were then; if they were, add them and the list of versions to %s", name, PyPIName)
+		}
 		return release, nil
 	}
-	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if release.Content == facts.ContentDiffers {
 		r.gap("%s serves something else today than the change pins, and when that began is not known; add what it served then and when", name)
 	}

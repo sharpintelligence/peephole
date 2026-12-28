@@ -374,6 +374,7 @@ pypi.org does not date everything, and `gaps` says so:
 | --- | --- |
 | Since when a vulnerability is known | The list of today |
 | Since when a release or a file is yanked | Not yanked. Set `yanked` if it was so then. |
+| Whether a file that the lock file names and pypi.org does not state was there | A mismatch. If it was there, add the file to `releases/`, and the list of versions to `index/` with the answers about the later versions it names. |
 | When a later version without any file was there | Nothing. Add it to the list of versions and to `releases/` if it was there. |
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.

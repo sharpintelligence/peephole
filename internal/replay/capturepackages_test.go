@@ -26,6 +26,7 @@ const (
 	followerFile  = globAnswers + globFollower + ".json"
 	yankedToday   = glob + " " + globVersion + " or one of its files is yanked today"
 	undatedLater  = "pypi.org lists " + glob + " " + globFollower + " and does not say when a file of it was uploaded"
+	otherFiles    = "the files pypi.org states for " + glob + " " + globVersion + " are not those the lock file names"
 	unlistedFlaws = "the known vulnerabilities of " + glob + " " + globVersion + " are not recorded"
 )
 
@@ -96,6 +97,9 @@ func TestCaptureRecordsWhatPyPISays(t *testing.T) {
 			files[1].Yanked = true
 			index.Publish(glob, globVersion, pypitest.Release{Files: files})
 		}, released, []string{yankedToday}, unread},
+		"a file that is gone today": {func(index *pypitest.Index) {
+			index.Publish(glob, globVersion, pypitest.Release{Files: globFiles(globVersion, globReleased)[:1]})
+		}, released[:2], []string{otherFiles}, []policy.Code{policy.ContentMismatch, policy.Soaking}},
 		"a known vulnerability": {func(index *pypitest.Index) {
 			index.Publish(glob, globVersion, pypitest.Release{Files: globFiles(globVersion, globReleased), Vulnerabilities: []pypitest.Vulnerability{{ID: "PYSEC-2026-1"}, {ID: "PYSEC-2026-2", Withdrawn: "2026-04-01T00:00:00Z"}}})
 		}, released, nil, []policy.Code{policy.AdvisoryIntroduced}},

@@ -143,7 +143,7 @@ var compiledChecks = []compiledCheck{
 	{ReleaseMissing, Hold, releasesThat(missing)},
 	{ReleaseWithdrawn, Hold, releasesThat(withdrawn)},
 	{ReleaseSuperseded, Hold, examination.superseded},
-	{ContentMismatch, NeedsPerson, releasesThat(contentDiffers)},
+	{ContentMismatch, NeedsPerson, examination.contentDiffers},
 	{ContentUnverified, NeedsPerson, releasesThat(contentUnverified)},
 	{ContentGone, Hold, releasesThat(contentGone)},
 	{TagWentBack, Hold, releasesThat(tagWentBack)},
@@ -493,16 +493,26 @@ func withdrawn(release facts.Release) (string, bool) {
 }
 
 // contentDiffers also refuses a lock file that names anything but the files of
-// the release, because these are what is downloaded.
-func contentDiffers(release facts.Release) (string, bool) {
-	if release.Lock == facts.ContentDiffers {
-		return "mise.lock names an address or a checksum that the release does not have: " + safetext.Line(release.LockProblem, lockProblemLimit), true
+// the release, because these are what is downloaded. It also says that peephole
+// never saw the pinned content. Of a package of pypi.org it does not know that,
+// because it remembers the version and not what each lock file says about the
+// files.
+func (e examination) contentDiffers() []string {
+	var found []string
+	for _, update := range e.snapshot.Updates {
+		release := update.Release
+		switch {
+		case release.Lock == facts.ContentDiffers:
+			found = append(found, describe(update)+": mise.lock names an address or a checksum that the release does not have: "+safetext.Line(release.LockProblem, lockProblemLimit))
+		case release.Content == facts.ContentDiffers:
+			text := describe(update) + ": the pinned content is not what the registry serves for this version"
+			if !release.OtherContent && update.Datasource != facts.PyPI {
+				text += ", and peephole never saw it there"
+			}
+			found = append(found, text)
+		}
 	}
-	text := "the pinned content is not what the registry serves for this version"
-	if !release.OtherContent {
-		text += ", and peephole never saw it there"
-	}
-	return text, release.Content == facts.ContentDiffers
+	return found
 }
 
 func contentUnverified(release facts.Release) (string, bool) {

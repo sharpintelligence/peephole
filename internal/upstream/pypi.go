@@ -39,7 +39,8 @@ func (r *Resolver) WithPackages(client *pypi.Client) *Resolver {
 // starts at the latest upload of a named file, by the clock of pypi.org. A
 // later version of the same line that was first uploaded soon after this one
 // was replaces it. A later version that pypi.org lists and cannot be asked
-// about, or that has no file, fails the lookup: it is asked about again.
+// about, or that has no file, fails the lookup: it is asked about again. Files
+// says which of the named files pypi.org states.
 func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (facts.Release, error) {
 	release := facts.Release{Source: pypi.PageOf(update.Package, update.NewVersion)}
 	published, err := r.packages.Release(ctx, update.Package, update.NewVersion)
@@ -53,6 +54,7 @@ func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (fact
 		release.Content = facts.ContentUnverified
 		return release, nil
 	}
+	release.NotServed, release.Files = len(published.Files) == 0, map[string]bool{}
 	var stated []uvlock.File
 	var latest time.Time
 	if published.Yanked {
@@ -60,6 +62,7 @@ func (r *Resolver) pythonPackage(ctx context.Context, update facts.Update) (fact
 	}
 	for _, address := range update.LockedFiles {
 		file, found := fileAt(published.Files, address)
+		release.Files[address] = found
 		if !found {
 			continue
 		}

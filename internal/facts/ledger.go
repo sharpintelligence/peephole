@@ -5,6 +5,12 @@ import "time"
 // VersionMissing stands in a ledger for the content of a version the registry did not have.
 const VersionMissing = "missing"
 
+// VersionPublished stands in a ledger for the content of a version of a
+// package on pypi.org, and for that of each of its files. Lock files name
+// different files of one version, so what one of them names is not the content
+// of the version.
+const VersionPublished = "published"
+
 // LedgerEntry is what a registry was seen to serve for one version, and when
 // for the first and the last time. PushedAt is the latest push it reported.
 // ReturnedAt is the first time it served this content after it last did not

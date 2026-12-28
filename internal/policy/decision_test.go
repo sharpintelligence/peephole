@@ -815,14 +815,14 @@ func TestPackagesALockFileMoves(t *testing.T) {
 		{"files that pypi.org does not state", lockRule, release(func(r *facts.Release) {
 			r.Content, r.UploadedAt, r.FirstSeenAt = facts.ContentDiffers, nil, time.Time{}
 		}), policy.NeedsPerson, []string{
-			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version, and peephole never saw it there",
+			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version",
 			"soaking (hold): " + name + ": starts when the registry serves this content",
 		}},
 		{"a version that pypi.org does not have", lockRule, release(func(r *facts.Release) {
 			*r = facts.Release{Availability: facts.Missing, Content: facts.ContentDiffers, CheckedAt: now}
 		}), policy.NeedsPerson, []string{
 			"release-missing (hold): " + name + ": the registry does not have this version",
-			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version, and peephole never saw it there",
+			"content-mismatch (needs-person): " + name + ": the pinned content is not what the registry serves for this version",
 			"soaking (hold): " + name + ": starts when the registry serves this content",
 		}},
 		{"pypi.org did not answer", lockRule, release(func(r *facts.Release) {

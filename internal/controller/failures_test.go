@@ -48,6 +48,13 @@ func (f *faultyStore) Acquire(ctx context.Context, name, owner string, duration 
 	return f.Store.Acquire(ctx, name, owner, duration)
 }
 
+func (f *faultyStore) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
+	if err := f.outcome("observe"); err != nil {
+		return err
+	}
+	return f.Store.Observe(ctx, update, answer)
+}
+
 func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	if err := f.outcome("sightings"); err != nil {
 		return facts.Sightings{}, err
@@ -60,6 +67,13 @@ func (f *faultyStore) StillGone(ctx context.Context, update facts.Update) (bool,
 		return false, err
 	}
 	return f.Store.StillGone(ctx, update)
+}
+
+func (f *faultyStore) FilesReturnedAt(ctx context.Context, update facts.Update) (time.Time, error) {
+	if err := f.outcome("files returned"); err != nil {
+		return time.Time{}, err
+	}
+	return f.Store.FilesReturnedAt(ctx, update)
 }
 
 func (f *faultyStore) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {

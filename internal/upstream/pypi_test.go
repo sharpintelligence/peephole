@@ -2,6 +2,7 @@ package upstream_test
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -199,6 +200,9 @@ func TestPackagesOfPyPI(t *testing.T) {
 			if want, _ := time.Parse(time.RFC3339Nano, test.uploaded); !release.UploadedAt.Equal(want) {
 				t.Errorf("uploaded at %s, want %s", release.UploadedAt, want)
 			}
+			if release.NotServed || slices.ContainsFunc(update.LockedFiles, func(address string) bool { return !release.Files[address] }) {
+				t.Errorf("confirmed without a file: %v", release.Files)
+			}
 			if release.ServedDigest != update.NewDigest {
 				t.Errorf("served %s for the pinned %s", release.ServedDigest, update.NewDigest)
 			}
@@ -274,5 +278,44 @@ func TestPackagesAreUnsupportedWithoutAClient(t *testing.T) {
 	resolver := upstream.New(index.Client(), upstream.DockerHub, func() time.Time { return now })
 	if got := describe(resolver.Resolve(t.Context(), update, upstream.MergeAnswerAge)); got != unsupported || len(index.Requests()) != 0 {
 		t.Errorf("outcome = %+v", got)
+	}
+}
+
+// TestTheResolverSaysWhichNamedFilesPyPIStates also has a later version that
+// cannot be asked about, which fails the lookup after the files were compared.
+func TestTheResolverSaysWhichNamedFilesPyPIStates(t *testing.T) {
+	t.Parallel()
+
+	source, wheel, late := lockedFiles()
+	for name, test := range map[string]struct {
+		stated    []pypitest.File
+		down      bool
+		files     []bool
+		notServed bool
+	}{
+		"both":                       {[]pypitest.File{source, wheel, late}, false, []bool{true, true}, false},
+		"both, then a failed lookup": {[]pypitest.File{source, wheel}, true, []bool{true, true}, false},
+		"only the source archive":    {[]pypitest.File{source, late}, false, []bool{true, false}, false},
+		"the wheel twice":            {[]pypitest.File{source, wheel, wheel}, false, []bool{true, false}, false},
+		"only another file":          {[]pypitest.File{late}, false, []bool{false, false}, false},
+		"no file at all":             {nil, false, []bool{false, false}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			index, resolver, update := packageIndex(t)
+			index.Publish(lockedPackage, lockedRelease, pypitest.Release{Files: test.stated})
+			if test.down {
+				index.Answer(lockedVersions, http.StatusBadGateway, "")
+			}
+			release, err := resolver.Resolve(t.Context(), update, upstream.MergeAnswerAge)
+			if (err != nil) != test.down {
+				t.Fatal(err)
+			}
+			want := map[string]bool{update.LockedFiles[0]: test.files[0], update.LockedFiles[1]: test.files[1]}
+			if !maps.Equal(release.Files, want) || release.NotServed != test.notServed {
+				t.Errorf("files = %v, want %v, not served = %t", release.Files, want, release.NotServed)
+			}
+		})
 	}
 }

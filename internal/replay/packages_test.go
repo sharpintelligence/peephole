@@ -19,6 +19,7 @@ import (
 const (
 	packageCase     = "package-patch"
 	youngPackage    = "package-patch-young"
+	returnedPackage = "package-gone-and-back"
 	replacedPackage = "package-replaced-within-hours"
 	otherIndexCase  = "package-from-another-index"
 	glob            = "acme-example-glob"
@@ -86,7 +87,9 @@ func TestLoadRefusesAnswersThatPyPIDoesNotGiveOrThatAreFromLater(t *testing.T) {
 		"version that is no plain number":    {packageCase, change{file: globAnswers + "3.4.1rc1.json", replacement: emptyAnswer}, "3.4.1rc1.json: does not belong to a case"},
 		"name in another spelling":           {packageCase, change{file: "pypi/index/Acme_Example.Glob.json", replacement: emptyAnswer}, "Acme_Example.Glob.json: does not belong to a case"},
 		"list of versions in a directory":    {packageCase, change{file: "pypi/index/" + glob + "/versions.json", replacement: emptyAnswer}, "versions.json: does not belong to a case"},
-		"package that says what it serves":   {packageCase, change{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + ", version: 3.4.1, availability: available}"}, glob + " is a package of pypi.org, so only package, version, digest and sightings can be set; the files in pypi say the rest"},
+		"package that says what it serves":   {packageCase, change{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + ", version: 3.4.1, availability: available}"}, glob + " is a package of pypi.org, so only package, version and sightings can be set; the files in pypi say the rest"},
+		"package with a digest":              {packageCase, change{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + ", version: 3.4.1, digest: published}"}, glob + " cannot have a digest"},
+		"package seen with a digest":         {packageCase, change{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + ", version: 3.4.1, sightings: [{digest: 'sha256:a', first_seen_at: 2026-05-02T00:00:00Z, last_seen_at: 2026-05-03T00:00:00Z}]}"}, "its sightings need published or missing as digest"},
 		"package without a version":          {packageCase, change{replay.CaseName, "releases: []", "releases:\n  - {datasource: pypi, package: " + glob + "}"}, "a package of pypi.org needs package and version"},
 		"answers for a change of no lock":    {plainCase, change{file: globVersions, replacement: emptyAnswer}, "pypi is only for a change of a uv.lock file"},
 		"answers for a change of Go modules": {moduleCase, change{file: globVersions, replacement: emptyAnswer}, "pypi is only for a change of a uv.lock file"},
@@ -134,6 +137,40 @@ func TestAnAnswerMayNameItsPackageAsThePublisherWritesIt(t *testing.T) {
 	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
 	if !rehearsal.CodeAsExpected() || rehearsal.CodeOutcome() != policy.NeedsPerson {
 		t.Errorf("outcome = %s for %v", rehearsal.CodeOutcome(), rehearsal.Codes())
+	}
+}
+
+// TestAPackageThatWasGoneSoaksFromItsReturn changes when the version was
+// missing and when it was back.
+func TestAPackageThatWasGoneSoaksFromItsReturn(t *testing.T) {
+	t.Parallel()
+
+	const (
+		back    = ", returned_at: 2026-05-19T08:00:00Z"
+		missing = "first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z"
+	)
+	passed, held := []policy.Code{policy.ReviewImpossible}, []policy.Code{policy.ReviewImpossible, policy.Soaking}
+	for name, test := range map[string]struct {
+		back, missing string
+		want          []policy.Code
+	}{
+		"back a day ago":        {back, missing, held},
+		"back at no time":       {"", missing, held},
+		"back a soak ago":       {", returned_at: 2026-05-12T09:00:00Z", "first_seen_at: 2026-05-11T08:00:00Z, last_seen_at: 2026-05-12T08:00:00Z", passed},
+		"missing before it all": {"", "first_seen_at: 2026-05-09T08:00:00Z, last_seen_at: 2026-05-09T08:00:00Z", passed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, returnedPackage)
+			path := filepath.Join(directory, replay.CaseName)
+			edit(t, path, back, test.back)
+			edit(t, path, missing, test.missing)
+			rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) {
+				t.Errorf("codes = %v, want %v", codes, test.want)
+			}
+		})
 	}
 }
 

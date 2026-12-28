@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible, soaking]
+  why: >-
+    pypi.org received the files months ago, and peephole saw the version ten days ago. Two days later
+    pypi.org did not have it, and it stayed away for six days. It is back with the same files since
+    yesterday. Nobody can upload a deleted file again, so pypi.org took the release away and gave it
+    back, and the soak counts from the first time peephole saw it again.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 348
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 70f0bf9512f8aea78c4c9369312727f2f6d5ce9f}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 70f0bf9512f8aea78c4c9369312727f2f6d5ce9f, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 70f0bf9512f8aea78c4c9369312727f2f6d5ce9f, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: pypi
+    package: acme-example-glob
+    version: 3.4.1
+    sightings:
+      - {digest: published, first_seen_at: 2026-05-10T10:00:00Z, last_seen_at: 2026-05-20T06:00:00Z, returned_at: 2026-05-19T08:00:00Z}
+      - {digest: missing, first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z}

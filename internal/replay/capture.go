@@ -706,6 +706,11 @@ func (r *recorder) StillGone(context.Context, facts.Update) (bool, error) {
 	return false, nil
 }
 
+// FilesReturnedAt implements controller.Ledger. A capture knows of no gap.
+func (r *recorder) FilesReturnedAt(context.Context, facts.Update) (time.Time, error) {
+	return time.Time{}, nil
+}
+
 // Sightings answers like the replay will.
 func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	ledger := r.sofar()

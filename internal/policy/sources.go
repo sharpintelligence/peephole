@@ -178,21 +178,22 @@ func (p *Policy) ReleaseRepository(update facts.Update) (string, bool) {
 }
 
 // ReleaseSourcesDigest identifies the lists that name the sources of images,
-// of the tools that actions install, of the tools of mise.toml, of Go modules
-// and of packages of pypi.org, so that reviews made with other lists can be told
+// of the tools that actions install, of the tools of mise.toml, of the tools
+// that a Dockerfile downloads, of Go modules and of packages of pypi.org, so that reviews made with other lists can be told
 // apart. A list that a policy does not have leaves its digest as it was before
 // peephole knew that list. A release_tag that is left out of an entry for a
 // module is not the same as v{version} written out.
 func (p *Policy) ReleaseSourcesDigest() (string, error) {
 	var lists any = p.ReleaseSources
-	if inputs, tools, packages := p.Tools(), p.ToolsOfMise(), p.packageSources(); len(inputs)+len(tools)+len(p.ModuleSources)+len(packages) > 0 {
+	if tools, packages := p.releasedTools(), p.packageSources(); len(tools)+len(p.ModuleSources)+len(packages) > 0 {
 		lists = struct {
 			ReleaseSources []ReleaseSource `json:"release_sources"`
 			ToolInputs     []ToolInput     `json:"tool_inputs"`
 			MiseTools      []MiseTool      `json:"mise_tools,omitempty"`
+			DockerfileArgs []DockerfileArg `json:"dockerfile_args,omitempty"`
 			ModuleSources  []ModuleSource  `json:"module_sources,omitempty"`
 			PackageSources []PackageSource `json:"package_sources,omitempty"`
-		}{p.ReleaseSources, inputs, tools, p.ModuleSources, packages}
+		}{p.ReleaseSources, p.Tools(), p.ToolsOfMise(), p.ArgumentsOfDockerfiles(), p.ModuleSources, packages}
 	}
 	encoded, err := json.Marshal(lists)
 	if err != nil {

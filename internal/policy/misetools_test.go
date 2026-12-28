@@ -39,7 +39,7 @@ func TestExactReasonsForToolsOfMise(t *testing.T) {
 	t.Parallel()
 
 	const (
-		noPlace = "evidence-missing (hold): " + miseSaid + ": there is no input of an action or entry of a lock file that names the version"
+		noPlace = "evidence-missing (hold): " + miseSaid + ": there is no input of an action, entry of a lock file or argument of a Dockerfile that names the version"
 		differs = "the checksum for linux-x64 is not the one that GitHub states for the file"
 	)
 	for name, test := range map[string]struct {
@@ -51,7 +51,7 @@ func TestExactReasonsForToolsOfMise(t *testing.T) {
 			s.Updates[0].Release.Lock, s.Updates[0].Release.LockProblem = facts.ContentDiffers, differs
 		}, []string{"content-mismatch (needs-person): " + miseSaid + ": mise.lock names an address or a checksum that the release does not have: " + differs}},
 		"the lock file was not compared": {func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, []string{
-			"evidence-missing (hold): " + miseSaid + ": there is no comparison of the lock file with the files of the release",
+			"evidence-missing (hold): " + miseSaid + ": there is no comparison of the locked addresses and checksums with the files of the release",
 		}},
 		"nothing is locked": {func(s *facts.Snapshot) { s.Updates[0].LockedArtifacts = nil }, []string{noPlace}},
 		"another manager":   {func(s *facts.Snapshot) { s.Updates[0].Tool.Manager = "other" }, []string{noPlace}},
@@ -97,7 +97,7 @@ func TestExactReasonsForAToolInAnInputAndInMise(t *testing.T) {
 
 	const (
 		said     = miseSaid + " and is passed to acme/setup-tool as tool-version"
-		noPlace  = "evidence-missing (hold): " + said + ": there is no input of an action or entry of a lock file that names the version"
+		noPlace  = "evidence-missing (hold): " + said + ": there is no input of an action, entry of a lock file or argument of a Dockerfile that names the version"
 		workflow = `".github/workflows/*"`
 		files    = `"**/mise.toml", "**/mise.lock"`
 		all      = workflow + ", " + files
@@ -118,7 +118,7 @@ func TestExactReasonsForAToolInAnInputAndInMise(t *testing.T) {
 		"no line of the input is known":  {all, func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, []string{noPlace}, false},
 		"nothing is locked":              {all, func(s *facts.Snapshot) { s.Updates[0].LockedArtifacts = nil }, []string{noPlace}, false},
 		"another manager":                {all, func(s *facts.Snapshot) { s.Updates[0].Tool.Manager = "other" }, []string{noPlace}, false},
-		"the lock file was not compared": {all, func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, []string{"evidence-missing (hold): " + said + ": there is no comparison of the lock file with the files of the release"}, false},
+		"the lock file was not compared": {all, func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, []string{"evidence-missing (hold): " + said + ": there is no comparison of the locked addresses and checksums with the files of the release"}, false},
 		"the lock file names something else": {all, func(s *facts.Snapshot) {
 			s.Updates[0].Release.Lock, s.Updates[0].Release.LockProblem = facts.ContentDiffers, differs
 		}, []string{"content-mismatch (needs-person): " + said + ": mise.lock names an address or a checksum that the release does not have: " + differs}, false},

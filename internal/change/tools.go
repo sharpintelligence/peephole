@@ -120,12 +120,13 @@ func sameInputTwice(inputs *yaml.Node, input string) bool {
 
 // OneTargetForATool takes back every update of a tool that the change moves in
 // more than one way: to two versions, from two versions, through two different
-// inputs, or under two names of mise.toml. Each of them would be asked about
-// alone, and one answer would be taken for all. Their lines then need a person,
-// or their files where no line of a workflow is known. One input and mise.toml
-// that move a tool between the same two versions are one way, and become one
-// update with the evidence of both. Unexpected lines stay on the list, and any
-// of them needs a person whether updates are joined or not.
+// inputs, under two names of mise.toml, or through two arguments or two
+// Dockerfiles. Each of them would be asked about alone, and one answer would be
+// taken for all. Their lines then need a person, or their files where no line
+// of a workflow is known. One input, mise.toml and one argument, or two of the
+// three, that move a tool between the same two versions are one way, and become
+// one update with the evidence of each. Unexpected lines stay on the list, and
+// any of them needs a person whether updates are joined or not.
 func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts.Update, []facts.Line) {
 	moves := map[string][]facts.Update{}
 	for _, update := range updates {
@@ -155,11 +156,12 @@ func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts
 			placed[name] = true
 			continue
 		}
-		if len(update.Uses) == 0 {
-			for _, file := range update.Files {
-				unexpected = append(unexpected, facts.Line{Path: file, Text: fmt.Sprintf(
-					"%s goes from %s to %s here, and this change moves it in another way elsewhere", update.Package, update.OldVersion, update.NewVersion)})
+		for _, file := range update.Files {
+			if slices.ContainsFunc(update.Uses, func(use facts.ActionUse) bool { return use.Path == file }) {
+				continue
 			}
+			unexpected = append(unexpected, facts.Line{Path: file, Text: fmt.Sprintf(
+				"%s goes from %s to %s here, and this change moves it in another way elsewhere", update.Package, update.OldVersion, update.NewVersion)})
 		}
 		for _, use := range update.Uses {
 			unexpected = append(unexpected, facts.Line{Path: use.Path, Text: fmt.Sprintf(
@@ -169,33 +171,58 @@ func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts
 	return kept, unexpected
 }
 
-// sameTarget joins the update of one input with that of mise.toml. Everything
-// that both say about the tool must be the same, apart from a v in front of the
-// versions, so that nothing has to be chosen. The versions of mise.toml are
-// kept: they do not depend on how a workflow writes them.
+// sameTarget joins updates that move a tool in different kinds of place: an
+// input, an argument of a Dockerfile and mise.toml. Everything that they say
+// about the tool must be the same, apart from a v in front of the versions, so
+// that nothing has to be chosen. The versions are written without it, as in
+// mise.toml and in the Dockerfile: they do not depend on how a workflow writes
+// them.
 func sameTarget(moves []facts.Update) (facts.Update, bool) {
-	const places = 2
-	if len(moves) != places || moves[0].Tool == nil || moves[1].Tool == nil {
+	if len(moves) < 2 || slices.ContainsFunc(moves, func(move facts.Update) bool { return move.Tool == nil }) {
 		return facts.Update{}, false
 	}
-	input, managed := moves[0], moves[1]
-	if input.Tool.Managed() {
-		input, managed = managed, input
+	moves = slices.SortedStableFunc(slices.Values(moves), func(first, second facts.Update) int { return placeOrder(first) - placeOrder(second) })
+	one := moves[0]
+	tool := *one.Tool
+	one.OldVersion, one.NewVersion = facts.ToolVersion(one.OldVersion), facts.ToolVersion(one.NewVersion)
+	one.Files, one.Uses, one.LockedArtifacts = slices.Clone(one.Files), slices.Clone(one.Uses), slices.Clone(one.LockedArtifacts)
+	for _, move := range moves[1:] {
+		if !sayTheSame(moves[0], move) || tool.Passed() && move.Tool.Passed() || tool.Built() && move.Tool.Built() || tool.Managed() && move.Tool.Managed() {
+			return facts.Update{}, false
+		}
+		if move.Tool.Passed() {
+			tool.Action, tool.Input = move.Tool.Action, move.Tool.Input
+		}
+		if move.Tool.Built() {
+			tool.Argument = move.Tool.Argument
+		}
+		if move.Tool.Managed() {
+			tool.Manager, tool.Name = move.Tool.Manager, move.Tool.Name
+		}
+		one.Files = append(one.Files, move.Files...)
+		one.Uses = append(one.Uses, move.Uses...)
+		one.LockedArtifacts = append(one.LockedArtifacts, move.LockedArtifacts...)
 	}
-	if input.Tool.Managed() || !input.Tool.Passed() || !managed.Tool.Managed() || managed.Tool.Passed() || !sayTheSame(input, managed) {
-		return facts.Update{}, false
-	}
-	tool := *managed.Tool
-	tool.Action, tool.Input = input.Tool.Action, input.Tool.Input
-	one := managed
-	one.Tool, one.Uses, one.Files = &tool, input.Uses, slices.Concat(input.Files, managed.Files)
+	one.Tool = &tool
 	return one, true
 }
 
-func sayTheSame(input, managed facts.Update) bool {
-	return input.Package == managed.Package && input.Registry == managed.Registry && input.Kind == managed.Kind &&
-		facts.ToolVersion(input.OldVersion) == facts.ToolVersion(managed.OldVersion) &&
-		facts.ToolVersion(input.NewVersion) == facts.ToolVersion(managed.NewVersion) &&
-		input.OldDigest == managed.OldDigest && input.NewDigest == managed.NewDigest &&
-		input.Tool.ReleaseTag == managed.Tool.ReleaseTag && slices.Equal(input.Tool.AdvisoryPackages, managed.Tool.AdvisoryPackages)
+// placeOrder puts the workflow first, then the Dockerfile, then mise.toml.
+func placeOrder(update facts.Update) int {
+	switch {
+	case update.Tool.Passed():
+		return 0
+	case update.Tool.Built():
+		return 1
+	default:
+		return 2
+	}
+}
+
+func sayTheSame(first, second facts.Update) bool {
+	return first.Package == second.Package && first.Registry == second.Registry && first.Kind == second.Kind &&
+		facts.ToolVersion(first.OldVersion) == facts.ToolVersion(second.OldVersion) &&
+		facts.ToolVersion(first.NewVersion) == facts.ToolVersion(second.NewVersion) &&
+		first.OldDigest == second.OldDigest && first.NewDigest == second.NewDigest &&
+		first.Tool.ReleaseTag == second.Tool.ReleaseTag && slices.Equal(first.Tool.AdvisoryPackages, second.Tool.AdvisoryPackages)
 }

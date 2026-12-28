@@ -503,7 +503,7 @@ func (e examination) contentDiffers() []string {
 		release := update.Release
 		switch {
 		case release.Lock == facts.ContentDiffers:
-			found = append(found, describe(update)+": mise.lock names an address or a checksum that the release does not have: "+safetext.Line(release.LockProblem, lockProblemLimit))
+			found = append(found, describe(update)+": "+update.LockedBy()+" names an address or a checksum that the release does not have: "+safetext.Line(release.LockProblem, lockProblemLimit))
 		case release.Content == facts.ContentDiffers:
 			text := describe(update) + ": the pinned content is not what the registry serves for this version"
 			if !release.OtherContent && update.Datasource != facts.PyPI {
@@ -568,20 +568,29 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 
 // describe names an update. An action that no file of the repository names is
 // told apart by the action that pins it inside, and the version of a tool by
-// the input that carries it, by its name in mise.toml or by both.
+// every place that carries it: its name in mise.toml, an argument of a
+// Dockerfile or the input of an action.
 func describe(update facts.Update) string {
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Inside != nil {
 		name += " inside " + update.Inside.Action
 	}
-	switch {
-	case update.Tool == nil:
-	case update.Tool.Managed() && update.Tool.Passed():
-		name += fmt.Sprintf(", which is %s in %s and is passed to %s as %s", update.Tool.Name, facts.MiseConfig, update.Tool.Action, update.Tool.Input)
-	case update.Tool.Managed():
-		name += fmt.Sprintf(", which is %s in %s", update.Tool.Name, facts.MiseConfig)
-	default:
-		name += fmt.Sprintf(", passed to %s as %s", update.Tool.Action, update.Tool.Input)
+	if update.Tool == nil {
+		return name
 	}
-	return name
+	var places []string
+	if update.Tool.Managed() {
+		places = append(places, fmt.Sprintf("is %s in %s", update.Tool.Name, facts.MiseConfig))
+	}
+	if update.Tool.Built() {
+		places = append(places, fmt.Sprintf("is the argument %s of %s", update.Tool.Argument, update.Dockerfile()))
+	}
+	passed := fmt.Sprintf("passed to %s as %s", update.Tool.Action, update.Tool.Input)
+	if len(places) == 0 {
+		return name + ", " + passed
+	}
+	if update.Tool.Passed() {
+		places = append(places, "is "+passed)
+	}
+	return name + ", which " + strings.Join(places, " and ")
 }

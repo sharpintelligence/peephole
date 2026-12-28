@@ -16,12 +16,14 @@ var (
 	toolAction    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`)
 	toolInputName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	packageName   = regexp.MustCompile(`^@?[A-Za-z0-9._~/:+-]+$`)
+	argumentName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	exactTag      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*$`)
 )
 
 const (
-	inputList = "tool_inputs"
-	miseList  = "mise_tools"
+	inputList    = "tool_inputs"
+	miseList     = "mise_tools"
+	argumentList = "dockerfile_args"
 )
 
 // advisoryEcosystems are those that GitHub's global advisory database can be
@@ -54,6 +56,17 @@ type MiseTool struct {
 	AdvisoryPackages []facts.AdvisoryPackage `yaml:"advisory_packages" json:"advisory_packages,omitempty"`
 }
 
+// DockerfileArg says that an argument of a Dockerfile, by the name it has on its
+// ARG line, is the version of a tool that a repository on GitHub releases. The
+// operator writes it for the same reason as a ToolInput, and the other fields
+// mean the same as there.
+type DockerfileArg struct {
+	Arg              string                  `yaml:"arg" json:"arg"`
+	Repository       string                  `yaml:"repository" json:"repository"`
+	ReleaseTag       string                  `yaml:"release_tag" json:"release_tag"`
+	AdvisoryPackages []facts.AdvisoryPackage `yaml:"advisory_packages" json:"advisory_packages,omitempty"`
+}
+
 // normal returns the entry as it is compared: names of actions and inputs do
 // not differ by case, a pattern that is left out is the default, and the order
 // of the packages means nothing.
@@ -67,6 +80,11 @@ func (t ToolInput) normal() ToolInput {
 func (t MiseTool) normal() MiseTool {
 	t.ReleaseTag, t.AdvisoryPackages = cmp.Or(t.ReleaseTag, facts.DefaultToolTag), inOrder(t.AdvisoryPackages)
 	return t
+}
+
+func (a DockerfileArg) normal() DockerfileArg {
+	a.ReleaseTag, a.AdvisoryPackages = cmp.Or(a.ReleaseTag, facts.DefaultToolTag), inOrder(a.AdvisoryPackages)
+	return a
 }
 
 func inOrder(packages []facts.AdvisoryPackage) []facts.AdvisoryPackage {
@@ -94,7 +112,17 @@ func (p *Policy) ToolsOfMise() []MiseTool {
 	return tools
 }
 
-// releasedTool is what an entry of either list says about the releases of a
+// ArgumentsOfDockerfiles returns the arguments that name the version of a tool,
+// with every pattern written out.
+func (p *Policy) ArgumentsOfDockerfiles() []DockerfileArg {
+	var arguments []DockerfileArg
+	for _, argument := range p.DockerfileArgs {
+		arguments = append(arguments, argument.normal())
+	}
+	return arguments
+}
+
+// releasedTool is what an entry of any of the lists says about the releases of a
 // tool. Its owner is what the entry is about, as messages name it.
 type releasedTool struct {
 	list, owner      string
@@ -110,6 +138,9 @@ func (p *Policy) releasedTools() []releasedTool {
 	}
 	for _, tool := range p.ToolsOfMise() {
 		tools = append(tools, releasedTool{miseList, tool.Tool, tool.Repository, tool.ReleaseTag, tool.AdvisoryPackages})
+	}
+	for _, argument := range p.ArgumentsOfDockerfiles() {
+		tools = append(tools, releasedTool{argumentList, argument.Arg, argument.Repository, argument.ReleaseTag, argument.AdvisoryPackages})
 	}
 	return tools
 }
@@ -155,6 +186,16 @@ func (p *Policy) toolProblems(found *problemList) {
 		}
 		names[tool.Tool] = true
 	}
+	arguments := map[string]bool{}
+	for _, argument := range p.DockerfileArgs {
+		if !argumentName.MatchString(argument.Arg) {
+			found.add("dockerfile_args: arg %q must be the name of one ARG as the Dockerfile has it, without a value and without a pattern", argument.Arg)
+		}
+		if arguments[argument.Arg] {
+			found.add("dockerfile_args: %s is listed twice", argument.Arg)
+		}
+		arguments[argument.Arg] = true
+	}
 	known := map[string]releasedTool{}
 	for _, tool := range p.releasedTools() {
 		tool.problems(found, known)
@@ -162,7 +203,7 @@ func (p *Policy) toolProblems(found *problemList) {
 }
 
 // problems also compares the entry with the one before it of the same
-// repository in either list, because both are asked about the same releases.
+// repository in any of the lists, because all are asked about the same releases.
 func (t releasedTool) problems(found *problemList, known map[string]releasedTool) {
 	if !github.ValidRepository(t.repository) {
 		found.add("%s of %s: repository %q is not owner/name", t.list, t.owner, t.repository)

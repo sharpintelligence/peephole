@@ -227,6 +227,30 @@ jobs:
 `
 )
 
+const toolDockerfile = `
+# the tools of the shop
+ARG TARGETARCH
+ARG TOOL_VERSION=1.2.3
+ARG CUTTER_VERSION=7.0.0
+
+FROM scratch AS tools-amd64
+ARG CUTTER_VERSION
+ARG TOOL_VERSION
+ADD --checksum=sha256:{bare|https://get.example.org/cutter-7.0.0} https://get.example.org/cutter-${CUTTER_VERSION} /cutter
+ADD --checksum=sha256:{bare|https://github.com/acme/tool/releases/download/v1.2.3/tool_1.2.3_linux_amd64} https://github.com/acme/tool/releases/download/v${TOOL_VERSION}/tool_${TOOL_VERSION}_linux_amd64 /tool
+
+FROM scratch AS tools-arm64
+ARG CUTTER_VERSION
+ARG TOOL_VERSION
+ADD --checksum=sha256:{bare|https://github.com/acme/tool/releases/download/v1.2.3/tool_1.2.3_linux_arm64} https://github.com/acme/tool/releases/download/v${TOOL_VERSION}/tool_${TOOL_VERSION}_linux_arm64 /tool
+ADD --checksum=sha256:{bare|https://get.example.org/cutter-7.0.0} https://get.example.org/cutter-${CUTTER_VERSION} /cutter
+
+FROM tools-${TARGETARCH} AS tools
+
+FROM scratch
+COPY --from=tools /tool /usr/local/bin/
+`
+
 type source struct {
 	path   string
 	before string
@@ -250,6 +274,7 @@ func genuineChanges() map[string]source {
 		"flux release":                         bumped("deploy/web.yaml", fluxRelease),
 		"shared settings":                      bumped("deploy/web.yaml", sharedSettings),
 		"docker":                               bumped("images/web/Dockerfile", dockerfile),
+		"tool in a Dockerfile":                 bumped("images/web/Dockerfile", toolDockerfile),
 		"workflow":                             bumped(".github/workflows/ci.yml", workflow),
 		"tool version in a workflow":           bumped(".github/workflows/release.yml", toolWorkflow),
 		"tool version with its action":         bumped(".github/workflows/release.yml", toolWithAction),

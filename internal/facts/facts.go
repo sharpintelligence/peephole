@@ -198,8 +198,9 @@ const (
 // not know LockedArtifacts finds no place that names the version and holds,
 // unless the same change also moves the tool through an input: then it is one
 // update with the Uses of the input and the versions as mise.toml writes them.
-// LockedArtifacts is what the mise.lock file beside it says about the new
-// version. Inside is set for an action that no file of the repository
+// The same holds for a tool whose version is an argument of a Dockerfile.
+// LockedArtifacts is what the mise.lock file beside mise.toml says about the new
+// version, and what the lines of the Dockerfile that download the tool say. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -367,7 +368,7 @@ const (
 // content, asked while it named exactly the pinned digest for the tag and
 // served it. It is left out when GoneAnswerAt is at or after it.
 // Lock is set for a tool with LockedArtifacts only: whether every address and
-// checksum of the lock file is one that the release has for that file.
+// checksum of the lock file and the Dockerfile is one that the release has for that file.
 // LockProblem says for the first that is not what differs.
 type Release struct {
 	Availability      Availability `json:"availability"`

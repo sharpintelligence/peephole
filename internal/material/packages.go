@@ -1,6 +1,7 @@
 package material
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -27,14 +28,12 @@ func isComparedLock(name string, updates []facts.Update) bool {
 	})
 }
 
-// spellingsOf returns how a repository can write the last part of a name, in
-// lower case. Code imports most packages of pypi.org under their name with
-// underscores, and pypi.org also takes dots for the hyphens.
-func spellingsOf(datasource facts.Datasource, name string) []string {
+// spellingOf returns a pattern for how a repository can write the last part of
+// a name, in lower case. Code imports most packages of pypi.org under their name
+// with underscores, and pip takes any mix of hyphens, underscores and dots.
+func spellingOf(datasource facts.Datasource, name string) string {
 	if datasource != facts.PyPI {
-		return []string{strings.ToLower(name)}
+		return regexp.QuoteMeta(strings.ToLower(name))
 	}
-	name = datasource.Canonical(name)
-	spellings := []string{name, strings.ReplaceAll(name, "-", "_"), strings.ReplaceAll(name, "-", ".")}
-	return slices.Compact(spellings)
+	return strings.ReplaceAll(regexp.QuoteMeta(datasource.Canonical(name)), "-", `[-_.]+`)
 }

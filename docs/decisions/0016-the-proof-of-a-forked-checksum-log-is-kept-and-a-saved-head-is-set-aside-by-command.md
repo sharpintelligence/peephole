@@ -101,7 +101,7 @@ An alert on one message works on every replica and after a restart, and the proo
 
 A key that signed two histories holds every Go update until a person acts, even if the cause was a database restored from another installation. That is meant to be noticed.
 
-After a key is set aside, the next answer is trusted without anything to compare it with. The command cannot tell whether the cause is known, and it does not check that the replicas are stopped; the documentation asks for both.
+After a key is set aside, the next answer is trusted without anything to compare it with. The command cannot tell whether the cause is known, and it does not check that the replicas are stopped; the documentation asks for both. A proof or marker is not stored for a key without a saved head, so a replica that found one just before does not bring the hold back. A replica that keeps running can still save the old head again from its memory, and then the updates are held again.
 
 A shorter rewritten log can look like an outage: if the database says that a part of the saved log is missing, nothing is stored and updates are only held. Only the first marker of a key is kept, so a later one with another cause is in the log of the process alone.
 

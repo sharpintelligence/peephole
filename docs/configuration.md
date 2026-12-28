@@ -111,7 +111,7 @@ For [Go modules](architecture.md#go-modules), peephole saves the newest signed s
 
 ##### A log that does not continue the one seen before
 
-Every peephole that meets this logs the `ERROR` record once for each key since its start: also after a restart, also another replica. An alert on the message therefore works everywhere. What was found is saved in the table `checksum_log_forks`, the first time for each key, as one of two things:
+Every peephole that meets this logs the `ERROR` record once for each key since its start: also after a restart, also another replica. An alert on the message therefore works on every replica, except in the second of the two cases below the table. What was found is saved in the table `checksum_log_forks`, the first time for each key, as one of two things:
 
 | | Proof | Marker |
 | --- | --- | --- |
@@ -126,6 +126,8 @@ Two cases show less than there is:
 
 - If the signed tree served now is smaller than the saved one, a peephole that did not download the earlier log itself has at most a marker.
 - If the database fails to answer a request, or says that a part of the log is missing, nothing is saved and there is no `ERROR` record, because that also happens when it is down or an old copy answers. The Go updates that needed the answer are held all the same, with a warning at every poll. A rewritten log that is shorter than the saved one looks like this until it has grown.
+
+So do not rely on the `ERROR` record alone: also watch for Go updates that are all held with the same warning at every poll.
 
 With a proof the updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the rows to get updates moving.** They are the only evidence, and without them peephole believes whatever the database says next.
 
@@ -146,7 +148,7 @@ With a proof the updates wait until you act, and [need a person after a day](arc
    peephole checksum-log set-aside --config config.yaml sum.golang.org+033de0ae
    ```
 
-   Repeat it for each key that `show` lists with the wrong state. Then start peephole again.
+   Repeat it for each key that `show` lists with the wrong state. Then start peephole again. The command cannot tell whether a replica still runs. One that does can save the old state again from its memory, and the next answer of the database is then a new proof against it: every Go update is held again, and you have to stop every replica and set the key aside once more.
 
 Setting a key aside renames its saved state, proof and marker to the key followed by ` set aside ` and the time. Nothing is deleted, and `show` still prints them. It makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
 

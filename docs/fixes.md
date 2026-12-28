@@ -61,13 +61,15 @@ Downloads from anywhere else get no fix, unless their host is [listed in the con
 
 ### What the bot's pull request says
 
-With or without fixes, the bot's pull request goes to a person, because no check covers the version of a download. Where only version values changed in a file and every SHA-256 paired with one of them stayed, its `unexpected-change` reason says so, next to the line that changed:
+With or without fixes, the bot's pull request goes to a person, because no check covers a version that moves without the checksums of its downloads. Where only version values changed in a file and every SHA-256 paired with one of them stayed, its `unexpected-change` reason says so, next to the line that changed:
 
 ```text
 Dockerfile: GRYPE_VERSION went from 0.122.1 to 0.124.0, and the SHA-256 paired with it on lines 57 and 63 did not change
 ```
 
 Version and checksums are paired as above: by the file, or by a [rule](#pair-versions-and-checksums-by-rule), which is used for this text also while `fixes.enabled` is `false`. The text says what was compared: it does not say that a checksum is wrong, and the conditions on the release, its checksum file and its signature are for the fix alone. It changes no outcome.
+
+A pull request of the bot that moves the version **and** every checksum in a Dockerfile is another matter: it can be approved, with [an entry and a rule](configuration.md#tools-that-a-dockerfile-downloads) in the policy. A fix never is, although its files look the same: it holds a commit that peephole wrote, and only the bot's own work qualifies.
 
 While a fix is open for the commit that the comment is about, the comment links it below the last `unexpected-change` reason:
 

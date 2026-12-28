@@ -2,6 +2,7 @@ package change_test
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -47,9 +48,11 @@ func needsDocker(t *testing.T) {
 
 // builds are builds by the real BuildKit. Every address in a Dockerfile leads
 // to a local server, on which each address has a content of its own that no
-// other run has, so that nothing comes from a cache.
+// other server has. BuildKit does not ask again for a content whose checksum it
+// has, so two builds that are compared need a server each.
 type builds struct {
 	server   *httptest.Server
+	mark     string
 	mutex    sync.Mutex
 	asked    []string
 	replaced map[string]bool
@@ -57,7 +60,7 @@ type builds struct {
 
 func newBuilds(t *testing.T) *builds {
 	t.Helper()
-	b := &builds{replaced: map[string]bool{}}
+	b := &builds{mark: rand.Text(), replaced: map[string]bool{}}
 	b.server = httptest.NewServer(http.HandlerFunc(func(answer http.ResponseWriter, request *http.Request) {
 		address := secure + strings.TrimPrefix(request.URL.EscapedPath(), "/")
 		b.mutex.Lock()
@@ -79,7 +82,7 @@ func newBuilds(t *testing.T) *builds {
 }
 
 func (b *builds) content(address string) string {
-	return b.server.URL + " has " + address
+	return b.mark + " has " + address
 }
 
 // forget removes from the cache what these builds put there, by the address of
@@ -146,14 +149,13 @@ func TestBuildKitAsksForWhatIsRecorded(t *testing.T) {
 			if decision.CodeOutcome != policy.Merge || len(result.Updates) != 1 {
 				t.Fatalf("reasons = %+v\n%s", decision.Reasons, explain(result))
 			}
-			b := newBuilds(t)
 			var before, after []string
 			for _, stage := range namedStage.FindAllStringSubmatch(text, -1) {
-				old, err := b.build(t, source.before, stage[1])
+				old, err := newBuilds(t).build(t, source.before, stage[1])
 				if err != nil {
 					t.Fatal(err)
 				}
-				next, err := b.build(t, source.after, stage[1])
+				next, err := newBuilds(t).build(t, source.after, stage[1])
 				if err != nil {
 					t.Fatal(err)
 				}

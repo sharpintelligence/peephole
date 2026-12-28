@@ -1,4 +1,4 @@
-# 0013: A tool version passed to an action or named in mise.toml is judged by the releases of a repository the policy names
+# 0013: A tool version passed to an action, named in mise.toml or in an ARG of a Dockerfile is judged by the releases of a repository the policy names
 
 - Status: Accepted
 - Date: 2026-12-28
@@ -44,13 +44,33 @@ Here the version does come with content, so more can be compared than for an inp
 
 So mise holds a file against the checksum of the lock file, and nothing in the lock file against the project. Whoever wants to know that it names what the project released has to compare the two.
 
+### Versions in an ARG of a Dockerfile
+
+A Dockerfile can give the version of a tool to an `ARG` above its first stage, put it into the addresses of `ADD` lines and have the checksum of each download beside it. The Dockerfile of this repository has five tools of this kind. An update of one changes the version and the checksum of every platform, and nothing else.
+
+**No update bot writes these checksums today.** The settings of the bot of this repository match the value of the `ARG` and nothing more, so its pull requests move the version alone and the build fails. They become complete by a commit of a person, or by a [fix](0002-fixes-on-own-branches.md) that peephole proposes. The pull requests seen so far are of this kind, one with the same version in a workflow and one with it in `mise.toml`.
+
+As with the lock file of mise, what is beside the version ties it to content. BuildKit refuses a download whose content does not have the checksum, whatever address it asked. What the checksum belongs to is only in the address, and to know the address the value has to be put into it. The rules for that are those of a language: a stage can give the argument another value, a line can go on in the next one, and a text of several lines can hold what looks like an instruction. The table shows what BuildKit did with such forms. The tests repeat it in CI, with a server of their own in place of every host.
+
+| What the Dockerfile has | What BuildKit did |
+| --- | --- |
+| The version above the first `FROM`, `ARG NAME` in the stage, and `${NAME}` in the address | asked for the address with the version, and stopped if the content did not have the checksum |
+| `ENV NAME` or `ARG NAME` with another value in the stage, or another value from `--build-arg` | asked for the address with the other value, and stopped at the checksum |
+| No `ARG NAME` in the stage above the download | asked for the address without any version, and stopped at the checksum |
+| `$NAME` without braces, or another `ARG` that takes the value | asked for the address with the version |
+| The line of the download below one that ends in a backslash, also with a comment in between | took it for a part of the line above and asked for nothing |
+| The same below a line that ends in a backtick, with `# escape` set to the backtick | the same |
+| The download inside a text of several lines (`<<EOF`) | wrote it into a file and asked for nothing |
+| The `FROM` of the stage, or the line of the version, inside of something longer | failed, because there was no such stage or the line could not be read |
+| A stage built on one that declares the argument | had the value too, without a line that names it |
+
 ## Decision
 
 The policy has a list `tool_inputs`. An entry names an `action`, one `input` of it, the `repository` on GitHub that releases the tool, and optionally `release_tag` and `advisory_packages`. The tie between the input and the repository is believed because the operator wrote it, as a release source is ([0010](0010-release-notes-from-hosts-the-policy-names.md)) and as a download host is ([0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)). It never comes from the pull request, from a comment for the update bot, from the bot's description or from an answer of a server. The action is a full name and never a pattern.
 
 Such an update has the datasource `github-releases` and the repository as its package. It can be approved only if a rule names that datasource. Without the list, or without such a rule for a repository, nothing changes: the line needs a person.
 
-The reader records one thing: the scalar value of a listed input of a step went from one version to another. Both values are three numbers with or without a `v`, none with a zero in front, both written the same way, in a step whose action is pinned by a full commit and is the same before and after. Whether the file is explained is still decided by putting the recorded edit into the old text and comparing the result with the new text, so a comment, a quote, a space or another input that changed keeps the file with a person. A tool that one change moves in more than one way, to two versions or through two inputs, is not read at all. One input and `mise.toml` together are the only exception, see [below](#one-tool-in-an-input-and-in-misetoml).
+The reader records one thing: the scalar value of a listed input of a step went from one version to another. Both values are three numbers with or without a `v`, none with a zero in front, both written the same way, in a step whose action is pinned by a full commit and is the same before and after. Whether the file is explained is still decided by putting the recorded edit into the old text and comparing the result with the new text, so a comment, a quote, a space or another input that changed keeps the file with a person. A tool that one change moves in more than one way, to two versions or through two inputs, is not read at all. Different kinds of place together are the only exception, see [below](#one-tool-in-several-places).
 
 `{version}` is the value without one `v` in front. The release tag is `release_tag` with that put in, and `release_tag` is `v{version}` when it is left out. Only a release with exactly this tag counts. No other spelling is tried, and a release that answers under another tag is no release. A repository has one pattern.
 
@@ -75,7 +95,7 @@ Changing `tool_inputs` ends the open reviews, as changing `release_sources` does
 
 ### Tools of mise.toml
 
-The policy has a second list, `mise_tools`. An entry names a `tool` as `mise.toml` does, the `repository` that releases it, and optionally `release_tag` and `advisory_packages`, which mean the same as in `tool_inputs`. A repository has one pattern and one list of packages across both lists. The tie is believed because the operator wrote it, and it is neither derived from the `backend` in `mise.lock` nor compared with it. Without an entry, or without a rule for `github-releases`, nothing changes.
+The policy has a second list, `mise_tools`. An entry names a `tool` as `mise.toml` does, the `repository` that releases it, and optionally `release_tag` and `advisory_packages`, which mean the same as in `tool_inputs`. A repository has one pattern and one list of packages in all lists. The tie is believed because the operator wrote it, and it is neither derived from the `backend` in `mise.lock` nor compared with it. Without an entry, or without a rule for `github-releases`, nothing changes.
 
 The update has the same datasource and the repository as its package, and everything above applies to it: the tag, the fingerprint, the soak and the advisories. The files are judged by the four rules of [0007](0007-lock-files-are-compared-with-the-registry.md). This is the list of differences that are known to be harmless:
 
@@ -90,29 +110,58 @@ Then every platform of the new entry is compared with the release that has exact
 
 Such an update has no `uses`, unless the same change moves the tool through an input as well. Without them, a build that does not know tools of `mise.toml` finds no place that names the version and holds it.
 
-### One tool in an input and in mise.toml
+### Tools that a Dockerfile downloads
 
-A repository can use one tool in both places, such as a linter that the workflow gets through an action and people install with mise. The bot then moves both in one pull request. Such a tool becomes one update if all of this holds:
+The policy has a third list, `dockerfile_args`. An entry names an `arg` as the Dockerfile has it, the `repository` that releases the tool, and optionally `release_tag` and `advisory_packages`, which mean the same as in the other lists. A repository has one pattern and one list of packages across all three. An entry names no file: the paths of a rule already say where it counts, and it gives no trust by itself, because every download has to be a file of the release of this repository. Without an entry, or without a rule for `github-releases`, nothing changes.
 
-1. The change has exactly two updates of the repository: one of an input, in as many steps and workflows as there are, and one of `mise.toml` with `mise.lock`.
-2. The old versions are the same, and so are the new ones, apart from one `v` in front in the workflow. This is the rule by which both name the release tag.
-3. Everything else that both say about the tool is the same: the repository as the policy writes it, the kind of update, `release_tag` and `advisory_packages`. Nothing is ever chosen between two answers.
+The update has the same datasource and the repository as its package, and the tag, the fingerprint, the soak and the advisories apply to it as above. This is the list of differences that are known to be harmless:
 
-Otherwise the two are not joined, and the change needs a person as before.
+1. The value of a listed argument, from three plain numbers to three others, on the only line that gives it one. That line stands above the first `FROM`.
+2. The SHA-256 on every line of the form `ADD --checksum=sha256:<digits> https://github.com/<path with ${NAME}> /<path>`, with one option, no other argument in the address and nothing behind the destination. There are at most 20.
 
-An unexplained line in one of these files needs a person whether the two are joined or not. It does not undo the joining, because the tool still moves in one way, and the person should read only the line that is the cause.
+They count only under conditions, each of which compares text:
 
-This accepts no text that was not accepted before. The workflow is still explained by its own comparison alone, and the two files of mise by theirs. The rule compares what the two comparisons recorded, and does not interpret either file. The update carries the evidence of both kinds, `uses` and the locked files, and every check of either kind applies. One release is asked about once, and one answer covers one release.
+- Every line that has the name of the argument is one of these, or `ARG NAME` without a value below the first `FROM`.
+- Every one of the checksums differs from before.
+- Above the first `FROM` stand only empty lines, comments, and lines with one argument with or without a plain value.
+- Between such a download and the `FROM` above it stand only empty lines, arguments without a value, among them this one, and downloads of the same form, also from other hosts and with other arguments.
+- The instruction above that `FROM` does not go on: the last line above it that is neither empty nor a comment has no backslash. No line has `<<`, and no comment sets `escape` or `syntax`.
 
-The update is recorded under the versions as `mise.toml` writes them, without a `v`. They do not depend on how a workflow writes the value, so the key of the update and the row in the ledger are the same for every repository that moves the tool in this way. With another spelling the soak of every release that was seen before would start again.
+The new values are put into the old text, and the result must be the new text byte for byte. The last three conditions are there because a line that looks like a download can be a part of a command. To find that out would take a reader of the format. To require neighbours of a few exact forms takes none.
 
-One rule of the policy must cover every file of the update: the workflows, `mise.toml` and `mise.lock`.
+If no line with the name changed but that of the version, nothing is read and nothing is said: the line stays an unexpected change, with the checksums that were left behind and the link to a fix, as before this list existed. If the version and a checksum moved and a condition does not hold, the reason names the line.
+
+Then every download is compared with the release that has exactly the tag. The address with the new version put in must be that of exactly one of its files, letter for letter, and the checksum the digest that GitHub itself states for this file. Anything else is a `content-mismatch` and needs a person. An address that spells a slash of the tag as `%2F` is another text than the one GitHub states, so it does not pass. Nothing is downloaded, and the hosts and keys that are configured for fixes are not used.
+
+The address only decides with which file of the release a checksum is compared. If BuildKit asked for another one than peephole worked out, it would get content without this checksum and stop.
+
+**A fix is still never approved.** It would move the version and the checksums together, but one of its commits is peephole's own, and only the work of the bot qualifies ([0001](0001-two-key-approval.md), [0002](0002-fixes-on-own-branches.md)). So this list settles no update of this repository until a bot writes the checksums as well.
+
+### One tool in several places
+
+A repository can use one tool in several kinds of place, such as a linter that the workflow gets through an action and people install with mise, or a scanner that a workflow and an image use. The bot then moves all of them in one pull request. Such a tool becomes one update if all of this holds:
+
+1. The change has at most one update of the repository of each kind: one of an input, in as many steps and workflows as there are, one of an argument of one Dockerfile, and one of `mise.toml` with `mise.lock`.
+2. The old versions are the same, and so are the new ones, apart from one `v` in front in the workflow. This is the rule by which all of them name the release tag.
+3. Everything else that they say about the tool is the same: the repository as the policy writes it, the kind of update, `release_tag` and `advisory_packages`. Nothing is ever chosen between two answers.
+
+Otherwise they are not joined, and the change needs a person as before.
+
+An unexplained line in one of these files needs a person whether they are joined or not. It does not undo the joining, because the tool still moves in one way, and the person should read only the line that is the cause.
+
+This accepts no text that was not accepted before. Each file is still explained by its own comparison alone. The rule compares what the comparisons recorded, and does not interpret any file. The update carries the evidence of every kind, `uses`, the locked files and the lines of the Dockerfile, and every check of each kind applies. One release is asked about once, and one answer covers one release.
+
+The update is recorded under the versions without a `v`, as `mise.toml` and the Dockerfile write them. They do not depend on how a workflow writes the value, so the key of the update and the row in the ledger are the same for every repository that moves the tool in this way. With another spelling the soak of every release that was seen before would start again.
+
+One rule of the policy must cover every file of the update: the workflows, the Dockerfile, `mise.toml` and `mise.lock`.
 
 ### What stays with a person
 
-None of these was seen as a real update that was held, except for the first, and each lacks something that would have to be decided first:
+Of these only the first two were seen as real updates that were held. Each lacks something that would have to be decided first:
 
-- **A version in an `ARG` of a Dockerfile, with checksums beside it.** Real updates exist. It needs an entry that ties the argument to a repository, a tested rule for putting its value into the addresses, and a decision about the bot's pull request that moves the version and not the checksums.
+- **A version in an `ARG` that moves without its checksums, and the fix that completes it.** The first does not build. To approve the second, peephole would have to approve what it wrote itself, which is a change of [0001](0001-two-key-approval.md) and [0002](0002-fixes-on-own-branches.md) and not of this record.
+- **A download in a Dockerfile from another host than github.com**, such as that of helm. GitHub states no digest of it. The hosts and keys of the configuration for fixes are trusted for proposals that a person merges, and nobody decided that an approval may rest on them.
+- **Every other form in a Dockerfile**: `$NAME` or a default in the address, an address with two arguments, `ADD` with another option, a value with a `v` or a suffix or one that a stage sets, a version in `ENV` or in a command, and one tool in two Dockerfiles or under two arguments.
 - **Versions in `env` and in scripts.** Nothing ties the text to any content, and to know what it does a shell would have to be interpreted.
 - **Inputs that a composite action hands to an inner action, and the `with` of a job that calls a reusable workflow.** The definition that receives the value is not compared, so nobody knows what it does with it.
 - **Tools on a Forgejo server or a download host.** There is no fingerprint of a release there and nobody apart from the project who states a digest.
@@ -289,15 +338,15 @@ Pros:
 Cons:
 - As the table shows, mise installs whatever file the lock file names.
 
-### S. A tool in an input and in `mise.toml` is one update if both go between the same two versions (chosen)
+### S. A tool in several kinds of place is one update if all go between the same two versions (chosen)
 
 Pros:
 - It adds no accepted difference to either format, and both kinds of evidence are needed.
 - Such a tool no longer needs a person at every update.
 
 Cons:
-- The policy needs a rule whose paths cover both places.
-- Everything that reads an update has to know that a tool can have two kinds of place.
+- The policy needs a rule whose paths cover all places.
+- Everything that reads an update has to know that a tool can have several kinds of place.
 
 ### T. Such a tool stays with a person
 
@@ -316,7 +365,60 @@ Cons:
 - The two have the same key when the input has no `v`, so one answer would be taken for both.
 - With a `v` in the input the same release would be asked about and watched twice.
 
-A, the tag rule with one `v` removed, H, I and J were chosen for both kinds, L and P for tools of `mise.toml`, and S for a tool in both places. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
+### V. A list `dockerfile_args` beside the others, without a path (chosen)
+
+Pros:
+- The same shape as `tool_inputs` and `mise_tools`, one line for each statement of trust, and existing entries stay as they are.
+- A wrong or too wide entry ends in `content-mismatch`, because every download has to be a file of the release.
+- A path can be added later without breaking an entry.
+
+Cons:
+- Three lists can name one repository and have to agree about it.
+- One name counts in every Dockerfile under a rule, so two Dockerfiles cannot use it for two tools.
+
+### W. The same list with a path in every entry
+
+Pros:
+- An entry says exactly which file it is about.
+
+Cons:
+- The rule names paths already. A second place for them can only disagree.
+- A field that is required cannot be taken away later without breaking policies.
+
+### X. An entry of `tool_inputs` or `mise_tools` can have an argument in place of its own key
+
+Pros:
+- One list fewer.
+
+Cons:
+- Those of M.
+
+### Y. Lines of a Dockerfile are compared one by one, without a look at the lines around them
+
+Pros:
+- Fewer files need a person.
+
+Cons:
+- A line inside a command or a text of several lines looks the same. A change of a script would be explained as one of a checksum.
+
+### Z. A reader works out what a Dockerfile does with the value
+
+Pros:
+- Other forms and other options could pass.
+
+Cons:
+- It has to agree with BuildKit about lines that go on, texts of several lines, stages, `ENV` and defaults, in every version. Readers of this kind have been bypassed before.
+
+### AA. Downloads from other hosts pass by checksum files and signatures, as for fixes
+
+Pros:
+- helm and other tools with a host of their own would be covered.
+
+Cons:
+- Hosts and keys that were written down for proposals would vouch for approvals.
+- peephole would download code of an update.
+
+A, the tag rule with one `v` removed, H, I and J were chosen for all kinds, L and P for tools of `mise.toml`, V and P for tools that a Dockerfile downloads, and S for a tool in several places, first for two and then for all three. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
 
 ## Consequences
 
@@ -328,12 +430,14 @@ A project that releases almost daily mostly still reaches a person: its release 
 
 An ordinary update of a tool in `mise.toml` and `mise.lock` can be approved in the same way, with an entry of `mise_tools`. For it the address and the checksum of every platform are those of the release. peephole does not see whether the repository installs with the lock file, or which other configuration of mise applies: `mise.local.toml`, files for environments, settings and variables. The attestations that `provenance` speaks of are not verified. A new version of mise that writes a line peephole does not know, or stops writing `checksum_source`, sends such updates to a person until the list follows. The real mise judges the list in the tests, and nowhere else.
 
-A tool that is in an input and in `mise.toml` can be approved when both move together. Two inputs beside `mise.toml`, two names in `mise.toml` for one repository, and different versions in the two places stay with a person.
+An update of a tool that a Dockerfile downloads can be approved with an entry of `dockerfile_args` when the version and all of its checksums move together in the bot's own commit. No bot is known to do that for the Dockerfile of this repository, so its updates stay with a person for now. peephole does not see how the image is built, whether a build gives the argument another value, or what a program does that reads the argument from its environment. A stage that declares the argument has it there, and so has every stage built on it, although no line names it. What such a program gets is another released version of the same tool, three plain numbers. A name that is put together from pieces would go unseen in the same way. The real BuildKit judges the comparison in the tests, and nowhere else.
 
-Tool versions anywhere else stay with a person: in `env`, in a script, in a Dockerfile, in other files of version managers, inside a composite action or a reusable workflow, and tools that are not released on GitHub. A value with a suffix, with two numbers or with a word, a value that gains or loses its `v`, and an input of an action that is named by a tag all stay with a person too.
+A tool that is in several kinds of place can be approved when all of them move together. Two inputs, two names in `mise.toml` for one repository, two arguments or Dockerfiles, and different versions in two places stay with a person.
+
+Tool versions anywhere else stay with a person: in `env`, in a script, in other files of version managers, inside a composite action or a reusable workflow, and tools that are not released on GitHub. A value with a suffix, with two numbers or with a word, a value that gains or loses its `v`, and an input of an action that is named by a tag all stay with a person too.
 
 With a rule for `github-releases` and none for `github-actions`, workflows are read, so an action that moves in such a file is refused with `not-allowed` where it was refused with `workflow-change`. It needs a person either way.
 
 A tool without `advisory_packages` is compared only with what its own repository publishes. With them, an entry that GitHub has not reviewed is still not found, because it names no package.
 
-A replica of an older build does not know the datasource, a fingerprint in the ledger, a tool with `advisory_packages`, a tool of `mise.toml` or a tool in both places. The last it would describe as a tool of `mise.toml` alone, so a review it hands out would be about something else. Migrations state these meanings, so that replica stops.
+A replica of an older build does not know the datasource, a fingerprint in the ledger, a tool with `advisory_packages`, a tool of `mise.toml`, a tool of a Dockerfile or a tool in several places. The last it would describe as a tool of the places it knows, so a review it hands out would be about something else, and it could decide without the evidence of the others. Migrations state these meanings, so that replica stops.

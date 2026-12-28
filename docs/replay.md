@@ -123,7 +123,7 @@ A case is a directory. Keep cases from private repositories in a private place a
 | `files/` or `files.tar.gz` | The whole repository at the head commit |
 | `scans.json` | The [image scans](scanning.md#scan-api), if there are any |
 | `go/` | Only if the change moves [Go modules](#go-modules): what the module proxy, the checksum database and the vulnerability database served |
-| `actions/` | Only if the change moves [GitHub Actions](#github-actions) [tool versions passed to them](#tool-versions-passed-to-actions) or [tools of mise](#tools-of-mise): what GitHub said about their repositories, the files of the commits of actions and the advisory lists |
+| `actions/` | Only if the change moves [GitHub Actions](#github-actions) [tool versions passed to them](#tool-versions-passed-to-actions), [tools of mise](#tools-of-mise) or [tools that a Dockerfile downloads](#tools-that-a-dockerfile-downloads): what GitHub said about their repositories, the files of the commits of actions and the advisory lists |
 | `pypi/` | Only if the change moves packages in a [`uv.lock` file](#python-lock-files): what pypi.org answered |
 | `before/` | Rarely needed: the whole earlier content of changed files whose diff is missing |
 | `moved/` | Only if the base branch moved: the files that are new or different there, with `pull_request.base.moved_to` |
@@ -207,7 +207,7 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-A changed workflow is checked if the policy has a rule for [GitHub Actions](#github-actions) or for [tool versions passed to them](#tool-versions-passed-to-actions). Without either rule the case is replayed, and its workflow is a change that no check reads. `mise.toml` and `mise.lock` are checked if the policy has a rule for tool versions and lists [tools of mise](#tools-of-mise).
+A changed workflow is checked if the policy has a rule for [GitHub Actions](#github-actions) or for [tool versions passed to them](#tool-versions-passed-to-actions). Without either rule the case is replayed, and its workflow is a change that no check reads. `mise.toml` and `mise.lock` are checked if the policy has a rule for tool versions and lists [tools of mise](#tools-of-mise). The version of a tool in a Dockerfile is checked if the policy has such a rule and lists [its argument](#tools-that-a-dockerfile-downloads).
 
 A replay reads no `config.yaml`, so that a case and a policy alone decide its result. [`go.private_modules`](configuration.md#configyaml) therefore does not apply, and a case from a repository that relies on it can be judged differently than in production.
 
@@ -361,7 +361,7 @@ Production reads no file and no branch of the repository of a tool. So `commits/
 printf '%s' '{"commit":"01892cf6878bbcf6089aa80f1e326bc4a8f89dea","files":[{"name":"checksums.txt","size":198,"digest":"sha256:d3be…"}]}' | shasum -a 256
 ```
 
-Write it with `sha256:` in front. The fields stand in this order, a file without a checksum has `"digest":""`, and a release without files has `"files":[]`. With any other `digest` than that of the recorded release the update ends with `tag-moved`. The soak starts at the first sighting, or at `published_at` of the release if that is later. The push never dates a tool version, so with `releases: []` it starts at `as_of`. `package` is the repository as `tool_inputs` names it, and `version` the value in the workflow, or that of `mise.toml` if the change moves the tool [in both places](#tools-of-mise).
+Write it with `sha256:` in front. The fields stand in this order, a file without a checksum has `"digest":""`, and a release without files has `"files":[]`. With any other `digest` than that of the recorded release the update ends with `tag-moved`. The soak starts at the first sighting, or at `published_at` of the release if that is later. The push never dates a tool version, so with `releases: []` it starts at `as_of`. `package` is the repository as `tool_inputs` names it, and `version` the value in the workflow, or the version without a `v` if the change moves the tool in `mise.toml` or a Dockerfile [as well](architecture.md#one-tool-in-several-places).
 
 Under a policy without a rule for tool versions in the repository nothing is asked about them, so their entries of `releases` are ignored, and so is a `repository.yaml` with `advisories` whose repository `tool_inputs` or such an entry names. If the policy has a rule for actions there, any other `repository.yaml` that nothing asks for is an error. With `--allow-unused-notes` one with `advisories` is accepted too, because another policy may not name the tool.
 
@@ -380,9 +380,15 @@ If the policy has a rule for `github-releases` in the repository and its [`mise_
         api_url: https://api.github.com/repos/acme-example/loom/releases/assets/446027912
 ```
 
-`url` is what GitHub calls `browser_download_url`, and `api_url` its `url`. A file without them is an error here, because production would take it for one that the lock file does not name. The addresses are not part of the `digest` of a sighting. `version` in `releases` is written as in `mise.toml`, without a `v`.
+`url` is what GitHub calls `browser_download_url`, and `api_url` its `url`. A file without one of them is an error here, because production would take it for one that the lock file does not name. The addresses are not part of the `digest` of a sighting. `version` in `releases` is written as in `mise.toml`, without a `v`.
 
-`cases/synthetic` has cases whose names start with `mise-tool-`: one that merges, one that still soaks, one with a checksum the release does not have, one whose lock file loses the line about attestations, and one with a tool that the policy does not list. `tool-in-an-input-and-in-mise` moves [one tool in both places](architecture.md#one-tool-in-an-input-and-in-misetoml) and merges, and `tool-in-an-input-and-in-mise-at-two-versions` needs a person. The `version` in `releases` of such a case is that of `mise.toml`, also if the workflow has a `v`.
+`cases/synthetic` has cases whose names start with `mise-tool-`: one that merges, one that still soaks, one with a checksum the release does not have, one whose lock file loses the line about attestations, and one with a tool that the policy does not list. `tool-in-an-input-and-in-mise` moves [one tool in both places](architecture.md#one-tool-in-several-places) and merges, and `tool-in-an-input-and-in-mise-at-two-versions` needs a person. The `version` in `releases` of such a case is that of `mise.toml`, also if the workflow has a `v`.
+
+### Tools that a Dockerfile downloads
+
+If the policy has a rule for `github-releases` in the repository and its [`dockerfile_args`](configuration.md#tools-that-a-dockerfile-downloads) list the argument, a version that moves with its checksums is checked [as in production](architecture.md#tools-that-a-dockerfile-downloads). The case records the repository of the tool as for [tools of mise](#tools-of-mise), and every file of the release needs its `url`. `api_url` can be left out, unless the change moves the tool in `mise.lock` as well.
+
+`cases/synthetic` has cases whose names start with `dockerfile-arg-`: one that merges, one that still soaks, one whose checksums were left behind, one with the checksum of another file of the release, one whose version is also used in a command, and one with an argument that the policy does not list. `tool-in-an-arg-and-in-an-input` and `tool-in-an-arg-and-in-mise` move [one tool in two places](architecture.md#one-tool-in-several-places) and merge, and `tool-in-an-arg-and-in-mise-at-two-versions` needs a person.
 
 ### Python lock files
 
@@ -503,7 +509,7 @@ GitHub dates little of this. What it does not date is recorded as it is today, o
 
 A link or a submodule in the repository of an action is left out, and an executable file is recorded as a plain one. A gap names the links, and the files that only one of the commits has as executable.
 
-It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because it does not record what GitHub says about the release of a tool. If the policy also lists [tools of mise](#tools-of-mise), it stops for any change of `mise.toml` or `mise.lock` too. Write such a case [by hand](#tool-versions-passed-to-actions).
+It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because it does not record what GitHub says about the release of a tool. If the policy also lists [tools of mise](#tools-of-mise), it stops for any change of `mise.toml` or `mise.lock` too, and if it lists [arguments of Dockerfiles](#tools-that-a-dockerfile-downloads), for any change of a Dockerfile. Write such a case [by hand](#tool-versions-passed-to-actions).
 
 `capture` makes one request for each annotated tag of the repository, and one for each repository that the advisory database names, so a single case can take a few hundred requests.
 

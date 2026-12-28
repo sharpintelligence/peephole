@@ -24,7 +24,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 12
+	QuestionsVersion = 13
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -457,7 +457,8 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 // of update there are. A tool is Passed to an action as an input, Managed in
 // mise.toml, or InBoth places at one version. It can also be Built, which is an
 // argument of a Dockerfile, and then be BuiltAndMore if it is in one of the
-// other places too. MiseLines says that lines of mise.toml or mise.lock can be
+// other places too. Its files are Released if they come from github.com and
+// Hosted if they come from another host, and can be both. MiseLines says that lines of mise.toml or mise.lock can be
 // shown, and BuildLines the same of a Dockerfile, of which code refuses some as
 // a source whatever is updated.
 type promptData struct {
@@ -499,6 +500,8 @@ type promptData struct {
 	Names      string
 
 	BuiltAndMore bool
+	Released     bool
+	Hosted       bool
 }
 
 func newPromptData(question Question, snapshot facts.Snapshot, material Material) promptData {
@@ -514,6 +517,8 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.Built = slices.ContainsFunc(snapshot.Updates, built)
 	data.BuildLines = data.Built || slices.ContainsFunc(material.Mentions, func(line Mention) bool { return change.IsDockerfile(line.Path) })
 	data.BuiltAndMore = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return built(update) && (managed(update) || passed(update)) })
+	data.Hosted = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return len(update.HostedArtifacts()) > 0 })
+	data.Released = !data.Hosted || slices.ContainsFunc(snapshot.Updates, facts.Update.OnGitHub)
 	data.Passed = slices.ContainsFunc(snapshot.Updates, passed)
 	data.InBoth = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return managed(update) && passed(update) })
 	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)

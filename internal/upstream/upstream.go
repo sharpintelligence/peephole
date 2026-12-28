@@ -57,6 +57,7 @@ type Resolver struct {
 	owners    Repositories
 	ownerOf   func(facts.Update) (name string, known bool)
 	packages  *pypi.Client
+	hosted    HostedDownloads
 	moves     func(facts.Update) bool
 	now       func() time.Time
 
@@ -96,6 +97,21 @@ func (r *Resolver) WithReleaseRepositories(repositories Repositories, nameOf fun
 // its longer release, so a registry that fails then cannot hold the update.
 func (r *Resolver) WithMovingTags(moves func(facts.Update) bool) *Resolver {
 	r.moves = moves
+	return r
+}
+
+// HostedDownloads compares files that a Dockerfile downloads from other hosts
+// than github.com with what the project of the tool states and signs. A problem
+// says what differs, or that nobody can tell, and an error that the answer is
+// not known yet.
+type HostedDownloads interface {
+	JudgeDownloads(ctx context.Context, update facts.Update, files []facts.LockedArtifact) (problem string, err error)
+}
+
+// WithHostedDownloads lets the resolver compare such files. Without it every
+// one of them differs.
+func (r *Resolver) WithHostedDownloads(judge HostedDownloads) *Resolver {
+	r.hosted = judge
 	return r
 }
 
@@ -149,7 +165,10 @@ func (r *Resolver) remember(key string, release facts.Release) {
 func cacheKey(update facts.Update) string {
 	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest, strconv.FormatBool(update.WasGone)}
 	for _, artifact := range update.LockedArtifacts {
-		parts = append(parts, artifact.Platform, artifact.File, strconv.Itoa(artifact.Line), artifact.URL, artifact.APIURL, artifact.Checksum)
+		parts = append(parts, artifact.Platform, artifact.File, strconv.Itoa(artifact.Line), artifact.URL, artifact.APIURL, artifact.Checksum, artifact.OldChecksum)
+		if artifact.Hosted() {
+			parts = append(parts, update.OldVersion)
+		}
 	}
 	return strings.Join(parts, "\x00")
 }

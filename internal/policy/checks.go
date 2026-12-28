@@ -504,7 +504,11 @@ func (e examination) contentDiffers() []string {
 		release := update.Release
 		switch {
 		case release.Lock == facts.ContentDiffers:
-			found = append(found, describe(update)+": "+update.LockedBy()+" names an address or a checksum that the release does not have: "+safetext.Line(release.LockProblem, lockProblemLimit))
+			differs := " names an address or a checksum that the release does not have: "
+			if len(update.HostedArtifacts()) > 0 {
+				differs = " names an address or a checksum that was not confirmed: "
+			}
+			found = append(found, describe(update)+": "+update.LockedBy()+differs+safetext.Line(release.LockProblem, lockProblemLimit))
 		case release.Content == facts.ContentDiffers:
 			text := describe(update) + ": the pinned content is not what the registry serves for this version"
 			if !release.OtherContent && update.Datasource != facts.PyPI {

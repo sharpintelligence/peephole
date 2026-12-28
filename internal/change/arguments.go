@@ -18,7 +18,8 @@ const (
 	commentStart  = "#"
 	escapeMark    = `\`
 	hereDocument  = "<<"
-	releaseHost   = "https://github.com/"
+	scheme        = "https://"
+	releaseHost   = scheme + "github.com/"
 
 	argumentNamePattern = `[A-Za-z_][A-Za-z0-9_]*`
 	numberPattern       = `(?:0|[1-9][0-9]{0,17})`
@@ -35,6 +36,9 @@ var (
 	// is one line whatever stands around it: it holds nothing that can go on in
 	// the next one.
 	download = regexp.MustCompile(`^(ADD --checksum=sha256:)([0-9a-f]{64}) (https://(?:[A-Za-z0-9._~%/+:@-]|\$\{` + argumentNamePattern + `\})+) /[A-Za-z0-9._/-]+$`)
+	// plainPath is the path of a file on a listed host: no escape, no user, port
+	// or query, and no part that begins with a dot.
+	plainPath = regexp.MustCompile(`^(?:/[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*)+$`)
 	// plainComment is a comment, and directive one that can change how the
 	// whole file is read.
 	plainComment = regexp.MustCompile(`^#[^\x00-\x08\x0a-\x1f\x7f]*$`)
@@ -43,12 +47,14 @@ var (
 
 // ToolArgument says that the argument Argument of a Dockerfile names a release
 // of Repository on GitHub, whose tags follow ReleaseTag. The list comes from
-// the operator and never from a pull request.
+// the operator and never from a pull request. Hosts are those other than
+// github.com from which a line may download a file of the tool.
 type ToolArgument struct {
 	Argument         string
 	Repository       string
 	ReleaseTag       string
 	AdvisoryPackages []facts.AdvisoryPackage
+	Hosts            []string
 }
 
 func dockerfileReader(arguments []ToolArgument) reader {
@@ -129,7 +135,7 @@ func movedArgument(argument ToolArgument, old, next []string) (*pin, string) {
 		if len(found.artifacts) == maxDownloads {
 			return refuse(at, fmt.Sprintf("it is in more than %d downloads", maxDownloads))
 		}
-		changed, artifact, problem := movedDownload(argument.Argument, to, old[index], next[index])
+		changed, artifact, problem := movedDownload(argument, to, old[index], next[index])
 		if problem == "" {
 			problem = strangeStage(argument.Argument, next, index)
 		}
@@ -144,27 +150,48 @@ func movedArgument(argument ToolArgument, old, next []string) (*pin, string) {
 
 // movedDownload reads a line that downloads a file of the version, of which
 // nothing but the checksum changed. The address is the one on the line with the
-// version put in for the argument and is not looked at any further.
-func movedDownload(name, value, old, next string) (edit, facts.LockedArtifact, string) {
-	reference := "${" + name + "}"
+// version put in for the argument and is not looked at any further. That of
+// another host than github.com must be on a listed one and of the plain form,
+// and the old checksum is recorded with it, because GitHub states none that the
+// new one could be compared with.
+func movedDownload(argument ToolArgument, value, old, next string) (edit, facts.LockedArtifact, string) {
+	reference := "${" + argument.Argument + "}"
 	was, is := download.FindStringSubmatch(old), download.FindStringSubmatch(next)
 	if was == nil || is == nil {
 		return edit{}, facts.LockedArtifact{}, "this line uses it in another way than in the address of an ADD with one SHA-256 and no other option"
 	}
 	address := strings.ReplaceAll(is[3], reference, value)
+	_, path, _ := strings.Cut(strings.TrimPrefix(address, scheme), "/")
+	hosted := !strings.HasPrefix(is[3], releaseHost)
 	switch {
-	case !strings.HasPrefix(is[3], releaseHost):
+	case hosted && len(argument.Hosts) == 0:
 		return edit{}, facts.LockedArtifact{}, "this line downloads from another host than github.com"
+	case hosted && (!onListedHost(argument.Hosts, is[3]) || !onListedHost(argument.Hosts, address)):
+		return edit{}, facts.LockedArtifact{}, "this line downloads from a host that dockerfile_args does not list for it"
 	case strings.Contains(address, "$"):
 		return edit{}, facts.LockedArtifact{}, "the address on this line has another argument as well"
-	case strings.Contains(strings.ReplaceAll(next, reference, ""), name):
-		return edit{}, facts.LockedArtifact{}, "this line has its name in another place than ${" + name + "}"
+	case strings.Contains(strings.ReplaceAll(next, reference, ""), argument.Argument):
+		return edit{}, facts.LockedArtifact{}, "this line has its name in another place than ${" + argument.Argument + "}"
 	case len(address) > maxAddress:
 		return edit{}, facts.LockedArtifact{}, fmt.Sprintf("the address on this line is longer than %d bytes", maxAddress)
+	case hosted && !plainPath.MatchString("/"+path):
+		return edit{}, facts.LockedArtifact{}, "the path on this line is not only letters, digits, dots, dashes, underscores, plus signs and tildes, or a part of it is empty or begins with a dot"
 	case was[2] == is[2]:
 		return edit{}, facts.LockedArtifact{}, "the checksum on this line did not change with the version"
 	}
-	return edit{column: utf8.RuneCountInString(is[1]), before: was[2], after: is[2]}, facts.LockedArtifact{URL: address, Checksum: digestAlgorithm + is[2]}, ""
+	artifact := facts.LockedArtifact{URL: address, Checksum: digestAlgorithm + is[2]}
+	if hosted {
+		artifact.OldChecksum = digestAlgorithm + was[2]
+	}
+	return edit{column: utf8.RuneCountInString(is[1]), before: was[2], after: is[2]}, artifact, ""
+}
+
+// onListedHost compares everything between the scheme and the first slash with
+// the names of the hosts, so a port, a user or a longer name is another host.
+func onListedHost(hosts []string, address string) bool {
+	rest, secure := strings.CutPrefix(address, scheme)
+	host, _, found := strings.Cut(rest, "/")
+	return secure && found && slices.Contains(hosts, host)
 }
 
 // strangeLine looks for what could give the line of the version or any other

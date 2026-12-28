@@ -26,7 +26,8 @@ const (
 	toolPlaces       = "tool %d: its version is passed to an action as an input in %d places here"
 	toolManaged      = "tool %d: mise.toml names its version, and mise.lock an address and a checksum for %d platforms"
 	toolBuilt        = "tool %d: an argument of a Dockerfile is its version, and %d lines there download a file of that version with a checksum beside the address"
-	toolAsked        = "tool %d: code asked the repository that the operator names for the release with this tag, %s; it read no file, and it did not check %s"
+	toolHosted       = "tool %d: %d of these lines download from another host than github.com; code compared each checksum with the notes of the release, with the checksum files beside the download, which the release signs with a key that the operator lists, and with the file itself, which it downloaded for this and did not look into"
+	toolAsked        = "tool %d: code asked the repository that the operator names for the release with this tag, %s; it %s, and it did not check %s"
 	toolSeen         = "compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before"
 	toolLocked       = toolSeen + ", and compared every address and checksum of %s with those files as GitHub lists them"
 	toolAdvisories   = "tool %d: of the advisories that its repository publishes about itself, the update fixes %d and keeps %d; a repository that publishes none says nothing about the tool"
@@ -132,6 +133,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 		material.Contents = append(material.Contents, review.Content{Text: text, Names: names, Total: len(names)})
 	}
 	var lockedIn, unchecked []string
+	read := "read no file"
 	if update.Tool.Passed() {
 		var places []string
 		for _, use := range update.Uses {
@@ -142,7 +144,15 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if update.Tool.Built() {
 		lines := update.LockedLines()
 		add(fmt.Sprintf(toolBuilt, number, len(lines)), lines)
-		lockedIn, unchecked = append(lockedIn, "the downloads of this version in the Dockerfile"), append(unchecked, "how the image is built or whether a build gives the argument another value")
+		inDockerfile := "the downloads of this version in the Dockerfile"
+		if hosted := update.HostedLines(); len(hosted) > 0 {
+			add(fmt.Sprintf(toolHosted, number, len(hosted)), hosted)
+			inDockerfile, read = "the downloads of this version from github.com in the Dockerfile", "looked into no file"
+		}
+		if update.OnGitHub() {
+			lockedIn = append(lockedIn, inDockerfile)
+		}
+		unchecked = append(unchecked, "how the image is built or whether a build gives the argument another value")
 	}
 	if update.Tool.Managed() {
 		platforms := update.LockedPlatforms()
@@ -156,7 +166,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	if update.Tool.Passed() || len(unchecked) == 0 {
 		unchecked = append(unchecked, "what the action downloads")
 	}
-	add(fmt.Sprintf(toolAsked, number, compared, strings.Join(unchecked, ", and it did not check ")), []string{update.Tool.Tag(update.NewVersion)})
+	add(fmt.Sprintf(toolAsked, number, compared, read, strings.Join(unchecked, ", and it did not check ")), []string{update.Tool.Tag(update.NewVersion)})
 	scan, scanned := report.For(update)
 	if !scanned || scan.Unscanned != "" {
 		return

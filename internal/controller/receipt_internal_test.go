@@ -17,6 +17,11 @@ func TestTheRegistryDatesOnlyAnOfficialImageItServes(t *testing.T) {
 		update.Release = facts.Release{Availability: facts.Available, Content: content, PublishedAt: published}
 		return update
 	}
+	goneAt := func(moment time.Time) facts.Update {
+		update := with(official, facts.ContentMatches, &received)
+		update.Release.Sightings = facts.Sightings{FirstSeenAt: received.AddDate(0, 0, 5), GoneAnswerAt: moment}
+		return update
+	}
 	for name, test := range map[string]struct {
 		update facts.Update
 		dated  bool
@@ -31,6 +36,9 @@ func TestTheRegistryDatesOnlyAnOfficialImageItServes(t *testing.T) {
 		"a tag without a digest":          {with(facts.Update{Datasource: facts.Container, Package: "golang", NewVersion: "1.26.1"}, facts.ContentMatches, &received), false},
 		"a publisher's repository":        {with(facts.Update{Datasource: facts.Container, Package: "acme/app", NewDigest: pinned}, facts.ContentMatches, &received), false},
 		"another registry":                {with(facts.Update{Datasource: facts.Container, Package: "ghcr.io/library/golang", NewDigest: pinned}, facts.ContentMatches, &received), false},
+		"gone before the date":            {goneAt(received.Add(-time.Second)), true},
+		"gone at the date":                {goneAt(received), false},
+		"gone after the date":             {goneAt(received.AddDate(0, 0, 1)), false},
 		"an action with a published date": {with(facts.Update{Datasource: facts.GitHubActions, Package: "library/golang", NewDigest: pinned}, facts.ContentMatches, &received), false},
 	} {
 		update := test.update

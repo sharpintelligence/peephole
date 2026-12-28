@@ -1,0 +1,184 @@
+[
+  {
+    "image": "plainos",
+    "old_digest": "sha256:3ab5c844d5607f4f40fc9cb9693bfc47f23210ab531ca16b370cf6f4a54a0262",
+    "new_digest": "sha256:fb5a15b704b91a235fcd087aa234e2522786673e75ea7e5fd6527b02bab7c1d8",
+    "platforms": [
+      "linux/amd64"
+    ],
+    "scanner": "invented 1.0",
+    "database_built_at": "2026-05-20T01:00:00Z",
+    "images": [
+      {
+        "platform": "linux/amd64",
+        "old": {
+          "packages": [
+            {
+              "name": "deb:bash",
+              "version": "5.2.21-2ubuntu4"
+            },
+            {
+              "name": "deb:base-files",
+              "version": "13ubuntu10.3"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.39-0ubuntu8.12"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.0.13-0ubuntu3.16"
+            },
+            {
+              "name": "deb:tar",
+              "version": "1.35+dfsg-3ubuntu0.4"
+            }
+          ],
+          "findings": [],
+          "system": "ubuntu 24.04",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-04-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
+        },
+        "new": {
+          "packages": [
+            {
+              "name": "deb:bash",
+              "version": "5.2.21-2ubuntu4"
+            },
+            {
+              "name": "deb:base-files",
+              "version": "13ubuntu10.3"
+            },
+            {
+              "name": "deb:libc6",
+              "version": "2.39-0ubuntu8.13"
+            },
+            {
+              "name": "deb:libssl3t64",
+              "version": "3.0.13-0ubuntu3.18"
+            },
+            {
+              "name": "deb:tar",
+              "version": "1.35+dfsg-3ubuntu0.5"
+            }
+          ],
+          "findings": [],
+          "system": "ubuntu 24.04",
+          "settings": [
+            {
+              "path": [
+                "architecture"
+              ],
+              "value": "\"amd64\""
+            },
+            {
+              "path": [
+                "config",
+                "Cmd"
+              ],
+              "value": "[\"/bin/bash\"]"
+            },
+            {
+              "path": [
+                "config",
+                "Env",
+                "PATH"
+              ],
+              "value": "\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\""
+            },
+            {
+              "path": [
+                "config",
+                "Labels",
+                "org.opencontainers.image.version"
+              ],
+              "value": "\"24.04\""
+            },
+            {
+              "path": [
+                "created"
+              ],
+              "value": "\"2026-05-02T00:00:00Z\""
+            },
+            {
+              "path": [
+                "os"
+              ],
+              "value": "\"linux\""
+            }
+          ]
+        },
+        "programs": {
+          "gone": []
+        },
+        "files": {
+          "changed": [
+            {
+              "path": "/etc/ld.so.cache",
+              "how": "generator"
+            },
+            {
+              "path": "/etc/shadow",
+              "how": "dates"
+            },
+            {
+              "path": "/var/lib/dpkg/info/tar.md5sums",
+              "how": "text"
+            },
+            {
+              "path": "/var/lib/dpkg/status",
+              "how": "text"
+            },
+            {
+              "path": "/var/log/dpkg.log",
+              "how": "text"
+            }
+          ],
+          "total": 5,
+          "replaced": 41
+        }
+      }
+    ]
+  }
+]

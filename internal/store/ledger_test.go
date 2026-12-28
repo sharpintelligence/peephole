@@ -3,6 +3,7 @@ package store_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -226,5 +227,247 @@ func TestTheLatestPushIsKept(t *testing.T) {
 		if err != nil || (seen.PushedAt == nil) != (step.want == nil) || step.want != nil && !seen.PushedAt.Equal(*step.want) {
 			t.Errorf("pushed at %v, want %v, %v", seen.PushedAt, step.want, err)
 		}
+	}
+}
+
+// TestContentThatCouldNotBePulled replays what a registry said about a pinned
+// digest while its tag served it or other content.
+func TestContentThatCouldNotBePulled(t *testing.T) {
+	t.Parallel()
+
+	served := func(ago time.Duration) facts.Observation { return facts.Observation{Digest: "pinned", Age: ago} }
+	unpullable := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "other", Unpullable: "pinned", Age: ago}
+	}
+	pullable := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "other", Pullable: "pinned", Age: ago}
+	}
+	whole := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "pinned", Pullable: "pinned", Age: ago}
+	}
+	for name, test := range map[string]struct {
+		answers              []facts.Observation
+		last, gone, returned time.Duration
+	}{
+		"pullable all the time":            {[]facts.Observation{served(9 * day), pullable(5 * day), pullable(day)}, 9 * day, 0, 0},
+		"still gone":                       {[]facts.Observation{served(9 * day), unpullable(5 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
+		"back under the tag":               {[]facts.Observation{served(9 * day), unpullable(5 * day), whole(3 * day), served(day)}, day, 5 * day, 3 * day},
+		"under the tag, not asked for":     {[]facts.Observation{served(9 * day), unpullable(5 * day), served(3 * day), served(day)}, day, 5 * day, day},
+		"back by its digest":               {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), pullable(day)}, 9 * day, 5 * day, 3 * day},
+		"gone and back twice":              {[]facts.Observation{served(9 * day), unpullable(7 * day), pullable(6 * day), unpullable(4 * day), whole(2 * day), served(day)}, day, 4 * day, 2 * day},
+		"answer from before the gap":       {[]facts.Observation{served(9 * day), unpullable(4 * day), pullable(6 * day)}, 9 * day, 4 * day, 4 * day},
+		"sighting from before the gap":     {[]facts.Observation{served(9 * day), unpullable(4 * day), served(6 * day)}, 6 * day, 4 * day, 4 * day},
+		"answer from before the return":    {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(2 * day), pullable(3 * day)}, 9 * day, 5 * day, 2 * day},
+		"gap that arrives belatedly":       {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(4 * day)}, 9 * day, 4 * day, 3 * day},
+		"gap after the return, belatedly":  {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
+		"gone before it was first served":  {[]facts.Observation{unpullable(9 * day), served(5 * day), served(day)}, day, 9 * day, 0},
+		"gone, missing and back":           {[]facts.Observation{served(9 * day), unpullable(7 * day), {Age: 5 * day}, whole(2 * day)}, 2 * day, 5 * day, 2 * day},
+		"never served, only by its digest": {[]facts.Observation{unpullable(9 * day), pullable(5 * day)}, 0, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			update := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", OldDigest: "old", NewDigest: "pinned"}
+			for _, answer := range test.answers {
+				if err := database.Observe(t.Context(), update, answer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := database.Sightings(t.Context(), update)
+			if err != nil || !happened(got.LastSeenAt, test.last) || !happened(got.GoneAnswerAt, test.gone) || !happened(got.ReturnedAt, test.returned) {
+				t.Errorf("last seen at %v, gone at %v, returned at %v, %v; want %v, %v and %v ago", got.LastSeenAt, got.GoneAnswerAt, got.ReturnedAt, err, test.last, test.gone, test.returned)
+			}
+		})
+	}
+}
+
+// TestStillGone asks after every answer whether the pinned content is back.
+func TestStillGone(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	update := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"}
+	for index, step := range []struct {
+		answer facts.Observation
+		want   bool
+	}{
+		{facts.Observation{Digest: "pinned", Age: 9 * day}, false},
+		{facts.Observation{Digest: "other", Unpullable: "pinned", Age: 8 * day}, true},
+		{facts.Observation{Digest: "pinned", Age: 7 * day}, true},
+		{facts.Observation{Digest: "other", Pullable: "other", Age: 6 * day}, true},
+		{facts.Observation{Digest: "pinned", Pullable: "pinned", Age: 5 * day}, false},
+		{facts.Observation{Digest: "pinned", Unpullable: "pinned", Age: 4 * day}, true},
+	} {
+		if err := database.Observe(t.Context(), update, step.answer); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := database.StillGone(t.Context(), update); err != nil || got != step.want {
+			t.Errorf("after answer %d: %t, %v, want %t", index, got, err, step.want)
+		}
+	}
+	other := update
+	other.NewDigest = "other"
+	if got, err := database.StillGone(t.Context(), other); err != nil || got {
+		t.Errorf("other content: %t, %v", got, err)
+	}
+	database.Close()
+	if _, err := database.StillGone(t.Context(), update); err == nil {
+		t.Error("a closed database gave an answer")
+	}
+}
+
+// TestContentThatCouldNotBePulledLeavesOthersAlone follows the content that a
+// tag serves while other pinned content cannot be pulled, at every poll.
+func TestContentThatCouldNotBePulledLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	pinned := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"}
+	others := map[string]facts.Update{}
+	for name, change := range map[string]func(*facts.Update){
+		"what the tag serves": func(u *facts.Update) { u.NewDigest = "other" },
+		"another version":     func(u *facts.Update) { u.NewVersion = "1.2.5" },
+		"another image":       func(u *facts.Update) { u.Package = "acme/web" },
+	} {
+		other := pinned
+		change(&other)
+		others[name] = other
+		if err := database.Observe(t.Context(), other, facts.Observation{Digest: other.NewDigest, Age: 20 * day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for poll := range 10 {
+		if err := database.Observe(t.Context(), pinned, facts.Observation{Digest: "other", Unpullable: "pinned", Age: time.Duration(10-poll) * day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, other := range others {
+		seen, err := database.Sightings(t.Context(), other)
+		if err != nil || !happened(seen.FirstSeenAt, 20*day) || !seen.ReturnedAt.IsZero() || !seen.GoneAnswerAt.IsZero() {
+			t.Errorf("%s: %+v, %v", name, seen, err)
+		}
+	}
+	if seen, err := database.Sightings(t.Context(), pinned); err != nil || seen != (facts.Sightings{}) {
+		t.Errorf("the pinned content was never served: %+v, %v", seen, err)
+	}
+	var sightings, gaps int
+	err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM soak_ledger WHERE content = 'pinned' AND version = '1.2.4' AND package = 'docker.io/library/web'), (SELECT count(*) FROM soak_ledger_gone)`).Scan(&sightings, &gaps)
+	if err != nil || sightings != 0 || gaps != 1 {
+		t.Errorf("%d sightings and %d gaps, %v, want one gap and no sighting", sightings, gaps, err)
+	}
+}
+
+const (
+	source = "https://files.pythonhosted.org/packages/kiln-1.2.4.tar.gz"
+	wheel  = "https://files.pythonhosted.org/packages/kiln-1.2.4-py3-none-any.whl"
+)
+
+func kiln(files ...string) facts.Update {
+	return facts.Update{Datasource: facts.PyPI, Package: "kiln", NewVersion: "1.2.4", NewDigest: facts.VersionPublished, LockedFiles: files}
+}
+
+func TestFilesReturnedAt(t *testing.T) {
+	t.Parallel()
+
+	type answer struct {
+		ago   time.Duration
+		files map[string]bool
+	}
+	both, onlySource, onlyWheel := map[string]bool{source: true, wheel: true}, map[string]bool{source: true, wheel: false}, map[string]bool{source: false, wheel: true}
+	for name, test := range map[string]struct {
+		answers []answer
+		named   []string
+		want    time.Duration
+	}{
+		"there all the time":                {[]answer{{9 * day, both}, {day, both}}, []string{source, wheel}, 0},
+		"gone and back":                     {[]answer{{9 * day, both}, {5 * day, onlySource}, {3 * day, both}, {day, both}}, []string{source, wheel}, 3 * day},
+		"gone and back, not named":          {[]answer{{9 * day, both}, {5 * day, onlySource}, {3 * day, both}}, []string{source}, 0},
+		"both gone, one after the other":    {[]answer{{9 * day, both}, {8 * day, onlySource}, {6 * day, onlyWheel}, {4 * day, both}}, []string{source, wheel}, 4 * day},
+		"gone now":                          {[]answer{{9 * day, both}, {5 * day, onlySource}}, []string{source, wheel}, 0},
+		"missing before it was first there": {[]answer{{9 * day, onlySource}, {5 * day, both}}, []string{source, wheel}, 0},
+		"a file nobody asked about":         {[]answer{{9 * day, both}}, []string{"https://files.example.com/kiln"}, 0},
+		"no file is named":                  {[]answer{{9 * day, both}}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			for _, answer := range test.answers {
+				if err := database.Observe(t.Context(), kiln(), facts.Observation{Digest: facts.VersionPublished, Age: answer.ago, Files: answer.files}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := database.FilesReturnedAt(t.Context(), kiln(test.named...)); err != nil || !happened(got, test.want) {
+				t.Errorf("returned at %v, want %v ago, %v", got, test.want, err)
+			}
+			another := kiln(test.named...)
+			another.NewVersion = "1.2.5"
+			if got, err := database.FilesReturnedAt(t.Context(), another); err != nil || !got.IsZero() {
+				t.Errorf("another version returned at %v, %v", got, err)
+			}
+			if seen, err := database.Sightings(t.Context(), kiln()); err != nil || !happened(seen.FirstSeenAt, 9*day) || !seen.ReturnedAt.IsZero() || seen.OtherContent {
+				t.Errorf("the version was seen as %+v, %v", seen, err)
+			}
+		})
+	}
+}
+
+// TestFilesThatWereNeverThereLeaveNoTrace has a lock file that names files
+// nobody published, one of them at an address that is too long for a key.
+func TestFilesThatWereNeverThereLeaveNoTrace(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	long := "https://files.example.com/" + strings.Repeat("0123456789abcdef", 1000)
+	files := map[string]bool{source: true, wheel: false, long: false}
+	for range 2 {
+		if err := database.Observe(t.Context(), kiln(), facts.Observation{Digest: facts.VersionPublished, Files: files}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows int
+	if err := storetest.Pool(t, databaseURL).QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger`).Scan(&rows); err != nil || rows != 2 {
+		t.Errorf("%d rows, want the version and one file, %v", rows, err)
+	}
+}
+
+func TestFilesReturnedAtSaysThatTheDatabaseFailed(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	database.Close()
+	if _, err := database.FilesReturnedAt(t.Context(), kiln(source)); err == nil {
+		t.Error("a closed database gives an answer")
+	}
+}
+
+// TestTheContentOfAPackageBecomesItsVersion upgrades a ledger that kept what
+// each lock file named as other content of the version.
+func TestTheContentOfAPackageBecomesItsVersion(t *testing.T) {
+	t.Parallel()
+
+	const newestMigrationWithoutPackageFiles = 32
+	database, pool := upgradedFrom(t, newestMigrationWithoutPackageFiles, `
+		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, returned_at) VALUES
+			('pypi', '', 'kiln', '1.2.4', 'sha256:a', now() - interval '9 days', now() - interval '4 days', now() - interval '5 days'),
+			('pypi', '', 'kiln', '1.2.4', 'sha256:b', now() - interval '8 days', now() - interval '2 days', NULL),
+			('pypi', '', 'kiln', '1.2.4', 'missing', now() - interval '6 days', now() - interval '6 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'sha256:a', now() - interval '9 days', now() - interval '9 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'missing', now() - interval '6 days', now() - interval '6 days', NULL),
+			('pypi', '', 'kiln', '1.2.5', 'sha256:b', now() - interval '3 days', now() - interval '3 days', NULL),
+			('docker', '', 'docker.io/library/web', '1.2.4', 'sha256:a', now() - interval '9 days', now() - interval '9 days', NULL)`)
+	for version, want := range map[string]struct{ last, returned time.Duration }{"1.2.4": {2 * day, 5 * day}, "1.2.5": {3 * day, 3 * day}} {
+		update := kiln()
+		update.NewVersion = version
+		seen, err := database.Sightings(t.Context(), update)
+		if err != nil || seen.OtherContent || !happened(seen.FirstSeenAt, 9*day) || !happened(seen.LastSeenAt, want.last) || !happened(seen.ReturnedAt, want.returned) {
+			t.Errorf("%s: %+v, %v", version, seen, err)
+		}
+	}
+	var digests string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(datasource, ' ') FROM soak_ledger WHERE content LIKE 'sha256:%'`).Scan(&digests); err != nil || digests != "docker" {
+		t.Errorf("digests are left for %q, %v", digests, err)
 	}
 }

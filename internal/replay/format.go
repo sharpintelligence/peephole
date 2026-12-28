@@ -39,7 +39,9 @@ const (
 // repositories that are not public or do not exist. An upstream repository is
 // owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
 // names for it. RenamedSources has the name GitHub gives an upstream
-// repository today, for each that was asked for under an earlier one. NotFound
+// repository today, for each that was asked for under an earlier one.
+// ReplacedSources names repositories of Go modules on GitHub for which
+// peephole had seen another repository behind the same name before AsOf. NotFound
 // and NoAnswer hold paths below GoName and PyPIName that a service answered
 // with "not found", or did not answer at all. The hashes of a version, which
 // have no path of their own, are GoName/sums/<module>@<version>.
@@ -59,6 +61,7 @@ type Document struct {
 	SourceFiles     []SourceFile      `yaml:"source_files,omitempty"`
 	PrivateSources  []string          `yaml:"private_sources,omitempty"`
 	RenamedSources  map[string]string `yaml:"renamed_sources,omitempty"`
+	ReplacedSources []string          `yaml:"replaced_sources,omitempty"`
 	NotFound        []string          `yaml:"not_found,omitempty"`
 	NoAnswer        []string          `yaml:"no_answer,omitempty"`
 	EarlierApproval string            `yaml:"earlier_approval,omitempty"`
@@ -148,10 +151,10 @@ type Check struct {
 // pinned content could no longer be pulled. ApartFrom is the tag with one
 // number more whose content a version of two numbers did not serve, or if no
 // tag has one more, the tag with two numbers more or more. For a Go
-// module the files below GoName say all of that, for a GitHub Action those
-// below ActionsName and for a package of pypi.org those below PyPIName, so
+// module the files below GoName say all of that, for a GitHub Action and for
+// the release of a tool those below ActionsName and for a package of pypi.org those below PyPIName, so
 // that a Release only says what peephole saw before:
-// Package, Version, Digest and Sightings.
+// Package, Version, Digest and Sightings. GoneBefore is only for an image.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
@@ -169,6 +172,7 @@ type Release struct {
 	ApartFrom    string             `yaml:"apart_from,omitempty"`
 	TagsUnlisted string             `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+	GoneBefore   *Gap               `yaml:"gone_before,omitempty"`
 }
 
 // Chart is what the two versions of a chart use unless told otherwise.
@@ -195,7 +199,8 @@ type OtherTag struct {
 }
 
 // Sighting is something peephole saw the registry serve for the version before
-// AsOf. Digest is facts.VersionMissing if it did not have the version.
+// AsOf. Digest is facts.VersionMissing if it did not have the version. For a
+// package of pypi.org that had the version it is facts.VersionPublished.
 // ReturnedAt is when peephole first saw this content again after the registry
 // last did not have the version.
 type Sighting struct {
@@ -203,6 +208,15 @@ type Sighting struct {
 	FirstSeenAt time.Time  `yaml:"first_seen_at"`
 	LastSeenAt  time.Time  `yaml:"last_seen_at"`
 	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
+	ReturnedAt  *time.Time `yaml:"returned_at,omitempty"`
+}
+
+// Gap is when the registry was seen before AsOf to be unable to serve the
+// pinned content while the version served other content. ReturnedAt is when
+// peephole first saw that content there again after LastSeenAt.
+type Gap struct {
+	FirstSeenAt time.Time  `yaml:"first_seen_at"`
+	LastSeenAt  time.Time  `yaml:"last_seen_at"`
 	ReturnedAt  *time.Time `yaml:"returned_at,omitempty"`
 }
 
@@ -233,11 +247,14 @@ type SourceFile struct {
 }
 
 // ActionRepository is the content of repository.yaml below ActionsName: what
-// GitHub said about the repository of an action. FullName is set only if the
-// name leads to a repository of another name by now. Tags, Branches and
-// Releases are complete: one that is not listed was not there. Releases are
-// newest first. SeenBefore is the one thing GitHub did not say: the numbers
-// peephole saw behind the name earlier.
+// GitHub said about the repository of an action, or of a tool whose version is
+// passed to one or stands in mise.toml. FullName is set only if the name leads to a repository of
+// another name by now. Tags, Branches, Releases and Advisories are complete:
+// one that is not listed was not there. Releases are newest first. Advisories
+// is what the repository publishes about itself. Only a tool is asked for it,
+// and then the list has to be there, if only as an empty one. SeenBefore is the
+// one thing GitHub did not say: the numbers peephole saw behind the name
+// earlier.
 type ActionRepository struct {
 	ID            int64            `yaml:"id"`
 	DefaultBranch string           `yaml:"default_branch"`
@@ -245,6 +262,7 @@ type ActionRepository struct {
 	Tags          []ActionTag      `yaml:"tags,omitempty"`
 	Branches      []ActionBranch   `yaml:"branches,omitempty"`
 	Releases      []ActionRelease  `yaml:"releases,omitempty"`
+	Advisories    []OwnAdvisory    `yaml:"advisories,omitempty"`
 	SeenBefore    []SeenRepository `yaml:"seen_before,omitempty"`
 }
 
@@ -262,12 +280,38 @@ type ActionBranch struct {
 	Contains []string `yaml:"contains,omitempty"`
 }
 
-// ActionRelease is a published release of the repository of an action. Its
-// text is in the release notes of the case.
+// ActionRelease is a published release of the repository of an action or of a
+// tool. Its text is in the release notes of the case. Files matter only for a
+// tool, whose release is watched with them.
 type ActionRelease struct {
-	Tag         string    `yaml:"tag"`
-	PublishedAt time.Time `yaml:"published_at"`
-	Prerelease  bool      `yaml:"prerelease,omitempty"`
+	Tag         string        `yaml:"tag"`
+	PublishedAt time.Time     `yaml:"published_at"`
+	Prerelease  bool          `yaml:"prerelease,omitempty"`
+	Files       []ReleaseFile `yaml:"files,omitempty"`
+}
+
+// ReleaseFile is a file of a release. Digest is GitHub's own checksum of it, as
+// "sha256:<hex>", and empty for a file from before GitHub kept one. URL is the
+// address it is downloaded from, and APIURL that of the same file at GitHub's
+// API. Only a mise.lock file is compared with them.
+type ReleaseFile struct {
+	Name   string `yaml:"name"`
+	Size   int64  `yaml:"size"`
+	Digest string `yaml:"digest,omitempty"`
+	URL    string `yaml:"url,omitempty"`
+	APIURL string `yaml:"api_url,omitempty"`
+}
+
+// OwnAdvisory is an advisory that a repository publishes about itself. Ranges
+// are the versions it covers, as its maintainer typed them.
+type OwnAdvisory struct {
+	ID          string     `yaml:"id"`
+	CVE         string     `yaml:"cve,omitempty"`
+	URL         string     `yaml:"url,omitempty"`
+	Severity    string     `yaml:"severity,omitempty"`
+	PublishedAt time.Time  `yaml:"published_at"`
+	WithdrawnAt *time.Time `yaml:"withdrawn_at,omitempty"`
+	Ranges      []string   `yaml:"ranges,omitempty"`
 }
 
 // SeenRepository is the number of a repository that peephole saw behind the

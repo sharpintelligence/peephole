@@ -2,7 +2,6 @@ package comment
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,38 +15,82 @@ func ofTool(scan facts.UpdateAdvisories) bool {
 	return scan.Update.Datasource == facts.GitHubReleases
 }
 
-// passedTo names the input that carries the version of a tool.
+// passedTo names the input that carries the version of a tool, or its name in
+// mise.toml.
 func passedTo(update facts.Update) string {
 	if update.Tool == nil {
 		return ""
 	}
+	if update.Tool.Managed() {
+		return fmt.Sprintf(", which is %s in %s,", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig)
+	}
 	return fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
 }
 
+const (
+	passedTools = "\n**Tool versions passed to actions**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. " +
+		"It did not check that the action downloads this release, and it did not read the files.\n\n"
+	managedTools = "\n**Tool versions in mise.toml**\n\n" +
+		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared every address and checksum of mise.lock with the files of the release and the checksums that GitHub states for them. " +
+		"It did not download a file, and it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n"
+)
+
 // renderTools says what was compared for the version of a tool, and what was
-// not: nobody looked at what the action downloads.
+// not: nobody looked at what an action downloads or what is in the files.
 func renderTools(updates []facts.Update) string {
-	updates = slices.DeleteFunc(slices.Clone(updates), func(update facts.Update) bool { return update.Tool == nil })
+	var passed, managed []facts.Update
+	for _, update := range updates {
+		switch {
+		case update.Tool == nil:
+		case update.Tool.Managed():
+			managed = append(managed, update)
+		default:
+			passed = append(passed, update)
+		}
+	}
+	return listTools(passedTools, passed) + listTools(managedTools, managed)
+}
+
+func listTools(heading string, updates []facts.Update) string {
 	if len(updates) == 0 {
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n**Tool versions passed to actions**\n\n" +
-		"The policy says which repository releases each tool. peephole asked that repository for the release and compared it with what it saw of it before. " +
-		"It did not check that the action downloads this release, and it did not read the files.\n\n")
+	text.WriteString(heading)
 	for _, update := range updates[:min(len(updates), listLimit)] {
 		var places []string
-		for _, use := range update.Uses[:min(len(update.Uses), placesListed)] {
+		for _, use := range update.Uses {
 			places = append(places, safetext.Code(use.Place(), nameLimit))
 		}
-		if hidden := len(update.Uses) - len(places); hidden > 0 {
-			places = append(places, fmt.Sprintf("%d more", hidden))
+		where := "at " + listSome(places)
+		if update.Tool.Managed() {
+			where = fmt.Sprintf("for %d platforms of %s", len(update.LockedArtifacts), facts.MiseLock)
 		}
-		_, _ = fmt.Fprintf(&text, "- %s%s at %s: release %s, %s\n", safetext.Code(update.Package, nameLimit), passedTo(update), strings.Join(places, ", "),
-			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release))
+		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), passedTo(update), where,
+			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release), locked(update))
 	}
 	writeHidden(&text, len(updates))
 	return text.String()
+}
+
+// locked says what came of the comparison with the lock file.
+func locked(update facts.Update) string {
+	switch {
+	case !update.Tool.Managed() || update.Release.Lock == facts.ContentMatches:
+		return ""
+	case update.Release.Lock == facts.ContentDiffers:
+		return "; mise.lock names something else"
+	default:
+		return "; mise.lock was not compared"
+	}
+}
+
+func listSome(names []string) string {
+	if hidden := len(names) - placesListed; hidden > 0 {
+		names = append(names[:placesListed:placesListed], fmt.Sprintf("%d more", hidden))
+	}
+	return strings.Join(names, ", ")
 }
 
 func watched(release facts.Release) string {
@@ -63,18 +106,37 @@ func watched(release facts.Release) string {
 	}
 }
 
-func renderToolAdvisories(scans []facts.UpdateAdvisories) string {
+// searchedPackages lists the packages under which the global database was
+// searched for the tool of a scan.
+func searchedPackages(scan facts.UpdateAdvisories, updates []facts.Update) []string {
+	var names []string
+	for _, update := range updates {
+		if update.Tool == nil || update.Key() != scan.Update {
+			continue
+		}
+		for _, entry := range update.Tool.AdvisoryPackages {
+			names = append(names, safetext.Code(entry.String(), nameLimit))
+		}
+	}
+	return names
+}
+
+func renderToolAdvisories(scans []facts.UpdateAdvisories, updates []facts.Update) string {
 	if len(scans) == 0 {
 		return ""
 	}
 	var text strings.Builder
-	text.WriteString("\n**What the repositories of the tools say about their own vulnerabilities**\n\n" +
-		"Only the advisories that each repository publishes on GitHub were read. A repository that publishes none says nothing about its tool. Every new entry holds the update, whatever its severity.\n\n")
+	text.WriteString("\n**Known vulnerabilities of the tools**\n\n" +
+		"The advisories that each repository publishes on GitHub were read, and GitHub's global advisory database only for the packages named below. " +
+		"A repository that publishes none says nothing about its tool, and neither does a package without an entry. Every new entry holds the update, whatever its severity.\n\n")
 	for _, scan := range scans[:min(len(scans), listLimit)] {
 		name := safetext.Code(scan.Update.Package, nameLimit)
 		if scan.Unscanned != "" {
 			_, _ = fmt.Fprintf(&text, "- %s was not looked up: %s\n", name, safetext.Code(scan.Unscanned, detailLimit))
 			continue
+		}
+		if packages := searchedPackages(scan, updates); len(packages) > 0 {
+			name += " and the global database about " + listSome(packages)
 		}
 		_, _ = fmt.Fprintf(&text, "- %s: %d fixed, %d unchanged, %s\n", name, len(scan.Fixed), len(scan.Unchanged), summarizeNew(scan.Introduced))
 	}

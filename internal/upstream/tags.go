@@ -102,7 +102,7 @@ func (m *manifestReader) addNewer(ctx context.Context, update facts.Update, maxA
 		release.TagsUnlisted = isNotGiving
 		return nil
 	case errors.As(list.err, &failure):
-		release.TagsUnlisted = failure.why
+		release.TagsUnlisted, release.ListFailure = failure.why, failure.Error()
 		return failure
 	}
 	keepNewer(current, list.tags, release)

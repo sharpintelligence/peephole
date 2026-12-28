@@ -28,6 +28,7 @@ type Release struct {
 type Asset struct {
 	Name   string `json:"name"`
 	URL    string `json:"browser_download_url"`
+	APIURL string `json:"url"`
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 }

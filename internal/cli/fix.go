@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,7 +116,8 @@ func planner(gitHub *github.Client, prefix string, fixes config.Fixes) (pinfix.P
 // that cannot be read, or that lacks a listed key, is an error.
 func keyrings(configured map[string]pinfix.SigningKeys) (map[string]pinfix.Keyring, error) {
 	keys := map[string]pinfix.Keyring{}
-	for repository, signing := range configured {
+	for _, repository := range slices.Sorted(maps.Keys(configured)) {
+		signing := configured[repository]
 		armored, err := os.ReadFile(filepath.Clean(signing.File))
 		if err != nil {
 			return nil, fmt.Errorf("fixes.keys: %s: %w", repository, err)

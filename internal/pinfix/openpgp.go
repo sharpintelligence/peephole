@@ -36,7 +36,7 @@ var (
 	signatureHashes = []crypto.Hash{crypto.SHA256, crypto.SHA384, crypto.SHA512}
 )
 
-// SigningKeys says which OpenPGP keys sign the checksum files of a project:
+// SigningKeys says which OpenPGP keys sign the releases of a project:
 // a file of public keys in ASCII armor, and the fingerprints of the primary
 // keys in it that count.
 type SigningKeys struct {
@@ -120,8 +120,8 @@ func LoadKeyring(armored []byte, fingerprints []string) (Keyring, error) {
 	return keyring, nil
 }
 
-// KeySignature is a verified OpenPGP signature for a checksum file: the file
-// of the release that holds it, and the fingerprint of the listed primary key
+// KeySignature is a verified OpenPGP signature for a file: the file of the
+// release that holds it, and the fingerprint of the listed primary key
 // that it verifies against.
 type KeySignature struct {
 	Asset       github.Asset
@@ -140,8 +140,9 @@ type OpenPGP struct {
 // least 2048 bits or an Ed25519 key that is the listed primary key or a
 // signing subkey bound to it. The key and its primary key must be neither
 // expired nor revoked now, whenever the signature was made, and the signature
-// must be neither expired, dated in the future nor older than its key.
-func (o OpenPGP) Verify(file, signature []byte, keys Keyring) (string, error) {
+// must be neither expired, dated in the future nor older than its key. file is
+// read only once the signature and its key have the accepted shape.
+func (o OpenPGP) Verify(file io.Reader, signature []byte, keys Keyring) (string, error) {
 	body, err := signaturePacket(signature)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrSignature, err)
@@ -159,7 +160,7 @@ func (o OpenPGP) Verify(file, signature []byte, keys Keyring) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrSignature, err)
 	}
-	if _, err := openpgp.CheckDetachedSignature(openpgp.EntityList{key.Entity}, bytes.NewReader(file), bytes.NewReader(body), &packet.Config{Time: o.Now}); err != nil {
+	if _, err := openpgp.CheckDetachedSignature(openpgp.EntityList{key.Entity}, file, bytes.NewReader(body), &packet.Config{Time: o.Now}); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrSignature, err)
 	}
 	return fingerprintOf(key.Entity.PrimaryKey), nil

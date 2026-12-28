@@ -1,0 +1,11 @@
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index 50c9af7..b99cc84 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -10,5 +10,5 @@ jobs:
+     steps:
+       - uses: acme-example/quill-installer@8d1c0b7a6e5f4d3c2b1a09f8e7d6c5b4a3f2e1d0 # v4.1.2
+         with:
+-          quill-release: v3.1.6
++          quill-release: v3.1.7
+       - run: quill print ./pages

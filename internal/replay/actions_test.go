@@ -264,7 +264,7 @@ func TestAnActionCaseIsJudgedByWhatItRecords(t *testing.T) {
 		"pre-release":                                 {[]func(*testing.T, string){answers(newRelease, "  - {tag: v2.3.1, published_at: 2026-05-01T10:00:00Z, prerelease: true}\n")}, []policy.Code{policy.ReleaseWithdrawn}},
 		"newer release behind a full page":            {[]func(*testing.T, string){manyReleases}, []policy.Code{policy.NewerRelease}},
 		"repository that is not public":               {[]func(*testing.T, string){removed(kilnFiles), withoutNotes, replaced(replay.CaseName, "checks:", "private_sources: ["+kiln+"]\nchecks:")}, []policy.Code{policy.ActionUnreadable, policy.CommitNotOnBranch, policy.ContentUnverified, policy.OldVersionWrong, policy.Soaking}},
-		"name that leads to another repository":       {[]func(*testing.T, string){answers("id: 7101", "id: 7101\nfull_name: someone-else/setup-kiln")}, []policy.Code{policy.ActionUnreadable, policy.CommitNotOnBranch, policy.ContentUnverified, policy.OldVersionWrong, policy.Soaking}},
+		"name that leads to another repository":       {[]func(*testing.T, string){answers("id: 7101", "id: 7101\nfull_name: someone-else/setup-kiln"), withoutNotes}, []policy.Code{policy.ActionUnreadable, policy.CommitNotOnBranch, policy.ContentUnverified, policy.OldVersionWrong, policy.Soaking}},
 		"advisory under a former name":                {[]func(*testing.T, string){advisoryAbout(formerName), written(formerAnswers, fmt.Sprintf(minimalAnswers, 7101))}, []policy.Code{policy.AdvisoryIntroduced}},
 		"advisory about another repository":           {[]func(*testing.T, string){advisoryAbout(formerName), written(formerAnswers, fmt.Sprintf(minimalAnswers, 7999))}, []policy.Code{}},
 		"advisory under a name that leads nowhere":    {[]func(*testing.T, string){advisoryAbout(formerName), replaced(replay.CaseName, "checks:", "private_sources: ["+formerName+"]\nchecks:")}, []policy.Code{}},
@@ -427,20 +427,23 @@ func TestNotesOfAnActionAreNotSparedUnderThePolicyThatAsksForThem(t *testing.T) 
 }
 
 // TestAWorkflowChangeThatMovesNoActionAsksNothing replays a change of a
-// workflow that pins nothing, under a policy that allows actions. It goes to a
+// workflow that pins nothing, under a policy that allows actions or tools. It goes to a
 // person, and what a case records of actions then is asked for by nothing.
 func TestAWorkflowChangeThatMovesNoActionAsksNothing(t *testing.T) {
 	t.Parallel()
 
-	actions := policyWith(t, "[docker]", "[docker, github-actions]")
+	actions, tools := policyWith(t, "[docker]", "[docker, github-actions]"), policyWith(t, "[docker]", "[docker, github-releases]")
 	workflow := []func(*testing.T, string){replaced(replay.DiffName, "diff --git", workflowChange), written(changedWorkflow, "b\n")}
 	for name, test := range map[string]struct {
+		rules   *policy.Policy
 		changes []func(*testing.T, string)
 		want    string
 	}{
-		"nothing recorded": {nil, ""},
-		"advisories":       {[]func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
-		"repository":       {[]func(*testing.T, string){written(kilnAnswers, fmt.Sprintf(minimalAnswers, 7101))}, "nothing asks for " + kilnAnswers},
+		"nothing recorded": {actions, nil, ""},
+		"advisories":       {actions, []func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
+		"repository":       {actions, []func(*testing.T, string){written(kilnAnswers, fmt.Sprintf(minimalAnswers, 7101))}, "nothing asks for " + kilnAnswers},
+		"nothing recorded, with a rule for tools": {tools, nil, ""},
+		"advisories, with a rule for tools":       {tools, []func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -449,7 +452,7 @@ func TestAWorkflowChangeThatMovesNoActionAsksNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rehearsal, err := replay.Rehearse(t.Context(), loaded, actions)
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, test.rules)
 			if test.want == "" {
 				if err != nil {
 					t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
@@ -75,6 +76,134 @@ func TestATagThatProvedAVersionMustStayWhatItWas(t *testing.T) {
 				t.Errorf("reason = %+v, want %q", last, test.detail)
 			}
 		})
+	}
+}
+
+func TestATagWithTheNotesOfAModuleMustStayWhatItWas(t *testing.T) {
+	t.Parallel()
+
+	approved := policy.Decision{Outcome: policy.Merge}
+	const root, nested = "github.com/acme/lib", "github.com/acme/lib/sub/v2"
+	for name, test := range map[string]struct {
+		update   facts.Update
+		releases []string
+		want     []string
+		change   func(*fakeGitHub)
+		detail   string
+	}{
+		"unchanged": {lib(root, "v1.2.3", "v1.2.5"), []string{"v1.2.3", "v1.2.4", "v1.2.5"}, []string{"v1.2.5", "v1.2.4"}, func(*fakeGitHub) {}, ""},
+		"the new version moved": {lib(root, "v1.2.3", "v1.2.5"), []string{"v1.2.4", "v1.2.5"}, []string{"v1.2.5", "v1.2.4"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@v1.2.5": "second"}
+		}, "the git tag v1.2.5 of acme/lib points to second. It pointed to first on 2026-05-01, when its release notes were first read for github.com/acme/lib"},
+		"a version in between moved": {lib(root, "v1.2.3", "v1.2.5"), []string{"v1.2.4", "v1.2.5"}, []string{"v1.2.5", "v1.2.4"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@v1.2.4": "second"}
+		}, "the git tag v1.2.4 of acme/lib points to second"},
+		"gone": {lib(root, "v1.2.4", "v1.2.5"), []string{"v1.2.5"}, []string{"v1.2.5"}, func(g *fakeGitHub) { g.releases = nil }, "the git tag v1.2.5 of acme/lib can no longer be found"},
+		"another version moved": {lib(root, "v1.2.4", "v1.2.5"), []string{"v1.2.4", "v1.2.5"}, []string{"v1.2.5"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@v1.2.4": "second"}
+		}, ""},
+		"in a directory": {lib(nested, "v2.0.0", "v2.0.1"), []string{"sub/v2.0.1", "v2.0.1"}, []string{"sub/v2.0.1"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@sub/v2.0.1": "second"}
+		}, "the git tag sub/v2.0.1 of acme/lib points to second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub, reviews := &fakeGitHub{releases: released(test.releases...)}, &fakeStore{state: missing}
+			desk, snapshot := newDesk(t, gitHub, reviews), facts.Snapshot{Updates: []facts.Update{test.update}}
+			if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+				t.Fatalf("%d reviews, obstacles %v, %v", len(reviews.added), reviews.obstacles, err)
+			}
+			var tags []string
+			for index := range reviews.proofs {
+				tags = append(tags, reviews.proofs[index].Tag)
+				reviews.proofs[index].FirstUsedAt = time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+			}
+			if !slices.Equal(tags, test.want) {
+				t.Fatalf("remembered %v, want %v", tags, test.want)
+			}
+			test.change(gitHub)
+			decision, err := desk.Offer(t.Context(), store.Lease{}, approved, snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.detail == "" {
+				if decision.Outcome != policy.Merge || reviews.voided != 0 {
+					t.Errorf("decision = %+v, %d voided", decision, reviews.voided)
+				}
+				return
+			}
+			last := decision.Reasons[len(decision.Reasons)-1]
+			if decision.Outcome != policy.NeedsPerson || last.Code != policy.SourceTagMoved || !strings.HasPrefix(last.Detail, test.detail) || reviews.voided != 1 {
+				t.Errorf("decision = %+v, want %q, %d voided", decision, test.detail, reviews.voided)
+			}
+		})
+	}
+}
+
+func TestAMovedTagDoesNotMatterToAModuleThatIsNeverBuilt(t *testing.T) {
+	t.Parallel()
+
+	rules, err := policy.Parse([]byte(unbuiltPolicy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, notBuilt := range map[string]bool{"built": false, "never built": true} {
+		update := lib("github.com/acme/lib", "v1.2.4", "v1.2.5")
+		update.NotBuilt = notBuilt
+		gitHub := &fakeGitHub{releases: released("v1.2.5"), objects: map[string]string{"acme/lib@v1.2.5": "second"}, archive: pack(t, nil)}
+		reviews := &fakeStore{state: missing, proofs: []store.TagProof{{Repository: "acme/lib", Tag: "v1.2.5", Object: "first"}}}
+		desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
+		snapshot := facts.Snapshot{Subject: facts.Subject{Repository: "acme/shop"}, Updates: []facts.Update{update}}
+		decision, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot)
+		if err != nil || (decision.Outcome == policy.NeedsPerson) == notBuilt || (len(reviews.added) == 1) != notBuilt {
+			t.Errorf("%s: %d reviews, %+v, %v", name, len(reviews.added), decision, err)
+		}
+	}
+}
+
+func TestASourceUnderAnotherNameIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	const renamed = "was renamed or moved, and nothing is read under its new name"
+	for name, test := range map[string]struct {
+		image    string
+		from, to string
+	}{
+		"a new version":                     {"quay.io/acme/web", "1.2.3", "1.2.4"},
+		"a rebuild that tags would prove":   {"quay.io/acme/web", "1.2.4", "1.2.4"},
+		"a rebuild under a moving tag":      {"quay.io/acme/web", "latest", "latest"},
+		"a new version, source by its name": {"ghcr.io/acme/web", "1.2.3", "1.2.4"},
+		"a rebuild, source by its name":     {"ghcr.io/acme/web", "1.2.4", "1.2.4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub := &fakeGitHub{releases: map[string]string{"acme/web@v1.2.4": "four"}, renamed: map[string]string{"acme/web": "acme/site"}}
+			found := collect(t, gitHub, image(test.image, test.from, test.to))
+			if found.decision.Outcome != policy.NeedsPerson || !strings.Contains(found.obstacles, renamed) || len(gitHub.reads) != 0 {
+				t.Errorf("obstacles %q, read %q", found.obstacles, gitHub.reads)
+			}
+			same := &fakeGitHub{releases: gitHub.releases, renamed: map[string]string{"acme/web": "Acme/Web"}}
+			if found := collect(t, same, image(test.image, test.from, test.to)); strings.Contains(found.obstacles, renamed) {
+				t.Errorf("another spelling counts as another name: %q", found.obstacles)
+			}
+		})
+	}
+}
+
+func TestARebuildThatPackagesExplainStillNeedsTheNameOfItsSource(t *testing.T) {
+	t.Parallel()
+
+	for today, outcome := range map[string]policy.Outcome{"acme/web": waiting.Outcome, "acme/site": policy.NeedsPerson} {
+		updates := []facts.Update{image("quay.io/acme/web", "latest", "latest")}
+		scans := plainScan(updates)
+		scans.Updates[0].Rebuild = &facts.Rebuild{Identical: true}
+		gitHub, reviews := &fakeGitHub{renamed: map[string]string{"acme/web": today}}, &fakeStore{state: missing}
+		decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Advisories: scans})
+		if err != nil || decision.Outcome != outcome || (len(reviews.added) == 1) != (outcome == waiting.Outcome) {
+			t.Errorf("%s: decision %+v, %d reviews, %v", today, decision, len(reviews.added), err)
+		}
 	}
 }
 

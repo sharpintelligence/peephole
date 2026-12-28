@@ -45,11 +45,11 @@ The fix replaces each such SHA-256 with the one the project published for the ne
   - In a YAML file with a rule, only the checksums the rule names.
 - The address, with the version written out, is at most 4096 bytes long.
 - The SHA-256 is a value of its own, with or without `sha256:` before it, on the line of its key. A folded address (`>-`) must stay on one line, and a file with Windows line endings gets no fix.
-- The old SHA-256 is the one the old release has for the old download: GitHub's digest of it, or where GitHub has none, the sum in the old release's checksum file. A checksum paired with the wrong download is never replaced.
+- The old SHA-256 is the one the old release has for the old download: GitHub's digest of it, or where GitHub has none, the sum in the old release's checksum file. A checksum paired with the wrong download is never replaced. No signature of the old release is verified, with or without [keys](#projects-that-sign-with-gpg): that file only says which download the sum you already merged belongs to. If it is false, a fix can write a genuine, verified sum of the new release beside the wrong download, which breaks the build and installs nothing. Many projects also signed nothing in their older releases.
 - The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository. A download from another host is fixed only under [conditions of its own](#downloads-outside-github-releases), which take the place of this one, the one before it and the three after it.
 - The release has exactly one checksum file for the download: one for all files, such as `checksums.txt` or `SHA256SUMS`, or else one for this file alone, such as `<file>.sha256`. A release that publishes only the downloads gets no fix, even where GitHub shows a digest for each.
 - If the checksum file has a Sigstore bundle (`<checksum file>.sigstore.json`), it verifies: signed by a GitHub Actions workflow of the same repository, for the release's tag or on its default branch, recorded in Sigstore's transparency log ([ADR 0003](decisions/0003-sigstore-for-checksum-files.md)).
-- If the checksum file has an OpenPGP (GPG) signature (`<checksum file>.asc`, `.sig` or `.gpg`), the configuration lists [keys for the project](#projects-that-sign-with-gpg) and every such signature verifies under them ([ADR 0011](decisions/0011-openpgp-keys-named-in-configuration-by-fingerprint.md)). Without keys for the project it gets no fix, unless a Sigstore bundle is beside the signature: the bundle then decides alone, and the signature is passed over.
+- If the checksum file has an OpenPGP (GPG) signature (`<checksum file>.asc`, `.sig` or `.gpg`), the configuration lists [keys for the project](#projects-that-sign-with-gpg) and every such signature verifies under them, and so does every one for the download itself ([ADR 0011](decisions/0011-openpgp-keys-named-in-configuration-by-fingerprint.md)). Without keys for the project it gets no fix, unless a Sigstore bundle is beside the signature: the bundle then decides alone, and the signature is passed over.
 - A checksum file with another kind of signature and no Sigstore bundle, such as a certificate (`.pem`) or minisign (`.minisig`), gets no fix.
 - The sum in the checksum file, GitHub's digest of the file where GitHub has one, and the SHA-256 of the downloaded file are the same, and differ from the old sum.
 
@@ -97,7 +97,7 @@ fixes:
 | `repository` | The GitHub repository whose release notes name the downloads |
 | `tag` | The tag of the release for a version. `{version}` is the only variable; around it letters, digits, dots, dashes, underscores and plus signs. |
 
-The list is for the whole installation, and a host is listed for one repository. A host that several projects share, such as an object store or a content delivery network, can be listed for one of them only: downloads of the others on it get no fix. No signature is verified on this way, so every source is compared with every other. The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0008](decisions/0008-download-hosts-named-in-configuration-and-in-release-notes.md)):
+The list is for the whole installation, and a host is listed for one repository. A host that several projects share, such as an object store or a content delivery network, can be listed for one of them only: downloads of the others on it get no fix. Every source is compared with every other, and signatures are verified under the [keys you list for the project](#projects-that-sign-with-gpg). The conditions on the pull request and the file [above](#what-it-fixes) stay, and in place of those on a GitHub release all of this holds ([ADR 0008](decisions/0008-download-hosts-named-in-configuration-and-in-release-notes.md)):
 
 1. The address is `https://<host>/<path>/<file>` on a listed host, with no port, user, query, fragment or escape. Its path has only letters, digits, dots, dashes, underscores, plus signs and tildes.
 2. The old address is on the same host and differs from the new one only by the version that moved. An address that names two versions that moved gets no fix. Every place where the text of the new version stands in the address is taken for the version, so a short version that also occurs elsewhere in it, such as `4` in `x86_64`, gets no fix. The old and the new version have only letters, digits, dots, dashes, underscores and plus signs.
@@ -108,17 +108,33 @@ The list is for the whole installation, and a host is listed for one repository.
    - The address written in any other way anywhere in the notes means no fix: in backticks, in a table, in square brackets, or with a comma, a colon, a full stop, a query or a fragment after it.
    - A line that names the address holds no other address than `<address>.sha256` and `<address>.sha256sum`, and only ASCII text without control characters other than tabs.
 5. The notes of the old release name the old address with the old SHA-256 in the same way. A checksum paired with the wrong download is never replaced.
-6. A checksum file is beside the download: `<address>.sha256` or `<address>.sha256sum`. One that the host does not have (it answers 404) is passed over, but one must exist, and any other failure means no fix. A host that answers something else than 404 for a file it does not have, as many object stores do with 403, gets no fix, whatever it publishes: peephole cannot tell there that a signature in condition 8 is absent.
+6. A checksum file is beside the download: `<address>.sha256` or `<address>.sha256sum`. One that the host does not have (it answers 404) is passed over, but one must exist, and any other failure means no fix. A host that answers something else than 404 for a file it does not have, as many object stores do with 403, gets no fix, whatever it publishes: peephole cannot tell there that a signature is absent (condition 9).
 7. The sum in the notes, the sum in each checksum file and the SHA-256 of the downloaded file are the same, and differ from the old sum.
-8. No signature is found for the file or its checksum files. peephole verifies no signature for a download outside GitHub, and it does not pass over one that it finds. It looks for a name that ends in `.asc`, `.sig`, `.gpg`, `.pem`, `.minisig`, `.sigstore.json` or `.sigstore`, for the old version and the new one, in these places and in no other:
-   - In each release, a file named `<file>`, `<file>.sha256` or `<file>.sha256sum` with one of these endings.
-   - On the host, `<address>`, `<address>.sha256` and `<address>.sha256sum` with one of these endings. Only a 404 means that there is none.
-   - In each release, a checksum file for all downloads, such as `checksums.txt` or `SHA256SUMS`, with one of these endings.
-9. Neither release has a checksum file for all downloads, signed or not. peephole does not compare one for a download outside GitHub.
+8. If `fixes.keys` lists keys for the repository, the new release has an OpenPGP signature for each checksum file of condition 6: `<file>.sha256.asc` for `<address>.sha256`, for example, or the same with `.sig` or `.gpg`. At least one of these checksum files names the download beside its sum: a signed file that holds only the sum could be the one of an older release. Every such signature verifies, and so does every `<file>.asc`, `.sig` or `.gpg` for the download itself, which the release need not have. What a signature and its key must be is [the same as for a GitHub release](#projects-that-sign-with-gpg).
+9. No other signature is found, because peephole does not pass over one that it cannot verify. It looks for a name that ends in `.asc`, `.sig`, `.gpg`, `.pem`, `.minisig`, `.sigstore.json` or `.sigstore`, for the old version and the new one, in these places and in no other:
+   - In each release, a file named `<file>`, `<file>.sha256` or `<file>.sha256sum` with one of these endings. Without keys for the repository any of them means no fix. With keys, one in the new release means no fix if it is not an OpenPGP signature as in condition 8, such as a Sigstore bundle or a certificate, or if it is for a checksum file that the host does not have. One in the old release means no fix if the new release has none with the same ending for the same file. The signatures of the old release are not verified.
+   - On the host, `<address>`, `<address>.sha256` and `<address>.sha256sum` with one of these endings. Any of them means no fix, with or without keys. Only a 404 means that there is none.
+   - In each release, a checksum file for all downloads, such as `checksums.txt` or `SHA256SUMS`, with one of these endings. Any of them means no fix.
+10. Neither release has a checksum file for all downloads, signed or not. peephole does not compare one for a download outside GitHub.
 
-**helm still gets no fix.** Its releases carry a GPG signature for every file. peephole verifies no signature for a download outside GitHub, also not with [`fixes.keys`](#projects-that-sign-with-gpg) for `helm/helm`, so condition 8 refuses them, and helm's checksums are still replaced by hand. A project that publishes no signature, and whose release notes name each download with its sum, gets a fix.
+**helm needs its keys listed.** Its releases carry a GPG signature for every file and every checksum file, so without [`fixes.keys`](#projects-that-sign-with-gpg) for `helm/helm` it gets no fix:
 
-The pull request says in bold that no signature was found: the new sum rests on the host and the notes of the project's GitHub release agreeing. Everyone who can edit the release can change the notes. Notes that GitHub or a release tool generates also carry the titles of merged changes, so a line with an address and a sum can come from whoever wrote such a title.
+```yaml
+fixes:
+  hosts:
+    get.helm.sh:
+      repository: helm/helm
+      tag: v{version}
+  keys:
+    helm/helm:
+      file: /etc/peephole/keys/helm.asc
+      fingerprints:
+        - 0123456789ABCDEF0123456789ABCDEF01234567   # one for each maintainer who signs releases
+```
+
+helm's maintainers sign with keys of their own, and two releases in a row can have different signers. List the key of each one you trust: a release signed with any other key gets no fix. helm publishes the keys in the `KEYS` file of its repository, which has several blocks of armor, so [export the listed keys into one](#projects-that-sign-with-gpg).
+
+With verified signatures the pull request names each of them and the key it verifies against. For a project that publishes no signature it says in bold that none was found: the new sum rests on the host and the notes of the project's GitHub release agreeing. Everyone who can edit the release can change the notes. Notes that GitHub or a release tool generates also carry the titles of merged changes, so a line with an address and a sum can come from whoever wrote such a title.
 
 peephole fetches the checksum files and the download from a listed host, and from wherever that host redirects, over public HTTPS only. A [rule](#pair-versions-and-checksums-by-rule) may name an address on a listed host too.
 
@@ -147,7 +163,7 @@ peephole pushes one commit on top of the bot's head commit to `<branch_prefix>pi
 - Every open pull request from a branch named `<branch_prefix>pins-<number>` in the repository itself is treated as peephole's fix for that number, also one that a person opened by hand. Before peephole closes or marks one, GitHub must say that the pull request with that number is the update bot's and no longer open, or that it is still open at the commit that gets no fix.
 - Push nothing to a fix's branch: when the bot's pull request moves, peephole moves the branch to a new commit, and a commit pushed there by hand is lost. To change a fix, close it and open your own pull request.
 - If no fix can be worked out or written for a commit, peephole logs why and tries that commit again later. After a refusal it waits six hours: a signature that does not verify, sources that disagree, GitHub refusing the branch, a release without the download or a checksum file, or any failure it does not know, such as an error inside peephole itself. After a failure that can pass by itself it waits ten minutes, then twice as long each time, up to six hours: a timeout, a connection that is refused, reset, closed before the server answers or cut off in the middle of a file, an answer of 408, 429 or 500 and above, or GitHub's rate limit, where it waits for the reset.
-- A project can upload the files of a release some minutes after it publishes the release. peephole also tries again after ten minutes, then twice as long each time, while a GitHub release that is less than six hours old lacks the download or a checksum file, if the old release has one checksum file and the pinned SHA-256 is in it. It does the same while the checksum file lacks a Sigstore bundle or an OpenPGP signature that the one of the old release has. For a project whose old release has no such file, and for a [download outside GitHub](#downloads-outside-github-releases), it waits six hours as after any refusal.
+- A project can upload the files of a release some minutes after it publishes the release. peephole also tries again after ten minutes, then twice as long each time, while a GitHub release that is less than six hours old lacks the download or a checksum file, if the old release has one checksum file and the pinned SHA-256 is in it. It does the same while the checksum file lacks a Sigstore bundle or an OpenPGP signature that the one of the old release has. It does not wait for a signature of the download itself: one that is uploaded after the fix was worked out is not checked. For a project whose old release has no such file, and for a [download outside GitHub](#downloads-outside-github-releases), it waits six hours as after any refusal.
 - The [metrics](architecture.md#metrics) `peephole_fixes_waiting` and `peephole_fix_proposals_total` show whether fixes are worked off and how they end.
 
 Fixes are worked out one at a time, beside the polls, so a large download delays neither a decision nor a merge.
@@ -190,7 +206,7 @@ fixes:
 | `fixes.github` | none | A second credential, exactly one of `token_file`, `app` and `token_endpoint`, as for [`github`](configuration.md#github-credentials) |
 | `fixes.pins` | none | [Rules](#pair-versions-and-checksums-by-rule) that pair a version with its checksums in a YAML file, by repository. Each repository must be in `fixes.repositories`. The rules also word [the reason on the bot's pull request](#what-the-bots-pull-request-says), whether or not `fixes.enabled` is set. |
 | `fixes.hosts` | none | [Hosts outside GitHub](#downloads-outside-github-releases) from which a project publishes its downloads, each with the project's GitHub repository and the form of its tags |
-| `fixes.keys` | none | [OpenPGP keys](#projects-that-sign-with-gpg) that sign the checksum files of a project's GitHub releases, by the project's repository: a file of public keys and the fingerprints that count |
+| `fixes.keys` | none | [OpenPGP keys](#projects-that-sign-with-gpg) that sign the checksum files and downloads of a project, by the project's GitHub repository: a file of public keys and the fingerprints that count |
 
 The credential is used for nothing but the branches and pull requests of fixes: it writes the branches, opens the pull requests, and changes the title and description of a fix and closes it. It needs **Contents: write** and **Pull requests: write**. With `app`, each token is narrowed to those two and Metadata. A pull request of the bot that changes a workflow also needs **Workflows: write**; without it GitHub refuses the branch and peephole logs that.
 
@@ -229,11 +245,11 @@ fixes:
 
 | Field | Meaning |
 | --- | --- |
-| the key | The GitHub repository of the project that publishes the download, not the repository peephole watches. Capitals do not matter. |
+| the key | The GitHub repository of the project that publishes the download, not the repository peephole watches. For a [download outside GitHub](#downloads-outside-github-releases) it is the `repository` of its host. Capitals do not matter. |
 | `file` | A file on peephole's disk with the project's public keys: exactly one block of ASCII armor, from `-----BEGIN PGP PUBLIC KEY BLOCK-----` to its end, and nothing else. It may hold more keys than are listed. A listed key needs its own signature over its user ID, which `gpg --export` always writes. |
 | `fingerprints` | The primary keys in the file that may sign, each by its full fingerprint of 40 hex digits, without blanks. A key ID or the fingerprint of a subkey is refused. |
 
-The list is for the whole installation. peephole reads each file once, when `serve` starts with `fixes.enabled: true`, and does not start if a file cannot be read or lacks a listed key. `config validate` does not read the files, and neither does `serve` while fixes are off, so a mistake in a file shows when fixes are switched on. `preview-fix --config` reads them too. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
+The list is for the whole installation. peephole reads each file once, when `serve` starts with `fixes.enabled: true`, and does not start if a file cannot be read or lacks a listed key. `config validate` reads them in the same way and reports the same errors, so run it where the files are. While fixes are off neither reads them: to check the files before you switch fixes on, validate a configuration with `fixes.enabled: true`. `preview-fix --config` reads them in any case. It never fetches a key, and takes none from the watched repository or from the release. To change a key, replace the file and restart.
 
 **Get the key** from where the project publishes it, and compare its fingerprint with one the project states somewhere else, such as its documentation or its website over HTTPS:
 
@@ -243,10 +259,14 @@ gpg --import project-KEYS                            # a file with several block
 gpg --armor --export <fingerprint> > tool.asc        # becomes one block
 ```
 
-With keys listed for a project, all of this holds in place of the condition on an OpenPGP signature [above](#what-it-fixes):
+With keys listed for a project, all of this holds for its GitHub releases in place of the condition on an OpenPGP signature [above](#what-it-fixes):
 
 - The release has an OpenPGP signature for its checksum file. Listing keys says that the project signs with them, so a release without one gets no fix, also when a Sigstore bundle beside the checksum file verifies. For a project that has moved from OpenPGP to Sigstore, remove its entry.
-- Every file named `<checksum file>.asc`, `.sig` or `.gpg` verifies over the checksum file, also when a Sigstore bundle beside it verifies. A `.sig` that is something else, such as a signature of cosign, does not verify, so the release gets no fix.
+- Every file named `<checksum file>.asc`, `.sig` or `.gpg` verifies over the checksum file, also when a Sigstore bundle beside it verifies.
+- Every file named `<file>.asc`, `.sig` or `.gpg` verifies over the download itself. A release that signs the download and not the checksum file still gets no fix.
+- A signature of cosign named `.sig` is passed over in both places, but only when all of this holds: its certificate (`.pem`) and a Sigstore bundle for the same file are beside it, the bundle verifies as [above](#what-it-fixes), and the `.sig` is one ECDSA signature in base64, as cosign writes it. It does not count as the OpenPGP signature the release needs. Any other `.sig` that does not verify as OpenPGP means no fix.
+- So a project that signs its checksum file with OpenPGP and each download with cosign, as `<file>.sig` and `<file>.pem` without a Sigstore bundle for the download, gets no fix. Removing its entry helps only if a Sigstore bundle is beside the checksum file, because without keys the OpenPGP signature alone means no fix. Otherwise write the checksums by hand until the project publishes a bundle for each download.
+- A Sigstore bundle for the download itself is read only to pass over such a `.sig`. Without such a `.sig` the bundle is not looked at, whether it would verify or not.
 - The signature file is one detached signature over binary data, as `gpg --detach-sign` writes it, with or without `--armor`, and nothing else: no clearsigned file, no signature over text (`--textmode`), no second signature.
 - It is hashed with SHA-256, SHA-384 or SHA-512.
 - It is made by a listed primary key or by a signing subkey of one, and both are RSA of at least 2048 bits or Ed25519, in the key format of version 4. Other kinds, such as ECDSA, DSA or a version 6 key, get no fix, and a listed key of such a kind stops the start.
@@ -254,11 +274,11 @@ With keys listed for a project, all of this holds in place of the condition on a
 
 When a project's key expires, its fixes stop and the log says `key expired`. Projects usually extend the expiry and publish the key again: get it, check that the fingerprint is the same, replace the file and restart. A key that the project replaced has a new fingerprint, which belongs in the configuration only after the same comparison as for the first.
 
-**A signature does not name its release.** It shows that the holder of the key signed these sums at some time, not that they are the sums of this version. Where the names of a project's files carry the version, a checksum file of another release lists no sum for the download and gets no fix. Where they do not, whoever can change the project's releases can put the signed files of an older release into a new one, and the fix then pins the older file.
+**A signature does not name its release.** It shows that the holder of the key signed these sums at some time, not that they are the sums of this version. Where the names of a project's files carry the version, a checksum file of another release lists no sum for the download and gets no fix. Where they do not, whoever can change the project's releases can put the signed files of an older release into a new one, and the fix then pins the older file. A checksum file that holds only the sum, such as helm's `.sha256`, names no file either, so for a download outside GitHub another one must name it, as helm's `.sha256sum` does.
 
 The pull request names the fingerprint the signature verified against and the repository it is listed for. The other conditions stay: the sum must still be the one in the downloaded file, and in GitHub's digest where GitHub has one.
 
-`fixes.keys` does not apply to [downloads outside GitHub releases](#downloads-outside-github-releases) yet: there a signature of any kind still means no fix, with or without keys for the project.
+For [downloads outside GitHub releases](#downloads-outside-github-releases) the same keys count, and the signature and its key must be of the same kinds. Which files need a signature is in condition 8 there. It is stricter in three ways: a signature of cosign or a Sigstore bundle is never passed over, a signature that the old release has must be in the new one too, and a signed checksum file must name the download.
 
 ## Pair versions and checksums by rule
 

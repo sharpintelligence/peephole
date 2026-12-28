@@ -105,7 +105,12 @@ func TestAnOldReplicaWritesNothingAfterAnUpgrade(t *testing.T) {
 			_, err := old.DateTags(ctx, facts.Update{NewVersion: "1"}, []string{"2"}, 0)
 			return err
 		},
-		"checksum log": func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
+		"checksum log":        func(ctx context.Context) error { _, err := old.SaveLogHead(ctx, "x", nil, []byte("y")); return err },
+		"checksum log record": func(ctx context.Context) error { return old.SaveLogFork(ctx, "x", "proof", []byte("y"), "z") },
+		"checksum log set aside": func(ctx context.Context) error {
+			_, err := old.SetLogHeadAside(ctx, "x", time.Now())
+			return err
+		},
 		"vulnerability database": func(ctx context.Context) error {
 			_, err := old.SaveState(ctx, "https://vulnerabilities.example.com", time.Now())
 			return err

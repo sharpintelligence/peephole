@@ -13,7 +13,12 @@ const publicVisibility = "public"
 // Archive downloads the files of a commit as a gzip-compressed tar archive.
 // An archive larger than the limit for any answer is ErrIncomplete.
 func (c *Client) Archive(ctx context.Context, repository, sha string) ([]byte, error) {
-	received, err := c.send(ctx, repository, http.MethodGet, c.endpoint(nil, repositoryEndpoint(repository, "tarball", sha)...), nil, nil)
+	return c.Upstream(repository).Archive(ctx, repository, sha)
+}
+
+// Archive downloads the files of a commit as Client.Archive does.
+func (u Upstream) Archive(ctx context.Context, repository, sha string) ([]byte, error) {
+	received, err := u.client.send(ctx, u.credentialRepository, http.MethodGet, u.client.endpoint(nil, repositoryEndpoint(repository, "tarball", sha)...), nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("download files: %w", withoutAddress(err))
 	}

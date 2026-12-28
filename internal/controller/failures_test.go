@@ -48,11 +48,32 @@ func (f *faultyStore) Acquire(ctx context.Context, name, owner string, duration 
 	return f.Store.Acquire(ctx, name, owner, duration)
 }
 
+func (f *faultyStore) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
+	if err := f.outcome("observe"); err != nil {
+		return err
+	}
+	return f.Store.Observe(ctx, update, answer)
+}
+
 func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	if err := f.outcome("sightings"); err != nil {
 		return facts.Sightings{}, err
 	}
 	return f.Store.Sightings(ctx, update)
+}
+
+func (f *faultyStore) StillGone(ctx context.Context, update facts.Update) (bool, error) {
+	if err := f.outcome("still gone"); err != nil {
+		return false, err
+	}
+	return f.Store.StillGone(ctx, update)
+}
+
+func (f *faultyStore) FilesReturnedAt(ctx context.Context, update facts.Update) (time.Time, error) {
+	if err := f.outcome("files returned"); err != nil {
+		return time.Time{}, err
+	}
+	return f.Store.FilesReturnedAt(ctx, update)
 }
 
 func (f *faultyStore) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
@@ -74,6 +95,13 @@ func (f *faultyStore) LastFailed(ctx context.Context, subject facts.Subject) (bo
 		return false, err
 	}
 	return f.Store.LastFailed(ctx, subject)
+}
+
+func (f *faultyStore) NoteFailures(ctx context.Context, lease store.Lease, subject facts.Subject, failed []facts.FailedStep, at time.Time) (facts.Failing, error) {
+	if err := f.outcome("failures"); err != nil {
+		return facts.Failing{}, err
+	}
+	return f.Store.NoteFailures(ctx, lease, subject, failed, at)
 }
 
 func (f *faultyStore) CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error {
@@ -107,9 +135,11 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		recorded        int
 	}{
 		"close":      {after: []string{"snapshot", "record", "comment"}},
+		"still gone": {after: []string{"sightings", "snapshot", "record", "comment"}, reads: 1},
 		"sightings":  {after: []string{"snapshot", "record", "comment"}, reads: 1},
 		"snapshot":   {after: []string{"record", "comment"}, reads: 2},
 		"last":       {after: []string{"record", "comment"}, reads: 2},
+		"failures":   {reads: 2, comments: 1, recorded: 1},
 		"record":     {after: []string{"comment"}, reads: 2},
 		"comment":    {reads: 2, comments: 1, recorded: 1},
 		"lease":      {acquire: 2, after: []string{"snapshot", "record", "comment"}},

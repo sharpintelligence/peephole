@@ -66,7 +66,9 @@ func TestSoakStart(t *testing.T) {
 		"gone and back, published later":        {confirmed(facts.Release{PublishedAt: &after, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), after},
 		"gone and back, pushed later":           {confirmed(facts.Release{Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen, PushedAt: &after}}), after},
 		"gone and back, the tag moved on":       {facts.Release{Availability: facts.Available, Content: facts.ContentMoved, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, seen},
-		"gone and back, uploaded":               {confirmed(facts.Release{UploadedAt: &before, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), before},
+		"gone and back, uploaded":               {confirmed(facts.Release{UploadedAt: &before, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), seen},
+		"gone and back, uploaded later":         {confirmed(facts.Release{UploadedAt: &after, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}), after},
+		"gone now":                              {facts.Release{Availability: facts.Available, Content: facts.ContentMoved, Gone: "gone", Sightings: facts.Sightings{FirstSeenAt: before}}, time.Time{}},
 		"gone and back, other content":          {facts.Release{Availability: facts.Available, Content: facts.ContentDiffers, Sightings: facts.Sightings{FirstSeenAt: before, ReturnedAt: seen}}, time.Time{}},
 	} {
 		if got, started := test.release.SoakStart(); !got.Equal(test.want) || started == test.want.IsZero() {
@@ -120,7 +122,8 @@ func TestSoaksFromReturn(t *testing.T) {
 		"published since":           {facts.Release{Content: facts.ContentMatches, PublishedAt: &after, Sightings: gone}, false},
 		"never missing":             {facts.Release{Content: facts.ContentMatches, Sightings: facts.Sightings{FirstSeenAt: seen}}, false},
 		"other content":             {facts.Release{Content: facts.ContentDiffers, Sightings: gone}, false},
-		"uploaded then":             {facts.Release{Content: facts.ContentMatches, UploadedAt: &seen, Sightings: gone}, false},
+		"uploaded before":           {facts.Release{Content: facts.ContentMatches, UploadedAt: &before, Sightings: gone}, true},
+		"uploaded since":            {facts.Release{Content: facts.ContentMatches, UploadedAt: &after, Sightings: gone}, false},
 		"never missing, never seen": {facts.Release{Content: facts.ContentMatches}, false},
 	} {
 		if got := test.release.SoaksFromReturn(); got != test.want {

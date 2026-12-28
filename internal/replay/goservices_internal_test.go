@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"golang.org/x/mod/module"
+
+	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
 const (
@@ -69,7 +71,7 @@ func TestTheServicesAnswerOnlyWithWhatTheCaseRecords(t *testing.T) {
 			t.Parallel()
 
 			answers := recordedServices()
-			clients, err := newGoClients(answers)
+			clients, err := newGoClients(answers, &policy.Policy{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +134,7 @@ func TestTheServicesAnswerNotFoundOrNothingWhereTheCaseSaysSo(t *testing.T) {
 				if err := answers.recorded.checkAbsences(); err != nil {
 					t.Fatal(err)
 				}
-				clients, err := newGoClients(answers)
+				clients, err := newGoClients(answers, &policy.Policy{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -160,7 +162,7 @@ func TestEveryReplaySignsItsLogWithAKeyOfItsOwn(t *testing.T) {
 
 	lookup := func(t *testing.T) string {
 		t.Helper()
-		clients, err := newGoClients(recordedServices())
+		clients, err := newGoClients(recordedServices(), &policy.Policy{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,12 +194,15 @@ func TestEveryReplaySignsItsLogWithAKeyOfItsOwn(t *testing.T) {
 // TestOnlyAReplaySignsAChecksumLog reads the code that is built into the
 // program. A log signed with a key of the program's own making would be
 // believed like the public one, so nothing but a replay may be able to make one.
+// The library that signs also verifies, and one other file uses it for that.
 func TestOnlyAReplaySignsAChecksumLog(t *testing.T) {
 	t.Parallel()
 
 	const root = "../.."
-	signing := []string{`"golang.org/x/mod/sumdb/note"`, "NewTestServer", "sumdb.NewServer"}
-	var signers []string
+	const library = `"golang.org/x/mod/sumdb/note"`
+	serving := []string{"NewTestServer", "sumdb.NewServer"}
+	signing := []string{"Sign(", "NewSigner", "GenerateKey"}
+	var signers, users []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -209,15 +214,26 @@ func TestOnlyAReplaySignsAChecksumLog(t *testing.T) {
 			return nil
 		}
 		content, err := os.ReadFile(path) //nolint:gosec // a file of this repository
-		if err == nil && slices.ContainsFunc(signing, func(sign string) bool { return strings.Contains(string(content), sign) }) {
-			signers = append(signers, filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator))))
+		if err != nil {
+			return err
 		}
-		return err
+		contains := func(part string) bool { return strings.Contains(string(content), part) }
+		name := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+		if contains(library) {
+			users = append(users, name)
+		}
+		if slices.ContainsFunc(serving, contains) || contains(library) && slices.ContainsFunc(signing, contains) {
+			signers = append(signers, name)
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(signers, []string{"internal/replay/goservices.go"}) {
 		t.Errorf("a checksum log can be signed in %v", signers)
+	}
+	if !slices.Equal(users, []string{"internal/gomodule/fork.go", "internal/replay/goservices.go"}) {
+		t.Errorf("the library that signs a checksum log is used in %v", users)
 	}
 }

@@ -1,7 +1,7 @@
 # 0008: A download host belongs to a project when configuration names it and the project's release notes name the file
 
 - Status: Accepted
-- Date: 2026-12-24
+- Date: 2026-12-27
 
 ## Context
 
@@ -21,9 +21,11 @@ peephole fixes the checksum of a download outside GitHub only on a host that `fi
 - The notes of the release for the new version must name the exact address on a line with exactly one SHA-256, and the notes of the release for the old version the old address with the pinned sum. A line counts only when the address stands there whole, between brackets, quotes or blanks. The address inside a longer address is passed over, and the address written in any other way means no fix, as does another address or a character outside plain ASCII on a line that names it. Markdown and HTML are not read, and lines are not joined.
 - The sum from the notes must be the one in every checksum file beside the download (`<address>.sha256`, `<address>.sha256sum`), of which one must exist, and the SHA-256 of the downloaded file.
 - The old and the new address are on the same host and differ only by the version that moved.
-- A signature of any kind means no fix: none is verified for a download outside GitHub, and one that is found is not passed over. It is looked for under the names a signature usually has, for the old and the new version: for the file and its checksum files in each release and beside the download on the host, and for a checksum file for all downloads in each release. A signature anywhere else is not found.
+- OpenPGP signatures in the release of the new version are verified under the keys that `fixes.keys` lists for the repository, by the rules of [ADR 0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md). With keys listed, the release must have one for each checksum file beside the download, and every one for these files and for the download itself must verify. At least one of the checksum files must name the download, because a signed sum alone could be the one of an older release. The download is read once, for its SHA-256 and its signatures.
+- Every other signature means no fix, because one that is found is not passed over: any signature without listed keys, any that is not OpenPGP, one for a checksum file that the host does not have, one on the host, and one in the old release that the new release lacks. The signatures of the old release are not verified.
+- A signature is looked for under the names a signature usually has, for the old and the new version: for the file and its checksum files in each release and beside the download on the host, and for a checksum file for all downloads in each release. A signature anywhere else is not found.
 - A checksum file for all downloads in either release means no fix, because it is not compared.
-- The pull request always says that no signature was found, and where peephole looked.
+- The pull request names each verified signature and its key. Without one it says that no signature was found, and where peephole looked.
 
 ## Options considered
 
@@ -38,7 +40,7 @@ Pros:
 
 Cons:
 - Only projects whose release notes name each file with its sum get a fix.
-- Release notes can be edited by everyone who can edit the release, and they are not signed. Generated notes also carry the titles of merged changes, so whoever writes such a title can put a line with an address and a sum into them.
+- Release notes can be edited by everyone who can edit the release, and they are not signed. Only a project that also signs its checksum files gives more than that. Generated notes also carry the titles of merged changes, so whoever writes such a title can put a line with an address and a sum into them.
 - A host that several projects share can be listed for one of them only.
 - A new section of configuration that later shapes have to fit.
 - A project that changes how it writes its notes gets no fix until the comparison is widened.
@@ -85,8 +87,9 @@ Option A was chosen: it is the only one in which the tie to the project is compa
 ## Consequences
 
 - A project whose notes do not name its downloads with their sums gets no fix, and neither does one whose downloads sit behind one checksum file for a whole directory.
-- helm, the case this was made for, gets no fix while it signs with GPG and peephole cannot verify GPG. What this decision gives is the comparison that a verified signature will be added to.
-- A fix for a download outside GitHub rests on two places agreeing and on no signature, and the person who merges it is told so.
+- helm, the case this was made for, gets a fix once the operator lists the keys of the maintainers who sign its releases. A release signed with another key gets none until that key is listed.
+- For a project that signs, the fix rests on verified signatures and on the host and the notes agreeing. For one that does not, it rests on the two places alone, and the person who merges it is told so.
+- A project that begins to sign gets no fix until its keys are listed, and one that signs on its host or with something other than OpenPGP gets none.
 - A host that answers something else than 404 for a file it does not have gets no fix, because peephole cannot tell there that a signature is absent.
 - Each download costs a request to the host for every name a signature could have.
 - peephole fetches from hosts that the operator names, and from wherever they redirect, through the client that refuses private addresses and plain http.

@@ -14,6 +14,9 @@ import (
 const (
 	gitHubHost    = "github.com"
 	downloadParts = 7
+
+	cosignSuffix      = ".sig"
+	certificateSuffix = ".pem"
 )
 
 var (
@@ -23,8 +26,8 @@ var (
 	combinedSuffixes  = []string{"checksums.txt", "sha256sums", "sha256sums.txt"}
 	ownSuffixes       = []string{".sha256", ".sha256sum"}
 	bundleSuffixes    = []string{".sigstore.json", ".sigstore"}
-	openPGPSuffixes   = []string{".sig", ".asc", ".gpg"}
-	otherSignatures   = []string{".pem", ".minisig"}
+	openPGPSuffixes   = []string{cosignSuffix, ".asc", ".gpg"}
+	otherSignatures   = []string{certificateSuffix, ".minisig"}
 	signatureSuffixes = slices.Concat(openPGPSuffixes, otherSignatures, bundleSuffixes)
 
 	hostName      = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
@@ -39,8 +42,9 @@ var (
 	// ErrUnverifiable means that the checksum file is signed in a way peephole
 	// cannot check, or with keys that the configuration does not list.
 	ErrUnverifiable = errors.New("the checksum file has a signature peephole cannot verify")
-	// ErrHostedSignature means that the project signs a download outside GitHub.
-	ErrHostedSignature = errors.New("no signature is verified for a download outside GitHub")
+	// ErrHostedSignature means that a download outside GitHub has a signature
+	// peephole cannot check, or one without keys that the configuration lists.
+	ErrHostedSignature = errors.New("the download outside GitHub has a signature peephole cannot verify")
 	// ErrCombined means that a release of a project with a download host has a
 	// checksum file for all its downloads.
 	ErrCombined = errors.New("a checksum file for all downloads is not compared for a download outside GitHub")
@@ -81,20 +85,46 @@ func ParseDownload(address string) (Download, error) {
 	return download, nil
 }
 
-// Sources are the files of a release that vouch for one download: its
-// checksum file and, if the project signs it, a Sigstore bundle for that file
-// and every file beside it that is named like an OpenPGP signature for it.
-// Own says that the checksum file is for this download alone.
-type Sources struct {
-	Checksums  github.Asset
-	Bundle     *github.Asset
-	Signatures []github.Asset
-	Own        bool
+// Beside are the signatures that a release holds beside one of its files: a
+// Sigstore bundle, every file that is named like an OpenPGP signature, and
+// whether there is a certificate, which cosign writes with a signature of its
+// own.
+type Beside struct {
+	Bundle      *github.Asset
+	Signatures  []github.Asset
+	Certificate bool
 }
 
-// Signed reports whether the release has a signature for the checksum file.
-func (s Sources) Signed() bool {
-	return s.Bundle != nil || len(s.Signatures) > 0
+// Signed reports whether there is a bundle or an OpenPGP signature.
+func (b Beside) Signed() bool {
+	return b.Bundle != nil || len(b.Signatures) > 0
+}
+
+func besideFile(assets []github.Asset, name string) Beside {
+	var beside Beside
+	for _, suffix := range openPGPSuffixes {
+		if signature, found := findAsset(assets, name+suffix); found {
+			beside.Signatures = append(beside.Signatures, signature)
+		}
+	}
+	for _, suffix := range bundleSuffixes {
+		if bundle, found := findAsset(assets, name+suffix); found {
+			beside.Bundle = &bundle
+			break
+		}
+	}
+	_, beside.Certificate = findAsset(assets, name+certificateSuffix)
+	return beside
+}
+
+// Sources are the files of a release that vouch for one download: its
+// checksum file with what is beside it, and what is beside the download
+// itself. Own says that the checksum file is for this download alone.
+type Sources struct {
+	Beside
+	Checksums github.Asset
+	Download  Beside
+	Own       bool
 }
 
 // FindSources picks the checksum file for asset among the files of its release.
@@ -107,25 +137,13 @@ func FindSources(assets []github.Asset, asset string) (Sources, error) {
 	if len(chosen) != 1 {
 		return Sources{}, fmt.Errorf("%w for %s: %d candidates", ErrNoChecksums, asset, len(chosen))
 	}
-	byName := map[string]github.Asset{}
-	for _, candidate := range assets {
-		byName[candidate.Name] = candidate
-	}
-	sources := Sources{Checksums: chosen[0], Own: own}
-	for _, suffix := range openPGPSuffixes {
-		if signature, found := byName[sources.Checksums.Name+suffix]; found {
-			sources.Signatures = append(sources.Signatures, signature)
-		}
-	}
-	for _, suffix := range bundleSuffixes {
-		if bundle, found := byName[sources.Checksums.Name+suffix]; found {
-			sources.Bundle = &bundle
-			return sources, nil
-		}
+	sources := Sources{Checksums: chosen[0], Own: own, Beside: besideFile(assets, chosen[0].Name), Download: besideFile(assets, asset)}
+	if sources.Bundle != nil {
+		return sources, nil
 	}
 	for _, suffix := range otherSignatures {
-		if _, found := byName[sources.Checksums.Name+suffix]; found {
-			return Sources{}, fmt.Errorf("%w: %s%s", ErrUnverifiable, sources.Checksums.Name, suffix)
+		if other, found := findAsset(assets, sources.Checksums.Name+suffix); found {
+			return Sources{}, fmt.Errorf("%w: %s", ErrUnverifiable, other.Name)
 		}
 	}
 	return sources, nil

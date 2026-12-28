@@ -112,6 +112,12 @@ func (v Version) Compare(other Version) int {
 	return slices.Compare(v.numbers, other.numbers)
 }
 
+// StartsWith reports whether the first numbers of the version are those of the
+// other one, as 9.1.4 starts with 9.1.
+func (v Version) StartsWith(other Version) bool {
+	return len(v.numbers) >= len(other.numbers) && slices.Equal(v.numbers[:len(other.numbers)], other.numbers)
+}
+
 // compareSuffix orders versions by the numbers of their suffixes.
 func (v Version) compareSuffix(other Version) int {
 	return slices.CompareFunc(v.parts, other.parts, func(first, second part) int { return cmp.Compare(first.number, second.number) })

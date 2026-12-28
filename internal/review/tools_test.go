@@ -12,7 +12,7 @@ const (
 	toolIsExplained = "an update that is listed as a tool is the version of a program that a workflow of this repository passes to an action as an input."
 	toolIsChecked   = "the repository of the tool has a published release with exactly the tag that the update names, and the commit of that tag and the name, size and checksum of every file of the release are what peephole saw when it first looked at the release"
 	toolIsNotRead   = "code has not checked that the action downloads this release, or which of its files, and it has read none of the files."
-	toolAdvisories  = "a repository that publishes none says nothing about the tool."
+	toolAdvisories  = "and github's global advisory database only if what it found about the tool names the packages it searched for; a repository that publishes none says nothing about the tool, and neither does a package without an entry."
 )
 
 func toolVersion() facts.Update {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/config"
@@ -35,13 +36,16 @@ func runnerAPI(settings config.Reviews, database *store.Store, gitHub *github.Cl
 
 // newDesk prepares reviews for the policy's release sources and refuses to
 // start with one that is not public, or that a Forgejo host redirects to
-// another place. When the host of a source does not answer, the check is left
+// another place. One that GitHub has under another name by now only gives a
+// warning, because its publisher can rename it at any time. When the host of a source does not answer, the check is left
 // to the moment the source is used.
 func newDesk(ctx context.Context, database *store.Store, gitHub *github.Client, forge material.Forge, rules *policy.Policy, repository string, logger *slog.Logger) (*material.Desk, error) {
 	desk := &material.Desk{GitHub: gitHub, Forge: forge, Store: database, Policy: rules, GitHubCom: gitHub.IsGitHubCom()}
 	for _, source := range rules.ReleaseSources {
 		found, err := desk.Source(ctx, repository, source)
 		switch {
+		case err == nil && found.Public && !strings.EqualFold(found.FullName, source.Repository):
+			logger.WarnContext(ctx, "release source has another name today, so updates of the image need a person until the policy names it", "image", source.Image, "source", source.Key(), "name", found.FullName)
 		case err == nil && found.Public:
 		case errors.Is(err, forgejo.ErrRedirected):
 			return nil, fmt.Errorf("%w: release_sources of %s: %s answers with a redirect, which is not followed", policy.ErrInvalid, source.Image, source.Key())

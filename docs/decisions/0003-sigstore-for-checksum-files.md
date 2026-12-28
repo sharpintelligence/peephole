@@ -17,7 +17,7 @@ peephole verifies Sigstore bundles with the [sigstore-go](https://github.com/sig
 - Every sum must also match the downloaded file's own SHA-256, and GitHub's digest of it where GitHub has one.
 - A checksum file without any signature is used, and the pull request says that it is not signed, unless the release of the old version had a signed one: a signature that disappears is refused.
 - A checksum file with an OpenPGP signature and no bundle gets a fix only under the keys that the configuration lists for its project ([ADR 0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md)). Beside a bundle, such a signature is passed over unless keys are listed, and then both must verify. With keys listed, a bundle without an OpenPGP signature gets no fix. Any other kind of signature without a bundle, such as a certificate or minisign, gets no fix.
-- For a download outside GitHub no signature is verified, a Sigstore bundle included: a signature of any kind for the file or its checksum files, in the release of the new version or of the old one or beside the download, means no fix.
+- For a download outside GitHub no Sigstore bundle is verified: one for the file or its checksum files, in the release of the new version or of the old one or beside the download, means no fix. OpenPGP signatures are verified there under listed keys ([ADR 0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)).
 
 ## Options considered
 

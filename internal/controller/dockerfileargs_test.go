@@ -1,16 +1,20 @@
 package controller_test
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
 	"github.com/sharpintelligence/peephole/internal/policy"
+	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
 const (
@@ -179,6 +183,69 @@ func TestChangesOfDockerfilesThatTheCodeRefuses(t *testing.T) {
 				if !slices.Equal(details, want) {
 					t.Errorf("%s = %q\nwant %q", code, details, want)
 				}
+			}
+		})
+	}
+}
+
+// hostedJudge answers about every download from another host than github.com.
+type hostedJudge struct {
+	problem string
+	err     error
+}
+
+func (h hostedJudge) JudgeDownloads(context.Context, facts.Update, []facts.LockedArtifact) (string, error) {
+	return h.problem, h.err
+}
+
+// TestADownloadFromAnotherHostNeedsTheListAndTheJudge has a tool that soaked,
+// of which one platform comes from a host of its own.
+func TestADownloadFromAnotherHostNeedsTheListAndTheJudge(t *testing.T) {
+	t.Parallel()
+
+	const problem = "line 6 of web/Dockerfile: the sources disagree about the checksum"
+	listed := strings.Replace(quillArgument, "acme/tool}", "acme/tool, hosts: [get.example.org]}", 1)
+	elsewhere := func(version string) string {
+		return strings.Replace(quillImage(version), "https://github.com/acme/tool/releases/download/v${QUILL_VERSION}/quill-${QUILL_VERSION}-linux-arm64", "https://get.example.org/quill-${QUILL_VERSION}-linux-arm64", 1)
+	}
+	for name, test := range map[string]struct {
+		rules   string
+		judge   upstream.HostedDownloads
+		codes   string
+		outcome policy.Outcome
+		detail  string
+	}{
+		"listed and confirmed": {listed, hostedJudge{}, "verdict-missing", policy.Merge, ""},
+		"listed, and something differs": {
+			listed, hostedJudge{problem: problem}, "content-mismatch verdict-missing", policy.NeedsPerson, quillBuilt + ": web/Dockerfile names an address or a checksum that was not confirmed: " + problem,
+		},
+		"listed, and nobody can judge": {
+			listed, nil, "content-mismatch verdict-missing", policy.NeedsPerson,
+			quillBuilt + ": web/Dockerfile names an address or a checksum that was not confirmed: line 6 of web/Dockerfile: no configuration says how a download from another host than github.com is compared",
+		},
+		"listed, and the host does not answer": {listed, hostedJudge{err: errors.New("answered 503")}, "", policy.Hold, ""},
+		"not listed":                           {quillArgument, hostedJudge{}, "no-update unexpected-change verdict-missing", policy.NeedsPerson, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newDockerfileFixture(t, false, false)
+			f.rules(t, toolRules(test.rules))
+			f.has("fork", quillDockerfile, elsewhere("1.2.3"))
+			f.has(head, quillDockerfile, elsewhere("1.2.4"))
+			f.soaked(t)
+			f.ask(host)
+			releases := upstream.New(nil, "", time.Now).WithActions(host)
+			if test.judge != nil {
+				releases = releases.WithHostedDownloads(test.judge)
+			}
+			f.options.Releases = releases
+			got := f.poll(t)
+			if got.codeOutcome != test.outcome || test.codes != "" && got.codes != test.codes {
+				t.Errorf("got %+v, want %s for %s", got, test.outcome, test.codes)
+			}
+			if test.detail != "" && !slices.Equal(f.details(t, policy.ContentMismatch), []string{test.detail}) {
+				t.Errorf("%q", f.details(t, policy.ContentMismatch))
 			}
 		})
 	}

@@ -1,0 +1,27 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    An ordinary patch release of a tool that dockerfile_args of the policy lists with another host of
+    its project. GitHub states no checksum of a file on this one, and nobody said whose it is, so
+    nothing is asked. The reason names the line.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/foundry
+  number: 710
+  title: "Update dependency acme-example/gimlet to v3.1.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/gimlet, sha: 864788bb1f74ee64b450a9408b363dac925757ee}
+  base: {name: main, sha: abfb269d93f2f4b57720a32ffa784c4a17ad064f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 864788bb1f74ee64b450a9408b363dac925757ee, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 864788bb1f74ee64b450a9408b363dac925757ee, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes: []

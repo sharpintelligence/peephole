@@ -36,6 +36,7 @@ mise_tools:
   - {tool: spindle, repository: acme-example/spindle}
 dockerfile_args:
   - {arg: AUGER_VERSION, repository: acme-example/auger}
+  - {arg: GIMLET_VERSION, repository: acme-example/gimlet, hosts: [get.example.org]}
   - {arg: SPINDLE_VERSION, repository: acme-example/spindle}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}

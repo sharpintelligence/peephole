@@ -4,10 +4,12 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/pinfix"
 	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
@@ -85,13 +87,17 @@ func TestExactReasonsForArgumentsOfDockerfiles(t *testing.T) {
 		change         func(*facts.Snapshot)
 		want           []string
 	}{
-		"nothing wrong":                    {paths: `"**/Dockerfile"`},
-		"a workflow as well":               {paths: all, workflow: true},
-		"mise.toml as well":                {paths: all, mise: true},
-		"both as well":                     {paths: all, workflow: true, mise: true},
-		"no download is known":             {paths: all, change: func(s *facts.Snapshot) { s.Updates[0].LockedArtifacts = nil }, want: []string{missing + "acme/tool 1.2.4, which is the argument TOOL_VERSION of a Dockerfile" + noPlace}},
-		"nobody compared the checksums":    {paths: all, change: func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, want: []string{missing + argumentSaid + noAnswer}},
-		"another checksum":                 {paths: all, change: unlike, want: []string{mismatch + argumentSaid + ": web/Dockerfile names an address or a checksum that the release does not have: " + differs}},
+		"nothing wrong":                 {paths: `"**/Dockerfile"`},
+		"a workflow as well":            {paths: all, workflow: true},
+		"mise.toml as well":             {paths: all, mise: true},
+		"both as well":                  {paths: all, workflow: true, mise: true},
+		"no download is known":          {paths: all, change: func(s *facts.Snapshot) { s.Updates[0].LockedArtifacts = nil }, want: []string{missing + "acme/tool 1.2.4, which is the argument TOOL_VERSION of a Dockerfile" + noPlace}},
+		"nobody compared the checksums": {paths: all, change: func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, want: []string{missing + argumentSaid + noAnswer}},
+		"another checksum":              {paths: all, change: unlike, want: []string{mismatch + argumentSaid + ": web/Dockerfile names an address or a checksum that the release does not have: " + differs}},
+		"another checksum on another host": {paths: all, change: func(s *facts.Snapshot) {
+			s.Updates[0].LockedArtifacts[0].URL = "https://get.example.org/tool-1.2.4"
+			s.Updates[0].Release.Lock, s.Updates[0].Release.LockProblem = facts.ContentDiffers, "line 9 of web/Dockerfile: no checksum file"
+		}, want: []string{mismatch + argumentSaid + ": web/Dockerfile names an address or a checksum that was not confirmed: line 9 of web/Dockerfile: no checksum file"}},
 		"nobody compared, with a workflow": {paths: all, workflow: true, change: func(s *facts.Snapshot) { s.Updates[0].Release.Lock = "" }, want: []string{missing + withInput + noAnswer}},
 		"no line of the workflow":          {paths: all, workflow: true, change: func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, want: []string{missing + withInput + noPlace}},
 		"only the lock file, with mise":    {paths: all, mise: true, change: onlyPlatforms, want: []string{missing + "acme/tool 1.2.4, which is quill in mise.toml and is the argument TOOL_VERSION of a Dockerfile" + noPlace}},
@@ -155,6 +161,11 @@ func TestArgumentsOfDockerfilesAreValidated(t *testing.T) {
 		"a tag without the version":      {"dockerfile_args: [{arg: TOOL, repository: acme/tool, release_tag: latest}]", "dockerfile_args of TOOL: release_tag needs {version} once"},
 		"another tag than the others":    {others + `dockerfile_args: [{arg: TOOL, repository: acme/tool, release_tag: "{version}"}]`, "dockerfile_args: acme/tool has two different release_tag"},
 		"other packages than the others": {others + "dockerfile_args: [{arg: TOOL, repository: acme/tool, advisory_packages: [{ecosystem: go, name: x}]}]", "dockerfile_args: acme/tool has two different advisory_packages"},
+		"a host":                         {`dockerfile_args: [{arg: TOOL, repository: acme/tool, hosts: [get.example.org, dl.example.org]}, {arg: B, repository: Acme/Tool, hosts: [get.example.org]}]`, ""},
+		"a host twice":                   {"dockerfile_args: [{arg: TOOL, repository: acme/tool, hosts: [get.example.org, get.example.org]}]", "dockerfile_args of TOOL: hosts lists get.example.org twice"},
+		"a host of two projects":         {"dockerfile_args: [{arg: A, repository: acme/tool, hosts: [get.example.org]}, {arg: B, repository: acme/other, hosts: [get.example.org]}]", "the host get.example.org is listed for acme/tool and for acme/other"},
+		"github.com as a host":           {"dockerfile_args: [{arg: TOOL, repository: acme/tool, hosts: [github.com]}]", `"github.com" of hosts must be a host name in lowercase`},
+		"a pattern as a host":            {`dockerfile_args: [{arg: TOOL, repository: acme/tool, hosts: ["*.example.org"]}]`, `"*.example.org" of hosts must be`},
 		"an unknown field":               {"dockerfile_args: [{arg: TOOL, repository: acme/tool, file: Dockerfile}]", "file"},
 	} {
 		t.Run(title, func(t *testing.T) {
@@ -199,9 +210,10 @@ func TestSourcesDigestFollowsTheArgumentsOfDockerfiles(t *testing.T) {
 	for text, want := range map[string]string{
 		sourcesText + "dockerfile_args: []\n":          "sha256:ebbe9b5e08ff62e8fde1b3f544287eb04200b9756b16ca0c4ee4f957beb408ad",
 		sourcesText + inputs + "dockerfile_args: []\n": "sha256:911e4910f19c3a387e77de1e6edfa86d2e31181dd727b361cfa0935aec7efb37",
+		sourcesText + argumentEntry:                    "sha256:897352456dfd1b6cb384b4fa413a180c588d5cd445a35ba08067b541792d4c23",
 	} {
 		if got := digest(text); got != want {
-			t.Errorf("the digest of a policy without arguments is %s, want %s", got, want)
+			t.Errorf("the digest of a policy without arguments or without hosts is %s, want %s", got, want)
 		}
 	}
 	seen := map[string]string{}
@@ -210,6 +222,8 @@ func TestSourcesDigestFollowsTheArgumentsOfDockerfiles(t *testing.T) {
 		"only a mise tool":   sourcesText + miseEntry,
 		"only an argument":   sourcesText + argumentEntry,
 		"both":               sourcesText + miseEntry + argumentEntry,
+		"a host":             sourcesText + argumentWithHosts("get.example.org"),
+		"another host":       sourcesText + argumentWithHosts("dl.example.org"),
 		"another name":       sourcesText + strings.Replace(argumentEntry, "TOOL_VERSION", "TOOL", 1),
 		"another repository": sourcesText + strings.Replace(argumentEntry, "acme/tool", "acme/other", 1),
 	} {
@@ -218,5 +232,27 @@ func TestSourcesDigestFollowsTheArgumentsOfDockerfiles(t *testing.T) {
 			t.Errorf("%s has the digest of %s", name, other)
 		}
 		seen[found] = name
+	}
+	if digest(sourcesText+argumentWithHosts("a.example.org, b.example.org")) != digest(sourcesText+argumentWithHosts("b.example.org, a.example.org")) {
+		t.Error("the order of the hosts changes the digest")
+	}
+}
+
+func argumentWithHosts(hosts string) string {
+	return strings.Replace(argumentEntry, "acme/tool}", "acme/tool, hosts: ["+hosts+"]}", 1)
+}
+
+// TestHostsAreNamedAsInTheConfiguration keeps the rule for a host in the policy
+// the same as the one for fixes.hosts, which has to list each as well.
+func TestHostsAreNamedAsInTheConfiguration(t *testing.T) {
+	t.Parallel()
+
+	for _, host := range []string{
+		"get.helm.sh", "a-b.example.org", "x.xn--p1ai", "github.com", "raw.github.com", "GET.helm.sh", "get.helm.sh:443", "get.helm.sh.", "localhost", "192.0.2.1", "example.0x7f", "-a.example.org", "a..org", "a_b.org", "me@a.org", "a.org/x", "https://a.org",
+	} {
+		_, err := policy.Parse([]byte(policyText + argumentWithHosts(strconv.Quote(host))))
+		if valid := err == nil; valid != pinfix.ValidHost(host) {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }

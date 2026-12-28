@@ -201,6 +201,18 @@ func builtTool() facts.Update {
 	}
 }
 
+func hostedTool() facts.Update {
+	update := builtTool()
+	update.LockedArtifacts = []facts.LockedArtifact{{File: "web/Dockerfile", Line: 7, URL: "https://get.example.org/quill-1.2.4"}}
+	return update
+}
+
+func toolOfTwoHosts() facts.Update {
+	update := hostedTool()
+	update.LockedArtifacts = append(update.LockedArtifacts, builtTool().LockedArtifacts...)
+	return update
+}
+
 func toolEverywhere() facts.Update {
 	update, built := toolInBoth(), builtTool()
 	update.Files, update.LockedArtifacts = append(update.Files, built.Files...), built.LockedArtifacts
@@ -253,6 +265,33 @@ func TestPromptsAboutAToolOfADockerfile(t *testing.T) {
 		for question, own := range written(t, review.Material{Mentions: []review.Mention{{Path: shown, Line: 4, Text: "ARG MAJOR=16"}}}, image) {
 			if strings.Contains(own, buildLinesRefuse) != (told && question == review.Migrations) {
 				t.Errorf("%s with a line of %s:\n%s", question, shown, own)
+			}
+		}
+	}
+}
+
+// TestPromptsAboutADownloadFromAnotherHost says what a checksum was compared
+// with, which for such a download is nothing that GitHub states.
+func TestPromptsAboutADownloadFromAnotherHost(t *testing.T) {
+	t.Parallel()
+
+	const (
+		before = "a published release with exactly the tag that the update names, "
+		signed = "every checksum of a download from another host is the one in the notes of this release, in the checksum files beside the download, which the release signs with a key that the operator lists for the project, and of the file itself, and the commit of that tag"
+		stated = "with the version in it is that of a file of this release, every checksum beside one is the one that github states for that file, "
+		read   = "code has downloaded the files from other hosts to compute their checksums and has not looked at what any file does. it has not checked how the image is built"
+	)
+	for name, test := range map[string]struct {
+		updates []facts.Update
+		want    string
+	}{
+		"another host": {[]facts.Update{hostedTool()}, before + signed},
+		"both hosts":   {[]facts.Update{toolOfTwoHosts()}, before + "every address on github.com " + stated + signed},
+		"two tools":    {[]facts.Update{hostedTool(), builtTool()}, before + "every address on github.com " + stated + signed},
+	} {
+		for question, own := range written(t, review.Material{}, test.updates...) {
+			if !strings.Contains(own, test.want) || !strings.Contains(own, read) || strings.Contains(own, "read none of the files") {
+				t.Errorf("%s: %s:\n%s", name, question, own)
 			}
 		}
 	}

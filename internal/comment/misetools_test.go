@@ -102,7 +102,14 @@ func TestAToolOfADockerfileSaysWhatWasCompared(t *testing.T) {
 		all     = "- `acme/tool`, which is `quill` in mise.toml and is the argument `TOOL_VERSION` of `web/Dockerfile` and is passed to `acme/setup-tool` as `tool-version`, "
 		where   = "with the checksums at `web/Dockerfile:12`, `web/Dockerfile:17`"
 		seen    = ": release `v1.2.4`, with the commit of its tag and its files as peephole first saw them on 2026-05-03"
+
+		stated    = "compared the checksum of every download that has the version in its address with "
+		signed    = "those in the notes of the release and in the checksum files beside the download, which the release has to sign with a key that the configuration lists for the project, and with that of the file itself, which it downloaded for this. It did not look at what the file does. It did not check how the image is built"
+		mixed     = stated + "what others say about it. For a file on github.com that is the one that GitHub states for the file of the release at this address. The checksum of a file on another host was compared with " + signed
+		elsewhere = "https://get.example.org/tool-1.2.4"
 	)
+	hosted, both := toolOfADockerfile(), toolOfADockerfile()
+	hosted.LockedArtifacts[0].URL, hosted.LockedArtifacts[1].URL, both.LockedArtifacts[1].URL = elsewhere, elsewhere, elsewhere
 	everywhere := toolOfADockerfile()
 	everywhere.Tool = &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", Manager: facts.Mise, Name: "quill", Argument: "TOOL_VERSION", ReleaseTag: facts.DefaultToolTag}
 	everywhere.Uses, everywhere.LockedArtifacts = toolUpdate().Uses, append(everywhere.LockedArtifacts, miseTool().LockedArtifacts...)
@@ -115,6 +122,8 @@ func TestAToolOfADockerfileSaysWhatWasCompared(t *testing.T) {
 		want   []string
 	}{
 		"alone":            {toolOfADockerfile(), []string{heading + alone + where + seen + "\n", alone + "`1.2.3` to `1.2.4` (github-releases, patch, published 2026-05-01)\n"}},
+		"another host":     {hosted, []string{stated + signed, alone + where + seen + "\n"}},
+		"both hosts":       {both, []string{mixed, alone + where + seen + "\n"}},
 		"another checksum": {lock(toolOfADockerfile(), facts.ContentDiffers), []string{alone + where + seen + "; `web/Dockerfile` names something else\n"}},
 		"not compared":     {lock(toolOfADockerfile(), ""), []string{alone + where + seen + "; `web/Dockerfile` was not compared\n"}},
 		"everywhere": {lock(everywhere, facts.ContentDiffers), []string{
@@ -126,6 +135,9 @@ func TestAToolOfADockerfileSaysWhatWasCompared(t *testing.T) {
 			if strings.Count(text, want) != 1 {
 				t.Errorf("%s: %q is not there once in\n%s", name, want, text)
 			}
+		}
+		if name == "another host" && strings.Contains(text, "GitHub states") || strings.Contains(name, "host") && strings.Contains(text, "did not download a file") {
+			t.Errorf("%s: something is said that is not so\n%s", name, text)
 		}
 		if name == "alone" && (strings.Contains(text, "mise") || strings.Contains(text, "passed to")) {
 			t.Errorf("%s: another place is named\n%s", name, text)

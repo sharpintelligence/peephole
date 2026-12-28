@@ -61,6 +61,9 @@ func (p *publishers) Repository(_ context.Context, _, name string) (github.Repos
 }
 
 func (p *publishers) Tags(_ context.Context, _, upstream, prefix string) ([]github.Tag, error) {
+	if p.gone {
+		return nil, github.ErrNotFound
+	}
 	var tags []github.Tag
 	for name := range p.releases {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
@@ -188,7 +191,7 @@ func TestANameThatWasGoneInBetweenIsStillKnown(t *testing.T) {
 		outcome  policy.Outcome
 		code     string
 		replaced bool
-	}{{7, policy.Hold, "verdict-missing", false}, {0, policy.NeedsPerson, "review-impossible", false}, {8, policy.NeedsPerson, "repository-replaced", true}} {
+	}{{7, policy.Hold, "verdict-missing", false}, {0, policy.NeedsPerson, "source-tag-moved", false}, {8, policy.NeedsPerson, "repository-replaced", true}} {
 		f.releases.release.RepositoryID, sources.gone = poll.number, poll.number == 0
 		if err := controller.New(f.options).Poll(t.Context()); err != nil {
 			t.Fatal(err)

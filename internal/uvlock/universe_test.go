@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/uvlock"
+	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
@@ -365,6 +367,39 @@ func (i *index) uv(t *testing.T, directory string, args ...string) (string, erro
 		return string(output), fmt.Errorf("uv %s: %w: %s", strings.Join(args, " "), err, stderr.String())
 	}
 	return string(output), nil
+}
+
+// uvVersion asks the real uv for its version, once for all tests.
+var uvVersion = sync.OnceValues(func() (version.Version, error) {
+	command := exec.CommandContext(context.Background(), os.Getenv(uvVariable), "--version") //nolint:gosec // the program is the uv under test
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "UV_NO_CONFIG=1"}
+	output, err := command.Output()
+	if err != nil {
+		return version.Version{}, fmt.Errorf("uv --version: %w", err)
+	}
+	fields := strings.Fields(string(output))
+	if len(fields) < 2 {
+		return version.Version{}, fmt.Errorf("uv --version says %q", output)
+	}
+	running, valid := version.Parse(fields[1])
+	if !valid {
+		return version.Version{}, fmt.Errorf("uv --version says %q", output)
+	}
+	return running, nil
+})
+
+// olderUv reports whether the real uv is older than a version.
+func olderUv(t *testing.T, than string) bool {
+	t.Helper()
+	running, err := uvVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, valid := version.Parse(than)
+	if !valid {
+		t.Fatalf("%q is not a version", than)
+	}
+	return running.Compare(limit) < 0
 }
 
 // project is a Python project and its lock file, written for pypi.org.

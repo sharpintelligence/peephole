@@ -11,12 +11,12 @@ In shadow mode, two such pull requests were lock-only updates of a Python projec
 
 ### What a lock-only change can hide
 
-The columns on the right are what uv 0.13.5 did with a lock that was changed by hand in that way. The first is `uv lock --check` and `uv sync --locked --dry-run`, which download no package. The second is `uv sync --locked`, which installs. The judge in the tests observes both against its [made-up index](#the-judge-in-tests), which it names with `--default-index`. T3 and T8 were also tried by hand against pypi.org, with no index configured. These are observations of one version, not statements about uv.
+The columns on the right are what uv 0.13.5 and uv 0.14.0 did with a lock that was changed by hand in that way; where the two differ, the table says so. The first is `uv lock --check` and `uv sync --locked --dry-run`, which download no package. The second is `uv sync --locked`, which installs. The judge in the tests observes both against its [made-up index](#the-judge-in-tests), which it names with `--default-index`. T3 and T8 were also tried by hand against pypi.org with uv 0.13.5, with no index configured. These are observations of the versions named, not statements about uv.
 
 | | What the change hides | Taken for current | Installed |
 | --- | --- | --- | --- |
 | T1 | A second package moves that the title does not name | yes | yes |
-| T2 | A file from another host, or a hash of other content, under a genuine name and version | yes | yes from another host, also changed content if the lock has its hash; no if the hash does not fit the file |
+| T2 | A file from another host, or a hash of other content, under a genuine name and version | yes | yes from another host, also changed content if the lock has its hash, from 0.14.0 on only if the lock states no size or one that is not smaller than the file; no if the hash does not fit the file |
 | T3 | Another source: a different index, git, a URL, a path, a directory, editable | yes against pypi.org for each of them; against the made-up index yes for a URL and no for a different index | the same |
 | T4 | A version that differs from the files the block names | no for a wheel, yes for an sdist | an sdist: yes where a wheel is used instead; where it is built, no if its metadata states another version, yes if only its file name does |
 | T5 | An added or removed edge, marker, extra or group, which changes what is installed | yes | yes |
@@ -30,7 +30,7 @@ The different index of T3 depends on the configuration, not on the index. With a
 
 uv did not hold the name in the file name of a wheel against the name of its block. It installed the wheel of a project whose name only looks alike, from another host and with that wheel's hash, under the block of the genuine project (T2). It refused a wheel whose file name states another version (T4), and a lock with a wheel whose file name has hyphens inside the name of the project, which it cannot read as the name of a wheel.
 
-uv checks a file it downloads against the hash in the lock. It does not check the lock's URLs, hashes and edges against the index, and a source only against the indexes that are configured: with a removed edge it installs the package without its dependency. In every row from T1 to T9 it accepted at least one change. So running uv on a lock settles none of them. Whoever wants to know that a lock names what the index published has to compare the two.
+uv checks a file it downloads against the hash in the lock. From 0.14.0 on it also stops a download that is larger than the size in the lock. That is an upper limit only: it installs a file whose size in the lock is too high or missing, and whoever changes the hash can change the size as well. The comparison below does not rely on this limit: the size must be exactly the one pypi.org states, and a line of a file without a size needs a person. uv does not check the lock's URLs, hashes and edges against the index, and a source only against the indexes that are configured: with a removed edge it installs the package without its dependency. In every row from T1 to T9 it accepted at least one change. So running uv on a lock settles none of them. Whoever wants to know that a lock names what the index published has to compare the two.
 
 ### What the format gives
 
@@ -117,7 +117,7 @@ The tests run the real uv, pinned like every other tool, against an invented ind
 - For every accepted pair, `uv sync --locked` installs the new lock, and `uv export --frozen` before and after differ in exactly the updates peephole lists.
 - uv writes a lock for a package whose old files spell its name as the publisher did and whose new files do not, and for the opposite, and both are accepted.
 - The names of wheels have a table of their own: every spelling that is accepted names the same project, and a letter that only looks alike, two words written as one, another project, another version and a version written differently are refused. The attack table asks uv about them: a wheel under another accepted spelling that the index does not have, the wheel of a project whose name only looks alike, the wheel of another project, of another version, and tags in capital letters.
-- An attack table has at least one case for each of T1 to T9, and each is refused. For the changes that the local servers can judge, the test also asserts whether uv takes the changed lock for current and whether a real `uv sync --locked` installs from it, and, for a source archive that uv has to build, that its code ran, so a change in uv's behaviour is noticed.
+- An attack table has at least one case for each of T1 to T9, and each is refused. For the changes that the local servers can judge, the test also asserts whether uv takes the changed lock for current and whether a real `uv sync --locked` installs from it, and, for a source archive that uv has to build, that its code ran, so a change in uv's behaviour is noticed. Where versions of uv differ, the test records what each did.
 - Answers that pypi.org gave about versions with an entry about malware are kept, cut down, and read by the client of production.
 - For what the index says about a release, a lock file that uv wrote is carried through a stand-in for the answers of pypi.org and through the compiled checks: young, yanked, newly vulnerable and quickly replaced releases.
 - The soak has a case of its own: an old release, one named wheel uploaded the day before, held as soaking.

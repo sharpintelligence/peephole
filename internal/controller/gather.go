@@ -483,14 +483,11 @@ func pinsContent(update facts.Update) bool {
 }
 
 func withdrawnSince(update facts.Update, pinnedAt time.Time) bool {
-	switch update.Datasource {
-	case facts.GitHubActions:
-		return answeredSince(update.Release.OtherAnswerAt, pinnedAt)
-	case facts.Container:
-		return answeredSince(update.Release.GoneAnswerAt, pinnedAt)
-	default:
-		return false
+	answer := update.Release.GoneAnswerAt
+	if update.Datasource == facts.GitHubActions {
+		answer = update.Release.OtherAnswerAt
 	}
+	return answeredSince(answer, pinnedAt)
 }
 
 func answeredSince(answer, moment time.Time) bool {

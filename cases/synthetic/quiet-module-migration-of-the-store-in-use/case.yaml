@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: migrations
+      answer: yes
+      sources: ["https://github.com/acme-example/quill/releases/tag/v1.5.0", "cmd/ledger/main.go:11"]
+  why: >-
+    The new version converts a file store when it opens it, and the version before cannot read the
+    result. This repository keeps its entries in such a store.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 216
+  title: "Update module github.com/acme-example/quill to v1.5.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: 8f961ab3736042b7ad9cf244642af605a34f0207}
+  base: {name: main, sha: 01c02dccef5ed8cde8223f41f21b945b06adae02}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 8f961ab3736042b7ad9cf244642af605a34f0207, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 8f961ab3736042b7ad9cf244642af605a34f0207, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/quill
+    version: v1.5.0
+    sightings:
+      - {digest: "h1:LB722R8AYotjzl4MLBDfXtnsbcIgrMqyTy/39Ksn0bk=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v1.5.0
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v1.5.0
+    text: |
+      - Entries can have a second currency.
+      - Open converts a file store to a new layout. v1.4.3 does not read it. A Postgres store stays as it is.

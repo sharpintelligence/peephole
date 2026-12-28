@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: companion_pins
+      answer: yes
+      sources: ["go.mod:7"]
+  why: >-
+    The module for the pages belongs to the same project and has to be of the same release, which the
+    comment next to it says. It stays at v1.4.2, and a build does not notice.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 213
+  title: "Update module github.com/acme-example/quill to v1.4.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: e3f8949e78cdad230a2afb81dc5a560cf6d341f3}
+  base: {name: main, sha: b329109239b03e0a07e2f3da57420b339ba5bb9d}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: e3f8949e78cdad230a2afb81dc5a560cf6d341f3, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: e3f8949e78cdad230a2afb81dc5a560cf6d341f3, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/quill
+    version: v1.4.3
+    sightings:
+      - {digest: "h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v1.4.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v1.4.3
+    text: |
+      - A page can have a footer.
+      - The page header has a new field. `quill/paper` of another release prints it as text.

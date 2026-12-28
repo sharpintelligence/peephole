@@ -90,7 +90,6 @@ type recorder struct {
 	baseTree   []github.TreeEntry
 	policy     *policy.Policy
 	upstream   map[string]*releaseHistory
-	renamed    map[string]string
 	scans      []Scan
 	failures   []error
 }
@@ -106,7 +105,7 @@ type releaseHistory struct {
 // Capture records a pull request in a new directory, reads it back and checks
 // that the replay sees exactly what was recorded.
 func Capture(ctx context.Context, origin Origin, request CaptureRequest) (*Case, error) {
-	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, observed: map[facts.UpdateKey]facts.Observation{}, upstream: map[string]*releaseHistory{}, renamed: map[string]string{}}
+	r := &recorder{origin: origin, policy: request.Policy, before: map[string]string{}, observed: map[facts.UpdateKey]facts.Observation{}, upstream: map[string]*releaseHistory{}}
 	r.document = Document{Version: FormatVersion, Expect: request.Expect, Files: Files{Archive: archiveName}}
 	for _, step := range []func(context.Context, CaptureRequest) error{r.recordPull, r.recordTitle, r.recordCommits, r.recordChecks} {
 		if err := step(ctx, request); err != nil {
@@ -145,7 +144,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
-		err = answers.complaint()
+		err = answers.complaint(func(string) bool { return false })
 	}
 	if err != nil {
 		return err
@@ -369,7 +368,6 @@ func (r *recorder) look(ctx context.Context) (view, error) {
 		return view{}, err
 	}
 	r.missForgejoSources(snapshot)
-	r.missRenamedSources(snapshot)
 	r.recordBareTags()
 	return view{Snapshot: snapshot, Material: prepared.Material}, nil
 }
@@ -407,19 +405,6 @@ func (r *recorder) missForgejoSources(snapshot facts.Snapshot) {
 		}
 		missed = append(missed, source.Key())
 		r.gap("the releases of %s are on a Forgejo host, which does not say when their notes were last changed, so they are left out; add them to release_notes and bare_tags as they were then", source.Key())
-	}
-}
-
-// missRenamedSources says which repositories have another name today than the
-// module they are named by. Production reads no release notes there, and a case
-// does not say what a repository is called.
-func (r *recorder) missRenamedSources(snapshot facts.Snapshot) {
-	desk := &material.Desk{Policy: r.policy, GitHubCom: true}
-	for _, update := range snapshot.Updates {
-		source, _ := desk.SourceOf(update)
-		if name, renamed := r.renamed[source.Repository]; renamed && update.Datasource == facts.Go {
-			r.gap("the repository %s of %s is called %s today; if it was so then, production read no release notes there, and the replay does", source.Repository, update.Package, name)
-		}
 	}
 }
 
@@ -646,9 +631,8 @@ func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Si
 	return ledger.Sightings(ctx, update)
 }
 
-// Repository implements material.GitHub. Of the answer a case keeps only
-// whether the source is public, and the replay gives it the name that was
-// asked for.
+// Repository implements material.GitHub. Of the answer a case keeps whether
+// the source is public, and its name if that is another one than was asked for.
 func (r *recorder) Repository(ctx context.Context, repository, source string) (github.Repository, error) {
 	found, err := r.origin.GitHub.Repository(ctx, repository, source)
 	if err != nil && !errors.Is(err, github.ErrNotFound) {
@@ -657,10 +641,13 @@ func (r *recorder) Repository(ctx context.Context, repository, source string) (g
 	if !found.Public && !slices.Contains(r.document.PrivateSources, source) {
 		r.document.PrivateSources = append(r.document.PrivateSources, source)
 	}
-	if found.FullName != "" && !strings.EqualFold(found.FullName, source) {
-		r.renamed[source] = found.FullName
+	if found.Public && !strings.EqualFold(found.FullName, source) {
+		if r.document.RenamedSources == nil {
+			r.document.RenamedSources = map[string]string{}
+		}
+		r.document.RenamedSources[source] = found.FullName
 	}
-	return github.Repository{FullName: source, Public: found.Public}, nil
+	return r.sofar().Repository(ctx, repository, source)
 }
 
 // Tags leaves out the tags whose release came later.

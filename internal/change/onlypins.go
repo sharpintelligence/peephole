@@ -32,7 +32,8 @@ var (
 	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
 	// versionComment is a comment that repeats the version or talks to the update bot.
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
-	// miseVersion is a header of mise.toml, or a line that gives a tool a version.
+	// miseVersion is a header of mise.toml, or a line that gives one key a
+	// version or a number, as a line of a tool does.
 	miseVersion = regexp.MustCompile(`^(?:\[.*\]|[^=#]+=\s*["']v?[0-9][0-9A-Za-z.+-]*["'])$`)
 	// goImport is a line of Go that imports one package or opens a list of
 	// imports, with any comment behind it.
@@ -62,8 +63,9 @@ func OnlyPins(line string) bool {
 // whose value stands on other lines, and a line that gives one key nothing but
 // a version, as the input does that carries the version of a tool. For a Go module it is every line of
 // go.mod, go.sum, go.work, go.work.sum and vendor/modules.txt, and a line of
-// Go that only imports a package. For a tool of mise it is every line of
-// mise.lock, and a line of mise.toml that is a header or gives a tool a version.
+// Go that only imports a package. For mise it is every line of mise.lock, and a
+// line of mise.toml that is a header or gives one key a version or a number. One
+// line does not show its table, so that counts for every key and not only for tools.
 func SaysNothing(filePath, line string) bool {
 	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line) || onlyNamesTools(filePath, line)
 }

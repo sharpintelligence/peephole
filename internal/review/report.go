@@ -192,7 +192,7 @@ func (r Report) CheckMaterial(incomplete []string) error {
 // does not concern the repository and points to none of the lines its
 // reviewer was shown. A place of more than 10 lines points to none, and a line
 // that only names an image, an action, a step or a Go module, gives one key of
-// a workflow or a tool of mise.toml a version, or is a heading, says nothing about how it is used.
+// a workflow or of mise.toml a version, or is a heading, says nothing about how it is used.
 func (r Report) CheckPlaces(shown []Mention) error {
 	answer := r.Answers[Migrations]
 	if r.Holds() || answer.Reply != NotHere {

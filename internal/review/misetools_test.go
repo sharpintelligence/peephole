@@ -12,7 +12,7 @@ const (
 	miseIsExplained = "an update that is listed as a tool in mise.toml is the version of a program that this repository installs with mise, a manager of tools."
 	miseIsChecked   = "every address in mise.lock is that of a file of this release with the same name as before apart from the version, every checksum is the one that github states for that file, and the commit of that tag and the name, size and checksum of every file of the release are what peephole saw when it first looked at the release"
 	miseIsNotRead   = "code has read none of the files. it has not checked whether this repository installs its tools with mise.lock, or what other configuration of mise applies."
-	miseLinesRefuse = "no line of mise.lock is enough, and neither is a line of mise.toml that only gives a tool a version: code refuses them."
+	miseLinesRefuse = "no line of mise.lock is enough, and neither is a line of mise.toml that is only a header in brackets or only gives one key a version or a number in quotes, whatever the key: code refuses them."
 )
 
 func miseTool() facts.Update {
@@ -111,6 +111,20 @@ func TestALineOfMiseIsNoProof(t *testing.T) {
 		}}
 		if err := report.CheckPlaces(shown); (err == nil) != accepted {
 			t.Errorf("%s: %v", source, err)
+		}
+	}
+}
+
+func TestAReviewerWhoSeesALineOfMiseIsToldThatCodeRefusesIt(t *testing.T) {
+	t.Parallel()
+
+	image := facts.Update{Datasource: facts.Container, Package: "acme/web"}
+	for shown, told := range map[string]bool{"mise.toml": true, "tools/mise.toml": true, "tools/mise.lock": true, "settings.toml": false} {
+		material := review.Material{Mentions: []review.Mention{{Path: shown, Line: 4, Text: `POSTGRES_MAJOR = "16"`}}}
+		for question, own := range written(t, material, image) {
+			if strings.Contains(own, miseLinesRefuse) != (told && question == review.Migrations) {
+				t.Errorf("%s with a line of %s:\n%s", question, shown, own)
+			}
 		}
 	}
 }

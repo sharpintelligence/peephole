@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -453,7 +454,8 @@ var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images, Actions, Modules, Tools and Packages what kinds
 // of update there are. A tool is Passed to an action as an input, or Managed
-// in mise.toml.
+// in mise.toml. MiseLines says that lines of mise.toml or mise.lock can be shown,
+// which code refuses as a source whatever is updated.
 type promptData struct {
 	place
 	nouns
@@ -466,6 +468,7 @@ type promptData struct {
 	Tools      bool
 	Passed     bool
 	Managed    bool
+	MiseLines  bool
 	Packages   bool
 	Settings   bool
 	NotHere    bool
@@ -496,6 +499,9 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	}
 	data.Actions, data.Modules, data.Tools, data.Packages = has(actionNoun), has(moduleNoun), has(toolNoun), has(packageNoun)
 	data.Managed = slices.ContainsFunc(snapshot.Updates, managed)
+	data.MiseLines = data.Managed || slices.ContainsFunc(material.Mentions, func(line Mention) bool {
+		return slices.Contains([]string{facts.MiseConfig, facts.MiseLock}, path.Base(line.Path))
+	})
 	data.Passed = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun && !managed(update) })
 	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)

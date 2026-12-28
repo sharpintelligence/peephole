@@ -48,6 +48,8 @@ jobs:
       PEEPHOLE_UV: ${{ github.workspace }}/bin/lock-tools/uv
       PEEPHOLE_TEST_REQUIRE_UV: "true"
       PEEPHOLE_TEST_REQUIRE_MISE: "true"
+      PEEPHOLE_DOCKER: /usr/bin/docker
+      PEEPHOLE_TEST_REQUIRE_DOCKER: "true"
       PEEPHOLE_GPG: /usr/bin/gpg
       PEEPHOLE_GPGV: /usr/bin/gpgv
     steps:

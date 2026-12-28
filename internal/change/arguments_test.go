@@ -320,15 +320,18 @@ func TestOneToolInADockerfileAndElsewhereIsOneUpdate(t *testing.T) {
 		tool    facts.ToolInput
 	}{
 		"an input": {
-			[]facts.Update{built, input}, []string{workflowPath, releasePath, dockerfilePath},
+			[]facts.Update{built, input},
+			[]string{workflowPath, releasePath, dockerfilePath},
 			facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", Argument: "TOOL_VERSION", ReleaseTag: facts.DefaultToolTag},
 		},
 		"mise.toml": {
-			[]facts.Update{managed, built}, []string{dockerfilePath, "mise.toml", "mise.lock"},
+			[]facts.Update{managed, built},
+			[]string{dockerfilePath, "mise.toml", "mise.lock"},
 			facts.ToolInput{Argument: "TOOL_VERSION", Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag},
 		},
 		"both": {
-			[]facts.Update{built, managed, input}, []string{workflowPath, releasePath, dockerfilePath, "mise.toml", "mise.lock"},
+			[]facts.Update{built, managed, input},
+			[]string{workflowPath, releasePath, dockerfilePath, "mise.toml", "mise.lock"},
 			facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", Argument: "TOOL_VERSION", Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag},
 		},
 	} {

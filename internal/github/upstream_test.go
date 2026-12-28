@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -99,6 +101,47 @@ func TestTagCommit(t *testing.T) {
 		if got, err := newClient(t, test.answers).Upstream(repository).TagCommit(t.Context(), "up/tool", "v1.2.3"); got != test.want || !errors.Is(err, test.err) {
 			t.Errorf("%s: %q, %v", name, got, err)
 		}
+	}
+}
+
+func TestDatedTags(t *testing.T) {
+	t.Parallel()
+
+	const references, annotated = "/repos/up/tool/git/matching-refs/tags/", "/repos/up/tool/git/tags/"
+	reference := func(name, kind, sha string) string {
+		return `{"ref":"refs/tags/` + name + `","object":{"type":"` + kind + `","sha":"` + sha + `"}}`
+	}
+	may, june := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	answers := routes{
+		references:        "2|[" + reference("v1", "commit", head) + "," + reference("v2", "tag", "a") + "]",
+		references + "#2": "[" + reference("v3", "tag", "b") + "," + reference("v4", "tag", "c") + "," + reference("key", "blob", "d") + "]",
+		annotated + "a":   `{"object":{"type":"commit","sha":"` + head + `"},"tagger":{"date":"2026-05-01T00:00:00Z"}}`,
+		annotated + "b":   `{"object":{"type":"tag","sha":"a"},"tagger":{"date":"2026-06-01T00:00:00Z"}}`,
+		annotated + "c":   `{"object":{"type":"commit","sha":"` + base + `"},"tagger":{"date":"some day"}}`,
+	}
+	want := []github.DatedTag{{Name: "v1", Commit: head}, {Name: "v2", Commit: head, TaggedAt: may}, {Name: "v3", Commit: head, TaggedAt: june}, {Name: "v4", Commit: base}, {Name: "key"}}
+	if found, err := newClient(t, answers).Upstream(repository).DatedTags(t.Context(), "up/tool"); err != nil || !slices.Equal(found, want) {
+		t.Errorf("tags = %+v, %v, want %+v", found, err, want)
+	}
+	delete(answers, annotated+"b")
+	for name, broken := range map[string]routes{"annotation is gone": answers, "no list": {}} {
+		if found, err := newClient(t, broken).Upstream(repository).DatedTags(t.Context(), "up/tool"); !errors.Is(err, github.ErrNotFound) || found != nil {
+			t.Errorf("%s: %+v, %v", name, found, err)
+		}
+	}
+}
+
+func TestEveryReleaseReadsAllPagesAndNoDraft(t *testing.T) {
+	t.Parallel()
+
+	upstream := newClient(t, routes{
+		"/repos/up/tool/releases": `2|[{"tag_name":"v3","draft":true},{"tag_name":"v2"}]`, "/repos/up/tool/releases#2": `[{"tag_name":"v1"}]`,
+	}).Upstream(repository)
+	if found, err := upstream.EveryRelease(t.Context(), "up/tool"); err != nil || len(found) != 2 || found[0].Tag != "v2" || found[1].Tag != "v1" {
+		t.Errorf("releases = %+v, %v", found, err)
+	}
+	if _, err := upstream.EveryRelease(t.Context(), "up/other"); !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("error = %v", err)
 	}
 }
 

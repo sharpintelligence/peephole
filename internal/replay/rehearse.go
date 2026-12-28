@@ -187,8 +187,8 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if rules.Names(pull.Repository, facts.GitHubReleases) && slices.ContainsFunc(recorded.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
-		return facts.Snapshot{}, material.Preparation{}, errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
+	if err := refuseTools(rules, pull.Repository, recorded.changes()); err != nil {
+		return facts.Snapshot{}, material.Preparation{}, err
 	}
 	modules, err := newGoClients(answers)
 	if err != nil {
@@ -212,6 +212,15 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	rules.SettleTags(&snapshot)
 	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules, GitHubCom: true}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
+}
+
+// refuseTools refuses a change of a workflow whose tool versions the policy
+// allows, because a case does not record what is asked about them.
+func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
+	if rules.Names(repository, facts.GitHubReleases) && slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
+		return errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
+	}
+	return nil
 }
 
 // CodeOutcome is what happens if a reviewer has nothing against the update.

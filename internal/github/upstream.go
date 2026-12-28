@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -86,23 +88,76 @@ func (u Upstream) TagCommit(ctx context.Context, repository, tag string) (string
 	if reference.Ref != tagReference+tag {
 		return "", fmt.Errorf("read tag: %w: the answer is about %q", ErrIncomplete, reference.Ref)
 	}
-	object := reference.Object
+	object, _, err := u.follow(ctx, repository, reference.Object)
+	if err != nil {
+		return "", err
+	}
+	if object.Type != objectCommit || object.SHA == "" {
+		return "", fmt.Errorf("read tag: %w: it points to a %q", ErrIncomplete, object.Type)
+	}
+	return object.SHA, nil
+}
+
+// follow returns what an object leads to through annotated tags, and the latest
+// date that whoever made one of them wrote into it. Without any annotated tag,
+// or without a date in it, the time is zero.
+func (u Upstream) follow(ctx context.Context, repository string, object gitObject) (gitObject, time.Time, error) {
+	var latest time.Time
 	for range maxTagDepth {
 		if object.Type != objectTag {
 			break
 		}
 		var annotated struct {
 			Object gitObject `json:"object"`
+			Tagger struct {
+				Date string `json:"date"`
+			} `json:"tagger"`
 		}
 		if err := u.get(ctx, &annotated, nil, repositoryEndpoint(repository, "git", "tags", object.SHA)...); err != nil {
-			return "", fmt.Errorf("read annotated tag: %w", err)
+			return gitObject{}, time.Time{}, fmt.Errorf("read annotated tag: %w", err)
+		}
+		if written, err := time.Parse(time.RFC3339, annotated.Tagger.Date); err == nil && written.After(latest) {
+			latest = written
 		}
 		object = annotated.Object
 	}
-	if object.Type != objectCommit || object.SHA == "" {
-		return "", fmt.Errorf("read tag: %w: it points to a %q", ErrIncomplete, object.Type)
+	return object, latest, nil
+}
+
+// DatedTag is a tag and the commit it leads to, which is empty for a tag of
+// anything else. TaggedAt is the date in an annotated tag, which whoever made
+// it chose, and zero for a tag without one: GitHub does not date a tag.
+type DatedTag struct {
+	Name     string
+	Commit   string
+	TaggedAt time.Time
+}
+
+// DatedTags lists every tag of a repository. It asks once more for each
+// annotated tag.
+func (u Upstream) DatedTags(ctx context.Context, repository string) ([]DatedTag, error) {
+	var references []gitReference
+	address := u.client.endpoint(paged(nil), repositoryEndpoint(repository, "git", "matching-refs", "tags", "")...)
+	err := eachPage(ctx, u.client, u.credentialRepository, address, func(page []gitReference) bool {
+		references = append(references, page...)
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
 	}
-	return object.SHA, nil
+	var tags []DatedTag
+	for _, reference := range references {
+		object, taggedAt, err := u.follow(ctx, repository, reference.Object)
+		if err != nil {
+			return nil, err
+		}
+		tag := DatedTag{Name: strings.TrimPrefix(reference.Ref, tagReference), TaggedAt: taggedAt}
+		if object.Type == objectCommit {
+			tag.Commit = object.SHA
+		}
+		tags = append(tags, tag)
+	}
+	return tags, nil
 }
 
 // Branch is a branch and the commit it points to.
@@ -166,19 +221,37 @@ func (u Upstream) Releases(ctx context.Context, repository string) ([]Release, e
 	return releases, nil
 }
 
+// EveryRelease lists all published releases of a repository, not only the newest.
+func (u Upstream) EveryRelease(ctx context.Context, repository string) ([]Release, error) {
+	var releases []Release
+	address := u.client.endpoint(paged(nil), repositoryEndpoint(repository, "releases")...)
+	err := eachPage(ctx, u.client, u.credentialRepository, address, func(page []Release) bool {
+		releases = append(releases, page...)
+		return false
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list releases: %w", err)
+	}
+	return slices.DeleteFunc(releases, func(release Release) bool { return release.Draft }), nil
+}
+
 // Release returns the release for a tag.
 func (u Upstream) Release(ctx context.Context, repository, tag string) (Release, error) {
 	return u.client.Release(ctx, u.credentialRepository, repository, tag)
 }
 
-// GlobalAdvisory is an entry of GitHub's advisory database.
+// GlobalAdvisory is an entry of GitHub's advisory database. It is in the list
+// of reviewed entries since ReviewedAt, which can be later than PublishedAt.
 type GlobalAdvisory struct {
-	ID              string  `json:"ghsa_id"`
-	CVE             string  `json:"cve_id"`
-	URL             string  `json:"html_url"`
-	Type            string  `json:"type"`
-	Severity        string  `json:"severity"`
-	WithdrawnAt     *string `json:"withdrawn_at"`
+	ID              string     `json:"ghsa_id"`
+	CVE             string     `json:"cve_id"`
+	URL             string     `json:"html_url"`
+	Type            string     `json:"type"`
+	Severity        string     `json:"severity"`
+	PublishedAt     *time.Time `json:"published_at"`
+	UpdatedAt       *time.Time `json:"updated_at"`
+	ReviewedAt      *time.Time `json:"github_reviewed_at"`
+	WithdrawnAt     *time.Time `json:"withdrawn_at"`
 	Vulnerabilities []struct {
 		Package struct {
 			Ecosystem string `json:"ecosystem"`

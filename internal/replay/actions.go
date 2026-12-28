@@ -51,6 +51,10 @@ type actionRecords struct {
 	advisories   map[string][]github.GlobalAdvisory
 }
 
+func newActionRepository(name string) *actionRepository {
+	return &actionRepository{name: name, commits: map[string]map[string]string{}, blobs: map[string]string{}}
+}
+
 func repositoryPath(name string) string {
 	return ActionsName + "/" + name + "/" + repositoryFile
 }
@@ -100,7 +104,7 @@ func (r actionRecords) addRepository(name, text string, asOf time.Time) error {
 	if !github.ValidRepository(name) || strings.ToLower(name) != name {
 		return errors.New("is not below owner/name in lower case, which is how a case names a repository, because GitHub does not tell upper and lower case apart")
 	}
-	recorded := &actionRepository{name: name, commits: map[string]map[string]string{}, blobs: map[string]string{}}
+	recorded := newActionRepository(name)
 	if err := strictyaml.Decode([]byte(text), &recorded.ActionRepository); err != nil {
 		return err
 	}
@@ -184,30 +188,20 @@ func (r *actionRepository) release(tag string) (ActionRelease, bool) {
 	return r.Releases[index], true
 }
 
-// datedAdvisory holds the dates of an entry of GitHub's advisory database.
-type datedAdvisory struct {
-	PublishedAt *time.Time `json:"published_at"`
-	UpdatedAt   *time.Time `json:"updated_at"`
-	WithdrawnAt *time.Time `json:"withdrawn_at"`
-}
-
 // readAdvisories reads one list of the advisory database as its API serves
 // it. An entry of another type than the list is refused, because GitHub
 // serves each list by type. An empty list of reviewed entries is refused,
 // because production takes it for a database that did not answer.
 func readAdvisories(kind, text string, asOf time.Time) ([]github.GlobalAdvisory, error) {
 	var entries []github.GlobalAdvisory
-	var dated []datedAdvisory
-	if err := errors.Join(json.Unmarshal([]byte(text), &entries), json.Unmarshal([]byte(text), &dated)); err != nil {
+	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
 		if entry.Type != kind {
 			return nil, fmt.Errorf("%s has the type %q, and GitHub serves only the type %s in this list", entry.ID, entry.Type, kind)
 		}
-	}
-	for _, entry := range dated {
-		for _, date := range []*time.Time{entry.PublishedAt, entry.UpdatedAt, entry.WithdrawnAt} {
+		for _, date := range []*time.Time{entry.PublishedAt, entry.UpdatedAt, entry.ReviewedAt, entry.WithdrawnAt} {
 			if date != nil && date.After(asOf) {
 				return nil, errors.New("has a date after as_of")
 			}

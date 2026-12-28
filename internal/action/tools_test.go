@@ -311,7 +311,7 @@ func TestWhatAnEntryOfTheGlobalDatabaseMeansForATool(t *testing.T) {
 		second = `{"package":{"ecosystem":"go","name":"example.org/tool/v2"},"vulnerable_version_range":%q}`
 		third  = `{"package":{"ecosystem":"go","name":"Example.org/Tool/v3"},"vulnerable_version_range":%q}`
 	)
-	withdrawn := "2026-04-02T00:00:00Z"
+	withdrawn := now.Add(-24 * time.Hour)
 	own := []github.RepositoryAdvisory{{ID: "GHSA-gggg-gggg-gggg"}}
 	if err := json.Unmarshal([]byte(`[{"vulnerable_version_range":"< 9"}]`), &own[0].Vulnerabilities); err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestWhatAnEntryOfTheGlobalDatabaseMeansForATool(t *testing.T) {
 	for name, test := range map[string]struct {
 		kind, vulnerabilities string
 		own                   []github.RepositoryAdvisory
-		withdrawnAt           *string
+		withdrawnAt           *time.Time
 		introduced, unchanged string
 		fixed                 string
 		exploited             bool

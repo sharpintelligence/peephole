@@ -40,7 +40,7 @@ Tests that let GnuPG sign and judge OpenPGP signatures are skipped unless `PEEPH
 
 `go test ./internal/material -large` searches files of the largest size and more invented repositories. Run it when you change how a repository is searched. CI does not.
 
-CI also runs `just vuln`, a 95% coverage gate and an image build.
+CI also runs `just vuln`, a 95% coverage gate and an image build. The log of its `go-test` job names every test of the render worker and the sandbox, so it shows whether one ran or was skipped.
 
 The [merge requests](docs/merging.md) are tested against a stand-in for doorstep. To check the contract with the real one, after either side changed it:
 

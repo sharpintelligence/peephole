@@ -20,3 +20,13 @@ func (w *Worker) CompareAndTell(ctx context.Context, request render.Request) (re
 func (w *Worker) RunWith(run func(context.Context, sandbox.Program, sandbox.Limits) ([]byte, error)) {
 	w.run = run
 }
+
+// ReadsIn writes the source to a directory that does not exist yet, runs
+// kustomize there without the named file, and says whether the file is read.
+func (w *Worker) ReadsIn(ctx context.Context, directory string, unit render.Unit, source render.Source, name string) (bool, error) {
+	side := w.newSide(unit, directory)
+	if err := side.prepare(source); err != nil {
+		return false, err
+	}
+	return side.reads(ctx, name)
+}

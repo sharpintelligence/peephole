@@ -1,0 +1,12 @@
+name: Fetch tool
+description: Downloads a tool and puts it on the path.
+inputs:
+  tool:
+    description: The name of the tool.
+    required: true
+  tool-version:
+    description: The version of the tool.
+    required: true
+runs:
+  using: node24
+  main: dist/index.js

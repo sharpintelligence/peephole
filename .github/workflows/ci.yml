@@ -87,9 +87,15 @@ jobs:
         run: docker build --target scan-tools --output type=local,dest=bin/scan-tools .
       - name: Get the pinned uv
         run: docker build --target lock-tools --output type=local,dest=bin/lock-tools .
-      - name: Test with at least 95% coverage
+      - name: Test the render worker and the sandbox, and name every test
+        run: go test -race -v -coverprofile=confined.out ./internal/renderworker/... ./internal/sandbox/...
+      - name: Test the rest, with at least 95% coverage of everything
+        shell: bash
         run: |
-          go test -race -coverprofile=coverage.out ./...
+          rest=$(go list ./... | grep -vE '/internal/(renderworker|sandbox)(/|$)')
+          mapfile -t packages <<< "$rest"
+          go test -race -coverprofile=coverage.out "${packages[@]}"
+          tail -n +2 confined.out >> coverage.out
           go tool cover -func=coverage.out | awk '/^total:/ { found = 1; sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } } END { if (!found) { print "no coverage total"; exit 1 } }'
 
   go-lint:

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,6 +32,8 @@ import (
 
 // PolicyName is the policy file next to the cases of a directory.
 const PolicyName = "policy.yaml"
+
+const dockerHubImages = "docker.io/"
 
 var (
 	// ErrCase wraps every problem found in a case.
@@ -410,6 +413,13 @@ func (c *Case) problems() []string {
 	for _, repository := range c.PrivateSources {
 		found.require(policy.ValidSourceKey(repository), "private_sources: %q is not owner/name, or host/owner/name for a Forgejo host", repository)
 	}
+	renamed := map[string]bool{}
+	for _, repository := range slices.Sorted(maps.Keys(c.RenamedSources)) {
+		name, key := c.RenamedSources[repository], strings.ToLower(repository)
+		found.require(!renamed[key], "renamed_sources: %s is listed twice", repository)
+		renamed[key] = true
+		found.require(github.ValidRepository(repository) && github.ValidRepository(name) && !strings.EqualFold(repository, name), "renamed_sources: %q needs the owner/name of two different repositories on GitHub", repository)
+	}
 	return found
 }
 
@@ -491,6 +501,8 @@ func (r Release) problems(found *problemList) {
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s, or if there is none, the highest that adds two or more", r.Package, r.Version)
+	fromHub := strings.HasPrefix(facts.Container.Canonical(r.Package), dockerHubImages)
+	found.require(r.PublishedAt == nil || r.Datasource != facts.Container || fromHub && r.Serves != "", "releases: published_at of %s is only for an image of Docker Hub that serves the pinned digest, because production has no other date", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

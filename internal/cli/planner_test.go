@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
+	"github.com/sharpintelligence/peephole/internal/buildinfo"
 	"github.com/sharpintelligence/peephole/internal/config"
 	"github.com/sharpintelligence/peephole/internal/pinfix"
 )
@@ -83,6 +85,50 @@ func TestPlannerReadsTheKeysOfTheConfigurationOnce(t *testing.T) {
 			}
 			if proposer, err := fixer(&config.Config{Fixes: fixes}, nil); err == nil || proposer != nil || !strings.Contains(err.Error(), test.text) {
 				t.Fatalf("serve would start: %v", err)
+			}
+		})
+	}
+}
+
+func TestConfigValidateReadsTheKeysAsServeDoes(t *testing.T) {
+	t.Parallel()
+
+	file, fingerprint := writeSigningKey(t)
+	for name, test := range map[string]struct {
+		keys     pinfix.SigningKeys
+		disabled bool
+		valid    bool
+	}{
+		"a key file with the fingerprint":               {keys: pinfix.SigningKeys{File: file, Fingerprints: []string{fingerprint}}, valid: true},
+		"no key file":                                   {keys: pinfix.SigningKeys{File: file + ".missing", Fingerprints: []string{fingerprint}}},
+		"a key file without the fingerprint":            {keys: pinfix.SigningKeys{File: file, Fingerprints: []string{strings.Repeat("0", 40)}}},
+		"no key file, which serve does not read either": {keys: pinfix.SigningKeys{File: file + ".missing", Fingerprints: []string{fingerprint}}, disabled: true, valid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			configFile := filepath.Join(directory, "config.yaml")
+			text := fmt.Sprintf("version: 1\npolicy_file: policy.yaml\nrepositories: [acme/shop]\ndatabase: {url_file: /db}\ngithub: {token_file: /token}\n"+
+				"fixes: {enabled: %t, repositories: [acme/shop], github: {token_file: /fixes}, keys: {acme/tool: {file: %q, fingerprints: [%q]}}}\n", !test.disabled, test.keys.File, test.keys.Fingerprints[0])
+			if err := errors.Join(os.WriteFile(configFile, []byte(text), 0o600), os.WriteFile(filepath.Join(directory, "policy.yaml"), []byte("version: 1\nupdate_bot: {id: 7, login: \"updates[bot]\"}\n"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			settings, _, err := config.Load(configFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, starts := fixer(settings, nil)
+			var stdout, stderr bytes.Buffer
+			code := Run(t.Context(), []string{"config", "validate", "--config", configFile}, &stdout, &stderr, buildinfo.Info{})
+			if test.valid {
+				if code != ExitSuccess || starts != nil || !strings.HasPrefix(stdout.String(), "configuration is valid") {
+					t.Fatalf("exit code %d, output %q %q, serve: %v", code, stdout.String(), stderr.String(), starts)
+				}
+				return
+			}
+			if code != ExitFailure || starts == nil || stdout.Len() != 0 || stderr.String() != "peephole: "+starts.Error()+"\n" {
+				t.Fatalf("exit code %d, output %q %q, serve: %v", code, stdout.String(), stderr.String(), starts)
 			}
 		})
 	}

@@ -154,6 +154,9 @@ func TestOpenPGPAgreesWithGnuPG(t *testing.T) {
 	for name, made := range rows {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			if madeByCosign(made.signature) {
+				t.Error("taken for a signature of cosign")
+			}
 			keys, err := LoadKeyring(exported[name], []string{made.fingerprint})
 			if made.keys != "" {
 				if !errors.Is(err, ErrKeys) || !strings.Contains(err.Error(), made.keys) {
@@ -168,7 +171,7 @@ func TestOpenPGPAgreesWithGnuPG(t *testing.T) {
 			if !made.now.IsZero() {
 				now = made.now
 			}
-			fingerprint, err := OpenPGP{Now: clockAt(now)}.Verify(signedSums, made.signature, keys)
+			fingerprint, err := OpenPGP{Now: clockAt(now)}.Verify(bytes.NewReader(signedSums), made.signature, keys)
 			if made.refused != "" {
 				if !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), made.refused) {
 					t.Fatalf("Verify = %q, %v", fingerprint, err)
@@ -180,6 +183,55 @@ func TestOpenPGPAgreesWithGnuPG(t *testing.T) {
 			}
 			if made.now.IsZero() {
 				gpgvAccepts(t, signedFile{file: signedSums, signature: made.signature, keys: keys})
+			}
+		})
+	}
+}
+
+func TestGnuPGFindsNoOpenPGPInASignatureOfCosign(t *testing.T) {
+	t.Parallel()
+	gpg := realGnuPG(t)
+	file := filepath.Join(t.TempDir(), "sums.sig")
+	if err := os.WriteFile(file, cosignSignature(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.CommandContext(t.Context(), gpg.program, "--homedir", gpg.home, "--batch", "--list-packets", file).CombinedOutput() //nolint:gosec // the tool the test is told to judge with
+	if err == nil || !strings.Contains(string(output), "no valid OpenPGP data found") {
+		t.Fatalf("gpg reads it: %v\n%s", err, output)
+	}
+}
+
+func TestResolveADownloadThatGnuPGSigned(t *testing.T) {
+	t.Parallel()
+	gpg := realGnuPG(t)
+	fingerprint := gpg.key(t, "a download", "", "ed25519", "sign", "never")
+	keys, err := LoadKeyring(gpg.run(t, "--armor", "--export", fingerprint), []string{fingerprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := gpg.sign(t, fingerprint, "--armor", "--detach-sign")
+	gpgvAccepts(t, signedFile{file: signedSums, signature: signature, keys: keys})
+	for name, test := range map[string]struct {
+		file    []byte
+		refused bool
+	}{
+		"the file it signed": {file: signedSums},
+		"another file":       {file: signedDownload, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resolver := releaseWithDownload(test.file, map[string][]byte{"r.tgz.asc": signature})
+			resolver.OpenPGP = OpenPGP{Now: time.Now}
+			resolver.Keys["o/r"] = Keyring{entities: append(keyringOf(sharedEd25519()).entities, keys.entities...)}
+			resolution, err := resolver.Resolve(t.Context(), "acme/shop", syntheticStale(syntheticDownload))
+			if test.refused {
+				if !errors.Is(err, ErrSignature) {
+					t.Fatalf("err = %v", err)
+				}
+				return
+			}
+			if err != nil || len(resolution.Evidence[0].DownloadKeys) != 1 || resolution.Evidence[0].DownloadKeys[0].Fingerprint != fingerprint {
+				t.Fatalf("resolution = %+v, %v", resolution, err)
 			}
 		})
 	}

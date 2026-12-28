@@ -219,6 +219,7 @@ func TestLoadRefusesWhatGitHubCouldNotHaveSaidAboutAnAction(t *testing.T) {
 		"bare tag that has a release":           {actionCase, document(notesOfTheCase, "bare_tags: [{repository: "+kiln+", tag: v2.3.0}]\n"+notesOfTheCase), "bare_tags: v2.3.0 must be a tag without a release in " + kilnAnswers},
 		"bare tag that is not listed":           {actionCase, document(notesOfTheCase, "bare_tags: [{repository: "+kiln+", tag: v2.2.0}]\n"+notesOfTheCase), "bare_tags: v2.2.0 must be a tag without a release in " + kilnAnswers},
 		"private and recorded":                  {actionCase, document(notesOfTheCase, "private_sources: [Acme-Example/setup-kiln]\n"+notesOfTheCase), "private_sources: Acme-Example/setup-kiln cannot be private and have " + kilnAnswers},
+		"renamed and recorded":                  {actionCase, document(notesOfTheCase, "renamed_sources: {Acme-Example/setup-kiln: acme-example/kiln}\n"+notesOfTheCase), "renamed_sources: Acme-Example/setup-kiln has " + kilnAnswers + ", whose full_name says its name today"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

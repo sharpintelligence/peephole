@@ -115,6 +115,7 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"newer release from later":        {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"newer release first seen later":  {"availability: available", "availability: available\n    tags: [{tag: v1.8.4, first_seen_at: 2026-06-01T00:00:00Z}]", "v1.8.4 of ghcr.io/acme-example/lantern has a date after as_of"},
 		"release from later":              {"availability: available", "availability: available\n    published_at: 2026-06-01T00:00:00Z", "has a date after as_of"},
+		"date of another registry":        {"availability: available", "availability: available\n    published_at: 2026-05-01T00:00:00Z", "published_at of ghcr.io/acme-example/lantern is only for an image of Docker Hub"},
 		"notes from later":                {"published_at: 2026-05-01", "published_at: 2026-06-01", "published after as_of"},
 		"notes without a tag":             {"tag: v1.8.3", "tag: ''", "release_notes"},
 		"odd bare tag":                    {"release_notes:", "bare_tags: [{repository: x, tag: v1}]\nrelease_notes:", "bare_tags"},
@@ -124,6 +125,10 @@ func TestLoadRefusesACaseThatDoesNotHoldTogether(t *testing.T) {
 		"notes below a path of a host":    {"repository: acme-example/lantern", "repository: git.example.org/forge/acme-example/lantern", "release_notes"},
 		"bare tag on an address":          {"release_notes:", "bare_tags: [{repository: 192.0.2.7/acme-example/lantern, tag: v1}]\nrelease_notes:", "bare_tags"},
 		"private source with a scheme":    {"release_notes:", "private_sources: ['https://git.example.org/acme-example/lantern']\nrelease_notes:", "private_sources"},
+		"renamed source by one name":      {"release_notes:", "renamed_sources: {acme-example/lantern: Acme-Example/Lantern}\nrelease_notes:", "renamed_sources"},
+		"odd name of a renamed source":    {"release_notes:", "renamed_sources: {acme-example/lantern: lamp}\nrelease_notes:", "renamed_sources"},
+		"renamed source on another host":  {"release_notes:", "renamed_sources: {git.example.org/acme-example/lantern: acme-example/lamp}\nrelease_notes:", "renamed_sources"},
+		"renamed source listed twice":     {"release_notes:", "renamed_sources: {acme-example/lantern: acme-example/lamp, Acme-Example/lantern: acme-example/torch}\nrelease_notes:", "acme-example/lantern is listed twice"},
 		"approval of nothing":             {"release_notes:", "earlier_approval: " + strings.Repeat("b", 40) + "\nrelease_notes:", "earlier_approval"},
 	} {
 		t.Run(name, func(t *testing.T) {

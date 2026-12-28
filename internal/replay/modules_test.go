@@ -2,8 +2,10 @@ package replay_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,12 +16,14 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/replay"
+	"github.com/sharpintelligence/peephole/internal/review"
 )
 
 const (
 	moduleCase     = "module-patch"
 	replacedCase   = "module-replaced-within-hours"
 	vulnerableCase = "module-with-a-new-vulnerability"
+	unbuiltCase    = "module-raises-a-module-that-is-not-built"
 	quill          = "github.com/acme-example/quill"
 	quillFiles     = "go/proxy/" + quill + "/@v/"
 	otherHashes    = quill + " v1.4.1 h1:" + oneHash + "\n" + quill + " v1.4.1/go.mod h1:" + oneHash + "\n"
@@ -266,6 +270,71 @@ func TestAModuleCaseShowsWhatTheServicesSaid(t *testing.T) {
 	}
 }
 
+// TestAMigrationElsewhereNeedsTheLineThatShowsIt lets a reviewer approve a
+// module whose notes name a migration of a store that is not in use. The files
+// of the module and the import are shown to it, but only the call that opens
+// the store says which one it is.
+func TestAMigrationElsewhereNeedsTheLineThatShowsIt(t *testing.T) {
+	t.Parallel()
+
+	const note = "https://github.com/acme-example/quill/releases/tag/v1.5.0"
+	rehearsal := synthetic(t, "fine-module-migration-of-another-store")[0]
+	for name, test := range map[string]struct {
+		source, shows string
+		merges        bool
+	}{
+		"requirement in go.mod":         {"go.mod:5", "require " + quill + " v1.5.0", false},
+		"hash of the content in go.sum": {"go.sum:1", quill + " v1.5.0 h1:", false},
+		"hash of its go.mod in go.sum":  {"go.sum:2", quill + " v1.5.0/go.mod h1:", false},
+		"import":                        {"cmd/ledger/main.go:7", `"` + quill + `"`, false},
+		"call that opens the store":     {"cmd/ledger/main.go:11", `quill.Open("postgres"`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			shown := slices.ContainsFunc(rehearsal.Material.Mentions, func(mention review.Mention) bool {
+				return fmt.Sprintf("%s:%d", mention.Path, mention.Line) == test.source && strings.Contains(mention.Text, test.shows)
+			})
+			if !shown {
+				t.Fatalf("%s is not shown with %s", test.source, test.shows)
+			}
+			reviewer := reviewerFunc(func(ctx context.Context, assignment review.Assignment) ([]byte, error) {
+				document, err := approving(ctx, assignment)
+				if err != nil {
+					return nil, err
+				}
+				var report review.Report
+				if err := json.Unmarshal(document, &report); err != nil {
+					return nil, err
+				}
+				report.Answers[review.Migrations] = review.Answer{Reply: review.NotHere, Claims: []review.Claim{{Text: "The store is another one.", Sources: []string{note, test.source}}}}
+				return json.Marshal(report)
+			})
+			entry := play(t, reviewer, 1, rehearsal).Cases[0].Reviews[0]
+			refused := entry.Answer == replay.AnswerInvalid && strings.Contains(entry.Problem, string(review.UnsupportedMerge))
+			if entry.Merges != test.merges || refused == test.merges {
+				t.Errorf("review = %+v", entry)
+			}
+		})
+	}
+}
+
+func TestAReviewerIsToldWhichModuleIsNotBuilt(t *testing.T) {
+	t.Parallel()
+
+	rehearsal := synthetic(t, unbuiltCase)[0]
+	updates, unbuilt := rehearsal.Snapshot.Updates, rehearsal.Material.Unbuilt
+	if len(updates) != 2 || len(unbuilt) != 1 {
+		t.Fatalf("updates = %+v, unbuilt = %v", updates, unbuilt)
+	}
+	if update := updates[unbuilt[0]-1]; update.Package != "github.com/acme-example/nib" || !update.NotBuilt {
+		t.Errorf("not built = %+v", update)
+	}
+	if text := bundleText(t, rehearsal); !strings.Contains(text, "These only take part in choosing versions") {
+		t.Error("no prompt says that a module is not built")
+	}
+}
+
 // TestTheGoCommandSelectsWhatTheModuleCasesMoveTo lets the real go command
 // read every synthetic case in which the replay finds a module update: the
 // repository of the case, with the proxy of the case and nothing else. It has
@@ -292,6 +361,38 @@ func TestTheGoCommandSelectsWhatTheModuleCasesMoveTo(t *testing.T) {
 	if judged == 0 {
 		t.Error("no synthetic case records a module proxy")
 	}
+}
+
+// proxyWithDates copies the proxy of a case and adds what only the go command
+// asks for: the .info file of a version that does not move. peephole does not
+// ask for its date, so no case may record it. A file the case lists as absent
+// stays absent.
+func proxyWithDates(t *testing.T, proxy string, absent []string) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.CopyFS(directory, os.DirFS(proxy)); err != nil {
+		t.Fatal(err)
+	}
+	var undated []string
+	err := filepath.WalkDir(directory, func(path string, _ fs.DirEntry, err error) error {
+		if version, isModuleFile := strings.CutSuffix(path, ".mod"); isModuleFile {
+			relative, outside := filepath.Rel(directory, version+".info")
+			if outside != nil {
+				return outside
+			}
+			if _, missing := os.Stat(version + ".info"); missing != nil && !slices.Contains(absent, "go/proxy/"+filepath.ToSlash(relative)) {
+				undated = append(undated, version)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range undated {
+		write(t, version+".info", fmt.Sprintf(`{"Version": %q}`, filepath.Base(version)))
+	}
+	return directory
 }
 
 // TestTheGoCommandJudgesACaseWithAnAbsenceItDoesNotNotice lists paths as
@@ -329,9 +430,10 @@ func judgeWithTheGoCommand(t *testing.T, rehearsal *replay.Rehearsal, directory 
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, err := selectedBy(t, filepath.Join(directory, "files"), proxy)
-	if missed := filesTheGoCommandMisses(rehearsal); len(missed) > 0 {
-		if err == nil || !slices.ContainsFunc(missed, func(path string) bool { return strings.Contains(err.Error(), path) }) {
+	missed := filesTheGoCommandMisses(rehearsal)
+	selected, err := selectedBy(t, filepath.Join(directory, "files"), proxy, missed)
+	if len(missed) > 0 {
+		if err == nil || !slices.ContainsFunc(missed, func(path string) bool { return strings.Contains(err.Error(), strings.TrimPrefix(path, "go/proxy/")) }) {
 			t.Errorf("the go command does without %v: %v", missed, err)
 		}
 		return
@@ -352,7 +454,7 @@ func judgeWithTheGoCommand(t *testing.T, rehearsal *replay.Rehearsal, directory 
 // selectedBy returns the version of every module the go command selects for a
 // copy of a repository. It reaches nothing but the proxy in the directory, and
 // it changes neither go.mod nor go.sum.
-func selectedBy(t *testing.T, repository, proxy string) (map[string]string, error) {
+func selectedBy(t *testing.T, repository, proxy string, absent []string) (map[string]string, error) {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.CopyFS(directory, os.DirFS(repository)); err != nil {
@@ -361,7 +463,7 @@ func selectedBy(t *testing.T, repository, proxy string) (map[string]string, erro
 	command := exec.CommandContext(context.WithoutCancel(t.Context()), "go", "list", "-mod=readonly", "-m", "all")
 	command.Dir = directory
 	command.Env = append(os.Environ(),
-		"GOENV=off", "GOPROXY=file://"+proxy, "GOSUMDB=off", "GONOPROXY=none", "GOPRIVATE=", "GOFLAGS=-modcacherw", "GOWORK=off", "GOTOOLCHAIN=local", "GO111MODULE=on",
+		"GOENV=off", "GOPROXY=file://"+proxyWithDates(t, proxy, absent), "GOSUMDB=off", "GONOPROXY=none", "GOPRIVATE=", "GOFLAGS=-modcacherw", "GOWORK=off", "GOTOOLCHAIN=local", "GO111MODULE=on",
 		"GOMODCACHE="+t.TempDir())
 	output, err := command.Output()
 	var failed *exec.ExitError

@@ -1,0 +1,48 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version of the module requires a higher version of a module that only its tests use. go.sum
+    has no hash of the content of that one, so no code of it is built, and the policy says that such a
+    module needs no rule. It has no release notes here, and that is not a gap.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 215
+  title: "Update module github.com/acme-example/quill to v1.4.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/quill, sha: a4632f4d3b8e503b5c9df4b2c3bd4276a0a872c7}
+  base: {name: main, sha: 170e36b33027be43c78f92b6fed8e23153e55972}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: a4632f4d3b8e503b5c9df4b2c3bd4276a0a872c7, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: a4632f4d3b8e503b5c9df4b2c3bd4276a0a872c7, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/quill
+    version: v1.4.3
+    sightings:
+      - {digest: "h1:WDg9coeo7Qlgzo8Wo2Px1gI6zitn6bd4wNCTpdLrUjE=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+  - datasource: go
+    package: github.com/acme-example/nib
+    version: v0.4.0
+    sightings:
+      - {digest: "h1:uSj0o0D0TXRqKnj01EGeMSNVi80N956A79q4SgYmcyU=", first_seen_at: 2026-04-29T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/quill
+    tag: v1.4.3
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/quill/releases/tag/v1.4.3
+    text: |
+      ## Bug fixes
+
+      - Flush the last line when the writer is closed.
+      - Report the entry number in errors about malformed amounts.
+
+      The tests need nib v0.4.0.
+
+      No API changes.

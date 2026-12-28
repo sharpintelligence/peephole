@@ -58,8 +58,9 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 
 // RehearseUnderAnotherPolicy is Rehearse for a policy that names other
 // release sources than the one the case was recorded with. Recorded release
-// notes that nothing asks for are then no error, unless their repository is
-// the source of an update under this policy. Unused lists them.
+// notes and renamed sources that nothing asks for are then no error, unless
+// their repository is the source of an update under this policy. Unused lists
+// the notes.
 func RehearseUnderAnotherPolicy(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	return rehearse(ctx, recorded, rules, true)
 }
@@ -69,14 +70,12 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	var unused []ReleaseNote
 	if err == nil {
-		spared := answers.unread()
-		if prepared.Unknown == "" {
-			if otherPolicy {
-				unused = notOfAnySource(spared, snapshot, rules)
-			}
-			spared = unused
+		spared := func(string) bool { return prepared.Unknown != "" }
+		if otherPolicy && prepared.Unknown == "" {
+			spared = notOfAnySource(snapshot, rules)
+			unused = slices.DeleteFunc(answers.unread(), func(note ReleaseNote) bool { return !spared(note.Repository) })
 		}
-		err = answers.complaint(spared...)
+		err = answers.complaint(spared)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
@@ -99,9 +98,9 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 	return r, nil
 }
 
-// notOfAnySource returns the notes whose repository is not where the policy
-// looks for the release notes of any update of the change.
-func notOfAnySource(notes []ReleaseNote, snapshot facts.Snapshot, rules *policy.Policy) []ReleaseNote {
+// notOfAnySource reports whether a repository is not where the policy looks
+// for the release notes of any update of the change.
+func notOfAnySource(snapshot facts.Snapshot, rules *policy.Policy) func(repository string) bool {
 	desk := &material.Desk{Policy: rules, GitHubCom: true}
 	var sources []string
 	for _, update := range snapshot.Updates {
@@ -109,9 +108,9 @@ func notOfAnySource(notes []ReleaseNote, snapshot facts.Snapshot, rules *policy.
 			sources = append(sources, source.Repository)
 		}
 	}
-	return slices.DeleteFunc(notes, func(note ReleaseNote) bool {
-		return slices.ContainsFunc(sources, func(source string) bool { return strings.EqualFold(source, note.Repository) })
-	})
+	return func(repository string) bool {
+		return !slices.ContainsFunc(sources, func(source string) bool { return strings.EqualFold(source, repository) })
+	}
 }
 
 // check refuses a setup whose result would say nothing.

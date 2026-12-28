@@ -144,7 +144,11 @@ func (r *Resolver) remember(key string, release facts.Release) {
 }
 
 func cacheKey(update facts.Update) string {
-	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
+	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}
+	for _, artifact := range update.LockedArtifacts {
+		parts = append(parts, artifact.Platform, artifact.URL, artifact.APIURL, artifact.Checksum)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {

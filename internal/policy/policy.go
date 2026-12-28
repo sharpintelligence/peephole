@@ -44,6 +44,7 @@ type Policy struct {
 	BotWaits       *strictyaml.Duration       `yaml:"update_bot_waits"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 	ToolInputs     []ToolInput                `yaml:"tool_inputs"`
+	MiseTools      []MiseTool                 `yaml:"mise_tools"`
 
 	digest string
 }
@@ -148,7 +149,7 @@ func (p *Policy) problems() []string {
 		found.add("update_bot_waits must be between 0 and %s", longestBotWait)
 	}
 	p.releaseSourceProblems(&found)
-	p.toolInputProblems(&found)
+	p.toolProblems(&found)
 	p.Advisories.problems(&found)
 	for _, repository := range p.UnbuiltPass {
 		if !github.ValidRepository(repository) {

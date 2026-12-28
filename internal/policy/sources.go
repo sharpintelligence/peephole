@@ -157,16 +157,19 @@ func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
 	return ReleaseSource{}, false
 }
 
-// ReleaseSourcesDigest identifies the list of sources and the list of inputs
-// that name the version of a tool, so that reviews made with other lists can be
-// told apart. A policy without such inputs has the digest of its sources alone.
+// ReleaseSourcesDigest identifies the list of sources and the lists of inputs
+// and of tools of mise.toml that name the version of a tool, so that reviews
+// made with other lists can be told apart. A policy without such tools has the
+// digest of its sources alone, and one without tools of mise.toml the digest
+// that it had before there was a list of them.
 func (p *Policy) ReleaseSourcesDigest() (string, error) {
 	var lists any = p.ReleaseSources
-	if tools := p.Tools(); len(tools) > 0 {
+	if inputs, tools := p.Tools(), p.ToolsOfMise(); len(inputs)+len(tools) > 0 {
 		lists = struct {
 			ReleaseSources []ReleaseSource `json:"release_sources"`
 			ToolInputs     []ToolInput     `json:"tool_inputs"`
-		}{p.ReleaseSources, tools}
+			MiseTools      []MiseTool      `json:"mise_tools,omitempty"`
+		}{p.ReleaseSources, inputs, tools}
 	}
 	encoded, err := json.Marshal(lists)
 	if err != nil {

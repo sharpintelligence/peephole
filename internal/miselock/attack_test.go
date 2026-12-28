@@ -62,7 +62,7 @@ func TestLockFilesThatAreRefused(t *testing.T) {
 		"an address at the API that is new": {dropLines("url_api = "), func(lock string) string { return miselocktest.Lock(anvil, next) }, may, own},
 		"a checksum of another kind":        {nil, replaced(sums+"sha256:", sums+"sha512:"), form, refused},
 		"a blake3 checksum":                 {nil, replaced(sums+"sha256:", sums+"blake3:"), form, refused},
-		"a checksum in upper case":          {nil, func(lock string) string { return upperSums(lock) }, form, own},
+		"a checksum in upper case":          {nil, upperSums, form, own},
 		"other specifiers":                  {nil, replaced("specifiers = [\"1.2.4\"]", "specifiers = [\"1.2.4\", \"latest\"]"), form, own},
 		"specifiers of the old version":     {nil, replaced("specifiers = [\"1.2.4\"]", "specifiers = [\"1.2.3\"]"), form, refused},
 		"another version than mise.toml":    {nil, replaced("version = \"1.2.4\"", "version = \"1.2.5\""), form, refused},

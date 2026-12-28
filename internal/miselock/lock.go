@@ -40,7 +40,6 @@ type platform struct {
 
 // entry is what a lock file says about one tool, by the numbers of its lines.
 type entry struct {
-	start      int
 	version    int
 	specifiers int
 	platforms  []platform
@@ -195,7 +194,7 @@ func (r *entryReader) takeLine(form *regexp.Regexp) int {
 
 func (r *entryReader) read(name, version string) (entry, bool) {
 	var found entry
-	if found.start = r.takeText("[[tools." + name + "]]"); found.start == absent {
+	if r.takeText("[[tools."+name+"]]") == absent {
 		return found, false
 	}
 	if found.version = r.takeText(`version = "` + version + `"`); found.version == absent {

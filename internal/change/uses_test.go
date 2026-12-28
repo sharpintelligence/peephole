@@ -101,3 +101,26 @@ func TestALineThatOnlyNamesAModuleSaysNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestALineThatOnlyGivesAToolAVersionSaysNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		path, line string
+		want       bool
+	}{
+		{"mise.toml", `quill = "1.2.4"`, true},
+		{"tools/mise.toml", `  "aqua:acme/quill" = 'v1.2.4'`, true},
+		{"mise.toml", "[tools]", true},
+		{"mise.toml", "", true},
+		{"mise.toml", `quill = "1.2.4" # we do not use its server`, false},
+		{"mise.toml", `run = "quill --offline"`, false},
+		{"mise.toml", `quill = {version = "1.2.4", exe = "q"}`, false},
+		{"mise.lock", `url = "https://github.com/acme/quill/releases/download/v1.2.4/quill.tar.gz"`, true},
+		{"settings.toml", `quill = "1.2.4"`, false},
+	} {
+		if got := change.SaysNothing(test.path, test.line); got != test.want {
+			t.Errorf("%s: %q says nothing: %t", test.path, test.line, got)
+		}
+	}
+}

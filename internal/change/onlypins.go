@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
 const (
@@ -30,6 +32,8 @@ var (
 	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
 	// versionComment is a comment that repeats the version or talks to the update bot.
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
+	// miseVersion is a header of mise.toml, or a line that gives a tool a version.
+	miseVersion = regexp.MustCompile(`^(?:\[.*\]|[^=#]+=\s*["']v?[0-9][0-9A-Za-z.+-]*["'])$`)
 	// goImport is a line of Go that imports one package or opens a list of
 	// imports, with any comment behind it.
 	// plainVersion is a value that is a version and nothing else.
@@ -58,9 +62,10 @@ func OnlyPins(line string) bool {
 // whose value stands on other lines, and a line that gives one key nothing but
 // a version, as the input does that carries the version of a tool. For a Go module it is every line of
 // go.mod, go.sum, go.work, go.work.sum and vendor/modules.txt, and a line of
-// Go that only imports a package.
+// Go that only imports a package. For a tool of mise it is every line of
+// mise.lock, and a line of mise.toml that is a header or gives a tool a version.
 func SaysNothing(filePath, line string) bool {
-	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line)
+	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line) || onlyNamesTools(filePath, line)
 }
 
 // onlyAVersion reports whether a line is one key with a version and nothing
@@ -80,6 +85,10 @@ func onlyNamesModules(filePath, line string) bool {
 		return true
 	}
 	return path.Ext(filePath) == goSourceExtension && goImport.MatchString(strings.TrimSpace(line))
+}
+
+func onlyNamesTools(filePath, line string) bool {
+	return path.Base(filePath) == facts.MiseLock || path.Base(filePath) == facts.MiseConfig && miseVersion.MatchString(strings.TrimSpace(line))
 }
 
 func onlyLabels(line string) bool {

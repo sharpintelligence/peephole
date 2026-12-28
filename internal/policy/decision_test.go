@@ -423,21 +423,24 @@ func TestNoPackageFileCanBeApproved(t *testing.T) {
 		lockFile       = "no check covers this lock file yet: " + questions
 		goModule       = "not checked, because no rule for this repository names go: a rule with datasources: [go] turns on the check of go.mod and go.sum; list private modules in go.private_modules first"
 		pythonLock     = "not checked, because no rule for this repository names pypi: a rule with datasources: [pypi] turns its check on. Until then " + questions
+		miseTools      = "not checked, because no rule for this repository names github-releases: a rule with datasources: [github-releases] and an entry of mise_tools for each tool turn on the check of mise.toml and mise.lock"
 	)
 	for wording, files := range map[string][]string{
 		anyPackageFile: {
 			"package.json", "pnpm-workspace.yaml", "deno.jsonc", "GO.MOD", "native/Cargo.toml", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "dev-requirements.in",
 			"requirements/base.txt", "constraints.txt", "environment.yml", "pom.xml", "build.gradle.kts", "gradle/libs.versions.toml", "pubspec.yaml", "ansible/requirements.yml",
-			".pre-commit-config.yaml", "mise.toml", ".tool-versions", "vendor/modules.txt", "flake.nix", "main.tf", "Gemfile", "PYPROJECT.TOML",
+			".pre-commit-config.yaml", ".mise.toml", ".tool-versions", "vendor/modules.txt", "flake.nix", "main.tf", "Gemfile", "PYPROJECT.TOML",
 		},
 		lockFile: {
 			"a/package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "deno.lock", "native/Cargo.lock",
 			"UV.LOCK", "poetry.lock", "pdm.lock", "Pipfile.lock", "pixi.lock", "Gemfile.lock", "composer.lock", "gradle.lockfile", "packages.lock.json", "mix.lock", "pubspec.lock", "Package.resolved",
-			"Podfile.lock", "stack.yaml.lock", "mise.lock", "flake.lock", ".terraform.lock.hcl",
+			"Podfile.lock", "stack.yaml.lock", "flake.lock", ".terraform.lock.hcl",
 		},
 		goModule: {"go.mod", "go.sum", "services/api/go.sum"},
 		goModule + "; a repository with a go.work file needs a person all the same": {"go.work", "tools/go.work.sum"},
-		pythonLock: {"uv.lock", "services/api/uv.lock"},
+		pythonLock:                              {"uv.lock", "services/api/uv.lock"},
+		miseTools:                               {"mise.toml", "services/api/mise.toml"},
+		miseTools + ". Until then " + questions: {"mise.lock"},
 	} {
 		for _, file := range files {
 			t.Run(file, func(t *testing.T) {

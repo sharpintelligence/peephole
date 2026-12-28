@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/controller"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/material"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
@@ -259,6 +261,70 @@ func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) 
 			offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
 			if err != nil || len(offers) != test.offered || len(upstream.asked) != test.asked {
 				t.Errorf("%d offers, %v, asked about %q", len(offers), err, upstream.asked)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+				t.Errorf("the comment does not say %q: %s", test.comment, text)
+			}
+		})
+	}
+}
+
+// owners is what GitHub says about the repository of each package.
+type owners map[string]int64
+
+func (o owners) Repository(_ context.Context, name string) (github.Repository, error) {
+	return github.Repository{ID: o[name], FullName: name, Public: true}, nil
+}
+
+// askIndexAndOwners forgets what the index and GitHub answered before.
+func (f *fixture) askIndexAndOwners(index *pypitest.Index, numbers owners) {
+	f.options.Releases = upstream.New(index.Client(), upstream.DockerHub, time.Now).WithPackages(pypi.NewClient(index.Client())).WithReleaseRepositories(numbers, f.options.Policy.ReleaseRepository)
+}
+
+// TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags runs the controller
+// twice against a database that remembers what the first poll saw.
+func TestTheNotesOfAPackageAreTiedToItsRepositoryAndItsTags(t *testing.T) {
+	t.Parallel()
+
+	const list = lockPolicy + "\npackage_sources: [{package: acme-example-glob, repository: Acme/glob.kit}]\n"
+	for name, test := range map[string]struct {
+		rules   string
+		numbers owners
+		object  string
+		outcome policy.Outcome
+		codes   string
+		comment string
+	}{
+		"nothing changed":                                              {list, owners{"Acme/glob.kit": 7}, "first", policy.Hold, "verdict-missing", ""},
+		"another repository has the name":                              {list, owners{"Acme/glob.kit": 8}, "first", policy.NeedsPerson, "repository-replaced verdict-missing", "the name of its repository belonged to another repository before"},
+		"another repository has the name, written otherwise":           {strings.Replace(list, "Acme/glob.kit", "acme/Glob.kit", 1), owners{"acme/Glob.kit": 8}, "first", policy.NeedsPerson, "repository-replaced", "the name of its repository belonged to another repository before"},
+		"the entry names a repository that pypi.org would spell alike": {strings.Replace(list, "Acme/glob.kit", "Acme/glob-kit", 1), owners{"Acme/glob-kit": 8}, "first", policy.Hold, "verdict-missing", ""},
+		"the tag moved":                                                {list, owners{"Acme/glob.kit": 7}, "second", policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v3.4.1 of Acme/glob.kit points to second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, index := withLock(t, list)
+			poll := func(object string, numbers owners) logged {
+				t.Helper()
+				sources := &publishers{releases: map[string]string{}, objects: map[string]string{}}
+				for repository := range numbers {
+					sources.releases[repository+"@v3.4.1"], sources.objects[repository+"@v3.4.1"] = "Fixes a crash.", object
+				}
+				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+				f.askIndexAndOwners(index, numbers)
+				return f.poll(t)
+			}
+			if got := poll("first", owners{"Acme/glob.kit": 7}); got.outcome != policy.Hold || got.codes != "verdict-missing" {
+				t.Fatalf("the first decision = %+v", got)
+			}
+			rules, err := policy.Parse([]byte(test.rules))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.options.Policy = rules
+			if got := poll(test.object, test.numbers); got.outcome != test.outcome || !strings.Contains(got.codes, test.codes) {
+				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
 			}
 			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
 				t.Errorf("the comment does not say %q: %s", test.comment, text)

@@ -1,6 +1,7 @@
 package upstream_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/pypi/pypitest"
 	"github.com/sharpintelligence/peephole/internal/upstream"
@@ -315,6 +318,40 @@ func TestTheResolverSaysWhichNamedFilesPyPIStates(t *testing.T) {
 			want := map[string]bool{update.LockedFiles[0]: test.files[0], update.LockedFiles[1]: test.files[1]}
 			if !maps.Equal(release.Files, want) || release.NotServed != test.notServed {
 				t.Errorf("files = %v, want %v, not served = %t", release.Files, want, release.NotServed)
+			}
+		})
+	}
+}
+
+func TestTheRepositoryOfAPackageIsIdentified(t *testing.T) {
+	t.Parallel()
+
+	named := &policy.Policy{PackageSources: []policy.PackageSource{{Package: "Acme_Example.Glob", Repository: "Acme/glob"}}}
+	asked := []string{"Acme/glob"}
+	for name, test := range map[string]struct {
+		rules  *policy.Policy
+		gitHub repositories
+		number int64
+		asked  []string
+		failed bool
+	}{
+		"public":               {named, repositories{found: github.Repository{ID: 7, FullName: "Acme/glob", Public: true}}, 7, asked, false},
+		"renamed":              {named, repositories{found: github.Repository{ID: 7, FullName: "acme/other", Public: true}}, 7, asked, false},
+		"private or gone":      {named, repositories{failure: github.ErrNotFound}, 0, asked, false},
+		"GitHub is down":       {named, repositories{failure: errors.New("down")}, 0, asked, true},
+		"answer has no number": {named, repositories{found: github.Repository{FullName: "Acme/glob", Public: true}}, 0, asked, true},
+		"no entry":             {&policy.Policy{}, repositories{found: github.Repository{ID: 7}}, 0, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, resolver, update := packageIndex(t)
+			release, err := resolver.WithReleaseRepositories(&test.gitHub, test.rules.ReleaseRepository).Resolve(t.Context(), update, upstream.MergeAnswerAge)
+			if (err != nil) != test.failed || (release.Availability == facts.Unreachable) != test.failed || release.RepositoryID != test.number || !slices.Equal(test.gitHub.asked, test.asked) {
+				t.Errorf("release = %+v, asked %q, %v", release, test.gitHub.asked, err)
+			}
+			if release.ServedDigest != update.NewDigest || len(release.Files) != len(update.LockedFiles) {
+				t.Errorf("what pypi.org stated is lost: %+v", release)
 			}
 		})
 	}

@@ -152,7 +152,7 @@ func TestAPackageThatWasGoneSoaksFromItsReturn(t *testing.T) {
 		back    = ", returned_at: 2026-05-19T08:00:00Z"
 		missing = "first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z"
 	)
-	passed, held := []policy.Code{policy.ReviewImpossible}, []policy.Code{policy.ReviewImpossible, policy.Soaking}
+	passed, held := []policy.Code{}, []policy.Code{policy.Soaking}
 	for name, test := range map[string]struct {
 		first, back, missing string
 		want                 []policy.Code
@@ -222,20 +222,25 @@ func TestAPolicyWithoutARuleForPackagesAsksPyPINothing(t *testing.T) {
 }
 
 // TestAPackageNeedsTheRepositoryThePolicyNames replays an ordinary update
-// without the entry for its package, and with a repository that GitHub calls
-// something else than the entry does.
+// without the entry for its package, with a repository that GitHub calls
+// something else than the entry does, and with one behind whose name peephole
+// had seen another repository.
 func TestAPackageNeedsTheRepositoryThePolicyNames(t *testing.T) {
 	t.Parallel()
 
 	const entry = "  - {package: " + glob + ", repository: acme-example/glob}\n"
 	for name, test := range map[string]struct {
-		rules   *policy.Policy
-		renamed bool
-		want    []policy.Code
+		rules    *policy.Policy
+		renamed  bool
+		replaced string
+		want     []policy.Code
 	}{
-		"with the entry":    {syntheticPolicy(t), false, []policy.Code{}},
-		"without the entry": {policyWith(t, entry, ""), false, []policy.Code{policy.ReviewImpossible}},
-		"renamed":           {syntheticPolicy(t), true, []policy.Code{policy.ReviewImpossible}},
+		"with the entry":                        {syntheticPolicy(t), false, "", []policy.Code{}},
+		"without the entry":                     {policyWith(t, entry, ""), false, "", []policy.Code{policy.ReviewImpossible}},
+		"renamed":                               {syntheticPolicy(t), true, "", []policy.Code{policy.ReviewImpossible}},
+		"name changed hands":                    {syntheticPolicy(t), false, "acme-example/glob", []policy.Code{policy.RepositoryReplaced}},
+		"name changed hands, in capitals":       {syntheticPolicy(t), false, "Acme-Example/Glob", []policy.Code{policy.RepositoryReplaced}},
+		"name changed hands, without the entry": {policyWith(t, entry, ""), false, "acme-example/glob", []policy.Code{policy.ReviewImpossible}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -244,6 +249,9 @@ func TestAPackageNeedsTheRepositoryThePolicyNames(t *testing.T) {
 			if test.renamed {
 				before, _, _ := strings.Cut(string(readFile(t, filepath.Join(directory, replay.CaseName))), "release_notes:\n")
 				write(t, filepath.Join(directory, replay.CaseName), before+"renamed_sources: {acme-example/glob: acme-example/globe}\n")
+			}
+			if test.replaced != "" {
+				edit(t, filepath.Join(directory, replay.CaseName), "release_notes:\n", "replaced_sources: ["+test.replaced+"]\nrelease_notes:\n")
 			}
 			recorded, err := replay.Load(t.Context(), directory)
 			if err != nil {

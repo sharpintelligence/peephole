@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
@@ -136,5 +137,25 @@ func TestSourcesDigestFollowsThePackageSources(t *testing.T) {
 			t.Errorf("%s and %s have the same digest", name, other)
 		}
 		seen[found] = name
+	}
+}
+
+func TestTheRepositoryOfAPackageIsTheOneThePolicyNames(t *testing.T) {
+	t.Parallel()
+
+	parsed := parse(t, packagesText)
+	for name, test := range map[string]struct {
+		update facts.Update
+		want   string
+	}{
+		"listed":                    {facts.Update{Datasource: facts.PyPI, Package: "Acme_Kit"}, "acme/kit"},
+		"not listed":                {facts.Update{Datasource: facts.PyPI, Package: "acme-other"}, ""},
+		"a module of that name":     {facts.Update{Datasource: facts.Go, Package: "acme-kit"}, ""},
+		"an image of that name":     {facts.Update{Datasource: facts.Container, Package: "acme-kit"}, ""},
+		"a package named as a path": {facts.Update{Datasource: facts.PyPI, Package: "github.com/acme/lib"}, ""},
+	} {
+		if repository, known := parsed.ReleaseRepository(test.update); repository != test.want || known != (test.want != "") {
+			t.Errorf("%s: repository = %q, %t, want %q", name, repository, known, test.want)
+		}
 	}
 }

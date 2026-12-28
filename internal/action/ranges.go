@@ -13,10 +13,13 @@ const (
 	versionComponents = 3
 )
 
-// versionLimit reads one limit. Behind the numbers it admits a suffix that
-// begins with a word, and a sign for any number, as in 9.x. Anything else could
-// be a second limit.
-var versionLimit = regexp.MustCompile(`(?i)^\s*(<=|>=|<|>|=)\s*v?([0-9]+(?:\.[0-9]+){0,3})([-+][a-z][0-9a-z.+-]*|\.[x*+])?\s*$`)
+// versionLimit reads one limit. Behind the numbers it admits a sign for any
+// number, as in 9.x, and the suffixes that advisories are known to have: a word
+// for a pre-release or a patch with one number, the date of a nightly build, and
+// a commit of a Go module. Anything else could be a second limit.
+var versionLimit = regexp.MustCompile(`(?i)^\s*(<=|>=|<|>|=)\s*v?([0-9]+(?:\.[0-9]+){0,3})` +
+	`(-(?:alpha|beta|canary|dev|ea|latest|m|milestone|p|preview|rc)(?:[.-]?[0-9]+)?(?:\.0\.[0-9]{14}-[0-9a-f]{12})?` +
+	`|-nightly-[0-9]{8}(?:\.[0-9]+)?|\.[x*+])?\s*$`)
 
 // holdsFor has the results of a comparison with which each operator holds.
 var holdsFor = map[string][]int{"<": {-1}, "<=": {-1, 0}, ">": {1}, ">=": {0, 1}, "=": {0}}

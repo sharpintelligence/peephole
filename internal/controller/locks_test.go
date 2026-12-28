@@ -197,7 +197,7 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 }
 
 // TestAVersionPyPIDoesNotHaveIsAskedAboutAgain has a lock file that names a
-// version before pypi.org answers for it.
+// version before pypi.org answers for it. Once it does, only the soak is left.
 func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +219,7 @@ func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	if err := watcher.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.latest(t); got.codeOutcome != policy.Merge {
+	if got := f.latest(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
 		t.Errorf("decision = %+v", got)
 	}
 }

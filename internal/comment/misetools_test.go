@@ -26,7 +26,7 @@ func TestAToolOfMiseSaysWhatWasCompared(t *testing.T) {
 	const (
 		heading = "**Tool versions in mise.toml**\n\nThe policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared every address and checksum of mise.lock with the files of the release and the checksums that GitHub states for them. It did not download a file, and it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n"
 		listed  = "- `acme/tool`, which is `quill` in mise.toml, for 7 platforms of mise.lock: release `v1.2.4`, with the commit of its tag and its files as peephole first saw them on 2026-05-03"
-		passed  = "**Tool versions passed to actions**"
+		inputs  = "**Tool versions passed to actions**"
 	)
 	differs, unknown := miseTool(), miseTool()
 	differs.Release.Lock, unknown.Release.Lock = facts.ContentDiffers, ""
@@ -35,11 +35,11 @@ func TestAToolOfMiseSaysWhatWasCompared(t *testing.T) {
 		want    []string
 		without string
 	}{
-		"alone":                    {[]facts.Update{miseTool()}, []string{heading, listed + "\n", "- `acme/tool`, which is `quill` in mise.toml, `1.2.3` to `1.2.4` (github-releases, patch, published 2026-05-01)\n"}, passed},
-		"another checksum":         {[]facts.Update{differs}, []string{listed + "; mise.lock names something else\n"}, passed},
-		"not compared":             {[]facts.Update{unknown}, []string{listed + "; mise.lock was not compared\n"}, passed},
-		"beside an input":          {[]facts.Update{toolUpdate(), miseTool()}, []string{passed, heading + listed}, "mise.lock was not compared"},
-		"only an input of actions": {[]facts.Update{toolUpdate()}, []string{passed}, "mise"},
+		"alone":                    {[]facts.Update{miseTool()}, []string{heading, listed + "\n", "- `acme/tool`, which is `quill` in mise.toml, `1.2.3` to `1.2.4` (github-releases, patch, published 2026-05-01)\n"}, inputs},
+		"another checksum":         {[]facts.Update{differs}, []string{listed + "; mise.lock names something else\n"}, inputs},
+		"not compared":             {[]facts.Update{unknown}, []string{listed + "; mise.lock was not compared\n"}, inputs},
+		"beside an input":          {[]facts.Update{toolUpdate(), miseTool()}, []string{inputs, heading + listed}, "mise.lock was not compared"},
+		"only an input of actions": {[]facts.Update{toolUpdate()}, []string{inputs}, "mise"},
 	} {
 		text := comment.Render(policy.Decision{}, facts.Snapshot{Updates: test.updates}).Numbered(1)
 		for _, want := range test.want {

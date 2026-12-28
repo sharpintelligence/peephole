@@ -127,11 +127,15 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 }
 
 // TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags runs the controller
-// against a database that remembers what an earlier poll saw.
+// against a database that remembers what an earlier poll saw, for a module whose
+// path names its repository and for one whose repository the policy names.
 func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 	t.Parallel()
 
-	const module, tag = "github.com/Acme/lib", "Acme/lib@v1.2.4"
+	const (
+		tag  = "Acme/lib@v1.2.4"
+		list = "\nmodule_sources: [{module: go.example.org/lib, repository: Acme/lib}]\n"
+	)
 	for name, test := range map[string]struct {
 		change  func(*fixture, *fakeModules, *publishers)
 		outcome policy.Outcome
@@ -149,31 +153,33 @@ func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 			p.objects = map[string]string{tag: "second"}
 		}, policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v1.2.4 of Acme/lib points to second"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		for _, module := range []string{"github.com/Acme/lib", "go.example.org/lib"} {
+			t.Run(name+", "+module, func(t *testing.T) {
+				t.Parallel()
 
-			f, modules := withModules(t, modulePolicy)
-			modules.result.Updates[0].Package, f.releases.release.RepositoryID = module, 7
-			sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
-			f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
-			f.soaked(t)
-			if err := controller.New(f.options).Poll(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if got := f.latest(t); got.outcome != policy.Hold || got.codes != "verdict-missing" {
-				t.Fatalf("the first decision = %+v", got)
-			}
-			test.change(f, modules, sources)
-			if err := controller.New(f.options).Poll(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if got := f.latest(t); got.outcome != test.outcome || !strings.Contains(got.codes, test.codes) {
-				t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
-			}
-			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
-				t.Errorf("the comment does not say %q: %s", test.comment, text)
-			}
-		})
+				f, modules := withModules(t, modulePolicy+list)
+				modules.result.Updates[0].Package, f.releases.release.RepositoryID = module, 7
+				sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
+				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+				f.soaked(t)
+				if err := controller.New(f.options).Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.latest(t); got.outcome != policy.Hold || got.codes != "verdict-missing" {
+					t.Fatalf("the first decision = %+v", got)
+				}
+				test.change(f, modules, sources)
+				if err := controller.New(f.options).Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.latest(t); got.outcome != test.outcome || !strings.Contains(got.codes, test.codes) {
+					t.Errorf("decision = %+v, want %s because of %s", got, test.outcome, test.codes)
+				}
+				if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+					t.Errorf("the comment does not say %q: %s", test.comment, text)
+				}
+			})
+		}
 	}
 }
 

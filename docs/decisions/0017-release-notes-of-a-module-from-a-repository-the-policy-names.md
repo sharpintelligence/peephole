@@ -32,7 +32,7 @@ Of the entries that cover a module, the longest counts. A module below an entry 
 
 A path on `github.com` cannot be listed, and the list never answers for one.
 
-An update of a listed module is an ordinary update of a Go module. It needs the same rule, and everything that sends a module on github.com to a person does so here as well: a version that is no plain release, a tag without a release, a repository that is private, gone or called something else today. If peephole is set up for another GitHub than github.com, no release notes of modules are read, and the list changes nothing about that.
+An update of a listed module is an ordinary update of a Go module. It needs the same rule, and everything that sends a module on github.com to a person does so here as well: a version that is no plain release, a tag without a release, a repository that is private, gone or called something else today, another repository that took over the name, a git tag that moved after its notes were first read. If peephole is set up for another GitHub than github.com, no release notes of modules are read, and the list changes nothing about that.
 
 Changing `module_sources` ends the open reviews, as changing `release_sources` does. A policy without the list has the digest it had before, so the field itself ends none.
 
@@ -122,7 +122,7 @@ Option A was chosen, without F and G. The trust stays with the operator, in the 
 
 A pull request that moves modules of other hosts can be reviewed and merged like one that moves modules on github.com, once each of them has an entry.
 
-The operator vouches that the repository belongs to the module. With a wrong entry the reviewer reads the notes of another project. The code that is built is not affected: the checksum database vouches for that, and the soak and the vulnerability database do not depend on the list.
+The operator vouches that the repository belongs to the module. With a wrong entry the reviewer reads the notes of another project. Remembering the repository and its tags does not notice that, because it starts with what the entry named. The code that is built is not affected: the checksum database vouches for that, and the soak and the vulnerability database do not depend on the list.
 
 A repository that has tags and publishes no GitHub releases gives no release notes, with or without an entry. That is so for nearly all modules under `golang.org/x`, so their updates still need a person.
 

@@ -29,7 +29,7 @@ Every review stands alone. In production a hold is final for its commit, so one 
 | `--only` | all | Names of cases, separated by commas |
 | `--runs` | `1` | How often to ask about each case. Models vary, so use at least 3. |
 | `--reviewer-alone` | off | Ask about every case, with prompts that do not say what code has checked |
-| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes, `renamed_sources` and [repositories of tools](#tool-versions-passed-to-actions) that nothing asks for |
+| `--allow-unused-notes` | off | For [another policy](#compare-two-policies) than the one the cases were recorded with: accept release notes, `renamed_sources`, `replaced_sources` and [repositories of tools](#tool-versions-passed-to-actions) that nothing asks for |
 | `--label` | models named in the verdicts | Name of this reviewer in the tables |
 | `--json` | none | Result file. It is written again after every review, so an interrupted run loses nothing. |
 | `--timeout`, `--pass-env` | as for `run-reviewer` | |
@@ -195,7 +195,7 @@ release_notes:
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
 | `renamed_sources` | Source repositories on GitHub that have another name by now, each with that name: `{acme/lib: acme/new-lib}`. A [Go module](#go-modules) or an image from there then needs a person, and its release notes are not read. Upper and lower case do not matter in the earlier name. The repository of an action says it in [`full_name`](#github-actions) and cannot be named here. |
-| `replaced_sources` | **Not something GitHub said**, but what peephole remembered: repositories of [Go modules](#go-modules) on GitHub, as `owner/name`, behind whose name it had seen another repository before. The module then [needs a person](architecture.md#go-modules). |
+| `replaced_sources` | **Not something GitHub said**, but what peephole remembered: repositories of [Go modules](#go-modules) on GitHub, as `owner/name`, named by the path of a module or by `module_sources`, behind whose name it had seen another repository before. The module then [needs a person](architecture.md#go-modules). |
 | `not_found` | Paths in `go/` and `pypi/` that the service answered with "not found". See [what a service does not have](#what-a-service-does-not-have-or-does-not-answer). |
 | `no_answer` | Paths in `go/` and `pypi/` that the service did not answer |
 | `earlier_approval` | An earlier commit from `pushes` that a reviewer approved. The case is refused if that approval still counts. It changes nothing else: production asks for a new review. |
@@ -203,7 +203,7 @@ release_notes:
 
 `scans.json` is a list. Each entry is the [answer of a scan worker](scanning.md#scan-api) without `id` and `claim`: `image`, `old_digest`, `new_digest`, `platforms`, and either `failure` or `scanner`, `database_built_at`, `images` and `not_offered`. Without an entry the update is not scanned, and the code checks hold.
 
-The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, an entry of `renamed_sources` that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes, `renamed_sources` and [repositories of tools](#tool-versions-passed-to-actions) that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
+The format is strict. Unknown fields and files, a release or a release note that is missing or that nothing asks for, an entry of `renamed_sources` that nothing asks for, and files that are not what the diff leads to are errors. Only `--allow-unused-notes` accepts release notes, `renamed_sources`, `replaced_sources` and [repositories of tools](#tool-versions-passed-to-actions) that nothing asks for, for a run under [another policy](#compare-two-policies). So a case cannot hold an update for the wrong reason without anybody noticing. Use full diffs with the line numbers git writes; a shortened one is refused.
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 

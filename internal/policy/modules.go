@@ -7,6 +7,7 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 )
 
 const (
@@ -78,6 +79,17 @@ func (p *Policy) ModuleSource(path string) (ReleaseSource, bool) {
 		}
 	}
 	return found, longest > 0
+}
+
+// ModuleRepository returns the repository on GitHub, as owner/name, whose
+// releases are believed to be those of a Go module: the one that its path names
+// on github.com, and elsewhere the one that the operator named.
+func (p *Policy) ModuleRepository(path string) (string, bool) {
+	if repository, _, known := gomodule.GitHubRepository(path); known {
+		return repository, true
+	}
+	source, known := p.ModuleSource(path)
+	return source.Repository, known
 }
 
 func (p *Policy) moduleSourceProblems(found *problemList) {

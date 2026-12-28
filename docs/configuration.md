@@ -491,10 +491,10 @@ Many repositories have a tag for each module and publish one release for all of 
 
 **The tie between the module and the repository is believed because you wrote it.** peephole does not check that the code of the module comes from that repository. Look the module up on [pkg.go.dev](https://pkg.go.dev) and check that the repository really is its source. Nothing in a pull request can add an entry, and peephole asks neither the module proxy nor the host in the path where a module lives.
 
-An entry changes only where release notes are looked for. The module still needs a rule that names `go`, and the update goes to a person for the [same reasons](architecture.md#go-modules) as one of a module on `github.com`. In particular:
+An entry says where release notes are looked for, and peephole remembers [which repository is behind the name](architecture.md#go-modules), also if reviews are off. The module still needs a rule that names `go`, and the update goes to a person for the [same reasons](architecture.md#go-modules) as one of a module on `github.com`. In particular:
 
 - **A repository that publishes no GitHub releases does not help.** Nearly all modules under `golang.org/x` are in such repositories: their versions have tags and no releases. Their updates still end with `review-impossible`.
-- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry.
+- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry. If another repository takes over the name, they go to a person with the reason `repository-replaced`.
 - The repository must be on GitHub, and `github.api_url` must be github.com. Repositories on a Forgejo server are not supported for modules.
 
 Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Holds stay. Neither `serve` nor `config validate` asks GitHub whether the repositories exist.

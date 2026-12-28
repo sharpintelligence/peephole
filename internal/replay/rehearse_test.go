@@ -213,23 +213,46 @@ func TestUnusedNotesOfASourceAreRefusedUnderEveryPolicy(t *testing.T) {
 	}
 }
 
-func TestAModuleWhoseRepositoryHasAnotherNameThanInThePolicyNeedsAPerson(t *testing.T) {
+func TestAModuleWhoseRepositoryIsNotTheOneThePolicyMeantNeedsAPerson(t *testing.T) {
 	t.Parallel()
 
-	directory := copyCase(t, mappedModuleCase)
-	document := string(readFile(t, filepath.Join(directory, replay.CaseName)))
-	before, _, _ := strings.Cut(document, "release_notes:\n")
-	write(t, filepath.Join(directory, replay.CaseName), before+"renamed_sources: {acme-example/ink: acme-example/paint}\n")
-	recorded, err := replay.Load(t.Context(), directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if codes := rehearsal.Codes(); !slices.Equal(codes, []policy.Code{policy.ReviewImpossible}) || rehearsal.CodeOutcome() != policy.NeedsPerson || rehearsal.Offered {
-		t.Errorf("codes = %v, outcome = %s", codes, rehearsal.CodeOutcome())
+	without := syntheticPolicy(t)
+	without.ModuleSources = nil
+	for name, test := range map[string]struct {
+		said string
+		code policy.Code
+	}{
+		"renamed":            {"renamed_sources: {acme-example/ink: acme-example/paint}\n", policy.ReviewImpossible},
+		"name changed hands": {"replaced_sources: [acme-example/ink]\n", policy.RepositoryReplaced},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, mappedModuleCase)
+			document := string(readFile(t, filepath.Join(directory, replay.CaseName)))
+			before, notes, _ := strings.Cut(document, "release_notes:\n")
+			if test.code == policy.RepositoryReplaced {
+				test.said += "release_notes:\n" + notes
+			}
+			write(t, filepath.Join(directory, replay.CaseName), before+test.said)
+			recorded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), recorded, syntheticPolicy(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, []policy.Code{test.code}) || rehearsal.CodeOutcome() != policy.NeedsPerson || rehearsal.Offered {
+				t.Errorf("codes = %v, outcome = %s", codes, rehearsal.CodeOutcome())
+			}
+			if _, err := replay.RehearseUnderAnotherPolicy(t.Context(), recorded, without); err != nil {
+				t.Errorf("a policy that names no source for the module: %v", err)
+			}
+			if _, err := replay.Rehearse(t.Context(), recorded, without); err == nil {
+				t.Error("what nothing asks for was accepted under the policy of the case")
+			}
+		})
 	}
 }
 

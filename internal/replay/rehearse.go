@@ -57,8 +57,8 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 
 // RehearseUnderAnotherPolicy is Rehearse for a policy that names other
 // release sources than the one the case was recorded with. Recorded release
-// notes, renamed sources and repositories of tools that nothing asks for are
-// then no error, unless their repository is the source of an update under this
+// notes, renamed and replaced sources and repositories of tools that nothing
+// asks for are then no error, unless their repository is the source of an update under this
 // policy. Unused lists the notes.
 func RehearseUnderAnotherPolicy(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	return rehearse(ctx, recorded, rules, true)
@@ -186,7 +186,7 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	modules, err := newGoClients(answers)
+	modules, err := newGoClients(answers, rules)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
+	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -288,7 +289,8 @@ func (r *repositories) Repository(_ context.Context, name string) (github.Reposi
 func TestTheRepositoryOfAModuleIsIdentified(t *testing.T) {
 	t.Parallel()
 
-	const onGitHub = "github.com/Acme/lib/sub"
+	const onGitHub, listed = "github.com/Acme/lib/sub", "go.example.org/lib"
+	rules := &policy.Policy{ModuleSources: []policy.ModuleSource{{Module: listed, Repository: "Acme/listed"}}}
 	for name, test := range map[string]struct {
 		path   string
 		gitHub repositories
@@ -301,13 +303,16 @@ func TestTheRepositoryOfAModuleIsIdentified(t *testing.T) {
 		"private or gone":      {onGitHub, repositories{failure: github.ErrNotFound}, 0, []string{"Acme/lib"}, false},
 		"GitHub is down":       {onGitHub, repositories{failure: errors.New("down")}, 0, []string{"Acme/lib"}, true},
 		"answer has no number": {onGitHub, repositories{found: github.Repository{FullName: "Acme/lib", Public: true}}, 0, []string{"Acme/lib"}, true},
+		"in the policy":        {listed, repositories{found: github.Repository{ID: 7, FullName: "Acme/listed", Public: true}}, 7, []string{"Acme/listed"}, false},
+		"below its entry":      {listed + "/sub", repositories{found: github.Repository{ID: 7, FullName: "Acme/listed", Public: true}}, 7, []string{"Acme/listed"}, false},
+		"policy, GitHub down":  {listed, repositories{failure: errors.New("down")}, 0, []string{"Acme/listed"}, true},
 		"another host":         {modulePath, repositories{found: github.Repository{ID: 7}}, 0, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			answers := map[string]string{"list": "v1.2.4\n", "v1.2.4.info": `{"Version": "v1.2.4", "Time": "2026-05-01T00:00:00Z"}`, "v1.2.4.mod": "module " + test.path + "\n"}
-			resolver := servingModule(t, test.path, answers, answers).WithModuleRepositories(&test.gitHub)
+			resolver := servingModule(t, test.path, answers, answers).WithModuleRepositories(&test.gitHub, rules.ModuleRepository)
 			release, err := resolver.Resolve(t.Context(), facts.Update{Datasource: facts.Go, Package: test.path, NewVersion: "v1.2.4", NewDigest: sumOf("A")}, upstream.MergeAnswerAge)
 			if (err != nil) != test.failed || (release.Availability == facts.Unreachable) != test.failed || release.RepositoryID != test.number || !slices.Equal(test.gitHub.asked, test.asked) {
 				t.Errorf("release = %+v, asked %q, %v", release, test.gitHub.asked, err)

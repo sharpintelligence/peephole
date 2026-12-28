@@ -408,6 +408,7 @@ func (c *Case) problems() []string {
 	for _, bare := range c.BareTags {
 		found.require(policy.ValidSourceKey(bare.Repository) && bare.Tag != "", "bare_tags: %q needs repository and tag", bare.Tag)
 	}
+	sourceFileProblems(c.SourceFiles, &found)
 	for _, repository := range c.PrivateSources {
 		found.require(policy.ValidSourceKey(repository), "private_sources: %q is not owner/name, or host/owner/name for a Forgejo host", repository)
 	}

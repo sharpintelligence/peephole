@@ -58,7 +58,7 @@ func TestOnlyAPathOnGitHubNamesTheRepositoryOfAModule(t *testing.T) {
 		"https://github.com/acme/lib":   {},
 		"":                              {},
 	} {
-		found, known := material.ModuleSource(path)
+		found, known := policy.ModuleOnGitHub(path)
 		if want.Repository == "" {
 			if known {
 				t.Errorf("%q has the source %+v", path, found)
@@ -79,7 +79,7 @@ func TestTheTagsOfAModuleAreOnlyThoseOfItsDirectory(t *testing.T) {
 
 	tags := []string{"v1.2.3", "sub/v1.2.3", "other/sub/v1.2.3", "sub/extra/v1.2.3", "subv1.2.3", "sub/1.2.3", "sub/v1.2.3-rc.1", "sub/v1.2.3+meta", "v1.2.3-rc.1", "othersub/v1.2.3", "1.2.3"}
 	for path, want := range map[string]string{"github.com/acme/lib": "v1.2.3", "github.com/acme/lib/sub": "sub/v1.2.3", "github.com/acme/lib/sub/v2": "sub/v1.2.3", "github.com/acme/lib/sub/extra": "sub/extra/v1.2.3"} {
-		source, known := material.ModuleSource(path)
+		source, known := policy.ModuleOnGitHub(path)
 		if !known {
 			t.Fatalf("%s has no source", path)
 		}
@@ -106,7 +106,7 @@ func TestTheTagsOfAModuleAreOnlyThoseOfItsDirectory(t *testing.T) {
 func TestVersionsOfAModuleThatHaveNoReleaseOfTheirOwn(t *testing.T) {
 	t.Parallel()
 
-	source, _ := material.ModuleSource("github.com/acme/lib")
+	source, _ := policy.ModuleOnGitHub("github.com/acme/lib")
 	for _, name := range []string{"v1.2.3-rc.1", "v1.2.3-0.20260101000000-abcdefabcdef", "v0.0.0-20260101000000-abcdefabcdef", "v2.0.0+incompatible", "1.2.3", "v1.2.3-beta", ""} {
 		if found, plain := source.VersionOfImage(name); plain {
 			t.Errorf("%q is read as the release %q", name, found)
@@ -201,7 +201,7 @@ func TestTheGoCommandFindsAModuleUnderTheSameTags(t *testing.T) {
 		root, address string
 		sourceOf      func(string) (policy.ReleaseSource, bool)
 	}{
-		{"github.com/acme/lib", "github.com/acme/lib", material.ModuleSource},
+		{"github.com/acme/lib", "github.com/acme/lib", policy.ModuleOnGitHub},
 		{"go.example.org/lib.git", "go.example.org/lib", elsewhere.ModuleSource},
 	} {
 		modules := map[string]string{

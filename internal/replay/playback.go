@@ -53,10 +53,11 @@ func (p *playback) lacks(format string, values ...any) error {
 
 // complaint names what was asked for and not recorded, or recorded and never
 // asked for. Either means that the case does not describe its change. Release
-// notes and names of a spared repository may go unread. Under a policy without a rule for Go
+// notes and names of a spared repository may go unread, and so may files that
+// notRead reports. Under a policy without a rule for Go
 // modules, for actions or for packages of pypi.org nobody asks about them, so
 // what the case records of them is left alone.
-func (p *playback) complaint(spared func(repository string) bool) error {
+func (p *playback) complaint(spared func(repository string) bool, notRead func(SourceFile) bool) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
 		if !p.used[releaseKey(index)] && p.asksAbout(release.Datasource) {
@@ -80,6 +81,11 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 	for _, note := range p.unread() {
 		if !spared(note.Repository) {
 			problems = append(problems, "nothing asks for the release notes of "+noteKey(note.Repository, note.Tag))
+		}
+	}
+	for _, file := range p.recorded.SourceFiles {
+		if !p.used[file.name()] && !notRead(file) {
+			problems = append(problems, "nothing asks for the file "+file.name()+", which source_files lists")
 		}
 	}
 	for _, source := range slices.Sorted(maps.Keys(p.recorded.RenamedSources)) {
@@ -360,7 +366,7 @@ func (p *playback) Tags(ctx context.Context, _, source, prefix string) ([]github
 	var tags []github.Tag
 	add := func(repository, tag string) {
 		if repository == source && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, github.Tag{Name: tag})
+			tags = append(tags, github.Tag{Name: tag, Object: p.objectOf(source, tag)})
 		}
 	}
 	for _, note := range p.recorded.ReleaseNotes {

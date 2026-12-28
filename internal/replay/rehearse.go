@@ -71,11 +71,12 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 	var unused []ReleaseNote
 	if err == nil {
 		spared := func(string) bool { return prepared.Unknown != "" }
+		notRead := func(SourceFile) bool { return prepared.Unknown != "" }
 		if otherPolicy && prepared.Unknown == "" {
-			spared = notOfAnySource(snapshot, rules)
+			spared, notRead = notOfAnySource(snapshot, rules)
 			unused = slices.DeleteFunc(answers.unread(), func(note ReleaseNote) bool { return !spared(note.Repository) })
 		}
-		err = answers.complaint(spared)
+		err = answers.complaint(spared, notRead)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w %s: %w", ErrCase, recorded.Name, err)
@@ -99,18 +100,21 @@ func rehearse(ctx context.Context, recorded *Case, rules *policy.Policy, otherPo
 }
 
 // notOfAnySource reports whether a repository is not where the policy looks
-// for the release notes of any update of the change.
-func notOfAnySource(snapshot facts.Snapshot, rules *policy.Policy) func(repository string) bool {
+// for the release notes of any update of the change, and whether a file is not
+// the one it names there.
+func notOfAnySource(snapshot facts.Snapshot, rules *policy.Policy) (spared func(repository string) bool, notRead func(SourceFile) bool) {
 	desk := &material.Desk{Policy: rules, GitHubCom: true}
-	var sources []string
+	var sources, changelogs []string
 	for _, update := range snapshot.Updates {
 		if source, known := desk.SourceOf(update); known {
 			sources = append(sources, source.Repository)
+			changelogs = append(changelogs, source.Repository+" "+source.Changelog)
 		}
 	}
-	return func(repository string) bool {
-		return !slices.ContainsFunc(sources, func(source string) bool { return strings.EqualFold(source, repository) })
+	noneIs := func(name string, known []string) bool {
+		return !slices.ContainsFunc(known, func(source string) bool { return strings.EqualFold(source, name) })
 	}
+	return func(repository string) bool { return noneIs(repository, sources) }, func(file SourceFile) bool { return noneIs(file.Repository+" "+file.Path, changelogs) }
 }
 
 // check refuses a setup whose result would say nothing.

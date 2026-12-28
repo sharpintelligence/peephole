@@ -2,6 +2,8 @@ package material
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/policy"
@@ -39,6 +41,15 @@ func (u upstream) release(ctx context.Context, tag string) (github.Release, erro
 		return u.desk.Forge.Release(ctx, host, u.source.Repository, tag)
 	}
 	return u.desk.GitHub.Release(ctx, u.credential, u.source.Repository, tag)
+}
+
+// file reads the changelog file of the source at the object of a tag. The
+// policy names such a file only for a repository on GitHub.
+func (u upstream) file(ctx context.Context, object string) (github.File, error) {
+	if host := u.source.Forgejo; host != "" {
+		return github.File{}, fmt.Errorf("read a file on %s: %w", host, errors.ErrUnsupported)
+	}
+	return u.desk.GitHub.File(ctx, u.credential, u.source.Repository, object, u.source.Changelog)
 }
 
 // Source reads the repository of a release source where the policy says it

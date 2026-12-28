@@ -95,11 +95,16 @@ type recorder struct {
 }
 
 // releaseHistory is what production asked about one upstream repository.
+// Production sees each tag point to the object that the replay will make up for
+// it, and pointed has the tag with its own object by that one.
 type releaseHistory struct {
 	later  []github.Release
 	tags   []string
 	asked  bool
 	absent []string
+
+	compared bool
+	pointed  map[string]github.Tag
 }
 
 // Capture records a pull request in a new directory, reads it back and checks
@@ -144,7 +149,7 @@ func sameView(ctx context.Context, recorded *Case, rules *policy.Policy, seen vi
 	answers := newPlayback(recorded)
 	snapshot, prepared, err := establish(ctx, recorded, rules, answers)
 	if err == nil {
-		err = answers.complaint(func(string) bool { return false })
+		err = answers.complaint(func(string) bool { return false }, func(SourceFile) bool { return false })
 	}
 	if err != nil {
 		return err
@@ -415,13 +420,16 @@ func (r *recorder) sofar() *playback {
 }
 
 // recordBareTags keeps the tags production found no release for. If it did not
-// look for any release, the tags alone made it stop, so all of them are kept.
+// look for any release, or also compared a file at two tags, then the tags
+// themselves decided, so all that have no release notes are kept.
 func (r *recorder) recordBareTags() {
 	for _, source := range slices.Sorted(maps.Keys(r.upstream)) {
 		history := r.upstream[source]
 		tags := history.absent
-		if !history.asked {
-			tags = history.tags
+		if !history.asked || history.compared {
+			tags = slices.DeleteFunc(slices.Clone(history.tags), func(tag string) bool {
+				return slices.ContainsFunc(r.document.ReleaseNotes, func(note ReleaseNote) bool { return note.Repository == source && note.Tag == tag })
+			})
 		}
 		for _, tag := range slices.Compact(slices.Sorted(slices.Values(tags))) {
 			r.document.BareTags = append(r.document.BareTags, BareTag{Repository: source, Tag: tag})
@@ -660,7 +668,7 @@ func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) 
 			r.failures = append(r.failures, err)
 			return nil, err
 		}
-		history = &releaseHistory{later: later}
+		history = &releaseHistory{later: later, pointed: map[string]github.Tag{}}
 		r.upstream[source] = history
 	}
 	tags, err := r.origin.GitHub.Tags(ctx, repository, source, prefix)
@@ -671,8 +679,10 @@ func (r *recorder) Tags(ctx context.Context, repository, source, prefix string) 
 	tags = slices.DeleteFunc(tags, func(tag github.Tag) bool {
 		return slices.ContainsFunc(history.later, func(release github.Release) bool { return release.Tag == tag.Name })
 	})
-	for _, tag := range tags {
+	for index, tag := range tags {
 		history.tags = append(history.tags, tag.Name)
+		tags[index].Object = r.sofar().objectOf(source, tag.Name)
+		history.pointed[tags[index].Object] = tag
 	}
 	return tags, nil
 }

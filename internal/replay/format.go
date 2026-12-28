@@ -56,6 +56,7 @@ type Document struct {
 	Releases        []Release         `yaml:"releases"`
 	ReleaseNotes    []ReleaseNote     `yaml:"release_notes,omitempty"`
 	BareTags        []BareTag         `yaml:"bare_tags,omitempty"`
+	SourceFiles     []SourceFile      `yaml:"source_files,omitempty"`
 	PrivateSources  []string          `yaml:"private_sources,omitempty"`
 	RenamedSources  map[string]string `yaml:"renamed_sources,omitempty"`
 	NotFound        []string          `yaml:"not_found,omitempty"`
@@ -218,6 +219,17 @@ type ReleaseNote struct {
 type BareTag struct {
 	Repository string `yaml:"repository"`
 	Tag        string `yaml:"tag"`
+}
+
+// SourceFile is a changelog file that the policy names, as it was in an upstream
+// repository on GitHub at a tag. The tag is one of the release notes, a bare tag
+// or a tag of an action's repository. Absent says that the file was not there.
+type SourceFile struct {
+	Repository string  `yaml:"repository"`
+	Tag        string  `yaml:"tag"`
+	Path       string  `yaml:"path"`
+	Text       *string `yaml:"text,omitempty"`
+	Absent     bool    `yaml:"absent,omitempty"`
 }
 
 // ActionRepository is the content of repository.yaml below ActionsName: what

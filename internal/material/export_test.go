@@ -6,6 +6,12 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
+// InsertedRun and NamesVersion are how a changelog file is compared.
+var (
+	InsertedRun  = insertedRun
+	NamesVersion = namesVersion
+)
+
 // LookedAt returns how many characters and lines of a document a search for the
 // names of an update looks at.
 func LookedAt(text string, update facts.Update) int {
@@ -17,6 +23,3 @@ func LookedAt(text string, update facts.Update) int {
 	}
 	return *wanted.looked
 }
-
-// ModuleSource returns where the releases of a Go module are published.
-var ModuleSource = moduleSource

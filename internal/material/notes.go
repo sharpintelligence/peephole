@@ -126,9 +126,6 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 		if !d.GitHubCom {
 			return policy.ReleaseSource{}, false
 		}
-		if source, named := moduleSource(update.Package); named {
-			return source, true
-		}
 		return d.Policy.ModuleSource(update.Package)
 	}
 	if update.Datasource != facts.Container {
@@ -255,6 +252,10 @@ func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Up
 	return "", nil
 }
 
+// addVersionNotes adds the notes of each release that the update brings, or
+// for a source with a changelog file the lines that this file gained. New
+// content under the same tag has no other version whose file could be compared,
+// so for that the releases count in any case.
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, update facts.Update, material *review.Material) error {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
 	source, known := d.sourceOf(update)
@@ -286,6 +287,9 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, update fa
 	for _, version := range upstream.onlySuffixed {
 		material.Miss(review.NotesSection, onlySuffixed, update.Package+" "+version)
 	}
+	if source.Changelog != "" && !onlyDigest(update) {
+		return d.addChangelog(ctx, repository, source, update, upstream.releases, before, after, material)
+	}
 	if len(upstream.releases) > maxNotesPerUpdate {
 		miss(notesTooMany)
 		return nil
@@ -311,7 +315,7 @@ func (d *Desk) addNamedRelease(ctx context.Context, repository string, source po
 			return err
 		}
 		if published != nil {
-			addNote(material, update, *published)
+			addNote(material, noteOf(update, *published))
 			return nil
 		}
 	}
@@ -484,7 +488,7 @@ func (d *Desk) addReleases(ctx context.Context, repository string, source policy
 			continue
 		}
 		newest = newest || isWanted || strings.HasPrefix(candidate.name, wanted+".")
-		addNote(material, update, *published)
+		addNote(material, noteOf(update, *published))
 	}
 	return newest, nil
 }
@@ -503,21 +507,27 @@ func (u upstream) releaseOf(ctx context.Context, tags []string) (*github.Release
 	return nil, nil
 }
 
-func addNote(material *review.Material, update facts.Update, published github.Release) {
-	name := update.Package + " " + published.Tag
-	text := review.Visible(published.Body)
-	if strings.TrimSpace(text) == "" {
+func noteOf(update facts.Update, published github.Release) review.ReleaseNote {
+	return review.ReleaseNote{Package: update.Package, Version: published.Tag, URL: published.URL, Text: published.Body}
+}
+
+// addNote adds a note as far as there is room for it. All of its text is from
+// strangers.
+func addNote(material *review.Material, note review.ReleaseNote) {
+	name := note.Package + " " + note.Version
+	for _, text := range []*string{&note.Package, &note.Version, &note.From, &note.File, &note.URL, &note.Text} {
+		*text = review.Visible(*text)
+	}
+	if strings.TrimSpace(note.Text) == "" {
 		material.Miss(review.NotesSection, notesEmpty, name)
 	}
 	used := 0
-	for _, note := range material.ReleaseNotes {
-		used += len(note.Text)
+	for _, known := range material.ReleaseNotes {
+		used += len(known.Text)
 	}
-	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(text) > limit {
+	if limit := min(maxNoteBytes, max(0, maxAllNotesBytes-used)); len(note.Text) > limit {
 		material.Miss(review.NotesSection, notesCut, name)
-		text = review.Cut(text, limit)
+		note.Text = review.Cut(note.Text, limit)
 	}
-	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{
-		Package: review.Visible(update.Package), Version: review.Visible(published.Tag), URL: review.Visible(published.URL), Text: text,
-	})
+	material.ReleaseNotes = append(material.ReleaseNotes, note)
 }

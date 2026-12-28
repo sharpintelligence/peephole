@@ -84,6 +84,62 @@ func TestPromptsAboutAToolOfMiseBesideOtherUpdates(t *testing.T) {
 	}
 }
 
+const (
+	inBothIsExplained = "an update that is listed both as a tool in mise.toml and as an input of an action is one tool that goes to one version in both places"
+	inBothIsChecked   = inBothIsExplained + ", and both lists of checks apply to it: the first to the workflow, the second to mise.toml and mise.lock."
+)
+
+func toolInBoth() facts.Update {
+	update, input := miseTool(), toolVersion()
+	update.Files, update.Uses = append(input.Files, update.Files...), input.Uses
+	update.Tool.Action, update.Tool.Input = input.Tool.Action, input.Tool.Input
+	return update
+}
+
+func TestPromptsAboutAToolInAnInputAndInMise(t *testing.T) {
+	t.Parallel()
+
+	for name, updates := range map[string][]facts.Update{"alone": {toolInBoth()}, "beside others": {toolInBoth(), toolVersion(), miseTool()}} {
+		for question, own := range written(t, review.Material{}, updates...) {
+			for _, text := range []string{
+				"an update that is listed as a tool and as an input of an action is the version of a program that a workflow of this repository passes to an action as an input.",
+				"code has already checked the following about the tools that actions install, so do not judge it", toolIsChecked, toolIsNotRead,
+				miseIsExplained, "code has already checked the following about the tools in mise.toml, so do not judge it", miseIsChecked + ".", miseIsNotRead, inBothIsChecked,
+			} {
+				if !strings.Contains(own, text) {
+					t.Errorf("%s: %s does not say %q:\n%s", name, question, text, own)
+				}
+			}
+			if strings.Count(own, "the required checks of this commit passed") != 1 {
+				t.Errorf("%s: %s does not say once that the checks passed:\n%s", name, question, own)
+			}
+		}
+	}
+	for question, own := range written(t, review.Material{}, toolVersion(), miseTool()) {
+		if strings.Contains(own, inBothIsExplained) {
+			t.Errorf("%s takes two tools for one:\n%s", question, own)
+		}
+	}
+	snapshot := facts.Snapshot{Updates: []facts.Update{toolInBoth()}}
+	bundle, err := newBundle(snapshot, review.Material{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const listed = "tool 1: github-releases acme/quill: 1.2.3  -> 1.2.4  in .github/workflows/release.yml, mise.toml, mise.lock, as the tool quill in mise.toml and as the input tool-version of the action acme/setup-tool at .github/workflows/release.yml:9, .github/workflows/release.yml:20; its release has the tag v1.2.4\n"
+	if text := bundle.Questions[0].Text; !strings.Contains(text, listed) {
+		t.Errorf("the tool is not listed:\n%s", text)
+	}
+	alone, err := review.NewBundlesWithoutCode(snapshot, review.Material{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range alone[0].Questions {
+		if own := strings.ToLower(prompt.Text); !strings.Contains(own, inBothIsExplained+".") || strings.Contains(own, "lists of checks") {
+			t.Errorf("a reviewer alone gets for %s:\n%s", prompt.Question, own)
+		}
+	}
+}
+
 func TestAReviewerAloneIsToldWhatAToolOfMiseIs(t *testing.T) {
 	t.Parallel()
 

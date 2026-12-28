@@ -226,3 +226,42 @@ func TestTheReviewerLearnsWhatWasComparedForAToolOfMise(t *testing.T) {
 		t.Errorf("obstacles %q, %d notes, the version is shown: %t, other tools of the lock file: %t", found.obstacles, len(found.ReleaseNotes), version, others)
 	}
 }
+
+// TestTheReviewerLearnsBothPlacesOfOneTool counts the lines of the input and
+// the platforms of the lock file apart, and searches mise.lock only for the tool.
+func TestTheReviewerLearnsBothPlacesOfOneTool(t *testing.T) {
+	t.Parallel()
+
+	quill := miselocktest.Tool{Name: "quill", Repository: "acme/tool", Version: "1.2.4"}
+	anvil := miselocktest.Tool{Name: "anvil", Repository: "acme-example/anvil", Version: "3.0.0"}
+	const workflow = "on: push\njobs:\n  sign:\n    steps:\n      - uses: acme/setup-tool@new\n        with:\n          tool-version: v1.2.4\n"
+	update := tool("1.2.3", "1.2.4")
+	update.Files = append(update.Files, "mise.toml", "mise.lock")
+	update.Tool.Manager, update.Tool.Name = facts.Mise, "quill"
+	update.LockedArtifacts = []facts.LockedArtifact{{Platform: "linux-x64"}, {Platform: "macos-arm64"}, {Platform: "macos-x64"}}
+	gitHub := toolPublisher(t, crowded("tool", map[string]string{releaseWorkflow: workflow, "mise.toml": miselocktest.Config(anvil, quill), "mise.lock": miselocktest.Lock(anvil, quill)}))
+	gitHub.files = []change.File{{Path: releaseWorkflow, Patch: "+x"}, {Path: "mise.toml", Patch: "+y"}, {Path: "mise.lock", Patch: "+z"}}
+	found := collect(t, gitHub, update)
+	var lines []string
+	for _, content := range found.Contents {
+		lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	want := []string{
+		"tool 1: its version is passed to an action as an input in 2 places here [.github/workflows/release.yml:9 as tool-version of acme/setup-tool .github/workflows/release.yml:14 as tool-version of acme/setup-tool] 2",
+		"tool 1: mise.toml names its version, and mise.lock an address and a checksum for 3 platforms [linux-x64 macos-arm64 macos-x64] 3",
+		"tool 1: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of mise.lock with those files as GitHub lists them; it read no file, and it did not check whether this repository installs with mise.lock, and it did not check what the action downloads [v1.2.4] 1",
+		"tool 1: of the advisories that its repository publishes about itself, the update fixes 0 and keeps 0; a repository that publishes none says nothing about the tool [] 0",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	var step, version, others bool
+	for _, mention := range found.Mentions {
+		step = step || mention.Path == releaseWorkflow && mention.Line == 5
+		version = version || mention.Path == "mise.toml" && mention.Text == "quill = \"1.2.4\""
+		others = others || mention.Path == "mise.lock" && strings.Contains(mention.Text, "anvil/releases")
+	}
+	if found.obstacles != "" || !step || !version || others || len(found.ReleaseNotes) != 1 {
+		t.Errorf("obstacles %q, %d notes, the step is shown: %t, the version: %t, other tools of the lock file: %t", found.obstacles, len(found.ReleaseNotes), step, version, others)
+	}
+}

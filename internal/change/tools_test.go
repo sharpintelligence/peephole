@@ -339,9 +339,9 @@ func TestToolsAreReadOnlyWhenListed(t *testing.T) {
 
 const movedElsewhere = " here, and this change moves it in another way elsewhere"
 
-func toolOfMise(old, next string) facts.Update {
+func toolOfMise() facts.Update {
 	return facts.Update{
-		Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: old, NewVersion: next, Kind: version.Patch, Files: []string{"mise.toml", "mise.lock"},
+		Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Files: []string{"mise.toml", "mise.lock"},
 		Tool:            &facts.ToolInput{Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag},
 		LockedArtifacts: []facts.LockedArtifact{{Platform: "linux-x64"}},
 	}
@@ -378,16 +378,16 @@ func TestOneToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
 	other := facts.Update{Datasource: facts.GitHubReleases, Package: "acme/other", NewVersion: "2.0.0"}
 	image := facts.Update{Datasource: facts.Container, Package: "acme/tool", NewVersion: "2.0.0"}
 	packages := []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}}
-	one := toolOfMise("1.2.3", "1.2.4")
+	one := toolOfMise()
 	one.Files, one.Uses = []string{workflowPath, releasePath, "mise.toml", "mise.lock"}, toolOfAnInput("", "").Uses
 	one.Tool = &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag, AdvisoryPackages: packages}
 	for name, test := range map[string]struct {
 		input, managed facts.Update
 		reversed       bool
 	}{
-		"a v in the workflow":    {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise("1.2.3", "1.2.4")},
-		"no v anywhere":          {input: toolOfAnInput("1.2.3", "1.2.4"), managed: toolOfMise("1.2.3", "1.2.4")},
-		"mise.toml comes before": {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise("1.2.3", "1.2.4"), reversed: true},
+		"a v in the workflow":    {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise()},
+		"no v anywhere":          {input: toolOfAnInput("1.2.3", "1.2.4"), managed: toolOfMise()},
+		"mise.toml comes before": {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise(), reversed: true},
 	} {
 		test.input.Tool.AdvisoryPackages, test.managed.Tool.AdvisoryPackages = packages, packages
 		updates := []facts.Update{image, test.input, other, test.managed}
@@ -417,7 +417,7 @@ func TestToolsThatMoveInTwoWaysAreTakenBack(t *testing.T) {
 	input := func(edit func(*facts.Update)) []facts.Update {
 		update := toolOfAnInput("v1.2.3", "v1.2.4")
 		edit(&update)
-		return []facts.Update{update, toolOfMise("1.2.3", "1.2.4")}
+		return []facts.Update{update, toolOfMise()}
 	}
 	otherInput := toolOfAnInput("v1.2.3", "v1.2.4")
 	otherInput.Tool.Input = "other-version"
@@ -438,8 +438,8 @@ func TestToolsThatMoveInTwoWaysAreTakenBack(t *testing.T) {
 		"an input nobody knows":     {updates: input(func(u *facts.Update) { u.Tool = nil })},
 		"two inputs":                {updates: []facts.Update{toolOfAnInput("v1.2.3", "v1.2.4"), otherInput}},
 		"two inputs and mise.toml":  {updates: append(input(func(*facts.Update) {}), otherInput)},
-		"two names of mise.toml":    {updates: []facts.Update{toolOfMise("1.2.3", "1.2.4"), toolOfMise("1.2.3", "1.2.4")}},
-		"two names and an input":    {updates: append(input(func(*facts.Update) {}), toolOfMise("1.2.3", "1.2.4"))},
+		"two names of mise.toml":    {updates: []facts.Update{toolOfMise(), toolOfMise()}},
+		"two names and an input":    {updates: append(input(func(*facts.Update) {}), toolOfMise())},
 		"a workflow not explained":  {updates: input(func(*facts.Update) {}), known: []facts.Line{{Path: releasePath, Text: "x"}}},
 		"a lock file not explained": {updates: input(func(*facts.Update) {}), known: []facts.Line{{Path: "mise.lock", Text: "x"}}},
 	} {

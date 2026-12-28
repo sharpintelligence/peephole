@@ -156,9 +156,21 @@ An unexplained line in one of these files needs a person whether they are joined
 
 This accepts no text that was not accepted before. Each file is still explained by its own comparison alone. The rule compares what the comparisons recorded, and does not interpret any file. The update carries the evidence of every kind, `uses`, the locked files and the lines of the Dockerfile, and every check of each kind applies. One release is asked about once, and one answer covers one release.
 
-The update is recorded under the versions without a `v`, as `mise.toml` and the Dockerfile write them. They do not depend on how a workflow writes the value, so the key of the update and the row in the ledger are the same for every repository that moves the tool in this way. With another spelling the soak of every release that was seen before would start again.
+The update is recorded under the versions without a `v`, as `mise.toml` and the Dockerfile write them. They do not depend on how a workflow writes the value, so the key of the update is the same for every repository that moves the tool in this way.
 
 One rule of the policy must cover every file of the update: the workflows, the Dockerfile, `mise.toml` and `mise.lock`.
+
+### One history of a release
+
+The ledger files every row of `github-releases` under the version without one `v` in front, also for an input alone. The update itself keeps the version as the workflow writes it. The rule is the one that names the release tag, so two spellings share a history exactly when they name the same release. With a history for each spelling, a release that was changed between the first look under one and the first look under the other would pass as new. For every other datasource the version stays as it is written: `v1` and `1` are two tags of an image.
+
+Rows from before this rule were merged by a migration, which cannot be undone:
+
+- Rows of one release with the same fingerprint became one, with the earliest first sighting, the latest last sighting, the latest publication and the latest return.
+- Another fingerprint stayed a row of its own, so a release that was changed between the two spellings needs a person from then on.
+- The answers that the release was not there were merged in the same way and kept apart from the sightings. If such a gap is later than the return that was recorded, the soak starts at the last sighting or later.
+
+The earliest first sighting is the true one: peephole saw this same release then. An open update whose spelling was first seen later therefore soaks from an earlier time than before, and no sign of a change or a gap is lost. The latest first sighting would have recorded something false and made releases soak again for no reason.
 
 ### What stays with a person
 

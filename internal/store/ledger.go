@@ -127,8 +127,16 @@ func (s *Store) Sightings(ctx context.Context, update facts.Update) (facts.Sight
 	return facts.SightingsIn(entries, clean(update.NewDigest), clean(update.OldDigest)), nil
 }
 
+// ledgerKey names the rows of the version of an update. A release on GitHub
+// has one history, whether the version of its tool is written with a v or
+// without: both name the same tag. In every other datasource they can be two
+// versions.
 func ledgerKey(update facts.Update) []any {
-	return []any{update.Datasource, clean(update.Registry), clean(update.Datasource.Canonical(update.Package)), clean(update.NewVersion)}
+	version := update.NewVersion
+	if update.Datasource == facts.GitHubReleases {
+		version = facts.ToolVersion(version)
+	}
+	return []any{update.Datasource, clean(update.Registry), clean(update.Datasource.Canonical(update.Package)), clean(version)}
 }
 
 // FilesReturnedAt returns the latest time at which one of the files that a

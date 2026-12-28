@@ -65,6 +65,50 @@ func (f *fixture) passes(t *testing.T, old, next string) {
 	f.has(head, workflowPath, installing(oldCommit, "v1.2.3", next))
 }
 
+// TestAReleaseHasOneHistoryInEverySpelling looks at one release through
+// mise.toml, which has no v, and through an input that has one.
+func TestAReleaseHasOneHistoryInEverySpelling(t *testing.T) {
+	t.Parallel()
+
+	inMise := func(f *fixture) { f.changes("mise.toml", "mise.lock") }
+	inInput := func(f *fixture) { f.changes(workflowPath) }
+	unchanged := func(*toolHost) {}
+	fileReplaced := func(h *toolHost) { h.releases[0].Assets[0].Digest = "sha256:bb" }
+	tagMoved := func(h *toolHost) { h.commits["v1.2.4"] = "three" }
+	for name, test := range map[string]struct {
+		first, then func(*fixture)
+		change      func(*toolHost)
+		version     string
+		outcome     policy.Outcome
+		codes       string
+	}{
+		"mise, then an input":                          {inMise, inInput, unchanged, "v1.2.4", policy.Merge, "verdict-missing"},
+		"an input, then mise":                          {inInput, inMise, unchanged, "1.2.4", policy.Merge, "verdict-missing"},
+		"a file is replaced between mise and an input": {inMise, inInput, fileReplaced, "v1.2.4", policy.NeedsPerson, "soaking tag-moved verdict-missing"},
+		"a file is replaced between an input and mise": {inInput, inMise, fileReplaced, "1.2.4", policy.NeedsPerson, "content-mismatch soaking tag-moved verdict-missing"},
+		"the tag moves between mise and an input":      {inMise, inInput, tagMoved, "v1.2.4", policy.NeedsPerson, "soaking tag-moved verdict-missing"},
+		"the tag moves between an input and mise":      {inInput, inMise, tagMoved, "1.2.4", policy.NeedsPerson, "soaking tag-moved verdict-missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newMiseFixture(t)
+			f.passes(t, "v1.2.3", "v1.2.4")
+			test.first(f)
+			f.soaked(t)
+			test.change(host)
+			test.then(f)
+			f.ask(host)
+			if got := f.poll(t); got.codeOutcome != test.outcome || got.codes != test.codes {
+				t.Errorf("got %+v, want %s", got, test.codes)
+			}
+			if updates := f.stored(t); len(updates) != 1 || updates[0].NewVersion != test.version {
+				t.Errorf("updates = %+v", updates)
+			}
+		})
+	}
+}
+
 // TestAToolInAnInputAndInMiseIsOneUpdate keeps the row of the ledger in the
 // spelling of mise.toml, whether the workflow writes a v or not.
 func TestAToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
@@ -230,7 +274,7 @@ func TestChangesOfMiseFilesThatTheCodeRefuses(t *testing.T) {
 			t.Helper()
 			f.passes(t, "v1.2.3", "v1.2.4")
 			f.has(head, "mise.lock", strings.Replace(miselocktest.Lock(anvil, next), "github:acme/anvil", "github:mallory/anvil", 1))
-		}, "soaking unexpected-change verdict-missing", map[policy.Code][]string{policy.UnexpectedChange: {
+		}, "unexpected-change verdict-missing", map[policy.Code][]string{policy.UnexpectedChange: {
 			"mise.lock" + covered + "line 7: only the version, the addresses and the checksums of a tool that mise.toml moves may differ",
 		}}},
 		"an input moves the tool too, and a checksum is not that of the release": {func(t *testing.T, f *fixture, _ *toolHost) {

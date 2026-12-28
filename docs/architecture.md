@@ -269,7 +269,19 @@ If pypi.org does not answer, the pull request is held and tried again at the nex
 
 **Known vulnerabilities** are the `vulnerabilities` list in the same answers of pypi.org. One that the new version has and the old one lacks holds the update, whatever its severity, because none is read. One that both have does not hold, unless it reports malware: a new version that is malware always holds. An entry marked as withdrawn is ignored. A missing or unreadable list holds the update. If pypi.org no longer has the old version, the two cannot be compared and a person is needed, with the reason `scan-impossible`.
 
-**A reviewer cannot be asked yet.** No release notes of packages are collected: the addresses of a project on pypi.org are written by its publisher. With `reviews.enabled`, every such pull request therefore needs a person, with the reason `review-impossible`, whatever the code checks say. [Merging](merging.md) needs reviews, so peephole merges no lock file update yet. What you get is the report: the comment and the log say which packages moved, that their files are the ones pypi.org published, how old they are and what is known against them.
+**A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every package that moves. Their names say nothing about a repository, and the addresses of a project on pypi.org are written by its publisher, so peephole reads the GitHub releases of the repository that you name in [`package_sources`](configuration.md#packages-of-pypiorg) and of no other. Without an entry nothing changes for a package.
+
+The pull request needs a person, with the reason `review-impossible`, whatever the code checks say, when one of its packages
+
+- has no entry in `package_sources`, which is so for all of them until you write one;
+- is in a repository that publishes no GitHub releases, or none under the tag you wrote. The version in the tag must be written as pypi.org writes it: the tag `2025.10.05` is not the version `2025.10.5`, and `v2.0.0` is not `2.0`;
+- has a tag without a GitHub release between the two versions, a release without notes, or anything else on the [list for release notes](configuration.md#release-sources);
+- is in a repository that is private or gone, or that has another name today than in `package_sources`. As for [Go modules](#go-modules), this does not notice an old name that somebody else has registered again;
+- is updated by a peephole that is set up for another GitHub than github.com.
+
+[Merging](merging.md) needs reviews, so peephole merges a lock file update only if every package that moves has an entry. For the others you get the report: the comment and the log say which packages moved, that their files are the ones pypi.org published, how old they are and what is known against them.
+
+The reviewer sees the whole diff and, of `uv.lock` and every other file, the lines at or near the name of the package, written with hyphens, underscores or dots, or its old version. A package that code imports under another name than the one on pypi.org is not found by it, and neither is a line that uses a part of a package under that part's own name, such as `glob(names)` after `from acme_example_glob import glob`. The reviewer is told so.
 
 **The comment** also says for each package whether the project names it itself or only other packages do, and which other moved package it depends on. This is read from the edges that did not change. It is advice and changes no outcome.
 
@@ -281,6 +293,7 @@ If pypi.org does not answer, the pull request is held and tried again at the nex
 - Which file a platform picks. A platform that had a wheel before has one with the same tags afterwards. A platform that no wheel of the old block fits built the old source archive and builds the new one.
 - Whether the new versions fit each other's requirements, and whether the result installs and works. The edges did not change; your required checks have to install the packages and run the tests.
 - Whether your code uses the package or the vulnerable part of it.
+- Whether the repository in `package_sources` is the source of the package, and whether a version was published on pypi.org without a tag there. Nobody notices that the release notes of such a version are missing.
 - Malware nobody has reported yet. Reported malware is in the `vulnerabilities` list, under a name that begins with `MAL-`, and holds the update, also if today's version has the same entry. pypi.org usually removes such a release, and then the comparison fails and a person is needed.
 
 A new uv version that writes a line peephole does not know sends every lock file to a person until peephole follows.

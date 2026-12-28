@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -49,6 +50,9 @@ func TestFirstRecordOfAForkStays(t *testing.T) {
 
 	const verifier = "sums.example.com+0123abcd"
 	database := storetest.Open(t)
+	if _, err := database.SaveLogHead(t.Context(), verifier, nil, []byte("head")); err != nil {
+		t.Fatal(err)
+	}
 	save := func(kind, head, evidence string) {
 		t.Helper()
 		if err := database.SaveLogFork(t.Context(), verifier, kind, []byte(head), evidence); err != nil {
@@ -153,12 +157,95 @@ func TestLogHeadThatIsSetAside(t *testing.T) {
 func TestProofWithoutASavedState(t *testing.T) {
 	t.Parallel()
 
-	database := storetest.Open(t)
+	database, pool := openedDatabase(t)
+	if _, err := database.SaveLogHead(t.Context(), "key", nil, []byte("head")); err != nil {
+		t.Fatal(err)
+	}
 	if err := database.SaveLogFork(t.Context(), "key", "proof", []byte("head"), "proven"); err != nil {
 		t.Fatal(err)
 	}
+	change(t, pool, `DELETE FROM checksum_log_heads`)
 	if _, err := database.SetLogHeadAside(t.Context(), "key", time.Now()); err != nil {
 		t.Errorf("nothing ends the hold of the proof: %v", err)
+	}
+}
+
+// TestRecordOfAStateThatIsNoLongerSaved has a replica that saves what it found
+// after the state it compared with has changed.
+func TestRecordOfAStateThatIsNoLongerSaved(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(context.Context, *store.Store) error
+		saved  bool
+	}{
+		"set aside": {func(ctx context.Context, database *store.Store) error {
+			_, err := database.SetLogHeadAside(ctx, "key", time.Now())
+			return err
+		}, false},
+		"replaced by a newer one": {func(ctx context.Context, database *store.Store) error {
+			_, err := database.SaveLogHead(ctx, "key", []byte("head"), []byte("newer"))
+			return err
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database, ctx := storetest.Open(t), t.Context()
+			if _, err := database.SaveLogHead(ctx, "key", nil, []byte("head")); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.change(ctx, database); err != nil {
+				t.Fatal(err)
+			}
+			for _, kind := range []string{"marker", "proof"} {
+				if err := database.SaveLogFork(ctx, "key", kind, []byte("head"), kind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, found, err := database.LogFork(ctx, "key"); err != nil || found != test.saved {
+				t.Errorf("the proof holds: %t, error %v", found, err)
+			}
+			if forks, err := database.LogForks(ctx); err != nil || len(forks) > 0 != test.saved {
+				t.Errorf("records %v, error %v", forks, err)
+			}
+		})
+	}
+}
+
+// TestRecordWhileAKeyIsSetAside has a replica that saves a proof while the
+// command has renamed the state but not yet the records.
+func TestRecordWhileAKeyIsSetAside(t *testing.T) {
+	t.Parallel()
+
+	database, pool := openedDatabase(t)
+	ctx := t.Context()
+	if _, err := database.SaveLogHead(ctx, "key", nil, []byte("head")); err != nil {
+		t.Fatal(err)
+	}
+	command, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = command.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := command.Exec(ctx, `UPDATE checksum_log_heads SET verifier = 'key set aside'`); err != nil {
+		t.Fatal(err)
+	}
+	saved := make(chan error, 1)
+	go func() { saved <- database.SaveLogFork(ctx, "key", "proof", []byte("head"), "proven") }()
+	select {
+	case err := <-saved:
+		t.Fatalf("the proof does not wait for the command: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := command.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, found, err := database.LogFork(ctx, "key"); err != nil || found {
+		t.Errorf("the proof holds after the key was set aside: %t, error %v", found, err)
 	}
 }
 

@@ -73,9 +73,17 @@ func (s *Store) LogFork(ctx context.Context, verifier string) (evidence string, 
 	return evidence, seenAt, true, nil
 }
 
-// SaveLogFork keeps the first record of each kind for a key.
+const saveLogFork = `
+	INSERT INTO checksum_log_forks (verifier, kind, head, evidence)
+	SELECT verifier, $2, $3, $4 FROM checksum_log_heads WHERE verifier = $1 FOR KEY SHARE
+	ON CONFLICT (verifier, kind) DO NOTHING`
+
+// SaveLogFork keeps the first record of each kind for a key. It saves nothing
+// if no state of the key is saved, because the key was then set aside after
+// the record was made. A state that another replica has replaced by a newer
+// one does not matter: a proof against the older one stays true.
 func (s *Store) SaveLogFork(ctx context.Context, verifier, kind string, head []byte, evidence string) error {
-	if _, err := s.writeOnce(ctx, `INSERT INTO checksum_log_forks (verifier, kind, head, evidence) VALUES ($1, $2, $3, $4) ON CONFLICT (verifier, kind) DO NOTHING`, verifier, kind, head, evidence); err != nil {
+	if _, err := s.writeOnce(ctx, saveLogFork, verifier, kind, head, evidence); err != nil {
 		return fmt.Errorf("save %s of another checksum log: %w", kind, err)
 	}
 	return nil

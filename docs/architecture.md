@@ -226,7 +226,7 @@ Both begin with what peephole saw first. It cannot notice a name that changed ha
 
 A module that is [never built](configuration.md#modules-that-are-not-built) needs no release notes. The reviewer is told which modules these are and is still asked every question.
 
-Most pull requests of an update bot move at least one module of another host, so most of them need a person until `module_sources` names the repositories of these modules. Most of those that move a module under `golang.org/x` need one also then.
+Many pull requests of an update bot move at least one module of another host. They need a person until `module_sources` names the repositories of these modules. Most of those that move a module under `golang.org/x` need one also then.
 
 **Private modules.** Nobody is asked about a module that
 

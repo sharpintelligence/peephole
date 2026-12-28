@@ -485,9 +485,21 @@ What an entry covers depends on `release_tag`:
 - **Without `release_tag`, `module` is the root of the repository.** The entry covers the module there and every module below it, in every major version. The tags are the ones the go command reads: `v1.2.3` for the root, and `sub/v1.2.3` for a module in the directory `sub`. On `gopkg.in` an entry covers no module below it.
 - **With `release_tag`, the entry covers only this module**, in every major version, and the tag is used as you wrote it. No directory is put in front of it.
 
+peephole does not check that `module` is a module. An entry without `release_tag` for a host or a namespace, such as `example.org` or `example.org/x`, covers everything below it.
+
 If several entries cover a module, the longest path counts. A module below an entry with `release_tag` belongs to a shorter entry without one, or to none.
 
-Many repositories have a tag for each module and publish one release for all of them, as the third entry above shows: `go.opentelemetry.io/otel/trace` has the tag `trace/v1.42.0`, and its release notes are in the release `v1.42.0`. Without an entry of its own such a module needs a person, because its own tag has no release. **Always write `release_tag` in the entry of a module that is not at the root**, also if it is `"v{version}"`. Without it the entry says that another repository begins there.
+Many repositories have a tag for each module and publish one release for all of them, as the third entry above shows: `go.opentelemetry.io/otel/trace` has the tag `trace/v1.42.0`, and its release notes are in the release `v1.42.0`. Without an entry of its own such a module needs a person, because its own tag has no release.
+
+**Write `"v{version}"` for a module in a directory only if its versions have the same numbers as the releases of the root.** peephole cannot check this, and a wrong entry gives the reviewer the notes of another release without any sign of it. In the same repository, `go.opentelemetry.io/otel/sdk/trace/x` has version numbers of its own: its `v0.1.1` is from 2026 and part of the joint release `v1.48.0`, while the release `v0.1.1` of the root is from 2019. So choose by how the module is released:
+
+- **In a joint release under its own version number**: an entry with the tag of that release, such as `"v{version}"`.
+- **In releases of its own**, on tags such as `sub/v1.2.3`: no entry, if one without `release_tag` covers the root.
+- **In a joint release under another number**: no entry of its own. `release_tag` cannot express this, and its updates need a person.
+
+An entry for a module in a directory needs `release_tag`. Without it the entry says that another repository begins there.
+
+With `release_tag`, the git tag that peephole [remembers](architecture.md#go-modules) is the one you wrote, such as `v1.42.0`. It is not the module's own tag `trace/v1.42.0`, from which the go command takes the code, so peephole does not notice if that one moves.
 
 **The tie between the module and the repository is believed because you wrote it.** peephole does not check that the code of the module comes from that repository. Look the module up on [pkg.go.dev](https://pkg.go.dev) and check that the repository really is its source. Nothing in a pull request can add an entry, and peephole asks neither the module proxy nor the host in the path where a module lives.
 

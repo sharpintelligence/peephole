@@ -1,13 +1,13 @@
 # 0017: Release notes of a Go module outside github.com come from a repository the policy names
 
 - Status: Accepted
-- Date: 2026-12-27
+- Date: 2026-12-28
 
 ## Context
 
 A reviewer decides on the release notes of every version an update brings, and peephole merges on that verdict ([0001](0001-two-key-approval.md)). For a Go module whose path begins with `github.com/owner/name` the go command itself fetches the code from that repository, so its releases can be read there without asking or guessing.
 
-The paths `go.opentelemetry.io/otel`, `google.golang.org/grpc`, `go.yaml.in/yaml/v3` and `golang.org/x/mod` name no repository. Each update of such a module ended with a person. In the repositories that peephole was tried on, most pull requests for Go move at least one of them, because they are required directly or come along with a module that is. So most Go updates needed a person, however ordinary they were.
+The paths `go.opentelemetry.io/otel`, `google.golang.org/grpc`, `go.yaml.in/yaml/v3` and `golang.org/x/mod` name no repository. Each update of such a module ended with a person. By 2026-12-28 update bots had opened four pull requests for Go modules in the two repositories that peephole is tried on, and two of them move a module that is not on github.com. Such a module is required directly or comes along with one that is, and it sends the whole pull request to a person, however ordinary the update is.
 
 Somebody has to say which repository publishes the releases of such a module, and whoever says it decides what the reviewer reads. Three questions are expensive to answer differently later, because the answers are part of the public policy format and of whom an approval believes:
 
@@ -26,7 +26,7 @@ The policy has a list `module_sources`. An entry names a `module`, the `reposito
 What an entry covers depends on `release_tag`:
 
 - **Without `release_tag`** the entry names the root of a repository. It covers the module there and every module below it, and the tags are those the go command reads: `v{version}` for the root, and `<directory>/v{version}` for a module in a directory. The directory is counted from the entry. On `gopkg.in` nothing is below a module.
-- **With `release_tag`** the entry covers that one module, and its releases have exactly the tag that is written. No directory is put in front of it. This is for a module that is released together with others under one tag, and for tags of any other form.
+- **With `release_tag`** the entry covers that one module, and its releases have exactly the tag that is written. No directory is put in front of it. This is for a module that is released together with others under one tag that has the module's own version number, and for tags of any other form. A module in a directory whose version numbers differ from those of the joint release cannot be expressed. It gets no entry of its own, and its updates need a person.
 
 Of the entries that cover a module, the longest counts. A module below an entry with `release_tag` is therefore covered by a shorter entry without one, or by none. `release_tag` left out and `v{version}` written out do not mean the same.
 
@@ -52,6 +52,7 @@ Cons:
 - Each project outside github.com needs an entry, and each module that is released together with another one needs one of its own.
 - Nothing checks that the repository is the source of the module. The operator vouches for it.
 - An entry for a module in a directory without `release_tag` is read as the root of a repository, which is easy to write by mistake. Its tags usually do not exist then, or have no release, and the update needs a person.
+- `v{version}` written for a module in a directory is wrong if the module has version numbers of its own, and nothing shows it when the root once had a release with the same number. In the repository of `go.opentelemetry.io/otel`, `sdk/trace/x` has a `v0.1.1` of 2026 and the root a release `v0.1.1` of 2019.
 
 ### B. Ask the host in the path, as the go command does (`go-import`)
 
@@ -114,7 +115,7 @@ Pros:
 - No new trust and no configuration.
 
 Cons:
-- Most pull requests for Go go on needing a person for a reason that has nothing to do with their risk.
+- Every pull request for Go that moves such a module goes on needing a person for a reason that has nothing to do with their risk.
 
 Option A was chosen, without F and G. The trust stays with the operator, in the form the policy already has. B and C would let the publisher of a module choose what the reviewer reads about it, which peephole refuses for the labels of an image as well. D hides the same decision in a release of peephole. The work of writing entries is the price for that.
 
@@ -122,7 +123,9 @@ Option A was chosen, without F and G. The trust stays with the operator, in the 
 
 A pull request that moves modules of other hosts can be reviewed and merged like one that moves modules on github.com, once each of them has an entry.
 
-The operator vouches that the repository belongs to the module. With a wrong entry the reviewer reads the notes of another project. Remembering the repository and its tags does not notice that, because it starts with what the entry named. The code that is built is not affected: the checksum database vouches for that, and the soak and the vulnerability database do not depend on the list.
+The operator vouches that the repository belongs to the module. With a wrong entry the reviewer reads the notes of another project, and with a wrong `release_tag` those of another release. Remembering the repository and its tags does not notice that, because it starts with what the entry named. The code that is built is not affected: the checksum database vouches for that, and the soak and the vulnerability database do not depend on the list.
+
+For a module in a joint release the git tag that is remembered is the tag of that release, not the module's own tag, from which the go command takes the code. If only the module's own tag moves, that is not noticed.
 
 A repository that has tags and publishes no GitHub releases gives no release notes, with or without an entry. That is so for nearly all modules under `golang.org/x`, so their updates still need a person.
 

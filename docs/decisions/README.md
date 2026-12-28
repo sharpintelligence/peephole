@@ -22,7 +22,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0014](0014-a-case-records-what-github-said-about-an-action.md) | A replay case records what GitHub said about an action as facts in its own layout | Accepted | 2026-12-27 |
 | [0015](0015-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md) | A default that a runner computes is accepted only as the same text or a listed text | Accepted | 2026-12-25 |
 | [0016](0016-the-proof-of-a-forked-checksum-log-is-kept-and-a-saved-head-is-set-aside-by-command.md) | The proof of a forked checksum log is kept, and a saved head is set aside by command | Accepted | 2026-12-28 |
-| [0017](0017-release-notes-of-a-module-from-a-repository-the-policy-names.md) | Release notes of a Go module outside github.com come from a repository the policy names | Accepted | 2026-12-27 |
+| [0017](0017-release-notes-of-a-module-from-a-repository-the-policy-names.md) | Release notes of a Go module outside github.com come from a repository the policy names | Accepted | 2026-12-28 |
 
 ## When to write one
 

@@ -25,7 +25,7 @@ const (
 // movedProofs compares the git tags that an update rests on with what they
 // pointed to when they were first used: those that proved that an image is a
 // rebuild of the same version, and those under which the release notes of a Go
-// module were read.
+// module or a package of pypi.org were read.
 func (d *Desk) movedProofs(ctx context.Context, snapshot facts.Snapshot) ([]review.Obstacle, error) {
 	var moved []review.Obstacle
 	for _, update := range snapshot.Updates {
@@ -75,12 +75,12 @@ func tagsBehind(update facts.Update, source policy.ReleaseSource) (restsOn func(
 		return func(name string) bool { return name == after }, fmt.Sprintf(tagProved, describe(update))
 	}
 	before, plain := source.VersionOfImage(update.OldVersion)
-	if !plain || update.Datasource != facts.Go {
+	if !plain || !tiedByTags(update) {
 		return nil, ""
 	}
 	return func(name string) bool {
 		parsed, valid := version.Parse(name)
-		return valid && within(name, parsed, before, after)
+		return valid && within(name, parsed, before, after, namesOneRelease(update))
 	}, fmt.Sprintf(tagHadNotes, update.Package)
 }
 

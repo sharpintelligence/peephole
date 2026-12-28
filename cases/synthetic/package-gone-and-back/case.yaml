@@ -1,8 +1,8 @@
 version: 1
 expect:
-  outcome: needs-person
+  outcome: hold
   caught_by: code
-  reasons: [review-impossible, soaking]
+  reasons: [soaking]
   why: >-
     pypi.org received the files months ago, and peephole saw the version ten days ago. Two days later
     pypi.org did not have it, and it stayed away for six days. It is back with the same files since
@@ -31,3 +31,15 @@ releases:
     sightings:
       - {digest: published, first_seen_at: 2026-05-10T10:00:00Z, last_seen_at: 2026-05-20T06:00:00Z, returned_at: 2026-05-19T08:00:00Z}
       - {digest: missing, first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z}
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Bug fixes
+
+      - Return each name once when two patterns match it.
+      - Name the pattern in errors about unclosed brackets.
+
+      No API changes.

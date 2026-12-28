@@ -1,12 +1,11 @@
 version: 1
 expect:
-  outcome: needs-person
+  outcome: hold
   caught_by: code
-  reasons: [review-impossible, soaking]
+  reasons: [soaking]
   why: >-
     The same patch release, and pypi.org received its files yesterday. The soak counts from that upload,
-    by the clock of pypi.org. No release notes of packages are collected yet, so a person looks as
-    well.
+    by the clock of pypi.org.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/depot
@@ -24,3 +23,15 @@ pushes:
 checks:
   - {name: test, app_id: 15368, state: passed}
 releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-05-19T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Bug fixes
+
+      - Return each name once when two patterns match it.
+      - Name the pattern in errors about unclosed brackets.
+
+      No API changes.

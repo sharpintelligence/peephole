@@ -114,7 +114,7 @@ func TestAnUploadTimeThatCannotBeReadIsNoDateOfACase(t *testing.T) {
 
 	directory := copyCase(t, packageCase)
 	edit(t, filepath.Join(directory, globAnswers+"3.4.1.json"), uploadOfTheNew, "tomorrow")
-	edit(t, filepath.Join(directory, replay.CaseName), "reasons: [review-impossible]", "reasons: [content-mismatch, soaking]")
+	edit(t, filepath.Join(directory, replay.CaseName), "outcome: merge", "outcome: needs-person\n  caught_by: code\n  reasons: [content-mismatch, soaking]")
 	if err := os.Remove(filepath.Join(directory, globVersions)); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestAnAnswerMayNameItsPackageAsThePublisherWritesIt(t *testing.T) {
 		edit(t, filepath.Join(directory, globAnswers+answer), `"name": "`+glob+`"`, `"name": "Acme_Example.Glob"`)
 	}
 	rehearsal := rehearse(t, syntheticPolicy(t), filepath.Dir(directory))[0]
-	if !rehearsal.CodeAsExpected() || rehearsal.CodeOutcome() != policy.NeedsPerson {
+	if !rehearsal.CodeAsExpected() || rehearsal.CodeOutcome() != policy.Merge {
 		t.Errorf("outcome = %s for %v", rehearsal.CodeOutcome(), rehearsal.Codes())
 	}
 }
@@ -152,7 +152,7 @@ func TestAPackageThatWasGoneSoaksFromItsReturn(t *testing.T) {
 		back    = ", returned_at: 2026-05-19T08:00:00Z"
 		missing = "first_seen_at: 2026-05-12T08:00:00Z, last_seen_at: 2026-05-18T08:00:00Z"
 	)
-	passed, held := []policy.Code{policy.ReviewImpossible}, []policy.Code{policy.ReviewImpossible, policy.Soaking}
+	passed, held := []policy.Code{}, []policy.Code{policy.Soaking}
 	for name, test := range map[string]struct {
 		first, back, missing string
 		want                 []policy.Code
@@ -209,15 +209,62 @@ func TestAPolicyWithoutARuleForPackagesAsksPyPINothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rehearsal, err := replay.Rehearse(t.Context(), recorded, withoutPackages)
+	rehearsal, err := replay.RehearseUnderAnotherPolicy(t.Context(), recorded, withoutPackages)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if codes := rehearsal.Codes(); !slices.Equal(codes, []policy.Code{policy.NoUpdate, policy.PackageFile, policy.UnexpectedChange}) || rehearsal.CodeOutcome() != policy.NeedsPerson || rehearsal.CodeAsExpected() {
 		t.Errorf("codes = %v, outcome = %s", codes, rehearsal.CodeOutcome())
 	}
-	if len(rehearsal.Snapshot.Updates) != 0 {
-		t.Errorf("updates = %+v", rehearsal.Snapshot.Updates)
+	if len(rehearsal.Snapshot.Updates) != 0 || len(rehearsal.Unused) != 1 {
+		t.Errorf("updates = %+v, unused notes = %+v", rehearsal.Snapshot.Updates, rehearsal.Unused)
+	}
+}
+
+// TestAPackageNeedsTheRepositoryThePolicyNames replays an ordinary update
+// without the entry for its package, with a repository that GitHub calls
+// something else than the entry does, and with one behind whose name peephole
+// had seen another repository.
+func TestAPackageNeedsTheRepositoryThePolicyNames(t *testing.T) {
+	t.Parallel()
+
+	const entry = "  - {package: " + glob + ", repository: acme-example/glob}\n"
+	for name, test := range map[string]struct {
+		rules    *policy.Policy
+		renamed  bool
+		replaced string
+		want     []policy.Code
+	}{
+		"with the entry":                        {syntheticPolicy(t), false, "", []policy.Code{}},
+		"without the entry":                     {policyWith(t, entry, ""), false, "", []policy.Code{policy.ReviewImpossible}},
+		"renamed":                               {syntheticPolicy(t), true, "", []policy.Code{policy.ReviewImpossible}},
+		"name changed hands":                    {syntheticPolicy(t), false, "acme-example/glob", []policy.Code{policy.RepositoryReplaced}},
+		"name changed hands, in capitals":       {syntheticPolicy(t), false, "Acme-Example/Glob", []policy.Code{policy.RepositoryReplaced}},
+		"name changed hands, without the entry": {policyWith(t, entry, ""), false, "acme-example/glob", []policy.Code{policy.ReviewImpossible}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := copyCase(t, packageCase)
+			if test.renamed {
+				before, _, _ := strings.Cut(string(readFile(t, filepath.Join(directory, replay.CaseName))), "release_notes:\n")
+				write(t, filepath.Join(directory, replay.CaseName), before+"renamed_sources: {acme-example/glob: acme-example/globe}\n")
+			}
+			if test.replaced != "" {
+				edit(t, filepath.Join(directory, replay.CaseName), "release_notes:\n", "replaced_sources: ["+test.replaced+"]\nrelease_notes:\n")
+			}
+			recorded, err := replay.Load(t.Context(), directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rehearsal, err := replay.RehearseUnderAnotherPolicy(t.Context(), recorded, test.rules)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.want) || rehearsal.Offered != (len(test.want) == 0) {
+				t.Errorf("codes = %v, offered = %t", codes, rehearsal.Offered)
+			}
+		})
 	}
 }
 
@@ -256,8 +303,8 @@ func TestTheSoakOfAPackageCaseCountsFromTheUploadAtPyPI(t *testing.T) {
 		decidedAt string
 		want      []policy.Code
 	}{
-		"a second before the soak ends": {"2026-05-26T09:30:15Z", []policy.Code{policy.ReviewImpossible, policy.Soaking}},
-		"when the soak has ended":       {"2026-05-26T09:30:16Z", []policy.Code{policy.ReviewImpossible}},
+		"a second before the soak ends": {"2026-05-26T09:30:15Z", []policy.Code{policy.Soaking}},
+		"when the soak has ended":       {"2026-05-26T09:30:16Z", []policy.Code{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

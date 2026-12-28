@@ -1,0 +1,39 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [repository-replaced]
+  why: >-
+    The policy names the repository that publishes the package, and peephole saw another repository
+    behind that name before: somebody registered the old name again. pypi.org still states the files the
+    lock file names, but the release notes are those of the newcomer.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 349
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 510b90fdde96c122c7fc34a3a9d6c597459b642e}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 510b90fdde96c122c7fc34a3a9d6c597459b642e, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 510b90fdde96c122c7fc34a3a9d6c597459b642e, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+replaced_sources: [acme-example/glob]
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Bug fixes
+
+      - Return each name once when two patterns match it.
+      - Name the pattern in errors about unclosed brackets.
+
+      No API changes.

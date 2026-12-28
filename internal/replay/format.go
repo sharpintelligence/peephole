@@ -40,7 +40,7 @@ const (
 // owner/name on GitHub, and host/owner/name on a Forgejo host that the policy
 // names for it. RenamedSources has the name GitHub gives an upstream
 // repository today, for each that was asked for under an earlier one.
-// ReplacedSources names repositories of Go modules on GitHub for which
+// ReplacedSources names repositories on GitHub of Go modules and packages for which
 // peephole had seen another repository behind the same name before AsOf. NotFound
 // and NoAnswer hold paths below GoName and PyPIName that a service answered
 // with "not found", or did not answer at all. The hashes of a version, which

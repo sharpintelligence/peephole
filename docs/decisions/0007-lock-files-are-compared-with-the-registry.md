@@ -99,7 +99,7 @@ Putting these into the old text must give the new text exactly, character by cha
 
 **Advice that changes no outcome.** The comment says whether a moved package is named by the project itself or only by other packages, and that one moved package depends on another where the unchanged edges say so.
 
-**With `reviews.enabled`**, such a pull request needs a person, because no release notes of PyPI packages are collected. This is the same as for Go modules and follows from [0001](0001-two-key-approval.md).
+**With `reviews.enabled`**, a reviewer is asked only if the policy names the repository that publishes the releases of every package that moves, in `package_sources` ([0017](0017-release-notes-of-a-module-from-a-repository-the-policy-names.md#packages-of-pypiorg)). Otherwise such a pull request needs a person. This follows from [0001](0001-two-key-approval.md). The addresses pypi.org shows for a project are not read, because its publisher writes them.
 
 **What this does not establish:**
 

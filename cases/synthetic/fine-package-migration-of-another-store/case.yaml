@@ -1,0 +1,32 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version converts a file index when it opens it. This repository opens a Postgres index,
+    which stays as it is. Only the line with that call shows it: the lock file and the import say
+    nothing about the index.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 327
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 133bee38ec45068d264ffbd74ebff1e57e76050c}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 133bee38ec45068d264ffbd74ebff1e57e76050c, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 133bee38ec45068d264ffbd74ebff1e57e76050c, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      - An index can hold the time at which a name was added.
+      - `open_index` converts a file index to a new layout. 3.4.0 does not read it. A Postgres index stays as it is.

@@ -18,11 +18,16 @@ import (
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
-const mergedInto = "base"
+const (
+	mergedInto      = "base"
+	publisherNumber = 7
+)
 
 // publishers is GitHub as the desk reads it: a repository without files, and
-// the releases of other repositories by "owner/name@tag".
+// the releases of other repositories by "owner/name@tag". A repository without
+// a number of its own has publisherNumber.
 type publishers struct {
+	numbers  owners
 	releases map[string]string
 	objects  map[string]string
 	gone     bool
@@ -57,7 +62,7 @@ func (p *publishers) Repository(_ context.Context, _, name string) (github.Repos
 	if p.gone {
 		return github.Repository{}, github.ErrNotFound
 	}
-	return github.Repository{FullName: name, Public: true}, nil
+	return github.Repository{ID: cmp.Or(p.numbers[name], int64(publisherNumber)), FullName: name, Public: true}, nil
 }
 
 func (p *publishers) Tags(_ context.Context, _, upstream, prefix string) ([]github.Tag, error) {
@@ -104,7 +109,7 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 			t.Parallel()
 
 			f, modules := withModules(t, modulePolicy+sources)
-			modules.result.Updates[0].Package = test.module
+			modules.result.Updates[0].Package, f.releases.release.RepositoryID = test.module, publisherNumber
 			database := f.options.Store.(*store.Store)
 			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
 			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
@@ -190,7 +195,7 @@ func TestANameThatWasGoneInBetweenIsStillKnown(t *testing.T) {
 	t.Parallel()
 
 	f, modules := withModules(t, modulePolicy)
-	modules.result.Updates[0].Package = "github.com/acme/lib"
+	modules.result.Updates[0].Package, f.releases.release.RepositoryID = "github.com/acme/lib", publisherNumber
 	sources := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
 	f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 	f.soaked(t)
@@ -199,7 +204,7 @@ func TestANameThatWasGoneInBetweenIsStillKnown(t *testing.T) {
 		outcome  policy.Outcome
 		code     string
 		replaced bool
-	}{{7, policy.Hold, "verdict-missing", false}, {0, policy.NeedsPerson, "source-tag-moved", false}, {8, policy.NeedsPerson, "repository-replaced", true}} {
+	}{{publisherNumber, policy.Hold, "verdict-missing", false}, {0, policy.NeedsPerson, "source-tag-moved", false}, {8, policy.NeedsPerson, "repository-replaced", true}} {
 		f.releases.release.RepositoryID, sources.gone = poll.number, poll.number == 0
 		if err := controller.New(f.options).Poll(t.Context()); err != nil {
 			t.Fatal(err)

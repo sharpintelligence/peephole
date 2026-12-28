@@ -2,6 +2,7 @@ package replay_test
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,6 +42,12 @@ func globLock(version, uploaded string) string {
 // captureLock records a pull request that moves one package in a uv.lock file.
 func captureLock(t *testing.T, prepare func(*pypitest.Index), request func(*replay.CaptureRequest)) (*replay.Case, string, error) {
 	t.Helper()
+	return captureLockWith(t, nil, prepare, request)
+}
+
+// captureLockWith is captureLock with more answers of GitHub.
+func captureLockWith(t *testing.T, gitHub map[string]any, prepare func(*pypitest.Index), request func(*replay.CaptureRequest)) (*replay.Case, string, error) {
+	t.Helper()
 	index := pypitest.New(t)
 	index.Publish(glob, globOld, pypitest.Release{Files: globFiles(globOld, "2026-01-10T08:00:00.000000Z")})
 	index.Publish(glob, globVersion, pypitest.Release{Files: globFiles(globVersion, globReleased)})
@@ -49,12 +56,13 @@ func captureLock(t *testing.T, prepare func(*pypitest.Index), request func(*repl
 	}
 	answers := newRecordedGitHub(t)
 	answers.moves(t, lockOfTheCases, globLock(globOld, "2026-01-10T08:00:00.000000Z"), globLock(globVersion, globReleased))
+	maps.Copy(answers, gitHub)
 	answers["/repos/acme/shop/issues/7/events"] = list{}
 	answers["/repos/acme/shop/pulls/7"].(object)["title"] = "Update dependency " + glob + " to v" + globVersion
 	output := ""
 	recorded, err := captureWith(t, "https://api.github.com", answers, index.Client().Transport, func(r *replay.CaptureRequest) {
 		r.Policy, r.Scans, output = policyWith(t, "[docker]", "[docker, pypi]"), "", r.Output
-		r.Expect = replay.Expectation{Outcome: policy.NeedsPerson, CaughtBy: replay.ByCode, Reasons: []policy.Code{policy.ReviewImpossible}, Why: "Nobody collects the notes of packages."}
+		r.Expect = replay.Expectation{Outcome: policy.NeedsPerson, CaughtBy: replay.ByCode, Reasons: []policy.Code{policy.ReviewImpossible}, Why: "The repository of the package is not public."}
 		if request != nil {
 			request(r)
 		}
@@ -134,6 +142,45 @@ func TestCaptureRecordsWhatPyPISays(t *testing.T) {
 			}
 			if len(recorded.Releases) != 0 || len(rehearsal.Snapshot.Updates) != 1 {
 				t.Errorf("releases = %+v, updates = %+v", recorded.Releases, rehearsal.Snapshot.Updates)
+			}
+		})
+	}
+}
+
+func TestCaptureRecordsTheReleaseNotesOfAPackage(t *testing.T) {
+	t.Parallel()
+
+	const repository = "acme-example/glob"
+	for name, test := range map[string]struct {
+		today   string
+		notes   int
+		renamed map[string]string
+		codes   []policy.Code
+	}{
+		"named in the policy": {repository, 1, nil, []policy.Code{}},
+		"renamed":             {"acme-example/globe", 0, map[string]string{repository: "acme-example/globe"}, []policy.Code{policy.ReviewImpossible}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			recorded, _, err := captureLockWith(t, map[string]any{
+				"/repos/" + repository:                           object{"full_name": test.today, "private": false, "visibility": "public"},
+				"tags " + repository:                             "v3.4.0 v3.4.1",
+				"/repos/" + repository + "/releases":             list{},
+				"/repos/" + repository + "/releases/tags/v3.4.1": release(repository, "v3.4.1", globReleased, globReleased, "Two fixes."),
+			}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(recorded.ReleaseNotes) != test.notes || !maps.Equal(recorded.RenamedSources, test.renamed) || len(recorded.PrivateSources) != 0 {
+				t.Errorf("notes = %+v, renamed = %v, private = %v", recorded.ReleaseNotes, recorded.RenamedSources, recorded.PrivateSources)
+			}
+			rehearsal, err := replay.Rehearse(t.Context(), recorded, policyWith(t, "[docker]", "[docker, pypi]"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if codes := rehearsal.Codes(); !slices.Equal(codes, test.codes) {
+				t.Errorf("codes = %v, want %v", codes, test.codes)
 			}
 		})
 	}

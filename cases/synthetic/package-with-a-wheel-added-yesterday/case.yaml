@@ -5,8 +5,8 @@ expect:
   reasons: [review-impossible, soaking]
   why: >-
     The release is three months old, but one of the wheels the lock file names was uploaded to it
-    yesterday. The soak counts from the latest upload among the named files. No release notes of
-    packages are collected yet, so a person looks as well.
+    yesterday. The soak counts from the latest upload among the named files. The policy
+    names no repository that publishes the releases of this package, so a person looks as well.
 as_of: 2026-06-01T12:00:00Z
 pull_request:
   repository: acme/depot

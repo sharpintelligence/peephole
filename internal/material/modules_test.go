@@ -236,7 +236,7 @@ func TestTheGoCommandFindsAModuleUnderTheSameTags(t *testing.T) {
 }
 
 func lib(path, from, to string) facts.Update {
-	return facts.Update{Datasource: facts.Go, Package: path, OldVersion: from, NewVersion: to, OldDigest: "h1:old", NewDigest: "h1:new", Files: []string{"go.mod", "go.sum"}}
+	return facts.Update{Datasource: facts.Go, Package: path, OldVersion: from, NewVersion: to, OldDigest: "h1:old", NewDigest: "h1:new", Files: []string{"go.mod", "go.sum"}, Release: facts.Release{Availability: facts.Available, RepositoryID: publisherNumber}}
 }
 
 func released(tags ...string) map[string]string {
@@ -508,28 +508,6 @@ func TestTheChecksumsOfModulesAreSearchedLikeAnyOtherFile(t *testing.T) {
 	web := image("quay.io/acme/web", "1.2.4", "1.2.5")
 	if found := collect(t, &fakeGitHub{archive: pack(t, files), files: changed, releases: map[string]string{"acme/web@v1.2.5": "five"}}, web); !strings.Contains(found.obstacles, "more lines than are shown (go.sum)") {
 		t.Errorf("without a module, obstacles %q", found.obstacles)
-	}
-}
-
-// TestAPackageOfPyPIHasNoNotes makes sure that nobody is asked where the
-// releases of a package are, and that the gap is worded for a package.
-func TestAPackageOfPyPIHasNoNotes(t *testing.T) {
-	t.Parallel()
-
-	gitHub := &fakeGitHub{releases: released("v3.4.0", "v3.4.1")}
-	update := facts.Update{
-		Datasource: facts.PyPI, Package: "acme-example-glob", OldVersion: "3.4.0", NewVersion: "3.4.1", NewDigest: "sha256:named", Files: []string{"uv.lock"},
-		LockedFiles: []string{"https://files.pythonhosted.org/packages/acme_example_glob-3.4.1-py3-none-any.whl"},
-	}
-	found := collect(t, gitHub, update)
-	if want := "the release notes: release notes of a package from pypi.org are not collected yet, so no reviewer can be asked about it (acme-example-glob 3.4.1)"; !strings.Contains(found.obstacles, want) || strings.Contains(found.obstacles, "image") {
-		t.Errorf("obstacles = %q, want %q", found.obstacles, want)
-	}
-	if last := found.decision.Reasons[len(found.decision.Reasons)-1]; last.Code != policy.ReviewImpossible || last.Outcome != policy.NeedsPerson {
-		t.Errorf("reason = %+v", last)
-	}
-	if len(gitHub.asked) > 0 {
-		t.Errorf("GitHub was asked about %q", gitHub.asked)
 	}
 }
 

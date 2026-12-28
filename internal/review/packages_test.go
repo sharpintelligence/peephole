@@ -27,7 +27,7 @@ func TestPromptsAboutPackagesSayNothingAboutOtherKinds(t *testing.T) {
 	}
 	wanted := map[review.Question][]string{
 		review.ShouldExist:     {"that pypi.org also lists", "these files name the package or"},
-		review.Migrations:      {"everybody who uses the package", "only names a package and its version is"},
+		review.Migrations:      {"no line of uv.lock, pyproject.toml or a list of requirements for pip is enough", "everybody who uses the package", "only names a package and its version is"},
 		review.BreakingChanges: {"uses the package?", "in the release notes of a package:", "a higher version of python", "what code found about the updates, numbered as in the update:\n- package 1: code asked pypi.org", "shows how the package is used"},
 		review.CompanionPins:   {"code has not searched for what an update of a package leaves behind", "another package of the same project"},
 	}
@@ -40,6 +40,7 @@ func TestPromptsAboutPackagesSayNothingAboutOtherKinds(t *testing.T) {
 		common := []string{
 			"code has already checked the following about this update", "every file that it names for a new version is one that pypi.org states for exactly that release",
 			", and the required checks of this commit passed. code has read none of the files.", "at or near the name of the package or its old version",
+			"lines that have only such a name are not shown",
 		}
 		for _, text := range append(common, wanted[question]...) {
 			if !strings.Contains(own, text) {
@@ -73,7 +74,7 @@ func TestPromptsAboutPackagesBesideOtherUpdates(t *testing.T) {
 
 	const (
 		files    = " and the versions and files of packages of pypi.org"
-		mentions = "for a package, the lines at or near its name or its old version are shown in the same way."
+		mentions = "for a package, the lines at or near its name or its old version are shown in the same way, also of uv.lock, although it changed."
 	)
 	image, action := facts.Update{Datasource: facts.Container, Package: "web"}, facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools"}
 	for name, test := range map[string]struct {

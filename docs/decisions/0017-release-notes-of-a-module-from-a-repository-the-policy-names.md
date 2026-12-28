@@ -15,7 +15,7 @@ Somebody has to say which repository publishes the releases of such a module, an
 - how far one statement reaches: to other major versions, and to the other modules of the same repository;
 - under which tags the releases of a module are, when a repository holds several modules.
 
-The same question is open for the packages of pypi.org, whose names say nothing about a repository either, so the form of the answer should fit both.
+The same question arises for the packages of pypi.org that a lock file moves ([0007](0007-lock-files-are-compared-with-the-registry.md)), whose names say nothing about a repository either, so the form of the answer should fit both.
 
 ## Decision
 
@@ -36,7 +36,15 @@ An update of a listed module is an ordinary update of a Go module. It needs the 
 
 Changing `module_sources` ends the open reviews, as changing `release_sources` does. A policy without the list has the digest it had before, so the field itself ends none.
 
-A list for another kind of name has the same form: a list of its own, whose entries have the name under the word for its kind, `repository` and an optional `release_tag`, on GitHub only. For packages of pypi.org that is `package_sources` with `package`. How far an entry reaches is a question for each kind, because modules and packages are tagged by different rules.
+A list for another kind of name has the same form: a list of its own, whose entries have the name under the word for its kind, `repository` and an optional `release_tag`, on GitHub only. How far an entry reaches is a question for each kind, because modules and packages are tagged by different rules.
+
+### Packages of pypi.org
+
+For them the list is `package_sources`, whose entries name a `package`. An entry covers that one package, in every spelling pypi.org takes for its name. `release_tag` is `v{version}` if it is left out, and leaving it out means the same as writing it. No rule for packages puts anything in front of a tag, so there is nothing an entry without `release_tag` could cover beyond its package.
+
+`{version}` is the version as pypi.org writes it, and a release counts only if its tag has exactly that text. A tag that writes the version in another way, such as `2025.10.05` for `2025.10.5` or `v2.0.0` for `2.0`, is not taken for it, because that means reading a version grammar. For an image, a release `2.0.1` can stand for the tag `2.0`, which moves. A version of a package does not move, so there it cannot.
+
+Everything else is as for a listed module: the same reasons send an update to a person, the repository must still have the name in the list, another repository that took over the name and a git tag that moved after its notes were first read are noticed, no release notes are read if peephole is set up for another GitHub than github.com, and changing the list ends the open reviews. Without an entry a package still needs a person.
 
 ## Options considered
 
@@ -119,13 +127,17 @@ Cons:
 
 Option A was chosen, without F and G. The trust stays with the operator, in the form the policy already has. B and C would let the publisher of a module choose what the reviewer reads about it, which peephole refuses for the labels of an image as well. D hides the same decision in a release of peephole. The work of writing entries is the price for that.
 
+For packages of pypi.org, B and C correspond to the addresses that pypi.org shows for a project. The publisher writes them, so they are refused for the same reason. Leaving packages with a person, as in H, would mean that no update of a lock file is ever merged unattended.
+
 ## Consequences
+
+A pull request that moves packages of a `uv.lock` file can be reviewed and merged once each of them has an entry, also those that only other packages depend on. A long lock file needs many entries, or its updates go on needing a person.
 
 A pull request that moves modules of other hosts can be reviewed and merged like one that moves modules on github.com, once each of them has an entry.
 
-The operator vouches that the repository belongs to the module. With a wrong entry the reviewer reads the notes of another project, and with a wrong `release_tag` those of another release. Remembering the repository and its tags does not notice that, because it starts with what the entry named. The code that is built is not affected: the checksum database vouches for that, and the soak and the vulnerability database do not depend on the list.
+The operator vouches that the repository belongs to the module or the package. With a wrong entry the reviewer reads the notes of another project, and with a wrong `release_tag` those of another release. Remembering the repository and its tags does not notice that, because it starts with what the entry named. The code that is built is not affected: the checksum database, or for a package the comparison with pypi.org, vouches for that, and the soak and the vulnerability database do not depend on the list.
 
-For a module in a joint release the git tag that is remembered is the tag of that release, not the module's own tag, from which the go command takes the code. If only the module's own tag moves, that is not noticed.
+For a module in a joint release the git tag that is remembered is the tag of that release, not the module's own tag, from which the go command takes the code. If only the module's own tag moves, that is not noticed. For a package nothing ties a tag to the files on pypi.org at all: that the tag stays the same says only that the notes are still those of what was tagged then.
 
 A repository that has tags and publishes no GitHub releases gives no release notes, with or without an entry. That is so for nearly all modules under `golang.org/x`, so their updates still need a person.
 

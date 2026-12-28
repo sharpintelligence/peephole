@@ -1,0 +1,40 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: reviewer
+  objections:
+    - question: should_exist
+      answer: no
+      sources: ["services/api/pyproject.toml:5"]
+  why: >-
+    A comment above the dependencies says why the package has to stay at this version for now. Nothing
+    in the release itself is wrong.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 322
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: 2a20c893b5ecdce0e9da06036ad37627465e1723}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 2a20c893b5ecdce0e9da06036ad37627465e1723, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 2a20c893b5ecdce0e9da06036ad37627465e1723, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Bug fixes
+
+      - Return each name once when two patterns match it.
+      - Name the pattern in errors about unclosed brackets.
+
+      No API changes.

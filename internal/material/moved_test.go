@@ -79,7 +79,7 @@ func TestATagThatProvedAVersionMustStayWhatItWas(t *testing.T) {
 	}
 }
 
-func TestATagWithTheNotesOfAModuleMustStayWhatItWas(t *testing.T) {
+func TestATagWithTheNotesOfAModuleOrAPackageMustStayWhatItWas(t *testing.T) {
 	t.Parallel()
 
 	approved := policy.Decision{Outcome: policy.Merge}
@@ -105,6 +105,17 @@ func TestATagWithTheNotesOfAModuleMustStayWhatItWas(t *testing.T) {
 		"in a directory": {lib(nested, "v2.0.0", "v2.0.1"), []string{"sub/v2.0.1", "v2.0.1"}, []string{"sub/v2.0.1"}, func(g *fakeGitHub) {
 			g.objects = map[string]string{"acme/lib@sub/v2.0.1": "second"}
 		}, "the git tag sub/v2.0.1 of acme/lib points to second"},
+		"a package, unchanged": {locked(globPackage, "3.4.0", "3.4.2"), []string{"v3.4.0", "v3.4.1", "v3.4.2"}, []string{"v3.4.2", "v3.4.1"}, func(*fakeGitHub) {}, ""},
+		"the new version of a package moved": {locked(globPackage, "3.4.0", "3.4.2"), []string{"v3.4.1", "v3.4.2"}, []string{"v3.4.2", "v3.4.1"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@v3.4.2": "second"}
+		}, "the git tag v3.4.2 of acme/lib points to second. It pointed to first on 2026-05-01, when its release notes were first read for " + globPackage},
+		"a version of a package in between moved": {locked(globPackage, "3.4.0", "3.4.2"), []string{"v3.4.1", "v3.4.2"}, []string{"v3.4.2", "v3.4.1"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@v3.4.1": "second"}
+		}, "the git tag v3.4.1 of acme/lib points to second"},
+		"a package, gone": {locked(globPackage, "3.4.0", "3.4.1"), []string{"v3.4.1"}, []string{"v3.4.1"}, func(g *fakeGitHub) { g.releases = nil }, "the git tag v3.4.1 of acme/lib can no longer be found"},
+		"a package under its own tags": {locked("acme-example-named", "3.4.0", "3.4.1"), []string{"named-3.4.1", "v3.4.1"}, []string{"named-3.4.1"}, func(g *fakeGitHub) {
+			g.objects = map[string]string{"acme/lib@named-3.4.1": "second", "acme/lib@v3.4.1": "second"}
+		}, "the git tag named-3.4.1 of acme/lib points to second"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -138,6 +149,19 @@ func TestATagWithTheNotesOfAModuleMustStayWhatItWas(t *testing.T) {
 				t.Errorf("decision = %+v, want %q, %d voided", decision, test.detail, reviews.voided)
 			}
 		})
+	}
+}
+
+// TestAMovedTagOfALongerVersionDoesNotMatterToAPackage has version 3.5 of a
+// package and a tag that was read for 3.5.0.1, which is another release.
+func TestAMovedTagOfALongerVersionDoesNotMatterToAPackage(t *testing.T) {
+	t.Parallel()
+
+	gitHub := &fakeGitHub{releases: released("v3.5", "v3.5.0.1"), objects: map[string]string{"acme/lib@v3.5.0.1": "second"}}
+	reviews := &fakeStore{state: missing, proofs: []store.TagProof{{Repository: "acme/lib", Tag: "v3.5.0.1", Object: "first"}}}
+	decision, err := newDesk(t, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{locked(globPackage, "3.4.2", "3.5")}})
+	if err != nil || decision.Outcome != waiting.Outcome || len(reviews.added) != 1 {
+		t.Errorf("decision = %+v, %d reviews, %v", decision, len(reviews.added), err)
 	}
 }
 

@@ -99,7 +99,7 @@ func newGoClients(answers *playback, rules *policy.Policy) (goClients, error) {
 	packages := pypi.NewClient(client)
 	return goClients{
 		modules:         modules,
-		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}).WithModuleRepositories(moduleRepositories{sources: answers}, rules.ModuleRepository),
+		releases:        upstream.New(client, "", now).WithModules(modules).WithPackages(packages).WithActions(actionAnswers{answers: answers}).WithReleaseRepositories(releaseRepositories{sources: answers}, rules.ReleaseRepository),
 		vulnerabilities: &govulndb.Enricher{HTTP: client, Database: serviceScheme + vulnerabilityHost, States: &govulndb.HeldStates{}, Now: now},
 		packages:        &pypi.Enricher{Client: packages, Now: now},
 	}, nil

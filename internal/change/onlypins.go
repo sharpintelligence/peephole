@@ -25,11 +25,26 @@ const (
 // versions are used. No line of them says how a module is used.
 var moduleLists = []string{"go.mod", "go.sum", "go.work", "go.work.sum"}
 
+// packageLists are the files in which a Python project keeps which packages and
+// versions it uses, beside those of pip, which pipList finds. No line of them counts as saying how a
+// package is used, although pyproject.toml can have settings too.
+var packageLists = []string{"uv.lock", "pyproject.toml"}
+
+var pythonSourceExtensions = []string{".py", ".pyi"}
+
+const importedName = `[\pL_][\pL\pN_]*(?:\s+as\s+[\pL_][\pL\pN_]*)?`
+
 // labelKeys name a step without saying what it does.
 var labelKeys = []string{nameKey, "id"}
 
 var (
-	anyFrom = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
+	// pipList matches the path of a list for pip: a text with requirements or
+	// constraints in its name, or one below a directory named requirements.
+	pipList = regexp.MustCompile(`(?i)(?:(?:requirements|constraints)[^/]*|(?:^|/)requirements/.*)\.(?:txt|in)$`)
+	// pythonImport is a line of Python that begins an import, or one that has
+	// nothing but names, as inside the brackets of an import.
+	pythonImport = regexp.MustCompile(`^(?:import\s.*|from\s+\S+\s+import(?:[\s(*].*)?|from\s+\S+\s*\\|` + importedName + `(?:\s*,\s*` + importedName + `)*\s*,?\s*(?:\)|\\)?\s*(?:#.*)?)$`)
+	anyFrom      = regexp.MustCompile(`(?i)^\s*FROM(\s+--platform=\S+)?\s+\S+(\s+AS\s+\S+)?\s*$`)
 	// versionComment is a comment that repeats the version or talks to the update bot.
 	versionComment = regexp.MustCompile(`^#\s*(?:v?\d\S*|renovate:.*)$`)
 	// miseVersion is a header of mise.toml, or a line that gives one key a
@@ -63,11 +78,21 @@ func OnlyPins(line string) bool {
 // whose value stands on other lines, and a line that gives one key nothing but
 // a version, as the input does that carries the version of a tool. For a Go module it is every line of
 // go.mod, go.sum, go.work, go.work.sum and vendor/modules.txt, and a line of
-// Go that only imports a package. For mise it is every line of mise.lock, and a
-// line of mise.toml that is a header or gives one key a version or a number. One
-// line does not show its table, so that counts for every key and not only for tools.
+// Go that only imports a package. For a package of pypi.org it is every line of
+// uv.lock, of pyproject.toml and of a list for pip, and a line of Python that
+// imports something. For mise it is every line of mise.lock, and a line of
+// mise.toml that is a header or gives one key a version or a number. One line
+// does not show its table, so that counts for every key and not only for tools.
 func SaysNothing(filePath, line string) bool {
-	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line) || onlyNamesTools(filePath, line)
+	return OnlyPins(line) || IsWorkflow(filePath) && (onlyLabels(line) || onlyAVersion(line)) || onlyNamesModules(filePath, line) || onlyNamesPackages(filePath, line) || onlyNamesTools(filePath, line)
+}
+
+func onlyNamesPackages(filePath, line string) bool {
+	name := path.Base(filePath)
+	if slices.Contains(packageLists, name) || pipList.MatchString(filePath) {
+		return true
+	}
+	return slices.Contains(pythonSourceExtensions, path.Ext(name)) && pythonImport.MatchString(strings.TrimSpace(line))
 }
 
 // onlyAVersion reports whether a line is one key with a version and nothing

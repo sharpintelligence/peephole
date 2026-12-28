@@ -14,7 +14,7 @@ A changelog file has no fixed form. It holds every version at once, people edit 
 - what happens when the file does not say it plainly;
 - whether the file and the releases of a repository can be used together.
 
-The files of the two projects at their tags show how much of this is common. In pgx every version adds one run of lines on top. In xz a third of the versions do that, and only some of these lines name their version. The other versions of xz also change or remove lines elsewhere in the file, or do not touch it.
+The files of the two projects at their tags show how much of this is common. In pgx every version that was looked at adds one run of lines on top. Of nine versions of xz four add one run of lines, and two of these runs name their version. The other versions also change or remove lines elsewhere in the file, or do not touch it.
 
 ## Decision
 

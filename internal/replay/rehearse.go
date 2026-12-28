@@ -59,8 +59,9 @@ func Rehearse(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehea
 // RehearseUnderAnotherPolicy is Rehearse for a policy that names other
 // release sources than the one the case was recorded with. Recorded release
 // notes and renamed sources that nothing asks for are then no error, unless
-// their repository is the source of an update under this policy. Unused lists
-// the notes.
+// their repository is the source of an update under this policy, and neither
+// are changelog files, unless this policy names them for an update. Unused
+// lists the notes.
 func RehearseUnderAnotherPolicy(ctx context.Context, recorded *Case, rules *policy.Policy) (*Rehearsal, error) {
 	return rehearse(ctx, recorded, rules, true)
 }

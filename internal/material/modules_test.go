@@ -115,7 +115,7 @@ func TestVersionsOfAModuleThatHaveNoReleaseOfTheirOwn(t *testing.T) {
 }
 
 // repositoryOfModules is a git repository with a module at its root and some
-// below, as the go command finds it under a name on github.com.
+// below, as the go command finds it under the path of its root.
 type repositoryOfModules struct {
 	directory string
 	settings  string
@@ -157,7 +157,9 @@ func (r repositoryOfModules) versions(t *testing.T, path string) []string {
 	return fields[1:]
 }
 
-func newRepositoryOfModules(t *testing.T, name string, modules map[string]string, tags []string) repositoryOfModules {
+// newRepositoryOfModules has the go command find a repository at the address
+// that stands for its root.
+func newRepositoryOfModules(t *testing.T, address string, modules map[string]string, tags []string) repositoryOfModules {
 	t.Helper()
 	made := repositoryOfModules{directory: t.TempDir(), settings: filepath.Join(t.TempDir(), "gitconfig"), cache: t.TempDir()}
 	for directory, path := range modules {
@@ -176,7 +178,7 @@ func newRepositoryOfModules(t *testing.T, name string, modules map[string]string
 	for _, tag := range tags {
 		made.git(t, "tag", tag)
 	}
-	settings := fmt.Sprintf("[url \"file://%s\"]\n\tinsteadOf = https://github.com/%s\n", filepath.ToSlash(made.directory), name)
+	settings := fmt.Sprintf("[url \"file://%s\"]\n\tinsteadOf = https://%s\n", filepath.ToSlash(made.directory), address)
 	if err := os.WriteFile(made.settings, []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -185,38 +187,51 @@ func newRepositoryOfModules(t *testing.T, name string, modules map[string]string
 
 // TestTheGoCommandFindsAModuleUnderTheSameTags lets the go command say which
 // tags of a repository are versions of each module in it. The tags that are
-// read for release notes must be exactly those.
+// read for release notes must be exactly those. A path that ends in .git before
+// the directory tells the go command itself where the repository is, on any host.
 func TestTheGoCommandFindsAModuleUnderTheSameTags(t *testing.T) {
 	t.Parallel()
 
-	modules := map[string]string{
-		".": "github.com/acme/lib", "sub": "github.com/acme/lib/sub", "sub/v2": "github.com/acme/lib/sub/v2", "sub/extra": "github.com/acme/lib/sub/extra", "other": "github.com/acme/lib/other",
+	elsewhere, err := policy.Parse([]byte("version: 1\nupdate_bot: {id: 1, login: bot}\nmodule_sources: [{module: go.example.org/lib.git, repository: acme/lib}]\n"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	tags := []string{"v1.2.3", "v1.3.0", "sub/v1.4.0", "sub/v2.0.1", "sub/extra/v1.5.0", "other/v1.6.0", "othersub/v1.7.0", "subv1.8.0", "sub/1.9.0", "lib/v1.10.0", "1.11.0"}
-	repository := newRepositoryOfModules(t, "acme/lib", modules, tags)
-	listed := strings.Fields(repository.git(t, "tag", "--list"))
-	for _, path := range modules {
-		t.Run(path, func(t *testing.T) {
-			t.Parallel()
+	for _, test := range []struct {
+		root, address string
+		sourceOf      func(string) (policy.ReleaseSource, bool)
+	}{
+		{"github.com/acme/lib", "github.com/acme/lib", material.ModuleSource},
+		{"go.example.org/lib.git", "go.example.org/lib", elsewhere.ModuleSource},
+	} {
+		modules := map[string]string{
+			".": test.root, "sub": test.root + "/sub", "sub/v2": test.root + "/sub/v2", "sub/extra": test.root + "/sub/extra", "other": test.root + "/other",
+		}
+		repository := newRepositoryOfModules(t, test.address, modules, tags)
+		listed := strings.Fields(repository.git(t, "tag", "--list"))
+		for _, path := range modules {
+			t.Run(path, func(t *testing.T) {
+				t.Parallel()
 
-			source, known := material.ModuleSource(path)
-			if !known || source.Repository != "acme/lib" {
-				t.Fatalf("source = %+v, %t", source, known)
-			}
-			_, major, _ := module.SplitPathVersion(path)
-			var read []string
-			for _, tag := range listed {
-				if found, plain := source.VersionOfRelease(tag); plain && module.CheckPathMajor("v"+found, major) == nil {
-					read = append(read, "v"+found)
+				source, known := test.sourceOf(path)
+				if !known || source.Repository != "acme/lib" {
+					t.Fatalf("source = %+v, %t", source, known)
 				}
-			}
-			want := repository.versions(t, path)
-			slices.Sort(read)
-			slices.Sort(want)
-			if len(want) == 0 || !slices.Equal(read, want) {
-				t.Errorf("read the versions %q, the go command finds %q", read, want)
-			}
-		})
+				_, major, _ := module.SplitPathVersion(path)
+				var read []string
+				for _, tag := range listed {
+					if found, plain := source.VersionOfRelease(tag); plain && module.CheckPathMajor("v"+found, major) == nil {
+						read = append(read, "v"+found)
+					}
+				}
+				want := repository.versions(t, path)
+				slices.Sort(read)
+				slices.Sort(want)
+				if len(want) == 0 || !slices.Equal(read, want) {
+					t.Errorf("read the versions %q, the go command finds %q", read, want)
+				}
+			})
+		}
 	}
 }
 
@@ -240,10 +255,10 @@ func versionsOf(notes []review.ReleaseNote) string {
 	return strings.Join(versions, " ")
 }
 
-func TestNotesOfAModuleComeFromTheRepositoryItsPathNames(t *testing.T) {
+func TestNotesOfAModuleComeFromTheRepositoryItsPathOrThePolicyNames(t *testing.T) {
 	t.Parallel()
 
-	everywhere := released("v1.2.3", "v1.2.4", "v1.2.5", "v1.3.0", "v2.0.0", "v5.1.0", "v5.2.0", "sub/v1.2.4", "sub/v1.2.5", "sub/v2.1.0", "other/v1.2.5", "othersub/v1.2.5")
+	everywhere := released("release-1.2.3", "release-1.2.4", "release-1.2.5", "v1.2.3", "v1.2.4", "v1.2.5", "v1.3.0", "v2.0.0", "v5.1.0", "v5.2.0", "sub/v1.2.4", "sub/v1.2.5", "sub/v2.1.0", "other/v1.2.5", "othersub/v1.2.5")
 	for name, test := range map[string]struct {
 		update facts.Update
 		want   string
@@ -252,6 +267,11 @@ func TestNotesOfAModuleComeFromTheRepositoryItsPathNames(t *testing.T) {
 		"a major version in the path":     {lib("github.com/acme/lib/v5", "v5.1.0", "v5.2.0"), "v5.2.0"},
 		"a module in a directory":         {lib("github.com/acme/lib/sub", "v1.2.3", "v1.2.5"), "sub/v1.2.5 sub/v1.2.4"},
 		"a major version in a directory":  {lib("github.com/acme/lib/sub/v2", "v2.0.0", "v2.1.0"), "sub/v2.1.0"},
+		"another host":                    {lib("go.acme.example/lib", "v1.2.3", "v1.2.5"), "v1.2.5 v1.2.4"},
+		"another host, a major version":   {lib("go.acme.example/lib/v5", "v5.1.0", "v5.2.0"), "v5.2.0"},
+		"another host, a directory":       {lib("go.acme.example/lib/sub/v2", "v2.0.0", "v2.1.0"), "sub/v2.1.0"},
+		"released with the root":          {lib("go.acme.example/lib/joint", "v1.2.3", "v1.2.5"), "v1.2.5 v1.2.4"},
+		"under tags the policy gives":     {lib("go.acme.example/named", "v1.2.3", "v1.2.5"), "release-1.2.5 release-1.2.4"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -277,6 +297,7 @@ func TestNotesOfAModuleThatCannotBeComplete(t *testing.T) {
 		pseudo    = "v1.2.4-0.20260101000000-abcdefabcdef"
 	)
 	root := func(from, to string) facts.Update { return lib("github.com/acme/lib", from, to) }
+	mapped := func(from, to string) facts.Update { return lib("go.acme.example/lib", from, to) }
 	good := released("v1.2.3", "v1.2.4", "v1.2.5")
 	many := map[string]string{}
 	for patch := range 20 {
@@ -292,6 +313,18 @@ func TestNotesOfAModuleThatCannotBeComplete(t *testing.T) {
 		"a host that forwards":          {lib("gopkg.in/yaml.v3", "v3.0.1", "v3.0.2"), &fakeGitHub{releases: good}, elsewhere, false},
 		"a host that looks like GitHub": {lib("github.com.evil.example/acme/lib", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, elsewhere, false},
 		"only an owner":                 {lib("github.com/acme", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, elsewhere, false},
+		"beside a name in the policy":   {lib("go.acme.example/library", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, elsewhere, false},
+		"below a module with its tags":  {lib("go.acme.example/named/sub", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, "module_sources names no repository for it", false},
+		"named, tags without releases":  {mapped("v1.2.4", "v1.2.5"), &fakeGitHub{extra: []string{"acme/lib@v1.2.4", "acme/lib@v1.2.5"}}, "no release for the new version", true},
+		"named, one without a release":  {mapped("v1.2.3", "v1.2.5"), &fakeGitHub{releases: released("v1.2.5"), extra: []string{"acme/lib@v1.2.4"}}, "has a tag and no release (go.acme.example/lib 1.2.4)", true},
+		"named, only root releases":     {lib("go.acme.example/lib/sub", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, "no release for the new version", true},
+		"named, other tags":             {lib("go.acme.example/named", "v1.2.3", "v1.2.5"), &fakeGitHub{releases: good}, "no release for the new version", true},
+		"named, pre-release":            {mapped("v1.2.3", "v1.2.5-rc.1"), &fakeGitHub{releases: good}, noRelease, true},
+		"named, version without a tag":  {mapped("v1.2.3", pseudo), &fakeGitHub{releases: good}, noRelease, true},
+		"named, renamed":                {mapped("v1.2.3", "v1.2.5"), &fakeGitHub{releases: good, renamed: map[string]string{"acme/lib": "later/lib"}}, "has another name today", true},
+		"named, private":                {mapped("v1.2.3", "v1.2.5"), &fakeGitHub{releases: good, private: map[string]bool{"acme/lib": true}}, "the repository of the module is not public", true},
+		"named, gone":                   {mapped("v1.2.3", "v1.2.5"), &fakeGitHub{releases: good, failures: map[string]error{"public": fmt.Errorf("gone: %w", github.ErrNotFound)}}, "the repository of the module is not public", true},
+		"named, too many releases":      {mapped("v1.2.1", "v1.2.19"), &fakeGitHub{releases: many}, "too many releases", true},
 		"new pre-release":               {root("v1.2.3", "v1.2.5-rc.1"), &fakeGitHub{releases: good}, noRelease, true},
 		"old pre-release":               {root("v1.2.3-rc.1", "v1.2.5"), &fakeGitHub{releases: good}, noRelease, true},
 		"new version without a tag":     {root("v1.2.3", pseudo), &fakeGitHub{releases: good}, noRelease, true},
@@ -335,12 +368,19 @@ func TestNotesOfAModuleAreReadOnlyFromGitHubItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updates := []facts.Update{lib("github.com/acme/lib", "v1.2.4", "v1.2.5")}
-	snapshot := facts.Snapshot{Updates: updates, Advisories: plainScan(updates)}
+	const refusal = "the release notes: release notes of a module are read only from github.com itself, and peephole is set up for another GitHub "
 	for _, test := range []struct {
+		path      string
 		gitHubCom bool
 		want      string
-	}{{true, ""}, {false, "the release notes: release notes of a module are read only from github.com itself, and peephole is set up for another GitHub (github.com/acme/lib v1.2.5)"}} {
+	}{
+		{"github.com/acme/lib", true, ""},
+		{"github.com/acme/lib", false, refusal + "(github.com/acme/lib v1.2.5)"},
+		{"go.acme.example/lib", true, ""},
+		{"go.acme.example/lib", false, refusal + "(go.acme.example/lib v1.2.5)"},
+	} {
+		updates := []facts.Update{lib(test.path, "v1.2.4", "v1.2.5")}
+		snapshot := facts.Snapshot{Updates: updates, Advisories: plainScan(updates)}
 		gitHub := &fakeGitHub{releases: released("v1.2.4", "v1.2.5"), archive: pack(t, nil)}
 		reviews := &fakeStore{state: missing}
 		desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: test.gitHubCom}
@@ -353,7 +393,7 @@ func TestNotesOfAModuleAreReadOnlyFromGitHubItself(t *testing.T) {
 			details = append(details, obstacle.Detail)
 		}
 		if got := strings.Join(details, "\n"); got != test.want || (decision.Outcome == policy.NeedsPerson) == test.gitHubCom || (len(gitHub.asked) > 0) != test.gitHubCom {
-			t.Errorf("on github.com %t: obstacles %q, outcome %q, asked about %q", test.gitHubCom, got, decision.Outcome, gitHub.asked)
+			t.Errorf("%s, on github.com %t: obstacles %q, outcome %q, asked about %q", test.path, test.gitHubCom, got, decision.Outcome, gitHub.asked)
 		}
 	}
 }

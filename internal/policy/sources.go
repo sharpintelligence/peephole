@@ -157,16 +157,19 @@ func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
 	return ReleaseSource{}, false
 }
 
-// ReleaseSourcesDigest identifies the list of sources and the list of inputs
-// that name the version of a tool, so that reviews made with other lists can be
-// told apart. A policy without such inputs has the digest of its sources alone.
+// ReleaseSourcesDigest identifies the lists that name the sources of images,
+// of the tools that actions install and of Go modules, so that reviews made with
+// other lists can be told apart. A list that a policy does not have leaves its
+// digest as it was before peephole knew that list. A release_tag that is left
+// out of an entry for a module is not the same as v{version} written out.
 func (p *Policy) ReleaseSourcesDigest() (string, error) {
 	var lists any = p.ReleaseSources
-	if tools := p.Tools(); len(tools) > 0 {
+	if tools := p.Tools(); len(tools)+len(p.ModuleSources) > 0 {
 		lists = struct {
 			ReleaseSources []ReleaseSource `json:"release_sources"`
 			ToolInputs     []ToolInput     `json:"tool_inputs"`
-		}{p.ReleaseSources, tools}
+			ModuleSources  []ModuleSource  `json:"module_sources,omitempty"`
+		}{p.ReleaseSources, tools, p.ModuleSources}
 	}
 	encoded, err := json.Marshal(lists)
 	if err != nil {

@@ -77,6 +77,7 @@ func (p *publishers) Release(_ context.Context, _, upstream, tag string) (github
 func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 	t.Parallel()
 
+	const sources = "\nmodule_sources: [{module: go.example.org/lib, repository: acme/lib}]\n"
 	for name, test := range map[string]struct {
 		module  string
 		outcome policy.Outcome
@@ -87,16 +88,17 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 	}{
 		"on GitHub with a release": {"github.com/acme/lib", policy.Hold, "verdict-missing", 1, 1, ""},
 		"on another host":          {"golang.org/x/lib", policy.NeedsPerson, "review-impossible verdict-missing", 0, 0, "the module is not on github.com"},
+		"on another host, named":   {"go.example.org/lib", policy.Hold, "verdict-missing", 1, 1, ""},
 		"without a release":        {"github.com/acme/quiet", policy.NeedsPerson, "review-impossible verdict-missing", 0, 1, "no release for the new version"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			f, modules := withModules(t, modulePolicy)
+			f, modules := withModules(t, modulePolicy+sources)
 			modules.result.Updates[0].Package = test.module
 			database := f.options.Store.(*store.Store)
-			sources := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
-			f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
+			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 			f.soaked(t)
 			if err := controller.New(f.options).Poll(t.Context()); err != nil {
 				t.Fatal(err)
@@ -105,8 +107,8 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 				t.Errorf("decision = %+v", got)
 			}
 			offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
-			if err != nil || len(offers) != test.offered || len(sources.asked) != test.asked {
-				t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
+			if err != nil || len(offers) != test.offered || len(upstream.asked) != test.asked {
+				t.Errorf("%d offers, %v, asked about %q", len(offers), err, upstream.asked)
 			}
 			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
 				t.Errorf("the comment does not say %q: %s", test.comment, text)

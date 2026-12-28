@@ -20,20 +20,21 @@ import (
 )
 
 const (
-	moduleCase     = "module-patch"
-	replacedCase   = "module-replaced-within-hours"
-	vulnerableCase = "module-with-a-new-vulnerability"
-	unbuiltCase    = "module-raises-a-module-that-is-not-built"
-	quill          = "github.com/acme-example/quill"
-	quillFiles     = "go/proxy/" + quill + "/@v/"
-	otherHashes    = quill + " v1.4.1 h1:" + oneHash + "\n" + quill + " v1.4.1/go.mod h1:" + oneHash + "\n"
-	oneHash        = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	stateOfTheData = "go/vulnerabilities/index/db.json"
-	listOfModules  = "go/vulnerabilities/index/modules.json"
-	knownEntry     = "go/vulnerabilities/ID/GO-0000-0002.json"
-	afterTheCase   = "2026-05-21T00:00:00Z"
-	latestOfQuill  = "go/proxy/" + quill + "/@latest"
-	latestIsTheNew = `{"Version": "v1.4.3", "Time": "2026-05-01T09:30:00Z"}`
+	moduleCase       = "module-patch"
+	replacedCase     = "module-replaced-within-hours"
+	vulnerableCase   = "module-with-a-new-vulnerability"
+	unbuiltCase      = "module-raises-a-module-that-is-not-built"
+	mappedModuleCase = "module-on-another-host-the-policy-names"
+	quill            = "github.com/acme-example/quill"
+	quillFiles       = "go/proxy/" + quill + "/@v/"
+	otherHashes      = quill + " v1.4.1 h1:" + oneHash + "\n" + quill + " v1.4.1/go.mod h1:" + oneHash + "\n"
+	oneHash          = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	stateOfTheData   = "go/vulnerabilities/index/db.json"
+	listOfModules    = "go/vulnerabilities/index/modules.json"
+	knownEntry       = "go/vulnerabilities/ID/GO-0000-0002.json"
+	afterTheCase     = "2026-05-21T00:00:00Z"
+	latestOfQuill    = "go/proxy/" + quill + "/@latest"
+	latestIsTheNew   = `{"Version": "v1.4.3", "Time": "2026-05-01T09:30:00Z"}`
 )
 
 var (

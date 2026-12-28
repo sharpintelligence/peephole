@@ -27,6 +27,7 @@ const (
 	toolCompared     = "tool %d: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before; it read no file, and it did not check what the action downloads"
 	toolManaged      = "tool %d: mise.toml names its version, and mise.lock an address and a checksum for %d platforms"
 	toolLocked       = "tool %d: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of mise.lock with those files as GitHub lists them; it read no file, and it did not check whether this repository installs with mise.lock"
+	toolLockedPassed = toolLocked + ", and it did not check what the action downloads"
 	toolAdvisories   = "tool %d: of the advisories that its repository publishes about itself, the update fixes %d and keeps %d; a repository that publishes none says nothing about the tool"
 	toolDatabases    = "tool %d: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes %d and keeps %d; a repository or a package without any says nothing about the tool"
 )
@@ -126,20 +127,29 @@ func idsOf(advisories []facts.Advisory) []string {
 // input, of the action and of the advisories come from the policy, the
 // repository and the publisher of the tool.
 func addToolContents(material *review.Material, number int, update facts.Update, report *facts.AdvisoryReport) {
-	var places []string
-	placed, compared := toolPlaces, toolCompared
-	if update.Tool.Managed() {
-		placed, compared = toolManaged, toolLocked
-		for _, artifact := range update.LockedArtifacts {
-			places = append(places, artifact.Platform)
+	add := func(text string, names []string) {
+		material.Contents = append(material.Contents, review.Content{Text: text, Names: names, Total: len(names)})
+	}
+	compared := toolCompared
+	if update.Tool.Passed() {
+		var places []string
+		for _, use := range update.Uses {
+			places = append(places, fmt.Sprintf("%s as %s of %s", use.Place(), update.Tool.Input, update.Tool.Action))
 		}
+		add(fmt.Sprintf(toolPlaces, number, len(places)), places)
 	}
-	for _, use := range update.Uses {
-		places = append(places, fmt.Sprintf("%s as %s of %s", use.Place(), update.Tool.Input, update.Tool.Action))
+	if update.Tool.Managed() {
+		compared = toolLocked
+		if update.Tool.Passed() {
+			compared = toolLockedPassed
+		}
+		var platforms []string
+		for _, artifact := range update.LockedArtifacts {
+			platforms = append(platforms, artifact.Platform)
+		}
+		add(fmt.Sprintf(toolManaged, number, len(platforms)), platforms)
 	}
-	material.Contents = append(material.Contents,
-		review.Content{Text: fmt.Sprintf(placed, number, len(places)), Names: places, Total: len(places)},
-		review.Content{Text: fmt.Sprintf(compared, number), Names: []string{update.Tool.Tag(update.NewVersion)}, Total: 1})
+	add(fmt.Sprintf(compared, number), []string{update.Tool.Tag(update.NewVersion)})
 	scan, scanned := report.For(update)
 	if !scanned || scan.Unscanned != "" {
 		return
@@ -148,7 +158,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	for _, entry := range update.Tool.AdvisoryPackages {
 		text, packages = toolDatabases, append(packages, entry.String())
 	}
-	material.Contents = append(material.Contents, review.Content{Text: fmt.Sprintf(text, number, len(scan.Fixed), len(scan.Unchanged)), Names: packages, Total: len(packages)})
+	add(fmt.Sprintf(text, number, len(scan.Fixed), len(scan.Unchanged)), packages)
 	material.Contents = append(material.Contents, listed("tool", number, scan)...)
 }
 

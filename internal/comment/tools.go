@@ -15,16 +15,21 @@ func ofTool(scan facts.UpdateAdvisories) bool {
 	return scan.Update.Datasource == facts.GitHubReleases
 }
 
-// passedTo names the input that carries the version of a tool, or its name in
-// mise.toml.
+// passedTo names the input that carries the version of a tool, its name in
+// mise.toml, or both.
 func passedTo(update facts.Update) string {
 	if update.Tool == nil {
 		return ""
 	}
-	if update.Tool.Managed() {
-		return fmt.Sprintf(", which is %s in %s,", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig)
+	input := fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
+	if !update.Tool.Managed() {
+		return input
 	}
-	return fmt.Sprintf(" passed to %s as %s", safetext.Code(update.Tool.Action, nameLimit), safetext.Code(update.Tool.Input, nameLimit))
+	name := fmt.Sprintf(", which is %s in %s", safetext.Code(update.Tool.Name, nameLimit), facts.MiseConfig)
+	if update.Tool.Passed() {
+		name += " and is" + input
+	}
+	return name + ","
 }
 
 const (
@@ -37,37 +42,44 @@ const (
 )
 
 // renderTools says what was compared for the version of a tool, and what was
-// not: nobody looked at what an action downloads or what is in the files.
+// not: nobody looked at what an action downloads or what is in the files. A
+// tool that is passed to an action and stands in mise.toml is in both lists.
 func renderTools(updates []facts.Update) string {
 	var passed, managed []facts.Update
 	for _, update := range updates {
-		switch {
-		case update.Tool == nil:
-		case update.Tool.Managed():
-			managed = append(managed, update)
-		default:
+		if update.Tool == nil {
+			continue
+		}
+		if update.Tool.Passed() {
 			passed = append(passed, update)
 		}
+		if update.Tool.Managed() {
+			managed = append(managed, update)
+		}
 	}
-	return listTools(passedTools, passed) + listTools(managedTools, managed)
+	return listTools(passedTools, passed, placesOfInput) + listTools(managedTools, managed, platformsLocked)
 }
 
-func listTools(heading string, updates []facts.Update) string {
+func placesOfInput(update facts.Update) string {
+	var places []string
+	for _, use := range update.Uses {
+		places = append(places, safetext.Code(use.Place(), nameLimit))
+	}
+	return "at " + listSome(places)
+}
+
+func platformsLocked(update facts.Update) string {
+	return fmt.Sprintf("for %d platforms of %s", len(update.LockedArtifacts), facts.MiseLock)
+}
+
+func listTools(heading string, updates []facts.Update, where func(facts.Update) string) string {
 	if len(updates) == 0 {
 		return ""
 	}
 	var text strings.Builder
 	text.WriteString(heading)
 	for _, update := range updates[:min(len(updates), listLimit)] {
-		var places []string
-		for _, use := range update.Uses {
-			places = append(places, safetext.Code(use.Place(), nameLimit))
-		}
-		where := "at " + listSome(places)
-		if update.Tool.Managed() {
-			where = fmt.Sprintf("for %d platforms of %s", len(update.LockedArtifacts), facts.MiseLock)
-		}
-		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), passedTo(update), where,
+		_, _ = fmt.Fprintf(&text, "- %s%s %s: release %s, %s%s\n", safetext.Code(update.Package, nameLimit), passedTo(update), where(update),
 			safetext.Code(update.Tool.Tag(update.NewVersion), nameLimit), watched(update.Release), locked(update))
 	}
 	writeHidden(&text, len(updates))

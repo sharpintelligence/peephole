@@ -385,13 +385,15 @@ func TestAnAnswerAboutOneLockFileIsNoneAboutAnother(t *testing.T) {
 		releases: []github.Release{{Tag: "v1.2.4", PublishedAt: &now, Assets: quill.Assets()}}, failures: map[string]error{},
 	}
 	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+	inBoth := lockedUpdate(quill)
+	inBoth.Tool.Action, inBoth.Tool.Input = "acme/setup-tools", "version"
 	differs := lockedUpdate(quill)
 	differs.LockedArtifacts[6].Checksum = "sha256:other"
 	var digests []string
 	for _, test := range []struct {
 		update facts.Update
 		want   facts.ContentState
-	}{{lockedUpdate(quill), facts.ContentMatches}, {differs, facts.ContentDiffers}, {toolUpdate("1.2.4", facts.DefaultToolTag), ""}, {lockedUpdate(quill), facts.ContentMatches}} {
+	}{{inBoth, facts.ContentMatches}, {differs, facts.ContentDiffers}, {toolUpdate("1.2.4", facts.DefaultToolTag), ""}, {lockedUpdate(quill), facts.ContentMatches}} {
 		release, err := resolver.Resolve(t.Context(), test.update, upstream.PollAnswerAge)
 		if err != nil || release.Lock != test.want {
 			t.Errorf("lock = %q, want %q, %v", release.Lock, test.want, err)

@@ -17,6 +17,8 @@ required_checks:
     - {name: test, app_id: 15368}
   acme/bindery:
     - {name: test, app_id: 15368}
+  acme/mill:
+    - {name: test, app_id: 15368}
 never_approve_paths: ["deploy/payments/**"]
 never_approve_packages: ["acme-example/stamp-tool"]
 unbuilt_modules_need_no_rule: [acme/ledger]
@@ -26,8 +28,10 @@ release_sources:
   - {image: ghcr.io/acme-example/quarry, repository: acme-example/quarry, image_tag: "v{version}-alpine*", release_tag: "v{version}"}
 tool_inputs:
   - {action: acme-example/quill-installer, input: quill-release, repository: acme-example/quill}
+  - {action: acme-example/spindle-action, input: spindle-version, repository: acme-example/spindle}
 mise_tools:
   - {tool: loom, repository: acme-example/loom}
+  - {tool: spindle, repository: acme-example/spindle}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}
 package_sources:
@@ -97,5 +101,12 @@ rules:
     datasources: [github-releases]
     packages: ["acme-example/*"]
     paths: ["mise.toml", "mise.lock"]
+    kinds: [patch, minor]
+    soak: 7d
+  - name: tools of the workflows and of mise
+    repositories: [acme/mill]
+    datasources: [github-releases]
+    packages: ["acme-example/spindle"]
+    paths: [".github/workflows/*", "mise.toml", "mise.lock"]
     kinds: [patch, minor]
     soak: 7d

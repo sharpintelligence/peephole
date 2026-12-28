@@ -1,11 +1,16 @@
 package pinfix
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
 	"github.com/sharpintelligence/peephole/internal/github"
 )
@@ -19,7 +24,11 @@ const (
 	helmNewAMD64 = "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
 	helmNewARM64 = "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637"
 	helmLine     = "- [Linux amd64](" + helmAMD64 + ") ([checksum](" + helmAMD64 + ".sha256sum) / " + helmNewAMD64 + ")"
+
+	helmFingerprint = "BF888333D96A1C18E2682AAED79D67C9EC016739"
 )
+
+var helmVerifiedAt = time.Date(2026, time.December, 20, 0, 0, 0, 0, time.UTC)
 
 func TestParseHosted(t *testing.T) {
 	t.Parallel()
@@ -196,6 +205,76 @@ func unsignedHelm(t *testing.T) Resolver {
 	return helmResolver(t, releases)
 }
 
+// helmKeyring holds the key that signed helm 4.3.3. The recorded key is the bare
+// public key without the user ID of the person it belongs to, so the identity
+// that go-crypto needs is made up here.
+func helmKeyring(t *testing.T) Keyring {
+	t.Helper()
+	key, isKey := must(packet.Read(bytes.NewReader(must(singleBlock(recorded(t, "helm-4.3.3/signing-key.asc"), openpgp.PublicKeyType))))).(*packet.PublicKey)
+	if !isKey || fingerprintOf(key) != helmFingerprint {
+		t.Fatal("the recorded key is not the one that signed helm 4.3.3")
+	}
+	identity := &openpgp.Identity{SelfSignature: &packet.Signature{CreationTime: key.CreationTime, FlagsValid: true, FlagSign: true}}
+	return Keyring{entities: openpgp.EntityList{{PrimaryKey: key, Identities: map[string]*openpgp.Identity{"": identity}}}}
+}
+
+// signedHelm holds helm's own releases, checksum files and signatures of those.
+// The signatures of the downloads are left out, because the downloads they sign
+// are too large to record.
+func signedHelm(t *testing.T) Resolver {
+	t.Helper()
+	releases := helmReleases(t)
+	for tag, release := range releases {
+		release.Assets = slices.DeleteFunc(slices.Clone(release.Assets), func(asset github.Asset) bool { return strings.HasSuffix(asset.Name, ".tar.gz.asc") })
+		releases[tag] = release
+	}
+	resolver := helmResolver(t, releases)
+	resolver.OpenPGP, resolver.Keys = OpenPGP{Now: clockAt(helmVerifiedAt)}, map[string]Keyring{"helm/helm": helmKeyring(t)}
+	for _, asset := range releases["helm/helm@v4.3.3"].Assets {
+		if strings.Contains(asset.Name, "-linux-amd64.") || strings.Contains(asset.Name, "-linux-arm64.") {
+			resolver.Downloads.(recordedDownloads).files[asset.URL] = recorded(t, "helm-4.3.3/"+asset.Name)
+		}
+	}
+	return resolver
+}
+
+// standInHelm is helm's release of the amd64 file with a small file in place of
+// the download, so that its signature can be verified as well. The content of
+// that file is its own name, and all three signatures are made by signer.
+func standInHelm(t *testing.T, keys Keyring, signer func(content []byte) []byte) (Resolver, Stale) {
+	t.Helper()
+	const tag = "helm/helm@v4.3.3"
+	resolver := helmResolver(t, helmReleases(t))
+	resolver.OpenPGP, resolver.Keys = OpenPGP{Now: clockAt(verifiedAt)}, map[string]Keyring{"helm/helm": keys}
+	name := strings.TrimPrefix(helmAMD64, "https://"+helmHost+"/")
+	content := []byte(name)
+	files := resolver.Downloads.(recordedDownloads).files
+	files[helmAMD64], files[helmAMD64+".sha256"], files[helmAMD64+".sha256sum"] = content, []byte(sumOf(content)), []byte(sumOf(content)+"  "+name+"\n")
+	resolver.Downloads.(recordedDownloads).digests[helmAMD64] = sumOf(content)
+	releases := resolver.Releases.(recordedReleases).releases
+	release := unsigned(releases[tag])
+	release.Body = strings.ReplaceAll(release.Body, helmNewAMD64, sumOf(content))
+	releases[tag] = release
+	for _, suffix := range append([]string{""}, ownSuffixes...) {
+		addAssets(resolver, tag, map[string][]byte{name + suffix + ".asc": signer(files[helmAMD64+suffix])})
+	}
+	stale := helmStale()
+	stale.Pins = stale.Pins[:1]
+	return resolver, stale
+}
+
+func verifiedNames(t *testing.T, signatures []KeySignature, fingerprint string) []string {
+	t.Helper()
+	var names []string
+	for _, signature := range signatures {
+		names = append(names, signature.Asset.Name)
+		if signature.Fingerprint != fingerprint {
+			t.Errorf("%s: fingerprint = %s", signature.Asset.Name, signature.Fingerprint)
+		}
+	}
+	return names
+}
+
 func helmFiles(t *testing.T) recordedFiles {
 	t.Helper()
 	return recordedFiles{files: map[string][]byte{"base": recorded(t, "helm-4.3.3/base.txt"), "bot": recorded(t, "helm-4.3.3/bot.txt")}}
@@ -208,11 +287,25 @@ func helmStale() Stale {
 	}}
 }
 
-func TestPlanNoFixForHelmWhileItsSignaturesCannotBeVerified(t *testing.T) {
+func TestPlanTheFixThatWasMadeByHandForHelm(t *testing.T) {
 	t.Parallel()
-	planner := Planner{Files: helmFiles(t), Resolver: helmResolver(t, helmReleases(t)), Prefix: "agent/peephole/"}
-	if proposal, _, err := planner.Plan(t.Context(), grypePull()); !errors.Is(err, ErrHostedSignature) || !strings.Contains(err.Error(), "the project publishes the signature helm-v4.3.3-linux-amd64.tar.gz.asc, and no signature is verified for a download outside GitHub") {
-		t.Fatalf("planned %+v, %v", proposal.Changes, err)
+	resolver := signedHelm(t)
+	proposal, planned, err := Planner{Files: helmFiles(t), Resolver: resolver, Prefix: "agent/peephole/"}.Plan(t.Context(), grypePull())
+	if err != nil || planned != Fixable {
+		t.Fatalf("planned %v, %v", planned, err)
+	}
+	if len(proposal.Changes) != 1 || string(proposal.Changes[0].After) != string(recorded(t, "helm-4.3.3/fixed.txt")) {
+		t.Fatalf("the fix differs from the one made by hand:\n%s", proposal.Diff())
+	}
+	for index, file := range []string{"helm-v4.3.3-linux-amd64.tar.gz", "helm-v4.3.3-linux-arm64.tar.gz"} {
+		if signed := verifiedNames(t, proposal.Resolutions[0].Evidence[index].Keys, helmFingerprint); !slices.Equal(signed, []string{file + ".sha256.asc", file + ".sha256sum.asc"}) {
+			t.Errorf("%s: verified %v", file, signed)
+		}
+	}
+
+	resolver.Keys = nil
+	if proposal, _, err := (Planner{Files: helmFiles(t), Resolver: resolver}).Plan(t.Context(), grypePull()); !errors.Is(err, ErrHostedSignature) || !strings.Contains(err.Error(), "helm-v4.3.3-linux-amd64.tar.gz.sha256.asc, and fixes.keys lists no keys for helm/helm") {
+		t.Fatalf("without keys: planned %+v, %v", proposal.Changes, err)
 	}
 }
 
@@ -344,7 +437,7 @@ func TestResolveHostedRefuses(t *testing.T) {
 		"a Sigstore bundle for a checksum file":  {attach(newTag, "helm-v4.3.3-linux-amd64.tar.gz.sha256.sigstore"), ErrHostedSignature, ""},
 		"a signature that the new release lacks": {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.asc"), ErrSignature, "the release of the old version has helm-v4.3.2-linux-amd64.tar.gz.asc"},
 		"a bundle that the new release lacks":    {attach(oldTag, "helm-v4.3.2-linux-amd64.tar.gz.sha256sum.sigstore.json"), ErrSignature, ""},
-		"a GPG signature for all checksums":      {attach(newTag, "SHA256SUMS.asc"), ErrHostedSignature, "the signature SHA256SUMS.asc"},
+		"a GPG signature for all checksums":      {attach(newTag, "SHA256SUMS.asc"), ErrHostedSignature, "has SHA256SUMS.asc"},
 		"a bundle for all checksums":             {attach(newTag, "helm_4.3.3_Checksums.txt.sigstore.json"), ErrHostedSignature, ""},
 		"an old signature for all checksums":     {attach(oldTag, "checksums.txt.sig"), ErrSignature, "the release of the old version has checksums.txt.sig"},
 		"a checksum file for all downloads":      {attach(newTag, "SHA256SUMS"), ErrCombined, "release v4.3.3 of helm/helm has SHA256SUMS"},
@@ -355,7 +448,7 @@ func TestResolveHostedRefuses(t *testing.T) {
 		}, ErrCombined, ""},
 		"a GPG signature beside the download": {func(resolver *Resolver, _ *Stale) {
 			files(resolver)[helmAMD64+".asc"] = []byte("signature")
-		}, ErrHostedSignature, "the project publishes the signature " + helmAMD64 + ".asc"},
+		}, ErrHostedSignature, "the host has " + helmAMD64 + ".asc"},
 		"a GPG signature beside a checksum file": {func(resolver *Resolver, _ *Stale) {
 			files(resolver)[helmARM64+".sha256sum.asc"] = []byte("signature")
 		}, ErrHostedSignature, "line 35"},
@@ -383,6 +476,144 @@ func TestResolveHostedRefuses(t *testing.T) {
 				t.Fatalf("resolution = %+v, err = %v", resolution.Evidence, err)
 			}
 		})
+	}
+}
+
+func TestResolveHostedVerifiesEverySignature(t *testing.T) {
+	t.Parallel()
+	good := func(content []byte) []byte { return armoredSignature(sign(sharedEd25519().PrivateKey, content, nil)) }
+	stranger := func(content []byte) []byte { return sign(newKey(nil).PrivateKey, content, nil) }
+	const newTag, oldTag, file, oldFile = "helm/helm@v4.3.3", "helm/helm@v4.3.2", "helm-v4.3.3-linux-amd64.tar.gz", "helm-v4.3.2-linux-amd64.tar.gz"
+	remove := func(resolver Resolver, tag string, names ...string) {
+		releases := resolver.Releases.(recordedReleases).releases
+		release := releases[tag]
+		release.Assets = slices.DeleteFunc(slices.Clone(release.Assets), func(asset github.Asset) bool { return slices.Contains(names, asset.Name) })
+		releases[tag] = release
+	}
+	resign := func(resolver Resolver, name string, signature []byte) {
+		asset, found := findAsset(resolver.Releases.(recordedReleases).releases[newTag].Assets, name)
+		if !found {
+			t.Errorf("no signature %s", name)
+		}
+		resolver.Downloads.(recordedDownloads).files[asset.URL] = signature
+	}
+	all := []string{file + ".sha256.asc", file + ".sha256sum.asc", file + ".asc"}
+	for name, test := range map[string]struct {
+		change   func(resolver Resolver)
+		verified []string
+		want     error
+		text     string
+	}{
+		"every signature verifies": {change: func(Resolver) {}, verified: all},
+		"two signatures of one checksum file": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".sha256.gpg": good(resolver.Downloads.(recordedDownloads).files[helmAMD64+".sha256"])})
+		}, verified: []string{file + ".sha256.asc", file + ".sha256.gpg", file + ".sha256sum.asc", file + ".asc"}},
+		"no signature of the download in either release": {change: func(resolver Resolver) {
+			remove(resolver, newTag, file+".asc")
+			remove(resolver, oldTag, oldFile+".asc")
+		}, verified: all[:2]},
+		"an old release without signatures": {change: func(resolver Resolver) {
+			releases := resolver.Releases.(recordedReleases).releases
+			releases[oldTag] = unsigned(releases[oldTag])
+		}, verified: all},
+		"a checksum file that neither the host nor the releases have": {change: func(resolver Resolver) {
+			remove(resolver, newTag, file+".sha256sum.asc")
+			remove(resolver, oldTag, oldFile+".sha256sum.asc")
+			delete(resolver.Downloads.(recordedDownloads).files, helmAMD64+".sha256sum")
+		}, verified: []string{file + ".sha256.asc", file + ".asc"}},
+		"a stranger signed the download":                     {change: func(resolver Resolver) { resign(resolver, file+".asc", stranger([]byte(file))) }, want: ErrSignature, text: file + ".asc: "},
+		"a stranger signed the first checksum file":          {change: func(resolver Resolver) { resign(resolver, file+".sha256.asc", stranger(nil)) }, want: ErrSignature, text: file + ".sha256.asc: "},
+		"a stranger signed the second checksum file":         {change: func(resolver Resolver) { resign(resolver, file+".sha256sum.asc", stranger(nil)) }, want: ErrSignature, text: file + ".sha256sum.asc: "},
+		"the signature of the download signs other bytes":    {change: func(resolver Resolver) { resign(resolver, file+".asc", good([]byte("other"))) }, want: ErrSignature, text: "verification failure"},
+		"the signature of a checksum file signs other bytes": {change: func(resolver Resolver) { resign(resolver, file+".sha256sum.asc", good([]byte("other"))) }, want: ErrSignature, text: "verification failure"},
+		"a second signature that does not verify": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".sha256.sig": stranger(nil)})
+		}, want: ErrSignature, text: file + ".sha256.sig: "},
+		"a signature of cosign": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".sig": cosignSignature(t)})
+		}, want: ErrSignature, text: file + ".sig: "},
+		"a signature of cosign with its certificate and a bundle": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".sig": cosignSignature(t), file + ".pem": nil, file + ".sigstore.json": nil})
+		}, want: ErrHostedSignature, text: "not named like an OpenPGP signature"},
+		"a Sigstore bundle beside good signatures": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".sha256.sigstore": nil})
+		}, want: ErrHostedSignature, text: file + ".sha256.sigstore, which is not named like"},
+		"a signature of minisign": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".minisig": nil})
+		}, want: ErrHostedSignature, text: file + ".minisig"},
+		"an OpenPGP signature named in capitals": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{file + ".ASC": good([]byte(file))})
+		}, want: ErrHostedSignature, text: file + ".ASC"},
+		"a signature for all checksums": {change: func(resolver Resolver) {
+			addAssets(resolver, newTag, map[string][]byte{"SHA256SUMS.asc": nil})
+		}, want: ErrHostedSignature, text: "SHA256SUMS.asc"},
+		"a checksum file without a signature": {change: func(resolver Resolver) {
+			remove(resolver, newTag, file+".sha256sum.asc")
+			remove(resolver, oldTag, oldFile+".sha256sum.asc")
+		}, want: ErrSignature, text: "release v4.3.3 has no OpenPGP signature for " + file + ".sha256sum"},
+		"only the download signed": {change: func(resolver Resolver) {
+			remove(resolver, newTag, all[:2]...)
+			remove(resolver, oldTag, oldFile+".sha256.asc", oldFile+".sha256sum.asc")
+		}, want: ErrSignature, text: "release v4.3.3 has no OpenPGP signature for " + file + ".sha256"},
+		"a signature for a checksum file that the host lacks": {change: func(resolver Resolver) {
+			delete(resolver.Downloads.(recordedDownloads).files, helmAMD64+".sha256sum")
+		}, want: ErrHostedSignature, text: "the host has no " + file + ".sha256sum"},
+		"a signature of the download that only the old release has": {change: func(resolver Resolver) {
+			remove(resolver, newTag, file+".asc")
+		}, want: ErrSignature, text: "the release of the old version has " + oldFile + ".asc"},
+		"a bundle that only the old release has": {change: func(resolver Resolver) {
+			addAssets(resolver, oldTag, map[string][]byte{oldFile + ".sigstore.json": nil})
+		}, want: ErrSignature, text: "the release of the old version has " + oldFile + ".sigstore.json"},
+		"an old signature named in capitals": {change: func(resolver Resolver) {
+			addAssets(resolver, oldTag, map[string][]byte{strings.ToUpper(oldFile) + ".asc": nil})
+		}, want: ErrSignature, text: "HELM-V4.3.2"},
+		"a good signature on the host as well": {change: func(resolver Resolver) {
+			resolver.Downloads.(recordedDownloads).files[helmAMD64+".asc"] = good([]byte(file))
+		}, want: ErrHostedSignature, text: "the host has " + helmAMD64 + ".asc, and only signatures in the release are verified"},
+		"a signature beside the old download": {change: func(resolver Resolver) {
+			resolver.Downloads.(recordedDownloads).files[strings.ReplaceAll(helmAMD64, "4.3.3", "4.3.2")+".asc"] = nil
+		}, want: ErrSignature, text: "has no signature beside it"},
+		"a signature that cannot be fetched": {change: func(resolver Resolver) {
+			delete(resolver.Downloads.(recordedDownloads).files, releaseFiles+file+".sha256.asc")
+		}, want: ErrAbsent, text: "download " + file + ".sha256.asc: "},
+		"another download under a good signature": {change: func(resolver Resolver) {
+			resolver.Downloads.(recordedDownloads).files[helmAMD64] = []byte("other")
+			resign(resolver, file+".asc", good([]byte("other")))
+		}, want: ErrMismatch, text: "downloads as"},
+		"keys for another project only": {change: func(resolver Resolver) {
+			resolver.Keys["o/r"] = resolver.Keys["helm/helm"]
+			delete(resolver.Keys, "helm/helm")
+		}, want: ErrHostedSignature, text: "fixes.keys lists no keys for helm/helm"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resolver, stale := standInHelm(t, keyringOf(sharedEd25519()), good)
+			test.change(resolver)
+			resolution, err := resolver.Resolve(t.Context(), "acme/shop", stale)
+			if test.want != nil {
+				if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
+					t.Fatalf("resolution = %+v, %v", resolution, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence := resolution.Evidence[0]
+			verified := verifiedNames(t, slices.Concat(evidence.Keys, evidence.DownloadKeys), fingerprintOf(sharedEd25519().PrimaryKey))
+			if evidence.New != sumOf([]byte(file)) || !slices.Equal(verified, test.verified) {
+				t.Fatalf("new sum %s, verified %v", evidence.New, verified)
+			}
+		})
+	}
+}
+
+func TestResolveHostedNeedsSignaturesOnceKeysAreListed(t *testing.T) {
+	t.Parallel()
+	resolver := unsignedHelm(t)
+	resolver.OpenPGP, resolver.Keys = OpenPGP{Now: clockAt(verifiedAt)}, map[string]Keyring{"helm/helm": keyringOf(sharedEd25519())}
+	if _, err := resolver.Resolve(t.Context(), "acme/shop", helmStale()); !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), "fixes.keys lists keys for helm/helm, and release v4.3.3 has no OpenPGP signature for") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -444,5 +675,42 @@ func TestHostedProposalText(t *testing.T) {
 	}
 	if message := hostile.Message(); strings.Count(message, "\n") != 3 {
 		t.Errorf("hostile message = %q", message)
+	}
+}
+
+func TestSignedHostedProposalText(t *testing.T) {
+	t.Parallel()
+	good := func(content []byte) []byte { return sign(sharedEd25519().PrivateKey, content, nil) }
+	resolver, stale := standInHelm(t, keyringOf(sharedEd25519()), good)
+	resolution, err := resolver.Resolve(t.Context(), "acme/shop", stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, fingerprint := Proposal{Pull: grypePull(), Resolutions: []Resolution{resolution}}, fingerprintOf(sharedEd25519().PrimaryKey)
+	const file = "helm-v4.3.3-linux-amd64.tar.gz"
+	body := proposal.Body()
+	for _, want := range []string{
+		"  - the checksum file [`" + file + ".sha256`](" + helmAMD64 + ".sha256) on that host\n",
+		"- release `v4.3.3` of `helm/helm` holds these signatures for `" + file + "` and its checksum files\n",
+		"  - OpenPGP signature `" + file + ".sha256.asc` verifies against key `" + fingerprint + "`, which the configuration lists for `helm/helm`\n",
+		"  - OpenPGP signature `" + file + ".sha256sum.asc` verifies against key `" + fingerprint + "`",
+		"  - OpenPGP signature `" + file + ".asc` verifies against key `" + fingerprint + "`",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "o signature") || strings.Contains(body, "not signed") {
+		t.Errorf("signed body denies its signatures:\n%s", body)
+	}
+	if message := proposal.Message(); !strings.Contains(message, "Every OpenPGP signature that the release has for the files and their checksum files verifies against key "+fingerprint+", listed in the configuration too. They match") || strings.Contains(message, "No signature") {
+		t.Errorf("message = %q", message)
+	}
+
+	second := resolution.Evidence[0]
+	second.Keys = []KeySignature{{Fingerprint: "another"}}
+	resolution.Evidence = append(resolution.Evidence, second, Evidence{Keys: []KeySignature{{Fingerprint: "on GitHub"}}})
+	if fingerprints := hostedFingerprints(resolution); !slices.Equal(fingerprints, []string{"key " + fingerprint, "key another"}) {
+		t.Errorf("fingerprints = %v", fingerprints)
 	}
 }

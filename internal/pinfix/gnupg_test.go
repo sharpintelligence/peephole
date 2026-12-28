@@ -82,8 +82,13 @@ func (g gnuPG) key(t *testing.T, name, clock string, kind ...string) string {
 
 func (g gnuPG) sign(t *testing.T, fingerprint string, args ...string) []byte {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "sums")
-	if err := os.WriteFile(file, signedSums, 0o600); err != nil {
+	return g.signFile(t, signedSums, fingerprint, args...)
+}
+
+func (g gnuPG) signFile(t *testing.T, content []byte, fingerprint string, args ...string) []byte {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "signed")
+	if err := os.WriteFile(file, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return g.run(t, append(append([]string{"--local-user", fingerprint + "!", "--output", "-"}, args...), file)...)
@@ -232,6 +237,66 @@ func TestResolveADownloadThatGnuPGSigned(t *testing.T) {
 			}
 			if err != nil || len(resolution.Evidence[0].DownloadKeys) != 1 || resolution.Evidence[0].DownloadKeys[0].Fingerprint != fingerprint {
 				t.Fatalf("resolution = %+v, %v", resolution, err)
+			}
+		})
+	}
+}
+
+func TestResolveAHostedDownloadThatGnuPGSigned(t *testing.T) {
+	t.Parallel()
+	gpg := realGnuPG(t)
+	listed, stranger := gpg.key(t, "a host", "", "ed25519", "sign", "never"), gpg.key(t, "a stranger", "", "ed25519", "sign", "never")
+	keys, err := LoadKeyring(gpg.run(t, "--armor", "--export", listed), []string{listed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "helm-v4.3.3-linux-amd64.tar.gz"
+	for name, test := range map[string]struct {
+		signedWith func(content []byte) []byte
+		refused    string
+	}{
+		"in ASCII armor": {signedWith: func(content []byte) []byte { return gpg.signFile(t, content, listed, "--armor", "--detach-sign") }},
+		"without armor":  {signedWith: func(content []byte) []byte { return gpg.signFile(t, content, listed, "--detach-sign") }},
+		"by a key that is not listed": {
+			signedWith: func(content []byte) []byte { return gpg.signFile(t, content, stranger, "--detach-sign") }, refused: "not one signing key of the listed keys",
+		},
+		"over text": {
+			signedWith: func(content []byte) []byte {
+				return gpg.signFile(t, content, listed, "--textmode", "--detach-sign")
+			}, refused: "type 0x01",
+		},
+		"the download by a key that is not listed": {signedWith: func(content []byte) []byte {
+			if string(content) == file {
+				return gpg.signFile(t, content, stranger, "--detach-sign")
+			}
+			return gpg.signFile(t, content, listed, "--detach-sign")
+		}, refused: file + ".asc: "},
+	} {
+		signatures := map[string]signedFile{}
+		resolver, stale := standInHelm(t, keys, func(content []byte) []byte {
+			signature := test.signedWith(content)
+			signatures[sumOf(signature)] = signedFile{file: content, signature: signature, keys: keys}
+			return signature
+		})
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resolver.OpenPGP = OpenPGP{Now: time.Now}
+			resolution, err := resolver.Resolve(t.Context(), "acme/shop", stale)
+			if test.refused != "" {
+				if !errors.Is(err, ErrSignature) || !strings.Contains(err.Error(), test.refused) {
+					t.Fatalf("resolution = %+v, %v", resolution, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence := resolution.Evidence[0]
+			if verified := verifiedNames(t, append(evidence.Keys, evidence.DownloadKeys...), listed); len(verified) != len(signatures) || len(verified) != 3 {
+				t.Fatalf("verified %v of %d", verified, len(signatures))
+			}
+			for _, signed := range signatures {
+				gpgvAccepts(t, signed)
 			}
 		})
 	}

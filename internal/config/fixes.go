@@ -19,7 +19,7 @@ var botBranchPrefixes = []string{"renovate/", "dependabot/"}
 // update, on which branches, and with which credential. It does nothing
 // unless Enabled is set. Hosts names, by host, the projects that publish
 // their downloads outside GitHub. Keys names, by GitHub repository, the
-// OpenPGP keys that sign the checksum files of a project's releases.
+// OpenPGP keys that sign the checksum files and downloads of a project.
 type Fixes struct {
 	Enabled      bool                          `yaml:"enabled"`
 	Repositories []string                      `yaml:"repositories"`

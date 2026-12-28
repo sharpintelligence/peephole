@@ -291,18 +291,22 @@ func (u Upstream) globalAdvisories(ctx context.Context, query url.Values) ([]Glo
 // RepositoryAdvisory is an advisory that a repository publishes about its own
 // code. Range is text that a maintainer typed, in no fixed form.
 type RepositoryAdvisory struct {
-	ID              string  `json:"ghsa_id"`
-	CVE             string  `json:"cve_id"`
-	URL             string  `json:"html_url"`
-	Severity        string  `json:"severity"`
-	WithdrawnAt     *string `json:"withdrawn_at"`
-	Vulnerabilities []struct {
-		Package struct {
-			Ecosystem string `json:"ecosystem"`
-			Name      string `json:"name"`
-		} `json:"package"`
-		Range string `json:"vulnerable_version_range"`
-	} `json:"vulnerabilities"`
+	ID              string            `json:"ghsa_id"`
+	CVE             string            `json:"cve_id"`
+	URL             string            `json:"html_url"`
+	Severity        string            `json:"severity"`
+	WithdrawnAt     *string           `json:"withdrawn_at"`
+	Vulnerabilities []VulnerableRange `json:"vulnerabilities"`
+}
+
+// VulnerableRange is one entry of a RepositoryAdvisory about the versions of
+// one package that it covers.
+type VulnerableRange struct {
+	Package struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+	} `json:"package"`
+	Range string `json:"vulnerable_version_range"`
 }
 
 // RepositoryAdvisories lists the advisories that a repository has published

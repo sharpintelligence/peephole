@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
@@ -159,13 +160,27 @@ func (r *actionRepository) problems(asOf time.Time) []string {
 		found.require(tags[release.Tag], "releases: %s is not one of tags", release.Tag)
 		found.require(!releases[release.Tag], "releases: %s is listed twice", release.Tag)
 		releases[release.Tag] = true
+		release.fileProblems(&found)
 	}
 	found.require(slices.IsSortedFunc(r.Releases, func(newer, older ActionRelease) int { return older.PublishedAt.Compare(newer.PublishedAt) }), "releases must be newest first")
+	for _, advisory := range r.Advisories {
+		found.require(advisory.ID != "" && !advisory.PublishedAt.IsZero(), "advisories: %q needs id and published_at", advisory.ID)
+		found.require(!advisory.PublishedAt.After(asOf) && (advisory.WithdrawnAt == nil || !advisory.WithdrawnAt.After(asOf)), "advisories: %s has a date after as_of", advisory.ID)
+	}
 	for _, seen := range r.SeenBefore {
 		ordered := !seen.FirstSeenAt.IsZero() && !seen.LastSeenAt.Before(seen.FirstSeenAt) && !seen.LastSeenAt.After(asOf)
 		found.require(seen.ID > 0 && ordered, "seen_before needs id, first_seen_at and last_seen_at, in order and not after as_of")
 	}
 	return found
+}
+
+func (r ActionRelease) fileProblems(found *problemList) {
+	names := map[string]bool{}
+	for _, file := range r.Files {
+		found.require(file.Name != "" && file.Size >= 0 && (file.Digest == "" || fileDigest.MatchString(file.Digest)), "releases: the file %q of %s needs a name, its size and as digest nothing or sha256:<hex>", file.Name, r.Tag)
+		found.require(!names[file.Name], "releases: the file %s of %s is listed twice", file.Name, r.Tag)
+		names[file.Name] = true
+	}
 }
 
 func sameCommits(first, second []string) bool {
@@ -213,7 +228,8 @@ func readAdvisories(kind, text string, asOf time.Time) ([]github.GlobalAdvisory,
 	return entries, nil
 }
 
-// readActions reads what GitHub said about the actions of the change. Only a
+// readActions reads what GitHub said about the actions of the change and the
+// tools whose version it passes to one. Only a
 // change of a workflow asks about any.
 func (c *Case) readActions(directory string) error {
 	var err error
@@ -264,8 +280,8 @@ func (c *Case) actionProblems() []string {
 	return found
 }
 
-// actionAnswers answers what production asks GitHub about an action, about
-// its repository and about the advisory database, from the files below
+// actionAnswers answers what production asks GitHub about an action or a tool,
+// about its repository and about the advisory database, from the files below
 // ActionsName. A repository, a commit or a list that is asked for and not
 // recorded is an error and never "not found", because production takes that
 // answer for a fact. Inside a recorded repository.yaml the lists are complete,
@@ -358,7 +374,52 @@ func (a actionAnswers) Release(_ context.Context, repository, tag string) (githu
 }
 
 func publishedRelease(repository string, release ActionRelease) github.Release {
-	return github.Release{Tag: release.Tag, Prerelease: release.Prerelease, PublishedAt: &release.PublishedAt, URL: webAddress + repository + releasePage + release.Tag}
+	published := github.Release{Tag: release.Tag, Prerelease: release.Prerelease, PublishedAt: &release.PublishedAt, URL: webAddress + repository + releasePage + release.Tag}
+	for _, file := range release.Files {
+		published.Assets = append(published.Assets, github.Asset{Name: file.Name, Size: file.Size, Digest: file.Digest})
+	}
+	return published
+}
+
+// RepositoryAdvisories implements action.Repositories. A repository.yaml that
+// has no list is not taken for a repository that publishes nothing.
+func (a actionAnswers) RepositoryAdvisories(_ context.Context, repository string) ([]github.RepositoryAdvisory, error) {
+	recorded, err := a.about(repository)
+	if err != nil {
+		return nil, err
+	}
+	if recorded.Advisories == nil {
+		return nil, a.answers.lacks("%s does not say what the repository publishes about itself; add its advisories, or advisories: [] if there were none", repositoryPath(recorded.name))
+	}
+	a.answers.used[ownAdvisoriesKey(recorded.name)] = true
+	entries := []github.RepositoryAdvisory{}
+	for _, advisory := range recorded.Advisories {
+		entries = append(entries, advisory.entry())
+	}
+	return entries, nil
+}
+
+func (o OwnAdvisory) entry() github.RepositoryAdvisory {
+	entry := github.RepositoryAdvisory{ID: o.ID, CVE: o.CVE, URL: o.URL, Severity: o.Severity}
+	if o.WithdrawnAt != nil {
+		withdrawn := o.WithdrawnAt.Format(time.RFC3339)
+		entry.WithdrawnAt = &withdrawn
+	}
+	for _, versions := range o.Ranges {
+		entry.Vulnerabilities = append(entry.Vulnerabilities, github.VulnerableRange{Range: versions})
+	}
+	return entry
+}
+
+// AdvisoriesAbout implements action.ToolDatabase. A case has no place for what
+// the global database lists about a package, and an empty answer would read as
+// a package without advisories.
+func (a actionAnswers) AdvisoriesAbout(_ context.Context, ecosystem, kind, name string) ([]github.GlobalAdvisory, error) {
+	return nil, a.answers.lacks("the policy names the package %s %s for a tool, and a case cannot record what the advisory database lists about a package (%s)", ecosystem, name, kind)
+}
+
+func ownAdvisoriesKey(name string) string {
+	return "advisories in " + repositoryPath(name)
 }
 
 // Branches implements action.GitHub.
@@ -444,12 +505,19 @@ func (p *playback) seenBehind(name string) Release {
 }
 
 // unaskedActions lists what the case records below ActionsName and nothing
-// asked for.
-func (p *playback) unaskedActions() []string {
+// asked for. Under a policy without a rule for tools the repository of a tool
+// is left alone.
+func (p *playback) unaskedActions(spared func(repository string) bool) []string {
 	var paths []string
 	for _, name := range slices.Sorted(maps.Keys(p.recorded.actions.repositories)) {
-		paths = append(paths, repositoryPath(name))
-		for _, commit := range slices.Sorted(maps.Keys(p.recorded.actions.repositories[name].commits)) {
+		recorded := p.recorded.actions.repositories[name]
+		if p.asksTools || !p.recordsTool(recorded, spared) {
+			paths = append(paths, repositoryPath(name))
+		}
+		if p.asksTools && recorded.Advisories != nil {
+			paths = append(paths, ownAdvisoriesKey(name))
+		}
+		for _, commit := range slices.Sorted(maps.Keys(recorded.commits)) {
 			paths = append(paths, commitPath(name, commit))
 		}
 	}
@@ -463,4 +531,17 @@ func (p *playback) unaskedActions() []string {
 		}
 	}
 	return unused
+}
+
+// recordsTool reports whether a repository is recorded as that of a tool. Its
+// own advisories alone do not show that: the policy or an entry of releases
+// has to name it too, unless the repository is spared.
+func (p *playback) recordsTool(recorded *actionRepository, spared func(repository string) bool) bool {
+	if recorded.Advisories == nil {
+		return false
+	}
+	_, named := p.rules.ToolSource(recorded.name)
+	return named || spared(recorded.name) || slices.ContainsFunc(p.recorded.Releases, func(release Release) bool {
+		return release.Datasource == facts.GitHubReleases && facts.GitHubReleases.SamePackage(release.Package, recorded.name)
+	})
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -389,13 +388,11 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		rules            *policy.Policy
 		from             string
 		old, replacement string
-		alsoChanges      string
 		want             string
 	}{
 		"no required checks":         {rules: policyWith(t, "acme/shop:", "acme/other:"), from: plainCase, old: "why:", replacement: "why:", want: "names no required check for acme/shop"},
 		"line nobody is shown":       {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "README.md:3", want: "does not show README.md:3"},
 		"note of another question":   {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "https://github.com/acme-example/steward/releases/tag/v2.6.1", want: "does not show https://"},
-		"tool versions":              {rules: policyWith(t, "[docker]", "[docker, github-releases]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: ".github/workflows/ci.yml", want: "it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet"},
 		"question code has answered": {rules: syntheticPolicy(t), from: "clean-image-digest", old: "outcome: merge", replacement: "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", want: "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -403,10 +400,6 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 
 			directory := copyCase(t, test.from)
 			edit(t, filepath.Join(directory, replay.CaseName), test.old, test.replacement)
-			if test.alsoChanges != "" {
-				edit(t, filepath.Join(directory, replay.DiffName), "diff --git", fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n@@ -1 +1 @@\n-a\n+b\ndiff --git", test.alsoChanges))
-				write(t, filepath.Join(directory, "files", test.alsoChanges), "b\n")
-			}
 			loaded, err := replay.Load(t.Context(), directory)
 			if err != nil {
 				t.Fatal(err)

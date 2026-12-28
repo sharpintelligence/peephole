@@ -117,6 +117,8 @@ func (quietLedger) Sightings(context.Context, facts.Update) (facts.Sightings, er
 	return facts.Sightings{}, nil
 }
 
+func (quietLedger) StillGone(context.Context, facts.Update) (bool, error) { return false, nil }
+
 func (quietLedger) DateTags(context.Context, facts.Update, []string, time.Duration) (map[string]facts.TagDates, error) {
 	return nil, nil
 }

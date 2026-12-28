@@ -20,8 +20,9 @@ import (
 // or one that only repeats a return already recorded, changes nothing.
 //
 // Content that could not be pulled is kept apart, because it is no sighting.
-// It has returned by the same rule: with the first answer after the last one
-// without it that has it, under the version or when asked for by its digest.
+// It has returned with the first answer after the last one without it that has
+// all of it, asked for by its digest. That the version serves it is no such
+// answer: the manifest of a platform can still be missing.
 func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
 	key := ledgerKey(update)
 	err := s.write(ctx, func(transaction pgx.Tx) error {
@@ -33,7 +34,10 @@ func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.O
 				return err
 			}
 		}
-		_, err := transaction.Exec(ctx, recordReturn, append(key, []string{clean(answer.Digest), clean(answer.Pullable)}, answer.Age)...)
+		if answer.Pullable == "" {
+			return nil
+		}
+		_, err := transaction.Exec(ctx, recordReturn, append(key, clean(answer.Pullable), answer.Age)...)
 		return err
 	})
 	if err != nil {
@@ -62,9 +66,25 @@ const (
 			last_seen_at = greatest(soak_ledger_gone.last_seen_at, excluded.last_seen_at)`
 	recordReturn = `
 		UPDATE soak_ledger_gone SET returned_at = now() - $6::interval
-		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4 AND content = ANY($5)
+		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4 AND content = $5
 			AND last_seen_at <= now() - $6::interval AND (returned_at IS NULL OR returned_at < last_seen_at)`
 )
+
+// StillGone reports whether the content an update pins could not be pulled
+// when the registry was last asked for all of it.
+func (s *Store) StillGone(ctx context.Context, update facts.Update) (bool, error) {
+	var gone bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT FROM soak_ledger_gone
+			WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4 AND content = $5
+				AND (returned_at IS NULL OR returned_at < last_seen_at)
+		)`, append(ledgerKey(update), clean(update.NewDigest))...).Scan(&gone)
+	if err != nil {
+		return false, fmt.Errorf("read soak ledger: %w", err)
+	}
+	return gone, nil
+}
 
 // Sightings returns what was observed about the content an update pins. It is
 // empty if the registry was never seen to serve it for this version.

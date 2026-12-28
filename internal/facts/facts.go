@@ -202,6 +202,9 @@ const (
 // StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
+// WasGone is set only for a lookup of an image whose pinned content could not
+// be pulled and is not known to be back: the registry is then asked for all of
+// it, also if the tag serves it.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -228,6 +231,8 @@ type Update struct {
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
+
+	WasGone bool `json:"-"`
 }
 
 // Line names the line of the new version. For an action and for a tool a v in
@@ -480,10 +485,11 @@ type Sightings struct {
 // Observation is one answer of a registry about a version. Digest is what it
 // served and empty if it does not have the version. PushedAt is set only if
 // the registry reported when this content was pushed. Age is how long ago it answered.
-// The other two are about content that an image pins while its tag serves
-// Digest: Unpullable is what the registry said it no longer has in full, and
-// Pullable what it had when it was asked for it by its digest. Neither is a
-// sighting of the version, and both are empty if the lookup was not complete.
+// The other two are about content that an image pins, whatever its tag serves:
+// Unpullable is what the registry said it no longer has in full, and Pullable
+// what it had in full when it was asked for it by its digest. Neither is a
+// sighting of the version, and both are empty if the registry was not asked or
+// the lookup was not complete.
 type Observation struct {
 	Digest     string
 	PushedAt   *time.Time

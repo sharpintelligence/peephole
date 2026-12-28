@@ -64,10 +64,13 @@ type Modules interface {
 	Analyze(ctx context.Context, change gomodule.Change) (gomodule.Result, error)
 }
 
-// Ledger remembers what registries were seen to serve for a version.
+// Ledger remembers what registries were seen to serve for a version, and
+// whether the content an update pins could not be pulled and is not known to
+// be back.
 type Ledger interface {
 	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
+	StillGone(ctx context.Context, update facts.Update) (bool, error)
 	DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error)
 }
 
@@ -513,7 +516,15 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, *update, g.maxAge)
+		asked := *update
+		if update.Datasource == facts.Container && update.NewDigest != "" {
+			gone, err := g.ledger.StillGone(ctx, *update)
+			if err != nil {
+				return err
+			}
+			asked.WasGone = gone
+		}
+		release, err := g.releases.Resolve(ctx, asked, g.maxAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err
@@ -524,7 +535,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 		}
 		update.Release = release
-		if err := g.addSightings(ctx, update); err != nil {
+		if err := g.addSightings(ctx, update, asked.WasGone); err != nil {
 			return err
 		}
 		addReceipt(update)
@@ -549,8 +560,9 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 //
 // While the tag of an image serves other content, the ledger also gets whether
 // the pinned content could still be pulled, but only from a lookup that got
-// every answer it asked for.
-func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
+// every answer it asked for. Once it could not, the same goes for a tag that
+// serves the pinned content, until all of it is back.
+func (g gatherer) addSightings(ctx context.Context, update *facts.Update, wasGone bool) error {
 	release := &update.Release
 	if err := g.identify(ctx, update); err != nil {
 		return err
@@ -559,7 +571,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 		return nil
 	}
 	answer := facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}
-	if update.Datasource == facts.Container && release.Content == facts.ContentDiffers && release.Availability == facts.Available {
+	if update.Datasource == facts.Container && (release.Content == facts.ContentDiffers || release.Content == facts.ContentMatches && wasGone) && release.Availability == facts.Available {
 		if release.Gone != "" {
 			answer.Unpullable = update.NewDigest
 		} else {

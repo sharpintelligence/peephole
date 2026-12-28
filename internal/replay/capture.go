@@ -701,6 +701,11 @@ func (r *recorder) Observe(_ context.Context, update facts.Update, answer facts.
 	return nil
 }
 
+// StillGone implements controller.Ledger. A capture knows of no gap.
+func (r *recorder) StillGone(context.Context, facts.Update) (bool, error) {
+	return false, nil
+}
+
 // Sightings answers like the replay will.
 func (r *recorder) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	ledger := r.sofar()

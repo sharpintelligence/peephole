@@ -100,7 +100,7 @@ func TestAVersionThatWasGoneSoaksFromItsReturn(t *testing.T) {
 
 	const (
 		day      = 24 * time.Hour
-		returned = "gone and seen again " + time.DateOnly + ", the soak counts from then"
+		returned = "gone for a time, nothing before " + time.DateOnly + " counts"
 		noted    = "after it had served the pinned content, the registry did not have this version or could not serve that content for a time; nothing before "
 	)
 	for name, test := range map[string]struct {
@@ -303,6 +303,55 @@ func TestAPinnedDigestUnderATagThatMovedOn(t *testing.T) {
 			var sightings int
 			if err := story.pool.QueryRow(t.Context(), `SELECT count(*) FROM soak_ledger WHERE content = $1 AND last_seen_at > now() - interval '12 days'`, story.pinned).Scan(&sightings); err != nil || sightings != 0 {
 				t.Errorf("a pull by digest counts as a sighting of the tag: %d, %v", sightings, err)
+			}
+		})
+	}
+}
+
+// TestATagThatIsBackBeforeAPlatform moves the tag of an image back to the
+// pinned digest while the manifest of one of its platforms is still deleted.
+func TestATagThatIsBackBeforeAPlatform(t *testing.T) {
+	t.Parallel()
+
+	for name, seenBefore := range map[string]bool{"seen before the gap": true, "first seen after it": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			const platform = "linux/arm64"
+			story := newTagStory(t)
+			index, platforms := story.PushIndex("pinned", webTag, "linux/amd64", platform)
+			story.pin(registrytest.Host+"/acme/web", story.Push(oldBuild), index)
+			if seenBefore {
+				story.watch(day)
+			}
+			story.Push(nextBuild, webTag)
+			story.DeleteContent(platforms[platform])
+			story.watch(day)
+			story.PushIndex("pinned", webTag, "linux/amd64", platform)
+			story.DeleteContent(platforms[platform])
+			for range 2 {
+				if got := story.poll(); got.codeOutcome != policy.Hold || got.codes != "content-gone soaking verdict-missing" {
+					t.Fatalf("without the platform: %+v", got)
+				}
+				story.wait(5 * day)
+			}
+			story.Fail(platforms[platform], http.StatusBadGateway)
+			if got := story.poll(); !strings.Contains(got.codes, "registry-unreachable") {
+				t.Fatalf("a platform that is not answered for: %+v", got)
+			}
+			story.wait(day)
+			story.Fail(platforms[platform], 0)
+			story.PushIndex("pinned", webTag, "linux/amd64", platform)
+			if got := story.poll(); got.codes != "soaking verdict-missing" {
+				t.Fatalf("with the platform: %+v", got)
+			}
+			story.wait(6 * day)
+			if got := story.poll(); got.codes != "soaking verdict-missing" {
+				t.Errorf("six days later: %+v", got)
+			}
+			story.wait(day)
+			if got := story.poll(); got.codeOutcome != policy.Merge || got.codes != "verdict-missing" {
+				t.Errorf("a soak later: %+v", got)
 			}
 		})
 	}

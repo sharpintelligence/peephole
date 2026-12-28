@@ -241,22 +241,26 @@ func TestContentThatCouldNotBePulled(t *testing.T) {
 	pullable := func(ago time.Duration) facts.Observation {
 		return facts.Observation{Digest: "other", Pullable: "pinned", Age: ago}
 	}
+	whole := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "pinned", Pullable: "pinned", Age: ago}
+	}
 	for name, test := range map[string]struct {
 		answers              []facts.Observation
 		last, gone, returned time.Duration
 	}{
 		"pullable all the time":            {[]facts.Observation{served(9 * day), pullable(5 * day), pullable(day)}, 9 * day, 0, 0},
 		"still gone":                       {[]facts.Observation{served(9 * day), unpullable(5 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
-		"back under the tag":               {[]facts.Observation{served(9 * day), unpullable(5 * day), served(3 * day), served(day)}, day, 5 * day, 3 * day},
+		"back under the tag":               {[]facts.Observation{served(9 * day), unpullable(5 * day), whole(3 * day), served(day)}, day, 5 * day, 3 * day},
+		"under the tag, not asked for":     {[]facts.Observation{served(9 * day), unpullable(5 * day), served(3 * day), served(day)}, day, 5 * day, day},
 		"back by its digest":               {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), pullable(day)}, 9 * day, 5 * day, 3 * day},
-		"gone and back twice":              {[]facts.Observation{served(9 * day), unpullable(7 * day), pullable(6 * day), unpullable(4 * day), served(2 * day), served(day)}, day, 4 * day, 2 * day},
+		"gone and back twice":              {[]facts.Observation{served(9 * day), unpullable(7 * day), pullable(6 * day), unpullable(4 * day), whole(2 * day), served(day)}, day, 4 * day, 2 * day},
 		"answer from before the gap":       {[]facts.Observation{served(9 * day), unpullable(4 * day), pullable(6 * day)}, 9 * day, 4 * day, 4 * day},
 		"sighting from before the gap":     {[]facts.Observation{served(9 * day), unpullable(4 * day), served(6 * day)}, 6 * day, 4 * day, 4 * day},
 		"answer from before the return":    {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(2 * day), pullable(3 * day)}, 9 * day, 5 * day, 2 * day},
 		"gap that arrives belatedly":       {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(4 * day)}, 9 * day, 4 * day, 3 * day},
 		"gap after the return, belatedly":  {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
 		"gone before it was first served":  {[]facts.Observation{unpullable(9 * day), served(5 * day), served(day)}, day, 9 * day, 0},
-		"gone, missing and back":           {[]facts.Observation{served(9 * day), unpullable(7 * day), {Age: 5 * day}, served(2 * day)}, 2 * day, 5 * day, 2 * day},
+		"gone, missing and back":           {[]facts.Observation{served(9 * day), unpullable(7 * day), {Age: 5 * day}, whole(2 * day)}, 2 * day, 5 * day, 2 * day},
 		"never served, only by its digest": {[]facts.Observation{unpullable(9 * day), pullable(5 * day)}, 0, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -274,6 +278,41 @@ func TestContentThatCouldNotBePulled(t *testing.T) {
 				t.Errorf("last seen at %v, gone at %v, returned at %v, %v; want %v, %v and %v ago", got.LastSeenAt, got.GoneAnswerAt, got.ReturnedAt, err, test.last, test.gone, test.returned)
 			}
 		})
+	}
+}
+
+// TestStillGone asks after every answer whether the pinned content is back.
+func TestStillGone(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	update := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"}
+	for index, step := range []struct {
+		answer facts.Observation
+		want   bool
+	}{
+		{facts.Observation{Digest: "pinned", Age: 9 * day}, false},
+		{facts.Observation{Digest: "other", Unpullable: "pinned", Age: 8 * day}, true},
+		{facts.Observation{Digest: "pinned", Age: 7 * day}, true},
+		{facts.Observation{Digest: "other", Pullable: "other", Age: 6 * day}, true},
+		{facts.Observation{Digest: "pinned", Pullable: "pinned", Age: 5 * day}, false},
+		{facts.Observation{Digest: "pinned", Unpullable: "pinned", Age: 4 * day}, true},
+	} {
+		if err := database.Observe(t.Context(), update, step.answer); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := database.StillGone(t.Context(), update); err != nil || got != step.want {
+			t.Errorf("after answer %d: %t, %v, want %t", index, got, err, step.want)
+		}
+	}
+	other := update
+	other.NewDigest = "other"
+	if got, err := database.StillGone(t.Context(), other); err != nil || got {
+		t.Errorf("other content: %t, %v", got, err)
+	}
+	database.Close()
+	if _, err := database.StillGone(t.Context(), update); err == nil {
+		t.Error("a closed database gave an answer")
 	}
 }
 

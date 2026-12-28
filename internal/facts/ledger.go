@@ -11,8 +11,8 @@ const VersionMissing = "missing"
 // have the version, and nil if that was never recorded.
 //
 // An entry that is Unpullable is no sighting. It says when the registry could
-// not serve this content while the version served other content, and
-// ReturnedAt is the first time after LastSeenAt that it had the content again.
+// not serve this content in full, and ReturnedAt is the first time after
+// LastSeenAt that it was asked for all of it and had it again.
 type LedgerEntry struct {
 	Content     string
 	FirstSeenAt time.Time

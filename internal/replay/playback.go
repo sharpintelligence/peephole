@@ -370,10 +370,18 @@ func goneNow(before *Gap, pinned string, answer facts.Observation, at time.Time)
 			entry.LastSeenAt = at
 		}
 		return entry, true
-	case before != nil && entry.ReturnedAt == nil && (answer.Digest == pinned || answer.Pullable == pinned) && !at.Before(entry.LastSeenAt):
+	case before != nil && entry.ReturnedAt == nil && answer.Pullable == pinned && !at.Before(entry.LastSeenAt):
 		entry.ReturnedAt = &at
 	}
 	return entry, before != nil
+}
+
+// StillGone implements controller.Ledger.
+func (p *playback) StillGone(_ context.Context, update facts.Update) (bool, error) {
+	return slices.ContainsFunc(p.recorded.Releases, func(release Release) bool {
+		same := release.Datasource == update.Datasource && release.Package == update.Package && release.Version == update.NewVersion
+		return same && (release.Digest == "" || release.Digest == update.NewDigest) && release.GoneBefore != nil && release.GoneBefore.ReturnedAt == nil
+	}), nil
 }
 
 // Sightings implements controller.Ledger.

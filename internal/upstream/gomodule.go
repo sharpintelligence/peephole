@@ -82,14 +82,17 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 	return release, err
 }
 
-// moduleRepository returns GitHub's number for the repository that the path of
-// a module names. It also counts when GitHub gives the repository another name
-// by now, so that somebody who takes over the old name later is noticed.
-// Without an answer that has a number the lookup fails. There is none for a
-// module of another host, or for a repository that is private or gone.
+// moduleRepository returns GitHub's number for the repository that publishes a
+// module. It also counts when GitHub gives the repository another name by now,
+// so that somebody who takes over the old name later is noticed. Without an
+// answer that has a number the lookup fails. There is none for a module whose
+// repository is not known, or for a repository that is private or gone.
 func (r *Resolver) moduleRepository(ctx context.Context, path string) (int64, error) {
-	name, _, known := gomodule.GitHubRepository(path)
-	if !known || r.owners == nil {
+	if r.owners == nil {
+		return 0, nil
+	}
+	name, known := r.ownerOf(path)
+	if !known {
 		return 0, nil
 	}
 	repository, err := r.owners.Repository(ctx, name)

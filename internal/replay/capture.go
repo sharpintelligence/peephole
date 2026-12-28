@@ -388,7 +388,7 @@ func (r *recorder) lookOnce(ctx context.Context) (view, error) {
 	r.document.ReleaseNotes, r.upstream = nil, map[string]*releaseHistory{}
 	r.resolver = upstream.New(r.origin.HTTP, r.origin.DockerHub, r.moment).WithModules(r.modules.modules).WithMovingTags(r.policy.TagMoves).WithPackages(r.pypi).WithActions(r.actions)
 	if r.origin.GitHub.IsGitHubCom() {
-		r.resolver = r.resolver.WithModuleRepositories(moduleRepositories{sources: r, credentialRepository: r.document.PullRequest.Repository})
+		r.resolver = r.resolver.WithModuleRepositories(moduleRepositories{sources: r, credentialRepository: r.document.PullRequest.Repository}, r.policy.ModuleRepository)
 	}
 	pull := r.document.PullRequest
 	logger := slog.New(slog.DiscardHandler)
@@ -424,8 +424,9 @@ func (r *recorder) lookOnce(ctx context.Context) (view, error) {
 }
 
 // refuseOtherSources refuses an update whose source the replay takes from its
-// name, which says nothing on a GitHub that is not github.com. A case does not
-// say which GitHub it is from, and is replayed as one from github.com.
+// name, or for a module from the policy, which counts for nothing on a GitHub
+// that is not github.com. A case does not say which GitHub it is from, and is
+// replayed as one from github.com.
 func (r *recorder) refuseOtherSources(snapshot facts.Snapshot) error {
 	if r.origin.GitHub.IsGitHubCom() {
 		return nil
@@ -438,7 +439,7 @@ func (r *recorder) refuseOtherSources(snapshot facts.Snapshot) error {
 		_, there := replayed.SourceOf(update)
 		if _, known := here.SourceOf(update); there && !known {
 			if update.Datasource == facts.Go {
-				return fmt.Errorf("the path of %s says where its releases are only on github.com, and it is recorded from another GitHub", update.Package)
+				return fmt.Errorf("the releases of the module %s are read only from github.com, and it is recorded from another GitHub", update.Package)
 			}
 			return fmt.Errorf("the name of %s says where its releases are only on github.com, and it is recorded from another GitHub: name its repository in release_sources", update.Package)
 		}

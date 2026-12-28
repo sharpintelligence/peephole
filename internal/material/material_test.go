@@ -230,6 +230,10 @@ release_sources:
   - {image: docker.io/library/golang, repository: golang/go, image_tag: "{version}-alpine*", release_tag: "go{version}"}
   - {image: docker.io/library/postgres, repository: postgres/postgres, image_tag: "{version}-alpine", release_tag: "REL_{version_}"}
   - {image: quay.io/acme/forged, repository: acme/web, forgejo: codeberg.org}
+module_sources:
+  - {module: go.acme.example/lib, repository: acme/lib}
+  - {module: go.acme.example/lib/joint, repository: acme/lib, release_tag: "v{version}"}
+  - {module: go.acme.example/named, repository: acme/lib, release_tag: "release-{version}"}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
@@ -784,6 +788,8 @@ func TestTheSourceOfAnUpdateIsNamedByThePolicyOrItsRegistry(t *testing.T) {
 		"an action":                              {facts.Update{Datasource: facts.GitHubActions, Package: "acme/tools/setup"}, "acme/tools"},
 		"a tool that the policy names":           {facts.Update{Datasource: facts.GitHubReleases, Package: "Acme/Tool"}, "acme/tool"},
 		"a tool that the policy does not name":   {facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tools"}, ""},
+		"a module that the policy names":         {facts.Update{Datasource: facts.Go, Package: "go.acme.example/lib/v2"}, "acme/lib"},
+		"a module that the policy does not name": {facts.Update{Datasource: facts.Go, Package: "go.acme.example/library"}, ""},
 		"on another registry":                    {facts.Update{Datasource: facts.Container, Package: "quay.io/acme/other"}, ""},
 		"a chart":                                {facts.Update{Datasource: facts.Helm, Package: "web"}, ""},
 	} {

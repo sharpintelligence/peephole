@@ -342,8 +342,9 @@ const (
 // more, such as 9.8.20260525.0 for 9.8. So the version does not move with it,
 // and Newer has the higher releases of its line and the tags in the line of that tag.
 // RepositoryID is GitHub's number for the repository of an action or a tool, or
-// of a Go module whose path names one on github.com, and AnotherRepository
-// says that its name belonged to another number before.
+// of a Go module, if its path on github.com or module_sources of the policy
+// names one. AnotherRepository says that its name belonged to another number
+// before.
 // PinnedAt is set only for content that the change itself pins, an image
 // digest or the commit of an action that one of its workflows uses: when
 // GitHub recorded the first push of exactly the head commit by the author of

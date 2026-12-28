@@ -1,0 +1,19 @@
+diff --git a/go.mod b/go.mod
+index c9724c6..57fe0d4 100644
+--- a/go.mod
++++ b/go.mod
+@@ -2,4 +2,4 @@ module github.com/acme/ledger
+ 
+ go 1.24
+ 
+-require go.example.org/ink v0.7.1
++require go.example.org/ink v0.7.2
+diff --git a/go.sum b/go.sum
+index 0fb6808..0e7a003 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,2 +1,2 @@
+-go.example.org/ink v0.7.1 h1:IpKy2onGbQYNdJVRNgImrsfBpnl2bhpH8MmJeSh/Cf0=
+-go.example.org/ink v0.7.1/go.mod h1:BjjPrjDwRT/LmQds24xLT6FgnbKSUJDkWX4gMLWVtIc=
++go.example.org/ink v0.7.2 h1:kD253fQxr9dC4/WewP7i65irFOEFtUN+bMCFohX5gQI=
++go.example.org/ink v0.7.2/go.mod h1:BjjPrjDwRT/LmQds24xLT6FgnbKSUJDkWX4gMLWVtIc=

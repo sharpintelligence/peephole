@@ -28,6 +28,8 @@ tool_inputs:
   - {action: acme-example/quill-installer, input: quill-release, repository: acme-example/quill}
 mise_tools:
   - {tool: loom, repository: acme-example/loom}
+module_sources:
+  - {module: go.example.org/ink, repository: acme-example/ink}
 rules:
   - name: everyday updates
     repositories: [acme/shop]

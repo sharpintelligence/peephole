@@ -719,14 +719,14 @@ func (g gatherer) ageOf(moment time.Time) time.Duration {
 }
 
 // identify remembers which repository the name of an action or of a tool, or
-// the path of a Go module, stands for. The ledger keeps it next to the
+// the path of a Go module or its entry in the policy, stands for. The ledger keeps it next to the
 // versions, under a name no version can have.
 func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 	if update.Release.RepositoryID == 0 {
 		return nil
 	}
 	repository := facts.Update{
-		Datasource: update.Datasource, Package: repositoryName(*update), NewVersion: RepositoryVersion,
+		Datasource: update.Datasource, Package: g.repositoryName(*update), NewVersion: RepositoryVersion,
 		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
 	}
 	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {
@@ -740,11 +740,11 @@ func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 // repositoryName is the name under which the ledger keeps the repository of an
 // update. All modules of a repository share it, however their paths are
 // written, because GitHub does not tell upper and lower case apart.
-func repositoryName(update facts.Update) string {
+func (g gatherer) repositoryName(update facts.Update) string {
 	if update.Datasource != facts.Go {
 		return facts.ActionRepository(update.Package)
 	}
-	repository, _, _ := gomodule.GitHubRepository(update.Package)
+	repository, _ := g.policy.ModuleRepository(update.Package)
 	return strings.ToLower(repository)
 }
 

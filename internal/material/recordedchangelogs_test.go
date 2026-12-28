@@ -24,7 +24,7 @@ const recordedChangelogs = "testdata/changelogs"
 
 func recordedChangelog(t *testing.T, project, tag string) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join(recordedChangelogs, project, tag+".md"))
+	content, err := os.ReadFile(filepath.Join(recordedChangelogs, project, tag+".md")) //nolint:gosec // the names are those of the recorded files
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,13 +276,8 @@ func TestAVersionIsNamedOnlyByItself(t *testing.T) {
 	}
 }
 
-func atTags(contents ...string) map[string]string {
-	files := map[string]string{}
-	for index := 0; index < len(contents); index += 2 {
-		files[contents[index]] = contents[index+1]
-	}
-	return files
-}
+// atTags is what a file holds at some tags.
+type atTags = map[string]string
 
 const (
 	libChangelog = `module_sources: [{module: github.com/acme/lib, changelog: docs/NEWS.md}]`
@@ -294,7 +289,7 @@ func TestAChangelogThatCannotBeUsedNeedsAPerson(t *testing.T) {
 
 	const news = "docs/NEWS.md"
 	three, five := "1.2.3\nold\n", "1.2.5\nnew\n1.2.4\nnew\n1.2.3\nold\n"
-	good := atTags("v1.2.3", three, "v1.2.4", "1.2.4\nnew\n"+three, "v1.2.5", five)
+	good := atTags{"v1.2.3": three, "v1.2.4": "1.2.4\nnew\n" + three, "v1.2.5": five}
 	module := lib("github.com/acme/lib", "v1.2.3", "v1.2.5")
 	with := func(contents map[string]string, change func(*fakeGitHub)) *fakeGitHub {
 		gitHub := withChangelog("acme/lib", news, contents)
@@ -320,24 +315,24 @@ func TestAChangelogThatCannotBeUsedNeedsAPerson(t *testing.T) {
 			gitHub.extra = append(gitHub.extra, "acme/lib@1.2.3")
 			gitHub.objects["acme/lib@1.2.3"] = "object of v1.2.3"
 		}), ""},
-		"the old tag gone":             {libChangelog, module, with(atTags("v1.2.5", five), nil), "no tag for exactly the old or exactly the new version, so its changelog file cannot be compared (github.com/acme/lib v1.2.5, docs/NEWS.md of 1.2.3)"},
-		"the new tag gone":             {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.4", three), nil), "docs/NEWS.md of 1.2.5"},
+		"the old tag gone":             {libChangelog, module, with(atTags{"v1.2.5": five}, nil), "no tag for exactly the old or exactly the new version, so its changelog file cannot be compared (github.com/acme/lib v1.2.5, docs/NEWS.md of 1.2.3)"},
+		"the new tag gone":             {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.4": three}, nil), "docs/NEWS.md of 1.2.5"},
 		"no file at the old tag":       {libChangelog, module, with(good, func(gitHub *fakeGitHub) { delete(gitHub.contents, "acme/lib@object of v1.2.3:"+news) }), "is not in the source repository at the tag of the old or of the new version (github.com/acme/lib v1.2.5, docs/NEWS.md of 1.2.3)"},
 		"no file at the new tag":       {libChangelog, module, with(good, func(gitHub *fakeGitHub) { delete(gitHub.contents, "acme/lib@object of v1.2.5:"+news) }), "docs/NEWS.md of 1.2.5"},
-		"the same file":                {libChangelog, module, with(atTags("v1.2.3", five, "v1.2.5", five), nil), "is the same at the tags of both versions, so it says nothing about the new one (github.com/acme/lib v1.2.5, docs/NEWS.md at v1.2.3 and v1.2.5)"},
-		"an old line changed":          {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.5", strings.Replace(five, "old", "older", 1)), nil), "added in more than one place (github.com/acme/lib v1.2.5, docs/NEWS.md at v1.2.3, from line 1)"},
-		"the new version not named":    {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.5", "1.2.4\nnew\n"+three), nil), "do not name a version that the update brings (github.com/acme/lib v1.2.5, docs/NEWS.md without 1.2.5)"},
-		"one between not named":        {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.4", three, "v1.2.5", "1.2.5\nnew\n"+three), nil), "docs/NEWS.md without 1.2.4"},
+		"the same file":                {libChangelog, module, with(atTags{"v1.2.3": five, "v1.2.5": five}, nil), "is the same at the tags of both versions, so it says nothing about the new one (github.com/acme/lib v1.2.5, docs/NEWS.md at v1.2.3 and v1.2.5)"},
+		"an old line changed":          {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": strings.Replace(five, "old", "older", 1)}, nil), "added in more than one place (github.com/acme/lib v1.2.5, docs/NEWS.md at v1.2.3, from line 1)"},
+		"the new version not named":    {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.4\nnew\n" + three}, nil), "do not name a version that the update brings (github.com/acme/lib v1.2.5, docs/NEWS.md without 1.2.5)"},
+		"one between not named":        {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.4": three, "v1.2.5": "1.2.5\nnew\n" + three}, nil), "docs/NEWS.md without 1.2.4"},
 		"one between with a suffix":    {webChangelog, image("quay.io/acme/web", "1.2.3", "1.2.5"), with(good, func(gitHub *fakeGitHub) { gitHub.extra = append(gitHub.extra, "acme/lib@v1.2.4.1-ls5") }), "exists only with a suffix"},
-		"named in the old file only":   {libChangelog, module, with(atTags("v1.2.3", "Unreleased\n1.2.5\n"+three, "v1.2.5", "new\nUnreleased\n1.2.5\n"+three), nil), "docs/NEWS.md without 1.2.5"},
-		"a tag that a longer one ends": {webChangelog, image("quay.io/acme/web", "1.2", "1.3"), with(atTags("v1.2", "1.2\n", "v1.3", "1.3, and 1.3.1 to come\n1.2\n", "v1.3.1", "1.3.1\n1.3\n1.2\n"), nil), "says nothing about it (quay.io/acme/web 1.3, docs/NEWS.md for 1.3.1)"},
-		"a short tag without its own":  {webChangelog, image("quay.io/acme/web", "1.2", "1.3"), with(atTags("v1.2.0", "1.2.0\n", "v1.3.0", "1.3.0\n1.2.0\n"), nil), "docs/NEWS.md for 1.3.0"},
+		"named in the old file only":   {libChangelog, module, with(atTags{"v1.2.3": "Unreleased\n1.2.5\n" + three, "v1.2.5": "new\nUnreleased\n1.2.5\n" + three}, nil), "docs/NEWS.md without 1.2.5"},
+		"a tag that a longer one ends": {webChangelog, image("quay.io/acme/web", "1.2", "1.3"), with(atTags{"v1.2": "1.2\n", "v1.3": "1.3, and 1.3.1 to come\n1.2\n", "v1.3.1": "1.3.1\n1.3\n1.2\n"}, nil), "says nothing about it (quay.io/acme/web 1.3, docs/NEWS.md for 1.3.1)"},
+		"a short tag without its own":  {webChangelog, image("quay.io/acme/web", "1.2", "1.3"), with(atTags{"v1.2.0": "1.2.0\n", "v1.3.0": "1.3.0\n1.2.0\n"}, nil), "docs/NEWS.md for 1.3.0"},
 		"tagged twice, differently":    {webChangelog, image("quay.io/acme/web", "1.2.3", "1.2.5"), with(good, func(gitHub *fakeGitHub) { gitHub.extra = append(gitHub.extra, "acme/lib@1.2.3") }), "a version has two tags that point to different things (quay.io/acme/web 1.2.5, docs/NEWS.md of 1.2.3)"},
 		"too large":                    {libChangelog, module, failing("v1.2.5", github.ErrTooLarge), "the changelog file is too large to compare"},
 		"a directory":                  {libChangelog, module, failing("v1.2.3", github.ErrNoFile), "is not a regular text file"},
-		"no text":                      {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.5", "1.2.5\x00\n"+three), nil), "is not a regular text file"},
-		"another encoding":             {libChangelog, module, with(atTags("v1.2.3", "\xe9\n", "v1.2.5", "1.2.5\n\xe9\n"), nil), "is not a regular text file"},
-		"many lines":                   {libChangelog, module, with(atTags("v1.2.3", three, "v1.2.5", "1.2.5\n"+strings.Repeat("new line\n", 4<<10)+three), nil), "the notes of a release are cut (github.com/acme/lib v1.2.5)\nthe release notes: it was cut to fit this prompt"},
+		"no text":                      {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.5\x00\n" + three}, nil), "is not a regular text file"},
+		"another encoding":             {libChangelog, module, with(atTags{"v1.2.3": "\xe9\n", "v1.2.5": "1.2.5\n\xe9\n"}, nil), "is not a regular text file"},
+		"many lines":                   {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.5\n" + strings.Repeat("new line\n", 4<<10) + three}, nil), "the notes of a release are cut (github.com/acme/lib v1.2.5)\nthe release notes: it was cut to fit this prompt"},
 		"too many tags":                {libChangelog, module, with(good, func(gitHub *fakeGitHub) { gitHub.failures = map[string]error{"tags": github.ErrIncomplete} }), "too many tags"},
 		"a pre-release":                {libChangelog, lib("github.com/acme/lib", "v1.2.3", "v1.2.5-rc.1"), with(good, nil), "is not a plain release"},
 		"private":                      {libChangelog, module, with(good, func(gitHub *fakeGitHub) { gitHub.private = map[string]bool{"acme/lib": true} }), "is not public"},
@@ -371,7 +366,7 @@ func TestAChangelogThatGitHubDoesNotGiveIsAskedForAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, kind := range map[string]string{"the file": "file", "the tags": "tags"} {
-		gitHub := withChangelog("acme/lib", "docs/NEWS.md", atTags("v1.2.3", "a\n", "v1.2.5", "1.2.5\na\n"))
+		gitHub := withChangelog("acme/lib", "docs/NEWS.md", atTags{"v1.2.3": "a\n", "v1.2.5": "1.2.5\na\n"})
 		failure := errors.New("status 502")
 		gitHub.archive, gitHub.failures = pack(t, nil), map[string]error{kind: failure}
 		reviews := &fakeStore{state: missing}
@@ -387,7 +382,7 @@ func TestAChangelogThatGitHubDoesNotGiveIsAskedForAgain(t *testing.T) {
 func TestAChangelogIsThatOfTheModuleTheEntryNames(t *testing.T) {
 	t.Parallel()
 
-	contents := atTags("v1.0.0", "1.0.0\n", "v1.1.0", "1.1.0\n1.0.0\n", "sub/v1.0.0", "1.0.0\n", "sub/v1.1.0", "1.1.0\n1.0.0\n")
+	contents := atTags{"v1.0.0": "1.0.0\n", "v1.1.0": "1.1.0\n1.0.0\n", "sub/v1.0.0": "1.0.0\n", "sub/v1.1.0": "1.1.0\n1.0.0\n"}
 	const elsewhere = "module_sources: [{module: go.example.org/lib, repository: acme/lib, changelog: docs/NEWS.md}]"
 	for name, test := range map[string]struct {
 		sources, module, notes string
@@ -424,9 +419,9 @@ func TestAChangelogChangesNothingForNewContentUnderATag(t *testing.T) {
 	t.Parallel()
 
 	for name, gitHub := range map[string]func() *fakeGitHub{
-		"proven by the tag": func() *fakeGitHub { return withChangelog("acme/lib", "docs/NEWS.md", atTags("v1.2.5", "1.2.5\n")) },
+		"proven by the tag": func() *fakeGitHub { return withChangelog("acme/lib", "docs/NEWS.md", atTags{"v1.2.5": "1.2.5\n"}) },
 		"a longer version": func() *fakeGitHub {
-			return withChangelog("acme/lib", "docs/NEWS.md", atTags("v1.2.5", "", "v1.2.5.1", ""))
+			return withChangelog("acme/lib", "docs/NEWS.md", atTags{"v1.2.5": "", "v1.2.5.1": ""})
 		},
 		"without a tag":       func() *fakeGitHub { return withChangelog("acme/lib", "docs/NEWS.md", nil) },
 		"released once more":  func() *fakeGitHub { return &fakeGitHub{releases: released("v1.2.5", "v1.2.5-ls2")} },

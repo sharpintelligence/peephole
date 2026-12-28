@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	wordingVersion = 7
-	wordingDigest  = "7b867fbaaeccc7863e99dc7c9a623ce288c4188b280b9245d48d63ed8d873bb4"
+	wordingVersion = 8
+	wordingDigest  = "786346a2ae9cbe72ce0ea9e1c2452444ae3e14d8a158720581f197f9b85d0074"
 )
 
 // tooLong does not fit a prompt.
@@ -98,6 +98,7 @@ func everyMaterial() []review.Material {
 	marked.ReleaseNotes = releases(noteBytes*2, noteBytes*2)
 	marked.Mentions = []review.Mention{{Path: "web.yaml", Line: 3, Text: line, More: more}}
 	marked.OtherLines = append(otherLines(250), review.Mention{Path: "docs/more.md", Line: 7, Text: line, More: more})
+	marked.ReleaseNotes[0].From, marked.ReleaseNotes[0].File = "1.1.9", "NEWS.md"
 	marked.NotShown = []review.NotShown{{Path: "web.bin", Reason: "it is not text"}}
 	marked.Mounted = []review.MountedFile{{Path: "keys.env", Withheld: "it is encrypted"}}
 

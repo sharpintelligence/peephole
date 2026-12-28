@@ -55,7 +55,7 @@ func TestTheEntryThatCoversAModuleNamesItsSource(t *testing.T) {
 		"go.example.org/kit/{version}":       {},
 		"github.com/go.example.org/kit":      {},
 		"https://go.example.org/kit":         {},
-		"github.com/acme/kit":                {},
+		"github.com/acme/kit":                {Repository: "acme/kit", ReleaseTag: "v{version}"},
 		"golang.org/x/mod":                   {},
 		"":                                   {},
 		"example.org/go.example.org/kit/sub": {},
@@ -74,12 +74,42 @@ func TestTheEntryThatCoversAModuleNamesItsSource(t *testing.T) {
 	}
 }
 
-func TestNoEntryAnswersForAPathOnGitHub(t *testing.T) {
+// TestAnEntryAddsOnlyAFileToAPathOnGitHub has an entry that Parse refuses, so
+// that nothing but the path can decide which repository is believed.
+func TestAnEntryAddsOnlyAFileToAPathOnGitHub(t *testing.T) {
 	t.Parallel()
 
-	unchecked := &policy.Policy{ModuleSources: []policy.ModuleSource{{Module: "github.com/acme/lib", Repository: "acme/other"}}}
-	if source, known := unchecked.ModuleSource("github.com/acme/lib"); known {
-		t.Errorf("source = %+v", source)
+	unchecked := &policy.Policy{ModuleSources: []policy.ModuleSource{{Module: "github.com/acme/lib", Repository: "acme/other", ReleaseTag: "release-{version}", Changelog: "NEWS"}}}
+	for path, changelog := range map[string]string{"github.com/acme/lib": "NEWS", "github.com/acme/lib/v2": "NEWS", "github.com/acme/lib/sub": "", "github.com/acme/library": "", "github.com/acme/lib/v2/sub": ""} {
+		want, _ := policy.ModuleOnGitHub(path)
+		want.Changelog = changelog
+		if source, known := unchecked.ModuleSource(path); !known || source != want {
+			t.Errorf("%s: source = %+v, %t, want %+v", path, source, known, want)
+		}
+	}
+	if source, known := unchecked.ModuleSource("github.com/acme"); known {
+		t.Errorf("a path without a repository has the source %+v", source)
+	}
+}
+
+func TestAChangelogIsOfTheModuleOfItsEntryAlone(t *testing.T) {
+	t.Parallel()
+
+	parsed := parse(t, policyText+`
+module_sources:
+  - {module: go.example.org/kit, repository: acme/kit, changelog: CHANGELOG.md}
+  - {module: go.example.org/kit/joint, repository: acme/kit, release_tag: "v{version}", changelog: joint/NEWS}
+  - {module: go.example.org/kit/plain, repository: acme/kit, release_tag: "v{version}"}
+  - {module: github.com/acme/lib/sub/v2, changelog: sub/NEWS}
+`)
+	for path, want := range map[string]string{
+		"go.example.org/kit": "CHANGELOG.md", "go.example.org/kit/v3": "CHANGELOG.md", "go.example.org/kit/sub": "", "go.example.org/kit/v2/sub": "",
+		"go.example.org/kit/joint": "joint/NEWS", "go.example.org/kit/joint/v2": "joint/NEWS", "go.example.org/kit/joint/below": "", "go.example.org/kit/plain": "",
+		"github.com/acme/lib": "", "github.com/acme/lib/sub": "sub/NEWS", "github.com/acme/lib/sub/v3": "sub/NEWS", "github.com/acme/lib/sub/below": "",
+	} {
+		if source, known := parsed.ModuleSource(path); !known || source.Changelog != want {
+			t.Errorf("%s: source = %+v, %t, want the file %q", path, source, known, want)
+		}
 	}
 }
 
@@ -97,9 +127,17 @@ func TestModuleSourcesAreValidated(t *testing.T) {
   - {module: go.example.org/kit/joint, repository: acme/kit, release_tag: "v{version}"}
   - {module: go.example.org/named/v2, repository: acme/named, release_tag: "cli/release-{version}"}
   - {module: gopkg.in/quill.v3, repository: acme/quill}
+  - {module: go.example.org/tagged, repository: acme/tagged, changelog: docs/NEWS.md}
+  - {module: github.com/acme/kit/v5, changelog: CHANGELOG.md}
+  - {module: github.com/acme/kit/sub, changelog: sub/CHANGELOG.md}
   - {module: example.org, repository: acme/site}`, ""},
 		"an empty list":                 {"[]", ""},
 		"on github.com":                 {named("github.com/acme/kit"), "github.com/acme/kit is on github.com"},
+		"on github.com, with all":       {"[{module: github.com/acme/kit, repository: acme/kit, changelog: NEWS}]", "needs changelog and can have nothing else"},
+		"on github.com, with a tag":     {"[{module: github.com/acme/kit, release_tag: \"v{version}\", changelog: NEWS}]", "needs changelog and can have nothing else"},
+		"on github.com, with nothing":   {"[{module: github.com/acme/kit}]", "needs changelog and can have nothing else"},
+		"on github.com, an owner":       {"[{module: github.com/acme, changelog: NEWS}]", "github.com/acme is on github.com"},
+		"on github.com, listed twice":   {"[{module: github.com/acme/kit, changelog: NEWS}, {module: github.com/acme/kit/v2, changelog: NEWS}]", "github.com/acme/kit is listed twice"},
 		"all of github.com":             {named("github.com"), "is on github.com"},
 		"a pattern":                     {named("go.example.org/*"), fullPath},
 		"no module":                     {"[{repository: acme/kit}]", fullPath},
@@ -143,7 +181,8 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 		tools = "tool_inputs:\n  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}\n"
 		entry = "module_sources:\n  - {module: go.example.org/kit, repository: acme/kit"
 
-		digestWithTools = "sha256:911e4910f19c3a387e77de1e6edfa86d2e31181dd727b361cfa0935aec7efb37"
+		digestWithModules = "sha256:4203fcb83ef989de0dfd97e30fbd92e1a9073dc3c843cad7715be3eb99937b51"
+		digestWithTools   = "sha256:911e4910f19c3a387e77de1e6edfa86d2e31181dd727b361cfa0935aec7efb37"
 	)
 	digest := func(text string) string {
 		found, err := parse(t, text).ReleaseSourcesDigest()
@@ -160,6 +199,9 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 	if got := digest(sourcesText + tools); got != digestWithTools {
 		t.Errorf("the digest of a policy with tools is %s, want %s", got, digestWithTools)
 	}
+	if got := digest(modulesText); got != digestWithModules {
+		t.Errorf("the digest of a policy with modules is %s, want %s", got, digestWithModules)
+	}
 	seen := map[string]string{}
 	for name, text := range map[string]string{
 		"no list":                 sourcesText,
@@ -167,6 +209,8 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 		"an entry":                sourcesText + entry + "}\n",
 		"an entry beside tools":   sourcesText + tools + entry + "}\n",
 		"the default written out": sourcesText + entry + ", release_tag: \"v{version}\"}\n",
+		"a changelog file":        sourcesText + entry + ", changelog: NEWS}\n",
+		"another changelog file":  sourcesText + entry + ", changelog: OLDS}\n",
 		"another tag":             sourcesText + entry + ", release_tag: \"{version}\"}\n",
 		"another repository":      sourcesText + "module_sources:\n  - {module: go.example.org/kit, repository: acme/other}\n",
 		"another module":          sourcesText + "module_sources:\n  - {module: go.example.org/kits, repository: acme/kit}\n",

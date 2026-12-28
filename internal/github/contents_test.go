@@ -37,7 +37,7 @@ func TestFileReadsWhatGitHubAnswered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			answer, err := os.ReadFile(filepath.Join("testdata", "contents", name))
+			answer, err := os.ReadFile(filepath.Join("testdata", "contents", name)) //nolint:gosec // the names are written in this test
 			if err != nil {
 				t.Fatal(err)
 			}

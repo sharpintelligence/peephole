@@ -191,6 +191,8 @@ release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
 tool_inputs:
   - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
+module_sources:
+  - {module: google.golang.org/grpc, repository: grpc/grpc-go}
 rules:
   - name: everyday images
     datasources: [docker]
@@ -233,6 +235,7 @@ rules:
 | `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions), the advisories of [a tool's repository](architecture.md#a-tool-version-passed-to-an-action) and the list of pypi.org for [Python lock files](architecture.md#python-lock-files) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
+| `module_sources` | Optional. Where the releases of Go modules are published whose path is not on `github.com`, see [below](#go-modules-on-other-hosts) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
@@ -245,7 +248,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 - `datasources`: `docker` for images, `go` for Go modules, `github-actions` for actions, `github-releases` for [tool versions passed to actions](#tool-versions-passed-to-actions) and `pypi` for the packages of a `uv.lock` file. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
 - [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. A rule also decides about the actions that an allowed action [pins inside](architecture.md#pins-inside-a-composite-action): when `acme/tools` moves its pin of `other/attest`, a rule must allow `other/attest` too, with its own kinds and soak, or the update needs a person. The `paths` of that rule are matched against the workflows that use the action around it, and all of them must match: the workflows of every updated action that moves this pin, and those that name the inner action in a step of their own. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
 - [Tool versions](#tool-versions-passed-to-actions) are off until a rule names `github-releases` and `tool_inputs` lists the input. The package is the repository of the tool, such as `sigstore/cosign`. With such a rule peephole reads the workflows of the repository, so an action that moves in the same file is then refused with `not-allowed` unless a rule for `github-actions` allows it, where it was refused with `workflow-change` before. It needs a person either way. The kind `digest` never applies.
-- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules is not on `github.com` or publishes no GitHub releases, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
+- For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules publishes no GitHub releases, or is not on `github.com` and [`module_sources`](#go-modules-on-other-hosts) does not name its repository, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - [Python lock files](architecture.md#python-lock-files) are off until a rule names `pypi`. Then the names and versions of the packages that move are sent to pypi.org; a package from another index is never asked about and needs a person. A pull request needs a rule for every package that moves, also if only other packages depend on it. `paths` is matched against the path of the lock file, such as `services/api/uv.lock`, and a package name counts in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same package. The kind `digest` never applies. With `reviews.enabled`, such a pull request always needs a person, because no release notes of packages are collected, so nothing of it is merged yet. peephole does not check that the packages install together, so a check in `required_checks` must install from the lock file and run the tests.
 
   ```yaml
@@ -383,7 +386,43 @@ Changing the list voids open reviews and approvals when `serve` next starts, as 
 
 **A tool that releases almost daily mostly still needs a person.** Its release is usually [followed by the next one within 72 hours](architecture.md#is-there-a-newer-release-already), which is refused with `quickly-replaced`, and more than 12 releases often lie between two updates. Let your update bot wait before it proposes a release of such a tool, with a minimum release age of a few days, and set [`update_bot_waits`](#policyyaml) to match.
 
-Go modules and packages of pypi.org have no setting here, and `release_sources` is for images only. No release notes of a package of pypi.org are read at all, see [Python lock files](architecture.md#python-lock-files). The release notes of a module whose path begins with `github.com/owner/name` are read from that repository on GitHub, and every other module needs a person, as does an action or a module on a Forgejo server; see [Go modules](architecture.md#go-modules).
+### Go modules on other hosts
+
+The release notes of a module whose path begins with `github.com/owner/name` are read from that repository. Any other path, such as `google.golang.org/grpc`, does not say where its releases are, so you say it:
+
+```yaml
+module_sources:
+  - {module: google.golang.org/grpc, repository: grpc/grpc-go}
+  - {module: go.opentelemetry.io/otel, repository: open-telemetry/opentelemetry-go}
+  - {module: go.opentelemetry.io/otel/trace, repository: open-telemetry/opentelemetry-go, release_tag: "v{version}"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `module` | The full path of a module, as `go.mod` has it. No pattern. The major version at the end, `/v2` or on `gopkg.in` `.v3`, does not matter, and each path without it can be listed once. A path on `github.com` is refused, because it names its repository itself. |
+| `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the module |
+| `release_tag` | Optional. The release tag of this one module, with `{version}` once for the version without its `v`. Leave it out for the root of a repository. |
+
+What an entry covers depends on `release_tag`:
+
+- **Without `release_tag`, `module` is the root of the repository.** The entry covers the module there and every module below it, in every major version. The tags are the ones the go command reads: `v1.2.3` for the root, and `sub/v1.2.3` for a module in the directory `sub`. On `gopkg.in` an entry covers no module below it.
+- **With `release_tag`, the entry covers only this module**, in every major version, and the tag is used as you wrote it. No directory is put in front of it.
+
+If several entries cover a module, the longest path counts. A module below an entry with `release_tag` belongs to a shorter entry without one, or to none.
+
+Many repositories have a tag for each module and publish one release for all of them, as the third entry above shows: `go.opentelemetry.io/otel/trace` has the tag `trace/v1.42.0`, and its release notes are in the release `v1.42.0`. Without an entry of its own such a module needs a person, because its own tag has no release. **Always write `release_tag` in the entry of a module that is not at the root**, also if it is `"v{version}"`. Without it the entry says that another repository begins there.
+
+**The tie between the module and the repository is believed because you wrote it.** peephole does not check that the code of the module comes from that repository. Look the module up on [pkg.go.dev](https://pkg.go.dev) and check that the repository really is its source. Nothing in a pull request can add an entry, and peephole asks neither the module proxy nor the host in the path where a module lives.
+
+An entry changes only where release notes are looked for. The module still needs a rule that names `go`, and the update goes to a person for the [same reasons](architecture.md#go-modules) as one of a module on `github.com`. In particular:
+
+- **A repository that publishes no GitHub releases does not help.** Nearly all modules under `golang.org/x` are in such repositories: their versions have tags and no releases. Their updates still end with `review-impossible`.
+- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry.
+- The repository must be on GitHub, and `github.api_url` must be github.com. Repositories on a Forgejo server are not supported for modules.
+
+Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Holds stay. Neither `serve` nor `config validate` asks GitHub whether the repositories exist.
+
+Packages of pypi.org have no such setting. Their release notes are not read at all, see [Python lock files](architecture.md#python-lock-files). An action on a Forgejo server needs a person.
 
 The policy version in the log and in comments is the SHA-256 of the file.
 

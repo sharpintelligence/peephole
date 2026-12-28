@@ -205,21 +205,22 @@ The database is asked at every check, and says when it last changed. That can be
 
 If peephole cannot read or save that time, the updates are left unscanned as well. What to do if the database really went back is described [with peephole's database](configuration.md#when-the-go-vulnerability-database-went-back).
 
-**A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every module that moves. It reads them for a module whose path begins with `github.com/owner/name`, from the GitHub releases of that repository. On github.com that is where the go command itself fetches such a module, so nothing is looked up or guessed. With a `github.api_url` other than `https://api.github.com`, such as GitHub Enterprise Server, `owner/name` is another repository, which anyone on that server could have created, so no release notes of a module are read there. A module in a directory of the repository, such as `github.com/acme/lib/sub`, has its own tags, `sub/v1.2.3`, and only releases on those tags count. A major version at the end of the path (`/v2`) belongs to neither the repository nor the directory.
+**A reviewer** is asked, with `reviews.enabled`, only if peephole can read the release notes of every module that moves. It reads them for a module whose path begins with `github.com/owner/name`, from the GitHub releases of that repository. On github.com that is where the go command itself fetches such a module, so nothing is looked up or guessed. For a module of any other host it reads them from the repository that [`module_sources`](configuration.md#go-modules-on-other-hosts) names, and that list is the only other source. With a `github.api_url` other than `https://api.github.com`, such as GitHub Enterprise Server, `owner/name` is another repository, which anyone on that server could have created, so no release notes of any module are read there. A module in a directory of the repository, such as `github.com/acme/lib/sub`, has its own tags, `sub/v1.2.3`, and only releases on those tags count. A major version at the end of the path (`/v2`) belongs to neither the repository nor the directory.
 
 The pull request needs a person, with the reason `review-impossible`, whatever the code checks say, when one of its modules
 
-- is on any other host, such as `golang.org/x/…`, `google.golang.org/…` or `gopkg.in/…`. peephole asks no host where a module lives and has no list of its own;
+- is on any other host, such as `google.golang.org/…` or `gopkg.in/…`, and `module_sources` names no repository for it. peephole asks no host where a module lives and has no list of its own;
 - moves from or to a version that is not a plain release: a pre-release, a version without a tag, or one that ends in `+incompatible`;
+- is in a repository that publishes no GitHub releases, such as most of those behind `golang.org/x/…`;
 - has a tag without a GitHub release between the two versions, a release without notes, or anything else on the [list for release notes](configuration.md#release-sources);
-- is in a repository that is private or gone, or that has another name today. GitHub redirects the old name of a renamed or moved repository, and peephole does not follow that on trust: GitHub must still call the repository what the path calls it;
+- is in a repository that is private or gone, or that has another name today. GitHub redirects the old name of a renamed or moved repository, and peephole does not follow that on trust: GitHub must still call the repository what the path or `module_sources` calls it;
 - is updated by a peephole that is set up for another GitHub than github.com.
 
 This does not notice an old name that somebody else has registered again after a rename. GitHub then answers with exactly the name that was asked for, and the release notes are the newcomer's, while the proxy and the checksum database go on serving the code of the old versions. The code that is built is still the code the checksum database vouches for; only the notes the reviewer reads are someone else's.
 
 A module that is [never built](configuration.md#modules-that-are-not-built) needs no release notes. The reviewer is told which modules these are and is still asked every question.
 
-Most pull requests of an update bot move at least one module of another host, so most of them still need a person.
+Most pull requests of an update bot move at least one module of another host, so most of them need a person until `module_sources` names the repositories of these modules. Most of those that move a module under `golang.org/x` need one also then.
 
 **Private modules.** Nobody is asked about a module that
 

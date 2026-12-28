@@ -1,0 +1,44 @@
+[
+  {
+    "cve_id": "CVE-2026-39395",
+    "ghsa_id": "GHSA-w6c6-c85g-mmv6",
+    "html_url": "https://github.com/sigstore/cosign/security/advisories/GHSA-w6c6-c85g-mmv6",
+    "published_at": "2026-04-06T22:29:41Z",
+    "severity": "medium",
+    "state": "published",
+    "summary": "verify-blob-attestation reports false positive when payload parsing fails",
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/sigstore/cosign"
+        },
+        "vulnerable_version_range": "<= v3.0.5, <= v2.6.2",
+        "patched_versions": "v3.0.6, v2.6.3",
+        "vulnerable_functions": []
+      }
+    ],
+    "withdrawn_at": null
+  },
+  {
+    "cve_id": "CVE-2026-22703",
+    "ghsa_id": "GHSA-whqx-f9j3-ch6m",
+    "html_url": "https://github.com/sigstore/cosign/security/advisories/GHSA-whqx-f9j3-ch6m",
+    "published_at": "2026-01-09T22:13:20Z",
+    "severity": "medium",
+    "state": "published",
+    "summary": "Verification accepts any valid Rekor entry under certain conditions",
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/sigstore/cosign"
+        },
+        "vulnerable_version_range": "<= 2.6.1, <= 3.0.3",
+        "patched_versions": "2.6.2, 3.0.4",
+        "vulnerable_functions": []
+      }
+    ],
+    "withdrawn_at": null
+  }
+]

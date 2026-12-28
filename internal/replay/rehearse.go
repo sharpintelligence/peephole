@@ -17,6 +17,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
+	"github.com/sharpintelligence/peephole/internal/miselock"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/review"
 )
@@ -214,11 +215,18 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	return snapshot, prepared, err
 }
 
-// refuseTools refuses a change of a workflow whose tool versions the policy
-// allows, because a case does not record what is asked about them.
+// refuseTools refuses a change that can move a tool whose versions the policy
+// allows, in a workflow or in mise.toml, because a case does not record what is
+// asked about them.
 func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
-	if rules.Names(repository, facts.GitHubReleases) && slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
+	if !rules.Names(repository, facts.GitHubReleases) {
+		return nil
+	}
+	if slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
+	}
+	if len(rules.MiseTools) > 0 && slices.ContainsFunc(files, func(file change.File) bool { return miselock.Reads(file.Path) }) {
+		return errors.New("it changes mise.toml or mise.lock, whose tool versions the policy allows and a replay cannot judge yet")
 	}
 	return nil
 }

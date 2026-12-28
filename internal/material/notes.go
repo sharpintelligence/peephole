@@ -47,7 +47,7 @@ const (
 	toolUnlisted   = "the policy no longer names the repository that releases a tool"
 	toolPrivate    = "the repository that releases a tool is not public"
 	toolRenamed    = "the repository that releases a tool has another name today"
-	toolUnreadable = "the version of a tool cannot be read from the value of its input"
+	toolUnreadable = "the version of a tool cannot be read from its value"
 
 	sameVersion   = "an image has new content for the same version: its tag names a full version of the source repository, and no longer version there could be meant by it"
 	plainContents = "; inside it the distribution release is the same, no package or program is gone and no package has a new major version"

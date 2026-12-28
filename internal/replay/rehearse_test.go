@@ -382,6 +382,13 @@ func TestCodeMustDoExactlyWhatTheCaseSays(t *testing.T) {
 	}
 }
 
+func withMiseTools(t *testing.T) *policy.Policy {
+	t.Helper()
+	rules := policyWith(t, "[docker]", "[docker, github-releases]")
+	rules.MiseTools = []policy.MiseTool{{Tool: "quill", Repository: "acme-example/quill"}}
+	return rules
+}
+
 func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -396,6 +403,7 @@ func TestASetupThatSaysNothingIsRefused(t *testing.T) {
 		"line nobody is shown":       {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "README.md:3", want: "does not show README.md:3"},
 		"note of another question":   {rules: syntheticPolicy(t), from: "companion-pin-left-behind", old: "deploy/steward-crds.sh:3-4", replacement: "https://github.com/acme-example/steward/releases/tag/v2.6.1", want: "does not show https://"},
 		"tool versions":              {rules: policyWith(t, "[docker]", "[docker, github-releases]"), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: ".github/workflows/ci.yml", want: "it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet"},
+		"tools of mise":              {rules: withMiseTools(t), from: "clean-image-patch", old: "why:", replacement: "why:", alsoChanges: "tools/mise.lock", want: "it changes mise.toml or mise.lock, whose tool versions the policy allows and a replay cannot judge yet"},
 		"question code has answered": {rules: syntheticPolicy(t), from: "clean-image-digest", old: "outcome: merge", replacement: "outcome: hold\n  caught_by: reviewer\n  objections: [{question: migrations, answer: yes, sources: [README.md]}]", want: "not asked migrations"},
 	} {
 		t.Run(name, func(t *testing.T) {

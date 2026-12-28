@@ -223,9 +223,8 @@ func TestChangesOfMiseFilesThatTheCodeRefuses(t *testing.T) {
 		"an input moves the tool too, and another line of the workflow changes": {func(t *testing.T, f *fixture, _ *toolHost) {
 			t.Helper()
 			f.passes(t, "v1.2.3", "v1.2.4 # checked")
-		}, unread, map[policy.Code][]string{policy.UnexpectedChange: {
-			workflowPath + covered + "          tool-version: v1.2.4 # checked", workflowPath + covered + "(line 8) acme/tool goes from v1.2.3 to v1.2.4" + moved,
-			"mise.lock" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved, "mise.toml" + covered + "acme/tool goes from 1.2.3 to 1.2.4" + moved,
+		}, "unexpected-change verdict-missing", map[policy.Code][]string{policy.UnexpectedChange: {
+			workflowPath + covered + "          tool-version: v1.2.4 # checked",
 		}}},
 		"an input moves the tool too, and another line of the lock file changes": {func(t *testing.T, f *fixture, _ *toolHost) {
 			t.Helper()

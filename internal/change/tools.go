@@ -124,7 +124,8 @@ func sameInputTwice(inputs *yaml.Node, input string) bool {
 // alone, and one answer would be taken for all. Their lines then need a person,
 // or their files where no line of a workflow is known. One input and mise.toml
 // that move a tool between the same two versions are one way, and become one
-// update with the evidence of both, if nothing else in their files is unexpected.
+// update with the evidence of both. Unexpected lines stay on the list, and any
+// of them needs a person whether updates are joined or not.
 func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts.Update, []facts.Line) {
 	moves := map[string][]facts.Update{}
 	for _, update := range updates {
@@ -135,7 +136,7 @@ func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts
 	}
 	joined := map[string]facts.Update{}
 	for name, found := range moves {
-		if one, same := sameTarget(found); same && !anyIn(unexpected, one.Files) {
+		if one, same := sameTarget(found); same {
 			joined[name] = one
 		}
 	}
@@ -197,8 +198,4 @@ func sayTheSame(input, managed facts.Update) bool {
 		facts.ToolVersion(input.NewVersion) == facts.ToolVersion(managed.NewVersion) &&
 		input.OldDigest == managed.OldDigest && input.NewDigest == managed.NewDigest &&
 		input.Tool.ReleaseTag == managed.Tool.ReleaseTag && slices.Equal(input.Tool.AdvisoryPackages, managed.Tool.AdvisoryPackages)
-}
-
-func anyIn(lines []facts.Line, files []string) bool {
-	return slices.ContainsFunc(lines, func(line facts.Line) bool { return slices.Contains(files, line.Path) })
 }

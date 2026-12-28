@@ -97,11 +97,12 @@ A repository can use one tool in both places, such as a linter that the workflow
 1. The change has exactly two updates of the repository: one of an input, in as many steps and workflows as there are, and one of `mise.toml` with `mise.lock`.
 2. The old versions are the same, and so are the new ones, apart from one `v` in front in the workflow. This is the rule by which both name the release tag.
 3. Everything else that both say about the tool is the same: the repository as the policy writes it, the kind of update, `release_tag` and `advisory_packages`. Nothing is ever chosen between two answers.
-4. No line of any of these files is unexplained.
 
 Otherwise the two are not joined, and the change needs a person as before.
 
-This accepts no text that was not accepted before. The workflow is still explained by its own comparison alone, and the two files of mise by theirs. The rule compares two results that each passed, and does not interpret either. The update carries the evidence of both kinds, `uses` and the locked files, and every check of either kind applies. One release is asked about once, and one answer covers one release.
+An unexplained line in one of these files needs a person whether the two are joined or not. It does not undo the joining, because the tool still moves in one way, and the person should read only the line that is the cause.
+
+This accepts no text that was not accepted before. The workflow is still explained by its own comparison alone, and the two files of mise by theirs. The rule compares what the two comparisons recorded, and does not interpret either file. The update carries the evidence of both kinds, `uses` and the locked files, and every check of either kind applies. One release is asked about once, and one answer covers one release.
 
 The update is recorded under the versions as `mise.toml` writes them, without a `v`. They do not depend on how a workflow writes the value, so the key of the update and the row in the ledger are the same for every repository that moves the tool in this way. With another spelling the soak of every release that was seen before would start again.
 

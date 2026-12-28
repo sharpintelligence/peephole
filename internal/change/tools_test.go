@@ -371,7 +371,8 @@ func takenBack(update facts.Update) []facts.Line {
 }
 
 // TestOneToolInAnInputAndInMiseIsOneUpdate joins the two only if they say the
-// same about the tool. Doing it again changes nothing.
+// same about the tool. Lines that nobody can explain stay as they are, also in
+// the files of the two, and doing it again changes nothing.
 func TestOneToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -394,13 +395,13 @@ func TestOneToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
 		if test.reversed {
 			updates = []facts.Update{image, test.managed, other, test.input}
 		}
-		elsewhere := []facts.Line{{Path: "README.md", Text: "x"}}
-		kept, lines := change.OneTargetForATool(updates, elsewhere)
-		if want := []facts.Update{image, one, other}; !reflect.DeepEqual(kept, want) || !slices.Equal(lines, elsewhere) {
+		unexplained := []facts.Line{{Path: "README.md", Text: "x"}, {Path: releasePath, Text: "x"}, {Path: "mise.lock", Text: "x"}}
+		kept, lines := change.OneTargetForATool(updates, unexplained)
+		if want := []facts.Update{image, one, other}; !reflect.DeepEqual(kept, want) || !slices.Equal(lines, unexplained) {
 			t.Errorf("%s: kept %+v, lines %+v", name, kept, lines)
 		}
 		again, lines := change.OneTargetForATool(kept, lines)
-		if !reflect.DeepEqual(again, kept) || !slices.Equal(lines, elsewhere) {
+		if !reflect.DeepEqual(again, kept) || !slices.Equal(lines, unexplained) {
 			t.Errorf("%s: the second time: kept %+v, lines %+v", name, again, lines)
 		}
 		if test.managed.Tool.Passed() || test.input.Tool.Managed() {
@@ -423,31 +424,28 @@ func TestToolsThatMoveInTwoWaysAreTakenBack(t *testing.T) {
 	otherInput.Tool.Input = "other-version"
 	for name, test := range map[string]struct {
 		updates []facts.Update
-		known   []facts.Line
 	}{
-		"another new version":       {updates: input(func(u *facts.Update) { u.NewVersion = "v1.2.5" })},
-		"another old version":       {updates: input(func(u *facts.Update) { u.OldVersion = "v1.2.2" })},
-		"two letters in front":      {updates: input(func(u *facts.Update) { u.NewVersion = "vv1.2.4" })},
-		"another kind":              {updates: input(func(u *facts.Update) { u.Kind = version.Minor })},
-		"another registry":          {updates: input(func(u *facts.Update) { u.Registry = "registry.example" })},
-		"another old digest":        {updates: input(func(u *facts.Update) { u.OldDigest = "sha256:aa" })},
-		"another new digest":        {updates: input(func(u *facts.Update) { u.NewDigest = "sha256:aa" })},
-		"another spelling":          {updates: input(func(u *facts.Update) { u.Package = "Acme/Tool" })},
-		"another tag":               {updates: input(func(u *facts.Update) { u.Tool.ReleaseTag = facts.VersionMark })},
-		"other advisory packages":   {updates: input(func(u *facts.Update) { u.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "x"}} })},
-		"an input nobody knows":     {updates: input(func(u *facts.Update) { u.Tool = nil })},
-		"two inputs":                {updates: []facts.Update{toolOfAnInput("v1.2.3", "v1.2.4"), otherInput}},
-		"two inputs and mise.toml":  {updates: append(input(func(*facts.Update) {}), otherInput)},
-		"two names of mise.toml":    {updates: []facts.Update{toolOfMise(), toolOfMise()}},
-		"two names and an input":    {updates: append(input(func(*facts.Update) {}), toolOfMise())},
-		"a workflow not explained":  {updates: input(func(*facts.Update) {}), known: []facts.Line{{Path: releasePath, Text: "x"}}},
-		"a lock file not explained": {updates: input(func(*facts.Update) {}), known: []facts.Line{{Path: "mise.lock", Text: "x"}}},
+		"another new version":      {updates: input(func(u *facts.Update) { u.NewVersion = "v1.2.5" })},
+		"another old version":      {updates: input(func(u *facts.Update) { u.OldVersion = "v1.2.2" })},
+		"two letters in front":     {updates: input(func(u *facts.Update) { u.NewVersion = "vv1.2.4" })},
+		"another kind":             {updates: input(func(u *facts.Update) { u.Kind = version.Minor })},
+		"another registry":         {updates: input(func(u *facts.Update) { u.Registry = "registry.example" })},
+		"another old digest":       {updates: input(func(u *facts.Update) { u.OldDigest = "sha256:aa" })},
+		"another new digest":       {updates: input(func(u *facts.Update) { u.NewDigest = "sha256:aa" })},
+		"another spelling":         {updates: input(func(u *facts.Update) { u.Package = "Acme/Tool" })},
+		"another tag":              {updates: input(func(u *facts.Update) { u.Tool.ReleaseTag = facts.VersionMark })},
+		"other advisory packages":  {updates: input(func(u *facts.Update) { u.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "x"}} })},
+		"an input nobody knows":    {updates: input(func(u *facts.Update) { u.Tool = nil })},
+		"two inputs":               {updates: []facts.Update{toolOfAnInput("v1.2.3", "v1.2.4"), otherInput}},
+		"two inputs and mise.toml": {updates: append(input(func(*facts.Update) {}), otherInput)},
+		"two names of mise.toml":   {updates: []facts.Update{toolOfMise(), toolOfMise()}},
+		"two names and an input":   {updates: append(input(func(*facts.Update) {}), toolOfMise())},
 	} {
-		want := slices.Clone(test.known)
+		var want []facts.Line
 		for _, update := range test.updates {
 			want = append(want, takenBack(update)...)
 		}
-		if kept, lines := change.OneTargetForATool(test.updates, test.known); len(kept) != 0 || !slices.Equal(lines, want) {
+		if kept, lines := change.OneTargetForATool(test.updates, nil); len(kept) != 0 || !slices.Equal(lines, want) {
 			t.Errorf("%s: kept %+v, lines\n%+v\nwant\n%+v", name, kept, lines, want)
 		}
 	}

@@ -27,9 +27,9 @@ var errNotRecorded = errors.New("not recorded in the case")
 // playback answers everything peephole asks about a change from the case. It
 // never reaches a network. Resolver looks up Go modules and packages of
 // pypi.org in the services the case records and GitHub Actions in what it
-// records of their repositories. asksModules, asksActions and asksPackages
-// say that the policy has a rule for them, so that what the case records of
-// them has to be asked for.
+// records of their repositories. asksModules, asksActions, asksTools and
+// asksPackages say that the policy makes production ask about them, so that what
+// the case records of them has to be asked for.
 type playback struct {
 	recorded     *Case
 	used         map[string]bool
@@ -38,6 +38,7 @@ type playback struct {
 	resolver     *upstream.Resolver
 	asksModules  bool
 	asksActions  bool
+	asksTools    bool
 	asksPackages bool
 }
 
@@ -53,9 +54,9 @@ func (p *playback) lacks(format string, values ...any) error {
 
 // complaint names what was asked for and not recorded, or recorded and never
 // asked for. Either means that the case does not describe its change. Release
-// notes and names of a spared repository may go unread. Under a policy without a rule for Go
-// modules, for actions or for packages of pypi.org nobody asks about them, so
-// what the case records of them is left alone.
+// notes and names of a spared repository may go unread. Under a policy without
+// a rule for Go modules, for actions, for tools or for packages of pypi.org
+// nobody asks about them, so what the case records of them is left alone.
 func (p *playback) complaint(spared func(repository string) bool) error {
 	problems := p.missing
 	for index, release := range p.recorded.Releases {
@@ -96,7 +97,7 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 // asksAbout reports whether anything is asked about updates of a datasource
 // under the policy of the replay.
 func (p *playback) asksAbout(datasource facts.Datasource) bool {
-	asked, needsRule := map[facts.Datasource]bool{facts.Go: p.asksModules, facts.GitHubActions: p.asksActions, facts.PyPI: p.asksPackages}[datasource]
+	asked, needsRule := map[facts.Datasource]bool{facts.Go: p.asksModules, facts.GitHubActions: p.asksActions, facts.GitHubReleases: p.asksTools, facts.PyPI: p.asksPackages}[datasource]
 	return asked || !needsRule
 }
 
@@ -206,10 +207,11 @@ func (p *playback) Checks(context.Context, string, string) ([]facts.Check, error
 }
 
 // find returns what the case says about the version an update moves to. For a
-// Go module or an action that is only what peephole saw before, and nothing if
-// it is new. The ledger also asks what it saw behind the name of an action.
+// Go module, an action or a tool that is only what peephole saw before, and
+// nothing if it is new. The ledger also asks what it saw behind the name of the
+// repository of an action or a tool.
 func (p *playback) find(update facts.Update) (Release, error) {
-	if update.Datasource == facts.GitHubActions && update.NewVersion == controller.RepositoryVersion {
+	if update.NewVersion == controller.RepositoryVersion {
 		return p.seenBehind(update.Package), nil
 	}
 	for index, release := range p.recorded.Releases {
@@ -315,13 +317,23 @@ func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.
 		}
 		entries = append(entries, facts.LedgerEntry{Content: seen.Digest, FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReturnedAt: seen.ReturnedAt})
 	}
-	p.ledger[update.Key()] = append(entries, current)
+	p.ledger[ledgerKey(update)] = append(entries, current)
 	return nil
+}
+
+// ledgerKey names an update in the ledger. A tool version pins no content, and
+// production looks for what its release was made of under the same version.
+func ledgerKey(update facts.Update) facts.UpdateKey {
+	key := update.Key()
+	if update.Datasource == facts.GitHubReleases {
+		key.NewDigest = ""
+	}
+	return key
 }
 
 // Sightings implements controller.Ledger.
 func (p *playback) Sightings(_ context.Context, update facts.Update) (facts.Sightings, error) {
-	return facts.SightingsIn(p.ledger[update.Key()], update.NewDigest, update.OldDigest), nil
+	return facts.SightingsIn(p.ledger[ledgerKey(update)], update.NewDigest, update.OldDigest), nil
 }
 
 func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
@@ -329,8 +341,8 @@ func (p *playback) Archive(context.Context, string, string) ([]byte, error) {
 }
 
 // Repository says whether a release source is public and what it is called
-// today. One that is recorded as the repository of an action is what its
-// repository.yaml says.
+// today. One that is recorded as the repository of an action or a tool is what
+// its repository.yaml says.
 func (p *playback) Repository(ctx context.Context, _, source string) (github.Repository, error) {
 	if p.recordsAction(source) {
 		return actionAnswers{answers: p}.Repository(ctx, source)
@@ -355,7 +367,8 @@ func (p *playback) recordsAction(source string) bool {
 }
 
 // Tags lists the tags of a release source: those of its release notes and its
-// bare tags, or for the repository of an action those of its repository.yaml.
+// bare tags, or for the repository of an action or a tool those of its
+// repository.yaml.
 func (p *playback) Tags(ctx context.Context, _, source, prefix string) ([]github.Tag, error) {
 	if p.recordsAction(source) {
 		return actionAnswers{answers: p}.Tags(ctx, source, prefix)

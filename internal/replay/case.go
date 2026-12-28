@@ -43,15 +43,17 @@ var (
 
 	caseName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	fileDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // recordedInFiles names, for the datasources whose answers are files of the
 // case, what an update of it moves and the directory of those files. A release
 // of one only says what peephole saw before.
 var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
-	facts.Go:            {"a Go module", GoName},
-	facts.GitHubActions: {"a GitHub Action", ActionsName},
-	facts.PyPI:          {"a package of pypi.org", PyPIName},
+	facts.Go:             {"a Go module", GoName},
+	facts.GitHubActions:  {"a GitHub Action", ActionsName},
+	facts.GitHubReleases: {"the release of a tool", ActionsName},
+	facts.PyPI:           {"a package of pypi.org", PyPIName},
 }
 
 // saysNothing are reasons about a missing or unfinished input. They would hold
@@ -492,6 +494,9 @@ func (r Release) problems(found *problemList) {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
 		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
 		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
+		found.require(r.Datasource != facts.GitHubReleases || !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
+			return seen.Digest != facts.VersionMissing && !fileDigest.MatchString(seen.Digest)
+		}), "releases: a sighting of %s needs as digest the sha256 of the commit and the files of its release", r.Package)
 		return
 	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)

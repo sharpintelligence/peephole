@@ -427,20 +427,23 @@ func TestNotesOfAnActionAreNotSparedUnderThePolicyThatAsksForThem(t *testing.T) 
 }
 
 // TestAWorkflowChangeThatMovesNoActionAsksNothing replays a change of a
-// workflow that pins nothing, under a policy that allows actions. It goes to a
+// workflow that pins nothing, under a policy that allows actions or tools. It goes to a
 // person, and what a case records of actions then is asked for by nothing.
 func TestAWorkflowChangeThatMovesNoActionAsksNothing(t *testing.T) {
 	t.Parallel()
 
-	actions := policyWith(t, "[docker]", "[docker, github-actions]")
+	actions, tools := policyWith(t, "[docker]", "[docker, github-actions]"), policyWith(t, "[docker]", "[docker, github-releases]")
 	workflow := []func(*testing.T, string){replaced(replay.DiffName, "diff --git", workflowChange), written(changedWorkflow, "b\n")}
 	for name, test := range map[string]struct {
+		rules   *policy.Policy
 		changes []func(*testing.T, string)
 		want    string
 	}{
-		"nothing recorded": {nil, ""},
-		"advisories":       {[]func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
-		"repository":       {[]func(*testing.T, string){written(kilnAnswers, fmt.Sprintf(minimalAnswers, 7101))}, "nothing asks for " + kilnAnswers},
+		"nothing recorded": {actions, nil, ""},
+		"advisories":       {actions, []func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
+		"repository":       {actions, []func(*testing.T, string){written(kilnAnswers, fmt.Sprintf(minimalAnswers, 7101))}, "nothing asks for " + kilnAnswers},
+		"nothing recorded, with a rule for tools": {tools, nil, ""},
+		"advisories, with a rule for tools":       {tools, []func(*testing.T, string){written(malwareList, "[]")}, "nothing asks for " + malwareList},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -449,7 +452,7 @@ func TestAWorkflowChangeThatMovesNoActionAsksNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rehearsal, err := replay.Rehearse(t.Context(), loaded, actions)
+			rehearsal, err := replay.Rehearse(t.Context(), loaded, test.rules)
 			if test.want == "" {
 				if err != nil {
 					t.Fatal(err)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/advisory"
+	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -292,6 +293,15 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	}
 	r.archive, err = r.origin.GitHub.Archive(ctx, request.Repository, pull.Head.SHA)
 	return err
+}
+
+// refuseTools refuses a change of a workflow whose tool versions the policy
+// allows, because what GitHub says about the release of a tool is not recorded.
+func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
+	if rules.Names(repository, facts.GitHubReleases) && slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
+		return errors.New("it changes a workflow, whose tool versions the policy allows and capture does not record; write the case by hand")
+	}
+	return nil
 }
 
 func (r *recorder) recordChecks(ctx context.Context, request CaptureRequest) error {

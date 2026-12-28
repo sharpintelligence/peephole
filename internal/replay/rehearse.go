@@ -11,7 +11,6 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/action"
 	"github.com/sharpintelligence/peephole/internal/advisory"
-	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/chartimage"
 	"github.com/sharpintelligence/peephole/internal/controller"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -187,24 +186,24 @@ func withoutReviewer(decision policy.Decision) policy.Outcome {
 
 func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answers *playback) (facts.Snapshot, material.Preparation, error) {
 	pull := recorded.PullRequest
-	if err := refuseTools(rules, pull.Repository, recorded.changes()); err != nil {
-		return facts.Snapshot{}, material.Preparation{}, err
-	}
 	modules, err := newGoClients(answers)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
 	}
-	answers.resolver, answers.asksModules, answers.asksActions = modules.releases, rules.Names(pull.Repository, facts.Go), rules.Names(pull.Repository, facts.GitHubActions)
-	answers.asksPackages = rules.Names(pull.Repository, facts.PyPI)
+	answers.resolver = modules.releases
+	answers.asksModules, answers.asksPackages = rules.Names(pull.Repository, facts.Go), rules.Names(pull.Repository, facts.PyPI)
+	answers.asksTools = rules.Names(pull.Repository, facts.GitHubReleases)
+	answers.asksActions = answers.asksTools || rules.Names(pull.Repository, facts.GitHubActions)
 	logger := slog.New(slog.DiscardHandler)
 	gitHub := actionAnswers{answers: answers}
 	definitions := &action.Enricher{GitHub: gitHub}
-	advisories := &action.Advisories{Database: gitHub, Now: func() time.Time { return recorded.AsOf }}
+	now := func() time.Time { return recorded.AsOf }
+	advisories, toolAdvisories := &action.Advisories{Database: gitHub, Now: now}, &action.ToolAdvisories{GitHub: gitHub, Now: now}
 	scanner := &advisory.Enricher{Images: &imagescan.Source{Scans: answers}, Files: answers, Logger: logger}
 	charts := &chartimage.Enricher{Files: answers, Charts: answers, Logger: logger}
 	snapshot, err := controller.Gather(ctx, controller.Sources{
 		PullRequests: answers, Releases: answers, Modules: modules.modules, Policy: rules, Ledger: answers, Inner: definitions,
-		Enrichers: []controller.Enricher{modules.vulnerabilities, modules.packages, definitions, advisories, scanner, charts}, Logger: logger, Now: func() time.Time { return recorded.AsOf },
+		Enrichers: []controller.Enricher{modules.vulnerabilities, modules.packages, definitions, advisories, toolAdvisories, scanner, charts}, Logger: logger, Now: now,
 	}, pull.Repository, pull.Number)
 	if err != nil {
 		return facts.Snapshot{}, material.Preparation{}, err
@@ -212,15 +211,6 @@ func establish(ctx context.Context, recorded *Case, rules *policy.Policy, answer
 	rules.SettleTags(&snapshot)
 	prepared, err := (&material.Desk{GitHub: answers, Forge: forge{answers: answers}, Policy: rules, GitHubCom: true}).Prepare(ctx, snapshot)
 	return snapshot, prepared, err
-}
-
-// refuseTools refuses a change of a workflow whose tool versions the policy
-// allows, because a case does not record what is asked about them.
-func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
-	if rules.Names(repository, facts.GitHubReleases) && slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
-		return errors.New("it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet")
-	}
-	return nil
 }
 
 // CodeOutcome is what happens if a reviewer has nothing against the update.

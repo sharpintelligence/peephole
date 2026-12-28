@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -583,7 +584,7 @@ func describe(update facts.Update) string {
 		places = append(places, fmt.Sprintf("is %s in %s", update.Tool.Name, facts.MiseConfig))
 	}
 	if update.Tool.Built() {
-		places = append(places, fmt.Sprintf("is the argument %s of %s", update.Tool.Argument, update.Dockerfile()))
+		places = append(places, fmt.Sprintf("is the argument %s of %s", update.Tool.Argument, cmp.Or(update.Dockerfile(), "a Dockerfile")))
 	}
 	passed := fmt.Sprintf("passed to %s as %s", update.Tool.Action, update.Tool.Input)
 	if len(places) == 0 {

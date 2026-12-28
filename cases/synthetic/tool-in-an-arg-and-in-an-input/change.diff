@@ -1,0 +1,32 @@
+diff --git a/.github/workflows/spin.yml b/.github/workflows/spin.yml
+index 0f56d5e..e54a57e 100644
+--- a/.github/workflows/spin.yml
++++ b/.github/workflows/spin.yml
+@@ -10,5 +10,5 @@ jobs:
+     steps:
+       - uses: acme-example/spindle-action@f1562f0adb5a7c9834160c2d791235a8466f334b # v3.0.2
+         with:
+-          spindle-version: v5.3.1
++          spindle-version: v5.3.2
+       - run: spindle wind ./yarn
+diff --git a/build/Dockerfile b/build/Dockerfile
+index 7c69a9d..580986a 100644
+--- a/build/Dockerfile
++++ b/build/Dockerfile
+@@ -1,13 +1,13 @@
+ ARG TARGETARCH
+-ARG SPINDLE_VERSION=5.3.1
++ARG SPINDLE_VERSION=5.3.2
+ 
+ FROM scratch AS archive-amd64
+ ARG SPINDLE_VERSION
+-ADD --checksum=sha256:4a8672d6f3b54b058ce0efc81923e1b403597c15369bb937f30b76868a655448 https://github.com/acme-example/spindle/releases/download/v${SPINDLE_VERSION}/spindle-${SPINDLE_VERSION}-linux-x64.tar.gz /spindle.tar.gz
++ADD --checksum=sha256:2860bd5021fb30290f177d6787edf7c67faeba9a12abbfda2b2e355d642a9006 https://github.com/acme-example/spindle/releases/download/v${SPINDLE_VERSION}/spindle-${SPINDLE_VERSION}-linux-x64.tar.gz /spindle.tar.gz
+ 
+ FROM scratch AS archive-arm64
+ ARG SPINDLE_VERSION
+-ADD --checksum=sha256:69aa02e194a7935bc100a090e0c38633739eb632fa0d377a673317170fcedf6b https://github.com/acme-example/spindle/releases/download/v${SPINDLE_VERSION}/spindle-${SPINDLE_VERSION}-linux-arm64.tar.gz /spindle.tar.gz
++ADD --checksum=sha256:807431dd6d3e27b0054d4924874c713c212d5c3d4925269aa9472e4c9d805865 https://github.com/acme-example/spindle/releases/download/v${SPINDLE_VERSION}/spindle-${SPINDLE_VERSION}-linux-arm64.tar.gz /spindle.tar.gz
+ 
+ FROM archive-${TARGETARCH} AS archive
+ 

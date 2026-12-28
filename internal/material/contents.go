@@ -24,10 +24,11 @@ const (
 	actionSame       = "action %d: no file of its repository differs"
 	contentsUnjudged = "image %d: the scanner could not judge %d things"
 	toolPlaces       = "tool %d: its version is passed to an action as an input in %d places here"
-	toolCompared     = "tool %d: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before; it read no file, and it did not check what the action downloads"
 	toolManaged      = "tool %d: mise.toml names its version, and mise.lock an address and a checksum for %d platforms"
-	toolLocked       = "tool %d: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of mise.lock with those files as GitHub lists them; it read no file, and it did not check whether this repository installs with mise.lock"
-	toolLockedPassed = toolLocked + ", and it did not check what the action downloads"
+	toolBuilt        = "tool %d: an argument of a Dockerfile is its version, and %d lines there download a file of that version with a checksum beside the address"
+	toolAsked        = "tool %d: code asked the repository that the operator names for the release with this tag, %s; it read no file, and it did not check %s"
+	toolSeen         = "compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before"
+	toolLocked       = toolSeen + ", and compared every address and checksum of %s with those files as GitHub lists them"
 	toolAdvisories   = "tool %d: of the advisories that its repository publishes about itself, the update fixes %d and keeps %d; a repository that publishes none says nothing about the tool"
 	toolDatabases    = "tool %d: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes %d and keeps %d; a repository or a package without any says nothing about the tool"
 )
@@ -130,7 +131,7 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 	add := func(text string, names []string) {
 		material.Contents = append(material.Contents, review.Content{Text: text, Names: names, Total: len(names)})
 	}
-	compared := toolCompared
+	var lockedIn, unchecked []string
 	if update.Tool.Passed() {
 		var places []string
 		for _, use := range update.Uses {
@@ -138,18 +139,24 @@ func addToolContents(material *review.Material, number int, update facts.Update,
 		}
 		add(fmt.Sprintf(toolPlaces, number, len(places)), places)
 	}
-	if update.Tool.Managed() {
-		compared = toolLocked
-		if update.Tool.Passed() {
-			compared = toolLockedPassed
-		}
-		var platforms []string
-		for _, artifact := range update.LockedArtifacts {
-			platforms = append(platforms, artifact.Platform)
-		}
-		add(fmt.Sprintf(toolManaged, number, len(platforms)), platforms)
+	if update.Tool.Built() {
+		lines := update.LockedLines()
+		add(fmt.Sprintf(toolBuilt, number, len(lines)), lines)
+		lockedIn, unchecked = append(lockedIn, "the Dockerfile"), append(unchecked, "how the image is built or whether a build gives the argument another value")
 	}
-	add(fmt.Sprintf(compared, number), []string{update.Tool.Tag(update.NewVersion)})
+	if update.Tool.Managed() {
+		platforms := update.LockedPlatforms()
+		add(fmt.Sprintf(toolManaged, number, len(platforms)), platforms)
+		lockedIn, unchecked = append(lockedIn, facts.MiseLock), append(unchecked, "whether this repository installs with mise.lock")
+	}
+	compared := "and " + toolSeen
+	if len(lockedIn) > 0 {
+		compared = fmt.Sprintf(toolLocked, strings.Join(lockedIn, " and of "))
+	}
+	if update.Tool.Passed() || len(unchecked) == 0 {
+		unchecked = append(unchecked, "what the action downloads")
+	}
+	add(fmt.Sprintf(toolAsked, number, compared, strings.Join(unchecked, ", and it did not check ")), []string{update.Tool.Tag(update.NewVersion)})
 	scan, scanned := report.For(update)
 	if !scanned || scan.Unscanned != "" {
 		return

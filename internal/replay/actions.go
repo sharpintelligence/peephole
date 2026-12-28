@@ -181,7 +181,8 @@ func (r ActionRelease) fileProblems(found *problemList) {
 	for _, file := range r.Files {
 		found.require(file.Name != "" && file.Size >= 0 && (file.Digest == "" || fileDigest.MatchString(file.Digest)), "releases: the file %q of %s needs a name, its size and as digest nothing or sha256:<hex>", file.Name, r.Tag)
 		none := file.URL == "" && file.APIURL == ""
-		found.require(none || strings.HasPrefix(file.URL, secureAddress) && strings.HasPrefix(file.APIURL, secureAddress), "releases: the file %s of %s needs both url and api_url as https addresses, or neither", file.Name, r.Tag)
+		withAPI := file.APIURL == "" || strings.HasPrefix(file.APIURL, secureAddress)
+		found.require(none || strings.HasPrefix(file.URL, secureAddress) && withAPI, "releases: the file %s of %s needs url as an https address, and may have api_url as another one beside it", file.Name, r.Tag)
 		found.require(!names[file.Name], "releases: the file %s of %s is listed twice", file.Name, r.Tag)
 		names[file.Name] = true
 	}
@@ -233,16 +234,17 @@ func readAdvisories(kind, text string, asOf time.Time) ([]github.GlobalAdvisory,
 }
 
 // readActions reads what GitHub said about the actions of the change and the
-// tools whose version it passes to one or
-// names in mise.toml. Only a change of a workflow or of the files of mise asks
-// about any.
+// tools whose version it passes to one, or names in mise.toml or in an argument
+// of a Dockerfile. Only a change of such a file asks about any.
 func (c *Case) readActions(directory string) error {
 	var err error
 	if c.actionFiles, err = readFiles(filepath.Join(directory, ActionsName)); err != nil || len(c.actionFiles) == 0 {
 		return err
 	}
-	if !slices.ContainsFunc(c.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) || miselock.Reads(file.Path) }) {
-		return fmt.Errorf("%s is only for a change of a workflow, mise.toml or mise.lock", ActionsName)
+	if !slices.ContainsFunc(c.changed, func(file changedFile) bool {
+		return change.IsWorkflow(file.Path) || miselock.Reads(file.Path) || change.IsDockerfile(file.Path)
+	}) {
+		return fmt.Errorf("%s is only for a change of a workflow, mise.toml, mise.lock or a Dockerfile", ActionsName)
 	}
 	if c.actions, err = readActions(c.actionFiles, c.AsOf); err != nil {
 		return err
@@ -386,9 +388,9 @@ func publishedRelease(repository string, release ActionRelease) github.Release {
 	return published
 }
 
-// checkAddresses makes a file without an address an error where a lock file is
-// compared with the release. Production would take it for a file that the lock
-// file does not name.
+// checkAddresses makes a file without an address an error where a lock file or
+// a Dockerfile is compared with the release. Production would take it for a
+// file that neither names. Only a lock file has addresses at the API.
 func (a actionAnswers) checkAddresses(update facts.Update) error {
 	if len(update.LockedArtifacts) == 0 {
 		return nil
@@ -398,9 +400,16 @@ func (a actionAnswers) checkAddresses(update facts.Update) error {
 		return nil
 	}
 	release, _ := recorded.release(update.Tool.Tag(update.NewVersion))
+	missing := func(field, file string) error {
+		return a.answers.lacks("%s does not give %s of the file %s of %s, which %s is compared with", repositoryPath(recorded.name), field, file, release.Tag, update.LockedBy())
+	}
+	withAPI := slices.ContainsFunc(update.LockedArtifacts, func(artifact facts.LockedArtifact) bool { return artifact.APIURL != "" })
 	for _, file := range release.Files {
-		if file.URL == "" || file.APIURL == "" {
-			return a.answers.lacks("%s does not give url and api_url of the file %s of %s, which mise.lock is compared with", repositoryPath(recorded.name), file.Name, release.Tag)
+		if file.URL == "" {
+			return missing("url", file.Name)
+		}
+		if withAPI && file.APIURL == "" {
+			return missing("api_url", file.Name)
 		}
 	}
 	return nil

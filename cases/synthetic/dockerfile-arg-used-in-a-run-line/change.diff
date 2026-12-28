@@ -1,0 +1,21 @@
+diff --git a/build/Dockerfile b/build/Dockerfile
+index 69ec3e2..2e3a0fd 100644
+--- a/build/Dockerfile
++++ b/build/Dockerfile
+@@ -1,13 +1,13 @@
+ ARG TARGETARCH
+-ARG AUGER_VERSION=2.7.3
++ARG AUGER_VERSION=2.7.4
+ 
+ FROM scratch AS archive-amd64
+ ARG AUGER_VERSION
+-ADD --checksum=sha256:6b2c391144f2354fccb909f60e962cf4ef931183d674e5562e2f9d408fb90437 https://github.com/acme-example/auger/releases/download/v${AUGER_VERSION}/auger-${AUGER_VERSION}-linux-x64.tar.gz /auger.tar.gz
++ADD --checksum=sha256:d7ba23e2537be692c289d5f486e14dcbd84e9428e81d82976c0c6c7bd41ffd52 https://github.com/acme-example/auger/releases/download/v${AUGER_VERSION}/auger-${AUGER_VERSION}-linux-x64.tar.gz /auger.tar.gz
+ 
+ FROM scratch AS archive-arm64
+ ARG AUGER_VERSION
+-ADD --checksum=sha256:851db094e74de04ca1eb5bf28c8cd02e715a70d2dd6bc9bdb477f119d0d3bab3 https://github.com/acme-example/auger/releases/download/v${AUGER_VERSION}/auger-${AUGER_VERSION}-linux-arm64.tar.gz /auger.tar.gz
++ADD --checksum=sha256:b866e48e50ba4aeb2a600e9cf0cb70f61e77e07bfa0c36406c8236244e394752 https://github.com/acme-example/auger/releases/download/v${AUGER_VERSION}/auger-${AUGER_VERSION}-linux-arm64.tar.gz /auger.tar.gz
+ 
+ FROM archive-${TARGETARCH} AS archive
+ 

@@ -28,3 +28,21 @@ func TestOnlyPins(t *testing.T) {
 		}
 	}
 }
+
+func TestLinesOfADockerfileThatSayNothing(t *testing.T) {
+	t.Parallel()
+
+	const add = "ADD --checksum=sha256:aa https://github.com/acme/tool/releases/download/v${TOOL_VERSION}/tool /tool"
+	for line, want := range map[string]bool{
+		"ARG TOOL_VERSION": true, "ARG TOOL_VERSION=1.2.4": true, "arg TOOL_VERSION=v1.2.4": true, `ARG TOOL_VERSION="1.2"`: true, "  ARG POSTGRES_MAJOR=16": true, "ARG TOOL_VERSION=": true,
+		add: true, "ADD --chown=1:1 --checksum=sha256:aa https://example.org/a /a": true, "FROM scratch AS tools": true,
+		"ARG STORE=postgres": false, "ARG STORE=postgres VERSION=1": false, "ENV TOOL_VERSION=1.2.4": false, "RUN tool --offline": false, "ADD tool.conf /etc/": false, "ENTRYPOINT [\"/tool\"]": false,
+	} {
+		if got := change.SaysNothing("web/Dockerfile", line); got != want {
+			t.Errorf("%q: says nothing = %t, want %t", line, got, want)
+		}
+	}
+	if change.SaysNothing("docs/install.md", add) {
+		t.Error("the same line of another file says nothing")
+	}
+}

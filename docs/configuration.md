@@ -230,7 +230,7 @@ rules:
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `ignored_statuses` | Optional, off by default. Commit statuses that do not hold a pull request while they are pending, each with its exact `context` and the account in `set_by` (`id` is compared, `login` is for people) that must have set it. Failed still holds, and so does the same context set by another account. A required check can never be listed. See [checks](architecture.md#checks). |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths, images, modules and packages that should always go to a person in your installation. |
-| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions), the advisories of [a tool's repository](architecture.md#a-tool-version-passed-to-an-action) and the list of pypi.org for [Python lock files](architecture.md#python-lock-files) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
+| `advisories.max_database_age` | Vulnerability data older than this counts as no scan. Between `1d` and `14d`, `5d` by default. For images it is the age of the scanner's copy of the data. The databases for [Go modules](architecture.md#go-modules) and [actions](architecture.md#github-actions), the advisories about [a tool](architecture.md#a-tool-version-passed-to-an-action) and the list of pypi.org for [Python lock files](architecture.md#python-lock-files) are asked at every check, so for them it is the time since they were asked, not since they last changed. |
 | `release_sources` | Where the releases of an image are published, see [below](#release-sources) |
 | `tool_inputs` | Optional. Inputs of actions that name the version of a tool, and the repository that releases it, see [below](#tool-versions-passed-to-actions) |
 | `rules` | What may merge. The default is nothing. |
@@ -374,6 +374,7 @@ tool_inputs:
 | `input` | The name of one input of that action. Case does not matter. Each input of an action once. |
 | `repository` | `owner/name` of the public repository on GitHub that publishes the releases of the tool |
 | `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default. `{version}` stands for the value of the input without a `v` in front, so `v3.1.7` and `3.1.7` both mean the tag `v3.1.7`. Write `"{version}"` for a repository whose tags have no `v`. One repository has one pattern. |
+| `advisory_packages` | Optional. The names of the tool in [GitHub's global advisory database](https://github.com/advisories), each with an `ecosystem` and a `name`, see [below](#known-vulnerabilities-of-a-tool) |
 
 peephole asks for the release with exactly that tag and tries no other spelling. Without a release under it the update is held with `release-missing`.
 
@@ -382,6 +383,30 @@ peephole asks for the release with exactly that tag and tries no other spelling.
 An entry does nothing without a rule that names `github-releases`. What is then read, what is asked and what stays unseen is described under [a tool version passed to an action](architecture.md#a-tool-version-passed-to-an-action). Release notes are read from the same repository, with the limits [above](#release-sources): more than 12 releases between the old and the new version go to a person.
 
 Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Holds stay. `config validate` does not ask GitHub whether the repositories exist.
+
+#### Known vulnerabilities of a tool
+
+peephole always reads the advisories that the repository of the tool publishes about itself. Many projects publish none there although GitHub's global advisory database has entries about them. Name the tool as the database does, and those entries hold its updates as well:
+
+```yaml
+tool_inputs:
+  - action: sigstore/cosign-installer
+    input: cosign-release
+    repository: sigstore/cosign
+    advisory_packages:
+      - {ecosystem: go, name: github.com/sigstore/cosign}
+      - {ecosystem: go, name: github.com/sigstore/cosign/v2}
+      - {ecosystem: go, name: github.com/sigstore/cosign/v3}
+```
+
+- `ecosystem` is one of `actions`, `composer`, `erlang`, `go`, `maven`, `npm`, `nuget`, `other`, `pip`, `pub`, `rubygems`, `rust` and `swift`.
+- `name` is the full name of one package, without a version. Copy it from an entry of the database: only the exact name is found, and only case does not matter.
+- List several names if the tool has several. The path of a Go module changes with its major version, so add the new path before you allow a major update. Keep the path without a major version as well: the database has entries under it that cover later major versions, and a search for `/v3` does not find them.
+- If several entries of `tool_inputs` have the same `repository`, give each of them the same list.
+
+**A wrong name finds nothing, and nothing tells you.** The database answers it like a package without entries. Search the database for the name before you rely on it.
+
+The list only adds holds. Without it nothing but the advisories of the repository is read, and peephole never guesses a name. If the database does not answer, the update is held with `advisories-unscanned`. What counts as new is described under [a tool version passed to an action](architecture.md#a-tool-version-passed-to-an-action).
 
 **A tool that releases almost daily mostly still needs a person.** Its release is usually [followed by the next one within 72 hours](architecture.md#is-there-a-newer-release-already), which is refused with `quickly-replaced`, and more than 12 releases often lie between two updates. Let your update bot wait before it proposes a release of such a tool, with a minimum release age of a few days, and set [`update_bot_waits`](#policyyaml) to match.
 

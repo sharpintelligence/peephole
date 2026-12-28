@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,31 +22,42 @@ func TestToolInputsAreValidated(t *testing.T) {
   - {action: jdx/mise-action, input: version, repository: jdx/mise}
   - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
   - {action: anchore/sbom-action, input: syft-version, repository: anchore/syft, release_tag: "v{version}"}`, ""},
-		"an action in a directory":         {"[{action: acme/tools/setup, input: tool_version, repository: acme/tool, release_tag: \"cli/v{version}\"}]", ""},
-		"one repository through two":       {"[" + good + ", {action: acme/other, input: version, repository: Acme/Tool}]", ""},
-		"action with a version":            {"[{action: acme/setup-tool@v1, input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"action as a pattern":              {"[{action: \"acme/*\", input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"only an owner":                    {"[{action: acme, input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"a local action":                   {"[{action: ./setup, input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"a path that leaves":               {"[{action: acme/tools/../setup, input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"no action":                        {"[{input: tool-version, repository: acme/tool}]", "full name of an action"},
-		"no input":                         {"[{action: acme/setup-tool, repository: acme/tool}]", "name of one input"},
-		"input as a pattern":               {"[{action: acme/setup-tool, input: \"*-version\", repository: acme/tool}]", "name of one input"},
-		"input with a space":               {"[{action: acme/setup-tool, input: \"tool version\", repository: acme/tool}]", "name of one input"},
-		"listed twice":                     {"[" + good + ", " + good + "]", "tool-version of acme/setup-tool is listed twice"},
-		"listed twice in another case":     {"[" + good + ", {action: Acme/Setup-Tool, input: TOOL-VERSION, repository: acme/other}]", "listed twice"},
-		"repository with a host":           {"[{action: acme/setup-tool, input: tool-version, repository: \"https://github.com/acme/tool\"}]", "not owner/name"},
-		"no repository":                    {"[{action: acme/setup-tool, input: tool-version}]", "not owner/name"},
-		"tag without the version":          {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: latest}]", "release_tag needs {version} once"},
-		"tag with two versions":            {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"{version}-{version}\"}]", "release_tag needs {version} once"},
-		"open tag":                         {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v{version}*\"}]", "release_tag needs {version} once"},
-		"underscored version":              {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v{version_}\"}]", "release_tag needs {version} once"},
-		"tag with a space":                 {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v {version}\"}]", "release_tag needs {version} once"},
-		"two tags for one repository":      {"[" + good + ", {action: acme/other, input: version, repository: Acme/Tool, release_tag: \"{version}\"}]", "acme/tool has two different release_tag"},
-		"the default written out and not":  {"[" + good + ", {action: acme/other, input: version, repository: acme/tool, release_tag: \"v{version}\"}]", ""},
-		"unknown field":                    {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, ecosystem: go}]", "ecosystem"},
-		"a field of the wrong kind":        {"{action: acme/setup-tool}", "ToolInput"},
-		"a repository written by its host": {"[{action: acme/setup-tool, input: tool-version, repository: github.com/acme/tool}]", "not owner/name"},
+		"an action in a directory":           {"[{action: acme/tools/setup, input: tool_version, repository: acme/tool, release_tag: \"cli/v{version}\"}]", ""},
+		"one repository through two":         {"[" + good + ", {action: acme/other, input: version, repository: Acme/Tool}]", ""},
+		"action with a version":              {"[{action: acme/setup-tool@v1, input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"action as a pattern":                {"[{action: \"acme/*\", input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"only an owner":                      {"[{action: acme, input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"a local action":                     {"[{action: ./setup, input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"a path that leaves":                 {"[{action: acme/tools/../setup, input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"no action":                          {"[{input: tool-version, repository: acme/tool}]", "full name of an action"},
+		"no input":                           {"[{action: acme/setup-tool, repository: acme/tool}]", "name of one input"},
+		"input as a pattern":                 {"[{action: acme/setup-tool, input: \"*-version\", repository: acme/tool}]", "name of one input"},
+		"input with a space":                 {"[{action: acme/setup-tool, input: \"tool version\", repository: acme/tool}]", "name of one input"},
+		"listed twice":                       {"[" + good + ", " + good + "]", "tool-version of acme/setup-tool is listed twice"},
+		"listed twice in another case":       {"[" + good + ", {action: Acme/Setup-Tool, input: TOOL-VERSION, repository: acme/other}]", "listed twice"},
+		"repository with a host":             {"[{action: acme/setup-tool, input: tool-version, repository: \"https://github.com/acme/tool\"}]", "not owner/name"},
+		"no repository":                      {"[{action: acme/setup-tool, input: tool-version}]", "not owner/name"},
+		"tag without the version":            {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: latest}]", "release_tag needs {version} once"},
+		"tag with two versions":              {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"{version}-{version}\"}]", "release_tag needs {version} once"},
+		"open tag":                           {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v{version}*\"}]", "release_tag needs {version} once"},
+		"underscored version":                {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v{version_}\"}]", "release_tag needs {version} once"},
+		"tag with a space":                   {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, release_tag: \"v {version}\"}]", "release_tag needs {version} once"},
+		"two tags for one repository":        {"[" + good + ", {action: acme/other, input: version, repository: Acme/Tool, release_tag: \"{version}\"}]", "acme/tool has two different release_tag"},
+		"the default written out and not":    {"[" + good + ", {action: acme/other, input: version, repository: acme/tool, release_tag: \"v{version}\"}]", ""},
+		"packages of one ecosystem":          {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: github.com/acme/tool}, {ecosystem: go, name: github.com/acme/tool/v3}]}]", ""},
+		"names of other ecosystems":          {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: npm, name: \"@acme/tool\"}, {ecosystem: maven, name: \"org.acme:tool\"}]}]", ""},
+		"unknown ecosystem":                  {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: golang, name: github.com/acme/tool}]}]", "ecosystem \"golang\" of advisory_packages must be one of actions,"},
+		"no ecosystem":                       {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{name: github.com/acme/tool}]}]", "ecosystem \"\" of advisory_packages"},
+		"no package name":                    {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go}]}]", "full name of one package"},
+		"package with a version":             {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: github.com/acme/tool@1.2.3}]}]", "full name of one package"},
+		"two packages in one name":           {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: \"a,b\"}]}]", "full name of one package"},
+		"package as a pattern":               {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: \"github.com/acme/*\"}]}]", "full name of one package"},
+		"package listed twice":               {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: acme/tool}, {ecosystem: go, name: Acme/Tool}]}]", "twice"},
+		"packages in one entry of two":       {"[" + good + ", {action: acme/other, input: version, repository: Acme/Tool, advisory_packages: [{ecosystem: go, name: acme/tool}]}]", "acme/tool has two different advisory_packages"},
+		"the same packages in another order": {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: a}, {ecosystem: go, name: b}]}, {action: acme/other, input: version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: b}, {ecosystem: go, name: a}]}]", ""},
+		"unknown field":                      {"[{action: acme/setup-tool, input: tool-version, repository: acme/tool, ecosystem: go}]", "ecosystem"},
+		"a field of the wrong kind":          {"{action: acme/setup-tool}", "ToolInput"},
+		"a repository written by its host":   {"[{action: acme/setup-tool, input: tool-version, repository: github.com/acme/tool}]", "not owner/name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -66,13 +78,13 @@ func TestToolInputsAsTheyAreCompared(t *testing.T) {
 
 	parsed := parse(t, policyText+`tool_inputs:
   - {action: Acme/Setup-Tool, input: Tool-Version, repository: Acme/Tool}
-  - {action: acme/tools/setup, input: version, repository: acme/cli, release_tag: "cli/v{version}"}
+  - {action: acme/tools/setup, input: version, repository: acme/cli, release_tag: "cli/v{version}", advisory_packages: [{ecosystem: npm, name: cli}, {ecosystem: go, name: example.org/CLI}]}
 `)
 	want := []policy.ToolInput{
 		{Action: "acme/setup-tool", Input: "tool-version", Repository: "Acme/Tool", ReleaseTag: "v{version}"},
-		{Action: "acme/tools/setup", Input: "version", Repository: "acme/cli", ReleaseTag: "cli/v{version}"},
+		{Action: "acme/tools/setup", Input: "version", Repository: "acme/cli", ReleaseTag: "cli/v{version}", AdvisoryPackages: []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/CLI"}, {Ecosystem: "npm", Name: "cli"}}},
 	}
-	if got := parsed.Tools(); !slices.Equal(got, want) {
+	if got := parsed.Tools(); !reflect.DeepEqual(got, want) {
 		t.Errorf("tools = %+v", got)
 	}
 	source, known := parsed.ToolSource("acme/tool")
@@ -114,15 +126,21 @@ func TestSourcesDigestFollowsTheToolInputs(t *testing.T) {
 		"no list":            sourcesText,
 		"another repository": sourcesText + "tool_inputs:\n  - {action: acme/setup-tool, input: tool-version, repository: acme/other}\n",
 		"another tag":        sourcesText + entry + ", release_tag: \"{version}\"}\n",
+		"a package":          sourcesText + entry + ", advisory_packages: [{ecosystem: go, name: acme/tool}]}\n",
 		"one more":           sourcesText + entry + "}\n  - {action: acme/other, input: version, repository: acme/tool}\n",
 	} {
 		if digest(other) == with {
 			t.Errorf("%s: the digest stays", name)
 		}
 	}
+	const withoutPackages = "sha256:911e4910f19c3a387e77de1e6edfa86d2e31181dd727b361cfa0935aec7efb37"
+	if with != withoutPackages {
+		t.Errorf("the digest of a policy whose tools name no package is %s, want %s", with, withoutPackages)
+	}
 	for name, same := range map[string]string{
-		"the default written out": sourcesText + entry + ", release_tag: \"v{version}\"}\n",
-		"another case":            sourcesText + "tool_inputs:\n  - {action: Acme/Setup-Tool, input: TOOL-VERSION, repository: acme/tool}\n",
+		"an empty list of packages": sourcesText + entry + ", advisory_packages: []}\n",
+		"the default written out":   sourcesText + entry + ", release_tag: \"v{version}\"}\n",
+		"another case":              sourcesText + "tool_inputs:\n  - {action: Acme/Setup-Tool, input: TOOL-VERSION, repository: acme/tool}\n",
 	} {
 		if digest(same) != with {
 			t.Errorf("%s: the digest changes", name)

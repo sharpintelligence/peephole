@@ -380,8 +380,12 @@ func plainSource(resolution Resolution) string {
 	text := fmt.Sprintf("The update moved %s from %s to %s in %s and left its SHA-256 pins behind. ", stale.Variable, stale.From, stale.To, stale.Path)
 	switch {
 	case first.Host != "":
-		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. No signature was found for them, in the project's releases or beside the files. They match the checksum files on that host and the downloaded files.",
-			first.Download.Repository, first.Download.Tag, first.Host)
+		signatures := "No signature was found for them, in the project's releases or beside the files."
+		if first.signed() {
+			signatures = fmt.Sprintf("Every OpenPGP signature that the release has for the files and their checksum files verifies against %s, listed in the configuration too.", strings.Join(hostedFingerprints(resolution), " or "))
+		}
+		text += fmt.Sprintf("The new ones are the ones that the notes of %s %s name for the files on %s, which the configuration lists for that repository. %s They match the checksum files on that host and the downloaded files.",
+			first.Download.Repository, first.Download.Tag, first.Host, signatures)
 	case first.signed():
 		text += fmt.Sprintf("The new ones come from %s of %s %s, whose %s, and match the downloaded files.",
 			first.Checksums.Name, first.Download.Repository, first.Download.Tag, strings.Join(first.signatures(func(text string) string { return text }), " and whose "))
@@ -389,6 +393,21 @@ func plainSource(resolution Resolution) string {
 		text += fmt.Sprintf("The new ones come from %s of %s %s, which is not signed, and match the downloaded files.", first.Checksums.Name, first.Download.Repository, first.Download.Tag)
 	}
 	return safetext.Line(text, maxMessageLine)
+}
+
+func hostedFingerprints(resolution Resolution) []string {
+	var fingerprints []string
+	for _, evidence := range resolution.Evidence {
+		if evidence.Host == "" {
+			continue
+		}
+		for _, key := range slices.Concat(evidence.Keys, evidence.DownloadKeys) {
+			if named := "key " + key.Fingerprint; !slices.Contains(fingerprints, named) {
+				fingerprints = append(fingerprints, named)
+			}
+		}
+	}
+	return fingerprints
 }
 
 func carries(number int) string {
@@ -426,7 +445,7 @@ func (p Proposal) Body() string {
 	for _, resolution := range p.Resolutions {
 		for _, evidence := range resolution.Evidence {
 			unsigned = unsigned || !evidence.signed() && evidence.Host == ""
-			hosted = hosted || evidence.Host != ""
+			hosted = hosted || !evidence.signed() && evidence.Host != ""
 		}
 	}
 	if unsigned {
@@ -443,9 +462,19 @@ func describeEvidence(evidence Evidence) string {
 	var text strings.Builder
 	if evidence.Host != "" {
 		fmt.Fprintf(&text, "- %s from %s, the host that the configuration lists for %s, matches\n", code(evidence.Download.Asset), code(evidence.Host), code(evidence.Download.Repository))
-		fmt.Fprintf(&text, "  - the checksum file %s on that host, with no signature beside it\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit))
+		unsigned := ", with no signature beside it"
+		if evidence.signed() {
+			unsigned = ""
+		}
+		fmt.Fprintf(&text, "  - the checksum file %s on that host%s\n", safetext.Link(evidence.Checksums.Name, evidence.Checksums.URL, valueLimit), unsigned)
 		fmt.Fprintf(&text, "  - the %s of %s, which name the address of the file with this sum\n", safetext.Link("notes of release "+evidence.Download.Tag, evidence.Notes, valueLimit), code(evidence.Download.Repository))
 		text.WriteString("  - the SHA-256 of the downloaded file\n")
+		if evidence.signed() {
+			fmt.Fprintf(&text, "- release %s of %s holds these signatures for %s and its checksum files\n", code(evidence.Download.Tag), code(evidence.Download.Repository), code(evidence.Download.Asset))
+			for _, signature := range evidence.describeKeys(slices.Concat(evidence.Keys, evidence.DownloadKeys), code) {
+				fmt.Fprintf(&text, "  - %s\n", signature)
+			}
+		}
 		return text.String()
 	}
 	fmt.Fprintf(&text, "- %s of release %s of %s matches\n", code(evidence.Download.Asset), code(evidence.Download.Tag), code(evidence.Download.Repository))

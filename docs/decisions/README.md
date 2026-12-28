@@ -13,12 +13,12 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 | [0005](0005-yaml-checksums-paired-by-structure-or-rule.md) | A checksum in YAML belongs to a version by its mapping or by a rule in configuration | Accepted | 2026-12-21 |
 | [0006](0006-plain-http-reaches-a-report-webhook-only-inside-the-cluster.md) | Plain http reaches a report webhook only inside the cluster | Accepted | 2026-12-23 |
 | [0007](0007-lock-files-are-compared-with-the-registry.md) | Lock files are compared with their old text and with the registry | Accepted | 2026-12-25 |
-| [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) | A download host belongs to a project when configuration names it and the project's release notes name the file | Accepted | 2026-12-24 |
+| [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) | A download host belongs to a project when configuration names it and the project's release notes name the file | Accepted | 2026-12-27 |
 | [0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md) | A pin inside a composite action is an update of its own | Accepted | 2026-12-24 |
 | [0010](0010-release-notes-from-hosts-the-policy-names.md) | Release notes come from a host other than GitHub only when the policy names it | Accepted | 2026-12-24 |
 | [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) | OpenPGP signatures are trusted through keys that configuration names by fingerprint, verified with go-crypto | Accepted | 2026-12-27 |
 | [0012](0012-a-case-records-what-the-go-services-served.md) | A replay case records what the Go services served, and its checksum log is signed for the run | Accepted | 2026-12-25 |
-| [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action is judged by the releases of a repository the policy names | Accepted | 2026-12-25 |
+| [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md) | A tool version passed to an action is judged by the releases of a repository the policy names | Accepted | 2026-12-27 |
 | [0014](0014-a-case-records-what-github-said-about-an-action.md) | A replay case records what GitHub said about an action as facts in its own layout | Accepted | 2026-12-27 |
 | [0015](0015-a-computed-default-is-accepted-as-the-same-text-or-a-listed-text.md) | A default that a runner computes is accepted only as the same text or a listed text | Accepted | 2026-12-25 |
 

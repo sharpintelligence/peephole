@@ -265,8 +265,19 @@ type GlobalAdvisory struct {
 // Advisories lists every entry of one type for an ecosystem from the global
 // database. The advisories a repository publishes itself are fewer.
 func (u Upstream) Advisories(ctx context.Context, ecosystem, kind string) ([]GlobalAdvisory, error) {
+	return u.globalAdvisories(ctx, url.Values{"ecosystem": {ecosystem}, "type": {kind}})
+}
+
+// AdvisoriesAbout lists the entries of one type that name a package. GitHub
+// finds it only under its exact name, in which case alone does not matter. A
+// name that no entry has gets an empty list.
+func (u Upstream) AdvisoriesAbout(ctx context.Context, ecosystem, kind, name string) ([]GlobalAdvisory, error) {
+	return u.globalAdvisories(ctx, url.Values{"ecosystem": {ecosystem}, "type": {kind}, "affects": {name}})
+}
+
+func (u Upstream) globalAdvisories(ctx context.Context, query url.Values) ([]GlobalAdvisory, error) {
 	var found []GlobalAdvisory
-	address := u.client.endpoint(paged(url.Values{"ecosystem": {ecosystem}, "type": {kind}}), "advisories")
+	address := u.client.endpoint(paged(query), "advisories")
 	err := eachPage(ctx, u.client, u.credentialRepository, address, func(page []GlobalAdvisory) bool {
 		found = append(found, page...)
 		return false
@@ -286,6 +297,10 @@ type RepositoryAdvisory struct {
 	Severity        string  `json:"severity"`
 	WithdrawnAt     *string `json:"withdrawn_at"`
 	Vulnerabilities []struct {
+		Package struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+		} `json:"package"`
 		Range string `json:"vulnerable_version_range"`
 	} `json:"vulnerabilities"`
 }

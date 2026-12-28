@@ -39,6 +39,11 @@ const (
 	notesEmpty     = "a release has no notes"
 	packageNotes   = "release notes of a package from pypi.org are not collected yet, so no reviewer can be asked about it"
 
+	actionUnknown    = "the name of an action does not say which repository releases it"
+	actionPrivate    = "the repository that releases an action is not public"
+	actionRenamed    = "the repository that releases an action has another name today"
+	actionUnreadable = "the version of an action cannot be read from its tag"
+
 	toolUnlisted   = "the policy no longer names the repository that releases a tool"
 	toolPrivate    = "the repository that releases a tool is not public"
 	toolRenamed    = "the repository that releases a tool has another name today"
@@ -79,6 +84,9 @@ func wordingOf(update facts.Update) gapWording {
 	}
 	if update.Datasource == facts.GitHubReleases {
 		return gapWording{unknown: toolUnlisted, private: toolPrivate, renamed: toolRenamed, unreadable: toolUnreadable}
+	}
+	if update.Datasource == facts.GitHubActions {
+		return gapWording{unknown: actionUnknown, private: actionPrivate, renamed: actionRenamed, unreadable: actionUnreadable}
 	}
 	return gapWording{unknown: sourceUnknown, private: sourcePrivate, renamed: sourceRenamed, unreadable: tagUnreadable}
 }

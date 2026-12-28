@@ -40,6 +40,27 @@ func TestNotesOfAnActionComeFromItsRepository(t *testing.T) {
 	}
 }
 
+func TestNotesOfAnActionThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		change func(*facts.Update, *fakeGitHub)
+		want   string
+	}{
+		"the repository was renamed":   {func(_ *facts.Update, f *fakeGitHub) { f.renamed = map[string]string{"acme/tools": "acme/instruments"} }, "the repository that releases an action has another name today (acme/tools/setup v1.2.5)"},
+		"the repository is not public": {func(_ *facts.Update, f *fakeGitHub) { f.private = map[string]bool{"acme/tools": true} }, "the repository that releases an action is not public (acme/tools/setup v1.2.5)"},
+		"the name has no repository":   {func(u *facts.Update, _ *fakeGitHub) { u.Package = "acme" }, "the name of an action does not say which repository releases it (acme v1.2.5)"},
+		"the tag has no version":       {func(u *facts.Update, _ *fakeGitHub) { u.NewVersion = "stable" }, "the version of an action cannot be read from its tag (acme/tools/setup stable)"},
+	} {
+		update, gitHub := tools(), publisher(t, nil)
+		test.change(&update, gitHub)
+		found := collect(t, gitHub, update)
+		if !strings.Contains(found.obstacles, test.want) || strings.Contains(found.obstacles, "image") || strings.Contains(found.obstacles, "release_sources") {
+			t.Errorf("%s: obstacles %q", name, found.obstacles)
+		}
+	}
+}
+
 func TestLeftoversOfAnAction(t *testing.T) {
 	t.Parallel()
 

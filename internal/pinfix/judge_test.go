@@ -214,7 +214,8 @@ func releaseFileOf(j judged, name string) string {
 }
 
 // TestWhatTheJudgeAsksAgain has failures that can pass by themselves, for which
-// there is no answer yet, neither good nor bad.
+// there is no answer yet, neither good nor bad. The text of the error can get
+// into a comment, so it does not repeat the failure, which callers still find.
 func TestWhatTheJudgeAsksAgain(t *testing.T) {
 	t.Parallel()
 
@@ -236,6 +237,19 @@ func TestWhatTheJudgeAsksAgain(t *testing.T) {
 				t.Errorf("%q, %v", problem, err)
 			}
 		})
+	}
+	limited := &github.RateLimitError{}
+	redirected := &url.Error{Op: "Get", URL: "https://internal.example/secret", Err: context.DeadlineExceeded}
+	for name, failure := range map[string]error{"a host that redirected": redirected, "GitHub's rate limit": fmt.Errorf("secret: %w", limited)} {
+		judge, update := helmJudge(t), helmUpdate()
+		judge.fails(helmAMD64, failure)
+		_, err := judge.JudgeDownloads(t.Context(), update, update.LockedArtifacts)
+		if want := "Dockerfile line 29: a release or a file could not be read, and the log of peephole says why"; !errors.Is(err, failure) || err.Error() != want {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+		if !strings.Contains(judge.log.String(), "secret") {
+			t.Errorf("%s: logged %q", name, judge.log.String())
+		}
 	}
 	ended, end := context.WithCancel(t.Context())
 	end()

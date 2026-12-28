@@ -40,7 +40,8 @@ type Judge struct {
 
 // JudgeDownloads returns nothing if every one of the files is confirmed, and
 // otherwise what is wrong with the first that is not. An error means that the
-// answer is not known yet, because of a failure that can pass by itself. A
+// answer is not known yet, because of a failure that can pass by itself. Its
+// text can be shown in public too, and errors.Is and errors.As find the cause. A
 // confirmed file is not downloaded again for a day, unless its release or the
 // one before it changes in any way.
 func (j *Judge) JudgeDownloads(ctx context.Context, update facts.Update, files []facts.LockedArtifact) (problem string, err error) {
@@ -51,7 +52,7 @@ func (j *Judge) JudgeDownloads(ctx context.Context, update facts.Update, files [
 	for _, file := range files {
 		if err := j.confirm(ctx, update, file, releases); err != nil {
 			if Transient(err) || ctx.Err() != nil {
-				return "", fmt.Errorf("%s line %d: %w", file.File, file.Line, err)
+				return "", fmt.Errorf("%s line %d: %w", file.File, file.Line, j.unread(ctx, err))
 			}
 			return fmt.Sprintf("line %d of %s: %s", file.Line, file.File, j.refusalText(ctx, err)), nil
 		}
@@ -154,9 +155,26 @@ func (j *Judge) remember(key string) {
 	j.confirmed[key] = j.Resolver.Now()
 }
 
+// unreadError keeps the text of its cause out of public.
+type unreadError struct {
+	cause error
+}
+
+func (e unreadError) Error() string {
+	return "a release or a file could not be read, and the log of peephole says why"
+}
+
+func (e unreadError) Unwrap() error { return e.cause }
+
+// unread logs a failure that can name an address that a host redirected to, and
+// returns an error that does not repeat it.
+func (j *Judge) unread(ctx context.Context, err error) error {
+	j.Logger.WarnContext(ctx, "a download outside GitHub could not be judged", "error", err)
+	return unreadError{cause: err}
+}
+
 // refusalText is what a refusal says in public. Only what is known to name
-// nothing but public releases and downloads is repeated. Any other failure can
-// name an address that a host redirected to, so it goes to the log.
+// nothing but public releases and downloads is repeated.
 func (j *Judge) refusalText(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, guardedhttp.ErrRefused):
@@ -164,6 +182,5 @@ func (j *Judge) refusalText(ctx context.Context, err error) string {
 	case refusesCommit(err):
 		return err.Error()
 	}
-	j.Logger.WarnContext(ctx, "a download outside GitHub could not be judged", "error", err)
-	return "a release or a file could not be read, and the log of peephole says why"
+	return j.unread(ctx, err).Error()
 }

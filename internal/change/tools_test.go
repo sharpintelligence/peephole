@@ -337,30 +337,120 @@ func TestToolsAreReadOnlyWhenListed(t *testing.T) {
 	}
 }
 
-// TestAToolOfMiseHasOneTargetToo gives updates of a tool that name no line of
-// a workflow. Each file of one that is taken back is reported.
-func TestAToolOfMiseHasOneTargetToo(t *testing.T) {
+const movedElsewhere = " here, and this change moves it in another way elsewhere"
+
+func toolOfMise() facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Files: []string{"mise.toml", "mise.lock"},
+		Tool:            &facts.ToolInput{Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag},
+		LockedArtifacts: []facts.LockedArtifact{{Platform: "linux-x64"}},
+	}
+}
+
+func toolOfAnInput(old, next string) facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: old, NewVersion: next, Kind: version.Patch, Files: []string{workflowPath, releasePath},
+		Uses: []facts.ActionUse{{Path: workflowPath, Line: 8}, {Path: releasePath, Line: 9}},
+		Tool: &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", ReleaseTag: facts.DefaultToolTag},
+	}
+}
+
+// takenBack are the lines that a person gets about an update.
+func takenBack(update facts.Update) []facts.Line {
+	moves := fmt.Sprintf("%s goes from %s to %s", update.Package, update.OldVersion, update.NewVersion) + movedElsewhere
+	var lines []facts.Line
+	for _, use := range update.Uses {
+		lines = append(lines, facts.Line{Path: use.Path, Text: fmt.Sprintf("(line %d) ", use.Line) + moves})
+	}
+	if len(update.Uses) == 0 {
+		for _, file := range update.Files {
+			lines = append(lines, facts.Line{Path: file, Text: moves})
+		}
+	}
+	return lines
+}
+
+// TestOneToolInAnInputAndInMiseIsOneUpdate joins the two only if they say the
+// same about the tool. Lines that nobody can explain stay as they are, also in
+// the files of the two, and doing it again changes nothing.
+func TestOneToolInAnInputAndInMiseIsOneUpdate(t *testing.T) {
 	t.Parallel()
 
-	named := func(next string) facts.Update {
-		return facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: "1.2.3", NewVersion: next, Files: []string{"mise.toml", "mise.lock"}, Tool: &facts.ToolInput{Manager: facts.Mise, Name: "quill"}}
-	}
-	passed := facts.Update{Datasource: facts.GitHubReleases, Package: "Acme/Tool", OldVersion: "v1.2.3", NewVersion: "v1.2.4", Files: []string{workflowPath}, Uses: []facts.ActionUse{{Path: workflowPath, Line: 8}}}
 	other := facts.Update{Datasource: facts.GitHubReleases, Package: "acme/other", NewVersion: "2.0.0"}
-	const moved = " here, and this change moves it in another way elsewhere"
-	ofMise := []facts.Line{{Path: "mise.toml", Text: "acme/tool goes from 1.2.3 to 1.2.4" + moved}, {Path: "mise.lock", Text: "acme/tool goes from 1.2.3 to 1.2.4" + moved}}
+	image := facts.Update{Datasource: facts.Container, Package: "acme/tool", NewVersion: "2.0.0"}
+	packages := []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}}
+	one := toolOfMise()
+	one.Files, one.Uses = []string{workflowPath, releasePath, "mise.toml", "mise.lock"}, toolOfAnInput("", "").Uses
+	one.Tool = &facts.ToolInput{Action: "acme/setup-tool", Input: "tool-version", Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag, AdvisoryPackages: packages}
 	for name, test := range map[string]struct {
-		updates []facts.Update
-		kept    int
-		want    []facts.Line
+		input, managed facts.Update
+		reversed       bool
 	}{
-		"alone":           {[]facts.Update{named("1.2.4"), other}, 2, nil},
-		"with an input":   {[]facts.Update{passed, named("1.2.4"), other}, 1, append([]facts.Line{{Path: workflowPath, Text: "(line 8) Acme/Tool goes from v1.2.3 to v1.2.4" + moved}}, ofMise...)},
-		"under two names": {[]facts.Update{named("1.2.4"), named("1.2.4")}, 0, append(slices.Clone(ofMise), ofMise...)},
+		"a v in the workflow":    {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise()},
+		"no v anywhere":          {input: toolOfAnInput("1.2.3", "1.2.4"), managed: toolOfMise()},
+		"mise.toml comes before": {input: toolOfAnInput("v1.2.3", "v1.2.4"), managed: toolOfMise(), reversed: true},
 	} {
-		kept, lines := change.OneTargetForATool(test.updates, nil)
-		if len(kept) != test.kept || !reflect.DeepEqual(lines, test.want) {
+		test.input.Tool.AdvisoryPackages, test.managed.Tool.AdvisoryPackages = packages, packages
+		updates := []facts.Update{image, test.input, other, test.managed}
+		if test.reversed {
+			updates = []facts.Update{image, test.managed, other, test.input}
+		}
+		unexplained := []facts.Line{{Path: "README.md", Text: "x"}, {Path: releasePath, Text: "x"}, {Path: "mise.lock", Text: "x"}}
+		kept, lines := change.OneTargetForATool(updates, unexplained)
+		if want := []facts.Update{image, one, other}; !reflect.DeepEqual(kept, want) || !slices.Equal(lines, unexplained) {
 			t.Errorf("%s: kept %+v, lines %+v", name, kept, lines)
 		}
+		again, lines := change.OneTargetForATool(kept, lines)
+		if !reflect.DeepEqual(again, kept) || !slices.Equal(lines, unexplained) {
+			t.Errorf("%s: the second time: kept %+v, lines %+v", name, again, lines)
+		}
+		if test.managed.Tool.Passed() || test.input.Tool.Managed() {
+			t.Errorf("%s: an update that was given is changed", name)
+		}
+	}
+}
+
+// TestToolsThatMoveInTwoWaysAreTakenBack changes one thing at a time of an
+// input and a tool of mise.toml that would be one update.
+func TestToolsThatMoveInTwoWaysAreTakenBack(t *testing.T) {
+	t.Parallel()
+
+	input := func(edit func(*facts.Update)) []facts.Update {
+		update := toolOfAnInput("v1.2.3", "v1.2.4")
+		edit(&update)
+		return []facts.Update{update, toolOfMise()}
+	}
+	otherInput := toolOfAnInput("v1.2.3", "v1.2.4")
+	otherInput.Tool.Input = "other-version"
+	for name, test := range map[string]struct {
+		updates []facts.Update
+	}{
+		"another new version":      {updates: input(func(u *facts.Update) { u.NewVersion = "v1.2.5" })},
+		"another old version":      {updates: input(func(u *facts.Update) { u.OldVersion = "v1.2.2" })},
+		"two letters in front":     {updates: input(func(u *facts.Update) { u.NewVersion = "vv1.2.4" })},
+		"another kind":             {updates: input(func(u *facts.Update) { u.Kind = version.Minor })},
+		"another registry":         {updates: input(func(u *facts.Update) { u.Registry = "registry.example" })},
+		"another old digest":       {updates: input(func(u *facts.Update) { u.OldDigest = "sha256:aa" })},
+		"another new digest":       {updates: input(func(u *facts.Update) { u.NewDigest = "sha256:aa" })},
+		"another spelling":         {updates: input(func(u *facts.Update) { u.Package = "Acme/Tool" })},
+		"another tag":              {updates: input(func(u *facts.Update) { u.Tool.ReleaseTag = facts.VersionMark })},
+		"other advisory packages":  {updates: input(func(u *facts.Update) { u.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "x"}} })},
+		"an input nobody knows":    {updates: input(func(u *facts.Update) { u.Tool = nil })},
+		"two inputs":               {updates: []facts.Update{toolOfAnInput("v1.2.3", "v1.2.4"), otherInput}},
+		"two inputs and mise.toml": {updates: append(input(func(*facts.Update) {}), otherInput)},
+		"two names of mise.toml":   {updates: []facts.Update{toolOfMise(), toolOfMise()}},
+		"two names and an input":   {updates: append(input(func(*facts.Update) {}), toolOfMise())},
+	} {
+		var want []facts.Line
+		for _, update := range test.updates {
+			want = append(want, takenBack(update)...)
+		}
+		if kept, lines := change.OneTargetForATool(test.updates, nil); len(kept) != 0 || !slices.Equal(lines, want) {
+			t.Errorf("%s: kept %+v, lines\n%+v\nwant\n%+v", name, kept, lines, want)
+		}
+	}
+	const literal = "(line 8) acme/tool goes from v1.2.3 to v1.2.4 here, and this change moves it in another way elsewhere"
+	if got := takenBack(toolOfAnInput("v1.2.3", "v1.2.4"))[0].Text; got != literal {
+		t.Errorf("the text is %q", got)
 	}
 }

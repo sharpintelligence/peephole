@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    One tool goes to the same version in the input of an action and in mise.toml. The v in the workflow
+    is no difference. mise.lock names the files of the release, which is as peephole first saw it and
+    out for longer than the soak.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/mill
+  number: 605
+  title: "Update dependency acme-example/spindle to v5.3.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/spindle, sha: adbebe735e72c561fa323e61c70a4da05c8d1960}
+  base: {name: main, sha: c4c1e2ec799b5072ed1c457a01d6ce8ffec6fd2e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: adbebe735e72c561fa323e61c70a4da05c8d1960, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: adbebe735e72c561fa323e61c70a4da05c8d1960, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: github-releases
+    package: acme-example/spindle
+    version: 5.3.2
+    sightings:
+      - {digest: "sha256:8b946ca646bba0dd03202f23df4bb11741adfff978f5d9d4e29acb5831d8b364", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/spindle
+    tag: v5.3.2
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/spindle/releases/tag/v5.3.2
+    text: |
+      ## Bug fixes
+
+      - Stop at the end of the yarn when the last reel is full.
+      - Name the reel in the message about a broken thread.
+
+      No commands or options changed.

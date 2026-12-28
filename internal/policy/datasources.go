@@ -31,14 +31,12 @@ var (
 	actionFacts = evidence{"comparison of the two versions of the action", func(_ examination, update facts.Update) bool { return update.Action != nil }}
 	actionUses  = evidence{"place that uses the action", func(_ examination, update facts.Update) bool { return len(update.Uses) > 0 || update.Inside != nil }}
 	toolPlace   = evidence{"input of an action or entry of a lock file that names the version", func(_ examination, update facts.Update) bool {
-		switch {
-		case update.Tool == nil:
+		tool := update.Tool
+		if tool == nil || !tool.Managed() && !tool.Passed() {
 			return false
-		case update.Tool.Managed():
-			return update.Tool.Manager == facts.Mise && len(update.LockedArtifacts) > 0
-		default:
-			return len(update.Uses) > 0
 		}
+		locked := tool.Manager == facts.Mise && len(update.LockedArtifacts) > 0
+		return (locked || !tool.Managed()) && (len(update.Uses) > 0 || !tool.Passed())
 	}}
 	lockCompared = evidence{"comparison of the lock file with the files of the release", func(_ examination, update facts.Update) bool {
 		compared := update.Release.Lock == facts.ContentMatches || update.Release.Lock == facts.ContentDiffers

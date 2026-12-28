@@ -206,6 +206,7 @@ release_sources:
   - {image: docker.io/library/traefik, repository: traefik/traefik}
 tool_inputs:
   - {action: sigstore/cosign-installer, input: cosign-release, repository: sigstore/cosign}
+  - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
 mise_tools:
   - {tool: golangci-lint, repository: golangci/golangci-lint}
 module_sources:
@@ -244,7 +245,7 @@ rules:
   - name: tools of mise
     datasources: [github-releases]
     packages: ["golangci/golangci-lint"]
-    paths: ["**/mise.toml", "**/mise.lock"]
+    paths: [".github/workflows/*", "**/mise.toml", "**/mise.lock"]
     kinds: [patch, minor]
     soak: 7d
 ```
@@ -272,7 +273,7 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 - `datasources`: `docker` for images, `go` for Go modules, `github-actions` for actions, `github-releases` for [tool versions passed to actions](#tool-versions-passed-to-actions) and [tools of mise](#tools-of-mise), and `pypi` for the packages of a `uv.lock` file. Anything else is refused. Go modules are off until a rule names `go`: their names are sent to the public module proxy and checksum database, so list [private modules](architecture.md#go-modules) first.
 - [Actions](architecture.md#github-actions) are off until a rule names `github-actions`. The package is what stands before the `@`, such as `actions/checkout` or `github/codeql-action/init`. An action gets the token and the secrets your workflow gives it, so name the publishers you trust instead of `**`. A rule also decides about the actions that an allowed action [pins inside](architecture.md#pins-inside-a-composite-action): when `acme/tools` moves its pin of `other/attest`, a rule must allow `other/attest` too, with its own kinds and soak, or the update needs a person. The `paths` of that rule are matched against the workflows that use the action around it, and all of them must match: the workflows of every updated action that moves this pin, and those that name the inner action in a step of their own. The kind `digest` never applies: the same version with another commit means a moved tag. The credentials need no further permission, because only public repositories are read. GitHub Enterprise Server has no global advisory database, so actions are always held there.
 - [Tool versions](#tool-versions-passed-to-actions) are off until a rule names `github-releases` and `tool_inputs` lists the input. The package is the repository of the tool, such as `sigstore/cosign`. With such a rule peephole reads the workflows of the repository, so an action that moves in the same file is then refused with `not-allowed` unless a rule for `github-actions` allows it, where it was refused with `workflow-change` before. It needs a person either way. The kind `digest` never applies.
-- [Tools of mise](#tools-of-mise) are off until a rule names `github-releases` and `mise_tools` lists the tool. The package is the repository of the tool, and `paths` must cover both `mise.toml` and `mise.lock`. The kind `digest` never applies.
+- [Tools of mise](#tools-of-mise) are off until a rule names `github-releases` and `mise_tools` lists the tool. The package is the repository of the tool, and `paths` must cover both `mise.toml` and `mise.lock`. If a pull request moves the tool [in an input of an action as well](architecture.md#one-tool-in-an-input-and-in-misetoml), the `paths` of one rule must cover the workflows, `mise.toml` and `mise.lock`. Two rules that each cover some of them give `not-allowed`. The kind `digest` never applies.
 - For `go`, a pull request needs a rule for every module that moves, also if `go.mod` does not name it. The exception is [below](#modules-that-are-not-built). With `reviews.enabled`, a pull request also needs a person if one of its modules publishes no GitHub releases, or is not on `github.com` and [`module_sources`](#go-modules-on-other-hosts) does not name its repository, and always if `github.api_url` is not github.com; see [Go modules](architecture.md#go-modules). A reviewer is not asked whether the repository still compiles, so a check in `required_checks` must build the code and run its tests.
 - [Python lock files](architecture.md#python-lock-files) are off until a rule names `pypi`. Then the names and versions of the packages that move are sent to pypi.org; a package from another index is never asked about and needs a person. A pull request needs a rule for every package that moves, also if only other packages depend on it. `paths` is matched against the path of the lock file, such as `services/api/uv.lock`, and a package name counts in any spelling: `Acme_Example.Glob` and `acme-example-glob` are the same package. The kind `digest` never applies. With `reviews.enabled`, such a pull request always needs a person, because no release notes of packages are collected, so nothing of it is merged yet. peephole does not check that the packages install together, so a check in `required_checks` must install from the lock file and run the tests.
 
@@ -455,7 +456,7 @@ mise_tools:
 | `release_tag` | Optional. Where the version is in a release tag of that repository, `v{version}` by default |
 | `advisory_packages` | Optional. The names of the tool in GitHub's global advisory database, as [above](#known-vulnerabilities-of-a-tool) |
 
-An entry counts for every `mise.toml` of every repository that has a rule for `github-releases`. If `tool_inputs` or another entry names the same repository, each needs the same `release_tag` and `advisory_packages`.
+An entry counts for every `mise.toml` of every repository that has a rule for `github-releases`. If `tool_inputs` or another entry names the same repository, each needs the same `release_tag` and `advisory_packages`. Write the repository in the same letters too: otherwise a pull request that moves the tool [in both places](architecture.md#one-tool-in-an-input-and-in-misetoml) needs a person. It also needs one rule whose `paths` cover the workflows, `mise.toml` and `mise.lock`.
 
 **The tie between the tool and the repository is believed because you wrote it.** peephole does not derive it from the `backend` in `mise.lock` and does not compare the two. A wrong entry approves nothing by itself: the addresses in `mise.lock` must be those of files of that repository's release.
 

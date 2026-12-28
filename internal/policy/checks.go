@@ -568,7 +568,7 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 
 // describe names an update. An action that no file of the repository names is
 // told apart by the action that pins it inside, and the version of a tool by
-// the input that carries it or by its name in mise.toml.
+// the input that carries it, by its name in mise.toml or by both.
 func describe(update facts.Update) string {
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Inside != nil {
@@ -576,6 +576,8 @@ func describe(update facts.Update) string {
 	}
 	switch {
 	case update.Tool == nil:
+	case update.Tool.Managed() && update.Tool.Passed():
+		name += fmt.Sprintf(", which is %s in %s and is passed to %s as %s", update.Tool.Name, facts.MiseConfig, update.Tool.Action, update.Tool.Input)
 	case update.Tool.Managed():
 		name += fmt.Sprintf(", which is %s in %s", update.Tool.Name, facts.MiseConfig)
 	default:

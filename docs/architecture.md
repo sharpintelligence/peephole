@@ -400,7 +400,7 @@ The value is text and pins nothing, and the workflow does not say whose releases
 
 As everywhere, the old text with the new value put in must be the new text exactly. A comment behind the value that changed, a space, another input or another line keeps the file with a person. A version in `env`, in a script, in an `ARG` of a Dockerfile, in a job that calls a reusable workflow or inside a composite action is not read. One in `mise.toml` has [a comparison of its own](#tools-of-mise).
 
-Several steps and files that carry the same change are one update. **A tool that one pull request moves in more than one way is not read at all**: to two versions, from two versions, or through two different inputs. Each would be asked about alone, and one answer would be taken for all.
+Several steps and files that carry the same change are one update. **A tool that one pull request moves in more than one way is not read at all**: to two versions, from two versions, or through two different inputs. Each would be asked about alone, and one answer would be taken for all. The one exception is a tool that moves [in an input and in `mise.toml`](#one-tool-in-an-input-and-in-misetoml) between the same two versions.
 
 **What is asked.** Everything comes from the repository that the policy names, which must be public and still have that name.
 
@@ -472,9 +472,17 @@ Off until a rule names `github-releases` and [`mise_tools`](configuration.md#too
 
 peephole downloads no file. The checksum files and signatures that a [fix](fixes.md) relies on are not used here: GitHub's own checksum is stated by GitHub and not by the project, and it is part of what peephole [watches of a release](#a-tool-version-passed-to-an-action), so a file that is replaced later is `tag-moved`.
 
-Every tool that moves is an update of its own. **A tool that the same pull request also moves through an input of an action needs a person**, as does one that is listed under two names. Other files of the pull request are read by their own checks.
+Every tool that moves is an update of its own. A tool that is listed under two names needs a person if both move. Other files of the pull request are read by their own checks.
 
-**What peephole cannot see:**
+### One tool in an input and in mise.toml
+
+A pull request can move one tool through an input of an action and in `mise.toml` with `mise.lock`. **That is one update if both go from the same version to the same version**, listed as `acme/quill 1.2.4, which is quill in mise.toml and is passed to acme/setup-quill as version`. A `v` in the workflow and none in `mise.toml` is no difference. The input can stand in several steps and workflows.
+
+Nothing is checked less than for either alone. The workflow and the two files of mise must each be explained by their own comparison, every address and checksum of `mise.lock` must be that of the release, and the comment and the reviewer are told what was not checked in both places. The policy needs [one rule that covers all of these files](configuration.md#tools-of-mise).
+
+The pull request needs a person, with the reason `unexpected-change`, if the versions differ, if the tool also moves through a second input or under a second name in `mise.toml`, if `tool_inputs` and `mise_tools` spell the repository differently, or if anything else in one of these files changes that peephole cannot explain.
+
+### What peephole cannot see of a tool of mise
 
 - Whether your repository installs with the lock file. With the setting `locked` (`MISE_LOCKED=1`) mise installs nothing that the lock file does not name. Without it, mise was seen to use the checksum and the address too, but to look for a file of its own choice where the name of the locked one is not what it expects.
 - Other configuration of mise: `.mise.toml`, `mise.local.toml`, `mise.<environment>.toml` and their lock files, files in other directories, settings and environment variables. A change of one that is no `mise.toml` or `mise.lock` is a file that no check reads and needs a person. That an unchanged one overrides the version is not noticed.

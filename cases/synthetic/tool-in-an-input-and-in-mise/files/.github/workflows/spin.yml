@@ -1,0 +1,14 @@
+name: spin
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  spin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: acme-example/spindle-action@f1562f0adb5a7c9834160c2d791235a8466f334b # v3.0.2
+        with:
+          spindle-version: v5.3.2
+      - run: spindle wind ./yarn

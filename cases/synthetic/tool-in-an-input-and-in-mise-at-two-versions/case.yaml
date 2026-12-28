@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    The workflow goes to another version of the tool than mise.toml. One answer about one release
+    would be taken for both, so somebody has to say which version is meant.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/mill
+  number: 606
+  title: "Update dependency acme-example/spindle to v5.3.2"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/spindle, sha: bc5d5ba1a9cadb572f0b665039fa12a5db6d0446}
+  base: {name: main, sha: c4c1e2ec799b5072ed1c457a01d6ce8ffec6fd2e}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: bc5d5ba1a9cadb572f0b665039fa12a5db6d0446, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: bc5d5ba1a9cadb572f0b665039fa12a5db6d0446, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

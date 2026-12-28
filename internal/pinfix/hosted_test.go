@@ -517,10 +517,28 @@ func TestResolveHostedVerifiesEverySignature(t *testing.T) {
 			releases[oldTag] = unsigned(releases[oldTag])
 		}, verified: all},
 		"a checksum file that neither the host nor the releases have": {change: func(resolver Resolver) {
+			remove(resolver, newTag, file+".sha256.asc")
+			remove(resolver, oldTag, oldFile+".sha256.asc")
+			delete(resolver.Downloads.(recordedDownloads).files, helmAMD64+".sha256")
+		}, verified: []string{file + ".sha256sum.asc", file + ".asc"}},
+		"only a signed sum that names no file": {change: func(resolver Resolver) {
 			remove(resolver, newTag, file+".sha256sum.asc")
 			remove(resolver, oldTag, oldFile+".sha256sum.asc")
 			delete(resolver.Downloads.(recordedDownloads).files, helmAMD64+".sha256sum")
-		}, verified: []string{file + ".sha256.asc", file + ".asc"}},
+		}, want: ErrSignature, text: "no signed checksum file beside " + helmAMD64 + " names " + file},
+		"signed files of an older release under the new names": {change: func(resolver Resolver) {
+			files, older := resolver.Downloads.(recordedDownloads).files, []byte(oldFile)
+			files[helmAMD64], files[helmAMD64+".sha256"] = older, []byte(sumOf(older))
+			files[helmAMD64+".sha256sum"] = []byte(sumOf(older) + "  " + oldFile + "\n")
+			resolver.Downloads.(recordedDownloads).digests[helmAMD64] = sumOf(older)
+			for _, suffix := range append([]string{""}, ownSuffixes...) {
+				resign(resolver, file+suffix+".asc", good(files[helmAMD64+suffix]))
+			}
+			releases := resolver.Releases.(recordedReleases).releases
+			release := releases[newTag]
+			release.Body = strings.ReplaceAll(release.Body, sumOf([]byte(file)), sumOf(older))
+			releases[newTag] = release
+		}, text: "the checksum file has no sum for " + file},
 		"a stranger signed the download":                     {change: func(resolver Resolver) { resign(resolver, file+".asc", stranger([]byte(file))) }, want: ErrSignature, text: file + ".asc: "},
 		"a stranger signed the first checksum file":          {change: func(resolver Resolver) { resign(resolver, file+".sha256.asc", stranger(nil)) }, want: ErrSignature, text: file + ".sha256.asc: "},
 		"a stranger signed the second checksum file":         {change: func(resolver Resolver) { resign(resolver, file+".sha256sum.asc", stranger(nil)) }, want: ErrSignature, text: file + ".sha256sum.asc: "},
@@ -590,8 +608,8 @@ func TestResolveHostedVerifiesEverySignature(t *testing.T) {
 			resolver, stale := standInHelm(t, keyringOf(sharedEd25519()), good)
 			test.change(resolver)
 			resolution, err := resolver.Resolve(t.Context(), "acme/shop", stale)
-			if test.want != nil {
-				if !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
+			if test.text != "" {
+				if err == nil || test.want != nil && !errors.Is(err, test.want) || !strings.Contains(err.Error(), test.text) {
 					t.Fatalf("resolution = %+v, %v", resolution, err)
 				}
 				return

@@ -234,11 +234,12 @@ type hostedFile struct {
 // with the pinned sum and the new address with the new one, and the checksum
 // files beside the download and the downloaded file must agree with them. If
 // Keys lists keys for the repository, the release must have an OpenPGP
-// signature for each checksum file, and every one for them and for the
-// download must verify. Any other signature for them means no fix: one of
-// another kind, one without keys, one for a checksum file that the host does
-// not have, one on the host, and one that only the old release has. So does a
-// checksum file for all downloads in either release, which is not compared.
+// signature for each checksum file, every one for them and for the download
+// must verify, and one of the checksum files must name the download. Any other
+// signature for them means no fix: one of another kind, one without keys, one
+// for a checksum file that the host does not have, one on the host, and one
+// that only the old release has. So does a checksum file for all downloads in
+// either release, which is not compared.
 func (r Resolver) resolveHosted(ctx context.Context, credentialRepository string, stale Stale, pin Pin, file hostedFile, releases map[Download]github.Release) (Evidence, error) {
 	previousHost, previousName, err := ParseHosted(pin.Previous)
 	if err != nil {
@@ -340,11 +341,13 @@ func comparableReleases(release, old github.Release, current, before Download, l
 // hostedChecksums reads the checksum files beside a download. A file the host
 // does not have is passed over unless the release signs it, but one must
 // exist, and each must hold the sum that is wanted. With listed keys each must
-// also have an OpenPGP signature in the release, and all of them must verify.
-// It returns the first file, and the signatures of all.
+// also have an OpenPGP signature in the release, all of them must verify, and
+// one of the files must name the download: a signed sum alone could be the one
+// of an older release. It returns the first file, and the signatures of all.
 func (r Resolver) hostedChecksums(ctx context.Context, address string, download Download, want string, assets []github.Asset, keys Keyring, listed bool) (github.Asset, []KeySignature, error) {
 	var found []github.Asset
 	var verified []KeySignature
+	named := false
 	for _, suffix := range ownSuffixes {
 		file, beside := github.Asset{Name: download.Asset + suffix, URL: address + suffix}, besideFile(assets, download.Asset+suffix)
 		content, err := r.Downloads.Fetch(ctx, file.URL, maxChecksumFileBytes)
@@ -374,10 +377,16 @@ func (r Resolver) hostedChecksums(ctx context.Context, address string, download 
 		if sum != want {
 			return github.Asset{}, nil, fmt.Errorf("%w: %s has %s, the release notes %s", ErrMismatch, file.Name, sum, want)
 		}
+		if _, err := SumFor(content, download.Asset, false); err == nil {
+			named = true
+		}
 		found = append(found, file)
 	}
 	if len(found) == 0 {
 		return github.Asset{}, nil, fmt.Errorf("%w beside %s", ErrNoChecksums, address)
+	}
+	if listed && !named {
+		return github.Asset{}, nil, fmt.Errorf("%w: no signed checksum file beside %s names %s, so the signed sum could be the one of another release", ErrSignature, address, download.Asset)
 	}
 	return found[0], verified, nil
 }

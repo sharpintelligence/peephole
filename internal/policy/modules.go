@@ -94,11 +94,17 @@ func (p *Policy) moduleSourceProblems(found *problemList) {
 			found.add("module_sources: %s is listed twice", source.root())
 		}
 		seen[source.root()] = true
-		if !github.ValidRepository(source.Repository) || strings.HasSuffix(source.Repository, clonedSuffix) {
-			found.add("module_sources of %s: repository %q is not owner/name", source.Module, source.Repository)
-		}
-		if source.ReleaseTag != "" && !oneExactTag(source.ReleaseTag) {
-			found.add("module_sources of %s: release_tag needs {version} once and nothing that stands for more than one tag", source.Module)
-		}
+		found.checkPublisher("module_sources of "+source.Module, source.Repository, cmp.Or(source.ReleaseTag, moduleVersionTag))
+	}
+}
+
+// checkPublisher checks the repository and the release tag of an entry that
+// names where something other than an image is released.
+func (l *problemList) checkPublisher(entry, repository, releaseTag string) {
+	if !github.ValidRepository(repository) || strings.HasSuffix(repository, clonedSuffix) {
+		l.add("%s: repository %q is not owner/name", entry, repository)
+	}
+	if !oneExactTag(releaseTag) {
+		l.add("%s: release_tag needs {version} once and nothing that stands for more than one tag", entry)
 	}
 }

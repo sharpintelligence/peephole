@@ -169,6 +169,23 @@ func TestPrerelease(t *testing.T) {
 	}
 }
 
+func TestStartsWith(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		text, prefix string
+		want         bool
+	}{
+		{"9.1.4", "9.1", true}, {"v9.1.4-rc.1", "9", true}, {"9.1", "9.1", true}, {"9.1.4", "9.10", false}, {"9.10.4", "9.1", false}, {"9.1", "9.1.0", false},
+	} {
+		parsed, _ := version.Parse(test.text)
+		prefix, _ := version.Parse(test.prefix)
+		if got := parsed.StartsWith(prefix); got != test.want {
+			t.Errorf("%s starts with %s: %t", test.text, test.prefix, got)
+		}
+	}
+}
+
 func TestSameMinor(t *testing.T) {
 	t.Parallel()
 

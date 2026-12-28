@@ -1,6 +1,7 @@
 package controller_test
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,10 +22,11 @@ const (
 	lockPolicy = policyText + `
   - {name: python packages, repositories: [acme/shop], datasources: [pypi], packages: ["**"], paths: ["**/uv.lock"], kinds: [patch], soak: 7d}
 `
-	lockedGlob  = "acme-example-glob"
-	lockedMatch = "acme-example-match"
-	longAgo     = "2026-01-10T08:00:00.000000Z"
-	globPage    = "/pypi/acme-example-glob/3.4.1/json"
+	lockedGlob   = "acme-example-glob"
+	lockedMatch  = "acme-example-match"
+	longAgo      = "2026-01-10T08:00:00.000000Z"
+	globUploaded = "2026-03-01T09:30:15.123456Z"
+	globPage     = "/pypi/acme-example-glob/3.4.1/json"
 )
 
 // lockOf writes a lock file in which the project names one package, and that
@@ -48,17 +50,27 @@ func withLock(t *testing.T, rules string) (*fixture, *pypitest.Index) {
 		t.Fatal(err)
 	}
 	index := pypitest.New(t)
-	before, after := globAt("3.4.0", longAgo), globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+	before, after := globAt("3.4.0", longAgo), globAt("3.4.1", globUploaded)
 	index.Publish(lockedGlob, "3.4.0", pypitest.Release{Files: before.Files})
 	index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: after.Files})
 	client := pypi.NewClient(index.Client())
 	f.options.Policy = parsed
-	f.options.Releases = upstream.New(index.Client(), upstream.DockerHub, time.Now).WithPackages(client)
+	f.askIndex(index)
 	f.options.Enrichers = []controller.Enricher{&pypi.Enricher{Client: client, Now: time.Now}}
 	f.gitHub.pulls[0].Title = "Lock file maintenance"
 	f.gitHub.comparison.Files = []change.File{{Path: "uv.lock", SHA: head + " uv.lock", Status: "modified"}}
 	f.gitHub.contents = map[string]string{"fork uv.lock": lockOf(before), head + " uv.lock": lockOf(after)}
 	return f, index
+}
+
+// askIndex forgets what the index answered before.
+func (f *fixture) askIndex(index *pypitest.Index) {
+	f.options.Releases = upstream.New(index.Client(), upstream.DockerHub, time.Now).WithPackages(pypi.NewClient(index.Client()))
+}
+
+// relock has the lock file name only some files of the new release.
+func (f *fixture) relock(files ...pypitest.File) {
+	f.gitHub.contents[head+" uv.lock"] = lockOf(pypitest.Package{Name: lockedGlob, Version: "3.4.1", Files: files})
 }
 
 func TestALockFileUpdateIsApprovedByTheCode(t *testing.T) {
@@ -126,12 +138,12 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 		{"another object than the comparison names", lockPolicy, func(f *fixture, _ *pypitest.Index) { f.gitHub.comparison.Files[0].SHA = "other" }, policy.Hold, "incomplete-data", "commits and files", false},
 
 		{"a hash that pypi.org does not state", lockPolicy, func(f *fixture, _ *pypitest.Index) {
-			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob := globAt("3.4.1", globUploaded)
 			glob.Files[1].SHA256 = strings.Repeat("c", 64)
 			relock(f, glob)
 		}, policy.NeedsPerson, "content-mismatch soaking", "the pinned content is not what the registry serves for this version", true},
 		{"a file of another host", lockPolicy, func(f *fixture, _ *pypitest.Index) {
-			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob := globAt("3.4.1", globUploaded)
 			glob.Files[1].URL = "https://files.example.com/packages/" + glob.Files[1].Name
 			relock(f, glob)
 		}, policy.NeedsPerson, "content-mismatch soaking", "the pinned content is not what the registry serves for this version", true},
@@ -143,16 +155,16 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 			relock(f, glob)
 		}, policy.Hold, "soaking", "acme-example-glob 3.4.1 until ", true},
 		{"one named wheel uploaded yesterday", lockPolicy, func(f *fixture, index *pypitest.Index) {
-			glob := globAt("3.4.1", "2026-03-01T09:30:15.123456Z")
+			glob := globAt("3.4.1", globUploaded)
 			glob.Files[1].Uploaded = yesterday
 			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: glob.Files})
 			relock(f, glob)
 		}, policy.Hold, "soaking", "acme-example-glob 3.4.1 until ", true},
 		{"yanked", lockPolicy, func(_ *fixture, index *pypitest.Index) {
-			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", "2026-03-01T09:30:15.123456Z").Files, Yanked: true})
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", globUploaded).Files, Yanked: true})
 		}, policy.Hold, "release-withdrawn", "acme-example-glob 3.4.1: yanked on pypi.org", true},
 		{"a new vulnerability", lockPolicy, func(_ *fixture, index *pypitest.Index) {
-			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", "2026-03-01T09:30:15.123456Z").Files, Vulnerabilities: []pypitest.Vulnerability{{ID: "PYSEC-2026-7"}}})
+			index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: globAt("3.4.1", globUploaded).Files, Vulnerabilities: []pypitest.Vulnerability{{ID: "PYSEC-2026-7"}}})
 		}, policy.Hold, "advisory-introduced", "new is PYSEC-2026-7 (unknown) in acme-example-glob", true},
 		{"replaced the day after", lockPolicy, func(_ *fixture, index *pypitest.Index) {
 			index.Publish(lockedGlob, "3.4.2", pypitest.Release{Files: globAt("3.4.2", "2026-03-02T09:30:15.000000Z").Files})
@@ -185,7 +197,7 @@ func TestLockFileChangesThatAreNotApproved(t *testing.T) {
 }
 
 // TestAVersionPyPIDoesNotHaveIsAskedAboutAgain has a lock file that names a
-// version before pypi.org answers for it.
+// version before pypi.org answers for it. Once it does, only the soak is left.
 func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	t.Parallel()
 
@@ -207,7 +219,7 @@ func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	if err := watcher.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.latest(t); got.codeOutcome != policy.Merge {
+	if got := f.latest(t); got.codeOutcome != policy.Hold || got.codes != "soaking verdict-missing" {
 		t.Errorf("decision = %+v", got)
 	}
 }
@@ -252,5 +264,75 @@ func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) 
 				t.Errorf("the comment does not say %q: %s", test.comment, text)
 			}
 		})
+	}
+}
+
+// TestLocksThatNameDifferentWheelsOfAVersion polls two lock files of one
+// version. That each names another wheel says nothing about the version.
+func TestLocksThatNameDifferentWheelsOfAVersion(t *testing.T) {
+	t.Parallel()
+
+	const mismatch = "acme-example-glob 3.4.1: the pinned content is not what the registry serves for this version"
+	files := globAt("3.4.1", globUploaded).Files
+	source, wheel := files[0], files[1]
+	other := pypitest.File{Name: "acme_example_glob-3.4.1-cp314-cp314-win_amd64.whl", Size: 7, Uploaded: globUploaded}
+	forged := wheel
+	forged.SHA256 = strings.Repeat("c", 64)
+	all := []pypitest.File{source, wheel, other}
+	for name, test := range map[string]struct {
+		during   []pypitest.File
+		returned bool
+	}{
+		"there all the time":                         {all, false},
+		"the version was gone":                       {nil, true},
+		"the wheel only the first names was gone":    {[]pypitest.File{source, wheel}, false},
+		"the source archive that both name was gone": {[]pypitest.File{wheel, other}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, index := withLock(t, lockPolicy)
+			poll := func(stated []pypitest.File, named ...pypitest.File) logged {
+				t.Helper()
+				index.Publish(lockedGlob, "3.4.1", pypitest.Release{Files: stated})
+				f.askIndex(index)
+				f.relock(named...)
+				got := f.poll(t)
+				if release := f.stored(t)[0].Release; release.OtherContent {
+					t.Errorf("another choice of wheels counts as other content: %+v", release)
+				}
+				return got
+			}
+			if got := poll(all, source, wheel, other); got.codes != "verdict-missing" {
+				t.Fatalf("the first lock file: %+v", got)
+			}
+			f.aged(t, day)
+			poll(test.during, source, wheel, other)
+			f.aged(t, day)
+			want := "verdict-missing"
+			if test.returned {
+				want = "soaking verdict-missing"
+			}
+			if got := poll(all, source, wheel); got.codes != want {
+				t.Errorf("the second lock file: %+v, want %s", got, want)
+			}
+			poll(all, source, forged)
+			if got := f.details(t, policy.ContentMismatch); !slices.Equal(got, []string{mismatch}) {
+				t.Errorf("content-mismatch = %q", got)
+			}
+		})
+	}
+}
+
+func TestALedgerThatFailsStopsTheWorkOnALockFile(t *testing.T) {
+	t.Parallel()
+
+	for _, failing := range []string{"observe", "sightings", "files returned"} {
+		f, _ := withLock(t, lockPolicy)
+		faulty := &faultyStore{Store: f.options.Store, failing: failing, calls: map[string]int{}}
+		f.options.Store = faulty
+		if err := controller.New(f.options).Poll(t.Context()); !errors.Is(err, errDown) || faulty.calls["snapshot"] != 0 {
+			t.Errorf("%s: %v, %d snapshots", failing, err, faulty.calls["snapshot"])
+		}
 	}
 }

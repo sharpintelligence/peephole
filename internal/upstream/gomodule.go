@@ -10,6 +10,7 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/version"
 )
@@ -77,7 +78,34 @@ func (r *Resolver) goModule(ctx context.Context, update facts.Update) (facts.Rel
 		}
 	}
 	release.Newer = kept
-	return release, nil
+	release.RepositoryID, err = r.moduleRepository(ctx, subject.Path)
+	return release, err
+}
+
+// moduleRepository returns GitHub's number for the repository that publishes a
+// module. It also counts when GitHub gives the repository another name by now,
+// so that somebody who takes over the old name later is noticed. Without an
+// answer that has a number the lookup fails. There is none for a module whose
+// repository is not known, or for a repository that is private or gone.
+func (r *Resolver) moduleRepository(ctx context.Context, path string) (int64, error) {
+	if r.owners == nil {
+		return 0, nil
+	}
+	name, known := r.ownerOf(path)
+	if !known {
+		return 0, nil
+	}
+	repository, err := r.owners.Repository(ctx, name)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return 0, nil
+	case err != nil:
+		return 0, err
+	case repository.ID == 0:
+		return 0, fmt.Errorf("%w: the repository %s has no number", github.ErrIncomplete, name)
+	default:
+		return repository.ID, nil
+	}
 }
 
 func dateOf(name string, candidates []candidate) *time.Time {

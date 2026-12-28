@@ -50,6 +50,7 @@ type Store interface {
 	Comment(ctx context.Context, subject facts.Subject) (store.Comment, error)
 	LastFailed(ctx context.Context, subject facts.Subject) (bool, error)
 	Unanswered(ctx context.Context, subject facts.Subject, at time.Time) (review.Unanswered, error)
+	NoteFailures(ctx context.Context, lease store.Lease, subject facts.Subject, failed []facts.FailedStep, at time.Time) (facts.Failing, error)
 	CloseMissing(ctx context.Context, lease store.Lease, repository string, open []int) error
 	Record(ctx context.Context, lease store.Lease, decision policy.Decision, snapshot facts.Snapshot, build string) (int64, bool, error)
 }
@@ -390,11 +391,16 @@ type conclusion struct {
 // deciding panics, the pull request is held, and an approval from before no
 // longer is the latest decision. If publishing fails, the decision stands and
 // the next poll publishes again. A fix is only queued, so the merge request
-// does not wait for it.
+// does not wait for it. An examination that keeps ending without a decision
+// is told to a person in the end.
 func (c *Controller) examine(ctx context.Context, lease store.Lease, repository string, listed github.PullRequest) (conclusion, error) {
 	budget, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
-	made, err := c.examineOnce(budget, lease, describePull(repository, listed), upstream.PollAnswerAge)
+	known := describePull(repository, listed)
+	made, err := c.examineOnce(budget, lease, known, upstream.PollAnswerAge)
+	if endsWithoutDecision(ctx, made, err) {
+		err = errors.Join(err, c.noteUnexamined(ctx, lease, known, err))
+	}
 	if err != nil {
 		return made, err
 	}
@@ -412,7 +418,7 @@ func (c *Controller) examineOnce(ctx context.Context, lease store.Lease, known f
 		made, err = c.decide(ctx, &known, maxAge)
 		return err
 	})
-	if errors.Is(err, guard.ErrPanic) {
+	if isPanic(err) {
 		return conclusion{}, errors.Join(err, c.holdBroken(ctx, lease, known))
 	}
 	if made.number == 0 {
@@ -420,6 +426,10 @@ func (c *Controller) examineOnce(ctx context.Context, lease store.Lease, known f
 	}
 	publishing := c.publish(ctx, &made)
 	return made, errors.Join(err, publishing)
+}
+
+func isPanic(err error) bool {
+	return errors.Is(err, guard.ErrPanic)
 }
 
 func (c *Controller) guarded(ctx context.Context, step string, subject facts.Subject, work func() error) error {
@@ -431,15 +441,21 @@ func pullName(subject facts.Subject) string {
 }
 
 // holdBroken holds a pull request of which only the description is known,
-// because anything else can be what the examination failed on. The hold is
-// recorded before anything else is tried, and no step depends on another one
-// except that the facts of an open review are left alone.
+// because anything else can be what the examination failed on.
 func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, known facts.Snapshot) error {
 	ctx, cancel := context.WithTimeout(ctx, pullRequestBudget)
 	defer cancel()
 	c.broken[pullName(known.Subject)] = true
 	known.CollectedAt = c.options.Now()
-	held := conclusion{lease: lease, decision: c.options.Policy.Broken(known.Subject, known.CollectedAt)}
+	return c.recordWithoutFacts(ctx, lease, c.options.Policy.Broken(known.Subject, known.CollectedAt), known)
+}
+
+// recordWithoutFacts records and publishes a refusal of a pull request of
+// which only the description is known. It is recorded before anything else is
+// tried, and no step depends on another one except that the facts of an open
+// review are left alone.
+func (c *Controller) recordWithoutFacts(ctx context.Context, lease store.Lease, decision policy.Decision, known facts.Snapshot) error {
+	held := conclusion{lease: lease, decision: decision}
 	holding := c.guarded(ctx, "hold", known.Subject, func() (err error) {
 		held.number, held.recorded, err = c.options.Store.Record(ctx, lease, held.decision, known, c.options.Build)
 		return err
@@ -467,9 +483,10 @@ func (c *Controller) holdBroken(ctx context.Context, lease store.Lease, known fa
 	return errors.Join(failed, c.publish(ctx, &held))
 }
 
-// decide does everything that can fail before it records the decision, which
-// is its last step. It keeps the subject it worked on for the hold that
-// follows a panic.
+// decide does everything a decision depends on before it records the decision.
+// Only then does it forget the failures of earlier examinations, because one
+// that ends without a decision is a failure too. It keeps the subject it
+// worked on for the hold that follows a panic.
 func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge time.Duration) (conclusion, error) {
 	repository, number := known.Subject.Repository, known.Subject.Number
 	lease, acquired, err := c.acquire(ctx, repository)
@@ -509,8 +526,18 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 	if c.options.Reviews != nil {
 		decision, offering = c.options.Reviews.Offer(ctx, lease, decision, snapshot)
 	}
+	failed := c.options.Policy.FailedSteps(snapshot, decision.DecidedAt)
+	if offering != nil {
+		failed = append(failed, facts.FailedStep{Step: reviewStep, Cause: offering.Error()})
+	}
 	if recovering || c.broken[pullName(snapshot.Subject)] {
 		decision = decision.AfterFailure()
+	}
+	if len(failed) > 0 {
+		decision, err = c.addFailures(ctx, lease, decision, failed)
+		if err != nil {
+			return conclusion{}, errors.Join(offering, err)
+		}
 	}
 	decision, notMerged, err := c.afterRequests(ctx, decision, snapshot, previous.ID)
 	if err != nil {
@@ -529,7 +556,10 @@ func (c *Controller) decide(ctx context.Context, known *facts.Snapshot, maxAge t
 		return conclusion{}, errors.Join(offering, err)
 	}
 	delete(c.broken, pullName(snapshot.Subject))
-	return made, offering
+	if len(failed) == 0 {
+		_, err = c.options.Store.NoteFailures(ctx, lease, snapshot.Subject, nil, decision.DecidedAt)
+	}
+	return made, errors.Join(offering, err)
 }
 
 func (c *Controller) render(decision policy.Decision, snapshot facts.Snapshot) comment.Text {

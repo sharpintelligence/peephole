@@ -35,6 +35,22 @@ func TestHeldHeadIsReplacedOnlyByWhoKnowsIt(t *testing.T) {
 	}
 }
 
+func TestHeldRecordIsTheFirstProof(t *testing.T) {
+	t.Parallel()
+
+	held := &heldHeads{forks: map[string]heldFork{}}
+	for _, step := range []struct {
+		kind, evidence string
+		want           string
+	}{{markerOfFork, "marked", "marker marked"}, {markerOfFork, "marked again", "marker marked"}, {proofOfFork, "proven", "proof proven"}, {proofOfFork, "proven again", "proof proven"}, {markerOfFork, "marked late", "proof proven"}} {
+		saveErr := held.SaveLogFork(t.Context(), "key", step.kind, nil, step.evidence)
+		kind, evidence, seenAt, found, err := held.LogFork(t.Context(), "key")
+		if saveErr != nil || err != nil || !found || kind+" "+evidence != step.want || seenAt.IsZero() {
+			t.Errorf("after the %s %q: %s %q of %v, found %t, errors %v and %v", step.kind, step.evidence, kind, evidence, seenAt, found, saveErr, err)
+		}
+	}
+}
+
 func TestHeadsOfThePublicKeysHaveShortNames(t *testing.T) {
 	t.Parallel()
 

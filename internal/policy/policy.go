@@ -44,6 +44,7 @@ type Policy struct {
 	BotWaits       *strictyaml.Duration       `yaml:"update_bot_waits"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 	ToolInputs     []ToolInput                `yaml:"tool_inputs"`
+	MiseTools      []MiseTool                 `yaml:"mise_tools"`
 	ModuleSources  []ModuleSource             `yaml:"module_sources"`
 	PackageSources []PackageSource            `yaml:"package_sources"`
 
@@ -150,7 +151,7 @@ func (p *Policy) problems() []string {
 		found.add("update_bot_waits must be between 0 and %s", longestBotWait)
 	}
 	p.releaseSourceProblems(&found)
-	p.toolInputProblems(&found)
+	p.toolProblems(&found)
 	p.moduleSourceProblems(&found)
 	p.packageSourceProblems(&found)
 	p.Advisories.problems(&found)

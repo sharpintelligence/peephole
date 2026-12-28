@@ -41,6 +41,10 @@ func TestSigstoreVerifiesTheReleaseWorkflowOfTheSameRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	byDigest, err := Sigstore{Trust: recordedTrust(t)}.VerifyDigest(sumOf(file), signature, grypeRepository, grypeTag, "main")
+	if err != nil || byDigest != signer {
+		t.Fatalf("by its digest: %+v, %v", byDigest, err)
+	}
 	if signer.Ref != "refs/heads/main" || signer.Workflow != "https://github.com/anchore/grype/.github/workflows/release.yaml@refs/heads/main" {
 		t.Fatalf("signer = %+v", signer)
 	}
@@ -69,7 +73,17 @@ func TestSigstoreRefuses(t *testing.T) {
 			if _, err := (Sigstore{Trust: test.trust}).Verify(test.file, test.signature, test.repository, test.tag, test.branch); !errors.Is(err, ErrSignature) {
 				t.Fatalf("err = %v", err)
 			}
+			if _, err := (Sigstore{Trust: test.trust}).VerifyDigest(sumOf(test.file), test.signature, test.repository, test.tag, test.branch); !errors.Is(err, ErrSignature) {
+				t.Fatalf("by its digest: %v", err)
+			}
 		})
+	}
+}
+
+func TestSigstoreRefusesADigestThatIsNotHex(t *testing.T) {
+	t.Parallel()
+	if _, err := (Sigstore{Trust: recordedTrust(t)}).VerifyDigest("no hex", nil, grypeRepository, grypeTag, "main"); !errors.Is(err, ErrSignature) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

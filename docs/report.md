@@ -36,7 +36,7 @@ The first line under the title of the issue, and the first words after the week 
 - the previous week's report reached every configured output,
 - an image scan worker, when one is configured, reported on every open image update, and the deployment history, when there is one, could be read.
 
-A repository without any recorded poll, or a previous delivery that cannot be checked, makes the health "not known". Failed polls are shown as a fixed category (`rate limited`, `credentials`, `GitHub error`, `timeout`, `database`, `lease lost`, `other`) and a count. The text of an error is never stored or published, because it can name internal addresses; it stays in the log. peephole records every poll in the `poll_results` table, one row per repository, hour and outcome.
+A repository without any recorded poll, or a previous delivery that cannot be checked, makes the health "not known". Failed polls are shown as a fixed category (`rate limited`, `credentials`, `GitHub error`, `timeout`, `database`, `lease lost`, `other`) and a count. The text of the error of a failed poll is never stored or published, because it can name internal addresses; it stays in the log. An update that [keeps failing for a day](architecture.md#when-something-keeps-failing) is different: its reason quotes the error. peephole records every poll in the `poll_results` table, one row per repository, hour and outcome.
 
 ## Configuration
 

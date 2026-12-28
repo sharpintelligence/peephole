@@ -85,7 +85,7 @@ func Render(decision policy.Decision, snapshot facts.Snapshot) Text {
 	if len(snapshot.Removed) > 0 {
 		write("\nGone from the build: %s\n", safetext.Code(strings.Join(snapshot.Removed, ", "), detailLimit))
 	}
-	text.WriteString(renderAdvisories(snapshot.Advisories))
+	text.WriteString(renderAdvisories(snapshot.Advisories, snapshot.Updates))
 	if len(snapshot.Updates) == 0 {
 		write("\n**The bot's own words, not verified**\n\n%s\n\n%s\n", safetext.Code(snapshot.Title, detailLimit), safetext.Code(snapshot.Description, quoteLimit))
 	}
@@ -194,11 +194,11 @@ func describe(update facts.Update) string {
 	case update.Release.PublishedAt != nil:
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}
-	if update.Release.SoaksFromReturn() {
-		dated += ", gone and seen again " + update.Release.ReturnedAt.UTC().Format(time.DateOnly) + ", the soak counts from then"
-	}
 	if update.Release.UploadedAt != nil {
 		dated = "uploaded " + update.Release.UploadedAt.UTC().Format(time.DateOnly)
+	}
+	if update.Release.SoaksFromReturn() {
+		dated += ", gone for a time, nothing before " + update.Release.ReturnedAt.UTC().Format(time.DateOnly) + " counts"
 	}
 	if update.NotBuilt {
 		dated += ", not built"

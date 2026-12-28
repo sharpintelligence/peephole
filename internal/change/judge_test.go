@@ -70,7 +70,7 @@ func judgeTools() []change.ToolInput {
 	}
 	var tools []change.ToolInput
 	for _, tool := range rules.Tools() {
-		tools = append(tools, change.ToolInput{Action: tool.Action, Input: tool.Input, Repository: tool.Repository, ReleaseTag: tool.ReleaseTag})
+		tools = append(tools, change.ToolInput(tool))
 	}
 	return tools
 }

@@ -2,11 +2,9 @@ package gomodule_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -433,60 +431,6 @@ func TestBothKeysMustSign(t *testing.T) {
 	}
 }
 
-// TestRewrittenDatabase replaces the log by one with other records, signed
-// with the same keys. The new log is longer, so no remembered proof shows
-// the difference.
-func TestRewrittenDatabase(t *testing.T) {
-	t.Parallel()
-
-	world := newInternet(t, nil)
-	mustKnow := func(client *gomodule.Client, versions ...string) {
-		for _, version := range versions {
-			if _, err := client.Hashes(t.Context(), parseVersion(version)); err != nil {
-				t.Fatalf("%s is refused: %v", version, err)
-			}
-		}
-	}
-	var log bytes.Buffer
-	heads := &savedHeads{heads: map[string][]byte{}}
-	options := world.options()
-	options.LogHeads, options.Logger = heads, slog.New(slog.NewJSONHandler(&log, nil))
-	client := gomodule.NewClient(options)
-	mustKnow(client, "example.com/web v1.0.0", "example.com/web v1.2.3")
-	saved := maps.Clone(heads.heads)
-	world.restartDatabase()
-	mustKnow(world.client(), "example.com/extra v1.0.0", "example.com/deep v0.1.0", "example.com/deep v0.2.0", "example.com/deep v0.3.0")
-	for _, grownBy := range []string{"", "example.com/helper v1.0.0"} {
-		if grownBy != "" {
-			mustKnow(world.client(), grownBy)
-		}
-		_, err := client.Hashes(t.Context(), parseVersion("example.com/tool v1.3.0"))
-		if !errors.Is(err, gomodule.ErrMisbehaving) || !strings.Contains(err.Error(), "example.com/tool@v1.3.0") || !strings.Contains(err.Error(), "docs/configuration.md") {
-			t.Errorf("a log with another history: %v", err)
-		}
-	}
-	records := logged(t, &log)
-	if len(records) != 1 {
-		t.Fatalf("%d records are logged for one log with another history that was seen twice: %q", len(records), records)
-	}
-	record := records[0]
-	if record["level"] != "ERROR" || record["msg"] != gomodule.ErrMisbehaving.Error() || record["database"] != options.ChecksumDatabase || !strings.Contains(record["kind"], "does not continue") {
-		t.Errorf("logged %q", record)
-	}
-	indented := func(note []byte) string { return strings.ReplaceAll(string(note), "\n", "\n\t") }
-	if old := saved[record["verifier"]]; len(old) == 0 || !strings.Contains(record["proof"], "old database:\n\t"+indented(old)) {
-		t.Errorf("the proof lacks the tree that %q had signed before:\n%s", record["verifier"], record["proof"])
-	}
-	for _, part := range []string{"new database:\n\tgo.sum database tree\n\t5\n", "— " + databaseName, "proof of misbehavior:\n\t"} {
-		if !strings.Contains(record["proof"], part) {
-			t.Errorf("the proof lacks %q:\n%s", part, record["proof"])
-		}
-	}
-	if !maps.EqualFunc(heads.heads, saved, bytes.Equal) {
-		t.Error("the other history replaced the state that was saved")
-	}
-}
-
 // TestDatabaseThatAnswersWithAnotherRecord gets a record that is in the log,
 // but of another version than the one asked for.
 func TestDatabaseThatAnswersWithAnotherRecord(t *testing.T) {
@@ -501,8 +445,9 @@ func TestDatabaseThatAnswersWithAnotherRecord(t *testing.T) {
 		return true
 	})
 	var log bytes.Buffer
+	heads := &savedHeads{heads: map[string][]byte{}}
 	options := world.options()
-	options.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	options.LogHeads, options.Logger = heads, slog.New(slog.NewJSONHandler(&log, nil))
 	client := gomodule.NewClient(options)
 	for range 2 {
 		if hashes, err := client.Hashes(t.Context(), parseVersion("example.com/web v1.3.0")); !errors.Is(err, gomodule.ErrMisbehaving) {
@@ -510,8 +455,16 @@ func TestDatabaseThatAnswersWithAnotherRecord(t *testing.T) {
 		}
 	}
 	records := logged(t, &log)
-	if len(records) != 1 || !strings.Contains(records[0]["kind"], "another version") || !strings.Contains(records[0]["proof"], "example.com/web v1.2.3 h1:") {
+	if len(records) != len(world.keys) {
 		t.Errorf("logged %q", records)
+	}
+	for _, record := range records {
+		if !strings.Contains(record["kind"], "another version") || !strings.Contains(record["proof"], "example.com/web v1.2.3 h1:") {
+			t.Errorf("logged %q", record)
+		}
+	}
+	if len(heads.forks) != 0 {
+		t.Errorf("saved %q, which would hold every version", heads.forks)
 	}
 	world.override = nil
 	for _, version := range []string{"example.com/web v1.2.3", "example.com/web v1.3.0"} {
@@ -575,69 +528,6 @@ func TestEveryWrongRecordIsEvidence(t *testing.T) {
 	}
 	if len(notices) != 1 {
 		t.Errorf("the log says %d times that it stops: %q", len(notices), notices)
-	}
-}
-
-type savedHeads struct {
-	heads    map[string][]byte
-	failure  error
-	conflict bool
-}
-
-func (s *savedHeads) LogHead(_ context.Context, verifier string) ([]byte, error) {
-	return s.heads[verifier], s.failure
-}
-
-func (s *savedHeads) SaveLogHead(_ context.Context, verifier string, _, next []byte) (bool, error) {
-	if s.conflict {
-		s.conflict = false
-		return false, nil
-	}
-	s.heads[verifier] = next
-	return true, nil
-}
-
-// TestRewrittenDatabaseAfterARestart has nothing in memory to compare with.
-func TestRewrittenDatabaseAfterARestart(t *testing.T) {
-	t.Parallel()
-
-	world := newInternet(t, nil)
-	heads := &savedHeads{heads: map[string][]byte{}, conflict: true}
-	ask := func(version string) error {
-		options := world.options()
-		options.LogHeads = heads
-		_, err := gomodule.NewClient(options).Hashes(t.Context(), parseVersion(version))
-		return err
-	}
-	for _, version := range []string{"example.com/web v1.0.0", "example.com/web v1.2.3"} {
-		if err := ask(version); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(heads.heads) != len(world.keys) {
-		t.Errorf("%d heads are saved for %d keys", len(heads.heads), len(world.keys))
-	}
-	for name := range heads.heads {
-		if !strings.HasPrefix(name, databaseName+"+") || strings.Count(name, "+") != 1 {
-			t.Errorf("the head is saved for %q", name)
-		}
-	}
-	saved := maps.Clone(heads.heads)
-	world.restartDatabase()
-	for _, version := range []string{"example.com/extra v1.0.0", "example.com/deep v0.1.0", "example.com/deep v0.2.0", "example.com/deep v0.3.0"} {
-		if _, err := world.client().Hashes(t.Context(), parseVersion(version)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := ask("example.com/tool v1.3.0"); err == nil || !strings.Contains(err.Error(), "checking tree#2: downloaded inconsistent tile") {
-		t.Errorf("a log with another history after a restart: %v", err)
-	}
-	if !maps.EqualFunc(heads.heads, saved, bytes.Equal) {
-		t.Error("the other history replaced the state that was saved")
-	}
-	heads.failure = errors.New("down")
-	if err := ask("example.com/web v1.0.0"); err == nil {
-		t.Error("the state of the log could not be read, and the answer counts")
 	}
 }
 

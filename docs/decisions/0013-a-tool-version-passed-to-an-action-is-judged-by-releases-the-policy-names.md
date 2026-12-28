@@ -1,7 +1,7 @@
-# 0013: A tool version passed to an action is judged by the releases of a repository the policy names
+# 0013: A tool version passed to an action or named in mise.toml is judged by the releases of a repository the policy names
 
 - Status: Accepted
-- Date: 2026-12-25
+- Date: 2026-12-27
 
 ## Context
 
@@ -15,17 +15,38 @@ Many workflows install a program through an action and name its version in an in
 
 An update bot proposes a new value for such an input like any other update. Until now no check read the line. It was a change of a workflow that nobody could explain, so each of these pull requests went to a person, however ordinary, and came back with every release of the tool.
 
-The value is text. It names no content, unlike the digest of an image, the hash of a Go module or the commit of an action. Nothing in the workflow says which repository releases the program, how the action turns the value into a download, or whether it downloads a release at all. Three questions follow, and each is expensive to answer differently later, because the answer is part of the public policy format, of what is stored about a version, or of whom an approval believes:
+The value is text. It names no content, unlike the digest of an image, the hash of a Go module or the commit of an action. Nothing in the workflow says which repository releases the program, how the action turns the value into a download, or whether it downloads a release at all. Four questions follow, and each is expensive to answer differently later, because the answer is part of the public policy format, of what is stored about a version, or of whom an approval believes:
 
 - who may say that an input of an action names a release of a repository;
 - how the value becomes the one release that is asked for, when some values carry a `v` and some do not;
-- what stands in for content: what the soak counts from, and what counts as a release that was changed.
+- what stands in for content: what the soak counts from, and what counts as a release that was changed;
+- under which name a database of vulnerabilities knows the program.
 
 A workflow runs with the token and the secrets of the repository ([0009](0009-a-pin-inside-a-composite-action-is-an-update-of-its-own.md)), so a wrong answer lets a program of somebody else's choosing run there. Readers that interpret what a format could mean have been bypassed before; readers that compare the old text, the recorded change and the new text have not.
 
+### Versions in mise.toml
+
+Programs are also named in `mise.toml`, the file of the version manager mise, with the address and the checksum of each platform's file in `mise.lock` beside it. Both files count as package files, so in shadow mode every such update went to a person. The real ones changed one line of `mise.toml`, and in `mise.lock` the version, the specifier and for each platform the checksum and two addresses of the same file, one of them at GitHub's API. Some also gained a line `checksum_source = "mise-versions"` for every platform. mise writes it when it took the checksum from a list of its own and did not download the file.
+
+Here the version does come with content, so more can be compared than for an input. But a lock file names whatever its author wrote. The table shows what mise 2026.10.10 did with lock files that were changed by hand. It ran with `MISE_LOCKED=1`, which allows only what the lock file names, on a server of the tests in place of every host. These are observations of one version.
+
+| What the change hides | What mise did |
+| --- | --- |
+| The address and the checksum of a file of somebody else, on github.com or another host | installed that file |
+| The address and the checksum of another platform's file of the same release | installed that file |
+| Another checksum, with or without the line `checksum_source` | refused, and refused as well without `MISE_LOCKED` |
+| No checksum, or no address | refused |
+| The first address does not answer | installed the file of the address at the API |
+| Another `backend`, or `provenance` that is gone or has another value | installed the file of the lock file as if nothing had changed, and asked nobody about attestations |
+| Another version in the lock file than in `mise.toml`, a second entry of the tool, a platform twice | refused |
+| Unknown fields in the entry, such as `install`, `tree` or `signer`, or an unknown origin of the checksum | installed the file as if they were not there |
+| A table of options in the entry, or a list of texts as `additional_artifacts` | refused |
+
+So mise holds a file against the checksum of the lock file, and nothing in the lock file against the project. Whoever wants to know that it names what the project released has to compare the two.
+
 ## Decision
 
-The policy has a list `tool_inputs`. An entry names an `action`, one `input` of it, the `repository` on GitHub that releases the tool, and optionally `release_tag`. The tie between the input and the repository is believed because the operator wrote it, as a release source is ([0010](0010-release-notes-from-hosts-the-policy-names.md)) and as a download host is ([0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)). It never comes from the pull request, from a comment for the update bot, from the bot's description or from an answer of a server. The action is a full name and never a pattern.
+The policy has a list `tool_inputs`. An entry names an `action`, one `input` of it, the `repository` on GitHub that releases the tool, and optionally `release_tag` and `advisory_packages`. The tie between the input and the repository is believed because the operator wrote it, as a release source is ([0010](0010-release-notes-from-hosts-the-policy-names.md)) and as a download host is ([0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md)). It never comes from the pull request, from a comment for the update bot, from the bot's description or from an answer of a server. The action is a full name and never a pattern.
 
 Such an update has the datasource `github-releases` and the repository as its package. It can be approved only if a rule names that datasource. Without the list, or without such a rule for a repository, nothing changes: the line needs a person.
 
@@ -37,9 +58,49 @@ What stands in for content is a fingerprint of the release: the SHA-256 of the c
 
 The form of the fingerprint is fixed. With another form every release that was seen before would look changed.
 
-Known vulnerabilities come from one place: the advisories that the repository of the tool publishes about itself on GitHub. Every new entry holds the update, whatever its severity, and a range that cannot be read counts as new. An empty list is reported as what it is and is no sign that the tool is safe. A list that cannot be read is no list.
+Known vulnerabilities come from the advisories that the repository of the tool publishes about itself on GitHub. Every new entry holds the update, whatever its severity, and a range that cannot be read counts as new. An empty list is reported as what it is and is no sign that the tool is safe. A list that cannot be read is no list.
+
+An entry can also say under which names GitHub's global advisory database knows the tool. `advisory_packages` is a list, and each item has an `ecosystem` and a `name` as that database writes them:
+
+```yaml
+advisory_packages:
+  - {ecosystem: go, name: github.com/sigstore/cosign}
+  - {ecosystem: go, name: github.com/sigstore/cosign/v2}
+  - {ecosystem: go, name: github.com/sigstore/cosign/v3}
+```
+
+Several are allowed because the path of a Go module changes with its major version, and entries under the path without one can cover later major versions. The reviewed entries and the malware entries about each package are then read as well, by the same rules. Malware in the new version is always new. An advisory that both sources have counts once, with the worse of the two answers. So the list only adds holds. In both sources a range for a Go path that ends in a major version is not applied to an old version of another one when the update arrives at that major version, so what the update brings in counts as new. If the database does not answer, the update is held as one that was not looked up. Every entry of a repository has the same list, as it has the same `release_tag`. peephole never derives a package from the repository, and without the list the global database is not asked.
 
 Changing `tool_inputs` ends the open reviews, as changing `release_sources` does. A policy without the list has the digest it had before, so the field itself ends none.
+
+### Tools of mise.toml
+
+The policy has a second list, `mise_tools`. An entry names a `tool` as `mise.toml` does, the `repository` that releases it, and optionally `release_tag` and `advisory_packages`, which mean the same as in `tool_inputs`. A repository has one pattern and one list of packages across both lists. The tie is believed because the operator wrote it, and it is neither derived from the `backend` in `mise.lock` nor compared with it. Without an entry, or without a rule for `github-releases`, nothing changes.
+
+The update has the same datasource and the repository as its package, and everything above applies to it: the tag, the fingerprint, the soak and the advisories. The files are judged by the four rules of [0007](0007-lock-files-are-compared-with-the-registry.md). This is the list of differences that are known to be harmless:
+
+1. The version of a listed tool on its line in the table `[tools]` of `mise.toml`, from three plain numbers to three others. Above it stand only the header, comments, empty lines and lines of the form `name = "text"`.
+2. In the one entry of that tool in `mise.lock`, the version and the only specifier, from exactly the old version of `mise.toml` to exactly the new one.
+3. For each platform there, the values of `checksum` (a SHA-256), `url` and `url_api`. The new `url` is the old one with the new version put in for the old one.
+4. The exact line `checksum_source = "mise-versions"` directly below the checksum, if it is gained for all platforms of the tool at once. mise compares such a checksum like any other. Losing the line is not on the list: mise documents that such a checksum never vouches for a file that is already there, so without the line it trusts more.
+
+These values are put into the old texts, only at the recognised lines, and the results must be the new texts byte for byte. An entry with a line that is not known needs a person even if that line did not change.
+
+Then every platform of the new entry is compared with the release that has exactly the tag. `url` must be the address of exactly one of its files, `checksum` the digest that GitHub itself states for this file, and `url_api` the address of the same file, because mise falls back to it. A file without a digest does not pass. Anything else is a `content-mismatch` and needs a person. No file is downloaded, and the checksum files and signatures of [0003](0003-sigstore-for-checksum-files.md), [0008](0008-download-hosts-named-in-configuration-and-in-release-notes.md) and [0011](0011-openpgp-keys-named-in-configuration-by-fingerprint.md) are not used. The digest is stated by GitHub and not by the project that is being checked, and it is part of the fingerprint, so a file that is replaced later shows as `tag-moved`.
+
+Such an update has no `uses`. A build that does not know tools of `mise.toml` finds no place that names the version and holds it.
+
+A tool that one change moves through an input and through `mise.toml` is not read, like any tool that moves in more than one way.
+
+### What stays with a person
+
+None of these was seen as a real update that was held, except for the first, and each lacks something that would have to be decided first:
+
+- **A version in an `ARG` of a Dockerfile, with checksums beside it.** Real updates exist. It needs an entry that ties the argument to a repository, a tested rule for putting its value into the addresses, and a decision about the bot's pull request that moves the version and not the checksums.
+- **Versions in `env` and in scripts.** Nothing ties the text to any content, and to know what it does a shell would have to be interpreted.
+- **Inputs that a composite action hands to an inner action, and the `with` of a job that calls a reusable workflow.** The definition that receives the value is not compared, so nobody knows what it does with it.
+- **Tools on a Forgejo server or a download host.** There is no fingerprint of a release there and nobody apart from the project who states a digest.
+- **A checksum input beside the version.** peephole does not know which file the action downloads, so it cannot say what the checksum should be.
 
 ## Options considered
 
@@ -122,13 +183,16 @@ Cons:
 - Files that GitHub received before it kept digests have none, so only their name and size are watched.
 - It says that the release stayed as it was. It does not say that the action downloads it, or that any file is what the project built.
 
-### I. GitHub's global advisory database, by an ecosystem and package named in the entry
+### I. GitHub's global advisory database as well, by ecosystems and packages named in the entry (chosen)
 
 Pros:
-- Covers advisories that others filed about the tool.
+- Covers advisories that others filed about the tool, also for a project that publishes none.
+- It is optional and can only hold an update, so nothing changes for an entry without it.
 
 Cons:
-- Needs an ecosystem and a package name for every tool, which is more public configuration and breaks when a module path changes with a major version.
+- More public configuration. A module path that changes with a major version has to be added.
+- The database answers a name that it does not have with an empty list, so a wrong name looks like a package without entries.
+- A package can have another numbering than the releases of the tool, and its ranges are compared all the same.
 
 ### J. The advisories of the tool's own repository (chosen)
 
@@ -140,7 +204,76 @@ Cons:
 - A project that publishes no advisories has an empty list, which proves little.
 - The ranges are free text. One that is written for another numbering than the tool's releases is compared all the same.
 
-A, the tag rule with one `v` removed, H and J were chosen. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J was preferred to I because it adds no configuration and cannot weaken anything; its limit is stated wherever its result is shown.
+### K. The global database, with a package that peephole derives from the repository
+
+Pros:
+- Needs no configuration.
+
+Cons:
+- It is a guess. A Go module path has a major version or a directory in it, or a host of its own, and tools in other languages have names that nothing on GitHub ties to the repository.
+- A wrong guess gives an empty list, and nobody wrote the name that would have to be corrected.
+
+### L. A list `mise_tools` beside `tool_inputs` (chosen)
+
+Pros:
+- One line for each statement of trust, as in A. Existing entries and their validation stay as they are, so no present approval changes.
+
+Cons:
+- Two lists can name one repository and have to agree about it.
+- An entry counts for every `mise.toml` in every repository with a rule.
+
+### M. An entry of `tool_inputs` can have a tool of mise in place of an action and an input
+
+Pros:
+- One list.
+
+Cons:
+- Every reader of the list has to tell two kinds of entry apart, and one that forgets to takes one for the other.
+
+### N. A general list of files, tools and repositories
+
+Pros:
+- Other version managers would need no new field.
+
+Cons:
+- It promises formats that have no list of harmless differences yet.
+
+### O. The repository is derived from `backend` in `mise.lock`
+
+Pros:
+- No configuration.
+
+Cons:
+- The file that is checked would say what it is checked against, and the names of most backends are those of a registry that mise ships and not of a repository.
+
+### P. The checksum is compared with the digest that GitHub states (chosen)
+
+Pros:
+- Nothing is downloaded, and one request that is made anyway answers for all platforms.
+- The digest does not come from the project, and it is watched already.
+
+Cons:
+- Files from before GitHub kept digests always need a person.
+- It says that the file is the one of the release, not that the project built it.
+
+### Q. The file is downloaded and hashed, or its checksum file and signature are verified
+
+Pros:
+- Works for files without a digest. A signature says more about who made the file.
+
+Cons:
+- peephole would download code of an update for every platform, or need the settings for signatures of every tool.
+- No real update needed it.
+
+### R. The lock file is believed, because mise compares the checksum
+
+Pros:
+- No comparison with the release is needed.
+
+Cons:
+- As the table shows, mise installs whatever file the lock file names.
+
+A, the tag rule with one `v` removed, H, I and J were chosen for both kinds, and L and P for tools of `mise.toml`. A keeps the trust where it already is and lets the pull request say nothing about it. The tag rule gives one tag for one value under one pattern for all four common ways of writing such an input, where D needs a pattern for most of them and E guesses. H was preferred to F and G because the file is what runs, and because its costs, a false alarm and a longer soak, both end with a person. J is always read because it needs no configuration and cannot weaken anything. I adds what others filed, for the tools whose names the operator gives, and was preferred to K because the operator can check a name and a guess would go wrong unseen. The limits of both are stated wherever their result is shown.
 
 ## Consequences
 
@@ -150,8 +283,12 @@ peephole does not verify that the action installs the release it asked about, wh
 
 A project that releases almost daily mostly still reaches a person: its release is replaced within 72 hours, and more releases lie between two updates than notes are read for. Every check that applies to other updates applies unchanged, and there is no switch for a single tool.
 
-Tool versions anywhere else stay with a person: in `env`, in a script, in a Dockerfile, in the file of a version manager, inside a composite action or a reusable workflow, and tools that are not released on GitHub. A value with a suffix, with two numbers or with a word, a value that gains or loses its `v`, and an input of an action that is named by a tag all stay with a person too.
+An ordinary update of a tool in `mise.toml` and `mise.lock` can be approved in the same way, with an entry of `mise_tools`. For it the address and the checksum of every platform are those of the release. peephole does not see whether the repository installs with the lock file, or which other configuration of mise applies: `mise.local.toml`, files for environments, settings and variables. The attestations that `provenance` speaks of are not verified. A new version of mise that writes a line peephole does not know, or stops writing `checksum_source`, sends such updates to a person until the list follows. The real mise judges the list in the tests, and nowhere else.
+
+Tool versions anywhere else stay with a person: in `env`, in a script, in a Dockerfile, in other files of version managers, inside a composite action or a reusable workflow, and tools that are not released on GitHub. A value with a suffix, with two numbers or with a word, a value that gains or loses its `v`, and an input of an action that is named by a tag all stay with a person too.
 
 With a rule for `github-releases` and none for `github-actions`, workflows are read, so an action that moves in such a file is refused with `not-allowed` where it was refused with `workflow-change`. It needs a person either way.
 
-A replica of an older build does not know the datasource or a fingerprint in the ledger. A migration states both meanings, so that replica stops.
+A tool without `advisory_packages` is compared only with what its own repository publishes. With them, an entry that GitHub has not reviewed is still not found, because it names no package.
+
+A replica of an older build does not know the datasource, a fingerprint in the ledger, a tool with `advisory_packages` or a tool of `mise.toml`. Migrations state these meanings, so that replica stops.

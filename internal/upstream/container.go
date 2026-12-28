@@ -58,9 +58,10 @@ func (r *Resolver) container(ctx context.Context, update facts.Update, maxAge ti
 	}
 	release.ServedDigest = header.Get(digestHeader)
 	release.Content = CompareDigest(update.NewDigest, release.ServedDigest)
-	if release.Content == facts.ContentDiffers {
+	if release.Content == facts.ContentDiffers || release.Content == facts.ContentMatches && update.WasGone {
 		release.Gone, err = manifests.gone(ctx, update.NewDigest)
-	} else if image.registry == hubHost {
+	}
+	if err == nil && release.Content != facts.ContentDiffers && image.registry == hubHost {
 		release.PublishedAt, err = r.hubPushDate(ctx, image, update)
 	}
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,7 +23,7 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 8
+	QuestionsVersion = 10
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 2 * promptSectionLimit
@@ -452,7 +453,9 @@ var sectionsOf = map[Question][]Section{
 var withoutSettings = []Question{ShouldExist, CompanionPins}
 
 // promptData says with Images, Actions, Modules, Tools and Packages what kinds
-// of update there are.
+// of update there are. A tool is Passed to an action as an input, or Managed
+// in mise.toml. MiseLines says that lines of mise.toml or mise.lock can be shown,
+// which code refuses as a source whatever is updated.
 type promptData struct {
 	place
 	nouns
@@ -463,6 +466,9 @@ type promptData struct {
 	Inner      bool
 	Modules    bool
 	Tools      bool
+	Passed     bool
+	Managed    bool
+	MiseLines  bool
 	Packages   bool
 	Settings   bool
 	NotHere    bool
@@ -492,6 +498,11 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 		return slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == noun })
 	}
 	data.Actions, data.Modules, data.Tools, data.Packages = has(actionNoun), has(moduleNoun), has(toolNoun), has(packageNoun)
+	data.Managed = slices.ContainsFunc(snapshot.Updates, managed)
+	data.MiseLines = data.Managed || slices.ContainsFunc(material.Mentions, func(line Mention) bool {
+		return slices.Contains([]string{facts.MiseConfig, facts.MiseLock}, path.Base(line.Path))
+	})
+	data.Passed = slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool { return nounOf(update) == toolNoun && !managed(update) })
 	data.Images = len(snapshot.Updates) == 0 || has(imageNoun)
 	data.Inner = len(facts.NamedByChange(snapshot.Updates)) < len(snapshot.Updates)
 	data.nouns = nounsOf(data)
@@ -603,6 +614,10 @@ func nounOf(update facts.Update) string {
 	return imageNoun
 }
 
+func managed(update facts.Update) bool {
+	return update.Tool != nil && update.Tool.Managed()
+}
+
 // nouns is how a prompt speaks of what is updated. Images and actions come
 // first, as they did before modules were asked about.
 type nouns struct {
@@ -617,7 +632,7 @@ type nouns struct {
 }
 
 // nounsOf names the kinds of update that there are, in a fixed order. A tool
-// is one whose version a workflow passes to an action.
+// is one whose version a workflow passes to an action or mise.toml names.
 func nounsOf(data promptData) nouns {
 	var kinds []nouns
 	if data.Images {
@@ -653,9 +668,13 @@ func describeUpdates(snapshot facts.Snapshot) string {
 
 // placeOf says where an update stands: in files of the repository, inside
 // another action of the same change, or for the version of a tool in the input
-// of an action that carries it.
+// of an action that carries it or under its name in mise.toml.
 func placeOf(snapshot facts.Snapshot, update facts.Update) string {
 	inner := update.Inside
+	if managed(update) {
+		return fmt.Sprintf("in %s, as the tool %s in %s; its release has the tag %s",
+			strings.Join(update.Files, ", "), update.Tool.Name, facts.MiseConfig, update.Tool.Tag(update.NewVersion))
+	}
 	if tool := update.Tool; tool != nil {
 		var places []string
 		for _, use := range update.Uses {

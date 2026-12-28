@@ -9,7 +9,7 @@ import (
 
 const defaultPackageTag = versionLetter + versionMark
 
-var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+var pypiName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
 // PackageSource says which repository on GitHub publishes the releases of a
 // package of pypi.org. The operator writes it, because it decides what a
@@ -53,7 +53,7 @@ func (p *Policy) PackageSource(name string) (ReleaseSource, bool) {
 func (p *Policy) packageSourceProblems(found *problemList) {
 	seen := map[string]bool{}
 	for index, source := range p.packageSources() {
-		if written := p.PackageSources[index].Package; !packageName.MatchString(written) {
+		if written := p.PackageSources[index].Package; !pypiName.MatchString(written) {
 			found.add("package_sources: package %q must be the name of one package of pypi.org, without a version and without a pattern", written)
 			continue
 		}

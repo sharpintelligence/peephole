@@ -184,7 +184,7 @@ func TestTheIndexJudgesWhatUvLocked(t *testing.T) {
 			name: "a wheel that the index has with another hash", out: []string{glob}, upgrade: requires, now: summer, outcome: policy.NeedsPerson,
 			edit: republish(glob, func(release *pypitest.Release) { release.Files[1].SHA256 = strings.Repeat("0", 64) }),
 			want: []string{
-				"content-mismatch: acme-example-glob 3.4.1: the pinned content is not what the registry serves for this version, and peephole never saw it there",
+				"content-mismatch: acme-example-glob 3.4.1: the pinned content is not what the registry serves for this version",
 				"soaking: acme-example-glob 3.4.1: starts when the registry serves this content",
 			},
 		},
@@ -193,7 +193,7 @@ func TestTheIndexJudgesWhatUvLocked(t *testing.T) {
 			edit: func(_ *testing.T, stand *pypitest.Index) { stand.Answer("/pypi/acme-example-glob/3.4.1/json", 404, "") },
 			want: []string{
 				"release-missing: acme-example-glob 3.4.1: the registry does not have this version",
-				"content-mismatch: acme-example-glob 3.4.1: the pinned content is not what the registry serves for this version, and peephole never saw it there",
+				"content-mismatch: acme-example-glob 3.4.1: the pinned content is not what the registry serves for this version",
 				"soaking: acme-example-glob 3.4.1: starts when the registry serves this content",
 				"scan-impossible: acme-example-glob 3.4.1: pypi.org does not have version 3.4.1, so its known vulnerabilities cannot be compared",
 			},

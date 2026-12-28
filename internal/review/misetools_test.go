@@ -1,0 +1,130 @@
+package review_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/review"
+)
+
+const (
+	miseIsExplained = "an update that is listed as a tool in mise.toml is the version of a program that this repository installs with mise, a manager of tools."
+	miseIsChecked   = "every address in mise.lock is that of a file of this release with the same name as before apart from the version, every checksum is the one that github states for that file, and the commit of that tag and the name, size and checksum of every file of the release are what peephole saw when it first looked at the release"
+	miseIsNotRead   = "code has read none of the files. it has not checked whether this repository installs its tools with mise.lock, or what other configuration of mise applies."
+	miseLinesRefuse = "no line of mise.lock is enough, and neither is a line of mise.toml that is only a header in brackets or only gives one key a version or a number in quotes, whatever the key: code refuses them."
+)
+
+func miseTool() facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubReleases, Package: "acme/quill", OldVersion: "1.2.3", NewVersion: "1.2.4", Files: []string{"mise.toml", "mise.lock"},
+		Tool: &facts.ToolInput{Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag},
+	}
+}
+
+func TestPromptsAboutAToolOfMise(t *testing.T) {
+	t.Parallel()
+
+	for question, own := range written(t, review.Material{}, miseTool()) {
+		for _, text := range []string{
+			miseIsExplained, "code has already checked the following about this update", miseIsChecked + ", and the required checks of this commit passed.", miseIsNotRead, toolAdvisories,
+		} {
+			if !strings.Contains(own, text) {
+				t.Errorf("%s does not say %q:\n%s", question, text, own)
+			}
+		}
+		for _, word := range []string{"an input of", "to an action", "of a workflow with", "image", "module", "go.sum"} {
+			if strings.Contains(own, word) {
+				t.Errorf("%s speaks of %q:\n%s", question, word, own)
+			}
+		}
+		if strings.Contains(own, miseLinesRefuse) != (question == review.Migrations) {
+			t.Errorf("%s: the lines that code refuses:\n%s", question, own)
+		}
+	}
+	bundle, err := newBundle(facts.Snapshot{Updates: []facts.Update{miseTool()}}, review.Material{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const listed = "tool 1: github-releases acme/quill: 1.2.3  -> 1.2.4  in mise.toml, mise.lock, as the tool quill in mise.toml; its release has the tag v1.2.4\n"
+	if text := bundle.Questions[0].Text; !strings.Contains(text, listed) {
+		t.Errorf("the tool is not listed:\n%s", text)
+	}
+}
+
+func TestPromptsAboutAToolOfMiseBesideOtherUpdates(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		other facts.Update
+		says  []string
+	}{
+		"an image": {facts.Update{Datasource: facts.Container, Package: "web"}, []string{
+			"the diff changes nothing but image tags and digests and the versions of tools in mise.toml with what mise.lock says about them, and the required checks of this commit passed.",
+		}},
+		"a tool that an action installs": {toolVersion(), []string{
+			"an update that is listed as a tool and as an input of an action is the version of a program that a workflow of this repository passes to an action as an input.",
+			"code has already checked the following about the tools that actions install, so do not judge it", toolIsNotRead,
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			for question, own := range written(t, review.Material{}, test.other, miseTool()) {
+				for _, text := range append(test.says, miseIsExplained, "code has already checked the following about the tools in mise.toml, so do not judge it", miseIsChecked+".", miseIsNotRead) {
+					if !strings.Contains(own, text) {
+						t.Errorf("%s does not say %q:\n%s", question, text, own)
+					}
+				}
+				if strings.Count(own, "the required checks of this commit passed") != 1 || strings.Contains(own, "about this update") {
+					t.Errorf("%s says how often that the checks passed, or speaks of one update:\n%s", question, own)
+				}
+			}
+		})
+	}
+}
+
+func TestAReviewerAloneIsToldWhatAToolOfMiseIs(t *testing.T) {
+	t.Parallel()
+
+	bundles, err := review.NewBundlesWithoutCode(facts.Snapshot{Updates: []facts.Update{miseTool()}}, review.Material{})
+	if err != nil || len(bundles) != 1 {
+		t.Fatalf("%d bundles, %v", len(bundles), err)
+	}
+	for _, prompt := range bundles[0].Questions {
+		own := strings.ToLower(untrustedText.ReplaceAllString(prompt.Text, ""))
+		if !strings.Contains(own, miseIsExplained) || strings.Contains(own, "code has already checked") || strings.Contains(own, miseIsNotRead) {
+			t.Errorf("%s:\n%s", prompt.Question, own)
+		}
+	}
+}
+
+func TestALineOfMiseIsNoProof(t *testing.T) {
+	t.Parallel()
+
+	shown := []review.Mention{
+		{Path: "mise.toml", Line: 2, Text: `quill = "1.2.4"`}, {Path: "mise.toml", Line: 9, Text: `run = "quill --offline"`}, {Path: "mise.lock", Line: 7, Text: `backend = "github:acme/quill"`},
+	}
+	for source, accepted := range map[string]bool{"mise.toml:2": false, "mise.toml:9": true, "mise.lock:7": false} {
+		report := review.Report{Recommendation: review.Approve, Answers: map[review.Question]review.Answer{
+			review.Migrations: {Reply: review.NotHere, Claims: []review.Claim{{Text: "x", Sources: []string{source}}}},
+		}}
+		if err := report.CheckPlaces(shown); (err == nil) != accepted {
+			t.Errorf("%s: %v", source, err)
+		}
+	}
+}
+
+func TestAReviewerWhoSeesALineOfMiseIsToldThatCodeRefusesIt(t *testing.T) {
+	t.Parallel()
+
+	image := facts.Update{Datasource: facts.Container, Package: "acme/web"}
+	for shown, told := range map[string]bool{"mise.toml": true, "tools/mise.toml": true, "tools/mise.lock": true, "settings.toml": false} {
+		material := review.Material{Mentions: []review.Mention{{Path: shown, Line: 4, Text: `POSTGRES_MAJOR = "16"`}}}
+		for question, own := range written(t, material, image) {
+			if strings.Contains(own, miseLinesRefuse) != (told && question == review.Migrations) {
+				t.Errorf("%s with a line of %s:\n%s", question, shown, own)
+			}
+		}
+	}
+}

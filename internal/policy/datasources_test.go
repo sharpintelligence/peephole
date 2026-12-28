@@ -171,7 +171,7 @@ func everyCheck() map[policy.Code]spoiled {
 		policy.OldVersionWrong:    {facts.GitHubActions: act(func(a *facts.ActionChange) { a.ReplacedCommit = newCommit }), facts.Container: "the tag and digest of an image are read from one value, and a digest has no order of its own", facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noPin},
 		policy.ActionUnreadable:   {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Unreadable = "a link" }), facts.Container: noImage, facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noFiles},
 		policy.ActionDiffers:      {facts.GitHubActions: act(func(a *facts.ActionChange) { a.Differs = []string{"runs/using changed"} }), facts.Container: noImage, facts.Go: noAction, facts.PyPI: noPackage, facts.GitHubReleases: noFiles},
-		policy.RepositoryReplaced: {facts.GitHubActions: release(func(r *facts.Release) { r.AnotherRepository = true }), facts.Container: "a registry does not say whose a name was before", facts.Go: "the checksum log keeps what a name stood for", facts.PyPI: "pypi.org does not say whose a name was before", facts.GitHubReleases: release(func(r *facts.Release) { r.AnotherRepository = true })},
+		policy.RepositoryReplaced: {facts.GitHubActions: release(func(r *facts.Release) { r.AnotherRepository = true }), facts.Container: "a registry does not say whose a name was before", facts.Go: release(func(r *facts.Release) { r.AnotherRepository = true }), facts.PyPI: "pypi.org does not say whose a name was before", facts.GitHubReleases: release(func(r *facts.Release) { r.AnotherRepository = true })},
 	}
 }
 

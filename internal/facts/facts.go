@@ -66,6 +66,9 @@ type Snapshot struct {
 	Labels         []string        `json:"labels,omitempty"`
 	Rollback       *RollbackReport `json:"rollback,omitempty"`
 	Incomplete     []string        `json:"incomplete,omitempty"`
+
+	// FailedSteps are the failures behind what is missing. They are not kept with the facts.
+	FailedSteps []FailedStep `json:"-"`
 }
 
 // Commit is one commit on the branch, with the identity GitHub verified.
@@ -160,7 +163,7 @@ func (c Check) ReportedBy(account Account) bool {
 type Datasource string
 
 // Datasources. Only images, charts, Go modules, actions, the releases of a
-// tool that a workflow passes to an action and the packages of pypi.org that a
+// tool that a workflow passes to an action or a mise.toml file names, and the packages of pypi.org that a
 // uv.lock file names are read from a change. The others name the ecosystems of
 // packages inside an image, for advisories, and so does PyPI.
 const (
@@ -190,7 +193,11 @@ const (
 // Actions: where the change uses it, and what its repository says about
 // the two commits. Tool is set for the version of a tool that a workflow passes
 // to an action as an input; its Package is the repository that releases the
-// tool, and its Uses are the lines of the input. Inside is set for an action that no file of the repository
+// tool, and its Uses are the lines of the input. Tool is also set for a tool
+// of a mise.toml file. Such an update has no Uses, so that a build that does
+// not know LockedArtifacts finds no place that names the version and holds.
+// LockedArtifacts is what the mise.lock file beside it says about the new
+// version. Inside is set for an action that no file of the repository
 // names: an updated action pins it in one of its own steps and moved that pin.
 // Such an update has no Uses, and its Files are those of the action around it.
 // AlsoInside are the steps of further updated actions that move the same pin,
@@ -199,6 +206,9 @@ const (
 // StaleImages and NotCompared are set for charts only;
 // NotCompared says why nobody looked for such images, and ChartRemarks what else
 // a person may want to know about them.
+// WasGone is set only for a lookup of an image whose pinned content could not
+// be pulled and is not known to be back: the registry is then asked for all of
+// it, also if the tag serves it.
 type Update struct {
 	Datasource Datasource    `json:"datasource"`
 	Package    string        `json:"package"`
@@ -220,11 +230,14 @@ type Update struct {
 	Action     *ActionChange `json:"action,omitempty"`
 	Tool       *ToolInput    `json:"tool_input,omitempty"`
 
-	LockedFiles []string `json:"locked_files,omitempty"`
+	LockedFiles     []string         `json:"locked_files,omitempty"`
+	LockedArtifacts []LockedArtifact `json:"locked_artifacts,omitempty"`
 
 	StaleImages  []StaleImage `json:"stale_images,omitempty"`
 	NotCompared  []string     `json:"not_compared,omitempty"`
 	ChartRemarks []string     `json:"chart_remarks,omitempty"`
+
+	WasGone bool `json:"-"`
 }
 
 // Line names the line of the new version. For an action and for a tool a v in
@@ -328,25 +341,32 @@ const (
 // If no tag has one number more, it is the highest with two numbers more or
 // more, such as 9.8.20260525.0 for 9.8. So the version does not move with it,
 // and Newer has the higher releases of its line and the tags in the line of that tag.
-// RepositoryID is GitHub's number for the repository of an action, and
-// AnotherRepository says that its name belonged to another number before.
+// RepositoryID is GitHub's number for the repository of an action or a tool, or
+// of a Go module, if its path on github.com or module_sources of the policy
+// names one. AnotherRepository says that its name belonged to another number
+// before.
 // PinnedAt is set only for content that the change itself pins, an image
 // digest or the commit of an action that one of its workflows uses: when
 // GitHub recorded the first push of exactly the head commit by the author of
 // the pull request. For an action it says that the commit existed and that the
 // author named it then, not that the tag pointed to it, and it is left out
-// when the tag was seen without this commit at or after that push. NotServed
-// says that the registry answered and served nothing for the version without
+// when the tag was seen without this commit at or after that push. For an
+// image it is left out only when GoneAnswerAt is at or after that push: other
+// content under the tag is a rebuild and says nothing about the pinned one.
+// NotServed says that the registry answered and served nothing for the version without
 // saying that it does not have it. For an action GitHub named no commit: the
 // repository was not public under its name, or the tag pointed to something
 // that is no commit. The same two answers count for the repository and the
 // release tag of a tool. For an image the registry refused to say what the tag
-// serves to somebody without an account. The ledger keeps that as the version
-// missing.
+// serves to somebody without an account. For a package of pypi.org the version
+// has no file at all. The ledger keeps that as the version missing.
 // ReceivedAt is set for the digest of an image that is DatedByItsRegistry
 // only: when the registry says, by its own clock, that the tag last received
 // content, asked while it named exactly the pinned digest for the tag and
-// served it.
+// served it. It is left out when GoneAnswerAt is at or after it.
+// Lock is set for a tool with LockedArtifacts only: whether every address and
+// checksum of the lock file is one that the release has for that file.
+// LockProblem says for the first that is not what differs.
 type Release struct {
 	Availability      Availability `json:"availability"`
 	RepositoryID      int64        `json:"repository_id,omitempty"`
@@ -364,6 +384,8 @@ type Release struct {
 	SupersededAt *time.Time   `json:"superseded_at,omitempty"`
 	Content      ContentState `json:"content"`
 	ServedDigest string       `json:"served_digest,omitempty"`
+	Lock         ContentState `json:"lock,omitempty"`
+	LockProblem  string       `json:"lock_problem,omitempty"`
 	Gone         string       `json:"gone,omitempty"`
 	TagsListed   bool         `json:"tags_listed,omitempty"`
 	TagsListedAt time.Time    `json:"tags_listed_at,omitzero"`
@@ -376,6 +398,14 @@ type Release struct {
 	// numbers in the suffix, for the memory of when each was there.
 	LineTags  []string `json:"-"`
 	NotServed bool     `json:"-"`
+
+	// Files says of the address of each file that a lock file names whether
+	// pypi.org states that file for the version. It is nil if the version was
+	// not found.
+	Files map[string]bool `json:"-"`
+
+	// ListFailure is the error behind TagsUnlisted, if there is one.
+	ListFailure string `json:"-"`
 }
 
 // NewerTag is a higher release in the same line as the version of an update,
@@ -442,14 +472,23 @@ func (n NewerTag) SeenSince() time.Time {
 // that is not the pinned one. OtherAnswerAt is the last time the registry
 // answered for this version with anything but the pinned content, also that it
 // did not have the version, whether before or after it served the pinned
-// content. ReturnedAt is set if the registry did not have the version after it
-// first served the pinned content, and served that content again later: the
-// first time peephole saw it do so after the last such answer. It is a
-// sighting of peephole's own, never the time of the answer that the version
-// was missing. The others are set only for ContentMoved: MovedAt is when
+// content. GoneAnswerAt is the last time it answered that it did not have the
+// version, or that the pinned content could not be pulled while the version
+// served other content, whether before or after it served the pinned content.
+// ReturnedAt is set if the registry gave such an answer after it first served
+// the pinned content, and had that content again later: the first time
+// peephole saw it there after the last such answer, under the version or, if
+// that serves other content by now, when asked for the content itself. It is
+// never before the last answer that the content could not be pulled, and at
+// that very time if no return is known yet. The others are set only for ContentMoved: MovedAt is when
 // content that was new at the time was first seen in its place, MissingAt when
 // the registry last did not have the version although it had served the pinned
 // content before, and WentBack means that content from before it returned.
+//
+// For a package of pypi.org all of this is about the version and not about the
+// files that one lock file names, except that ReturnedAt is also when one of
+// these files was there again after pypi.org had stopped to state it, and is
+// FirstSeenAt if pypi.org did not have the version when it was asked before.
 type Sightings struct {
 	FirstSeenAt    time.Time  `json:"first_seen_at"`
 	LastSeenAt     time.Time  `json:"last_seen_at,omitzero"`
@@ -460,16 +499,26 @@ type Sightings struct {
 	ReplacedUnseen bool       `json:"replaced_unseen,omitempty"`
 	OtherContent   bool       `json:"other_content,omitempty"`
 	OtherAnswerAt  time.Time  `json:"other_answer_at,omitzero"`
+	GoneAnswerAt   time.Time  `json:"gone_answer_at,omitzero"`
 	ReturnedAt     time.Time  `json:"returned_at,omitzero"`
 }
 
 // Observation is one answer of a registry about a version. Digest is what it
 // served and empty if it does not have the version. PushedAt is set only if
 // the registry reported when this content was pushed. Age is how long ago it answered.
+// The other two are about content that an image pins, whatever its tag serves:
+// Unpullable is what the registry said it no longer has in full, and Pullable
+// what it had in full when it was asked for it by its digest. Neither is a
+// sighting of the version, and both are empty if the registry was not asked or
+// the lookup was not complete. Files is what Release says of the files of a
+// package.
 type Observation struct {
-	Digest   string
-	PushedAt *time.Time
-	Age      time.Duration
+	Digest     string
+	PushedAt   *time.Time
+	Age        time.Duration
+	Unpullable string
+	Pullable   string
+	Files      map[string]bool
 }
 
 // OldestAnswer is when the oldest of the registry's answers was given.
@@ -484,18 +533,20 @@ func (r Release) OldestAnswer() time.Time {
 // never before a date the registry reports or the publisher claims. The
 // content was known when the registry was seen to serve it or, if that was
 // earlier, when the change pinned the digest of the image or the commit of
-// the action, or when the registry received it. None of the three counts
+// the action, or when the registry received it. Where the registry says by
+// its own clock when it received the files of a package, in UploadedAt, that
+// time alone stands for the first time the content was known. None of these counts
 // before ReturnedAt: a version that the registry did not have after it first
-// served the content is known again only from the first time it was seen
-// back. Where the
-// registry says by its own clock when it received the files of a package, in
-// UploadedAt, that time alone stands for the first time the content was known.
+// served the content, or content that could not be pulled for a time, is known
+// again only from the first time it was seen back. The same holds for a package
+// that pypi.org did not have before it was first seen there.
 // The soak keeps running when the version moves on to other content, but then
 // no longer from the date of the registry in ReceivedAt, which is about what
 // the tag serves now. It reports false until the content is confirmed, which
-// only a registry that has it can do.
+// only a registry that has it can do, and while it is Gone: the soak then
+// starts once the content is back.
 func (r Release) SoakStart() (start time.Time, started bool) {
-	if r.Content != ContentMatches && r.Content != ContentMoved {
+	if r.Gone != "" || r.Content != ContentMatches && r.Content != ContentMoved {
 		return time.Time{}, false
 	}
 	switch {
@@ -511,9 +562,9 @@ func (r Release) SoakStart() (start time.Time, started bool) {
 		if r.Content == ContentMatches && r.ReceivedAt != nil && !r.ReceivedAt.IsZero() && r.ReceivedAt.Before(start) {
 			start = *r.ReceivedAt
 		}
-		if r.ReturnedAt.After(start) {
-			start = r.ReturnedAt
-		}
+	}
+	if r.ReturnedAt.After(start) {
+		start = r.ReturnedAt
 	}
 	for _, date := range []*time.Time{r.PublishedAt, r.PushedAt, r.ClaimedAt} {
 		if date != nil && date.After(start) {
@@ -533,9 +584,9 @@ func (r Release) SoaksFromReceipt() bool {
 }
 
 // SoaksFromReturn reports whether the soak starts exactly at ReturnedAt: the
-// version was gone for a time, and nothing dates the content later than the
-// first time it was seen back.
+// version or its pinned content was gone for a time, and nothing dates the
+// content later than the first time it was seen back.
 func (r Release) SoaksFromReturn() bool {
 	start, started := r.SoakStart()
-	return started && r.UploadedAt == nil && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
+	return started && !r.ReturnedAt.IsZero() && start.Equal(r.ReturnedAt)
 }

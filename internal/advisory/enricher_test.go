@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +34,13 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 		update facts.Update
 		source source
 		want   string
+		failed bool
 	}{
-		"image":              {image, source{scan: scanned}, ""},
-		"not an image":       {facts.Update{Datasource: facts.Unrecognised, Package: "a"}, source{scan: scanned}, "only container images are scanned"},
-		"no result yet":      {image, source{err: &advisory.UnscannedError{Reason: "not finished"}}, "not finished"},
-		"database not there": {image, source{err: errors.New("password is hunter2")}, "the result of the image scan could not be read"},
+		"image":              {image, source{scan: scanned}, "", false},
+		"not an image":       {facts.Update{Datasource: facts.Unrecognised, Package: "a"}, source{scan: scanned}, "only container images are scanned", false},
+		"no result yet":      {image, source{err: &advisory.UnscannedError{Reason: "not finished"}}, "not finished", true},
+		"never possible":     {image, source{err: &advisory.UnscannedError{Reason: "no package", Final: true}}, "no package", false},
+		"database not there": {image, source{err: errors.New("password is hunter2")}, "the result of the image scan could not be read", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -50,6 +53,13 @@ func TestEnricherCoversEveryUpdate(t *testing.T) {
 			entry, found := snapshot.Advisories.For(test.update)
 			if !found || entry.Unscanned != test.want || (entry.Scanner == "") != (test.want != "") {
 				t.Errorf("entry = %+v", entry)
+			}
+			var failed []facts.FailedStep
+			if test.failed {
+				failed = []facts.FailedStep{{Step: "image scan of web 1.1", Cause: test.want}}
+			}
+			if !slices.Equal(snapshot.FailedSteps, failed) {
+				t.Errorf("failed steps = %+v, want %+v", snapshot.FailedSteps, failed)
 			}
 			if test.want == "" && (len(entry.Fixed) != 1 || len(entry.Lost) != 1 || len(entry.NotJudged) != 2 || !entry.DataFrom.Equal(now)) {
 				t.Errorf("entry = %+v", entry)

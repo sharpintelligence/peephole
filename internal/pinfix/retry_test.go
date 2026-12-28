@@ -103,6 +103,10 @@ func (r rerouted) Digest(ctx context.Context, address string, limit int64) (stri
 	return r.HTTPDownloads.Digest(ctx, r.address(address), limit)
 }
 
+func (r rerouted) Stream(ctx context.Context, address string, limit int64, to io.Writer) error {
+	return r.HTTPDownloads.Stream(ctx, r.address(address), limit, to)
+}
+
 // TestTransientJudgesWhatRealClientsReturn plans the fix for grype with
 // downloads that fail on the way, so that an error that loses its cause
 // between the client and the caller shows here.

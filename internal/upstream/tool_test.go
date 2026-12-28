@@ -2,12 +2,14 @@ package upstream_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
 	"github.com/sharpintelligence/peephole/internal/upstream"
 )
 
@@ -302,5 +304,101 @@ func TestToolsNeedSomebodyToAsk(t *testing.T) {
 	unnamed.Tool = nil
 	if got := describe(resolver.WithActions(fakeActions{}).Resolve(t.Context(), unnamed, 0)); got != unsupported {
 		t.Errorf("got %+v", fmt.Sprint(got))
+	}
+}
+
+// TestALockFileIsComparedWithTheFilesOfTheRelease changes the release under a
+// lock file that agrees with it, or the lock file itself.
+func TestALockFileIsComparedWithTheFilesOfTheRelease(t *testing.T) {
+	t.Parallel()
+
+	quill := miselocktest.Tool{Name: "quill", Repository: "acme/tools", Version: "1.2.4"}
+	for name, test := range map[string]struct {
+		change func(*github.Release, *facts.Update)
+		want   string
+	}{
+		"every file":                      {func(*github.Release, *facts.Update) {}, ""},
+		"no address at the API is locked": {func(_ *github.Release, u *facts.Update) { u.LockedArtifacts[2].APIURL = "" }, ""},
+		"another checksum":                {func(_ *github.Release, u *facts.Update) { u.LockedArtifacts[2].Checksum = "sha256:other" }, "the checksum for linux-x64 is not the one that GitHub states for the file"},
+		"the last one differs": {func(_ *github.Release, u *facts.Update) {
+			u.LockedArtifacts[6].Checksum = u.LockedArtifacts[0].Checksum
+		}, "the checksum for windows-x64 is not the one that GitHub states for the file"},
+		"the address of another release": {func(_ *github.Release, u *facts.Update) {
+			u.LockedArtifacts[0].URL = quill.At("1.2.3").Asset("linux-arm64").URL
+		}, "the address for linux-arm64 is not that of one file of the release"},
+		"the address of another repository": {func(_ *github.Release, u *facts.Update) {
+			u.LockedArtifacts[0].URL = strings.Replace(u.LockedArtifacts[0].URL, "acme/", "mallory/", 1)
+		}, "the address for linux-arm64 is not that of one file of the release"},
+		"the address in another case": {func(_ *github.Release, u *facts.Update) {
+			u.LockedArtifacts[0].URL = strings.Replace(u.LockedArtifacts[0].URL, "acme/", "Acme/", 1)
+		}, "the address for linux-arm64 is not that of one file of the release"},
+		"a file that GitHub has no checksum of": {func(r *github.Release, u *facts.Update) {
+			r.Assets[0].Digest, u.LockedArtifacts[0].Checksum = "", ""
+		}, "GitHub states no checksum of the file for linux-arm64"},
+		"two files with one address": {func(r *github.Release, _ *facts.Update) { r.Assets = append(r.Assets, r.Assets[0]) }, "the address for linux-arm64 is not that of one file of the release"},
+		"no files":                   {func(r *github.Release, _ *facts.Update) { r.Assets = nil }, "the address for linux-arm64 is not that of one file of the release"},
+		"the API names another file of the release": {func(_ *github.Release, u *facts.Update) {
+			u.LockedArtifacts[0].APIURL = u.LockedArtifacts[6].APIURL
+		}, "the address at GitHub's API for linux-arm64 is not that of the same file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			published := now.AddDate(0, 0, -10)
+			actions := fakeActions{
+				repository: github.Repository{ID: 7, FullName: "acme/tools", Public: true}, tags: map[string]string{"v1.2.4": "commit"},
+				releases: []github.Release{{Tag: "v1.2.4", PublishedAt: &published, Assets: quill.Assets()}}, failures: map[string]error{},
+			}
+			update := lockedUpdate(quill)
+			test.change(&actions.releases[0], &update)
+			resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+			release, err := resolver.Resolve(t.Context(), update, upstream.PollAnswerAge)
+			want := facts.ContentMatches
+			if test.want != "" {
+				want = facts.ContentDiffers
+			}
+			if err != nil || release.Availability != facts.Available || release.Lock != want || release.LockProblem != test.want {
+				t.Errorf("release = %+v, %v", release, err)
+			}
+		})
+	}
+}
+
+func lockedUpdate(tool miselocktest.Tool) facts.Update {
+	update := toolUpdate(tool.Version, facts.DefaultToolTag)
+	update.Tool = &facts.ToolInput{Manager: facts.Mise, Name: tool.Name, ReleaseTag: facts.DefaultToolTag}
+	for _, platform := range miselocktest.Platforms() {
+		asset := tool.Asset(platform)
+		update.LockedArtifacts = append(update.LockedArtifacts, facts.LockedArtifact{Platform: platform, URL: asset.URL, APIURL: asset.APIURL, Checksum: asset.Digest})
+	}
+	return update
+}
+
+// TestAnAnswerAboutOneLockFileIsNoneAboutAnother asks one resolver about the
+// same release with and without a lock file, and with one that differs.
+func TestAnAnswerAboutOneLockFileIsNoneAboutAnother(t *testing.T) {
+	t.Parallel()
+
+	quill := miselocktest.Tool{Name: "quill", Repository: "acme/tools", Version: "1.2.4"}
+	actions := fakeActions{
+		repository: github.Repository{ID: 7, FullName: "acme/tools", Public: true}, tags: map[string]string{"v1.2.4": "commit"},
+		releases: []github.Release{{Tag: "v1.2.4", PublishedAt: &now, Assets: quill.Assets()}}, failures: map[string]error{},
+	}
+	resolver := upstream.New(nil, "", func() time.Time { return now }).WithActions(actions)
+	differs := lockedUpdate(quill)
+	differs.LockedArtifacts[6].Checksum = "sha256:other"
+	var digests []string
+	for _, test := range []struct {
+		update facts.Update
+		want   facts.ContentState
+	}{{lockedUpdate(quill), facts.ContentMatches}, {differs, facts.ContentDiffers}, {toolUpdate("1.2.4", facts.DefaultToolTag), ""}, {lockedUpdate(quill), facts.ContentMatches}} {
+		release, err := resolver.Resolve(t.Context(), test.update, upstream.PollAnswerAge)
+		if err != nil || release.Lock != test.want {
+			t.Errorf("lock = %q, want %q, %v", release.Lock, test.want, err)
+		}
+		digests = append(digests, release.ServedDigest)
+	}
+	if slices.Sort(digests); digests[0] == "" || digests[0] != digests[3] {
+		t.Errorf("the release has another fingerprint with a lock file: %q", digests)
 	}
 }

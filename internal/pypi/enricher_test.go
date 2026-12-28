@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,26 @@ func TestEnricherLeavesOtherUpdatesAlone(t *testing.T) {
 	}
 	if !strings.Contains(enricher.Name(), "pypi.org") {
 		t.Errorf("name = %s", enricher.Name())
+	}
+}
+
+func TestAListThatCannotBeUsedIsAFailedStep(t *testing.T) {
+	t.Parallel()
+
+	index := pypitest.New(t)
+	index.Publish("acme-example-brace", "1.0.0", pypitest.Release{})
+	index.Publish("acme-example-brace", "1.0.1", pypitest.Release{Unlisted: true})
+	snapshot := facts.Snapshot{Updates: []facts.Update{
+		{Datasource: facts.PyPI, Package: "acme-example-brace", OldVersion: "1.0.0", NewVersion: "1.0.1"},
+		{Datasource: facts.PyPI, Package: "acme-example-brace", OldVersion: "1.0.0", NewVersion: "1.0.2"},
+	}}
+	enricher := &pypi.Enricher{Client: pypi.NewClient(index.Client()), Now: func() time.Time { return asked }}
+	if err := enricher.Enrich(t.Context(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	want := []facts.FailedStep{{Step: "known vulnerabilities of acme-example-brace", Cause: "pypi.org gave no list of known vulnerabilities"}}
+	if !slices.Equal(snapshot.FailedSteps, want) {
+		t.Errorf("failed steps = %+v, want %+v", snapshot.FailedSteps, want)
 	}
 }
 

@@ -83,6 +83,27 @@ func TestNoEntryAnswersForAPathOnGitHub(t *testing.T) {
 	}
 }
 
+func TestTheRepositoryOfAModuleIsNamedByItsPathOrByThePolicy(t *testing.T) {
+	t.Parallel()
+
+	parsed := parse(t, modulesText)
+	for path, want := range map[string]string{
+		"github.com/Acme/lib/sub/v2":     "Acme/lib",
+		"go.example.org/kit/sub/v2":      "acme/kit",
+		"go.example.org/kit/moved":       "acme/moved",
+		"go.example.org/named":           "acme/named",
+		"go.example.org/named/below":     "",
+		"golang.org/x/mod":               "",
+		"github.com/acme":                "",
+		"github.com/go.example.org/kit/": "",
+		"":                               "",
+	} {
+		if repository, known := parsed.ModuleRepository(path); repository != want || known != (want != "") {
+			t.Errorf("%q: repository = %q, %t, want %q", path, repository, known, want)
+		}
+	}
+}
+
 func TestModuleSourcesAreValidated(t *testing.T) {
 	t.Parallel()
 
@@ -141,6 +162,7 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 
 	const (
 		tools = "tool_inputs:\n  - {action: acme/setup-tool, input: tool-version, repository: acme/tool}\n"
+		mise  = "mise_tools:\n  - {tool: tool, repository: acme/tool}\n"
 		entry = "module_sources:\n  - {module: go.example.org/kit, repository: acme/kit"
 
 		digestWithTools = "sha256:911e4910f19c3a387e77de1e6edfa86d2e31181dd727b361cfa0935aec7efb37"
@@ -152,7 +174,7 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 		}
 		return found
 	}
-	for name, lists := range map[string]string{"sources": sourcesText, "sources and tools": sourcesText + tools} {
+	for name, lists := range map[string]string{"sources": sourcesText, "sources and tools": sourcesText + tools, "all but modules": sourcesText + tools + mise} {
 		if digest(lists) != digest(lists+"module_sources: []\n") {
 			t.Errorf("%s: an empty list changes the digest", name)
 		}
@@ -166,6 +188,8 @@ func TestSourcesDigestFollowsTheModuleSources(t *testing.T) {
 		"no list beside tools":    sourcesText + tools,
 		"an entry":                sourcesText + entry + "}\n",
 		"an entry beside tools":   sourcesText + tools + entry + "}\n",
+		"no list beside mise":     sourcesText + tools + mise,
+		"an entry beside mise":    sourcesText + tools + mise + entry + "}\n",
 		"the default written out": sourcesText + entry + ", release_tag: \"v{version}\"}\n",
 		"another tag":             sourcesText + entry + ", release_tag: \"{version}\"}\n",
 		"another repository":      sourcesText + "module_sources:\n  - {module: go.example.org/kit, repository: acme/other}\n",

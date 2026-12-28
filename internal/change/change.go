@@ -105,11 +105,17 @@ func NeedsContent(file File) bool {
 	return readable
 }
 
+// HoldsSecret reports whether the patch or the content of a file has the mark
+// of an encrypted or private value.
+func HoldsSecret(file File) bool {
+	return slices.ContainsFunc([][]byte{[]byte(file.Patch), file.Before, file.After}, secretMarker.Match)
+}
+
 // Analyze reads every changed file. Files whose content is missing are reported in Incomplete.
 func Analyze(files []File) Result {
 	var result Result
 	for _, file := range files {
-		if slices.ContainsFunc([][]byte{[]byte(file.Patch), file.Before, file.After}, secretMarker.Match) {
+		if HoldsSecret(file) {
 			result.SecretFiles = append(result.SecretFiles, file.Path)
 		}
 		read, readable := readerFor(file)
@@ -143,7 +149,7 @@ func Analyze(files []File) Result {
 			result.Updates = addUpdate(result.Updates, found.update(file.Path))
 		}
 	}
-	result.Updates, result.Unexpected = oneTargetForATool(result.Updates, result.Unexpected)
+	result.Updates, result.Unexpected = OneTargetForATool(result.Updates, result.Unexpected)
 	slices.SortFunc(result.Updates, func(first, second facts.Update) int { return strings.Compare(sortKey(first), sortKey(second)) })
 	return result
 }

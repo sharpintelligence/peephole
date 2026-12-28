@@ -1,10 +1,12 @@
 package buildinfo_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +63,7 @@ type manager struct {
 	Files    []string `json:"managerFilePatterns"`
 	Versions []string `json:"matchStrings"`
 	Strategy string   `json:"matchStringsStrategy"`
+	Value    string   `json:"currentValueTemplate"`
 	Release  string   `json:"extractVersionTemplate"`
 	Tool     string   `json:"depNameTemplate"`
 	Package  string   `json:"packageNameTemplate"`
@@ -74,6 +77,18 @@ func (m manager) manages(path string) bool {
 	return slices.ContainsFunc(m.Files, func(pattern string) bool {
 		return regexp.MustCompile(strings.Trim(pattern, "/")).MatchString(path)
 	})
+}
+
+// repository follows Renovate, which looks a tool up by its name if it has no
+// packageNameTemplate.
+func (m manager) repository() string {
+	return cmp.Or(m.Package, m.Tool)
+}
+
+// tagOf returns the release tag that Renovate asks for if a file has the value.
+func (m manager) tagOf(value string) string {
+	const written = "{{{currentValue}}}"
+	return strings.ReplaceAll(cmp.Or(m.Value, written), written, value)
 }
 
 // versionsIn returns where the patterns find a current version.
@@ -587,7 +602,7 @@ func (s settings) checksumProblems(dockerfile string) (written, problems []strin
 			continue
 		}
 		if known.Release != "" {
-			complain("%s: the datasource asks for the release by the value as written, so extractVersionTemplate does not help it", known.Tool)
+			complain("%s: the datasource asks for the release by the current value, so extractVersionTemplate does not help it", known.Tool)
 		}
 		checksums := known.checksumsIn(dockerfile)
 		if len(checksums) == 0 {
@@ -606,10 +621,11 @@ func (s settings) checksumProblems(dockerfile string) (written, problems []strin
 		}
 		written = append(written, argument)
 
+		address := "https://github.com/" + known.repository() + "/releases/download/" + known.tagOf("${"+argument+"}") + "/"
 		uses := usesOf(argument, dockerfile)
 		for _, checksum := range checksums {
 			delete(uses, strings.LastIndex(dockerfile[:checksum.at], "\n")+1)
-			if address := "https://github.com/" + known.Package + "/releases/download/${" + argument + "}/"; !strings.Contains(checksum.text, " "+address) {
+			if !strings.Contains(checksum.text, " "+address) {
 				complain("%s: the download is not below %s: %s", known.Tool, address, checksum.text)
 			}
 		}
@@ -650,7 +666,7 @@ func TestRenovateWritesTheChecksumsWithTheVersion(t *testing.T) {
 		}
 	}
 	slices.Sort(left)
-	if want := []string{"GRYPE_VERSION", "HELM_VERSION", "KUSTOMIZE_VERSION", "SYFT_VERSION"}; !slices.Equal(left, want) {
+	if want := []string{"GRYPE_VERSION", "HELM_VERSION", "KUSTOMIZE_VERSION"}; !slices.Equal(left, want) {
 		t.Errorf("Renovate leaves the checksums of %q behind, want %q: \"Updating the pinned tools\" in CONTRIBUTING.md and ADR 0013 name these tools", left, want)
 	}
 }
@@ -663,7 +679,9 @@ func TestChecksumProblemsAreFound(t *testing.T) {
 		second = "ADD --checksum=sha256:2222222222222222222222222222222222222222222222222222222222222222 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-b.tar.gz /uv.tar.gz\n"
 		plain  = "ARG UV_VERSION=1.2.3\nFROM scratch AS a\nARG UV_VERSION\n" + first + "FROM scratch AS b\nARG UV_VERSION\n" + second
 	)
+	syft := strings.NewReplacer("astral-sh/uv", "anchore/syft", "download/${UV_VERSION}", "download/v${SYFT_VERSION}", "UV_VERSION", "SYFT_VERSION").Replace(plain)
 	for name, test := range map[string]struct {
+		tool       string
 		dockerfile string
 		change     func(version, checksums *manager)
 		swap       bool
@@ -682,20 +700,24 @@ func TestChecksumProblemsAreFound(t *testing.T) {
 		"another name":              {dockerfile: plain, change: func(_, checksums *manager) { checksums.Tool = "astral-sh/uv" }, want: "without the checksums"},
 		"another repository":        {dockerfile: plain, change: func(_, checksums *manager) { checksums.Package = "acme/uv" }, want: "is not below https://github.com/acme/uv/"},
 		"another strategy":          {dockerfile: plain, change: func(_, checksums *manager) { checksums.Strategy = "any" }, want: "find no checksum"},
-		"part of the tag":           {dockerfile: plain, change: func(_, checksums *manager) { checksums.Release = "^v(?<version>.+)$" }, want: "value as written"},
+		"part of the tag":           {dockerfile: plain, change: func(_, checksums *manager) { checksums.Release = "^v(?<version>.+)$" }, want: "by the current value"},
+		"tag with a prefix":         {tool: "anchore/syft", dockerfile: syft},
+		"prefix left out":           {tool: "anchore/syft", dockerfile: syft, change: func(_, checksums *manager) { checksums.Value = "" }, want: "is not below https://github.com/anchore/syft/releases/download/${SYFT_VERSION}/"},
+		"prefix the tag lacks":      {dockerfile: plain, change: func(_, checksums *manager) { checksums.Value = "v{{{currentValue}}}" }, want: "is not below https://github.com/astral-sh/uv/releases/download/v${UV_VERSION}/"},
 		"version not updated":       {dockerfile: plain, change: func(version, _ *manager) { version.Files = []string{"/^justfile$/"} }, want: "no other manager"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
+			tool := cmp.Or(test.tool, "uv")
 			var managers []manager
 			for _, known := range renovate(t).Managers {
-				if known.Tool == "uv" {
+				if known.Tool == tool {
 					managers = append(managers, known)
 				}
 			}
 			if len(managers) != 2 {
-				t.Fatalf("renovate.json has %d managers for uv, want one for the version and one for the checksums", len(managers))
+				t.Fatalf("renovate.json has %d managers for %s, want one for the version and one for the checksums", len(managers), tool)
 			}
 			if test.change != nil {
 				test.change(&managers[1], &managers[0])
@@ -714,5 +736,33 @@ func TestChecksumProblemsAreFound(t *testing.T) {
 				t.Errorf("found %q, want %q", problems, test.want)
 			}
 		})
+	}
+}
+
+var recipe = regexp.MustCompile("(?s)\n#### Let Renovate write the checksums\n.*?\n```json\n(.*?)```\n")
+
+func TestTheRecipeInTheDocsIsWhatRenovateIsAskedForHere(t *testing.T) {
+	t.Parallel()
+
+	text, err := os.ReadFile(root + "docs/configuration.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := recipe.FindSubmatch(text)
+	if block == nil {
+		t.Fatal("docs/configuration.md has no recipe for the checksums")
+	}
+	var documented settings
+	if err := json.Unmarshal(block[1], &documented); err != nil {
+		t.Fatal(err)
+	}
+	var own []manager
+	for _, known := range renovate(t).Managers {
+		if known.Tool == "uv" {
+			own = append(own, known)
+		}
+	}
+	if len(own) == 0 || !reflect.DeepEqual(documented.Managers, own) {
+		t.Errorf("the recipe has %+v, renovate.json has %+v for uv", documented.Managers, own)
 	}
 }

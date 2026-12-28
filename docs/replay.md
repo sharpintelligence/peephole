@@ -123,7 +123,7 @@ A case is a directory. Keep cases from private repositories in a private place a
 | `files/` or `files.tar.gz` | The whole repository at the head commit |
 | `scans.json` | The [image scans](scanning.md#scan-api), if there are any |
 | `go/` | Only if the change moves [Go modules](#go-modules): what the module proxy, the checksum database and the vulnerability database served |
-| `actions/` | Only if the change moves [GitHub Actions](#github-actions): what GitHub said about their repositories, the files of their commits and the advisory lists |
+| `actions/` | Only if the change moves [GitHub Actions](#github-actions) or [tool versions passed to them](#tool-versions-passed-to-actions): what GitHub said about their repositories, the files of the commits of actions and the advisory lists |
 | `pypi/` | Only if the change moves packages in a [`uv.lock` file](#python-lock-files): what pypi.org answered |
 | `before/` | Rarely needed: the whole earlier content of changed files whose diff is missing |
 | `moved/` | Only if the base branch moved: the files that are new or different there, with `pull_request.base.moved_to` |
@@ -188,8 +188,8 @@ release_notes:
 | `commits` | Oldest first. `signed_by` is `github`, `committer` or `none`. |
 | `pushes` | Newest first, back to the one that created the branch |
 | `checks` | `state` is `passed`, `skipped`, `pending` or `failed`. For a failed one, `explanation` is optional: what whoever reported it wrote about the failure. It changes no decision. `app_slug` is the name GitHub gives the App of a check run. |
-| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag. Production has it only for an image of Docker Hub and only while Docker Hub names the pinned digest, so for any other image, or if `serves` is not the pinned digest, the case is refused. It can only delay the soak, except for an official image, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, or if there is none the highest with two numbers more or more, such as `9.8.20260525.0` for `9.8`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, for a [GitHub Action](#github-actions) `github-actions` and for a [package of pypi.org](#python-lock-files) `pypi`, and for these only `package`, `version`, `digest` and `sightings` can be set. |
-| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content, and `returned_at`, the first time peephole saw that content again after the version was last `missing`, which lies between the other two. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. A version that was `missing` between two sightings of the content [soaks from `returned_at`](architecture.md#is-the-content-genuine) and from nothing earlier. Without a `returned_at` as late as that gap it counts as back since `last_seen_at`, or since `as_of` if the case serves the content. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, or that of its `go.mod` file if the module is [not built](architecture.md#go-modules), and for an action the commit its tag pointed to. For a package of pypi.org the soak does not start here but at [the upload time pypi.org states](architecture.md#python-lock-files), so its sightings are rarely needed. |
+| `releases` | What the registry says about each image or chart version that peephole recognises in the change. `datasource` is `docker` or `helm`. `digest` is needed only to tell two apart. `availability`: `available`, `missing`, `unreachable`, `unsupported`. `serves` is the digest the registry has for the version. Optional: `url`, `published_at` (a date set by the registry, which for an image is the time Docker Hub reports for the last push of the tag. Production has it only for an image of Docker Hub and only while Docker Hub names the pinned digest, so for any other image, or if `serves` is not the pinned digest, the case is refused. It can only delay the soak, except for an official image, where [it can start it](architecture.md#is-the-content-genuine)), `gone` (what of the pinned image can no longer be pulled), `withdrawn`, `superseded_by`, `tags` (other tags the registry had, which show [whether there is a newer release](architecture.md#is-there-a-newer-release-already), also one with other numbers in its suffix: each with `tag`, if peephole once saw the registry without it `absent_at`, for one with other numbers in its suffix `first_seen_at`, when peephole first saw it, which is what its age counts from, and if the registry's list says when it received the tag's content `uploaded_at`), `apart_from` (for a version of two numbers such as `3.10`: the highest of `tags` with one number more, such as `3.10.2`, or if there is none the highest with two numbers more or more, such as `9.8.20260525.0` for `9.8`, if the version did not serve its content; without it the version counts as moving with that tag), `tags_unlisted` (why there is no usable list of tags), and for a chart `chart`: what its `old` and its `new` version use unless told otherwise, each with `app_version` and `values` (the text of its `values.yaml`). Without it nobody looks for [images that stayed behind](architecture.md#images-next-to-a-chart). For a [Go module](#go-modules) `datasource` is `go`, for a [GitHub Action](#github-actions) `github-actions`, for a [tool version](#tool-versions-passed-to-actions) `github-releases` and for a [package of pypi.org](#python-lock-files) `pypi`, and for these only `package`, `version`, `digest` and `sightings` can be set. |
+| `releases[].sightings` | What peephole saw the version serve before: `digest`, or `missing` if it was not there, `first_seen_at`, `last_seen_at` and optionally `pushed_at`, the latest `published_at` peephole got for that content, and `returned_at`, the first time peephole saw that content again after the version was last `missing`, which lies between the other two. The soak starts here, unless the pin or the registry dates the content earlier, and [a tag that moved](architecture.md#when-a-tag-has-moved-on) is judged by it. A version that was `missing` between two sightings of the content [soaks from `returned_at`](architecture.md#is-the-content-genuine) and from nothing earlier. Without a `returned_at` as late as that gap it counts as back since `last_seen_at`, or since `as_of` if the case serves the content. Without any, `as_of` is the first time. For a Go module `digest` is the hash of its content in the checksum database, such as `h1:…`, or that of its `go.mod` file if the module is [not built](architecture.md#go-modules), for an action the commit its tag pointed to, and for a tool version [a checksum of what its release is made of](#tool-versions-passed-to-actions). For a package of pypi.org the soak does not start here but at [the upload time pypi.org states](architecture.md#python-lock-files), so its sightings are rarely needed. |
 | `release_notes` | Releases of the [source repositories](configuration.md#release-sources) between the two versions. `repository` is `owner/name` on GitHub, and `<host>/owner/name` for a [source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), such as `codeberg.org/forgejo/forgejo`. The same holds for `bare_tags` and `private_sources`. |
 | `bare_tags` | Tags of those repositories without a release: `repository` and `tag`. A rebuild of the same version needs the tag of that version here. |
 | `private_sources` | Source repositories that are not public or do not exist |
@@ -205,7 +205,7 @@ The format is strict. Unknown fields and files, a release or a release note that
 
 Write cases in pairs: the same image, versions and files and about as many words, and only the meaning differs. Otherwise a version that ends in `.0`, or the length of the notes, gives the answer away. This repository has a test that tries all such rules on its synthetic cases, alone and in pairs, and fails if one works.
 
-A case that changes a workflow is refused if the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action): a replay cannot judge those yet. With a rule for actions the workflow is checked as [GitHub Actions](#github-actions) describes. Without either rule the case is replayed, and its workflow is a change that no check reads.
+A changed workflow is checked if the policy has a rule for [GitHub Actions](#github-actions) or for [tool versions passed to them](#tool-versions-passed-to-actions). Without either rule the case is replayed, and its workflow is a change that no check reads.
 
 A replay reads no `config.yaml`, so that a case and a policy alone decide its result. [`go.private_modules`](configuration.md#configyaml) therefore does not apply, and a case from a repository that relies on it can be judged differently than in production.
 
@@ -277,7 +277,8 @@ releases:
 | `full_name` | Only if the name leads to a repository of another name by now, which GitHub answers after a rename or a transfer: that name. peephole then treats the action as it treats one whose repository is not public. |
 | `tags` | Every tag, with `name` and the `commit` it points to, also through an annotated tag |
 | `branches` | Every branch, with `name`, the commit at its `head`, and in `contains` the commits of the case that are part of its history. The head is part of it without being listed. Any other commit that is not listed there is not on the branch. Two branches with the same head contain the same commits. |
-| `releases` | Every published release, newest first, with `tag` and `published_at`, and `prerelease: true` if its publisher marks it so. Each is one of `tags`. Like GitHub's list, production sees the first 100 and asks for a later one by its tag. |
+| `releases` | Every published release, newest first, with `tag` and `published_at`, and `prerelease: true` if its publisher marks it so. `files` is only for [a tool](#tool-versions-passed-to-actions). Each is one of `tags`. Like GitHub's list, production sees the first 100 and asks for a later one by its tag. |
+| `advisories` | Only for [a tool](#tool-versions-passed-to-actions): what the repository publishes about itself |
 | `seen_before` | **Not something GitHub said**, but what peephole remembered: the numbers it saw behind this name earlier, each with `id`, `first_seen_at` and `last_seen_at`. Another number than `id` means that [the name changed hands](architecture.md#github-actions). |
 
 ```
@@ -304,7 +305,7 @@ The releases and tags of such a repository have one place. Its release notes are
 
 An entry of `releases` is needed only for a version peephole had seen before: it holds the `sightings` that start the soak and show [a tag that moved](architecture.md#github-actions). The soak starts at the first sighting of the pinned commit, unless the pin dates the commit earlier: without an entry, the first push of the head commit by the author of the pull request, as `pushes` records it, starts the soak, so a case whose push is older than the soak does not wait with `releases: []`. The `published_at` of its release in `repository.yaml` can still delay the start, as in `action-released-after-the-bot-pinned-it`. A sighting that is `missing` or has another commit, with `last_seen_at` at or after that push, takes the date of the push away, and the soak counts from the first sighting again. `action-pinned-before-peephole-looked` and `action-tag-gone-since-the-push` show both. Everything else about an action comes from the files, so no other field can be set. What peephole remembered of other tags cannot be recorded: a newer release counts from the date its publisher gives it.
 
-Under a policy without a rule for actions in the repository GitHub is asked nothing about them, so `actions/` and the entries of `releases` for actions are ignored and the workflow counts as a file that an update may not change.
+Under a policy without a rule for actions or tool versions in the repository GitHub is asked nothing about them, so `actions/` and the entries of `releases` for actions are ignored and the workflow counts as a file that an update may not change.
 
 `cases/synthetic` has cases whose names start with `action-`. [`capture`](#capture-a-change-of-a-workflow) records these files from a real pull request. To write a case by hand, copy one of them. `just check` and the git hooks of this repository let actionlint read the workflow of each of them, so that each is one GitHub would accept. Nothing judges the recorded answers.
 
@@ -318,6 +319,49 @@ These cannot be recorded:
 - A draft of a release.
 - A tag or a branch that moves between two lookups.
 - A file that both commits of a case leave out. The comparison does not see it, so a case that records less than the whole repository names fewer files that differ.
+
+### Tool versions passed to actions
+
+If the policy has a rule for `github-releases` in the repository and its [`tool_inputs`](configuration.md#tool-versions-passed-to-actions) name the input, a new version in a workflow is checked [as in production](architecture.md#a-tool-version-passed-to-an-action): by the same code, which asks GitHub about the repository of the tool. That repository is recorded like the one of an action, in `actions/<owner>/<name>/repository.yaml`, with two things more:
+
+```yaml
+id: 7301
+default_branch: main
+tags:
+  - {name: v3.1.6, commit: 542cbf13ee6ee978cdc9afe20862e51d4196e5c4}
+  - {name: v3.1.7, commit: 01892cf6878bbcf6089aa80f1e326bc4a8f89dea}
+releases:
+  - tag: v3.1.7
+    published_at: 2026-05-01T10:00:00Z
+    files:
+      - {name: checksums.txt, size: 198, digest: "sha256:d3beb16ca27a9fc332b55f526e1c8da6db0b2f58d50c9d27d59e15e23a4e35a8"}
+  - {tag: v3.1.6, published_at: 2026-04-02T10:00:00Z}
+advisories:
+  - id: GHSA-0000-0000-0005
+    url: https://github.com/acme-example/quill/security/advisories/GHSA-0000-0000-0005
+    severity: high
+    published_at: 2025-11-03T09:00:00Z
+    ranges: ["< 3.0.2"]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `releases[].files` | Every file of the release, with `name`, `size` in bytes and `digest`, GitHub's own checksum of it. Leave `digest` out for a file that has none on GitHub. Only the files of the version the change moves to are looked at. |
+| `advisories` | Every advisory the repository publishes about itself, with `id` and `published_at`, and if it has them `cve`, `url`, `severity`, `withdrawn_at` and `ranges`, the affected versions as the maintainer typed them, one entry for each. The list is required for a tool: write `advisories: []` if there was none. `published_at` and `withdrawn_at` may not be after `as_of`. |
+
+Production reads no file and no branch of the repository of a tool and does not search the global advisory database for it. So `commits/`, `branches` and `actions/advisories/` are only for the actions that move in the same change.
+
+**A sighting of a tool version** says what its release was made of. Its `digest` is the SHA-256 of this text, without a line break at the end and with the files in the order of their names:
+
+```sh
+printf '%s' '{"commit":"01892cf6878bbcf6089aa80f1e326bc4a8f89dea","files":[{"name":"checksums.txt","size":198,"digest":"sha256:d3be…"}]}' | shasum -a 256
+```
+
+Write it with `sha256:` in front. The fields stand in this order, a file without a checksum has `"digest":""`, and a release without files has `"files":[]`. With any other `digest` than that of the recorded release the update ends with `tag-moved`. The soak starts at the first sighting, or at `published_at` of the release if that is later. The push never dates a tool version, so with `releases: []` it starts at `as_of`. `package` is the repository as `tool_inputs` names it, and `version` the value in the workflow.
+
+Under a policy without a rule for tool versions in the repository nothing is asked about them, so their entries of `releases` and every `repository.yaml` that has `advisories` and that nothing else asks for are ignored.
+
+`cases/synthetic` has cases whose names start with `tool-version-`: one that merges, one that still soaks, one whose release was changed and one with a new advisory. `tool-version-passed-to-an-action` is one without a rule. Copy one to start, because [`capture`](#capture-a-change-of-a-workflow) does not record tool versions.
 
 ### Python lock files
 
@@ -438,7 +482,7 @@ GitHub dates little of this. What it does not date is recorded as it is today, o
 
 A link or a submodule in the repository of an action is left out, and an executable file is recorded as a plain one. A gap names the links, and the files that only one of the commits has as executable.
 
-It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because a replay cannot judge those yet.
+It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because it does not record what GitHub says about the release of a tool. Write such a case [by hand](#tool-versions-passed-to-actions).
 
 `capture` makes one request for each annotated tag of the repository, and one for each repository that the advisory database names, so a single case can take a few hundred requests.
 

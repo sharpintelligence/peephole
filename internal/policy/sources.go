@@ -11,6 +11,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/gomodule"
 )
 
 const (
@@ -155,6 +156,25 @@ func (p *Policy) ReleaseSource(image string) (ReleaseSource, bool) {
 		}
 	}
 	return ReleaseSource{}, false
+}
+
+// ReleaseRepository returns the repository on GitHub, as owner/name, whose
+// releases are believed to be those of a Go module or of a package of pypi.org:
+// the one that the path of a module names on github.com, and otherwise the one
+// that the operator named. No other update has one here.
+func (p *Policy) ReleaseRepository(update facts.Update) (string, bool) {
+	var source ReleaseSource
+	var known bool
+	switch {
+	case update.Datasource == facts.PyPI:
+		source, known = p.PackageSource(update.Package)
+	case update.Datasource == facts.Go:
+		if repository, _, named := gomodule.GitHubRepository(update.Package); named {
+			return repository, true
+		}
+		source, known = p.ModuleSource(update.Package)
+	}
+	return source.Repository, known
 }
 
 // ReleaseSourcesDigest identifies the lists that name the sources of images,

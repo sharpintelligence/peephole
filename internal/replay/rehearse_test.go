@@ -595,7 +595,7 @@ func TestAReplacedSourceThatHoldsNoModuleIsRefused(t *testing.T) {
 	const replaced = "replaced_sources: [acme-example/quill]\n"
 	for name, test := range map[string]struct{ replacement, refusal string }{
 		"in capitals":          {"replaced_sources: [Acme-Example/Quill]\n", ""},
-		"of no updated module": {"replaced_sources: [acme-example/quill, acme-example/quilt]\n", "no module of the change is in acme-example/quilt, which replaced_sources lists"},
+		"of no updated module": {"replaced_sources: [acme-example/quill, acme-example/quilt]\n", "no module or package of the change is in acme-example/quilt, which replaced_sources lists"},
 		"on another host":      {"replaced_sources: [git.example.org/acme-example/quill]\n", "is not the owner/name of a repository on GitHub"},
 	} {
 		t.Run(name, func(t *testing.T) {

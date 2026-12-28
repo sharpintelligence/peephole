@@ -172,7 +172,7 @@ func registrySource(image string) (policy.ReleaseSource, bool) {
 
 // usedTags are the git tags that something about an update rests on. With
 // rebuilt they prove that its image is a rebuild of the same version, and
-// otherwise the release notes of a Go module were read under them.
+// otherwise the release notes of a Go module or a package were read under them.
 type usedTags struct {
 	proofs  []store.TagProof
 	rebuilt bool
@@ -297,9 +297,10 @@ func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Up
 }
 
 // addVersionNotes adds the notes of the releases between two versions. For a
-// Go module it returns the git tags of those releases: nothing else ties the
-// notes to the code that the checksum database vouches for, so a tag must stay
-// what it was when its notes were first read.
+// Go module or a package of pypi.org it returns the git tags of those releases:
+// nothing else ties the notes to the content that the checksum database or
+// pypi.org vouches for, so a tag must stay what it was when its notes were
+// first read.
 func (d *Desk) addVersionNotes(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, material *review.Material) ([]store.TagProof, error) {
 	miss := func(reason string) { material.Miss(review.NotesSection, reason, describe(update)) }
 	before, beforeKnown := source.VersionOfImage(update.OldVersion)
@@ -329,7 +330,7 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, source po
 	if !found {
 		miss(releaseAbsent)
 	}
-	if update.Datasource != facts.Go {
+	if !tiedByTags(update) {
 		return nil, nil
 	}
 	var proofs []store.TagProof
@@ -337,6 +338,12 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, source po
 		proofs = append(proofs, store.TagProof{Repository: source.Key(), Tag: tag.Name, Object: tag.Object})
 	}
 	return proofs, nil
+}
+
+// tiedByTags reports whether the git tags under which the release notes of an
+// update were read must stay what they were.
+func tiedByTags(update facts.Update) bool {
+	return update.Datasource == facts.Go || update.Datasource == facts.PyPI
 }
 
 // addNamedRelease handles a tag that is not a plain version, such as a

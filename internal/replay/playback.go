@@ -92,8 +92,8 @@ func (p *playback) complaint(spared func(repository string) bool) error {
 		}
 	}
 	for _, source := range p.recorded.ReplacedSources {
-		if p.asksModules && !p.used[replacedKey(source)] && !spared(source) {
-			problems = append(problems, "no module of the change is in "+source+", which replaced_sources lists")
+		if (p.asksModules || p.asksPackages) && !p.used[replacedKey(source)] && !spared(source) {
+			problems = append(problems, "no module or package of the change is in "+source+", which replaced_sources lists")
 		}
 	}
 	for _, source := range slices.Sorted(maps.Keys(p.recorded.RenamedSources)) {
@@ -226,7 +226,8 @@ func (p *playback) Checks(context.Context, string, string) ([]facts.Check, error
 // find returns what the case says about the version an update moves to. For a
 // Go module, an action or a tool that is only what peephole saw before, and
 // nothing if it is new. The ledger also asks what it saw behind the name of the
-// repository of an action, a tool or a module.
+// repository of an action or a tool, and under the datasource of modules behind
+// that of a module or a package.
 func (p *playback) find(update facts.Update) (Release, error) {
 	if update.NewVersion == controller.RepositoryVersion {
 		if update.Datasource == facts.Go {
@@ -423,8 +424,8 @@ func (p *playback) nameToday(source string) string {
 	return source
 }
 
-// seenBehindSource returns what peephole saw behind the name of a module's
-// repository before. A case says only whether that was another repository.
+// seenBehindSource returns what peephole saw behind the name of the repository
+// of a module or a package before. A case says only whether that was another repository.
 func (p *playback) seenBehindSource(name string) Release {
 	if !slices.ContainsFunc(p.recorded.ReplacedSources, func(source string) bool { return strings.EqualFold(source, name) }) {
 		return Release{}
@@ -433,16 +434,16 @@ func (p *playback) seenBehindSource(name string) Release {
 	return Release{Sightings: []Sighting{{Digest: strconv.Itoa(earlierSourceNumber), FirstSeenAt: p.recorded.AsOf, LastSeenAt: p.recorded.AsOf}}}
 }
 
-// moduleRepositories answers which repository the path of a module names, as
+// releaseRepositories answers which repository publishes a module or a package, as
 // a playback or a recorder does for a release source.
-type moduleRepositories struct {
+type releaseRepositories struct {
 	sources interface {
 		Repository(ctx context.Context, credentialRepository, name string) (github.Repository, error)
 	}
 	credentialRepository string
 }
 
-func (m moduleRepositories) Repository(ctx context.Context, name string) (github.Repository, error) {
+func (m releaseRepositories) Repository(ctx context.Context, name string) (github.Repository, error) {
 	return m.sources.Repository(ctx, m.credentialRepository, name)
 }
 

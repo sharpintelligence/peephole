@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/policy"
 )
 
@@ -98,7 +99,7 @@ func TestTheRepositoryOfAModuleIsNamedByItsPathOrByThePolicy(t *testing.T) {
 		"github.com/go.example.org/kit/": "",
 		"":                               "",
 	} {
-		if repository, known := parsed.ModuleRepository(path); repository != want || known != (want != "") {
+		if repository, known := parsed.ReleaseRepository(facts.Update{Datasource: facts.Go, Package: path}); repository != want || known != (want != "") {
 			t.Errorf("%q: repository = %q, %t, want %q", path, repository, known, want)
 		}
 	}

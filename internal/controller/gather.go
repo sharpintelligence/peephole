@@ -29,8 +29,8 @@ const (
 )
 
 // RepositoryVersion is the name under which the ledger keeps the number of the
-// repository of an action, a tool or a Go module, next to the versions. No
-// version can have it.
+// repository of an action, a tool, a Go module or a package of pypi.org, next to
+// the versions. No version can have it.
 const RepositoryVersion = "(repository)"
 
 // errMoved means the pull request changed while it was examined, so the facts belong to nothing.
@@ -719,16 +719,14 @@ func (g gatherer) ageOf(moment time.Time) time.Duration {
 }
 
 // identify remembers which repository the name of an action or of a tool, or
-// the path of a Go module or its entry in the policy, stands for. The ledger keeps it next to the
-// versions, under a name no version can have.
+// the path of a Go module, or the entry of a module or a package in the policy,
+// stands for. The ledger keeps it next to the versions, under a name no version
+// can have.
 func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 	if update.Release.RepositoryID == 0 {
 		return nil
 	}
-	repository := facts.Update{
-		Datasource: update.Datasource, Package: g.repositoryName(*update), NewVersion: RepositoryVersion,
-		NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
-	}
+	repository := g.repositoryOf(*update)
 	if err := g.ledger.Observe(ctx, repository, facts.Observation{Digest: repository.NewDigest}); err != nil {
 		return err
 	}
@@ -737,15 +735,21 @@ func (g gatherer) identify(ctx context.Context, update *facts.Update) error {
 	return err
 }
 
-// repositoryName is the name under which the ledger keeps the repository of an
-// update. All modules of a repository share it, however their paths are
-// written, because GitHub does not tell upper and lower case apart.
-func (g gatherer) repositoryName(update facts.Update) string {
-	if update.Datasource != facts.Go {
-		return facts.ActionRepository(update.Package)
+// repositoryOf is the entry under which the ledger keeps the repository of an
+// update. All modules and packages of a repository share one, however their
+// names are written, because GitHub does not tell upper and lower case apart.
+// It has the datasource of modules: by the spelling rules of pypi.org the names
+// of two repositories can be the same.
+func (g gatherer) repositoryOf(update facts.Update) facts.Update {
+	entry := facts.Update{
+		Datasource: update.Datasource, Package: facts.ActionRepository(update.Package),
+		NewVersion: RepositoryVersion, NewDigest: strconv.FormatInt(update.Release.RepositoryID, 10),
 	}
-	repository, _ := g.policy.ModuleRepository(update.Package)
-	return strings.ToLower(repository)
+	if update.Datasource == facts.Go || update.Datasource == facts.PyPI {
+		repository, _ := g.policy.ReleaseRepository(update)
+		entry.Datasource, entry.Package = facts.Go, strings.ToLower(repository)
+	}
+	return entry
 }
 
 // shorten keeps the beginning of a text.

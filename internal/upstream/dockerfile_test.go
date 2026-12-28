@@ -162,7 +162,7 @@ func TestARecordedToolInMiseAndInADockerfile(t *testing.T) {
 }
 
 // TestAnAddressIsNotDecoded has a tool whose tags have a slash. GitHub states
-// the address with the slash, and the Dockerfile of this repository has %2F.
+// the address with the slash, and the recorded Dockerfile has %2F.
 func TestAnAddressIsNotDecoded(t *testing.T) {
 	t.Parallel()
 

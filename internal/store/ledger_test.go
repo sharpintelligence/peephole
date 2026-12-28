@@ -471,3 +471,200 @@ func TestTheContentOfAPackageBecomesItsVersion(t *testing.T) {
 		t.Errorf("digests are left for %q, %v", digests, err)
 	}
 }
+
+func release(version, fingerprint string) facts.Update {
+	return facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tool", NewVersion: version, NewDigest: fingerprint}
+}
+
+// TestOneReleaseHasOneHistory sees a version under one spelling and asks for
+// it under another.
+func TestOneReleaseHasOneHistory(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		datasource  facts.Datasource
+		seen, asked string
+		same        bool
+	}{
+		"a release first seen with a v":      {facts.GitHubReleases, "v1.2.4", "1.2.4", true},
+		"a release first seen without a v":   {facts.GitHubReleases, "1.2.4", "v1.2.4", true},
+		"a release with two v, asked by one": {facts.GitHubReleases, "vv1.2.4", "v1.2.4", false},
+		"a release with one v, asked by two": {facts.GitHubReleases, "v1.2.4", "vv1.2.4", false},
+		"another release":                    {facts.GitHubReleases, "v1.2.4", "1.2.5", false},
+		"an image":                           {facts.Container, "v1.2.4", "1.2.4", false},
+		"an action":                          {facts.GitHubActions, "v1.2.4", "1.2.4", false},
+		"a Go module":                        {facts.Go, "v1.2.4", "1.2.4", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			under := func(version, content string) facts.Update {
+				update := release(version, content)
+				update.Datasource = test.datasource
+				return update
+			}
+			if err := database.Observe(t.Context(), under(test.seen, "pinned"), facts.Observation{Digest: "pinned", Unpullable: "pinned", Age: 9 * day}); err != nil {
+				t.Fatal(err)
+			}
+			if seen, err := database.Sightings(t.Context(), under(test.asked, "pinned")); err != nil || seen.FirstSeenAt.IsZero() == test.same {
+				t.Errorf("sightings = %+v, %v", seen, err)
+			}
+			if gone, err := database.StillGone(t.Context(), under(test.asked, "pinned")); err != nil || gone != test.same {
+				t.Errorf("still gone = %t, %v", gone, err)
+			}
+			if err := database.Observe(t.Context(), under(test.asked, "changed"), facts.Observation{Digest: "changed"}); err != nil {
+				t.Fatal(err)
+			}
+			for version, content := range map[string]string{test.seen: "pinned", test.asked: "changed"} {
+				if seen, err := database.Sightings(t.Context(), under(version, content)); err != nil || seen.FirstSeenAt.IsZero() || seen.OtherContent != test.same {
+					t.Errorf("%s of %s: %+v, %v", content, version, seen, err)
+				}
+			}
+		})
+	}
+}
+
+// TestTheHistoriesOfAReleaseAreMerged upgrades a ledger that kept a release
+// under each spelling of its version. The times are days ago.
+func TestTheHistoriesOfAReleaseAreMerged(t *testing.T) {
+	t.Parallel()
+
+	type row struct {
+		version, content              string
+		first, last, returned, pushed int
+	}
+	type sightings struct{ first, last, returned, missing, gone, moved, pushed int }
+	tests := map[string]struct {
+		rows, gone []row
+		want       sightings
+		restarts   bool
+	}{
+		"only with a v":    {rows: []row{{"v1.2.4", "pinned", 9, 2, 0, 12}}, want: sightings{first: 9, last: 2, pushed: 12}},
+		"only without a v": {rows: []row{{"1.2.4", "pinned", 9, 2, 0, 12}}, want: sightings{first: 9, last: 2, pushed: 12}},
+		"the same content, first with a v": {
+			rows: []row{{"v1.2.4", "pinned", 9, 6, 0, 12}, {"1.2.4", "pinned", 4, 1, 0, 10}},
+			want: sightings{first: 9, last: 1, pushed: 10},
+		},
+		"the same content, first without a v": {
+			rows: []row{{"1.2.4", "pinned", 9, 1, 0, 10}, {"v1.2.4", "pinned", 4, 3, 0, 0}},
+			want: sightings{first: 9, last: 1, pushed: 10},
+		},
+		"other content": {
+			rows: []row{{"v1.2.4", "pinned", 9, 6, 0, 0}, {"1.2.4", "changed", 4, 1, 0, 0}},
+			want: sightings{first: 9, last: 6, moved: 4},
+		},
+		"a gap that no return was recorded for": {
+			rows:     []row{{"v1.2.4", "pinned", 9, 7, 0, 0}, {"1.2.4", "missing", 5, 5, 0, 0}, {"1.2.4", "pinned", 3, 1, 0, 0}},
+			want:     sightings{first: 9, last: 1, returned: 1, gone: 5},
+			restarts: true,
+		},
+		"a gap after the return that was recorded": {
+			rows:     []row{{"1.2.4", "pinned", 9, 2, 6, 0}, {"1.2.4", "missing", 7, 7, 0, 0}, {"v1.2.4", "missing", 4, 4, 0, 0}},
+			want:     sightings{first: 9, last: 2, returned: 2, gone: 4},
+			restarts: true,
+		},
+		"a gap after every sighting": {
+			rows:     []row{{"v1.2.4", "pinned", 9, 5, 0, 0}, {"1.2.4", "missing", 2, 2, 0, 0}},
+			want:     sightings{first: 9, last: 5, missing: 2, gone: 2},
+			restarts: true,
+		},
+		"a return, and later sightings under the other spelling": {
+			rows: []row{{"v1.2.4", "pinned", 9, 6, 6, 0}, {"v1.2.4", "missing", 7, 7, 0, 0}, {"1.2.4", "pinned", 4, 1, 0, 0}},
+			want: sightings{first: 9, last: 1, returned: 6, gone: 7},
+		},
+		"a return under each spelling": {
+			rows: []row{{"v1.2.4", "pinned", 9, 5, 6, 0}, {"v1.2.4", "missing", 7, 7, 0, 0}, {"1.2.4", "pinned", 8, 1, 3, 0}, {"1.2.4", "missing", 4, 4, 0, 0}},
+			want: sightings{first: 9, last: 1, returned: 3, gone: 4},
+		},
+		"content that could not be pulled": {
+			rows: []row{{"v1.2.4", "pinned", 9, 1, 0, 0}},
+			gone: []row{{"v1.2.4", "pinned", 6, 6, 5, 0}, {"1.2.4", "pinned", 7, 3, 0, 0}},
+			want: sightings{first: 9, last: 1, returned: 1, gone: 3},
+		},
+	}
+	ago := func(days int) string {
+		if days == 0 {
+			return "NULL"
+		}
+		return fmt.Sprintf("now() - interval '%d days'", days)
+	}
+	seed := []string{`
+		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at) VALUES
+			('github-releases', '', 'acme/twice', 'vv1.2.4', 'pinned', now() - interval '9 days', now()),
+			('github-releases', '', 'acme/twice', '1.2.4', 'pinned', now() - interval '5 days', now()),
+			('github-releases', '', 'acme/twice', '(repository)', '9', now() - interval '9 days', now()),
+			('docker', '', 'acme/twice', 'v1.2.4', 'pinned', now() - interval '9 days', now()),
+			('docker', '', 'acme/twice', '1.2.4', 'pinned', now() - interval '5 days', now()),
+			('go', '', 'acme/twice', 'v1.2.4', 'pinned', now() - interval '9 days', now())`}
+	for name, test := range tests {
+		for _, entry := range test.rows {
+			seed = append(seed, fmt.Sprintf(`INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, returned_at, pushed_at)
+				VALUES ('github-releases', '', '%s', '%s', '%s', %s, %s, %s, %s)`, name, entry.version, entry.content, ago(entry.first), ago(entry.last), ago(entry.returned), ago(entry.pushed)))
+		}
+		for _, entry := range test.gone {
+			seed = append(seed, fmt.Sprintf(`INSERT INTO soak_ledger_gone (datasource, registry, package, version, content, first_seen_at, last_seen_at, returned_at)
+				VALUES ('github-releases', '', '%s', '%s', '%s', %s, %s, %s)`, name, entry.version, entry.content, ago(entry.first), ago(entry.last), ago(entry.returned)))
+		}
+	}
+	const newestMigrationWithTwoHistories = 38
+	database, pool := upgradedFrom(t, newestMigrationWithTwoHistories, seed...)
+
+	for name, test := range tests {
+		for _, version := range []string{"v1.2.4", "1.2.4"} {
+			update := release(version, "pinned")
+			update.Package = name
+			seen, err := database.Sightings(t.Context(), update)
+			if err != nil || seen.OtherContent != (test.want.moved != 0) {
+				t.Errorf("%s, %s: %+v, %v", name, version, seen, err)
+			}
+			var pushed time.Time
+			if seen.PushedAt != nil {
+				pushed = *seen.PushedAt
+			}
+			for field, pair := range map[string]struct {
+				at   time.Time
+				want int
+			}{
+				"first seen": {seen.FirstSeenAt, test.want.first}, "last seen": {seen.LastSeenAt, test.want.last}, "returned": {seen.ReturnedAt, test.want.returned},
+				"missing": {seen.MissingAt, test.want.missing}, "gone": {seen.GoneAnswerAt, test.want.gone}, "moved": {seen.MovedAt, test.want.moved}, "pushed": {pushed, test.want.pushed},
+			} {
+				if !happened(pair.at, time.Duration(pair.want)*day) {
+					t.Errorf("%s, %s: %s at %v, want %d days ago", name, version, field, pair.at, pair.want)
+				}
+			}
+		}
+		if !test.restarts {
+			continue
+		}
+		update := release("v1.2.4", "pinned")
+		update.Package = name
+		if err := database.Observe(t.Context(), update, facts.Observation{Digest: "pinned"}); err != nil {
+			t.Fatal(err)
+		}
+		if seen, err := database.Sightings(t.Context(), update); err != nil || !happened(seen.ReturnedAt, time.Second) || !seen.ReturnedAt.Equal(seen.LastSeenAt) {
+			t.Errorf("%s: the next answer gives %+v, %v", name, seen, err)
+		}
+	}
+
+	twice := release("vv1.2.4", "pinned")
+	twice.Package = "acme/twice"
+	if seen, err := database.Sightings(t.Context(), twice); err != nil || !happened(seen.FirstSeenAt, 9*day) {
+		t.Errorf("a version with two v: %+v, %v", seen, err)
+	}
+	var kept string
+	err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', datasource, version, content, extract(day FROM now() - first_seen_at)), ', ' ORDER BY datasource, version COLLATE "C")
+		FROM soak_ledger WHERE package = 'acme/twice'`).Scan(&kept)
+	const want = "docker 1.2.4 pinned 5, docker v1.2.4 pinned 9, github-releases (repository) 9 9, github-releases 1.2.4 pinned 5, github-releases v1.2.4 pinned 9, go v1.2.4 pinned 9"
+	if err != nil || kept != want {
+		t.Errorf("the ledger has %s, %v\nwant %s", kept, err, want)
+	}
+	var unread int
+	err = pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM (SELECT package, version FROM soak_ledger WHERE datasource = 'github-releases' UNION ALL SELECT package, version FROM soak_ledger_gone) entry
+		WHERE starts_with(version, 'v') AND package <> 'acme/twice'`).Scan(&unread)
+	if err != nil || unread != 0 {
+		t.Errorf("%d rows are left under a version that nobody asks for, %v", unread, err)
+	}
+}

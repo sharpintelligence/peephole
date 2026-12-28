@@ -9,20 +9,46 @@ const (
 	// DefaultToolTag is the pattern of a release tag when the policy gives none.
 	DefaultToolTag = "v" + VersionMark
 
+	// Mise is the Manager of a tool whose version stands in a MiseConfig file.
+	Mise = "mise"
+	// MiseConfig is the name of the file in which mise reads versions of tools.
+	MiseConfig = "mise.toml"
+	// MiseLock is the name of the lock file that mise writes beside it.
+	MiseLock = "mise.lock"
+
 	versionLetter = "v"
 )
 
-// ToolInput says how a workflow names the version of a tool: as the input
-// Input of the action Action, both in lower case. ReleaseTag is the pattern of
-// the release tags in the repository of the tool, as the policy gives it. None
-// of it comes from the pull request. AdvisoryPackages are the names under
-// which GitHub's global advisory database is searched for the tool, which the
-// policy gives as well.
+// ToolInput says how a repository names the version of a tool: a workflow as
+// the input Input of the action Action, both in lower case, or the file of a
+// version manager, where Manager is that program and Name what it calls the
+// tool. ReleaseTag is the pattern of the release tags in the repository of the
+// tool, as the policy gives it. None of it comes from the pull request.
+// AdvisoryPackages are the names under which GitHub's global advisory database
+// is searched for the tool, which the policy gives as well.
 type ToolInput struct {
 	Action           string            `json:"action"`
 	Input            string            `json:"input"`
+	Manager          string            `json:"manager,omitempty"`
+	Name             string            `json:"name,omitempty"`
 	ReleaseTag       string            `json:"release_tag"`
 	AdvisoryPackages []AdvisoryPackage `json:"advisory_packages,omitempty"`
+}
+
+// Managed reports whether the version stands in the file of a version manager
+// and not in the input of an action.
+func (t ToolInput) Managed() bool {
+	return t.Manager != ""
+}
+
+// LockedArtifact is what a lock file says about the file of a tool for one
+// platform: its address, the address of the same file at GitHub's API if there
+// is one, and its checksum with the algorithm in front.
+type LockedArtifact struct {
+	Platform string `json:"platform"`
+	URL      string `json:"url"`
+	APIURL   string `json:"api_url,omitempty"`
+	Checksum string `json:"checksum"`
 }
 
 // AdvisoryPackage is a package as GitHub's global advisory database names it.

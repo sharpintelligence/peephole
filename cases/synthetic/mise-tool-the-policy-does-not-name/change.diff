@@ -1,0 +1,49 @@
+diff --git a/mise.lock b/mise.lock
+index 5508d2d..a0f8140 100644
+--- a/mise.lock
++++ b/mise.lock
+@@ -3,24 +3,24 @@
+ lockfile_version = 3
+ 
+ [[tools.awl]]
+-version = "1.0.3"
++version = "1.0.4"
+ backend = "github:acme-example/awl"
+-specifiers = ["1.0.3"]
++specifiers = ["1.0.4"]
+ 
+ [tools.awl."platforms.linux-arm64"]
+-checksum = "sha256:f433ae914e0e32eb4e6ee704cdc419da92adb9f64d44d14b1bd9a4a1821a69b6"
+-url = "https://github.com/acme-example/awl/releases/download/v1.0.3/awl-1.0.3-linux-arm64.tar.gz"
+-url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/2856303835"
++checksum = "sha256:7854097ab03d9d442bd2f3f4d92a3ca14fb511db518ec2d41472853abf0c9eee"
++url = "https://github.com/acme-example/awl/releases/download/v1.0.4/awl-1.0.4-linux-arm64.tar.gz"
++url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/4267291504"
+ 
+ [tools.awl."platforms.linux-x64"]
+-checksum = "sha256:7cb118be73d7afd611ae2ad6230cf77ddcf186e9e453c702bcdec5e07d7f1063"
+-url = "https://github.com/acme-example/awl/releases/download/v1.0.3/awl-1.0.3-linux-x64.tar.gz"
+-url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/3065474401"
++checksum = "sha256:b83433c57c0d667862e32a228becf17ba0e9c9ad694cd901adfd4c282d04b734"
++url = "https://github.com/acme-example/awl/releases/download/v1.0.4/awl-1.0.4-linux-x64.tar.gz"
++url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/1401984086"
+ 
+ [tools.awl."platforms.macos-arm64"]
+-checksum = "sha256:dd8ea19ba5b43b052d26410a841cb7c47e3c7ea14102d1942bfe4aa09faa51b3"
+-url = "https://github.com/acme-example/awl/releases/download/v1.0.3/awl-1.0.3-macos-arm64.tar.gz"
+-url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/3328368201"
++checksum = "sha256:9cbbccd6f2428a1cfb76f2b51c92c18523498c21369fa44f53742d1b2549a891"
++url = "https://github.com/acme-example/awl/releases/download/v1.0.4/awl-1.0.4-macos-arm64.tar.gz"
++url_api = "https://api.github.com/repos/acme-example/awl/releases/assets/2449789410"
+ 
+ [[tools.loom]]
+ version = "2.4.0"
+diff --git a/mise.toml b/mise.toml
+index 732cd55..fce1619 100644
+--- a/mise.toml
++++ b/mise.toml
+@@ -1,3 +1,3 @@
+ [tools]
+-awl = "1.0.3"
++awl = "1.0.4"
+ loom = "2.4.0"

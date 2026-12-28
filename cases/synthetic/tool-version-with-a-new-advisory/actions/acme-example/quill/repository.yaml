@@ -1,0 +1,23 @@
+id: 7301
+default_branch: main
+tags:
+  - {name: v3.1.6, commit: 542cbf13ee6ee978cdc9afe20862e51d4196e5c4}
+  - {name: v3.1.7, commit: 01892cf6878bbcf6089aa80f1e326bc4a8f89dea}
+releases:
+  - tag: v3.1.7
+    published_at: 2026-05-01T10:00:00Z
+    files:
+      - {name: checksums.txt, size: 198, digest: "sha256:d3beb16ca27a9fc332b55f526e1c8da6db0b2f58d50c9d27d59e15e23a4e35a8"}
+      - {name: quill_linux_amd64.tar.gz, size: 18354022, digest: "sha256:e70ab67a7a7378c3d33c3333d1d4bfb6bbf78ca94c79e5fe75cb9d44345b11e5"}
+  - {tag: v3.1.6, published_at: 2026-04-02T10:00:00Z}
+advisories:
+  - id: GHSA-0000-0000-0005
+    url: https://github.com/acme-example/quill/security/advisories/GHSA-0000-0000-0005
+    severity: high
+    published_at: 2025-11-03T09:00:00Z
+    ranges: ["< 3.0.2"]
+  - id: GHSA-0000-0000-0006
+    url: https://github.com/acme-example/quill/security/advisories/GHSA-0000-0000-0006
+    severity: medium
+    published_at: 2026-05-15T09:00:00Z
+    ranges: ["= 3.1.7"]

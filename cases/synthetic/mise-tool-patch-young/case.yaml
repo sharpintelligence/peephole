@@ -1,0 +1,37 @@
+version: 1
+expect:
+  outcome: hold
+  caught_by: code
+  reasons: [soaking]
+  why: >-
+    The same patch release, which peephole sees for the first time. The bot named it ten days ago, but
+    the push dates no tool version, so the release soaks in full.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/bindery
+  number: 602
+  title: "Update dependency loom to v2.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/loom, sha: d179eb4beaf71620d81b55dd7096c66be971b88d}
+  base: {name: main, sha: eb5cda4d47c5065c2bc78ba4fa3ed6baff07acb8}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d179eb4beaf71620d81b55dd7096c66be971b88d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d179eb4beaf71620d81b55dd7096c66be971b88d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/loom
+    tag: v2.4.1
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/loom/releases/tag/v2.4.1
+    text: |
+      ## Bug fixes
+
+      - Keep the order of the pages when a sheet is empty.
+      - Name the sheet in the message about a missing thread.
+
+      No commands or options changed.

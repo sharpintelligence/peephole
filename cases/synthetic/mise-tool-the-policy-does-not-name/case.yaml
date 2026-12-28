@@ -1,0 +1,25 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [no-update, unexpected-change]
+  why: >-
+    An ordinary patch release of a tool that mise_tools of the policy does not list. Nobody said which
+    repository releases it, so no repository is asked.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/bindery
+  number: 605
+  title: "Update dependency awl to v1.0.4"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/awl, sha: d179eb4beaf71620d81b55dd7096c66be971b88d}
+  base: {name: main, sha: eb5cda4d47c5065c2bc78ba4fa3ed6baff07acb8}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: d179eb4beaf71620d81b55dd7096c66be971b88d, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: d179eb4beaf71620d81b55dd7096c66be971b88d, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []

@@ -118,7 +118,7 @@ Every peephole that meets this logs the `ERROR` record once for each key since i
 | Found when | The database signed a tree that does not contain the saved one | The database answers for the saved state with hashes that do not belong to it, and there is no signed tree that proves another history |
 | `kind` in the log | `a log that does not continue the one seen before` | `a saved state that the log no longer serves, without a proof` |
 | Contains | Both signed trees, and the hashes that show that one does not continue the other, in `proof` | The saved state, and the tree served now if the key signed it, in `evidence` |
-| Holds | Every Go update on every replica until you set the key aside, even if the database serves the first log again. The database is not asked meanwhile. The record has `seen_at`, the time the proof was saved, if it was there before | Go updates only while the database answers like that. The saved marker is a note for you |
+| Holds | Every Go update on every replica until you set the key aside, even if the database serves the first log again. The database is not asked with that key meanwhile. The record has `seen_at`, the time the proof was saved, if it was there before | Go updates only while the database answers like that. The saved marker is a note for you |
 
 A marker does not hold by itself because it is not signed: anything between peephole and the database can cause one, such as a broken cache.
 

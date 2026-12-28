@@ -35,19 +35,18 @@ func TestHeldHeadIsReplacedOnlyByWhoKnowsIt(t *testing.T) {
 	}
 }
 
-func TestHeldProofIsTheFirstOne(t *testing.T) {
+func TestHeldRecordIsTheFirstProof(t *testing.T) {
 	t.Parallel()
 
-	held := &heldHeads{proofs: map[string]heldProof{}}
+	held := &heldHeads{forks: map[string]heldFork{}}
 	for _, step := range []struct {
 		kind, evidence string
-		found          bool
 		want           string
-	}{{markerOfFork, "marked", false, ""}, {proofOfFork, "proven", true, "proven"}, {proofOfFork, "proven again", true, "proven"}} {
+	}{{markerOfFork, "marked", "marker marked"}, {markerOfFork, "marked again", "marker marked"}, {proofOfFork, "proven", "proof proven"}, {proofOfFork, "proven again", "proof proven"}, {markerOfFork, "marked late", "proof proven"}} {
 		saveErr := held.SaveLogFork(t.Context(), "key", step.kind, nil, step.evidence)
-		evidence, seenAt, found, err := held.LogFork(t.Context(), "key")
-		if saveErr != nil || err != nil || found != step.found || evidence != step.want || seenAt.IsZero() == step.found {
-			t.Errorf("after the %s %q: %q of %v, found %t, errors %v and %v", step.kind, step.evidence, evidence, seenAt, found, saveErr, err)
+		kind, evidence, seenAt, found, err := held.LogFork(t.Context(), "key")
+		if saveErr != nil || err != nil || !found || kind+" "+evidence != step.want || seenAt.IsZero() {
+			t.Errorf("after the %s %q: %s %q of %v, found %t, errors %v and %v", step.kind, step.evidence, kind, evidence, seenAt, found, saveErr, err)
 		}
 	}
 }

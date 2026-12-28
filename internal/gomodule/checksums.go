@@ -44,22 +44,24 @@ type fetcher func(ctx context.Context, address string, limit int) ([]byte, error
 // key, so that a rewritten log is noticed also after a restart. SaveLogHead
 // reports false if the state is no longer the old one. SaveLogFork keeps the
 // first record of each kind, "proof" or "marker", with the state that was
-// saved at that moment. LogFork returns the proof only.
+// saved at that moment. LogFork returns the proof, or the marker if there is
+// no proof.
 type LogHeads interface {
 	LogHead(ctx context.Context, verifier string) ([]byte, error)
 	SaveLogHead(ctx context.Context, verifier string, old, next []byte) (saved bool, err error)
-	LogFork(ctx context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error)
+	LogFork(ctx context.Context, verifier string) (kind, evidence string, seenAt time.Time, found bool, err error)
 	SaveLogFork(ctx context.Context, verifier, kind string, head []byte, evidence string) error
 }
 
-// heldHeads keeps the states and proofs in memory only.
+// heldHeads keeps the states and records in memory only.
 type heldHeads struct {
-	mutex  sync.Mutex
-	heads  map[string][]byte
-	proofs map[string]heldProof
+	mutex sync.Mutex
+	heads map[string][]byte
+	forks map[string]heldFork
 }
 
-type heldProof struct {
+type heldFork struct {
+	kind     string
 	evidence string
 	seenAt   time.Time
 }
@@ -80,18 +82,18 @@ func (h *heldHeads) SaveLogHead(_ context.Context, verifier string, old, next []
 	return true, nil
 }
 
-func (h *heldHeads) LogFork(_ context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error) {
+func (h *heldHeads) LogFork(_ context.Context, verifier string) (kind, evidence string, seenAt time.Time, found bool, err error) {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
-	proof, found := h.proofs[verifier]
-	return proof.evidence, proof.seenAt, found, nil
+	fork, found := h.forks[verifier]
+	return fork.kind, fork.evidence, fork.seenAt, found, nil
 }
 
 func (h *heldHeads) SaveLogFork(_ context.Context, verifier, kind string, _ []byte, evidence string) error {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
-	if _, found := h.proofs[verifier]; !found && kind == proofOfFork {
-		h.proofs[verifier] = heldProof{evidence: evidence, seenAt: time.Now()}
+	if fork, found := h.forks[verifier]; !found || fork.kind != proofOfFork && kind == proofOfFork {
+		h.forks[verifier] = heldFork{kind: kind, evidence: evidence, seenAt: time.Now()}
 	}
 	return nil
 }
@@ -164,7 +166,7 @@ func (l *verifiedLog) name() string {
 
 func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads, logger *slog.Logger) *checksumDatabase {
 	if heads == nil {
-		heads = &heldHeads{heads: map[string][]byte{}, proofs: map[string]heldProof{}}
+		heads = &heldHeads{heads: map[string][]byte{}, forks: map[string]heldFork{}}
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -236,23 +238,18 @@ func joined(failures []keyFailure) error {
 
 func (d *checksumDatabase) lookup(ctx context.Context, log *verifiedLog, version module.Version) (Hashes, error) {
 	session := &checksumSession{verifiedLog: log, database: d, context: ctx, version: version}
-	if err := session.checkFork(); err != nil {
+	held, proven, err := session.checkFork()
+	if err != nil {
 		return Hashes{}, err
 	}
-	found, err := session.ask()
-	switch {
-	case session.contradicted:
-		return Hashes{}, session.contradiction()
-	case session.missing:
-		return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, version)
-	case err == nil:
-		return found, nil
+	if proven {
+		return Hashes{}, held
 	}
-	err = fmt.Errorf("checksum database: %w", err)
-	if session.unanswered.Load() || len(session.head) == 0 {
-		return Hashes{}, err
+	found, err := session.lookup()
+	if held != nil && !errors.Is(err, ErrMisbehaving) {
+		return Hashes{}, held
 	}
-	return Hashes{}, session.examine(err)
+	return found, err
 }
 
 // checksumSession serves one lookup. The client remembers failures for as
@@ -269,6 +266,23 @@ type checksumSession struct {
 	contradicted bool
 	unlogged     bool
 	proof        string
+}
+
+func (s *checksumSession) lookup() (Hashes, error) {
+	found, err := s.ask()
+	switch {
+	case s.contradicted:
+		return Hashes{}, s.contradiction()
+	case s.missing:
+		return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, s.version)
+	case err == nil:
+		return found, nil
+	}
+	err = fmt.Errorf("checksum database: %w", err)
+	if s.unanswered.Load() || len(s.head) == 0 {
+		return Hashes{}, err
+	}
+	return Hashes{}, s.examine(err)
 }
 
 func (s *checksumSession) ask() (Hashes, error) {

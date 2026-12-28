@@ -118,9 +118,11 @@ Every peephole that meets this logs the `ERROR` record once for each key since i
 | Found when | The database signed a tree that does not contain the saved one | The database answers for the saved state with hashes that do not belong to it, and there is no signed tree that proves another history |
 | `kind` in the log | `a log that does not continue the one seen before` | `a saved state that the log no longer serves, without a proof` |
 | Contains | Both signed trees, and the hashes that show that one does not continue the other, in `proof` | The saved state, and the tree served now if the key signed it, in `evidence` |
-| Holds | Every Go update on every replica until you set the key aside, even if the database serves the first log again. The database is not asked with that key meanwhile. The record has `seen_at`, the time the proof was saved, if it was there before | Go updates only while the database answers like that. The saved marker is a note for you |
+| Holds | Every Go update on every replica until you set the key aside, even if the database serves the first log again. The database is not asked with that key meanwhile | The same, but the database is still asked, because it can yet give the proof |
 
-A marker does not hold by itself because it is not signed: anything between peephole and the database can cause one, such as a broken cache.
+If the proof or marker was saved before, the log record has `seen_at`, the time it was saved.
+
+A marker is not signed: anything between peephole and the database can cause one, such as a broken cache. It holds all the same, also after the cause is gone, because peephole cannot tell a broken cache from another log.
 
 Two cases show less than there is:
 
@@ -129,7 +131,7 @@ Two cases show less than there is:
 
 So do not rely on the `ERROR` record alone: also watch for Go updates that are all held with the same warning at every poll.
 
-With a proof the updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the rows to get updates moving.** They are the only evidence, and without them peephole believes whatever the database says next.
+With a proof or a marker the updates wait until you act, and [need a person after a day](architecture.md#when-something-keeps-failing), because peephole never replaces the saved state itself. **Do not delete the rows to get updates moving.** They are the only evidence, and without them peephole believes whatever the database says next.
 
 1. Keep what was found. This prints the saved states, the proofs and the markers, and changes nothing:
 
@@ -139,16 +141,16 @@ With a proof the updates wait until you act, and [need a person after a day](arc
 
    Characters that a terminal could obey are printed as escapes, such as `\x1b`.
 
-2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine. For a marker, look for a cache or proxy between peephole and the checksum database.
+2. Rule out a cause of your own. The saved state is from another log if the database was restored from a backup of another installation, or if peephole ran against a test database before. A backup of the same installation is only older, which is fine. For a marker, look for a cache or proxy between peephole and the checksum database, and repair it before you go on.
 3. Compare with a go command you trust on another machine and network. `go mod download` of any module makes it check the log, and `$(go env GOPATH)/pkg/sumdb/sum.golang.org/latest` then holds the signed state it accepted. If the go command reports a security error as well, the public log has forked.
 4. If the public log has forked, report the proof to the [Go security team](https://go.dev/doc/security/policy) and leave Go updates held. Merge what you need yourself, after checking it by other means.
-5. Only when the cause is explained and the saved state is known to be the wrong one, stop every replica and set the key aside, as `show` prints it:
+5. Only when the cause is explained, and the saved state is known to be the wrong one or the cause of a marker is gone, stop every replica and set the key aside, as `show` prints it:
 
    ```sh
    peephole checksum-log set-aside --config config.yaml sum.golang.org+033de0ae
    ```
 
-   Repeat it for each key that `show` lists with the wrong state. Then start peephole again. The command cannot tell whether a replica still runs. One that does can save the old state again from its memory, and the next answer of the database is then a new proof against it: every Go update is held again, and you have to stop every replica and set the key aside once more.
+   Repeat it for each key that `show` lists with the wrong state or with a marker. Then start peephole again. The command cannot tell whether a replica still runs. One that does can save the old state again from its memory, and the next answer of the database is then a new proof against it: every Go update is held again, and you have to stop every replica and set the key aside once more.
 
 Setting a key aside renames its saved state, proof and marker to the key followed by ` set aside ` and the time. Nothing is deleted, and `show` still prints them. It makes peephole trust the next answer of the database without anything to compare it with, as it did at its first start. Whoever controlled the answers at that moment could show it a log of their own. That is why this step needs a known cause and is not a way to end a hold.
 

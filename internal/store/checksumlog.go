@@ -60,17 +60,17 @@ func (s *Store) SaveLogHead(ctx context.Context, verifier string, old, next []by
 	return result.RowsAffected() == 1, nil
 }
 
-// LogFork returns the proof that the checksum log of a key has another
-// history, if one was saved. A marker is not a proof.
-func (s *Store) LogFork(ctx context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT evidence, seen_at FROM checksum_log_forks WHERE verifier = $1 AND kind = 'proof'`, verifier).Scan(&evidence, &seenAt)
+// LogFork returns the record that the checksum log of a key does not continue
+// the saved state, if there is one: the proof, or the marker without a proof.
+func (s *Store) LogFork(ctx context.Context, verifier string) (kind, evidence string, seenAt time.Time, found bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT kind, evidence, seen_at FROM checksum_log_forks WHERE verifier = $1 ORDER BY kind = 'proof' DESC LIMIT 1`, verifier).Scan(&kind, &evidence, &seenAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", time.Time{}, false, nil
+		return "", "", time.Time{}, false, nil
 	}
 	if err != nil {
-		return "", time.Time{}, false, fmt.Errorf("read proof of another checksum log: %w", err)
+		return "", "", time.Time{}, false, fmt.Errorf("read record of another checksum log: %w", err)
 	}
-	return evidence, seenAt, true, nil
+	return kind, evidence, seenAt, true, nil
 }
 
 const saveLogFork = `

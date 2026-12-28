@@ -24,19 +24,25 @@ const (
 
 var errNoProof = errors.New("the two trees do not prove another history")
 
-// checkFork fails if a proof of another history was saved, whatever the
-// database says now: a key that signed two histories stays that way.
-func (s *checksumSession) checkFork() error {
-	proof, seenAt, found, err := s.database.heads.LogFork(s.context, s.name())
+// checkFork returns why a saved record holds every version, whatever the
+// database says now. With a proof nothing the database says counts. A marker
+// holds as well, but the database is still asked, because it can yet give the
+// proof.
+func (s *checksumSession) checkFork() (held error, proven bool, err error) {
+	kind, evidence, seenAt, found, err := s.database.heads.LogFork(s.context, s.name())
 	if err != nil {
-		return fmt.Errorf("checksum database: %w", err)
+		return nil, false, fmt.Errorf("checksum database: %w", err)
 	}
 	if !found {
-		return nil
+		return nil, false, nil
 	}
 	since := seenAt.UTC().Format(time.RFC3339)
-	s.report(otherHistory, "proof", proof, "seen_at", since)
-	return s.misbehaves("a proof that its log has another history was saved on " + since + ", 'peephole checksum-log show' prints it")
+	if kind == proofOfFork {
+		s.report(otherHistory, "proof", evidence, "seen_at", since)
+		return s.misbehaves("a proof that its log has another history was saved on " + since + ", 'peephole checksum-log show' prints it"), true, nil
+	}
+	s.report(unprovenHistory, "evidence", evidence, "seen_at", since)
+	return s.misbehaves("a marker that it did not serve the saved state was saved on " + since + ", 'peephole checksum-log show' prints it"), false, nil
 }
 
 func (s *checksumSession) saveFork(kind, evidence string, established error) error {

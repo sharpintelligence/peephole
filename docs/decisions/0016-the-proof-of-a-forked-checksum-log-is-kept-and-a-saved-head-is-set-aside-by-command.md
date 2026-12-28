@@ -19,11 +19,11 @@ The saved head is never replaced or set aside by peephole itself.
 
 **A proof is stored and holds.** When the log of a key has another history, the proof is stored in the table `checksum_log_forks`, the first one for each key: both signed trees, and the hashes that show that one does not continue the other. A process whose client library cannot give the proof derives it by comparison. It opens the saved head and the tree served now with the key, computes from hashes that are checked against the served tree what that tree has at the saved size, and stores a proof only if that differs from the saved hash and the consistency proof passes the check of the same library. Every process reads the stored proof before it asks the database anything. While there is one, every Go update is held on every replica, also if the database serves the first log again.
 
-**A marker is evidence and does not hold.** If the database answers every request but its hashes for the saved head do not belong to it, and no proof can be made, a marker is stored, the first one for each key. It has the saved head, the served tree if the key signed it, and fixed words, but nothing that was not signed. The process that finds this holds the update, as every process does that finds it. Once the database serves the saved head again, updates go on, and the marker stays as a note.
+**A marker is stored and holds too.** If the database answers every request but its hashes for the saved head do not belong to it, and no proof can be made, a marker is stored, the first one for each key. It has the saved head, the served tree if the key signed it, and fixed words, but nothing that was not signed. Every process reads it and holds every Go update as with a proof, also once the database serves the saved head again. Unlike with a proof, the database is still asked, so that a proof can follow.
 
 **A request that fails establishes nothing.** The update is held and nothing is stored.
 
-**A person sets a key aside with a command.** `peephole checksum-log show` prints the saved heads, proofs and markers. `peephole checksum-log set-aside <key>` takes one key, written as `show` prints it, and renames its head, proof and marker together to `<key> set aside <time>`. It deletes nothing. The next tree of the database is then trusted as the first one was. There is no other way to end the hold of a proof.
+**A person sets a key aside with a command.** `peephole checksum-log show` prints the saved heads, proofs and markers. `peephole checksum-log set-aside <key>` takes one key, written as `show` prints it, and renames its head, proof and marker together to `<key> set aside <time>`. It deletes nothing. The next tree of the database is then trusted as the first one was. There is no other way to end the hold of a proof or a marker.
 
 ## Options considered
 
@@ -55,7 +55,7 @@ Cons:
 - After a restart, which is when most forks would be met, there is nothing that could be shown to anyone else.
 - Deciding when to write a marker needs most of the same comparison.
 
-### D. Derive the proof by comparing the signed trees, and let only a proof hold (chosen)
+### D. Derive the proof by comparing the signed trees, and let only a proof hold
 
 Pros:
 - Every process can give the proof, and it is the text the go command itself prints.
@@ -67,13 +67,14 @@ Cons:
 - A served tree smaller than the saved one gives no proof, so that case has a marker at most.
 - A marker does not keep updates held once the database answers correctly again.
 
-### E. Let a marker hold like a proof
+### E. Derive the proof as in D, and let a marker hold like a proof (chosen)
 
 Pros:
 - One rule for both kinds, and no fork without a proof is forgotten.
+- A replica that does not meet the inconsistency itself holds and logs it as well.
 
 Cons:
-- One wrong answer of a cache would hold every Go update for good, and the only way out would be to set the trust anchor aside. Operators would learn to do that as routine, and it is the one step that gives up security.
+- One wrong answer of a cache holds every Go update until a person acts, and the only way out is to set the trust anchor aside. Operators could learn to do that as routine, and it is the one step that gives up security.
 
 ### F. Replace the saved head automatically, after a time or once both keys agree
 
@@ -93,16 +94,16 @@ Cons:
 - Hand-written SQL can delete the evidence or miss a table.
 - Resetting both anchors would be the easiest thing to do, also when only one key is affected.
 
-Option D was chosen, with a command that takes one key. A stored proof makes the fork visible and lasting on every replica, and limiting the lasting hold to what the key signed keeps a network fault from forcing a reset of the anchor. The extra requests occur only after a failure.
+Option E was chosen, with a command that takes one key. A stored record makes the inconsistency visible and lasting on every replica. peephole cannot tell a broken cache from a log whose fork it cannot prove, so a person decides, although a network fault can then force a reset of the anchor. The documentation asks for the cause first. The extra requests occur only after a failure, or while a marker holds.
 
 ## Consequences
 
 An alert on one message works on every replica and after a restart, and the proof can be handed to others long after the database has stopped serving it.
 
-A key that signed two histories holds every Go update until a person acts, even if the cause was a database restored from another installation. That is meant to be noticed.
+A key that signed two histories holds every Go update until a person acts, even if the cause was a database restored from another installation. So does a marker, even if the cause was a cache that has been repaired. That is meant to be noticed.
 
 After a key is set aside, the next answer is trusted without anything to compare it with. The command cannot tell whether the cause is known, and it does not check that the replicas are stopped; the documentation asks for both. A proof or marker is not stored for a key without a saved head, so a replica that found one just before does not bring the hold back. A replica that keeps running can still save the old head again from its memory, and then the updates are held again.
 
 A shorter rewritten log can look like an outage: if the database says that a part of the saved log is missing, nothing is stored and updates are only held. Only the first marker of a key is kept, so a later one with another cause is in the log of the process alone.
 
-The table, the names in it and the command are part of what an installation relies on. A build that does not know the table stops when it meets the migration, so it cannot ignore a proof.
+The table, the names in it and the command are part of what an installation relies on. A build that does not know the table stops when it meets the migration, so it cannot ignore a proof or a marker.

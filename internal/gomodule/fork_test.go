@@ -62,9 +62,12 @@ func (s *savedHeads) fork(verifier, kind string) (savedFork, bool) {
 	return s.forks[index], true
 }
 
-func (s *savedHeads) LogFork(_ context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error) {
+func (s *savedHeads) LogFork(_ context.Context, verifier string) (kind, evidence string, seenAt time.Time, found bool, err error) {
 	fork, found := s.fork(verifier, "proof")
-	return fork.evidence, savedAt, found, s.readForkFailure
+	if !found {
+		fork, found = s.fork(verifier, "marker")
+	}
+	return fork.kind, fork.evidence, savedAt, found, s.readForkFailure
 }
 
 func (s *savedHeads) SaveLogFork(_ context.Context, verifier, kind string, head []byte, evidence string) error {
@@ -503,11 +506,29 @@ func TestMarkerWithoutAProof(t *testing.T) {
 			}
 			scene.restore()
 			marked := slices.Clone(scene.heads.forks)
-			if _, err := scene.process().Hashes(t.Context(), parseVersion(askedFor)); err != nil {
-				t.Errorf("a marker holds although the database serves the saved state again: %v", err)
+			scene.log.Reset()
+			restarted := scene.process()
+			for _, version := range []string{askedFor, firstRecords[0], "example.com/absent v1.0.0"} {
+				if err := refuses(t, restarted, version); !errors.Is(err, gomodule.ErrMisbehaving) || errors.Is(err, gomodule.ErrMissing) || !strings.Contains(err.Error(), "2026-01-31T10:00:00Z") || !strings.Contains(err.Error(), "checksum-log show") {
+					t.Errorf("%s with a marker: %v", version, err)
+				}
+			}
+			records = logged(t, &scene.log)
+			if len(records) != len(marked) {
+				t.Fatalf("another process logged %q", records)
+			}
+			for index, record := range records {
+				if record["level"] != "ERROR" || record["msg"] != gomodule.ErrMisbehaving.Error() || !strings.Contains(record["kind"], "without a proof") || record["evidence"] != marked[index].evidence || record["seen_at"] != "2026-01-31T10:00:00Z" {
+					t.Errorf("another process logged %q", record)
+				}
 			}
 			if !slices.Equal(scene.heads.forks, marked) {
 				t.Errorf("the marker is now %q", scene.heads.forks)
+			}
+			clear(scene.heads.heads)
+			scene.heads.forks = nil
+			if _, err := scene.process().Hashes(t.Context(), parseVersion(askedFor)); err != nil {
+				t.Errorf("both keys are set aside: %v", err)
 			}
 		})
 	}

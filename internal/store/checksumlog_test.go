@@ -60,17 +60,17 @@ func TestFirstRecordOfAForkStays(t *testing.T) {
 		}
 	}
 	save("marker", "head", "marked")
-	if evidence, _, found, err := database.LogFork(t.Context(), verifier); err != nil || found {
-		t.Errorf("a marker counts as a proof: %q, error %v", evidence, err)
+	if kind, evidence, _, found, err := database.LogFork(t.Context(), verifier); err != nil || !found || kind != "marker" || evidence != "marked" {
+		t.Errorf("%s %q, found %t, error %v", kind, evidence, found, err)
 	}
 	save("proof", "head", "proven")
 	save("proof", "later", "proven again")
 	save("marker", "later", "marked again")
-	evidence, seenAt, found, err := database.LogFork(t.Context(), verifier)
-	if err != nil || !found || evidence != "proven" || time.Since(seenAt).Abs() > time.Hour {
-		t.Errorf("proof %q of %v, found %t, error %v", evidence, seenAt, found, err)
+	kind, evidence, seenAt, found, err := database.LogFork(t.Context(), verifier)
+	if err != nil || !found || kind != "proof" || evidence != "proven" || time.Since(seenAt).Abs() > time.Hour {
+		t.Errorf("%s %q of %v, found %t, error %v", kind, evidence, seenAt, found, err)
 	}
-	if _, _, found, err := database.LogFork(t.Context(), "another key"); err != nil || found {
+	if _, _, _, found, err := database.LogFork(t.Context(), "another key"); err != nil || found {
 		t.Errorf("another key has a proof: %t, error %v", found, err)
 	}
 	forks, err := database.LogForks(t.Context())
@@ -113,10 +113,10 @@ func TestLogHeadThatIsSetAside(t *testing.T) {
 	if head, err := database.LogHead(ctx, verifier); err != nil || len(head) != 0 {
 		t.Errorf("head %q after it was set aside, error %v", head, err)
 	}
-	if _, _, found, err := database.LogFork(ctx, verifier); err != nil || found {
+	if _, _, _, found, err := database.LogFork(ctx, verifier); err != nil || found {
 		t.Errorf("the proof still holds after it was set aside: %t, error %v", found, err)
 	}
-	if evidence, _, found, err := database.LogFork(ctx, other); err != nil || !found || evidence != "proof of other" {
+	if _, evidence, _, found, err := database.LogFork(ctx, other); err != nil || !found || evidence != "proof of other" {
 		t.Errorf("the proof of the other key is gone: %q, error %v", evidence, err)
 	}
 	for _, unknown := range []string{verifier, aside, "unknown", ""} {
@@ -203,7 +203,7 @@ func TestRecordOfAStateThatIsNoLongerSaved(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, _, found, err := database.LogFork(ctx, "key"); err != nil || found != test.saved {
+			if _, _, _, found, err := database.LogFork(ctx, "key"); err != nil || found != test.saved {
 				t.Errorf("the proof holds: %t, error %v", found, err)
 			}
 			if forks, err := database.LogForks(ctx); err != nil || len(forks) > 0 != test.saved {
@@ -244,7 +244,7 @@ func TestRecordWhileAKeyIsSetAside(t *testing.T) {
 	if err := <-saved; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, found, err := database.LogFork(ctx, "key"); err != nil || found {
+	if _, _, _, found, err := database.LogFork(ctx, "key"); err != nil || found {
 		t.Errorf("the proof holds after the key was set aside: %t, error %v", found, err)
 	}
 }
@@ -255,7 +255,7 @@ func TestChecksumLogOfAClosedDatabase(t *testing.T) {
 	database, ctx := storetest.Open(t), t.Context()
 	database.Close()
 	for name, use := range map[string]func() error{
-		"read proof":   func() error { _, _, _, err := database.LogFork(ctx, "key"); return err },
+		"read proof":   func() error { _, _, _, _, err := database.LogFork(ctx, "key"); return err },
 		"save record":  func() error { return database.SaveLogFork(ctx, "key", "proof", []byte("head"), "x") },
 		"list states":  func() error { _, err := database.LogHeads(ctx); return err },
 		"list records": func() error { _, err := database.LogForks(ctx); return err },

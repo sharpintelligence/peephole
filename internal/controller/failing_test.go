@@ -217,14 +217,14 @@ func TestAnUnreachableRegistryNeedsAPersonAndRestartsNoSoak(t *testing.T) {
 	for _, step := range []struct {
 		after   time.Duration
 		outcome policy.Outcome
-	}{{time.Minute, policy.Hold}, {24 * time.Hour, policy.Hold}, {time.Minute, policy.NeedsPerson}} {
+	}{{time.Minute, policy.Hold}, {23 * time.Hour, policy.Hold}, {2 * time.Hour, policy.NeedsPerson}} {
 		if got, err := story.pollAfter(step.after); err != nil || got.outcome != step.outcome || !strings.Contains(got.codes, "registry-unreachable") {
 			t.Errorf("after %s: %+v, %v", story.passed, got, err)
 		}
 	}
 	served.CheckedAt = f.options.Now()
 	f.releases.release, f.releases.err = served, nil
-	if got, err := story.pollAfter(0); err != nil || got.outcome != policy.Merge {
+	if got, err := story.pollAfter(0); err != nil || got.codeOutcome != policy.Merge {
 		t.Errorf("after the registry answered: %+v, %v", got, err)
 	}
 }
@@ -263,14 +263,14 @@ func TestAnExaminationThatNeverEndsInADecisionReachesAPerson(t *testing.T) {
 	f := newFixture(t)
 	f.gitHub.failures["reread"] = errors.New("read https://downloads.example/a?signature=secret: down")
 	story := f.later(t)
-	for _, duration := range []time.Duration{0, 24 * time.Hour} {
+	for _, duration := range []time.Duration{0, 23 * time.Hour} {
 		story.passed += duration
 		if err := controller.New(f.options).Poll(t.Context()); err == nil || len(f.decisions(t)) != 0 {
 			t.Fatalf("after %s: %v, %+v", story.passed, err, f.decisions(t))
 		}
 	}
-	for range 2 {
-		if got, err := story.pollAfter(time.Minute); err == nil || got.outcome != policy.NeedsPerson || got.codes != lasting || len(f.decisions(t)) != 1 {
+	for _, duration := range []time.Duration{2 * time.Hour, time.Minute} {
+		if got, err := story.pollAfter(duration); err == nil || got.outcome != policy.NeedsPerson || got.codes != lasting || len(f.decisions(t)) != 1 {
 			t.Errorf("after %s: %+v, %v", story.passed, got, err)
 		}
 	}

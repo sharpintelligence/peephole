@@ -22,6 +22,11 @@ release_sources:
   - {image: ghcr.io/acme-example/quarry, repository: acme-example/quarry, image_tag: "v{version}-alpine*", release_tag: "v{version}"}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}
+package_sources:
+  - {package: acme-example-brace, repository: acme-example/brace, release_tag: "{version}"}
+  - {package: acme-example-glob, repository: acme-example/glob}
+  - {package: acme-example-match, repository: acme-example/match}
+  - {package: Acme.Example_Spelt, repository: acme-example/spelt}
 rules:
   - name: everyday updates
     repositories: [acme/shop]

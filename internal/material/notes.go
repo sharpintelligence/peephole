@@ -36,7 +36,6 @@ const (
 	tagsTooMany    = "the source repository has too many tags to find every release"
 	notesCut       = "the notes of a release are cut"
 	notesEmpty     = "a release has no notes"
-	packageNotes   = "release notes of a package from pypi.org are not collected yet, so no reviewer can be asked about it"
 
 	toolUnlisted   = "the policy no longer names the repository that releases a tool"
 	toolPrivate    = "the repository that releases a tool is not public"
@@ -65,15 +64,18 @@ func (d *Desk) SourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	return d.sourceOf(update)
 }
 
-// gapWording is how the gaps of one kind of update are worded.
-type gapWording struct{ unknown, private, unreadable string }
+// gapWording is how the gaps of one kind of update are worded. Only a kind
+// whose releases are read from github.com alone has a text for otherGitHub, and
+// only one whose repository must still have the name it was asked by has one for
+// moved.
+type gapWording struct{ unknown, otherGitHub, moved, private, unreadable string }
 
 func wordingOf(update facts.Update) gapWording {
 	if update.Datasource == facts.Go {
-		return gapWording{unknown: moduleElsewhere, private: modulePrivate, unreadable: moduleNotReleased}
+		return gapWording{unknown: moduleElsewhere, otherGitHub: moduleOtherGitHub, moved: moduleMoved, private: modulePrivate, unreadable: moduleNotReleased}
 	}
 	if update.Datasource == facts.PyPI {
-		return gapWording{unknown: packageNotes}
+		return gapWording{unknown: packageUnlisted, otherGitHub: packageOtherGitHub, moved: packageMoved, private: packagePrivate, unreadable: packageNotPlain}
 	}
 	if update.Datasource == facts.GitHubReleases {
 		return gapWording{unknown: toolUnlisted, private: toolPrivate, unreadable: toolUnreadable}
@@ -82,13 +84,14 @@ func wordingOf(update facts.Update) gapWording {
 }
 
 func (d *Desk) unknownSource(update facts.Update) string {
+	wording := wordingOf(update)
 	switch {
-	case update.Datasource == facts.Go && !d.GitHubCom:
-		return moduleOtherGitHub
+	case wording.otherGitHub != "" && !d.GitHubCom:
+		return wording.otherGitHub
 	case d.namesakeElsewhere(update):
 		return imageElsewhere
 	default:
-		return wordingOf(update).unknown
+		return wording.unknown
 	}
 }
 
@@ -104,16 +107,16 @@ func (d *Desk) namesakeElsewhere(update facts.Update) bool {
 	return named && !mapped
 }
 
-// sourceOf returns the repository of an action, or for a tool the one the
-// operator names for it, with the form of its release tags, or for a Go module
-// the one its path names on github.com and elsewhere the operator's mapping, or
-// for an image the operator's mapping, or for an image on GitHub's own registry
-// the repository with the same owner and name. What a path or an image names on
-// github.com, and any source of a module, counts only if that is the GitHub that
-// is asked. An image's labels are never used: whoever publishes the image writes
-// them, and a package of pypi.org has no source for the same reason: its
-// publisher writes the addresses of its project. A mapping to a Forgejo host is
-// not known where no such host can be read.
+// sourceOf returns the repository of an action, or for a tool or a package of
+// pypi.org the one the operator names for it, with the form of its release tags,
+// or for a Go module the one its path names on github.com and elsewhere the
+// operator's mapping, or for an image the operator's mapping, or for an image on
+// GitHub's own registry the repository with the same owner and name. What a path
+// or an image names on github.com, and any source of a module or a package,
+// counts only if that is the GitHub that is asked. An image's labels are never
+// used, because whoever publishes the image writes them, and neither are the
+// addresses pypi.org shows for a project, for the same reason. A mapping to a
+// Forgejo host is not known where no such host can be read.
 func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubActions {
 		repository := facts.ActionRepository(update.Package)
@@ -122,10 +125,13 @@ func (d *Desk) sourceOf(update facts.Update) (policy.ReleaseSource, bool) {
 	if update.Datasource == facts.GitHubReleases {
 		return d.Policy.ToolSource(update.Package)
 	}
+	if (update.Datasource == facts.Go || update.Datasource == facts.PyPI) && !d.GitHubCom {
+		return policy.ReleaseSource{}, false
+	}
+	if update.Datasource == facts.PyPI {
+		return d.Policy.PackageSource(update.Package)
+	}
 	if update.Datasource == facts.Go {
-		if !d.GitHubCom {
-			return policy.ReleaseSource{}, false
-		}
 		if source, named := moduleSource(update.Package); named {
 			return source, true
 		}
@@ -233,24 +239,25 @@ func (d *Desk) provenRebuild(ctx context.Context, repository string, source poli
 }
 
 // sourceGap says why the releases of a source must not be read, or nothing. A
-// module's repository must still have the name its path or the policy gives it,
-// so a redirect of GitHub is not followed on trust. That does not notice an old
-// name that somebody else has registered again: GitHub answers for it with
-// exactly that name. A Forgejo host that answers with a redirect is not
+// repository of a module or a package must still have the name its path or the
+// policy gives it, so a redirect of GitHub is not followed on trust. That does
+// not notice an old name that somebody else has registered again: GitHub answers
+// for it with exactly that name. A Forgejo host that answers with a redirect is not
 // followed either.
 func (d *Desk) sourceGap(ctx context.Context, repository string, update facts.Update, source policy.ReleaseSource) (string, error) {
+	wording := wordingOf(update)
 	found, err := d.upstream(repository, source).repository(ctx)
 	switch {
 	case errors.Is(err, forgejo.ErrRedirected):
 		return sourceMoved, nil
 	case errors.Is(err, github.ErrNotFound):
-		return wordingOf(update).private, nil
+		return wording.private, nil
 	case err != nil:
 		return "", err
-	case update.Datasource == facts.Go && !strings.EqualFold(found.FullName, source.Repository):
-		return moduleMoved, nil
+	case wording.moved != "" && !strings.EqualFold(found.FullName, source.Repository):
+		return wording.moved, nil
 	case !found.Public:
-		return wordingOf(update).private, nil
+		return wording.private, nil
 	}
 	return "", nil
 }
@@ -275,7 +282,7 @@ func (d *Desk) addVersionNotes(ctx context.Context, repository string, update fa
 	if !beforeKnown || !afterKnown || unfinished.MatchString(update.NewVersion) {
 		return d.addNamedRelease(ctx, repository, source, update, material)
 	}
-	upstream, err := d.releasesBetween(ctx, repository, source, before, after)
+	upstream, err := d.releasesBetween(ctx, repository, source, before, after, namesOneRelease(update))
 	if errors.Is(err, github.ErrIncomplete) {
 		miss(tagsTooMany)
 		return nil
@@ -382,8 +389,8 @@ type upstreamRange struct {
 // version after before up to after, and longer versions of after, because an
 // image tag such as 1.3 moves when there is a 1.3.1. When the version stays the
 // same, tags that add a suffix to it count as well. Tags show which releases
-// there should be.
-func (d *Desk) releasesBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string) (upstreamRange, error) {
+// there should be. An exact version never moves, so nothing longer is part of it.
+func (d *Desk) releasesBetween(ctx context.Context, repository string, source policy.ReleaseSource, before, after string, exact bool) (upstreamRange, error) {
 	var found upstreamRange
 	var suffixed []release
 	plainVersions := map[string]bool{}
@@ -403,7 +410,7 @@ func (d *Desk) releasesBetween(ctx context.Context, repository string, source po
 				plainVersions[padded(name)] = true
 			}
 			switch rebuilt := before == after && name == after; {
-			case !within(name, parsed, before, after), !plain && isPrerelease(tag):
+			case !within(name, parsed, before, after, exact), !plain && isPrerelease(tag):
 			case plain:
 				found.releases = addTag(found.releases, name, parsed, tag)
 			case rebuilt:
@@ -422,10 +429,17 @@ func (d *Desk) releasesBetween(ctx context.Context, repository string, source po
 	return found, nil
 }
 
-func within(name string, parsed version.Version, before, after string) bool {
+// namesOneRelease reports whether the version of an update is that of one
+// release for good. A tag of an image such as 1.3 can move to 1.3.1, and version
+// 1.3 of a package cannot.
+func namesOneRelease(update facts.Update) bool {
+	return update.Datasource == facts.PyPI
+}
+
+func within(name string, parsed version.Version, before, after string, exact bool) bool {
 	first, _ := version.Parse(before)
 	last, _ := version.Parse(after)
-	return name == after || strings.HasPrefix(name, after+".") || parsed.Compare(first) > 0 && parsed.Compare(last) <= 0
+	return name == after || !exact && strings.HasPrefix(name, after+".") || parsed.Compare(first) > 0 && parsed.Compare(last) <= 0
 }
 
 func addTag(releases []release, name string, parsed version.Version, tag string) []release {
@@ -470,7 +484,10 @@ func commonStart(first, second string) string {
 // content the image can have is a release: the wanted version itself or, for a
 // tag that moves, one of its longer versions.
 func (d *Desk) addReleases(ctx context.Context, repository string, source policy.ReleaseSource, update facts.Update, releases []release, wanted string, material *review.Material) (newest bool, err error) {
-	longer := slices.ContainsFunc(releases, func(candidate release) bool { return strings.HasPrefix(candidate.name, wanted+".") })
+	isLonger := func(candidate release) bool {
+		return !namesOneRelease(update) && strings.HasPrefix(candidate.name, wanted+".")
+	}
+	longer := slices.ContainsFunc(releases, isLonger)
 	for _, candidate := range releases {
 		published, err := d.upstream(repository, source).releaseOf(ctx, candidate.tags)
 		if err != nil {
@@ -483,7 +500,7 @@ func (d *Desk) addReleases(ctx context.Context, repository string, source policy
 			}
 			continue
 		}
-		newest = newest || isWanted || strings.HasPrefix(candidate.name, wanted+".")
+		newest = newest || isWanted || isLonger(candidate)
 		addNote(material, update, *published)
 	}
 	return newest, nil

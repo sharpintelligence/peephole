@@ -130,7 +130,7 @@ func (d *Desk) addMentions(ctx context.Context, material *review.Material, files
 			if canHideOldPin(name, content, snapshot.Updates) {
 				result.gaps.Miss(review.MentionsSection, mentionsMerges, name)
 			}
-			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates)
+			changed := slices.Contains(snapshot.Files, name) && !onlyHashes(name, snapshot.Updates) && !isComparedLock(name, snapshot.Updates)
 			var settings []int
 			if changed {
 				settings = settingsIn(name, content, snapshot.Updates)

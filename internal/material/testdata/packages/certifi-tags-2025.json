@@ -1,0 +1,10 @@
+[
+{"ref": "refs/tags/2025.01.31", "object": {"sha": "f50c62901a9d54140cf7908d9f5b43cae19d0144", "type": "tag"}},
+{"ref": "refs/tags/2025.04.26", "object": {"sha": "1a8160c4925d216d512b9b3779b313eae1f5aa88", "type": "tag"}},
+{"ref": "refs/tags/2025.06.15", "object": {"sha": "263da086ec925458bdc5d412804604790a6870fd", "type": "tag"}},
+{"ref": "refs/tags/2025.07.09", "object": {"sha": "464706babd2ac6a347bfdb6f22bbb00624a4c394", "type": "tag"}},
+{"ref": "refs/tags/2025.07.14", "object": {"sha": "de0b04707b231f461097e55892cf401f211a8be2", "type": "tag"}},
+{"ref": "refs/tags/2025.08.03", "object": {"sha": "383a3263971964602832bd258410a9059bc130c2", "type": "tag"}},
+{"ref": "refs/tags/2025.10.05", "object": {"sha": "de6609dee172de37f4d0f37f422a27adfeb4c7f1", "type": "tag"}},
+{"ref": "refs/tags/2025.11.12", "object": {"sha": "35571ce3f39bd9f12e29151fbf752c4e3e10310b", "type": "tag"}}
+]

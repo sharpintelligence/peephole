@@ -212,26 +212,45 @@ func TestAVersionPyPIDoesNotHaveIsAskedAboutAgain(t *testing.T) {
 	}
 }
 
-// TestALockFileUpdateIsNotOfferedForReview runs the controller with the desk
-// that collects what a reviewer reads, which has no release notes of a package.
-func TestALockFileUpdateIsNotOfferedForReview(t *testing.T) {
+// TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete runs the
+// controller with the desk that collects what a reviewer reads.
+func TestALockFileUpdateIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 	t.Parallel()
 
-	f, _ := withLock(t, lockPolicy)
-	database := f.options.Store.(*store.Store)
-	sources := &publishers{}
-	f.options.Reviews = &material.Desk{GitHub: sources, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
-	if err := controller.New(f.options).Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.latest(t); got.outcome != policy.NeedsPerson || got.codes != "review-impossible verdict-missing" || got.codeOutcome != policy.Merge {
-		t.Errorf("decision = %+v", got)
-	}
-	offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
-	if err != nil || len(offers) != 0 || len(sources.asked) != 0 {
-		t.Errorf("%d offers, %v, asked about %q", len(offers), err, sources.asked)
-	}
-	if text := f.gitHub.comments[firstComment]; !strings.Contains(text, "release notes of a package from pypi.org are not collected yet") {
-		t.Errorf("the comment does not say why: %s", text)
+	const sources = "\npackage_sources: [{package: Acme_Example.Glob, repository: acme/glob}]\n"
+	for name, test := range map[string]struct {
+		rules   string
+		release string
+		outcome policy.Outcome
+		codes   string
+		offered int
+		asked   int
+		comment string
+	}{
+		"named, with a release":    {lockPolicy + sources, "acme/glob@v3.4.1", policy.Hold, "verdict-missing", 1, 1, ""},
+		"named, without a release": {lockPolicy + sources, "acme/glob@v3.4.0", policy.NeedsPerson, "review-impossible verdict-missing", 0, 1, "no release for the new version"},
+		"not named":                {lockPolicy, "acme/glob@v3.4.1", policy.NeedsPerson, "review-impossible verdict-missing", 0, 0, "package_sources names no repository for the package"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, _ := withLock(t, test.rules)
+			database := f.options.Store.(*store.Store)
+			upstream := &publishers{releases: map[string]string{test.release: "Fixes a crash."}}
+			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
+			if err := controller.New(f.options).Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.latest(t); got.outcome != test.outcome || got.codes != test.codes || got.codeOutcome != policy.Merge {
+				t.Errorf("decision = %+v", got)
+			}
+			offers, err := database.Offers(t.Context(), store.ClaimLimits{MaxAttempts: 1})
+			if err != nil || len(offers) != test.offered || len(upstream.asked) != test.asked {
+				t.Errorf("%d offers, %v, asked about %q", len(offers), err, upstream.asked)
+			}
+			if text := f.gitHub.comments[firstComment]; !strings.Contains(text, test.comment) {
+				t.Errorf("the comment does not say %q: %s", test.comment, text)
+			}
+		})
 	}
 }

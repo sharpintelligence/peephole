@@ -234,6 +234,9 @@ module_sources:
   - {module: go.acme.example/lib, repository: acme/lib}
   - {module: go.acme.example/lib/joint, repository: acme/lib, release_tag: "v{version}"}
   - {module: go.acme.example/named, repository: acme/lib, release_tag: "release-{version}"}
+package_sources:
+  - {package: acme-example-glob, repository: acme/lib}
+  - {package: Acme.Example_Named, repository: acme/lib, release_tag: "named-{version}"}
 `
 
 func newDesk(t *testing.T, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {

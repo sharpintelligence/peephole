@@ -97,7 +97,9 @@ func needlesFor(updates []facts.Update) needles {
 			add(namesOldContent, hexOf(update.OldDigest))
 		}
 		if len(name) >= shortestName || name == update.Package {
-			wanted.words = append(wanted.words, newWord(strings.ToLower(name), update.OldVersion, update.NewVersion))
+			for _, spelling := range spellingsOf(update.Datasource, name) {
+				wanted.words = append(wanted.words, newWord(spelling, update.OldVersion, update.NewVersion))
+			}
 		}
 		if old := numbersOf(update.OldVersion); !onlyDigest(update) && len(strings.Split(old, ".")) >= versionComponents {
 			add(namesOldContent, old)
@@ -107,10 +109,14 @@ func needlesFor(updates []facts.Update) needles {
 }
 
 // withPublishers also looks for other images of the same publisher, which is
-// worth it only next to a changed file.
+// worth it only next to a changed file. The name of a package of pypi.org says
+// nothing about its publisher.
 func withPublishers(wanted needles, updates []facts.Update) needles {
 	extended := needles{texts: maps.Clone(wanted.texts), words: wanted.words, looked: wanted.looked}
 	for _, update := range updates {
+		if update.Datasource == facts.PyPI {
+			continue
+		}
 		publisher := path.Base(path.Dir(update.Datasource.Canonical(update.Package)))
 		if publisher != officialImages {
 			extended.texts[namedByPart] = append(extended.texts[namedByPart], strings.ToLower(publisher)+"/")

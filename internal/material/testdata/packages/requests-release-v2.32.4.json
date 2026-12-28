@@ -1,0 +1,7 @@
+{
+  "body": "2.32.4 (2025-06-10)\r\n-------------------\r\n\r\n**Security**\r\n- CVE-2024-47081 Fixed an issue where a maliciously crafted URL and trusted\r\n  environment will retrieve credentials for the wrong hostname/machine from a\r\n  netrc file. (#6965)\r\n\r\n**Improvements**\r\n- Numerous documentation improvements\r\n\r\n**Deprecations**\r\n- Added support for pypy 3.11 for Linux and macOS. (#6926)\r\n- Dropped support for pypy 3.9 following its end of support. (#6926)",
+  "draft": false,
+  "html_url": "https://github.com/psf/requests/releases/tag/v2.32.4",
+  "prerelease": false,
+  "tag_name": "v2.32.4"
+}

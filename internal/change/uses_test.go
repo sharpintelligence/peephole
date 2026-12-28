@@ -101,3 +101,38 @@ func TestALineThatOnlyNamesAModuleSaysNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestALineThatOnlyNamesAPackageSaysNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		path, line string
+		want       bool
+	}{
+		{"uv.lock", `name = "acme-example-glob"`, true},
+		{"services/api/uv.lock", `    { name = "acme-example-glob", extra = ["postgres"] },`, true},
+		{"pyproject.toml", `dependencies = ["acme-example-glob[postgres]"]`, true},
+		{"requirements.txt", "acme-example-glob==3.4.1 # with Postgres", true},
+		{"requirements-dev.in", "acme-example-glob", true},
+		{"constraints.txt", "acme-example-glob<4", true},
+		{"main.py", "import acme_example_glob", true},
+		{"main.py", "import acme_example_glob as glob, os", true},
+		{"main.py", "    from acme_example_glob import postgres  # the store", true},
+		{"main.py", "from acme_example_glob import (", true},
+		{"main.py", "from acme_example_glob import(postgres)", true},
+		{"main.py", "from acme_example_glob import *", true},
+		{"main.py", "    postgres as store,  # the store", true},
+		{"main.py", "", true},
+		{"main.py", `store = glob.open("postgres")`, false},
+		{"main.py", `glob("acme_example_glob")`, false},
+		{"main.py", "# from July on the store is Postgres", false},
+		{"main.py", "imported = True", false},
+		{"README.md", "import acme_example_glob", false},
+		{"docs/requirements.md", "acme-example-glob keeps its data in Postgres", false},
+		{"deploy/requirements.yaml", "store: postgres", false},
+	} {
+		if got := change.SaysNothing(test.path, test.line); got != test.want {
+			t.Errorf("%s %q: says nothing = %t, want %t", test.path, test.line, got, test.want)
+		}
+	}
+}

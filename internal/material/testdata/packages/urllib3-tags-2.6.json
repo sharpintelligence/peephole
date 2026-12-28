@@ -1,0 +1,6 @@
+[
+{"ref": "refs/tags/2.6.0", "object": {"sha": "42ba5c53542bf25798373e1f15f5b3695846f4f8", "type": "tag"}},
+{"ref": "refs/tags/2.6.1", "object": {"sha": "96eba188383e4b473f8d8a1efda631f6460b60c0", "type": "tag"}},
+{"ref": "refs/tags/2.6.2", "object": {"sha": "2902787c83611402608d91de3a43e54a270f27aa", "type": "tag"}},
+{"ref": "refs/tags/2.6.3", "object": {"sha": "1af906d61a7b6f7112835e4f61ba19c3ae569321", "type": "tag"}}
+]

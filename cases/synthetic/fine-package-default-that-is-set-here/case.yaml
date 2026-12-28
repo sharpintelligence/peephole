@@ -1,0 +1,33 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    The new version leaves out names that begin with a dot unless an option is passed, and this
+    repository passes it already. Nothing changes for it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/depot
+  number: 321
+  title: "Update dependency acme-example-glob to v3.4.1"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/acme-example-glob, sha: beb26c280f1baacfe261562872945696c65873ec}
+  base: {name: main, sha: 160a462c25780c5b5a959d01017ffe3312ec777c}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: beb26c280f1baacfe261562872945696c65873ec, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: beb26c280f1baacfe261562872945696c65873ec, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases: []
+release_notes:
+  - repository: acme-example/glob
+    tag: v3.4.1
+    published_at: 2026-03-01T09:40:00Z
+    url: https://github.com/acme-example/glob/releases/tag/v3.4.1
+    text: |
+      ## Changes
+
+      - `glob` no longer returns names that begin with a dot. Pass `hidden=True` to get them as before.
+      - Names are returned in the order of the list.

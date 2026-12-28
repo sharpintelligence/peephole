@@ -123,7 +123,7 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 			f, modules := withModules(t, modulePolicy+sources)
 			modules.result.Updates[0].Package, f.releases.release.RepositoryID = test.module, publisherNumber
 			database := f.options.Store.(*store.Store)
-			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}, files: map[string]string{"acme/tagged@v1.2.3": "1.2.3\n", "acme/tagged@v1.2.4": "1.2.4 fixes a crash\n1.2.3\n"}}
+			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}, files: map[string]string{"acme/tagged@v1.2.3": "1.2.3\n", "acme/tagged@v1.2.4": "1.2.4\nFixes a crash.\n1.2.3\n"}}
 			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 			f.soaked(t)
 			if err := controller.New(f.options).Poll(t.Context()); err != nil {
@@ -180,7 +180,7 @@ func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 				modules.result.Updates[0].Package, f.releases.release.RepositoryID = source.module, publisherNumber
 				sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
 				if source.list == filed {
-					sources = &publishers{files: map[string]string{"Acme/lib@v1.2.3": "1.2.3\n", tag: "1.2.4 fixes a crash\n1.2.3\n"}}
+					sources = &publishers{files: map[string]string{"Acme/lib@v1.2.3": "1.2.3\n", tag: "1.2.4\nFixes a crash.\n1.2.3\n"}}
 				}
 				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 				f.soaked(t)

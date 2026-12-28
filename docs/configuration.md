@@ -382,14 +382,15 @@ The path starts at the root of the repository, also for a module in a directory.
 The update goes to a person, without a review, when
 
 - a line of the older file was changed or removed, or lines were added in more than one place. That is so when a project corrects an older entry, and when it collects changes under a heading such as "Unreleased" that becomes the version: the changes were in the file before and would not be among the new lines,
-- the new lines do not name every version the update brings: the new one, and each one in between that has a plain tag. `1.2.3` is named by `v1.2.3` or `[1.2.3]`, not by `1.2.30` or `1.2.3-rc1`,
+- no new line has text of its own. A line counts only if it has a letter, names none of these versions and was not in the older file. So a release that only puts the heading of the version above entries from before needs a person, and so does one whose whole entry is a single line that names the version,
+- the new lines do not name every version the update brings: the new one, and each one in between that has a plain tag. `1.2.3` is named by `v1.2.3` or `[1.2.3]`, not by `1.2.30`, `1.2.3-rc1` or the start of a range such as `1.2.3...1.2.4`,
 - the file is the same at both tags, is missing at one of them, or is not a text file in UTF-8,
 - the file has more than 512 KiB, or the new lines more than 32 KiB,
 - the old or the new version has no tag of its own, or has two, with and without a `v`, that point to different things,
 - an image tag such as `1.3` can mean a `1.3.1` that has a tag,
 - or for the reasons that apply to every source: a version that exists only with a suffix, a repository that is private.
 
-That the versions are named shows that somebody wrote about each of them. It does not show that the lines are complete, so name a file only if the project really keeps it.
+That the versions are named shows that somebody wrote about each of them. It does not show that the lines are complete, and it shows less for a short version: `16` also stands in `2026-05-16` or `#16`. If a release adds its heading and one more line above entries that were in the file before, a reviewer sees only the heading and that line. So name a file only if the project really keeps it.
 
 **Both git tags must stay what they were.** Which lines are new depends on the tag of the old version as much as on that of the new one. So peephole remembers what each of the two pointed to when it first compared the file there, for images and for modules, and compares that [whenever it looks at the tags of a rebuild](runners.md#verdict). If one points elsewhere or is gone, every update of the image or module that begins at that version, ends at it or passes it needs a person, with the reason `source-tag-moved`. A tag that moved before peephole first used it is not noticed.
 

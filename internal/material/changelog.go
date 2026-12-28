@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -24,6 +25,7 @@ const (
 	changelogUnchanged = "the changelog file is the same at the tags of both versions, so it says nothing about the new one"
 	changelogRewritten = "the changelog file did not only gain one run of lines between the two tags: lines of the old version's file are changed, gone or added in more than one place"
 	changelogUnnamed   = "the lines the changelog file gained do not name a version that the update brings"
+	changelogEmpty     = "the changelog file gained no line of text besides those that name a version and those that were in it before, so what changed may stand in the lines from before"
 	changelogOutgrown  = "a longer version than the new one has a tag and can be what the new one means, and the changelog file at the tag of the new one says nothing about it"
 	changelogTooLarge  = "the changelog file is too large to compare"
 	changelogNotText   = "the changelog file is not a regular text file"
@@ -85,6 +87,10 @@ func (d *Desk) addChangelog(ctx context.Context, repository string, source polic
 			miss(changelogUnnamed, "without "+found.name)
 			return proofs, nil
 		}
+	}
+	if !saysMore(gained, string(older.file.Content), releases) {
+		miss(changelogEmpty, "at "+newer.tag().Name)
+		return proofs, nil
 	}
 	addNote(material, review.ReleaseNote{
 		Package: update.Package, From: older.tag().Name, Version: newer.tag().Name, File: source.Changelog, URL: addressAt(newer.file.URL, newer.tag()), Text: gained,
@@ -150,10 +156,28 @@ func insertedRun(before, after string) (run string, differs int, inserted bool) 
 	return strings.Join(newer[first:first+added], ""), 0, true
 }
 
+// saysMore reports whether one of the gained lines has a letter, names none of
+// the releases and is not a line of the text before. Without one, it may
+// be that only a heading was put above entries that were there already.
+func saysMore(gained, before string, releases []release) bool {
+	known := map[string]bool{}
+	for line := range strings.Lines(before) {
+		known[strings.TrimSpace(line)] = true
+	}
+	for line := range strings.Lines(gained) {
+		named := slices.ContainsFunc(releases, func(found release) bool { return namesVersion(line, found.name) })
+		if !named && !known[strings.TrimSpace(line)] && strings.ContainsFunc(line, unicode.IsLetter) {
+			return true
+		}
+	}
+	return false
+}
+
 // namesVersion reports whether a version stands in a text by itself and not as
-// a part of another one, such as 1.2.3 in 11.2.3, 1.2.30, 1.2.3.4 or 1.2.3-rc1.
+// a part of another one, such as 1.2.3 in 11.2.3, 1.2.30, 1.2.3.4 or 1.2.3-rc1,
+// or as the start of a range, such as 1.2.3...1.2.4.
 func namesVersion(text, version string) bool {
-	alone := `(?:^|[^0-9.]|(?:^|[^0-9])\.)` + regexp.QuoteMeta(version) + `(?:$|[^A-Za-z0-9.+~_-]|[.+~_-](?:$|[^A-Za-z0-9]))`
+	alone := `(?:^|[^0-9.]|(?:^|[^0-9])\.)` + regexp.QuoteMeta(version) + `(?:$|[^A-Za-z0-9.+~_-]|[+~_-](?:$|[^A-Za-z0-9])|\.(?:$|[^A-Za-z0-9.]))`
 	return regexp.MustCompile(alone).MatchString(text)
 }
 

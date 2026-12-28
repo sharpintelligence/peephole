@@ -27,6 +27,7 @@ func TestTheReasonsOfTheChangelogCases(t *testing.T) {
 	for name, want := range map[string]string{
 		"module-changelog-rewritten-between-the-tags":     "in more than one place (github.com/acme-example/tally v1.7.0, CHANGELOG.md at v1.6.1, from line 3)",
 		"module-changelog-that-does-not-name-the-release": "do not name a version that the update brings (github.com/acme-example/tally v1.7.0, CHANGELOG.md without 1.7.0)",
+		"module-changelog-that-only-gained-a-heading":     "gained no line of text besides those that name a version and those that were in it before, so what changed may stand in the lines from before (github.com/acme-example/tally v1.7.0, CHANGELOG.md at v1.7.0)",
 	} {
 		reasons := synthetic(t, name)[0].Code.Reasons
 		if !slices.ContainsFunc(reasons, func(reason policy.Reason) bool { return strings.Contains(reason.Detail, want) }) {

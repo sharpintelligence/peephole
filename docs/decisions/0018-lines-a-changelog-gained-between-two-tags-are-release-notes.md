@@ -14,7 +14,7 @@ A changelog file has no fixed form. It holds every version at once, people edit 
 - what happens when the file does not say it plainly;
 - whether the file and the releases of a repository can be used together.
 
-The files of the two projects at their tags show how much of this is common. In pgx every version that was looked at adds one run of lines on top. Of nine versions of xz four add one run of lines, and two of these runs name their version. The other versions also change or remove lines elsewhere in the file, or do not touch it.
+The files of the two projects at their tags show how much of this is common. In pgx every version that was looked at adds one run of lines on top. Of nine versions of xz four add one run of lines, two of these runs name their version, and one of these two has text besides the line that does. The other versions also change or remove lines elsewhere in the file, or do not touch it.
 
 ## Decision
 
@@ -26,7 +26,9 @@ The files of the two projects at their tags show how much of this is common. In 
 
 **What counts is found by comparison.** The file is read at the object of the tag of the old version and at that of the new one. If the newer text is the older one with one run of lines inserted, these lines are the notes. Lines are compared byte for byte, with their endings. No heading is read. Everything else needs a person: a file that is the same, missing, no text or too large, and one in which a line was changed, removed or added in a second place. The reason says which, and no difference is shown to a reviewer in that case.
 
-**The lines must name every version the update brings**: the new one, and each version with a plain tag between the two. A version is named if its text stands there by itself and is not part of a longer one. Where an image tag can also mean a longer version that has a tag, a person is needed.
+**The lines must name every version the update brings**: the new one, and each version with a plain tag between the two. A version is named if its text stands there by itself and is not part of a longer one or the start of a range such as `1.2.3...1.2.4`. Where an image tag can also mean a longer version that has a tag, a person is needed.
+
+**The lines must have text of their own.** At least one of them has a letter, names none of these versions and was not in the older file. Without one it can be that the release only put the heading of its version above entries that were collected before, and a person is needed. This is a comparison too: it does not tell a heading from a sentence, so an entry of a single line that names its version also needs a person.
 
 **The file replaces the releases of its source.** No release is read for a new version of an entry with `changelog`. New content under the same tag has no two tags to compare and is judged as without the field.
 
@@ -46,7 +48,7 @@ Pros:
 - Nothing that was in the file before can be shown as new, and nothing that was inserted is left out.
 
 Cons:
-- A project that edits older entries, or collects changes under "Unreleased" before it tags, needs a person.
+- A project that edits older entries, or collects changes under "Unreleased" before it tags, needs a person. If such a release also adds a new line in the same place, a reviewer sees that line without the entries from before.
 - The lines can be about something else than the versions. The check for their names shows only that somebody wrote about each version.
 
 ### B. The sections whose headings name the versions

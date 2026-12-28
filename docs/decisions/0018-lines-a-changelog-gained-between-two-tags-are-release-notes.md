@@ -30,6 +30,8 @@ The files of the two projects at their tags show how much of this is common. In 
 
 **The file replaces the releases of its source.** No release is read for a new version of an entry with `changelog`. New content under the same tag has no two tags to compare and is judged as without the field.
 
+**Both tags must stay what they were.** peephole remembers what the tag of the old and that of the new version pointed to when it first compared the file there. This holds for images and for modules, and if a version has two tags, for both. If one of them points elsewhere later or is gone, the update needs a person, as it does when the tag of a release whose notes were read for a module moves.
+
 The reviewer is told, outside the text of strangers, that such a note has the lines a file gained between two tags and that lines from before are not shown.
 
 A policy without the field has the digest it had before, so the field itself ends no open review.
@@ -129,7 +131,7 @@ Option A was chosen, without D to I. Comparing has withstood where reading a for
 
 An update of a project that adds one entry per version to a file can be reviewed like one with releases, once an entry names the file.
 
-Which lines were added depends on the tag of the old version as much as on that of the new one. A moved old tag changes what a reviewer sees.
+Which lines were added depends on the tag of the old version as much as on that of the new one. A tag that was moved before peephole first used it changes what a reviewer sees, and nothing shows that.
 
 The operator vouches that the file is where the project writes its changes. With a wrong path the update needs a person in nearly every case, because the lines have to name the versions.
 

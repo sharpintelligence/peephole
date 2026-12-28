@@ -75,7 +75,7 @@ func (p *publishers) Tags(_ context.Context, _, upstream, prefix string) ([]gith
 	var tags []github.Tag
 	for _, name := range slices.Concat(slices.Collect(maps.Keys(p.releases)), slices.Collect(maps.Keys(p.files))) {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(p.objects[name], "first")})
+			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(p.objects[name], tag)})
 		}
 	}
 	return tags, nil
@@ -145,13 +145,15 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 
 // TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags runs the controller
 // against a database that remembers what an earlier poll saw, for a module whose
-// path names its repository and for one whose repository the policy names.
+// path names its repository, for one whose repository the policy names and for
+// one with a changelog file.
 func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 	t.Parallel()
 
 	const (
-		tag  = "Acme/lib@v1.2.4"
-		list = "\nmodule_sources: [{module: go.example.org/lib, repository: Acme/lib}]\n"
+		tag   = "Acme/lib@v1.2.4"
+		named = "\nmodule_sources: [{module: go.example.org/lib, repository: Acme/lib}]\n"
+		filed = "\nmodule_sources: [{module: github.com/Acme/lib, changelog: NEWS}]\n"
 	)
 	for name, test := range map[string]struct {
 		change  func(*fixture, *fakeModules, *publishers)
@@ -170,13 +172,16 @@ func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 			p.objects = map[string]string{tag: "second"}
 		}, policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v1.2.4 of Acme/lib points to second"},
 	} {
-		for _, module := range []string{"github.com/Acme/lib", "go.example.org/lib"} {
-			t.Run(name+", "+module, func(t *testing.T) {
+		for _, source := range []struct{ module, list string }{{"github.com/Acme/lib", named}, {"go.example.org/lib", named}, {"github.com/Acme/lib", filed}} {
+			t.Run(name+", "+source.module+source.list, func(t *testing.T) {
 				t.Parallel()
 
-				f, modules := withModules(t, modulePolicy+list)
-				modules.result.Updates[0].Package, f.releases.release.RepositoryID = module, 7
+				f, modules := withModules(t, modulePolicy+source.list)
+				modules.result.Updates[0].Package, f.releases.release.RepositoryID = source.module, publisherNumber
 				sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
+				if source.list == filed {
+					sources = &publishers{files: map[string]string{"Acme/lib@v1.2.3": "1.2.3\n", tag: "1.2.4 fixes a crash\n1.2.3\n"}}
+				}
 				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 				f.soaked(t)
 				if err := controller.New(f.options).Poll(t.Context()); err != nil {

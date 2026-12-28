@@ -30,7 +30,7 @@ What an entry covers depends on `release_tag`:
 
 Of the entries that cover a module, the longest counts. A module below an entry with `release_tag` is therefore covered by a shorter entry without one, or by none. `release_tag` left out and `v{version}` written out do not mean the same.
 
-For a path on `github.com` the list never says which repository or which tags count, because the path does. Such a path can be listed only to name the changelog file of that one module ([0017](0017-lines-a-changelog-gained-between-two-tags-are-release-notes.md)), and `repository` and `release_tag` are refused there.
+For a path on `github.com` the list never says which repository or which tags count, because the path does. Such a path can be listed only to name the changelog file of that one module ([0018](0018-lines-a-changelog-gained-between-two-tags-are-release-notes.md)), and `repository` and `release_tag` are refused there.
 
 An update of a listed module is an ordinary update of a Go module. It needs the same rule, and everything that sends a module on github.com to a person does so here as well: a version that is no plain release, a tag without a release, a repository that is private, gone or called something else today, another repository that took over the name, a git tag that moved after its notes were first read. If peephole is set up for another GitHub than github.com, no release notes of modules are read, and the list changes nothing about that.
 
@@ -139,6 +139,6 @@ The operator vouches that the repository belongs to the module or the package. W
 
 For a module in a joint release the git tag that is remembered is the tag of that release, not the module's own tag, from which the go command takes the code. If only the module's own tag moves, that is not noticed. For a package nothing ties a tag to the files on pypi.org at all: that the tag stays the same says only that the notes are still those of what was tagged then.
 
-A repository that has tags and publishes no GitHub releases gives no release notes, unless it keeps a changelog file that the entry names ([0017](0017-lines-a-changelog-gained-between-two-tags-are-release-notes.md)). Nearly all modules under `golang.org/x` have neither, so their updates still need a person.
+A repository that has tags and publishes no GitHub releases gives no release notes, unless it keeps a changelog file that the entry names ([0018](0018-lines-a-changelog-gained-between-two-tags-are-release-notes.md)). Nearly all modules under `golang.org/x` have neither, so their updates still need a person.
 
 A build of peephole from before the list refuses a policy that has it and does not start, so it cannot pass over the entries in silence.

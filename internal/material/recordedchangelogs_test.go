@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
@@ -152,16 +153,22 @@ func withChangelog(repository, file string, contents map[string]string) *fakeGit
 	return gitHub
 }
 
-func collectWith(t *testing.T, sources string, gitHub *fakeGitHub, updates ...facts.Update) result {
+// deskWith is a desk under a policy that has one list of sources, for a
+// repository without files.
+func deskWith(t *testing.T, sources string, gitHub *fakeGitHub, reviews *fakeStore) *material.Desk {
 	t.Helper()
 	rules, err := policy.Parse([]byte("version: 1\nupdate_bot: {id: 1, login: bot}\n" + sources + "\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	gitHub.archive = pack(t, nil)
+	return &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
+}
+
+func collectWith(t *testing.T, sources string, gitHub *fakeGitHub, updates ...facts.Update) result {
+	t.Helper()
 	reviews := &fakeStore{state: missing}
-	desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
-	decision, err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Advisories: plainScan(updates)})
+	decision, err := deskWith(t, sources, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: updates, Advisories: plainScan(updates)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,19 +368,141 @@ func TestAChangelogThatCannotBeUsedNeedsAPerson(t *testing.T) {
 func TestAChangelogThatGitHubDoesNotGiveIsAskedForAgain(t *testing.T) {
 	t.Parallel()
 
-	rules, err := policy.Parse([]byte("version: 1\nupdate_bot: {id: 1, login: bot}\n" + libChangelog + "\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, kind := range map[string]string{"the file": "file", "the tags": "tags"} {
 		gitHub := withChangelog("acme/lib", "docs/NEWS.md", atTags{"v1.2.3": "a\n", "v1.2.5": "1.2.5\na\n"})
 		failure := errors.New("status 502")
-		gitHub.archive, gitHub.failures = pack(t, nil), map[string]error{kind: failure}
+		gitHub.failures = map[string]error{kind: failure}
 		reviews := &fakeStore{state: missing}
-		desk := &material.Desk{GitHub: gitHub, Store: reviews, Policy: rules, Sources: "digest", GitHubCom: true}
-		if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{lib("github.com/acme/lib", "v1.2.3", "v1.2.5")}}); !errors.Is(err, failure) || len(reviews.added)+len(reviews.obstacles) != 0 {
+		if _, err := deskWith(t, libChangelog, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{lib("github.com/acme/lib", "v1.2.3", "v1.2.5")}}); !errors.Is(err, failure) || len(reviews.added)+len(reviews.obstacles) != 0 {
 			t.Errorf("%s: error %v, added %d, obstacles %+v", name, err, len(reviews.added), reviews.obstacles)
 		}
+	}
+}
+
+// TestTheTagsAChangelogWasComparedAtMustStayWhatTheyWere has an approved update
+// and changes what GitHub or the memory says about the tags of its source.
+func TestTheTagsAChangelogWasComparedAtMustStayWhatTheyWere(t *testing.T) {
+	t.Parallel()
+
+	approved := policy.Decision{Outcome: policy.Merge}
+	contents := atTags{"v1.2.3": "1.2.3\n", "v1.2.4": "1.2.4\n1.2.3\n", "v1.2.5": "1.2.5\n1.2.4\n1.2.3\n", "v1.2.6": "1.2.6\n"}
+	move := func(tags ...string) func(*fakeGitHub, *fakeStore) {
+		return func(gitHub *fakeGitHub, _ *fakeStore) {
+			for _, tag := range tags {
+				gitHub.objects["acme/lib@"+tag] = "moved"
+			}
+		}
+	}
+	drop := func(tag string) func(*fakeGitHub, *fakeStore) {
+		return func(gitHub *fakeGitHub, _ *fakeStore) {
+			gitHub.extra = slices.DeleteFunc(gitHub.extra, func(name string) bool { return name == "acme/lib@"+tag })
+		}
+	}
+	usedBefore := func(tag string) func(*fakeGitHub, *fakeStore) {
+		return func(_ *fakeGitHub, reviews *fakeStore) {
+			reviews.proofs = append(reviews.proofs, store.TagProof{Repository: "acme/lib", Tag: tag, Object: "earlier"})
+		}
+	}
+	for source, update := range map[string]facts.Update{libChangelog: lib("github.com/acme/lib", "v1.2.3", "v1.2.5"), webChangelog: image("quay.io/acme/web", "1.2.3", "1.2.5")} {
+		for name, test := range map[string]struct {
+			change func(*fakeGitHub, *fakeStore)
+			detail []string
+		}{
+			"unchanged":                            {move(), nil},
+			"the old tag moved":                    {move("v1.2.3"), []string{"the git tag v1.2.3 of acme/lib points to moved. It pointed to object of v1.2.3 on 2026-05-01, when it was first used to find what changed in docs/NEWS.md for " + update.Package}},
+			"the new tag moved":                    {move("v1.2.5"), []string{"the git tag v1.2.5 of acme/lib points to moved"}},
+			"another repository has the name":      {move("v1.2.3", "v1.2.4", "v1.2.5", "v1.2.6"), []string{"the git tag v1.2.3 of acme/lib points to moved", "the git tag v1.2.5 of acme/lib points to moved"}},
+			"the old tag gone":                     {drop("v1.2.3"), []string{"the git tag v1.2.3 of acme/lib can no longer be found"}},
+			"the new tag gone":                     {drop("v1.2.5"), []string{"the git tag v1.2.5 of acme/lib can no longer be found"}},
+			"one in between moved, not used":       {move("v1.2.4"), nil},
+			"one in between moved, used before":    {usedBefore("v1.2.4"), []string{"the git tag v1.2.4 of acme/lib points to object of v1.2.4"}},
+			"one after them moved, used before":    {usedBefore("v1.2.6"), nil},
+			"one of another module's, used before": {usedBefore("sub/v1.2.5"), nil},
+		} {
+			t.Run(name+", "+update.Package, func(t *testing.T) {
+				t.Parallel()
+
+				gitHub, reviews := withChangelog("acme/lib", "docs/NEWS.md", contents), &fakeStore{state: missing}
+				desk, snapshot := deskWith(t, source, gitHub, reviews), facts.Snapshot{Updates: []facts.Update{update}}
+				if _, err := desk.Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil || len(reviews.added) != 1 {
+					t.Fatalf("%d reviews, obstacles %v, %v", len(reviews.added), reviews.obstacles, err)
+				}
+				if want := []store.TagProof{{Repository: "acme/lib", Tag: "v1.2.3", Object: "object of v1.2.3"}, {Repository: "acme/lib", Tag: "v1.2.5", Object: "object of v1.2.5"}}; !slices.Equal(reviews.proofs, want) {
+					t.Fatalf("remembered %v, want %v", reviews.proofs, want)
+				}
+				test.change(gitHub, reviews)
+				for index := range reviews.proofs {
+					reviews.proofs[index].FirstUsedAt = time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+				}
+				decision, err := desk.Offer(t.Context(), store.Lease{}, approved, snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var moved []string
+				for _, reason := range decision.Reasons {
+					if reason.Code == policy.SourceTagMoved {
+						moved = append(moved, reason.Detail)
+					}
+				}
+				if (decision.Outcome == policy.NeedsPerson) != (test.detail != nil) || !slices.EqualFunc(moved, test.detail, strings.HasPrefix) || reviews.voided != min(1, len(test.detail)) {
+					t.Errorf("decision = %+v, %d voided, want %q", decision, reviews.voided, test.detail)
+				}
+			})
+		}
+	}
+}
+
+// TestTagsAreRememberedAlsoIfTheChangelogSaysTooLittle covers updates that a
+// person has to look at, so that a tag that moves afterwards is still noticed.
+func TestTagsAreRememberedAlsoIfTheChangelogSaysTooLittle(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		contents atTags
+		twice    bool
+		want     []string
+	}{
+		"the same file":             {atTags{"v1.2.3": "a\n", "v1.2.5": "a\n"}, false, []string{"v1.2.3", "v1.2.5"}},
+		"another line changed":      {atTags{"v1.2.3": "a\n", "v1.2.5": "1.2.5\nb\n"}, false, []string{"v1.2.3", "v1.2.5"}},
+		"a version not named":       {atTags{"v1.2.3": "a\n", "v1.2.5": "new\na\n"}, false, []string{"v1.2.3", "v1.2.5"}},
+		"no tag of the new version": {atTags{"v1.2.3": "a\n"}, false, []string{"v1.2.3"}},
+		"no tag of the old version": {atTags{"v1.2.5": "a\n"}, false, nil},
+		"both tags of a version":    {atTags{"v1.2.3": "a\n", "v1.2.5": "1.2.5\na\n"}, true, []string{"1.2.3", "v1.2.3", "v1.2.5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub, reviews := withChangelog("acme/lib", "docs/NEWS.md", test.contents), &fakeStore{state: missing}
+			if test.twice {
+				gitHub.extra = append(gitHub.extra, "acme/lib@1.2.3")
+				gitHub.objects["acme/lib@1.2.3"] = "object of v1.2.3"
+			}
+			snapshot := facts.Snapshot{Updates: []facts.Update{image("quay.io/acme/web", "1.2.3", "1.2.5")}}
+			if _, err := deskWith(t, webChangelog, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, snapshot); err != nil {
+				t.Fatal(err)
+			}
+			var tags []string
+			for _, proof := range reviews.proofs {
+				tags = append(tags, proof.Tag)
+			}
+			if !slices.Equal(tags, test.want) || (len(reviews.added) == 1) != test.twice {
+				t.Errorf("remembered %q, want %q, %d reviews, obstacles %v", tags, test.want, len(reviews.added), reviews.obstacles)
+			}
+		})
+	}
+}
+
+// TestAChangelogIsNotReadFromAnotherRepositoryThanTheOneCompared has facts with
+// the number of the repository that had the name before.
+func TestAChangelogIsNotReadFromAnotherRepositoryThanTheOneCompared(t *testing.T) {
+	t.Parallel()
+
+	gitHub, reviews := withChangelog("acme/lib", "docs/NEWS.md", atTags{"v1.2.3": "a\n", "v1.2.5": "1.2.5\na\n"}), &fakeStore{state: missing}
+	update := lib("github.com/acme/lib", "v1.2.3", "v1.2.5")
+	update.Release.RepositoryID = publisherNumber + 1
+	_, err := deskWith(t, libChangelog, gitHub, reviews).Offer(t.Context(), store.Lease{}, waiting, facts.Snapshot{Updates: []facts.Update{update}})
+	if err == nil || !strings.Contains(err.Error(), "another number for the repository") || len(reviews.added)+len(reviews.proofs)+len(gitHub.reads) != 0 {
+		t.Errorf("error %v, %d reviews, remembered %v, read %q", err, len(reviews.added), reviews.proofs, gitHub.reads)
 	}
 }
 

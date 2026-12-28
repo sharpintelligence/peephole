@@ -361,6 +361,7 @@ func TestTheMeaningOfAColumnKeepsEveryKind(t *testing.T) {
 	}{
 		{"heads", "snapshot", []string{"inside", "apart_from", "other_suffix", "tool_input", "locked_files", "inputs-repeat-defaults", "defaults-narrowed"}},
 		{"reviews", "material", []string{"other_lines", "unbuilt", "heading", "level", "title", "release_notes with file", "from"}},
+		{"git_tag_proofs", "object", []string{"rebuild", "Go module", "package of pypi.org", "changelog file"}},
 	} {
 		var meaning string
 		if err := pool.QueryRow(t.Context(), `

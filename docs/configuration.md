@@ -534,11 +534,11 @@ An entry covers this one package. Several packages can name the same repository,
 
 **The tie between the package and the repository is believed because you wrote it.** peephole does not check that the package is built from that repository. A link on pypi.org proves nothing by itself, unless pypi.org shows it as verified. Nothing in a pull request can add an entry, and peephole does not read the links.
 
-An entry changes only where release notes are looked for. The package still needs a rule that names `pypi`, and what else sends the update to a person is listed under [Python lock files](architecture.md#python-lock-files). In particular:
+An entry says where release notes are looked for, and peephole remembers [which repository is behind the name](architecture.md#python-lock-files), also if reviews are off. So with an entry GitHub is asked about the repository, and the update is held while it does not answer. The package still needs a rule that names `pypi`, and what else sends the update to a person is listed under [Python lock files](architecture.md#python-lock-files). In particular:
 
 - **Every package that moves needs an entry**, also one that only other packages depend on.
 - **A repository that publishes no GitHub releases does not help**, and neither does one whose tags write the version in another way than pypi.org, such as `2025.10.05` for `2025.10.5`.
-- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry.
+- The repository must have the name you wrote. After a rename, updates go to a person until you correct the entry. If another repository takes over the name, they go to a person with the reason `repository-replaced`.
 - The repository must be on GitHub, and `github.api_url` must be github.com. Repositories on a Forgejo server are not supported for packages.
 
 Changing the list voids open reviews and approvals when `serve` next starts, as changing `release_sources` does. Another spelling of a name or the default `release_tag` written out is no change. Holds stay. Neither `serve` nor `config validate` asks GitHub whether the repositories exist.

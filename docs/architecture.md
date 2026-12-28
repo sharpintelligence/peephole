@@ -219,7 +219,7 @@ The pull request needs a person, with the reason `review-impossible`, whatever t
 
 GitHub answers with exactly the name that was asked for when somebody else has registered an old name again. The release notes would then be the newcomer's, while the proxy and the checksum database go on serving the code of the old versions. Two things tie the notes to the module:
 
-- **The repository behind the name.** GitHub numbers repositories. peephole remembers the number of the repository that the path of each module on github.com, or `module_sources` for any other, names, whether or not its notes are needed, and also when that repository has another name by then. Another number later means that the name changed hands, and every update of a module of that repository needs a person, with the reason `repository-replaced`.
+- **The repository behind the name.** GitHub numbers repositories. peephole remembers the number of the repository that the path of each module on github.com, or `module_sources` for any other, names, whether or not its notes are needed, and also when that repository has another name by then. Another number later means that the name changed hands, and every update of a module or a [package](#python-lock-files) of that repository needs a person, with the reason `repository-replaced`.
 - **The git tags the notes were read under.** peephole remembers what each of them pointed to when its notes were first read, as it does for the [tags that prove a rebuild](runners.md#verdict), and compares them at the same moments. A tag that points elsewhere or is gone needs a person, with the reason `source-tag-moved`.
 
 Both begin with what peephole saw first. It cannot notice a name that changed hands before it first asked about the repository, or a tag that moved before its notes were first read. It does not compare the tag with the content of the module either. A repository that is private or gone has no number that peephole can see. If GitHub does not answer, the update is held.
@@ -284,8 +284,10 @@ The pull request needs a person, with the reason `review-impossible`, whatever t
 - has no entry in `package_sources`, which is so for all of them until you write one;
 - is in a repository that publishes no GitHub releases, or none under the tag you wrote. The version in the tag must be written as pypi.org writes it: the tag `2025.10.05` is not the version `2025.10.5`, and `v2.0.0` is not `2.0`;
 - has a tag without a GitHub release between the two versions, a release without notes, or anything else on the [list for release notes](configuration.md#release-sources);
-- is in a repository that is private or gone, or that has another name today than in `package_sources`. As for [Go modules](#go-modules), this does not notice an old name that somebody else has registered again;
+- is in a repository that is private or gone, or that has another name today than in `package_sources`;
 - is updated by a peephole that is set up for another GitHub than github.com.
+
+Two things tie the notes to the package, as they do for [a Go module](#go-modules). peephole remembers the number of the repository behind the name in `package_sources`, also if reviews are off. Another number later means that the name changed hands, and every update of a package or a module of that repository needs a person, with the reason `repository-replaced`. It also remembers what each git tag pointed to when its notes were first read. A tag that points elsewhere or is gone needs a person, with the reason `source-tag-moved`. Both begin with what peephole saw first, and neither compares the tag with the files on pypi.org. If GitHub does not answer, the update is held.
 
 [Merging](merging.md) needs reviews, so peephole merges a lock file update only if every package that moves has an entry. For the others you get the report: the comment and the log say which packages moved, that their files are the ones pypi.org published, how old they are and what is known against them.
 
@@ -663,7 +665,7 @@ The error is shown in a code span, shortened, and without the query of an addres
 
 A change is offered for review only if nothing but the soak and the verdict itself stands in its way. A failed or running check, a conflict, an update no rule allows or anything else on the list of reasons means that no reviewer is asked: the verdict could not change the outcome, and reviews cost time. A change that soaks is offered at once, so the verdict is usually there when the soak ends.
 
-Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
+Code answers a question only when it can prove the answer. If something still pins the old digest or tag of an updated image, the change goes to a person with the reason `pin-left-behind`. The search reads the files as they will be after the merge into the current base branch, and is repeated when that branch moves, before an approval counts. If a git tag that proved that an image stays at its release, or under which release notes of a module or a package were read, has moved or is gone, the reason is `source-tag-moved`. [Runners](runners.md#verdict) lists the questions that remain and why.
 
 ### What the merge will contain
 

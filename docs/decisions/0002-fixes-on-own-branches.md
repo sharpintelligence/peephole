@@ -1,7 +1,7 @@
 # 0002: Fixes go on peephole's own branches, with a credential of their own
 
 - Status: Accepted
-- Date: 2026-12-25
+- Date: 2026-12-28
 
 ## Context
 
@@ -25,6 +25,7 @@ When fixes are switched on, peephole pushes the fix to a branch of its own, unde
 - Where fixes are off, peephole writes nothing. It neither closes nor marks the fixes that are open there; the operator does.
 - A fix that is closed stays closed, whoever closed it, and a fix whose description starts with the notice is left alone, open or not. peephole never reopens a pull request.
 - Every pull request from a branch under the prefix that is named for a fix counts as peephole's. Before one is closed or marked for a bot pull request that is gone, GitHub must say that the pull request it carries is the update bot's and no longer open, with the time it was closed. Before one is closed or marked because of a commit, GitHub must say that the bot's pull request is still open at that commit.
+- Where the bot can write the checksums itself, through a source built into it, that is preferred, because its pull request can then be approved ([0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md)). A fix is for what the bot leaves behind.
 - Fixes are off by default and need their own switch, repository list and credential.
 
 ## Options considered
@@ -73,8 +74,10 @@ Pros:
 
 Cons:
 - The code that downloads and verifies runs inside the bot, with the bot's credential, for every update.
-- Post-upgrade tasks need a self-hosted bot and an allowed list of commands; the hosted bot does not run them.
+- Post-upgrade tasks need a self-hosted bot and an allowed list of commands; the hosted bot does not run a repository's own commands.
 - Each repository needs its own scripts for its own shapes of pins.
+
+A source of checksums that is built into the bot is not this option: it runs no commands of the repository, and the hosted bot has it. It covers only some downloads.
 
 Option A was chosen: it is the only one that fixes the update, lets CI prove the fix, and keeps both the bot's branch and peephole's reading credential as they were. Its costs are a second pull request and a narrow write credential, and the credential can be limited to the prefix where it is issued.
 

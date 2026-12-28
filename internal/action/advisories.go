@@ -135,6 +135,18 @@ func AdvisedRepositories(entry github.GlobalAdvisory) []string {
 	return names
 }
 
+// Advises reports whether an entry of the advisory database counts for an
+// action by the names it lists alone. A listed name covers everything below
+// it, so one that is only an owner is about every action of that owner.
+func Advises(entry github.GlobalAdvisory, name string) bool {
+	for _, vulnerable := range entry.Vulnerabilities {
+		if vulnerable.Package.Ecosystem == ecosystem && above(normalized(vulnerable.Package.Name), strings.ToLower(name)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Advisories) lookUp(update facts.Update) facts.UpdateAdvisories {
 	identity := update.Release.RepositoryID
 	result := facts.UpdateAdvisories{Update: update.Key(), Scanner: databaseName, ScannedAt: a.asked, DataFrom: a.asked}
@@ -196,6 +208,10 @@ func (a *Advisories) covers(listed, name string, identity int64) bool {
 	if known, resolved := a.identities[facts.ActionRepository(listed)]; resolved && known == identity && identity != 0 {
 		listed = strings.ToLower(facts.ActionRepository(name)) + strings.TrimPrefix(listed, facts.ActionRepository(listed))
 	}
+	return above(listed, name)
+}
+
+func above(listed, name string) bool {
 	return listed != "" && (name == listed || strings.HasPrefix(name, listed+"/"))
 }
 

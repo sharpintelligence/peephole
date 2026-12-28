@@ -294,7 +294,7 @@ Record exactly what is asked for. A `repository.yaml`, a commit or an advisory l
 
 - The repository of every action the change moves, with its old and its new commit.
 - The repository of every action that a composite action [pins inside](architecture.md#pins-inside-a-composite-action) and moves with the update, again with both commits. It has its own release notes and, if peephole had seen it, its own entry in `releases`. The cases whose names start with `action-pin-inside-` show one that is refused for each reason of its own.
-- Every repository that an entry of the two advisory lists names, because production asks which repository each name leads to today. One with only `id` and `default_branch` is enough. An entry counts for an action if it names its repository, or a name with the same `id`.
+- Every repository that an entry of the two advisory lists names, because production asks which repository each name leads to today. One with only `id` and `default_branch` is enough. An entry counts for an action if it names its repository or only its owner, or a name with the same `id`.
 
 A repository that is not public or does not exist has no directory. Name it in `private_sources`.
 

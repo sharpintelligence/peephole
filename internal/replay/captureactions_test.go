@@ -419,6 +419,25 @@ func TestCaptureOfActionsFollowsWhatGitHubSays(t *testing.T) {
 				}
 			},
 		},
+		"advisory that names only the owner": {
+			change: advisories("reviewed", advisoryToday("GHSA-owner", "reviewed", "https://github.com/Acme-Example", beforeTheCase, beforeTheCase)),
+			codes:  []policy.Code{policy.AdvisoryIntroduced, policy.Soaking},
+			check: func(t *testing.T, _ *replay.Case, directory string) {
+				t.Helper()
+				if ids := advisoriesIn(t, directory, reviewedList); !slices.Equal(ids, []string{"GHSA-owner"}) {
+					t.Errorf("advisories = %v", ids)
+				}
+			},
+		},
+		"malware that names only the owner": {
+			change: advisories("malware", advisoryToday("GHSA-owner", "malware", "acme-example/", beforeTheCase, beforeTheCase)),
+			codes:  []policy.Code{policy.AdvisoryIntroduced, policy.Soaking},
+		},
+		"advisory that names only the owner and was changed later": {
+			change: advisories("reviewed", advisoryToday("GHSA-owner", "reviewed", "acme-example", beforeTheCase, afterCapture)),
+			gap:    "the advisory GHSA-owner was changed later",
+			codes:  soaking,
+		},
 		"advisory under a former name": {
 			change: func(t *testing.T, r recordedGitHub) {
 				t.Helper()

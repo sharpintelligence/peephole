@@ -344,11 +344,12 @@ func (a *actionRecorder) Contains(ctx context.Context, repository, head, commit 
 	if err := a.compare(ctx, known, head, commit); err != nil {
 		return false, err
 	}
+	known.completeBranches()
 	return a.answers().Contains(ctx, repository, head, commit)
 }
 
-// compare asks whether a commit is part of the history of a head, and lists it
-// under every branch with that head. The head itself needs no question.
+// compare asks whether a commit is part of the history of a head, once. The
+// head itself needs no question.
 func (a *actionRecorder) compare(ctx context.Context, known *capturedRepository, head, commit string) error {
 	place := placeInHistory{head: head, commit: commit}
 	if _, compared := known.contained[place]; compared || head == commit {
@@ -359,12 +360,21 @@ func (a *actionRecorder) compare(ctx context.Context, known *capturedRepository,
 		return a.failed(err)
 	}
 	known.contained[place] = contains
-	for index := range known.Branches {
-		if branch := &known.Branches[index]; contains && branch.Head == head {
-			branch.Contains = append(branch.Contains, commit)
+	return nil
+}
+
+// completeBranches lists under every branch the sought commits its head has.
+// Branches with the same head then have the same list, whenever each was found.
+func (r *capturedRepository) completeBranches() {
+	for index := range r.Branches {
+		branch := &r.Branches[index]
+		branch.Contains = nil
+		for _, commit := range r.sought {
+			if r.contained[placeInHistory{head: branch.Head, commit: commit}] {
+				branch.Contains = append(branch.Contains, commit)
+			}
 		}
 	}
-	return nil
 }
 
 // Tree implements action.GitHub. It reads the whole repository at a commit.
@@ -503,13 +513,14 @@ func (a *actionRecorder) isLater(date *time.Time) bool {
 func (a *actionRecorder) settle(ctx context.Context, snapshot facts.Snapshot, document *Document) error {
 	for _, name := range slices.Sorted(maps.Keys(a.records.repositories)) {
 		known := a.repositories[name]
-		for _, branch := range slices.Clone(known.Branches) {
+		for _, branch := range known.Branches {
 			for _, commit := range known.sought {
 				if err := a.compare(ctx, known, branch.Head, commit); err != nil {
 					return err
 				}
 			}
 		}
+		known.completeBranches()
 	}
 	concerned, err := a.concerning(ctx, snapshot)
 	if err != nil {
@@ -541,9 +552,10 @@ func (a *actionRecorder) settle(ctx context.Context, snapshot facts.Snapshot, do
 }
 
 // concerning tells the advisories about the actions of the change from others:
-// they name the repository of one, or a name that leads to the same number. It
-// also says which of them were changed later.
+// they name one as production reads names, the repository of one, or a name that
+// leads to the same number. It also says which of them were changed later.
 func (a *actionRecorder) concerning(ctx context.Context, snapshot facts.Snapshot) (func(github.GlobalAdvisory) bool, error) {
+	var packages []string
 	names, numbers := map[string]bool{}, map[int64]bool{}
 	for _, update := range snapshot.Updates {
 		if update.Datasource != facts.GitHubActions {
@@ -551,11 +563,15 @@ func (a *actionRecorder) concerning(ctx context.Context, snapshot facts.Snapshot
 		}
 		name := strings.ToLower(facts.ActionRepository(update.Package))
 		names[name] = true
+		packages = append(packages, update.Package)
 		if known := a.repositories[name]; known != nil && known.actionRepository != nil {
 			numbers[known.ID] = true
 		}
 	}
 	concerned := func(entry github.GlobalAdvisory) bool {
+		if slices.ContainsFunc(packages, func(name string) bool { return action.Advises(entry, name) }) {
+			return true
+		}
 		return slices.ContainsFunc(action.AdvisedRepositories(entry), func(name string) bool {
 			known := a.repositories[name]
 			return names[name] || known != nil && known.actionRepository != nil && numbers[known.ID]

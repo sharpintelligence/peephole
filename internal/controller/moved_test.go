@@ -154,7 +154,7 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.watch(8 * day)
 			story.Push(nextBuild, webTag)
 			story.DeleteContent(story.pinned)
-		}, policy.Hold, "content-gone verdict-missing"},
+		}, policy.Hold, "content-gone soaking verdict-missing"},
 		"tag moved back": {func(story *tagStory) {
 			story.Push(nextBuild, webTag)
 			story.watch(2 * day)
@@ -266,7 +266,7 @@ func TestDecisionsAboutTagsThatMove(t *testing.T) {
 			story.watch(8 * day)
 			story.Push(nextBuild, webTag)
 			story.DeleteContent(platforms["linux/arm64"])
-		}, policy.Hold, "content-gone verdict-missing"},
+		}, policy.Hold, "content-gone soaking verdict-missing"},
 		"several platforms": {func(story *tagStory) {
 			index, _ := story.PushIndex("pinned", webTag, "linux/amd64", "linux/arm64")
 			story.pin(registrytest.Host+"/acme/web", story.Push(oldBuild), index)

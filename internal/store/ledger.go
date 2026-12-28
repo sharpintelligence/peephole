@@ -18,8 +18,32 @@ import (
 // has returned at the time of this answer: the first one with the content
 // after the last without the version. An answer that is older than that gap,
 // or one that only repeats a return already recorded, changes nothing.
+//
+// Content that could not be pulled is kept apart, because it is no sighting.
+// It has returned by the same rule: with the first answer after the last one
+// without it that has it, under the version or when asked for by its digest.
 func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.Observation) error {
-	_, err := s.writeOnce(ctx, `
+	key := ledgerKey(update)
+	err := s.write(ctx, func(transaction pgx.Tx) error {
+		if _, err := transaction.Exec(ctx, recordAnswer, append(key, clean(cmp.Or(answer.Digest, facts.VersionMissing)), answer.Age, answer.PushedAt, facts.VersionMissing)...); err != nil {
+			return err
+		}
+		if answer.Unpullable != "" {
+			if _, err := transaction.Exec(ctx, recordGone, append(key, clean(answer.Unpullable), answer.Age)...); err != nil {
+				return err
+			}
+		}
+		_, err := transaction.Exec(ctx, recordReturn, append(key, []string{clean(answer.Digest), clean(answer.Pullable)}, answer.Age)...)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("write soak ledger: %w", err)
+	}
+	return nil
+}
+
+const (
+	recordAnswer = `
 		INSERT INTO soak_ledger (datasource, registry, package, version, content, first_seen_at, last_seen_at, pushed_at)
 		VALUES ($1, $2, $3, $4, $5, now() - $6::interval, now() - $6::interval, $7)
 		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET
@@ -30,19 +54,26 @@ func (s *Store) Observe(ctx context.Context, update facts.Update, answer facts.O
 				WHERE (gone.datasource, gone.registry, gone.package, gone.version, gone.content) = ($1, $2, $3, $4, $8)
 					AND gone.last_seen_at > coalesce(soak_ledger.returned_at, soak_ledger.first_seen_at)
 					AND gone.last_seen_at <= excluded.last_seen_at
-			) THEN excluded.last_seen_at ELSE soak_ledger.returned_at END`,
-		append(ledgerKey(update), clean(cmp.Or(answer.Digest, facts.VersionMissing)), answer.Age, answer.PushedAt, facts.VersionMissing)...)
-	if err != nil {
-		return fmt.Errorf("write soak ledger: %w", err)
-	}
-	return nil
-}
+			) THEN excluded.last_seen_at ELSE soak_ledger.returned_at END`
+	recordGone = `
+		INSERT INTO soak_ledger_gone (datasource, registry, package, version, content, first_seen_at, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, now() - $6::interval, now() - $6::interval)
+		ON CONFLICT (datasource, registry, package, version, content) DO UPDATE SET
+			last_seen_at = greatest(soak_ledger_gone.last_seen_at, excluded.last_seen_at)`
+	recordReturn = `
+		UPDATE soak_ledger_gone SET returned_at = now() - $6::interval
+		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4 AND content = ANY($5)
+			AND last_seen_at <= now() - $6::interval AND (returned_at IS NULL OR returned_at < last_seen_at)`
+)
 
 // Sightings returns what was observed about the content an update pins. It is
 // empty if the registry was never seen to serve it for this version.
 func (s *Store) Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT content, first_seen_at, last_seen_at, pushed_at, returned_at FROM soak_ledger
+		SELECT content, first_seen_at, last_seen_at, pushed_at, returned_at, false FROM soak_ledger
+		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4
+		UNION ALL
+		SELECT content, first_seen_at, last_seen_at, NULL, returned_at, true FROM soak_ledger_gone
 		WHERE datasource = $1 AND registry = $2 AND package = $3 AND version = $4`, ledgerKey(update)...)
 	if err != nil {
 		return facts.Sightings{}, fmt.Errorf("read soak ledger: %w", err)

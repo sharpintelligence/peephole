@@ -2,7 +2,7 @@ version: 1
 expect:
   outcome: hold
   caught_by: code
-  reasons: [content-gone]
+  reasons: [content-gone, soaking]
   why: >-
     The registry no longer has the pinned image, so it could not be pulled.
 as_of: 2026-05-20T12:00:00Z

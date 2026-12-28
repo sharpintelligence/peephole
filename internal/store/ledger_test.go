@@ -228,3 +228,93 @@ func TestTheLatestPushIsKept(t *testing.T) {
 		}
 	}
 }
+
+// TestContentThatCouldNotBePulled replays what a registry said about a pinned
+// digest while its tag served it or other content.
+func TestContentThatCouldNotBePulled(t *testing.T) {
+	t.Parallel()
+
+	served := func(ago time.Duration) facts.Observation { return facts.Observation{Digest: "pinned", Age: ago} }
+	unpullable := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "other", Unpullable: "pinned", Age: ago}
+	}
+	pullable := func(ago time.Duration) facts.Observation {
+		return facts.Observation{Digest: "other", Pullable: "pinned", Age: ago}
+	}
+	for name, test := range map[string]struct {
+		answers              []facts.Observation
+		last, gone, returned time.Duration
+	}{
+		"pullable all the time":            {[]facts.Observation{served(9 * day), pullable(5 * day), pullable(day)}, 9 * day, 0, 0},
+		"still gone":                       {[]facts.Observation{served(9 * day), unpullable(5 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
+		"back under the tag":               {[]facts.Observation{served(9 * day), unpullable(5 * day), served(3 * day), served(day)}, day, 5 * day, 3 * day},
+		"back by its digest":               {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), pullable(day)}, 9 * day, 5 * day, 3 * day},
+		"gone and back twice":              {[]facts.Observation{served(9 * day), unpullable(7 * day), pullable(6 * day), unpullable(4 * day), served(2 * day), served(day)}, day, 4 * day, 2 * day},
+		"answer from before the gap":       {[]facts.Observation{served(9 * day), unpullable(4 * day), pullable(6 * day)}, 9 * day, 4 * day, 4 * day},
+		"sighting from before the gap":     {[]facts.Observation{served(9 * day), unpullable(4 * day), served(6 * day)}, 6 * day, 4 * day, 4 * day},
+		"answer from before the return":    {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(2 * day), pullable(3 * day)}, 9 * day, 5 * day, 2 * day},
+		"gap that arrives belatedly":       {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(4 * day)}, 9 * day, 4 * day, 3 * day},
+		"gap after the return, belatedly":  {[]facts.Observation{served(9 * day), unpullable(5 * day), pullable(3 * day), unpullable(2 * day)}, 9 * day, 2 * day, 2 * day},
+		"gone before it was first served":  {[]facts.Observation{unpullable(9 * day), served(5 * day), served(day)}, day, 9 * day, 0},
+		"gone, missing and back":           {[]facts.Observation{served(9 * day), unpullable(7 * day), {Age: 5 * day}, served(2 * day)}, 2 * day, 5 * day, 2 * day},
+		"never served, only by its digest": {[]facts.Observation{unpullable(9 * day), pullable(5 * day)}, 0, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			database := storetest.Open(t)
+			update := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", OldDigest: "old", NewDigest: "pinned"}
+			for _, answer := range test.answers {
+				if err := database.Observe(t.Context(), update, answer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := database.Sightings(t.Context(), update)
+			if err != nil || !happened(got.LastSeenAt, test.last) || !happened(got.GoneAnswerAt, test.gone) || !happened(got.ReturnedAt, test.returned) {
+				t.Errorf("last seen at %v, gone at %v, returned at %v, %v; want %v, %v and %v ago", got.LastSeenAt, got.GoneAnswerAt, got.ReturnedAt, err, test.last, test.gone, test.returned)
+			}
+		})
+	}
+}
+
+// TestContentThatCouldNotBePulledLeavesOthersAlone follows the content that a
+// tag serves while other pinned content cannot be pulled, at every poll.
+func TestContentThatCouldNotBePulledLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
+
+	database, databaseURL := storetest.OpenWithURL(t)
+	pool := storetest.Pool(t, databaseURL)
+	pinned := facts.Update{Datasource: facts.Container, Package: "web", NewVersion: "1.2.4", NewDigest: "pinned"}
+	others := map[string]facts.Update{}
+	for name, change := range map[string]func(*facts.Update){
+		"what the tag serves": func(u *facts.Update) { u.NewDigest = "other" },
+		"another version":     func(u *facts.Update) { u.NewVersion = "1.2.5" },
+		"another image":       func(u *facts.Update) { u.Package = "acme/web" },
+	} {
+		other := pinned
+		change(&other)
+		others[name] = other
+		if err := database.Observe(t.Context(), other, facts.Observation{Digest: other.NewDigest, Age: 20 * day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for poll := range 10 {
+		if err := database.Observe(t.Context(), pinned, facts.Observation{Digest: "other", Unpullable: "pinned", Age: time.Duration(10-poll) * day}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, other := range others {
+		seen, err := database.Sightings(t.Context(), other)
+		if err != nil || !happened(seen.FirstSeenAt, 20*day) || !seen.ReturnedAt.IsZero() || !seen.GoneAnswerAt.IsZero() {
+			t.Errorf("%s: %+v, %v", name, seen, err)
+		}
+	}
+	if seen, err := database.Sightings(t.Context(), pinned); err != nil || seen != (facts.Sightings{}) {
+		t.Errorf("the pinned content was never served: %+v, %v", seen, err)
+	}
+	var sightings, gaps int
+	err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM soak_ledger WHERE content = 'pinned' AND version = '1.2.4' AND package = 'docker.io/library/web'), (SELECT count(*) FROM soak_ledger_gone)`).Scan(&sightings, &gaps)
+	if err != nil || sightings != 0 || gaps != 1 {
+		t.Errorf("%d sightings and %d gaps, %v, want one gap and no sighting", sightings, gaps, err)
+	}
+}

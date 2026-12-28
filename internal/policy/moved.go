@@ -64,7 +64,7 @@ func notesOn(updates []facts.Update) []string {
 				describe(update), timestamp(since), timestamp(release.FirstSeenAt), timestamp(release.LastSeenAt)))
 		}
 		if release.SoaksFromReturn() {
-			notes = append(notes, fmt.Sprintf("%s: the registry did not have this version for a time after it had served the pinned content; peephole saw it serve that content again at %s, and the soak counts from then",
+			notes = append(notes, fmt.Sprintf("%s: after it had served the pinned content, the registry did not have this version or could not serve that content for a time; nothing before %s counts, and the soak starts then",
 				describe(update), timestamp(release.ReturnedAt)))
 		}
 		if update.Kind == version.Digest && release.ReplacedUnseen {

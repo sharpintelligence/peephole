@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -238,13 +239,33 @@ func TestNewerVersionsOfModules(t *testing.T) {
 	}
 }
 
+// TestModulesThatCannotBeLookedUp has the only modules whose lookup is refused
+// and not answered. No publisher decides about either: nobody is asked.
 func TestModulesThatCannotBeLookedUp(t *testing.T) {
 	t.Parallel()
 
 	unsupported := outcome{availability: facts.Unsupported, content: facts.ContentUnverified}
 	private := facts.Update{Datasource: facts.Go, Package: "example.com/private/lib", NewVersion: "v1.0.0"}
-	if got := describe(moduleResolver(t, nil).Resolve(t.Context(), private, upstream.MergeAnswerAge)); got != unsupported {
-		t.Errorf("private module: %+v", got)
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		writer.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	_, verifier, err := note.GenerateKey(nil, "sums.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules := gomodule.NewClient(gomodule.Options{HTTP: server.Client(), Proxy: server.URL, ChecksumDatabase: server.URL, Keys: []string{verifier}, Private: []string{"example.com/private"}})
+	resolver := upstream.New(server.Client(), server.URL, func() time.Time { return now }).WithModules(modules)
+	release, err := resolver.Resolve(t.Context(), private, upstream.MergeAnswerAge)
+	if got := describe(release, err); got != unsupported || release.NotServed || asked.Load() != 0 {
+		t.Errorf("private module: %+v, not served: %t, after %d requests", got, release.NotServed, asked.Load())
+	}
+	public := private
+	public.Package = "example.com/public/lib"
+	if got := describe(resolver.Resolve(t.Context(), public, upstream.MergeAnswerAge)); got.availability != facts.Missing || asked.Load() == 0 {
+		t.Errorf("public module: %+v after %d requests", got, asked.Load())
 	}
 	without := upstream.New(http.DefaultClient, "", func() time.Time { return now })
 	if got := describe(without.Resolve(t.Context(), private, upstream.MergeAnswerAge)); got != unsupported {

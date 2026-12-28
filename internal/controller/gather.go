@@ -457,7 +457,9 @@ func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapsh
 // action pins inside is not dated: the bot never named it. Neither is an
 // action whose tag was seen without the pinned commit, gone or on another
 // commit, at or after that push: the commit was named then, but the version
-// was seen not to be out.
+// was seen not to be out. For an image only an answer that the version or the
+// pinned content was gone does that. Another digest under its tag does not:
+// tags are rebuilt as a matter of course, and the pin names the content.
 func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 	var pinnedAt time.Time
 	for _, push := range snapshot.Pushes {
@@ -481,8 +483,18 @@ func pinsContent(update facts.Update) bool {
 }
 
 func withdrawnSince(update facts.Update, pinnedAt time.Time) bool {
-	other := update.Release.OtherAnswerAt
-	return update.Datasource == facts.GitHubActions && !other.IsZero() && !other.Before(pinnedAt)
+	switch update.Datasource {
+	case facts.GitHubActions:
+		return answeredSince(update.Release.OtherAnswerAt, pinnedAt)
+	case facts.Container:
+		return answeredSince(update.Release.GoneAnswerAt, pinnedAt)
+	default:
+		return false
+	}
+}
+
+func answeredSince(answer, moment time.Time) bool {
+	return !answer.IsZero() && !answer.Before(moment)
 }
 
 func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -537,6 +549,10 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // which it is from the first answer on. That says only that the release is as
 // peephole saw it, and since when. Anything else that the ledger has for the
 // version is a release that was changed.
+//
+// While the tag of an image serves other content, the ledger also gets whether
+// the pinned content could still be pulled, but only from a lookup that got
+// every answer it asked for.
 func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
 	release := &update.Release
 	if err := g.identify(ctx, update); err != nil {
@@ -545,7 +561,15 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NotServed {
 		return nil
 	}
-	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
+	answer := facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}
+	if update.Datasource == facts.Container && release.Content == facts.ContentDiffers && release.Availability == facts.Available {
+		if release.Gone != "" {
+			answer.Unpullable = update.NewDigest
+		} else {
+			answer.Pullable = update.NewDigest
+		}
+	}
+	if err := g.ledger.Observe(ctx, *update, answer); err != nil {
 		return err
 	}
 	if update.Datasource == facts.GitHubReleases {
@@ -565,7 +589,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, ReturnedAt: seen.ReturnedAt}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, GoneAnswerAt: seen.GoneAnswerAt, ReturnedAt: seen.ReturnedAt}
 	}
 	return nil
 }
@@ -589,10 +613,13 @@ func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update)
 // addReceipt dates the pinned digest of an official image of Docker Hub by
 // the registry's own date of its tag. The resolver gives an image a date only
 // from Docker Hub, and only while Docker Hub names the pinned digest for the
-// tag; here the registry must also have served that digest.
+// tag; here the registry must also have served that digest. A date does not
+// count if peephole was answered at or after it that the version or the
+// pinned content was gone: what it saw itself beats what the registry reports.
 func addReceipt(update *facts.Update) {
 	release := &update.Release
-	if update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero() {
+	dated := update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero()
+	if dated && !answeredSince(release.GoneAnswerAt, *release.PublishedAt) {
 		release.ReceivedAt = release.PublishedAt
 	}
 }

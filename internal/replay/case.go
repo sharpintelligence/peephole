@@ -404,6 +404,11 @@ func (c *Case) problems() []string {
 			back := seen.ReturnedAt == nil || seen.Digest != facts.VersionMissing && !seen.ReturnedAt.Before(seen.FirstSeenAt) && !seen.ReturnedAt.After(seen.LastSeenAt)
 			found.require(back, "releases: a sighting of %s has a returned_at that is not between first_seen_at and last_seen_at, or says that a missing version returned", release.Package)
 		}
+		if gap := release.GoneBefore; gap != nil {
+			ordered := !gap.FirstSeenAt.IsZero() && !gap.LastSeenAt.Before(gap.FirstSeenAt) && !gap.LastSeenAt.After(c.AsOf)
+			back := gap.ReturnedAt == nil || !gap.ReturnedAt.Before(gap.LastSeenAt) && !gap.ReturnedAt.After(c.AsOf)
+			found.require(ordered && back, "releases: gone_before of %s needs first_seen_at and last_seen_at, and a returned_at only after them, in order and not after as_of", release.Package)
+		}
 	}
 	for _, note := range c.ReleaseNotes {
 		found.require(policy.ValidSourceKey(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
@@ -520,6 +525,7 @@ func (r Release) problems(found *problemList) {
 	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s, or if there is none, the highest that adds two or more", r.Package, r.Version)
 	fromHub := strings.HasPrefix(facts.Container.Canonical(r.Package), dockerHubImages)
 	found.require(r.PublishedAt == nil || r.Datasource != facts.Container || fromHub && r.Serves != "", "releases: published_at of %s is only for an image of Docker Hub that serves the pinned digest, because production has no other date", r.Package)
+	found.require(r.GoneBefore == nil || r.Datasource == facts.Container, "releases: gone_before of %s is only for an image", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

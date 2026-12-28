@@ -153,7 +153,7 @@ type Check struct {
 // module the files below GoName say all of that, for a GitHub Action and for
 // the release of a tool those below ActionsName and for a package of pypi.org those below PyPIName, so
 // that a Release only says what peephole saw before:
-// Package, Version, Digest and Sightings.
+// Package, Version, Digest and Sightings. GoneBefore is only for an image.
 type Release struct {
 	Datasource   facts.Datasource   `yaml:"datasource"`
 	Package      string             `yaml:"package"`
@@ -171,6 +171,7 @@ type Release struct {
 	ApartFrom    string             `yaml:"apart_from,omitempty"`
 	TagsUnlisted string             `yaml:"tags_unlisted,omitempty"`
 	Sightings    []Sighting         `yaml:"sightings,omitempty"`
+	GoneBefore   *Gap               `yaml:"gone_before,omitempty"`
 }
 
 // Chart is what the two versions of a chart use unless told otherwise.
@@ -205,6 +206,15 @@ type Sighting struct {
 	FirstSeenAt time.Time  `yaml:"first_seen_at"`
 	LastSeenAt  time.Time  `yaml:"last_seen_at"`
 	PushedAt    *time.Time `yaml:"pushed_at,omitempty"`
+	ReturnedAt  *time.Time `yaml:"returned_at,omitempty"`
+}
+
+// Gap is when the registry was seen before AsOf to be unable to serve the
+// pinned content while the version served other content. ReturnedAt is when
+// peephole first saw that content there again after LastSeenAt.
+type Gap struct {
+	FirstSeenAt time.Time  `yaml:"first_seen_at"`
+	LastSeenAt  time.Time  `yaml:"last_seen_at"`
 	ReturnedAt  *time.Time `yaml:"returned_at,omitempty"`
 }
 

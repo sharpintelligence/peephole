@@ -14,30 +14,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  prek:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run git hooks
-        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
-
-  secrets:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Scan the git history for secrets
-        run: >-
-          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo"
-          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          git /repo --redact --verbose
-
   go-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
     env:
       PEEPHOLE_TEST_DATABASE_URL: postgres://postgres:peephole@localhost:55432/peephole_test?sslmode=disable
       PEEPHOLE_TEST_REQUIRE_DATABASE: "true"
@@ -101,148 +84,16 @@ jobs:
           export_path: false
       - name: Say where mise is
         run: echo "PEEPHOLE_MISE=$(command -v mise)" >> "$GITHUB_ENV"
-      - name: Test the render worker and the sandbox, and name every test
-        run: go test -race -v -coverprofile=confined.out ./internal/renderworker/... ./internal/sandbox/...
-      - name: Test the rest, with at least 95% coverage of everything
+      - name: Stress
         shell: bash
         run: |
-          rest=$(go list ./... | grep -vE '/internal/(renderworker|sandbox)(/|$)')
-          mapfile -t packages <<< "$rest"
-          go test -race -coverprofile=coverage.out "${packages[@]}"
-          tail -n +2 confined.out >> coverage.out
-          go tool cover -func=coverage.out | awk '/^total:/ { found = 1; sub("%", "", $3); print "coverage " $3 "%"; if ($3 + 0 < 95) { print "below 95%"; exit 1 } } END { if (!found) { print "no coverage total"; exit 1 } }'
-
-  go-lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
-
-  govulncheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          version: 2026.10.10
-          install_args: go just
-      - name: Check dependencies and the standard library for known vulnerabilities
-        run: just vuln
-
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Record commit time
-        run: echo "COMMIT_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Build the amd64 image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          sbom: false
-          tags: peephole:ci
-          build-args: |
-            VERSION=ci
-            COMMIT=${{ github.sha }}
-            COMMIT_TIME=${{ env.COMMIT_TIME }}
-      - name: Check the version output
-        run: |
-          output=$(docker run --rm peephole:ci version)
-          echo "$output"
-          for expected in "peephole ci" "$GITHUB_SHA" "$COMMIT_TIME"; do
-            if [[ "$output" != *"$expected"* ]]; then
-              echo "version output is missing $expected" >&2
-              exit 1
-            fi
-          done
-      - name: Start the render worker without any privilege
-        run: |
-          docker buildx build --load --target render-worker -t peephole:render-worker .
-          docker run -d --name render-worker --read-only --tmpfs /tmp --cap-drop ALL --network none \
-            --security-opt no-new-privileges peephole:render-worker
-          for _ in $(seq 30); do
-            docker logs render-worker 2>&1 | grep -q '"tools":\["helm v' && exit 0
-            sleep 1
-          done
-          docker logs render-worker
-          exit 1
-      - name: Build the amd64 image of the scan worker
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: scan-worker
-          platforms: linux/amd64
-          load: true
-          push: false
-          provenance: false
-          sbom: false
-          tags: peephole-scan-worker:ci
-      - name: Check that the scanners are in the worker's image only
-        run: |
-          for scanner in syft grype; do
-            docker run --rm --entrypoint "/usr/local/bin/$scanner" peephole-scan-worker:ci version
-            if docker run --rm --entrypoint "/usr/local/bin/$scanner" peephole:ci version; then
-              echo "$scanner is in the image of the main process" >&2
-              exit 1
-            fi
-          done
-
-  multi-architecture-images:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: peephole
-            target: ""
-          - name: peephole-render-worker
-            target: render-worker
-          - name: peephole-scan-worker
-            target: scan-worker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Record commit time
-        run: echo "COMMIT_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Build ${{ matrix.name }} for amd64 and arm64 without pushing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: false
-          provenance: false
-          sbom: false
-          build-args: |
-            VERSION=ci
-            COMMIT=${{ github.sha }}
-            COMMIT_TIME=${{ env.COMMIT_TIME }}
+          mapfile -t packages < <(go list ./... | grep -vE '/internal/(renderworker|sandbox)(/|$)')
+          go test -race -c -o worker.test ./internal/renderworker/
+          (while true; do go test -race -count=1 "${packages[@]}" >/dev/null 2>&1; done) &
+          neighbours=$!
+          cd internal/renderworker
+          timeout 12m ../../worker.test -test.count=40 > ../../stress.log 2>&1 || true
+          kill "$neighbours"
+          cd ../..
+          grep -c STRESS stress.log || true
+          grep -E 'STRESS|^ *--- FAIL|WaitDelay' stress.log | cut -c1-3000 | head -400

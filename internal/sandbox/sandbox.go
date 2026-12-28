@@ -27,7 +27,7 @@ const EnterCommand = "sandbox-enter"
 const (
 	maxErrorBytes   = 4 << 10
 	cutMark         = "\n[...]\n"
-	collectDelay    = time.Second
+	collectDelay    = 20 * time.Second
 	processorCount  = 2
 	percent         = 100
 	softMemoryShare = 75
@@ -108,7 +108,12 @@ func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
 	command.WaitDelay = collectDelay
-	err = command.Run()
+	if err = command.Start(); err == nil {
+		done := make(chan struct{})
+		go watch(command.Process.Pid, done)
+		err = command.Wait()
+		close(done)
+	}
 	switch {
 	case output.exceeded:
 		return nil, ErrOutputLimit

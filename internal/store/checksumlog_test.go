@@ -1,10 +1,11 @@
 package store_test
 
 import (
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/sharpintelligence/peephole/internal/store"
 	"github.com/sharpintelligence/peephole/internal/store/storetest"
 )
 
@@ -43,48 +44,138 @@ func TestLogHeadIsReplacedOnlyByWhoKnowsIt(t *testing.T) {
 	}
 }
 
-// TestLogHeadThatIsSetAside runs the statements the documentation gives an
-// operator for a checksum database that contradicts itself.
+func TestFirstRecordOfAForkStays(t *testing.T) {
+	t.Parallel()
+
+	const verifier = "sums.example.com+0123abcd"
+	database := storetest.Open(t)
+	save := func(kind, head, evidence string) {
+		t.Helper()
+		if err := database.SaveLogFork(t.Context(), verifier, kind, []byte(head), evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("marker", "head", "marked")
+	if evidence, _, found, err := database.LogFork(t.Context(), verifier); err != nil || found {
+		t.Errorf("a marker counts as a proof: %q, error %v", evidence, err)
+	}
+	save("proof", "head", "proven")
+	save("proof", "later", "proven again")
+	save("marker", "later", "marked again")
+	evidence, seenAt, found, err := database.LogFork(t.Context(), verifier)
+	if err != nil || !found || evidence != "proven" || time.Since(seenAt).Abs() > time.Hour {
+		t.Errorf("proof %q of %v, found %t, error %v", evidence, seenAt, found, err)
+	}
+	if _, _, found, err := database.LogFork(t.Context(), "another key"); err != nil || found {
+		t.Errorf("another key has a proof: %t, error %v", found, err)
+	}
+	forks, err := database.LogForks(t.Context())
+	if err != nil || len(forks) != 2 {
+		t.Fatalf("records %v, error %v", forks, err)
+	}
+	for index, want := range []store.SavedLogFork{{Kind: "marker", Evidence: "marked"}, {Kind: "proof", Evidence: "proven"}} {
+		if got := forks[index]; got.Verifier != verifier || got.Kind != want.Kind || string(got.Head) != "head" || got.Evidence != want.Evidence || got.SeenAt.IsZero() {
+			t.Errorf("record %d is %+v, want %+v", index, got, want)
+		}
+	}
+	if err := database.SaveLogFork(t.Context(), verifier, "rumour", []byte("head"), "x"); err == nil {
+		t.Error("a record of an unknown kind is saved")
+	}
+}
+
 func TestLogHeadThatIsSetAside(t *testing.T) {
 	t.Parallel()
 
-	const verifier, signed = "sums.example.com+0123abcd", "go.sum database tree\n2\nhash\n\n— sums.example.com signature\n"
-	database, databaseURL := storetest.OpenWithURL(t)
-	pool := storetest.Pool(t, databaseURL)
-	if saved, err := database.SaveLogHead(t.Context(), verifier, nil, []byte(signed)); err != nil || !saved {
-		t.Fatalf("saved %t, error %v", saved, err)
-	}
-	export := func() map[string]string {
-		rows, err := pool.Query(t.Context(), `SELECT verifier, encode(head, 'escape') AS head, saved_at FROM checksum_log_heads`)
-		if err != nil {
-			t.Fatal(err)
+	const verifier, other = "sums.example.com+0123abcd", "sums.example.com+4567cdef"
+	database, ctx := storetest.Open(t), t.Context()
+	at := time.Date(2026, 1, 31, 11, 0, 0, 0, time.FixedZone("", 3600))
+	save := func(key, head string) {
+		t.Helper()
+		if saved, err := database.SaveLogHead(ctx, key, nil, []byte(head)); err != nil || !saved {
+			t.Fatalf("%s: saved %t, error %v", key, saved, err)
 		}
-		defer rows.Close()
-		heads := map[string]string{}
-		for rows.Next() {
-			var name, head string
-			var savedAt time.Time
-			if err := rows.Scan(&name, &head, &savedAt); err != nil {
+		for _, kind := range []string{"marker", "proof"} {
+			if err := database.SaveLogFork(ctx, key, kind, []byte(head), kind+" of "+head); err != nil {
 				t.Fatal(err)
 			}
-			heads[name] = head
 		}
-		return heads
 	}
-	if heads := export(); len(heads) != 1 || !strings.HasPrefix(heads[verifier], "go.sum database tree\n2\nhash\n\n") {
-		t.Errorf("exported %q", heads)
+	save(verifier, "first")
+	save(other, "other")
+	aside, err := database.SetLogHeadAside(ctx, verifier, at)
+	if err != nil || aside != verifier+" set aside 2026-01-31T10:00:00Z" {
+		t.Fatalf("set aside as %q, error %v", aside, err)
 	}
-	moved, err := pool.Exec(t.Context(), `UPDATE checksum_log_heads SET verifier = verifier || ' set aside 2026-01-31' WHERE verifier NOT LIKE '% set aside %'`)
-	if err != nil || moved.RowsAffected() != 1 {
-		t.Fatalf("%d rows are set aside, error %v", moved.RowsAffected(), err)
-	}
-	if head, err := database.LogHead(t.Context(), verifier); err != nil || len(head) != 0 {
+	if head, err := database.LogHead(ctx, verifier); err != nil || len(head) != 0 {
 		t.Errorf("head %q after it was set aside, error %v", head, err)
 	}
-	if saved, err := database.SaveLogHead(t.Context(), verifier, nil, []byte("next")); err != nil || !saved {
-		t.Errorf("the next state is not trusted as the first one was: saved %t, error %v", saved, err)
+	if _, _, found, err := database.LogFork(ctx, verifier); err != nil || found {
+		t.Errorf("the proof still holds after it was set aside: %t, error %v", found, err)
 	}
-	if heads := export(); len(heads) != 2 || heads[verifier] != "next" || !strings.HasPrefix(heads[verifier+" set aside 2026-01-31"], "go.sum database tree") {
-		t.Errorf("the evidence is gone: %q", heads)
+	if evidence, _, found, err := database.LogFork(ctx, other); err != nil || !found || evidence != "proof of other" {
+		t.Errorf("the proof of the other key is gone: %q, error %v", evidence, err)
+	}
+	for _, unknown := range []string{verifier, aside, "unknown", ""} {
+		if _, err := database.SetLogHeadAside(ctx, unknown, at.Add(time.Minute)); !errors.Is(err, store.ErrLogHeadUnknown) {
+			t.Errorf("%q: %v", unknown, err)
+		}
+	}
+	save(verifier, "second")
+	if _, err := database.SetLogHeadAside(ctx, verifier, at); err == nil {
+		t.Error("two states are set aside under one name")
+	}
+	again, err := database.SetLogHeadAside(ctx, verifier, at.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{aside: "first", again: "second", other: "other"}
+	heads, err := database.LogHeads(ctx)
+	if err != nil || len(heads) != len(want) {
+		t.Fatalf("heads %v, error %v", heads, err)
+	}
+	for _, head := range heads {
+		if string(head.Head) != want[head.Verifier] || head.SavedAt.IsZero() {
+			t.Errorf("%q has the head %q of %v", head.Verifier, head.Head, head.SavedAt)
+		}
+	}
+	forks, err := database.LogForks(ctx)
+	if err != nil || len(forks) != 2*len(want) {
+		t.Fatalf("records %v, error %v", forks, err)
+	}
+	for _, fork := range forks {
+		if string(fork.Head) != want[fork.Verifier] || fork.Evidence != fork.Kind+" of "+want[fork.Verifier] {
+			t.Errorf("%q has the record %+v", fork.Verifier, fork)
+		}
+	}
+}
+
+// TestProofWithoutASavedState has an operator who deleted the state by hand.
+func TestProofWithoutASavedState(t *testing.T) {
+	t.Parallel()
+
+	database := storetest.Open(t)
+	if err := database.SaveLogFork(t.Context(), "key", "proof", []byte("head"), "proven"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.SetLogHeadAside(t.Context(), "key", time.Now()); err != nil {
+		t.Errorf("nothing ends the hold of the proof: %v", err)
+	}
+}
+
+func TestChecksumLogOfAClosedDatabase(t *testing.T) {
+	t.Parallel()
+
+	database, ctx := storetest.Open(t), t.Context()
+	database.Close()
+	for name, use := range map[string]func() error{
+		"read proof":   func() error { _, _, _, err := database.LogFork(ctx, "key"); return err },
+		"save record":  func() error { return database.SaveLogFork(ctx, "key", "proof", []byte("head"), "x") },
+		"list states":  func() error { _, err := database.LogHeads(ctx); return err },
+		"list records": func() error { _, err := database.LogForks(ctx); return err },
+		"set aside":    func() error { _, err := database.SetLogHeadAside(ctx, "key", time.Now()); return err },
+	} {
+		if use() == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }

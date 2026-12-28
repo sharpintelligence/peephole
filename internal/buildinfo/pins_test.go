@@ -60,6 +60,8 @@ func pinsIn(text string, expression *regexp.Regexp) []pin {
 type manager struct {
 	Files    []string `json:"managerFilePatterns"`
 	Versions []string `json:"matchStrings"`
+	Strategy string   `json:"matchStringsStrategy"`
+	Release  string   `json:"extractVersionTemplate"`
 	Tool     string   `json:"depNameTemplate"`
 	Package  string   `json:"packageNameTemplate"`
 	Source   string   `json:"datasourceTemplate"`
@@ -458,7 +460,7 @@ func TestEveryRenovatePatternFindsSomething(t *testing.T) {
 			one, found := manager{Files: known.Files, Versions: []string{pattern}}, 0
 			for path, text := range files {
 				if one.manages(path) {
-					found += len(one.versionsIn(text))
+					found += len(one.versionsIn(text)) + len(one.placesOf("currentDigest", text))
 				}
 			}
 			if found == 0 {
@@ -522,4 +524,195 @@ func TestRenovateChangesMiseOnceAWeek(t *testing.T) {
 		t.Errorf("Renovate would push each release of %s to an open pull request outside the schedule", name)
 	}
 	setInOnePlace(t, "schedule", "updateNotScheduled")
+}
+
+// toolArgument finds the arguments of the Dockerfile that are the version of a tool.
+var toolArgument = regexp.MustCompile(`(?m)^ARG (\w+_VERSION)=([0-9.]+)$`)
+
+const checksumSource = "github-release-attachments"
+
+// writtenChecksum is a checksum that Renovate finds, with the version it looks
+// up for it and the text it replaces.
+type writtenChecksum struct {
+	versionAt int
+	at        int
+	text      string
+}
+
+// checksumsIn follows the strategy "recursive" of Renovate: the second pattern
+// is looked for in each match of the first, and has a match of its own for each
+// checksum. With another strategy Renovate would not find them.
+func (m manager) checksumsIn(text string) []writtenChecksum {
+	if m.Strategy != "recursive" || len(m.Versions) != 2 {
+		return nil
+	}
+	outer, inner := regexp.MustCompile(m.Versions[0]), regexp.MustCompile(m.Versions[1])
+	version, digest := outer.SubexpIndex("currentValue"), inner.SubexpIndex("currentDigest")
+	if version < 0 || digest < 0 {
+		return nil
+	}
+	var found []writtenChecksum
+	for _, span := range outer.FindAllStringSubmatchIndex(text, -1) {
+		for _, match := range inner.FindAllStringSubmatchIndex(text[span[0]:span[1]], -1) {
+			found = append(found, writtenChecksum{versionAt: span[2*version], at: span[0] + match[2*digest], text: text[span[0]+match[0] : span[0]+match[1]]})
+		}
+	}
+	return found
+}
+
+// usesOf returns where the lines begin that put the argument into something.
+func usesOf(argument, text string) map[int]string {
+	uses, at := map[int]string{}, 0
+	use := regexp.MustCompile(`\$(?:\{` + argument + `\b|` + argument + `\b)`)
+	for line := range strings.Lines(text) {
+		if use.MatchString(line) {
+			uses[at] = strings.TrimSpace(line)
+		}
+		at += len(line)
+	}
+	return uses
+}
+
+// checksumProblems returns the arguments whose checksums Renovate is asked to
+// write, and what would keep it from writing all of them.
+//
+// The manager of the checksums has to stand before that of the version, because
+// Renovate applies the updates of a branch in the reverse of the configured
+// order: branchifyUpgrades puts each one in front of those before it. That is
+// not documented. It was observed by running Renovate 45.57.0.
+func (s settings) checksumProblems(dockerfile string) (written, problems []string) {
+	complain := func(format string, values ...any) { problems = append(problems, fmt.Sprintf(format, values...)) }
+	for index, known := range s.Managers {
+		if known.Source != checksumSource {
+			continue
+		}
+		if known.Release != "" {
+			complain("%s: the datasource asks for the release by the value as written, so extractVersionTemplate does not help it", known.Tool)
+		}
+		checksums := known.checksumsIn(dockerfile)
+		if len(checksums) == 0 {
+			complain("%s: the patterns find no checksum", known.Tool)
+			continue
+		}
+		argument := ""
+		for _, place := range toolArgument.FindAllStringSubmatchIndex(dockerfile, -1) {
+			if place[4] == checksums[0].versionAt {
+				argument = dockerfile[place[2]:place[3]]
+			}
+		}
+		if argument == "" {
+			complain("%s: the first pattern does not find the version of a tool", known.Tool)
+			continue
+		}
+		written = append(written, argument)
+
+		uses := usesOf(argument, dockerfile)
+		for _, checksum := range checksums {
+			delete(uses, strings.LastIndex(dockerfile[:checksum.at], "\n")+1)
+			if address := "https://github.com/" + known.Package + "/releases/download/${" + argument + "}/"; !strings.Contains(checksum.text, " "+address) {
+				complain("%s: the download is not below %s: %s", known.Tool, address, checksum.text)
+			}
+		}
+		for _, line := range uses {
+			complain("%s: Renovate would leave this line behind: %s", known.Tool, line)
+		}
+
+		version := slices.IndexFunc(s.Managers, func(candidate manager) bool {
+			return candidate.Source != checksumSource && candidate.manages("Dockerfile") && candidate.versionsIn(dockerfile)[checksums[0].versionAt]
+		})
+		if version < 0 {
+			complain("%s: no other manager updates %s itself", known.Tool, argument)
+			continue
+		}
+		if name := s.Managers[version].Tool; name != known.Tool {
+			complain("%s: the version is updated as %s, in a pull request without the checksums", known.Tool, name)
+		}
+		if version < index {
+			complain("%s: the manager of the version stands before that of the checksums: Renovate applies the managers of a branch from last to first, still finds the old version beside the new checksum, and gives up the branch", known.Tool)
+		}
+	}
+	return written, problems
+}
+
+func TestRenovateWritesTheChecksumsWithTheVersion(t *testing.T) {
+	t.Parallel()
+
+	dockerfile := filesWithTools(t)["Dockerfile"]
+	written, problems := renovate(t).checksumProblems(dockerfile)
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+
+	var left []string
+	for _, argument := range toolArgument.FindAllStringSubmatch(dockerfile, -1) {
+		if len(usesOf(argument[1], dockerfile)) > 0 && !slices.Contains(written, argument[1]) {
+			left = append(left, argument[1])
+		}
+	}
+	slices.Sort(left)
+	if want := []string{"GRYPE_VERSION", "HELM_VERSION", "KUSTOMIZE_VERSION", "SYFT_VERSION"}; !slices.Equal(left, want) {
+		t.Errorf("Renovate leaves the checksums of %q behind, want %q: \"Updating the pinned tools\" in CONTRIBUTING.md and ADR 0013 name these tools", left, want)
+	}
+}
+
+func TestChecksumProblemsAreFound(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "ADD --checksum=sha256:1111111111111111111111111111111111111111111111111111111111111111 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-a.tar.gz /uv.tar.gz\n"
+		second = "ADD --checksum=sha256:2222222222222222222222222222222222222222222222222222222222222222 https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-b.tar.gz /uv.tar.gz\n"
+		plain  = "ARG UV_VERSION=1.2.3\nFROM scratch AS a\nARG UV_VERSION\n" + first + "FROM scratch AS b\nARG UV_VERSION\n" + second
+	)
+	for name, test := range map[string]struct {
+		dockerfile string
+		change     func(version, checksums *manager)
+		swap       bool
+		want       string
+	}{
+		"nothing wrong":             {dockerfile: plain},
+		"line for another platform": {dockerfile: plain + strings.ReplaceAll(first, "uv-a", "uv-c")},
+		"line in another form":      {dockerfile: plain + strings.ReplaceAll(first, "ADD ", "ADD --link "), want: "leave this line behind"},
+		"line without braces":       {dockerfile: plain + strings.ReplaceAll(first, "${UV_VERSION}", "$UV_VERSION"), want: "leave this line behind"},
+		"line with a default":       {dockerfile: plain + strings.ReplaceAll(first, "${UV_VERSION}", "${UV_VERSION:-1}"), want: "leave this line behind"},
+		"line without a checksum":   {dockerfile: plain + "ADD https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-c.tar.gz /uv.tar.gz\n", want: "leave this line behind"},
+		"line on another host":      {dockerfile: plain + strings.ReplaceAll(first, "github.com", "example.org"), want: "leave this line behind"},
+		"line above the version":    {dockerfile: first + plain, want: "leave this line behind"},
+		"no checksum":               {dockerfile: "ARG UV_VERSION=1.2.3\n", want: "find no checksum"},
+		"version first":             {dockerfile: plain, swap: true, want: "gives up the branch"},
+		"another name":              {dockerfile: plain, change: func(_, checksums *manager) { checksums.Tool = "astral-sh/uv" }, want: "without the checksums"},
+		"another repository":        {dockerfile: plain, change: func(_, checksums *manager) { checksums.Package = "acme/uv" }, want: "is not below https://github.com/acme/uv/"},
+		"another strategy":          {dockerfile: plain, change: func(_, checksums *manager) { checksums.Strategy = "any" }, want: "find no checksum"},
+		"part of the tag":           {dockerfile: plain, change: func(_, checksums *manager) { checksums.Release = "^v(?<version>.+)$" }, want: "value as written"},
+		"version not updated":       {dockerfile: plain, change: func(version, _ *manager) { version.Files = []string{"/^justfile$/"} }, want: "no other manager"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var managers []manager
+			for _, known := range renovate(t).Managers {
+				if known.Tool == "uv" {
+					managers = append(managers, known)
+				}
+			}
+			if len(managers) != 2 {
+				t.Fatalf("renovate.json has %d managers for uv, want one for the version and one for the checksums", len(managers))
+			}
+			if test.change != nil {
+				test.change(&managers[1], &managers[0])
+			}
+			if test.swap {
+				slices.Reverse(managers)
+			}
+			_, problems := settings{Managers: managers}.checksumProblems(test.dockerfile)
+			if test.want == "" {
+				if len(problems) > 0 {
+					t.Errorf("found %q, want nothing", problems)
+				}
+				return
+			}
+			if len(problems) == 0 || !strings.Contains(strings.Join(problems, "\n"), test.want) {
+				t.Errorf("found %q, want %q", problems, test.want)
+			}
+		})
+	}
 }

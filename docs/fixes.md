@@ -69,7 +69,7 @@ Dockerfile: GRYPE_VERSION went from 0.122.1 to 0.124.0, and the SHA-256 paired w
 
 Version and checksums are paired as above: by the file, or by a [rule](#pair-versions-and-checksums-by-rule), which is used for this text also while `fixes.enabled` is `false`. The text says what was compared: it does not say that a checksum is wrong, and the conditions on the release, its checksum file and its signature are for the fix alone. It changes no outcome.
 
-A pull request of the bot that moves the version **and** every checksum in a Dockerfile is another matter: it can be approved, with [an entry and a rule](configuration.md#tools-that-a-dockerfile-downloads) in the policy. A fix never is, although its files look the same: it holds a commit that peephole wrote, and only the bot's own work qualifies.
+A pull request of the bot that moves the version **and** every checksum in a Dockerfile is another matter: it can be approved, with [an entry and a rule](configuration.md#tools-that-a-dockerfile-downloads) in the policy. A fix never is, although its files look the same: it holds a commit that peephole wrote, and only the bot's own work qualifies. If your bot can write the checksums itself, its pull request [needs no fix](configuration.md#tools-that-a-dockerfile-downloads).
 
 While a fix is open for the commit that the comment is about, the comment links it below the last `unexpected-change` reason:
 

@@ -531,13 +531,52 @@ dockerfile_args:
 | `advisory_packages` | Optional. The names of the tool in GitHub's global advisory database, as [above](#known-vulnerabilities-of-a-tool) |
 | `hosts` | Optional. Hosts other than `github.com` from which the project publishes the downloads, see [below](#downloads-from-other-hosts). None by default |
 
-**This covers only a pull request that moves the version and every checksum next to it.** An update bot that cannot compute checksums, as Renovate with a rule for the `ARG` alone, leaves them behind. Its pull request needs a person as before, and peephole can [propose the checksums](fixes.md). It never approves that proposal. A pull request can be approved only if the bot's own commits carry the version and every checksum. Some bots can write the checksums from the files of the release if their settings ask for it. peephole compares them with GitHub's digests in the same way, whoever computed them.
+**This covers only a pull request that moves the version and every checksum next to it.** An update bot that cannot compute checksums, as Renovate with a rule for the `ARG` alone, leaves them behind. Its pull request needs a person as before, and peephole can [propose the checksums](fixes.md). It never approves that proposal. A pull request can be approved only if the bot's own commits carry the version and every checksum. [Renovate can write them](#let-renovate-write-the-checksums) for some tools if its settings ask for it. peephole compares them with GitHub's digests in the same way, whoever computed them.
 
 An entry counts for every Dockerfile of every repository that has a rule for `github-releases` whose `paths` cover it. If `tool_inputs` or `mise_tools` names the same repository, each entry needs the same `release_tag` and `advisory_packages`, and the repository in the same letters. The Dockerfile has to have [one of the forms that are compared](architecture.md#tools-that-a-dockerfile-downloads), and the download has to be a file of the release on `github.com`, or come from a host in `hosts`.
 
 **The tie between the argument and the repository is believed because you wrote it.** A wrong entry approves nothing by itself: each download must be a file of that repository's release. Write its address as GitHub does. For a tag with a slash that is `/` and not `%2F`, with which the update ends in `content-mismatch`.
 
 Changing the list voids open reviews and approvals, as changing `tool_inputs` does.
+
+#### Let Renovate write the checksums
+
+Renovate can find the new checksums of release files itself, with its datasource [`github-release-attachments`](https://docs.renovatebot.com/modules/datasource/github-release-attachments/). It needs one custom manager for the checksums and one for the version. For uv, with `ARG UV_VERSION=0.14.0` in the Dockerfile:
+
+```json
+{
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile$/"],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$[\\s\\S]*",
+        "(?m)^ADD --checksum=sha256:(?<currentDigest>[0-9a-f]{64}) https://github\\.com/astral-sh/uv/releases/download/\\$\\{UV_VERSION\\}/\\S+ /\\S+$"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Dockerfile$/"],
+      "matchStrings": ["(?m)^ARG UV_VERSION=(?<currentValue>[0-9.]+)$"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "uv",
+      "packageNameTemplate": "astral-sh/uv"
+    }
+  ]
+}
+```
+
+Three conditions must hold:
+
+- **The value of the `ARG` is the release tag as written**, as `0.14.0` for uv. Renovate asks GitHub for the release by this value. If the tag is `v1.2.3` and the value `1.2.3`, it finds no release with this recipe.
+- **Each `ARG` has a checksum manager of its own, which stands above its version manager and has the same `depNameTemplate`.** Renovate applies the managers of a branch from last to first, and the version has to change first. In the other order it gives up the branch and there is no pull request. With another name the checksums are not in the same pull request.
+- **The downloads are files of the release on `github.com`.** For another host, such as `get.helm.sh`, Renovate finds no checksums.
+
+The second pattern has to match every download of the tool, for each platform. A line that it misses keeps the old checksum, the build fails, and the pull request needs a person.
 
 #### Downloads from other hosts
 

@@ -88,6 +88,9 @@ func TestAdvisories(t *testing.T) {
 		"another spelling":            {entry("Acme/Tools", "= 1.2.4"), introduced},
 		"as an address":               {entry("https://github.com/acme/tools/", "= 1.2.4"), introduced},
 		"as a host and name":          {entry("github.com/acme/tools", "= 1.2.4"), introduced},
+		"only the owner":              {entry("Acme", "= 1.2.4"), introduced},
+		"owner as an address":         {entry("https://github.com/acme/", "= 1.2.4"), introduced},
+		"another owner":               {entry("acm", "= 1.2.4"), none},
 		"another action":              {entry("acme/tools-extra", "= 1.2.4"), none},
 		"an action inside it":         {entry("acme/tools/other", "= 1.2.4"), none},
 		"no name":                     {entry("", "= 1.2.4"), none},
@@ -119,6 +122,35 @@ func TestAdvisoriesOfTheRepositoryCountForItsActions(t *testing.T) {
 	database := &fakeDatabase{entries: map[string]string{"reviewed": entry("acme/tools", "= 1.2.4") + "," + entry("acme/tools/setup", "= 1.2.4") + "," + entry("acme/tools/set", "= 1.2.4")}}
 	if found := lookUp(t, database, update("acme/tools/setup")); len(found.Introduced) != 2 {
 		t.Errorf("introduced = %+v", found.Introduced)
+	}
+}
+
+func TestAdvisesReadsNamesLikeTheLookup(t *testing.T) {
+	t.Parallel()
+
+	for listed, want := range map[string]bool{
+		"acme": true, "acme/": true, "https://github.com/Acme": true, "acme/tools": true, "Acme/Tools/setup": true,
+		"": false, "acm": false, "acme/tool": false, "acme/tools/set": false, "acme/tools/setup/more": false,
+	} {
+		text := entry(listed, "= 1.2.4")
+		var read github.GlobalAdvisory
+		if err := json.Unmarshal([]byte(text), &read); err != nil {
+			t.Fatal(err)
+		}
+		if got := action.Advises(read, "Acme/tools/setup"); got != want {
+			t.Errorf("%q: advises = %t, want %t", listed, got, want)
+		}
+		found := lookUp(t, &fakeDatabase{entries: map[string]string{"reviewed": text}}, update("Acme/tools/setup"))
+		if got := len(found.Introduced) == 1; got != want {
+			t.Errorf("%q: introduced = %+v, want %t", listed, found.Introduced, want)
+		}
+	}
+	var other github.GlobalAdvisory
+	if err := json.Unmarshal([]byte(strings.Replace(entry("acme/tools", "= 1.2.4"), `"actions"`, `"npm"`, 1)), &other); err != nil {
+		t.Fatal(err)
+	}
+	if action.Advises(other, "acme/tools") {
+		t.Error("an entry of another ecosystem advises")
 	}
 }
 

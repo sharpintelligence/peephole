@@ -1,7 +1,7 @@
 # 0014: A replay case records what GitHub said about an action as facts in its own layout
 
 - Status: Accepted
-- Date: 2026-12-25
+- Date: 2026-12-27
 
 ## Context
 
@@ -140,4 +140,4 @@ A GitHub that does not answer, a repository with too many files to list, a file 
 
 Whoever writes a case is believed about the lists in `repository.yaml` and about which commits a branch contains. A case that leaves out a newer release passes the replay.
 
-`replay capture` does not write this directory and refuses such a pull request.
+`replay capture` writes this directory from what GitHub says today. GitHub does not date where a tag without an annotation or a branch pointed, which number a name led to or what the advisory database listed, so a captured case states these as they are today, and `gaps` in `case.yaml` names each of these assumptions.

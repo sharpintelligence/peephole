@@ -55,6 +55,13 @@ func (f *faultyStore) Sightings(ctx context.Context, update facts.Update) (facts
 	return f.Store.Sightings(ctx, update)
 }
 
+func (f *faultyStore) StillGone(ctx context.Context, update facts.Update) (bool, error) {
+	if err := f.outcome("still gone"); err != nil {
+		return false, err
+	}
+	return f.Store.StillGone(ctx, update)
+}
+
 func (f *faultyStore) DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error) {
 	if err := f.outcome("newer tags"); err != nil {
 		return nil, err
@@ -114,6 +121,7 @@ func TestAStoreThatFailsStopsTheWorkAtOnce(t *testing.T) {
 		recorded        int
 	}{
 		"close":      {after: []string{"snapshot", "record", "comment"}},
+		"still gone": {after: []string{"sightings", "snapshot", "record", "comment"}, reads: 1},
 		"sightings":  {after: []string{"snapshot", "record", "comment"}, reads: 1},
 		"snapshot":   {after: []string{"record", "comment"}, reads: 2},
 		"last":       {after: []string{"record", "comment"}, reads: 2},

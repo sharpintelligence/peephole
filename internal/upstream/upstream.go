@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -144,7 +145,7 @@ func (r *Resolver) remember(key string, release facts.Release) {
 }
 
 func cacheKey(update facts.Update) string {
-	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}
+	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest, strconv.FormatBool(update.WasGone)}
 	for _, artifact := range update.LockedArtifacts {
 		parts = append(parts, artifact.Platform, artifact.URL, artifact.APIURL, artifact.Checksum)
 	}

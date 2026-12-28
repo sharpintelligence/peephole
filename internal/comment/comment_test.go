@@ -53,8 +53,8 @@ func TestRender(t *testing.T) {
 		"- `golang` `sha256:eeeeeeeeeeee` to `sha256:ffffffffffff` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-30, first seen 2026-05-01)\n" +
 		"- `alpine` `sha256:111111111111` to `sha256:222222222222` (docker, digest, its registry received it 2026-04-28 and the soak counts from then, pinned 2026-04-27, first seen 2026-05-01)\n" +
 		"- `acme/app` `sha256:333333333333` to `sha256:444444444444` (docker, digest, published 2026-04-28)\n" +
-		"- `acme/kiln` `v2.3.0` to `v2.3.1` (github-actions, patch, pinned 2026-04-28, first seen 2026-05-01, gone and seen again 2026-05-09, the soak counts from then)\n" +
-		"- `busybox` `sha256:555555555555` to `sha256:666666666666` (docker, digest, published 2026-04-28, gone and seen again 2026-05-09, the soak counts from then)\n" +
+		"- `acme/kiln` `v2.3.0` to `v2.3.1` (github-actions, patch, pinned 2026-04-28, first seen 2026-05-01, gone for a time, nothing before 2026-05-09 counts)\n" +
+		"- `busybox` `sha256:555555555555` to `sha256:666666666666` (docker, digest, published 2026-04-28, gone for a time, nothing before 2026-05-09 counts)\n" +
 		"- `acme/api` `sha256:777777777777` to `sha256:888888888888` (docker, digest, published 2026-05-10)\n" +
 		"- `kiln` `1.2.3` to `1.2.4` (pypi, patch, uploaded 2026-05-09, the project names it)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +

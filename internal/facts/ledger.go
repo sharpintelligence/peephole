@@ -9,12 +9,17 @@ const VersionMissing = "missing"
 // for the first and the last time. PushedAt is the latest push it reported.
 // ReturnedAt is the first time it served this content after it last did not
 // have the version, and nil if that was never recorded.
+//
+// An entry that is Unpullable is no sighting. It says when the registry could
+// not serve this content in full, and ReturnedAt is the first time after
+// LastSeenAt that it was asked for all of it and had it again.
 type LedgerEntry struct {
 	Content     string
 	FirstSeenAt time.Time
 	LastSeenAt  time.Time
 	PushedAt    *time.Time
 	ReturnedAt  *time.Time
+	Unpullable  bool
 }
 
 // SightingsIn works out what the entries of one version say about the content
@@ -30,10 +35,19 @@ type LedgerEntry struct {
 // of the pinned content stands for the return: nothing earlier is known to
 // come after the gap. An answer at the very moment of that last sighting
 // counts as a gap too.
+//
+// Pinned content that could not be pulled is a gap of the same kind. Where
+// neither its return is recorded nor a later sighting exists, the last answer
+// without it stands for the return, so that nothing before it counts. Other
+// content that could not be pulled says nothing about the pinned one.
 func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
-	var known LedgerEntry
+	var known, gap LedgerEntry
 	for _, entry := range entries {
-		if entry.Content == pinned && pinned != VersionMissing {
+		switch {
+		case entry.Content != pinned || pinned == VersionMissing:
+		case entry.Unpullable:
+			gap = entry
+		default:
 			known = entry
 		}
 	}
@@ -46,6 +60,9 @@ func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
 	}
 	recorded := found.ReturnedAt
 	for _, entry := range entries {
+		if entry.Unpullable {
+			continue
+		}
 		later := entry.LastSeenAt.After(known.LastSeenAt)
 		if entry.Content != pinned && entry.LastSeenAt.After(found.OtherAnswerAt) {
 			found.OtherAnswerAt = entry.LastSeenAt
@@ -55,6 +72,7 @@ func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
 			found.ReplacedUnseen = found.ReplacedUnseen && pinned != replaced
 			continue
 		case VersionMissing:
+			found.GoneAnswerAt = entry.LastSeenAt
 			if later {
 				found.MissingAt = entry.LastSeenAt
 			}
@@ -72,5 +90,24 @@ func SightingsIn(entries []LedgerEntry, pinned, replaced string) Sightings {
 			found.MovedAt = entry.FirstSeenAt
 		}
 	}
+	if gap.LastSeenAt.After(found.GoneAnswerAt) {
+		found.GoneAnswerAt = gap.LastSeenAt
+	}
+	if gap.LastSeenAt.After(known.FirstSeenAt) {
+		if back := returnAfter(gap, known); back.After(found.ReturnedAt) {
+			found.ReturnedAt = back
+		}
+	}
 	return found
+}
+
+func returnAfter(gap, known LedgerEntry) time.Time {
+	switch {
+	case gap.ReturnedAt != nil && !gap.ReturnedAt.Before(gap.LastSeenAt):
+		return *gap.ReturnedAt
+	case !known.LastSeenAt.Before(gap.LastSeenAt):
+		return known.LastSeenAt
+	default:
+		return gap.LastSeenAt
+	}
 }

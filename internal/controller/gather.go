@@ -65,10 +65,13 @@ type Modules interface {
 	Analyze(ctx context.Context, change gomodule.Change) (gomodule.Result, error)
 }
 
-// Ledger remembers what registries were seen to serve for a version.
+// Ledger remembers what registries were seen to serve for a version, and
+// whether the content an update pins could not be pulled and is not known to
+// be back.
 type Ledger interface {
 	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
+	StillGone(ctx context.Context, update facts.Update) (bool, error)
 	DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error)
 }
 
@@ -474,7 +477,9 @@ func (g gatherer) addPushes(ctx context.Context, pull github.PullRequest, snapsh
 // action pins inside is not dated: the bot never named it. Neither is an
 // action whose tag was seen without the pinned commit, gone or on another
 // commit, at or after that push: the commit was named then, but the version
-// was seen not to be out.
+// was seen not to be out. For an image only an answer that the version or the
+// pinned content was gone does that. Another digest under its tag does not:
+// tags are rebuilt as a matter of course, and the pin names the content.
 func addPinDates(snapshot *facts.Snapshot, now time.Time) {
 	var pinnedAt time.Time
 	for _, push := range snapshot.Pushes {
@@ -498,8 +503,15 @@ func pinsContent(update facts.Update) bool {
 }
 
 func withdrawnSince(update facts.Update, pinnedAt time.Time) bool {
-	other := update.Release.OtherAnswerAt
-	return update.Datasource == facts.GitHubActions && !other.IsZero() && !other.Before(pinnedAt)
+	answer := update.Release.GoneAnswerAt
+	if update.Datasource == facts.GitHubActions {
+		answer = update.Release.OtherAnswerAt
+	}
+	return answeredSince(answer, pinnedAt)
+}
+
+func answeredSince(answer, moment time.Time) bool {
+	return !answer.IsZero() && !answer.Before(moment)
 }
 
 func (g gatherer) addChecks(ctx context.Context, pull github.PullRequest, snapshot *facts.Snapshot) error {
@@ -521,7 +533,15 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 	}
 	for index := range snapshot.Updates {
 		update := &snapshot.Updates[index]
-		release, err := g.releases.Resolve(ctx, *update, g.maxAge)
+		asked := *update
+		if update.Datasource == facts.Container && update.NewDigest != "" {
+			gone, err := g.ledger.StillGone(ctx, *update)
+			if err != nil {
+				return err
+			}
+			asked.WasGone = gone
+		}
+		release, err := g.releases.Resolve(ctx, asked, g.maxAge)
 		if err != nil {
 			if mustStop(ctx, err) {
 				return err
@@ -532,7 +552,7 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 			}
 		}
 		update.Release = release
-		if err := g.addSightings(ctx, update); err != nil {
+		if err := g.addSightings(ctx, update, asked.WasGone); err != nil {
 			return err
 		}
 		addReceipt(update)
@@ -554,7 +574,12 @@ func (g gatherer) addReleases(ctx context.Context, snapshot *facts.Snapshot) err
 // which it is from the first answer on. That says only that the release is as
 // peephole saw it, and since when. Anything else that the ledger has for the
 // version is a release that was changed.
-func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error {
+//
+// While the tag of an image serves other content, the ledger also gets whether
+// the pinned content could still be pulled, but only from a lookup that got
+// every answer it asked for. Once it could not, the same goes for a tag that
+// serves the pinned content, until all of it is back.
+func (g gatherer) addSightings(ctx context.Context, update *facts.Update, wasGone bool) error {
 	release := &update.Release
 	if err := g.identify(ctx, update); err != nil {
 		return err
@@ -562,7 +587,15 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NotServed {
 		return nil
 	}
-	if err := g.ledger.Observe(ctx, *update, facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}); err != nil {
+	answer := facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}
+	if update.Datasource == facts.Container && (release.Content == facts.ContentDiffers || release.Content == facts.ContentMatches && wasGone) && release.Availability == facts.Available {
+		if release.Gone != "" {
+			answer.Unpullable = update.NewDigest
+		} else {
+			answer.Pullable = update.NewDigest
+		}
+	}
+	if err := g.ledger.Observe(ctx, *update, answer); err != nil {
 		return err
 	}
 	if update.Datasource == facts.GitHubReleases {
@@ -582,7 +615,7 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update) error 
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, ReturnedAt: seen.ReturnedAt}
+		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, GoneAnswerAt: seen.GoneAnswerAt, ReturnedAt: seen.ReturnedAt}
 	}
 	return nil
 }
@@ -606,10 +639,13 @@ func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update)
 // addReceipt dates the pinned digest of an official image of Docker Hub by
 // the registry's own date of its tag. The resolver gives an image a date only
 // from Docker Hub, and only while Docker Hub names the pinned digest for the
-// tag; here the registry must also have served that digest.
+// tag; here the registry must also have served that digest. A date does not
+// count if peephole was answered at or after it that the version or the
+// pinned content was gone: what it saw itself beats what the registry reports.
 func addReceipt(update *facts.Update) {
 	release := &update.Release
-	if update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero() {
+	dated := update.DatedByItsRegistry() && release.Content == facts.ContentMatches && release.PublishedAt != nil && !release.PublishedAt.IsZero()
+	if dated && !answeredSince(release.GoneAnswerAt, *release.PublishedAt) {
 		release.ReceivedAt = release.PublishedAt
 	}
 }

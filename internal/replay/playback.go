@@ -320,7 +320,8 @@ func (p *playback) DateTags(_ context.Context, update facts.Update, _ []string, 
 // Observe adds what the registry serves at the moment of the case to what
 // peephole saw before, like a poll does. Content that is back after the
 // version was missing, with no return on record, returns at the moment of
-// the case, which facts.SightingsIn works out.
+// the case, which facts.SightingsIn works out. So does pinned content that
+// could not be pulled before and that the registry has now.
 func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.Observation) error {
 	release, err := p.find(update)
 	if err != nil {
@@ -340,6 +341,9 @@ func (p *playback) Observe(_ context.Context, update facts.Update, answer facts.
 		}
 		entries = append(entries, facts.LedgerEntry{Content: seen.Digest, FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReturnedAt: seen.ReturnedAt})
 	}
+	if gone, found := goneNow(release.GoneBefore, update.NewDigest, answer, at); found {
+		entries = append(entries, gone)
+	}
 	p.ledger[ledgerKey(update)] = append(entries, current)
 	return nil
 }
@@ -352,6 +356,35 @@ func ledgerKey(update facts.Update) facts.UpdateKey {
 		key.NewDigest = ""
 	}
 	return key
+}
+
+// goneNow is the entry about pinned content that could not be pulled, if there
+// is one, after an answer was added to what the case says about it.
+func goneNow(before *Gap, pinned string, answer facts.Observation, at time.Time) (entry facts.LedgerEntry, found bool) {
+	entry = facts.LedgerEntry{Content: pinned, Unpullable: true, FirstSeenAt: at, LastSeenAt: at}
+	if before != nil {
+		entry.FirstSeenAt, entry.LastSeenAt, entry.ReturnedAt = before.FirstSeenAt, before.LastSeenAt, before.ReturnedAt
+	}
+	switch {
+	case pinned == "":
+		return facts.LedgerEntry{}, false
+	case answer.Unpullable == pinned:
+		if at.After(entry.LastSeenAt) {
+			entry.LastSeenAt = at
+		}
+		return entry, true
+	case before != nil && entry.ReturnedAt == nil && answer.Pullable == pinned && !at.Before(entry.LastSeenAt):
+		entry.ReturnedAt = &at
+	}
+	return entry, before != nil
+}
+
+// StillGone implements controller.Ledger.
+func (p *playback) StillGone(_ context.Context, update facts.Update) (bool, error) {
+	return slices.ContainsFunc(p.recorded.Releases, func(release Release) bool {
+		same := release.Datasource == update.Datasource && release.Package == update.Package && release.Version == update.NewVersion
+		return same && (release.Digest == "" || release.Digest == update.NewDigest) && release.GoneBefore != nil && release.GoneBefore.ReturnedAt == nil
+	}), nil
 }
 
 // Sightings implements controller.Ledger.

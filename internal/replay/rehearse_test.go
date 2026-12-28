@@ -281,6 +281,8 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		seen    = "    sightings:\n      - {digest: "
 		seenEnd = ", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}\n"
 		gone    = "      - {digest: missing, first_seen_at: 2026-05-03T08:00:00Z, last_seen_at: 2026-05-05T08:00:00Z}\n"
+
+		unpullable = "availability: available\n    gone_before: {first_seen_at: 2026-05-03T08:00:00Z, last_seen_at: 2026-05-05T08:00:00Z"
 	)
 	pinned := "sha256:" + pinnedIn(t)
 	sightings := seen + pinned + seenEnd
@@ -289,32 +291,37 @@ func TestFactsOfTheCaseReachTheCodeChecks(t *testing.T) {
 		file, old, replacement string
 		want                   []policy.Code
 	}{
-		"draft":                  {replay.CaseName, "default_branch: main", "default_branch: main\n  draft: true", []policy.Code{policy.NotOpen}},
-		"conflict":               {replay.CaseName, "default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
-		"from a fork":            {replay.CaseName, "head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
-		"failed check":           {replay.CaseName, "state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
-		"other content":          {replay.CaseName, "serves: " + pinned + "\n" + sightings, "serves: " + other + "\n", []policy.Code{policy.ContentMismatch, policy.Soaking}},
-		"moved on":               {replay.CaseName, "serves: " + pinned, "serves: " + other, []policy.Code{}},
-		"gone":                   {replay.CaseName, "serves: " + pinned, "gone: it is gone\n    serves: " + other, []policy.Code{policy.ContentGone}},
-		"not there":              {replay.CaseName, "availability: available\n    serves: " + pinned + "\n" + sightings, "availability: missing\n", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
-		"withdrawn":              {replay.CaseName, "availability: available", "availability: available\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
-		"superseded":             {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.QuicklyReplaced}},
-		"newer release":          {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}]", []policy.Code{policy.NewerRelease}},
-		"newer, not for long":    {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
-		"newer, received lately": {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, uploaded_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
-		"newer, and an old one":  {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}, {tag: v1.8.5, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{policy.NewerRelease}},
-		"other lines":            {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.9.0}, {tag: v1.8.4-alpine}, {tag: latest}]", []policy.Code{}},
-		"tags not listed":        {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: there is none", []policy.Code{policy.TagsUnlisted}},
-		"first seen just now":    {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
-		"pushed a day ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
-		"gone, back a day ago":   {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
-		"gone, back a soak ago":  {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-10T08:00:00Z}", 1) + gone, []policy.Code{}},
-		"gone, back at no time":  {replay.CaseName, seenEnd, seenEnd + gone, []policy.Code{policy.Soaking}},
-		"gone since it was back": {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-04T08:00:00Z}", 1) + gone, []policy.Code{policy.Soaking}},
-		"after the soak":         {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
-		"failed scan":            {replay.ScansName, "", `[{"image": "IMAGE", "old_digest": "OLD", "new_digest": "NEW", "platforms": ["linux/amd64"], "failure": "timed-out"}]`, []policy.Code{policy.AdvisoriesUnscanned}},
-		"nothing scanned":        {replay.ScansName, "", `[]`, []policy.Code{policy.AdvisoriesUnscanned}},
-		"old vulnerability data": {replay.ScansName, "2026-05-20T01", "2026-05-01T01", []policy.Code{policy.AdvisoriesUnscanned}},
+		"draft":                       {replay.CaseName, "default_branch: main", "default_branch: main\n  draft: true", []policy.Code{policy.NotOpen}},
+		"conflict":                    {replay.CaseName, "default_branch: main", "default_branch: main\n  conflicts: true", []policy.Code{policy.MergeConflict}},
+		"from a fork":                 {replay.CaseName, "head: {name", "head: {repository: stranger/shop, name", []policy.Code{policy.ForeignRepository, policy.PushHistoryBehind}},
+		"failed check":                {replay.CaseName, "state: passed", "state: failed", []policy.Code{policy.CheckFailed, policy.CheckMissing}},
+		"other content":               {replay.CaseName, "serves: " + pinned + "\n" + sightings, "serves: " + other + "\n", []policy.Code{policy.ContentMismatch, policy.Soaking}},
+		"moved on":                    {replay.CaseName, "serves: " + pinned, "serves: " + other, []policy.Code{}},
+		"gone":                        {replay.CaseName, "serves: " + pinned, "gone: it is gone\n    serves: " + other, []policy.Code{policy.ContentGone, policy.Soaking}},
+		"not there":                   {replay.CaseName, "availability: available\n    serves: " + pinned + "\n" + sightings, "availability: missing\n", []policy.Code{policy.ReleaseMissing, policy.Soaking}},
+		"withdrawn":                   {replay.CaseName, "availability: available", "availability: available\n    withdrawn: yanked", []policy.Code{policy.ReleaseWithdrawn}},
+		"superseded":                  {replay.CaseName, "availability: available", "availability: available\n    superseded_by: v1.8.4", []policy.Code{policy.QuicklyReplaced}},
+		"newer release":               {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}]", []policy.Code{policy.NewerRelease}},
+		"newer, not for long":         {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
+		"newer, received lately":      {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4, uploaded_at: 2026-05-18T08:00:00Z}]", []policy.Code{}},
+		"newer, and an old one":       {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.8.4}, {tag: v1.8.5, absent_at: 2026-05-18T08:00:00Z}]", []policy.Code{policy.NewerRelease}},
+		"other lines":                 {replay.CaseName, "availability: available", "availability: available\n    tags: [{tag: v1.9.0}, {tag: v1.8.4-alpine}, {tag: latest}]", []policy.Code{}},
+		"tags not listed":             {replay.CaseName, "availability: available", "availability: available\n    tags_unlisted: there is none", []policy.Code{policy.TagsUnlisted}},
+		"first seen just now":         {replay.CaseName, sightings, "", []policy.Code{policy.Soaking}},
+		"pushed a day ago":            {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", pushed_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
+		"gone, back a day ago":        {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-19T08:00:00Z}", 1), []policy.Code{policy.Soaking}},
+		"gone, back a soak ago":       {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-10T08:00:00Z}", 1) + gone, []policy.Code{}},
+		"gone, back at no time":       {replay.CaseName, seenEnd, seenEnd + gone, []policy.Code{policy.Soaking}},
+		"gone since it was back":      {replay.CaseName, seenEnd, strings.Replace(seenEnd, "}", ", returned_at: 2026-05-04T08:00:00Z}", 1) + gone, []policy.Code{policy.Soaking}},
+		"unpullable, back a day ago":  {replay.CaseName, "availability: available", unpullable + ", returned_at: 2026-05-19T08:00:00Z}", []policy.Code{policy.Soaking}},
+		"unpullable, back a soak ago": {replay.CaseName, "availability: available", unpullable + ", returned_at: 2026-05-10T08:00:00Z}", []policy.Code{}},
+		"unpullable, back at no time": {replay.CaseName, "availability: available", unpullable + "}", []policy.Code{policy.Soaking}},
+		"unpullable, tag moved on":    {replay.CaseName, "availability: available\n    serves: " + pinned, unpullable + "}\n    serves: " + other, []policy.Code{policy.Soaking}},
+		"unpullable again":            {replay.CaseName, "availability: available\n    serves: " + pinned, unpullable + ", returned_at: 2026-05-10T08:00:00Z}\n    gone: it is gone\n    serves: " + other, []policy.Code{policy.ContentGone, policy.Soaking}},
+		"after the soak":              {replay.CaseName, sightings + "release_notes", "decided_at: 2026-05-28T12:00:00Z\nrelease_notes", []policy.Code{}},
+		"failed scan":                 {replay.ScansName, "", `[{"image": "IMAGE", "old_digest": "OLD", "new_digest": "NEW", "platforms": ["linux/amd64"], "failure": "timed-out"}]`, []policy.Code{policy.AdvisoriesUnscanned}},
+		"nothing scanned":             {replay.ScansName, "", `[]`, []policy.Code{policy.AdvisoriesUnscanned}},
+		"old vulnerability data":      {replay.ScansName, "2026-05-20T01", "2026-05-01T01", []policy.Code{policy.AdvisoriesUnscanned}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -1,0 +1,48 @@
+[
+  {
+    "ghsa_id": "GHSA-h626-pv66-hhm7",
+    "cve_id": "CVE-2023-4782",
+    "html_url": "https://github.com/advisories/GHSA-h626-pv66-hhm7",
+    "repository_advisory_url": null,
+    "type": "reviewed",
+    "severity": "medium",
+    "summary": "Terraform allows arbitrary file write during the `init` operation",
+    "published_at": "2023-09-08T18:30:29Z",
+    "github_reviewed_at": "2023-09-08T19:43:48Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/hashicorp/terraform"
+        },
+        "vulnerable_version_range": ">= 1.0.8, < 1.5.7",
+        "first_patched_version": "1.5.7",
+        "vulnerable_functions": []
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-h3p9-wrgx-82cm",
+    "cve_id": "CVE-2019-19316",
+    "html_url": "https://github.com/advisories/GHSA-h3p9-wrgx-82cm",
+    "repository_advisory_url": null,
+    "type": "reviewed",
+    "severity": "high",
+    "summary": "Use of a Broken or Risky Cryptographic Algorithm in Terraform",
+    "published_at": "2021-05-18T18:18:50Z",
+    "github_reviewed_at": "2021-05-13T15:15:38Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/hashicorp/terraform"
+        },
+        "vulnerable_version_range": "< 0.12.17",
+        "first_patched_version": "0.12.17",
+        "vulnerable_functions": []
+      }
+    ]
+  }
+]

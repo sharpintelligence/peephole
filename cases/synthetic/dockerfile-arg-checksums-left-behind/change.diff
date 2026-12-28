@@ -1,0 +1,11 @@
+diff --git a/build/Dockerfile b/build/Dockerfile
+index aeae7a0..e438206 100644
+--- a/build/Dockerfile
++++ b/build/Dockerfile
+@@ -1,5 +1,5 @@
+ ARG TARGETARCH
+-ARG AUGER_VERSION=2.7.3
++ARG AUGER_VERSION=2.7.4
+ 
+ FROM scratch AS archive-amd64
+ ARG AUGER_VERSION

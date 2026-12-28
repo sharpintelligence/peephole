@@ -1,0 +1,23 @@
+id: 7611
+default_branch: main
+tags:
+  - {name: v2.7.3, commit: c0ba726789a4de8e0d2a8b7e6877ffd6672a28d5}
+  - {name: v2.7.4, commit: 3939a729f4e7a26e79dc1d2bc841b687c722b651}
+releases:
+  - tag: v2.7.4
+    published_at: 2026-05-01T10:00:00Z
+    files:
+      - name: auger-2.7.4-linux-arm64.tar.gz
+        size: 5120331
+        digest: "sha256:b866e48e50ba4aeb2a600e9cf0cb70f61e77e07bfa0c36406c8236244e394752"
+        url: https://github.com/acme-example/auger/releases/download/v2.7.4/auger-2.7.4-linux-arm64.tar.gz
+      - name: auger-2.7.4-linux-x64.tar.gz
+        size: 5498112
+        digest: "sha256:d7ba23e2537be692c289d5f486e14dcbd84e9428e81d82976c0c6c7bd41ffd52"
+        url: https://github.com/acme-example/auger/releases/download/v2.7.4/auger-2.7.4-linux-x64.tar.gz
+      - name: auger-2.7.4-macos-arm64.tar.gz
+        size: 5230087
+        digest: "sha256:5d5182f94002da6dc28be2630dafd3f60d71e758256392b52980d83e76b2e62a"
+        url: https://github.com/acme-example/auger/releases/download/v2.7.4/auger-2.7.4-macos-arm64.tar.gz
+  - {tag: v2.7.3, published_at: 2026-04-02T10:00:00Z}
+advisories: []

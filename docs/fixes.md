@@ -46,7 +46,7 @@ The fix replaces each such SHA-256 with the one the project published for the ne
 - The address, with the version written out, is at most 4096 bytes long.
 - The SHA-256 is a value of its own, with or without `sha256:` before it, on the line of its key. A folded address (`>-`) must stay on one line, and a file with Windows line endings gets no fix.
 - The old SHA-256 is the one the old release has for the old download: GitHub's digest of it, or where GitHub has none, the sum in the old release's checksum file. A checksum paired with the wrong download is never replaced. No signature of the old release is verified, with or without [keys](#projects-that-sign-with-gpg): that file only says which download the sum you already merged belongs to. If it is false, a fix can write a genuine, verified sum of the new release beside the wrong download, which breaks the build and installs nothing. Many projects also signed nothing in their older releases.
-- The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`), and the old version's address is in the same repository. A download from another host is fixed only under [conditions of its own](#downloads-outside-github-releases), which take the place of this one, the one before it and the three after it.
+- The address is a file of a GitHub release (`https://github.com/<owner>/<name>/releases/download/<tag>/<file>`, where a slash in the tag is `/` or `%2F`), and the old version's address is in the same repository. A download from another host is fixed only under [conditions of its own](#downloads-outside-github-releases), which take the place of this one, the one before it and the three after it.
 - The release has exactly one checksum file for the download: one for all files, such as `checksums.txt` or `SHA256SUMS`, or else one for this file alone, such as `<file>.sha256`. A release that publishes only the downloads gets no fix, even where GitHub shows a digest for each.
 - If the checksum file has a Sigstore bundle (`<checksum file>.sigstore.json`), it verifies: signed by a GitHub Actions workflow of the same repository, for the release's tag or on its default branch, recorded in Sigstore's transparency log ([ADR 0003](decisions/0003-sigstore-for-checksum-files.md)).
 - If the checksum file has an OpenPGP (GPG) signature (`<checksum file>.asc`, `.sig` or `.gpg`), the configuration lists [keys for the project](#projects-that-sign-with-gpg) and every such signature verifies under them, and so does every one for the download itself ([ADR 0011](decisions/0011-openpgp-keys-named-in-configuration-by-fingerprint.md)). Without keys for the project it gets no fix, unless a Sigstore bundle is beside the signature: the bundle then decides alone, and the signature is passed over.
@@ -61,13 +61,15 @@ Downloads from anywhere else get no fix, unless their host is [listed in the con
 
 ### What the bot's pull request says
 
-With or without fixes, the bot's pull request goes to a person, because no check covers the version of a download. Where only version values changed in a file and every SHA-256 paired with one of them stayed, its `unexpected-change` reason says so, next to the line that changed:
+With or without fixes, the bot's pull request goes to a person, because no check covers a version that moves without the checksums of its downloads. Where only version values changed in a file and every SHA-256 paired with one of them stayed, its `unexpected-change` reason says so, next to the line that changed:
 
 ```text
 Dockerfile: GRYPE_VERSION went from 0.122.1 to 0.124.0, and the SHA-256 paired with it on lines 57 and 63 did not change
 ```
 
 Version and checksums are paired as above: by the file, or by a [rule](#pair-versions-and-checksums-by-rule), which is used for this text also while `fixes.enabled` is `false`. The text says what was compared: it does not say that a checksum is wrong, and the conditions on the release, its checksum file and its signature are for the fix alone. It changes no outcome.
+
+A pull request of the bot that moves the version **and** every checksum in a Dockerfile is another matter: it can be approved, with [an entry and a rule](configuration.md#tools-that-a-dockerfile-downloads) in the policy. A fix never is, although its files look the same: it holds a commit that peephole wrote, and only the bot's own work qualifies.
 
 While a fix is open for the commit that the comment is about, the comment links it below the last `unexpected-change` reason:
 

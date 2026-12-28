@@ -1,0 +1,41 @@
+version: 1
+expect:
+  outcome: merge
+  why: >-
+    An ordinary patch release of a tool that a Dockerfile downloads. The version in the ARG and the
+    checksums of both downloads move together, each checksum is the one GitHub states for the file at
+    that address, and the release is out for longer than the soak.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/foundry
+  number: 701
+  title: "Update dependency acme-example/auger to v2.7.4"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/auger, sha: 35bafc0d126f9d21a37903794e1a9d48bc4de666}
+  base: {name: main, sha: abfb269d93f2f4b57720a32ffa784c4a17ad064f}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 35bafc0d126f9d21a37903794e1a9d48bc4de666, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 35bafc0d126f9d21a37903794e1a9d48bc4de666, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: github-releases
+    package: acme-example/auger
+    version: 2.7.4
+    sightings:
+      - {digest: "sha256:4443a330cde6a7687c4d514323505882de1109ae805d517cea0636581dde00ab", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+release_notes:
+  - repository: acme-example/auger
+    tag: v2.7.4
+    published_at: 2026-05-01T10:00:00Z
+    url: https://github.com/acme-example/auger/releases/tag/v2.7.4
+    text: |
+      ## Bug fixes
+
+      - Stop the bit when the mould is through.
+      - Name the mould in the message about a worn bit.
+
+      No commands or options changed.

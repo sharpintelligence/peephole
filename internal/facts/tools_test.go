@@ -2,6 +2,7 @@ package facts_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -72,5 +73,32 @@ func TestAToolVersionNamesARelease(t *testing.T) {
 	}
 	if !facts.GitHubReleases.SamePackage("Sigstore/Cosign", "sigstore/cosign") {
 		t.Error("the name of a repository was compared by case")
+	}
+}
+
+func TestWhatALockFileAndADockerfileSayAboutATool(t *testing.T) {
+	t.Parallel()
+
+	platform := facts.LockedArtifact{Platform: "linux-x64"}
+	first, second := facts.LockedArtifact{File: "web/Dockerfile", Line: 4}, facts.LockedArtifact{File: "web/Dockerfile", Line: 9}
+	for name, test := range map[string]struct {
+		artifacts  []facts.LockedArtifact
+		dockerfile string
+		platforms  []string
+		lines      []string
+		by         string
+	}{
+		"nothing":      {},
+		"a lock file":  {[]facts.LockedArtifact{platform}, "", []string{"linux-x64"}, nil, "mise.lock"},
+		"a Dockerfile": {[]facts.LockedArtifact{first, second}, "web/Dockerfile", nil, []string{"web/Dockerfile:4", "web/Dockerfile:9"}, "web/Dockerfile"},
+		"both":         {[]facts.LockedArtifact{first, platform}, "web/Dockerfile", []string{"linux-x64"}, []string{"web/Dockerfile:4"}, "web/Dockerfile or mise.lock"},
+	} {
+		update := facts.Update{LockedArtifacts: test.artifacts}
+		if update.Dockerfile() != test.dockerfile || !slices.Equal(update.LockedPlatforms(), test.platforms) || !slices.Equal(update.LockedLines(), test.lines) || update.LockedBy() != test.by {
+			t.Errorf("%s: %q, %q, %q, %q", name, update.Dockerfile(), update.LockedPlatforms(), update.LockedLines(), update.LockedBy())
+		}
+	}
+	if (facts.ToolInput{}).Built() || !(facts.ToolInput{Argument: "TOOL_VERSION"}).Built() {
+		t.Error("a tool with an argument is not told apart")
 	}
 }

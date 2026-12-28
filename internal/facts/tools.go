@@ -1,6 +1,9 @@
 package facts
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 const (
 	// VersionMark stands in the pattern of a release tag for the version.
@@ -20,10 +23,11 @@ const (
 )
 
 // ToolInput says how a repository names the version of a tool: a workflow as
-// the input Input of the action Action, both in lower case, or the file of a
+// the input Input of the action Action, both in lower case, the file of a
 // version manager, where Manager is that program and Name what it calls the
-// tool, or both if a change moves the tool in both places between the same two
-// versions. ReleaseTag is the pattern of the release tags in the repository of the
+// tool, or a Dockerfile as the default of the argument Argument. It is several
+// of them if a change moves the tool in each between the same two versions.
+// ReleaseTag is the pattern of the release tags in the repository of the
 // tool, as the policy gives it. None of it comes from the pull request.
 // AdvisoryPackages are the names under which GitHub's global advisory database
 // is searched for the tool, which the policy gives as well.
@@ -32,27 +36,38 @@ type ToolInput struct {
 	Input            string            `json:"input"`
 	Manager          string            `json:"manager,omitempty"`
 	Name             string            `json:"name,omitempty"`
+	Argument         string            `json:"argument,omitempty"`
 	ReleaseTag       string            `json:"release_tag"`
 	AdvisoryPackages []AdvisoryPackage `json:"advisory_packages,omitempty"`
 }
 
 // Managed reports whether the version stands in the file of a version manager.
-// It can stand in the input of an action as well.
+// It can stand in other places as well.
 func (t ToolInput) Managed() bool {
 	return t.Manager != ""
 }
 
 // Passed reports whether a workflow passes the version to an action as an
-// input. It can stand in the file of a version manager as well.
+// input. It can stand in other places as well.
 func (t ToolInput) Passed() bool {
 	return t.Action != ""
 }
 
-// LockedArtifact is what a lock file says about the file of a tool for one
-// platform: its address, the address of the same file at GitHub's API if there
-// is one, and its checksum with the algorithm in front.
+// Built reports whether the version is the default of an argument of a
+// Dockerfile. It can stand in other places as well.
+func (t ToolInput) Built() bool {
+	return t.Argument != ""
+}
+
+// LockedArtifact is what a repository says about one file of a tool: its
+// address, the address of the same file at GitHub's API if there is one, and
+// its checksum with the algorithm in front. A lock file says it for a Platform.
+// A Dockerfile says it on the line Line of File, which counts from one, and the
+// address is then the one on that line with the version put in.
 type LockedArtifact struct {
-	Platform string `json:"platform"`
+	Platform string `json:"platform,omitempty"`
+	File     string `json:"file,omitempty"`
+	Line     int    `json:"line,omitempty"`
 	URL      string `json:"url"`
 	APIURL   string `json:"api_url,omitempty"`
 	Checksum string `json:"checksum"`
@@ -95,4 +110,51 @@ func (t ToolInput) VersionOfTag(tag string) (string, bool) {
 func (t ToolInput) TagPrefix(version string) string {
 	before, _, _ := strings.Cut(t.ReleaseTag, VersionMark)
 	return before + version
+}
+
+// Dockerfile returns the path of the Dockerfile in which the version is the
+// default of an argument, or nothing if it is in none.
+func (u Update) Dockerfile() string {
+	for _, artifact := range u.LockedArtifacts {
+		if artifact.File != "" {
+			return artifact.File
+		}
+	}
+	return ""
+}
+
+// LockedPlatforms are the platforms for which a lock file names a file of the tool.
+func (u Update) LockedPlatforms() []string {
+	var platforms []string
+	for _, artifact := range u.LockedArtifacts {
+		if artifact.Platform != "" {
+			platforms = append(platforms, artifact.Platform)
+		}
+	}
+	return platforms
+}
+
+// LockedLines are the lines of a Dockerfile that download a file of the tool,
+// as path:line.
+func (u Update) LockedLines() []string {
+	var lines []string
+	for _, artifact := range u.LockedArtifacts {
+		if artifact.File != "" {
+			lines = append(lines, artifact.File+":"+strconv.Itoa(artifact.Line))
+		}
+	}
+	return lines
+}
+
+// LockedBy names the files that say which files of the tool are used, for a
+// sentence that is about any of them.
+func (u Update) LockedBy() string {
+	var names []string
+	if file := u.Dockerfile(); file != "" {
+		names = append(names, file)
+	}
+	if len(u.LockedPlatforms()) > 0 {
+		names = append(names, MiseLock)
+	}
+	return strings.Join(names, " or ")
 }

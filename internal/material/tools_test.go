@@ -9,6 +9,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
+	"github.com/sharpintelligence/peephole/internal/review"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -263,5 +264,58 @@ func TestTheReviewerLearnsBothPlacesOfOneTool(t *testing.T) {
 	}
 	if found.obstacles != "" || !step || !version || others || len(found.ReleaseNotes) != 1 {
 		t.Errorf("obstacles %q, %d notes, the step is shown: %t, the version: %t, other tools of the lock file: %t", found.obstacles, len(found.ReleaseNotes), step, version, others)
+	}
+}
+
+// TestTheReviewerLearnsWhatWasComparedForAToolOfADockerfile has the version in
+// an argument alone, and in every kind of place.
+func TestTheReviewerLearnsWhatWasComparedForAToolOfADockerfile(t *testing.T) {
+	t.Parallel()
+
+	const (
+		path     = "web/Dockerfile"
+		content  = "ARG TOOL_VERSION=1.2.4\nFROM scratch\nARG TOOL_VERSION\nADD --checksum=sha256:aa https://github.com/acme/tool/releases/download/v${TOOL_VERSION}/tool /tool\n"
+		built    = "tool 1: an argument of a Dockerfile is its version, and 1 lines there download a file of that version with a checksum beside the address [web/Dockerfile:4] 1"
+		asked    = "tool 1: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of "
+		readNone = " with those files as GitHub lists them; it read no file, and it did not check how the image is built or whether a build gives the argument another value"
+	)
+	alone := tool("1.2.3", "1.2.4")
+	alone.Files, alone.Uses = []string{path}, nil
+	alone.Tool = &facts.ToolInput{Argument: "TOOL_VERSION", ReleaseTag: facts.DefaultToolTag}
+	alone.LockedArtifacts = []facts.LockedArtifact{{File: path, Line: 4}}
+	everywhere := tool("1.2.3", "1.2.4")
+	everywhere.Files = append(everywhere.Files, path, "mise.toml", "mise.lock")
+	everywhere.Tool.Argument, everywhere.Tool.Manager, everywhere.Tool.Name = "TOOL_VERSION", facts.Mise, "quill"
+	everywhere.LockedArtifacts = []facts.LockedArtifact{{File: path, Line: 4}, {Platform: "linux-x64"}}
+	for name, test := range map[string]struct {
+		update facts.Update
+		want   []string
+	}{
+		"alone": {alone, []string{built, asked + "the downloads of this version in the Dockerfile" + readNone + " [v1.2.4] 1"}},
+		"everywhere": {everywhere, []string{
+			built, "tool 1: mise.toml names its version, and mise.lock an address and a checksum for 1 platforms [linux-x64] 1",
+			asked + "the downloads of this version in the Dockerfile and of mise.lock" + readNone + ", and it did not check whether this repository installs with mise.lock, and it did not check what the action downloads [v1.2.4] 1",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			gitHub := toolPublisher(t, crowded("tool", map[string]string{path: content}))
+			gitHub.files = []change.File{{Path: path, Patch: "+x"}}
+			found := collect(t, gitHub, test.update)
+			var lines []string
+			for _, content := range found.Contents {
+				lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+			}
+			for _, want := range test.want {
+				if !slices.Contains(lines, want) {
+					t.Errorf("%q is not in\n%s", want, strings.Join(lines, "\n"))
+				}
+			}
+			shown := slices.ContainsFunc(found.Mentions, func(mention review.Mention) bool { return mention.Path == path && mention.Line == 1 })
+			if found.obstacles != "" || !shown || len(found.ReleaseNotes) != 1 {
+				t.Errorf("obstacles %q, %d notes, the version is shown: %t", found.obstacles, len(found.ReleaseNotes), shown)
+			}
+		})
 	}
 }

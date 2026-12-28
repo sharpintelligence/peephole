@@ -29,7 +29,8 @@ const (
 // not a link or a submodule. Previous is the path it was renamed or copied from.
 // Workflow asks for the actions of a GitHub workflow; without it the file is
 // YAML like any other. Tools are the inputs of actions that name the version
-// of a tool, which are read in a workflow only.
+// of a tool, which are read in a workflow only. Arguments are the arguments
+// that name one, which are read in a Dockerfile only.
 type File struct {
 	Path     string
 	Previous string
@@ -41,6 +42,8 @@ type File struct {
 	Tools    []ToolInput
 	Before   []byte
 	After    []byte
+
+	Arguments []ToolArgument
 }
 
 // Result is what the change says. Workflows are the workflow files whose
@@ -57,7 +60,7 @@ type Result struct {
 type reader func(before, after []byte) (pins []pin, problems []string)
 
 // pin is one image, chart, action or tool going from one version to another, with the
-// places in the old text that change for it.
+// places in the old text that change for it. Artifacts are the downloads of a tool.
 type pin struct {
 	datasource facts.Datasource
 	registry   string
@@ -67,6 +70,7 @@ type pin struct {
 	edits      []edit
 	use        *facts.ActionUse
 	tool       *facts.ToolInput
+	artifacts  []facts.LockedArtifact
 }
 
 type reference struct {
@@ -93,7 +97,7 @@ func readerFor(file File) (reader, bool) {
 	case IsYAML(file.Path):
 		return yamlReaderFor(path.Base(file.Path)), true
 	case IsDockerfile(file.Path):
-		return readDockerfile, true
+		return dockerfileReader(file.Arguments), true
 	default:
 		return nil, false
 	}
@@ -206,6 +210,10 @@ func (p pin) update(filePath string) facts.Update {
 		tool := *p.tool
 		update.Tool = &tool
 	}
+	for _, artifact := range p.artifacts {
+		artifact.File = filePath
+		update.LockedArtifacts = append(update.LockedArtifacts, artifact)
+	}
 	return update
 }
 
@@ -222,11 +230,12 @@ func addUpdate(updates []facts.Update, next facts.Update) []facts.Update {
 }
 
 // sortKey tells updates apart. The version of a tool that comes through
-// another input is another update, so that two of them are never taken for one.
+// another input or stands in another Dockerfile is another update, so that two
+// of them are never taken for one.
 func sortKey(update facts.Update) string {
 	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.OldVersion, update.NewDigest, update.OldDigest}
 	if update.Tool != nil {
-		parts = append(parts, update.Tool.Action, update.Tool.Input)
+		parts = append(parts, update.Tool.Action, update.Tool.Input, update.Tool.Argument, update.Dockerfile())
 	}
 	return strings.Join(parts, "\x00")
 }

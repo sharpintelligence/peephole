@@ -45,6 +45,7 @@ type Policy struct {
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
 	ToolInputs     []ToolInput                `yaml:"tool_inputs"`
 	MiseTools      []MiseTool                 `yaml:"mise_tools"`
+	DockerfileArgs []DockerfileArg            `yaml:"dockerfile_args"`
 	ModuleSources  []ModuleSource             `yaml:"module_sources"`
 	PackageSources []PackageSource            `yaml:"package_sources"`
 

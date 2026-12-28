@@ -184,3 +184,103 @@ func TestAReviewerWhoSeesALineOfMiseIsToldThatCodeRefusesIt(t *testing.T) {
 		}
 	}
 }
+
+const (
+	builtIsExplained = "an update that is listed as a tool and as an argument in a dockerfile is the version of a program that this repository downloads when it builds an image."
+	builtIsChecked   = "every address with the version in it is that of a file of this release, every checksum beside one is the one that github states for that file, and the commit of that tag and the name, size and checksum of every file of the release are what peephole saw when it first looked at the release"
+	builtIsNotRead   = "code has read none of the files. it has not checked how the image is built, whether a build gives the argument another value, or what a program does that reads the argument in a step of the build."
+	builtAndMore     = "an update that is listed as an argument in a dockerfile and in another place as well is one tool that goes to one version in all of them"
+	buildLinesRefuse = "no line of a dockerfile is enough that only declares an argument, gives one a version or a number, or adds one address with a checksum, whatever the argument: code refuses them."
+)
+
+func builtTool() facts.Update {
+	return facts.Update{
+		Datasource: facts.GitHubReleases, Package: "acme/quill", OldVersion: "1.2.3", NewVersion: "1.2.4", Files: []string{"web/Dockerfile"},
+		Tool:            &facts.ToolInput{Argument: "QUILL_VERSION", ReleaseTag: facts.DefaultToolTag},
+		LockedArtifacts: []facts.LockedArtifact{{File: "web/Dockerfile", Line: 7}},
+	}
+}
+
+func toolEverywhere() facts.Update {
+	update, built := toolInBoth(), builtTool()
+	update.Files, update.LockedArtifacts = append(update.Files, built.Files...), built.LockedArtifacts
+	update.Tool.Argument = built.Tool.Argument
+	return update
+}
+
+func TestPromptsAboutAToolOfADockerfile(t *testing.T) {
+	t.Parallel()
+
+	for question, own := range written(t, review.Material{}, builtTool()) {
+		for _, text := range []string{
+			builtIsExplained, "code has already checked the following about this update", builtIsChecked + ", and the required checks of this commit passed.", builtIsNotRead, toolAdvisories,
+		} {
+			if !strings.Contains(own, text) {
+				t.Errorf("%s does not say %q:\n%s", question, text, own)
+			}
+		}
+		for _, word := range []string{"an input of", "to an action", "mise", builtAndMore} {
+			if strings.Contains(own, word) {
+				t.Errorf("%s speaks of %q:\n%s", question, word, own)
+			}
+		}
+		if strings.Contains(own, buildLinesRefuse) != (question == review.Migrations) {
+			t.Errorf("%s: the lines that code refuses:\n%s", question, own)
+		}
+	}
+	for name, updates := range map[string][]facts.Update{"everywhere": {toolEverywhere()}, "beside others": {toolVersion(), miseTool(), builtTool()}} {
+		for question, own := range written(t, review.Material{}, updates...) {
+			for _, text := range []string{
+				toolIsChecked, miseIsChecked + ".", builtIsChecked + ".", builtIsNotRead,
+				"about the tools that actions install, so", "about the tools in mise.toml, so", "about the tools in a dockerfile, so",
+			} {
+				if !strings.Contains(own, text) {
+					t.Errorf("%s: %s does not say %q:\n%s", name, question, text, own)
+				}
+			}
+			if strings.Contains(own, builtAndMore+", and the list of checks for each of these places applies to it.") != (name == "everywhere") || strings.Count(own, "the required checks of this commit passed") != 1 {
+				t.Errorf("%s: %s:\n%s", name, question, own)
+			}
+		}
+	}
+	image := facts.Update{Datasource: facts.Container, Package: "web"}
+	for question, own := range written(t, review.Material{}, image, builtTool()) {
+		if !strings.Contains(own, "the diff changes nothing but image tags and digests and the versions of tools in arguments of a dockerfile with the checksums of their downloads, and") {
+			t.Errorf("%s:\n%s", question, own)
+		}
+	}
+	for shown, told := range map[string]bool{"web/Dockerfile": true, "web/settings.toml": false} {
+		for question, own := range written(t, review.Material{Mentions: []review.Mention{{Path: shown, Line: 4, Text: "ARG MAJOR=16"}}}, image) {
+			if strings.Contains(own, buildLinesRefuse) != (told && question == review.Migrations) {
+				t.Errorf("%s with a line of %s:\n%s", question, shown, own)
+			}
+		}
+	}
+}
+
+func TestWhereAToolOfADockerfileIsListed(t *testing.T) {
+	t.Parallel()
+
+	for want, update := range map[string]facts.Update{
+		"in web/Dockerfile, as the argument QUILL_VERSION in web/Dockerfile; its release has the tag v1.2.4\n":                                                                                                                                                  builtTool(),
+		"as the tool quill in mise.toml and as the argument QUILL_VERSION in web/Dockerfile and as the input tool-version of the action acme/setup-tool at .github/workflows/release.yml:9, .github/workflows/release.yml:20; its release has the tag v1.2.4\n": toolEverywhere(),
+	} {
+		snapshot := facts.Snapshot{Updates: []facts.Update{update}}
+		bundle, err := newBundle(snapshot, review.Material{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := bundle.Questions[0].Text; !strings.Contains(text, want) {
+			t.Errorf("%q is not in\n%s", want, text)
+		}
+		alone, err := review.NewBundlesWithoutCode(snapshot, review.Material{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, prompt := range alone[0].Questions {
+			if own := strings.ToLower(prompt.Text); !strings.Contains(own, builtIsExplained) || strings.Contains(own, "code has already checked") || strings.Contains(own, "list of checks") {
+				t.Errorf("a reviewer alone gets for %s:\n%s", prompt.Question, own)
+			}
+		}
+	}
+}

@@ -1,0 +1,26 @@
+id: 7503
+default_branch: main
+tags:
+  - {name: v5.3.1, commit: a8b83d6a661b96e223b3d147276be05f8a8e22ef}
+  - {name: v5.3.2, commit: 4a99e609763cabe244e9b0c0b4bc5545f78d21be}
+releases:
+  - tag: v5.3.2
+    published_at: 2026-05-01T10:00:00Z
+    files:
+      - name: spindle-5.3.2-linux-arm64.tar.gz
+        size: 4725647
+        digest: "sha256:807431dd6d3e27b0054d4924874c713c212d5c3d4925269aa9472e4c9d805865"
+        url: https://github.com/acme-example/spindle/releases/download/v5.3.2/spindle-5.3.2-linux-arm64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/spindle/releases/assets/17097545
+      - name: spindle-5.3.2-linux-x64.tar.gz
+        size: 4217895
+        digest: "sha256:2860bd5021fb30290f177d6787edf7c67faeba9a12abbfda2b2e355d642a9006"
+        url: https://github.com/acme-example/spindle/releases/download/v5.3.2/spindle-5.3.2-linux-x64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/spindle/releases/assets/197114054
+      - name: spindle-5.3.2-macos-arm64.tar.gz
+        size: 4310265
+        digest: "sha256:44b92f4291db96af97dfcd96c0b1ecb56a4ac8d2eaf6fefda276de3424119340"
+        url: https://github.com/acme-example/spindle/releases/download/v5.3.2/spindle-5.3.2-macos-arm64.tar.gz
+        api_url: https://api.github.com/repos/acme-example/spindle/releases/assets/130339031
+  - {tag: v5.3.1, published_at: 2026-04-02T10:00:00Z}
+advisories: []

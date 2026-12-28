@@ -29,6 +29,9 @@ tool_inputs:
   - {action: jdx/mise-action, input: version, repository: jdx/mise}
   - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
   - {action: anchore/sbom-action, input: syft-version, repository: anchore/syft}
+dockerfile_args:
+  - {arg: TOOL_VERSION, repository: acme/tool}
+  - {arg: CUTTER_VERSION, repository: acme/cutter}
 `
 
 var (
@@ -75,10 +78,26 @@ func judgeTools() []change.ToolInput {
 	return tools
 }
 
+// judgeArguments are the arguments that the policy of the tests names.
+func judgeArguments() []change.ToolArgument {
+	rules, err := policy.Parse([]byte(judgePolicy))
+	if err != nil {
+		panic(err)
+	}
+	var arguments []change.ToolArgument
+	for _, listed := range rules.ArgumentsOfDockerfiles() {
+		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages})
+	}
+	return arguments
+}
+
 func edited(path, before, after string) change.File {
 	file := change.File{Path: path, Status: "modified", Regular: true, Workflow: change.IsWorkflow(path), Before: []byte(fill(before)), After: []byte(fill(after))}
 	if file.Workflow {
 		file.Tools = judgeTools()
+	}
+	if change.IsDockerfile(path) {
+		file.Arguments = judgeArguments()
 	}
 	return file
 }
@@ -86,6 +105,15 @@ func edited(path, before, after string) change.File {
 // genuineRelease is the GitHub the tests believe in: these tags have a release.
 func genuineRelease(tag string) bool {
 	return slices.Contains([]string{"v1.2.3", "v1.2.4", "v3.1.7", "v2026.12.17", "v2.15.0", "v1.58.0"}, tag)
+}
+
+// genuineFiles is the same GitHub as it states checksums: every address has
+// exactly one content.
+func genuineFiles(artifacts []facts.LockedArtifact) facts.ContentState {
+	if slices.ContainsFunc(artifacts, func(artifact facts.LockedArtifact) bool { return artifact.Checksum != genuineDigest(artifact.URL) }) {
+		return facts.ContentDiffers
+	}
+	return facts.ContentMatches
 }
 
 func judge(t *testing.T, files []change.File) (policy.Decision, change.Result) {
@@ -118,6 +146,9 @@ func judgeWith(t *testing.T, files []change.File, adjust func(*facts.Snapshot)) 
 			update.Release.RepositoryID, update.Release.Content = 7, facts.ContentUnverified
 			if genuineRelease(update.Tool.Tag(update.NewVersion)) {
 				update.Release.Content = facts.ContentMatches
+			}
+			if len(update.LockedArtifacts) > 0 {
+				update.Release.Lock = genuineFiles(update.LockedArtifacts)
 			}
 			continue
 		}

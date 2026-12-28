@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,8 +13,8 @@ import (
 )
 
 const (
-	gitHubHost    = "github.com"
-	downloadParts = 7
+	gitHubHost  = "github.com"
+	releasePath = 5
 
 	cosignSuffix      = ".sig"
 	certificateSuffix = ".pem"
@@ -62,14 +63,15 @@ type Download struct {
 }
 
 // ParseDownload reads an address of the form
-// https://github.com/<owner>/<name>/releases/download/<tag>/<file>.
+// https://github.com/<owner>/<name>/releases/download/<tag>/<file>. The tag can
+// have slashes, plain or as %2F, because the name of a file has none.
 func ParseDownload(address string) (Download, error) {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "https" || parsed.Host != gitHubHost || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}
 	parts := strings.Split(parsed.EscapedPath(), "/")
-	if len(parts) != downloadParts || parts[3] != "releases" || parts[4] != "download" {
+	if len(parts) < releasePath+2 || parts[3] != "releases" || parts[4] != "download" || path.Clean(parsed.Path) != parsed.Path {
 		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}
 	segments := make([]string, len(parts))
@@ -78,7 +80,7 @@ func ParseDownload(address string) (Download, error) {
 			return Download{}, refuse("%s is not a download from a GitHub release", address)
 		}
 	}
-	download := Download{Repository: segments[1] + "/" + segments[2], Tag: segments[5], Asset: segments[6]}
+	download := Download{Repository: segments[1] + "/" + segments[2], Tag: strings.Join(segments[releasePath:len(segments)-1], "/"), Asset: segments[len(segments)-1]}
 	if !github.ValidRepository(download.Repository) || download.Tag == "" || download.Asset == "" {
 		return Download{}, refuse("%s is not a download from a GitHub release", address)
 	}

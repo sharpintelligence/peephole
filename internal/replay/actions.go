@@ -15,6 +15,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
+	"github.com/sharpintelligence/peephole/internal/miselock"
 	"github.com/sharpintelligence/peephole/internal/strictyaml"
 )
 
@@ -33,6 +34,7 @@ const (
 	repositoryDepth = 3
 	commitDepth     = 5
 	releasePage     = "/releases/tag/"
+	secureAddress   = "https://"
 )
 
 // actionRepository is what a case records of one repository: the answers of
@@ -178,6 +180,8 @@ func (r ActionRelease) fileProblems(found *problemList) {
 	names := map[string]bool{}
 	for _, file := range r.Files {
 		found.require(file.Name != "" && file.Size >= 0 && (file.Digest == "" || fileDigest.MatchString(file.Digest)), "releases: the file %q of %s needs a name, its size and as digest nothing or sha256:<hex>", file.Name, r.Tag)
+		none := file.URL == "" && file.APIURL == ""
+		found.require(none || strings.HasPrefix(file.URL, secureAddress) && strings.HasPrefix(file.APIURL, secureAddress), "releases: the file %s of %s needs both url and api_url as https addresses, or neither", file.Name, r.Tag)
 		found.require(!names[file.Name], "releases: the file %s of %s is listed twice", file.Name, r.Tag)
 		names[file.Name] = true
 	}
@@ -229,15 +233,16 @@ func readAdvisories(kind, text string, asOf time.Time) ([]github.GlobalAdvisory,
 }
 
 // readActions reads what GitHub said about the actions of the change and the
-// tools whose version it passes to one. Only a
-// change of a workflow asks about any.
+// tools whose version it passes to one or
+// names in mise.toml. Only a change of a workflow or of the files of mise asks
+// about any.
 func (c *Case) readActions(directory string) error {
 	var err error
 	if c.actionFiles, err = readFiles(filepath.Join(directory, ActionsName)); err != nil || len(c.actionFiles) == 0 {
 		return err
 	}
-	if !slices.ContainsFunc(c.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) }) {
-		return fmt.Errorf("%s is only for a change of a workflow", ActionsName)
+	if !slices.ContainsFunc(c.changed, func(file changedFile) bool { return change.IsWorkflow(file.Path) || miselock.Reads(file.Path) }) {
+		return fmt.Errorf("%s is only for a change of a workflow, mise.toml or mise.lock", ActionsName)
 	}
 	if c.actions, err = readActions(c.actionFiles, c.AsOf); err != nil {
 		return err
@@ -376,9 +381,29 @@ func (a actionAnswers) Release(_ context.Context, repository, tag string) (githu
 func publishedRelease(repository string, release ActionRelease) github.Release {
 	published := github.Release{Tag: release.Tag, Prerelease: release.Prerelease, PublishedAt: &release.PublishedAt, URL: webAddress + repository + releasePage + release.Tag}
 	for _, file := range release.Files {
-		published.Assets = append(published.Assets, github.Asset{Name: file.Name, Size: file.Size, Digest: file.Digest})
+		published.Assets = append(published.Assets, github.Asset{Name: file.Name, URL: file.URL, APIURL: file.APIURL, Size: file.Size, Digest: file.Digest})
 	}
 	return published
+}
+
+// checkAddresses makes a file without an address an error where a lock file is
+// compared with the release. Production would take it for a file that the lock
+// file does not name.
+func (a actionAnswers) checkAddresses(update facts.Update) error {
+	if len(update.LockedArtifacts) == 0 {
+		return nil
+	}
+	recorded, known := a.answers.recorded.actions.repositories[strings.ToLower(update.Package)]
+	if !known {
+		return nil
+	}
+	release, _ := recorded.release(update.Tool.Tag(update.NewVersion))
+	for _, file := range release.Files {
+		if file.URL == "" || file.APIURL == "" {
+			return a.answers.lacks("%s does not give url and api_url of the file %s of %s, which mise.lock is compared with", repositoryPath(recorded.name), file.Name, release.Tag)
+		}
+	}
+	return nil
 }
 
 // RepositoryAdvisories implements action.Repositories. A repository.yaml that

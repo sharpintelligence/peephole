@@ -229,8 +229,8 @@ func TestAToolNeedsItsEvidence(t *testing.T) {
 		change func(*facts.Snapshot)
 		want   string
 	}{
-		"no input is known":           {func(s *facts.Snapshot) { s.Updates[0].Tool = nil }, "acme/tool v1.2.4: there is no input of an action that names the version"},
-		"no place is known":           {func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, tool + ": there is no input of an action that names the version"},
+		"no input is known":           {func(s *facts.Snapshot) { s.Updates[0].Tool = nil }, "acme/tool v1.2.4: there is no input of an action or entry of a lock file that names the version"},
+		"no place is known":           {func(s *facts.Snapshot) { s.Updates[0].Uses = nil }, tool + ": there is no input of an action or entry of a lock file that names the version"},
 		"repository without a number": {func(s *facts.Snapshot) { s.Updates[0].Release.RepositoryID = 0 }, tool + ": there is no number of its repository"},
 		"never looked up":             {func(s *facts.Snapshot) { s.Advisories.Updates = nil }, tool + ": there is no lookup of its known vulnerabilities"},
 		"never asked":                 {func(s *facts.Snapshot) { s.Updates[0].Release.Availability = "" }, tool + ": there is no answer of its registry"},

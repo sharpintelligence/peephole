@@ -253,6 +253,9 @@ func (p *playback) Resolve(ctx context.Context, update facts.Update, maxAge time
 		return facts.Release{Availability: facts.Unreachable}, err
 	}
 	if _, inFiles := recordedInFiles[update.Datasource]; inFiles {
+		if err := (actionAnswers{answers: p}).checkAddresses(update); err != nil {
+			return facts.Release{Availability: facts.Unreachable}, err
+		}
 		return p.resolver.Resolve(ctx, update, maxAge)
 	}
 	if update.Datasource == facts.Container && release.PublishedAt != nil && release.Serves != update.NewDigest {

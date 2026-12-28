@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/miselock"
 	"github.com/sharpintelligence/peephole/internal/pathglob"
 	"github.com/sharpintelligence/peephole/internal/safetext"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -16,6 +17,7 @@ import (
 
 const (
 	leftBehindValueLimit = 80
+	lockProblemLimit     = 300
 	maxLeftBehindLines   = 10
 )
 
@@ -202,6 +204,7 @@ var (
 
 const (
 	lockFileQuestions = "a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities"
+	miseCheck         = "and an entry of mise_tools for each tool turn on the check of mise.toml and mise.lock"
 	goCheck           = "turns on the check of go.mod and go.sum; list private modules in go.private_modules first"
 )
 
@@ -216,6 +219,9 @@ var checksByRule = map[string]struct {
 	"go.work":     {facts.Go, goCheck + "; a repository with a go.work file needs a person all the same"},
 	"go.work.sum": {facts.Go, goCheck + "; a repository with a go.work file needs a person all the same"},
 	"uv.lock":     {facts.PyPI, "turns its check on. Until then " + lockFileQuestions},
+
+	facts.MiseConfig: {facts.GitHubReleases, miseCheck},
+	facts.MiseLock:   {facts.GitHubReleases, miseCheck + ". Until then " + lockFileQuestions},
 }
 
 func one(failed bool, format string, values ...any) []string {
@@ -321,6 +327,10 @@ func (e examination) packageFile() []string {
 	unread := slices.DeleteFunc(slices.Clone(e.snapshot.Files), func(file string) bool { return slices.Contains(e.snapshot.PackageFiles, file) })
 	var found []string
 	for _, file := range matchingPaths(unread, slices.Concat(packageFiles, lockFiles)) {
+		if miselock.Reads(file) && e.policy.Names(e.snapshot.Subject.Repository, facts.GitHubReleases) && len(e.policy.MiseTools) == 0 {
+			found = append(found, file+": not checked, because mise_tools of the policy names no tool")
+			continue
+		}
 		if check, exists := checksByRule[path.Base(file)]; exists && !e.policy.Names(e.snapshot.Subject.Repository, check.datasource) {
 			found = append(found, fmt.Sprintf("%s: not checked, because no rule for this repository names %s: a rule with datasources: [%s] %s", file, check.datasource, check.datasource, check.effect))
 			continue
@@ -482,7 +492,12 @@ func withdrawn(release facts.Release) (string, bool) {
 	return release.Withdrawn, release.Withdrawn != ""
 }
 
+// contentDiffers also refuses a lock file that names anything but the files of
+// the release, because these are what is downloaded.
 func contentDiffers(release facts.Release) (string, bool) {
+	if release.Lock == facts.ContentDiffers {
+		return "mise.lock names an address or a checksum that the release does not have: " + safetext.Line(release.LockProblem, lockProblemLimit), true
+	}
 	text := "the pinned content is not what the registry serves for this version"
 	if !release.OtherContent {
 		text += ", and peephole never saw it there"
@@ -543,13 +558,17 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 
 // describe names an update. An action that no file of the repository names is
 // told apart by the action that pins it inside, and the version of a tool by
-// the input that carries it.
+// the input that carries it or by its name in mise.toml.
 func describe(update facts.Update) string {
 	name := strings.TrimSpace(update.Package + " " + update.NewVersion)
 	if update.Inside != nil {
 		name += " inside " + update.Inside.Action
 	}
-	if update.Tool != nil {
+	switch {
+	case update.Tool == nil:
+	case update.Tool.Managed():
+		name += fmt.Sprintf(", which is %s in %s", update.Tool.Name, facts.MiseConfig)
+	default:
 		name += fmt.Sprintf(", passed to %s as %s", update.Tool.Action, update.Tool.Input)
 	}
 	return name

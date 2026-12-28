@@ -23,7 +23,7 @@ A case may have a directory `actions` that states what GitHub said, in a layout 
 - `actions/<owner>/<name>/commits/<commit>/…`: the files of the repository at a commit, as plain files;
 - `actions/advisories/reviewed.json` and `malware.json`: the two lists of the global advisory database about actions, as JSON lists the way the API serves them.
 
-The repository of a tool is recorded in the same place and form. Its `repository.yaml` has two things more: `files` of a release, with the name, the size and GitHub's checksum of each, and `advisories`, what the repository publishes about itself. It has no `commits` and needs no branches, because production asks for neither. The list of own advisories is a fourth interface of production, which the replay answers from `advisories`.
+The repository of a tool is recorded in the same place and form. Its `repository.yaml` has two things more: `files` of a release, with the name, the size and GitHub's checksum of each, and `advisories`, what the repository publishes about itself. For a tool of `mise.toml` each file also has `url` and `api_url`, its address and the one at GitHub's API, because production compares `mise.lock` with them. A file without them is an error there and never one that the lock file does not name. It has no `commits` and needs no branches, because production asks for neither. The list of own advisories is a fourth interface of production, which the replay answers from `advisories`.
 
 A replay implements the three interfaces from these files and runs everything above them unchanged: the lookup of the release with its newer tags, pre-releases and quick replacements, the search of the branches, the comparison of the definitions, the pins inside, and the search of the advisories. The client below the interfaces does not run.
 
@@ -189,7 +189,7 @@ Options A, D, F, H, J, L and N were chosen. A keeps all code that decides inside
 
 ## Consequences
 
-A change of a workflow can be replayed under a policy that allows actions, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a commit on no branch, a tag that moved, a definition that differs, a new advisory, a name that changed hands and a pin inside a composite action. The same goes for a tool version that a workflow passes to an action: a plain update, a soak, a release that was changed and a new advisory.
+A change of a workflow can be replayed under a policy that allows actions, and the synthetic cases cover what the code checks do with one: a plain update, a soak, a commit on no branch, a tag that moved, a definition that differs, a new advisory, a name that changed hands and a pin inside a composite action. The same goes for a tool version that a workflow passes to an action: a plain update, a soak, a release that was changed and a new advisory. For a tool of `mise.toml` they cover a plain update, a soak, a checksum that the release does not have, a changed line of the lock file and a tool without an entry in the policy.
 
 A replayed case is evidence about peephole's checks, not about its reading of GitHub. The detection of a commit that only a fork has, the following of annotated tags and the reading of visibility are covered only by the tests of the client.
 

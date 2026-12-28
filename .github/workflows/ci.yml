@@ -47,6 +47,7 @@ jobs:
       PEEPHOLE_SYFT: ${{ github.workspace }}/bin/scan-tools/syft
       PEEPHOLE_UV: ${{ github.workspace }}/bin/lock-tools/uv
       PEEPHOLE_TEST_REQUIRE_UV: "true"
+      PEEPHOLE_TEST_REQUIRE_MISE: "true"
       PEEPHOLE_GPG: /usr/bin/gpg
       PEEPHOLE_GPGV: /usr/bin/gpgv
     steps:
@@ -87,6 +88,17 @@ jobs:
         run: docker build --target scan-tools --output type=local,dest=bin/scan-tools .
       - name: Get the pinned uv
         run: docker build --target lock-tools --output type=local,dest=bin/lock-tools .
+      - name: Get the pinned mise without its tools
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.10.10
+          install: false
+          cache: false
+          env: false
+          add_shims_to_path: false
+          export_path: false
+      - name: Say where mise is
+        run: echo "PEEPHOLE_MISE=$(command -v mise)" >> "$GITHUB_ENV"
       - name: Test the render worker and the sandbox, and name every test
         run: go test -race -v -coverprofile=confined.out ./internal/renderworker/... ./internal/sandbox/...
       - name: Test the rest, with at least 95% coverage of everything

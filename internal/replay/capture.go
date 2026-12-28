@@ -26,6 +26,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/imagescan"
 	"github.com/sharpintelligence/peephole/internal/material"
+	"github.com/sharpintelligence/peephole/internal/miselock"
 	"github.com/sharpintelligence/peephole/internal/policy"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/review"
@@ -295,11 +296,18 @@ func (r *recorder) recordCommits(ctx context.Context, request CaptureRequest) er
 	return err
 }
 
-// refuseTools refuses a change of a workflow whose tool versions the policy
-// allows, because what GitHub says about the release of a tool is not recorded.
+// refuseTools refuses a change that can move a tool whose versions the policy
+// allows, in a workflow or in the files of mise, because what GitHub says about
+// the release of a tool is not recorded.
 func refuseTools(rules *policy.Policy, repository string, files []change.File) error {
-	if rules.Names(repository, facts.GitHubReleases) && slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
+	if !rules.Names(repository, facts.GitHubReleases) {
+		return nil
+	}
+	if slices.ContainsFunc(files, func(file change.File) bool { return change.IsWorkflow(file.Path) }) {
 		return errors.New("it changes a workflow, whose tool versions the policy allows and capture does not record; write the case by hand")
+	}
+	if len(rules.MiseTools) > 0 && slices.ContainsFunc(files, func(file change.File) bool { return miselock.Reads(file.Path) }) {
+		return errors.New("it changes mise.toml or mise.lock, whose tool versions the policy allows and capture does not record; write the case by hand")
 	}
 	return nil
 }

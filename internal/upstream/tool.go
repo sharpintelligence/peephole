@@ -64,6 +64,12 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 		return release, actionError(err)
 	}
 	release.ServedDigest = releaseFingerprint(commit, published.Assets)
+	if len(update.LockedArtifacts) > 0 {
+		release.Lock = facts.ContentMatches
+		if release.LockProblem = lockProblem(update.LockedArtifacts, published.Assets); release.LockProblem != "" {
+			release.Lock = facts.ContentDiffers
+		}
+	}
 	switch {
 	case published.Draft:
 		release.Withdrawn = notPublished
@@ -93,6 +99,27 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	follower, at := replacement(facts.ToolVersion(update.NewVersion), *release.PublishedAt, others)
 	release.SupersededBy, release.SupersededAt = written[follower], at
 	return release, nil
+}
+
+// lockProblem says what the first entry of a lock file differs in from the
+// files of the release. Both of its addresses must be those of one file, and
+// its checksum the one that GitHub itself states for that file. No file is
+// downloaded, so one without such a checksum differs.
+func lockProblem(locked []facts.LockedArtifact, assets []github.Asset) string {
+	for _, artifact := range locked {
+		same := slices.DeleteFunc(slices.Clone(assets), func(asset github.Asset) bool { return asset.URL != artifact.URL })
+		switch {
+		case len(same) != 1:
+			return "the address for " + artifact.Platform + " is not that of one file of the release"
+		case same[0].Digest == "":
+			return "GitHub states no checksum of the file for " + artifact.Platform
+		case same[0].Digest != artifact.Checksum:
+			return "the checksum for " + artifact.Platform + " is not the one that GitHub states for the file"
+		case artifact.APIURL != "" && same[0].APIURL != artifact.APIURL:
+			return "the address at GitHub's API for " + artifact.Platform + " is not that of the same file"
+		}
+	}
+	return ""
 }
 
 // releaseFingerprint identifies what a release is made of: the commit of its

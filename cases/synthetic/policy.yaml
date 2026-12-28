@@ -28,6 +28,7 @@ release_sources:
   - {image: docker.io/acmeexample/anvil, repository: acme-example/anvil}
   - {image: docker.io/acmeexample/bellows, repository: acme-example/bellows, forgejo: git.example.org}
   - {image: ghcr.io/acme-example/quarry, repository: acme-example/quarry, image_tag: "v{version}-alpine*", release_tag: "v{version}"}
+  - {image: docker.io/acmeexample/gauge, repository: acme-example/gauge, changelog: docs/NEWS.md}
 tool_inputs:
   - {action: acme-example/quill-installer, input: quill-release, repository: acme-example/quill}
   - {action: acme-example/spindle-action, input: spindle-version, repository: acme-example/spindle}
@@ -39,6 +40,7 @@ dockerfile_args:
   - {arg: SPINDLE_VERSION, repository: acme-example/spindle}
 module_sources:
   - {module: go.example.org/ink, repository: acme-example/ink}
+  - {module: github.com/acme-example/tally, changelog: CHANGELOG.md}
 package_sources:
   - {package: acme-example-brace, repository: acme-example/brace, release_tag: "{version}"}
   - {package: acme-example-glob, repository: acme-example/glob}

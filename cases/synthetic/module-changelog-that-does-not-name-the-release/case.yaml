@@ -1,0 +1,65 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The changelog gained an entry between the two tags that has a date and no version. Nothing says that
+    it is about the new version, or that it is all there is to say about it.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/ledger
+  number: 326
+  title: "Update module github.com/acme-example/tally to v1.7.0"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/tally, sha: 9e6d83fc9ee7a96d761bf1f6a52c1fe0db265987}
+  base: {name: main, sha: bf24293b95b0b2ca80c3e64d250062ee29e26f4b}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: 9e6d83fc9ee7a96d761bf1f6a52c1fe0db265987, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: 9e6d83fc9ee7a96d761bf1f6a52c1fe0db265987, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: go
+    package: github.com/acme-example/tally
+    version: v1.7.0
+    sightings:
+      - {digest: "h1:v90yhKOWqKM34DUeO71dxPY5nodxcbYCLj+BKDl/g8g=", first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+bare_tags:
+  - {repository: acme-example/tally, tag: v1.6.0}
+  - {repository: acme-example/tally, tag: v1.6.1}
+  - {repository: acme-example/tally, tag: v1.7.0}
+source_files:
+  - repository: acme-example/tally
+    tag: v1.6.1
+    path: CHANGELOG.md
+    text: |
+      # Changes
+
+      ## 1.6.1
+
+      - Name the file in errors about unknown currencies.
+
+      ## 1.6.0
+
+      - Sums can be printed with a thousands separator.
+  - repository: acme-example/tally
+    tag: v1.7.0
+    path: CHANGELOG.md
+    text: |
+      # Changes
+
+      ## 2026-05-01
+
+      - Read is faster for files with many short lines.
+
+      ## 1.6.1
+
+      - Name the file in errors about unknown currencies.
+
+      ## 1.6.0
+
+      - Sums can be printed with a thousands separator.

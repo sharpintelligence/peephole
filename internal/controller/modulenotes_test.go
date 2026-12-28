@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,11 +26,12 @@ const (
 )
 
 // publishers is GitHub as the desk reads it: a repository without files, and
-// the releases of other repositories by "owner/name@tag". A repository without
-// a number of its own has publisherNumber.
+// the releases and changelog files of other repositories by "owner/name@tag". A
+// repository without a number of its own has publisherNumber.
 type publishers struct {
 	numbers  owners
 	releases map[string]string
+	files    map[string]string
 	objects  map[string]string
 	gone     bool
 	asked    []string
@@ -70,12 +73,20 @@ func (p *publishers) Tags(_ context.Context, _, upstream, prefix string) ([]gith
 		return nil, github.ErrNotFound
 	}
 	var tags []github.Tag
-	for name := range p.releases {
+	for _, name := range slices.Concat(slices.Collect(maps.Keys(p.releases)), slices.Collect(maps.Keys(p.files))) {
 		if tag, found := strings.CutPrefix(name, upstream+"@"); found && strings.HasPrefix(tag, prefix) {
-			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(p.objects[name], "first")})
+			tags = append(tags, github.Tag{Name: tag, Object: cmp.Or(p.objects[name], tag)})
 		}
 	}
 	return tags, nil
+}
+
+func (p *publishers) File(_ context.Context, _, upstream, object, _ string) (github.File, error) {
+	content, found := p.files[upstream+"@"+object]
+	if !found {
+		return github.File{}, github.ErrNotFound
+	}
+	return github.File{Content: []byte(content)}, nil
 }
 
 func (p *publishers) Release(_ context.Context, _, upstream, tag string) (github.Release, error) {
@@ -91,7 +102,7 @@ func (p *publishers) Release(_ context.Context, _, upstream, tag string) (github
 func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 	t.Parallel()
 
-	const sources = "\nmodule_sources: [{module: go.example.org/lib, repository: acme/lib}]\n"
+	const sources = "\nmodule_sources: [{module: go.example.org/lib, repository: acme/lib}, {module: github.com/acme/tagged, changelog: NEWS}]\n"
 	for name, test := range map[string]struct {
 		module  string
 		outcome policy.Outcome
@@ -103,6 +114,7 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 		"on GitHub with a release": {"github.com/acme/lib", policy.Hold, "verdict-missing", 1, 1, ""},
 		"on another host":          {"golang.org/x/lib", policy.NeedsPerson, "review-impossible verdict-missing", 0, 0, "the module is not on github.com"},
 		"on another host, named":   {"go.example.org/lib", policy.Hold, "verdict-missing", 1, 1, ""},
+		"with a changelog file":    {"github.com/acme/tagged", policy.Hold, "verdict-missing", 1, 1, ""},
 		"without a release":        {"github.com/acme/quiet", policy.NeedsPerson, "review-impossible verdict-missing", 0, 1, "no release for the new version"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,7 +123,7 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 			f, modules := withModules(t, modulePolicy+sources)
 			modules.result.Updates[0].Package, f.releases.release.RepositoryID = test.module, publisherNumber
 			database := f.options.Store.(*store.Store)
-			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}}
+			upstream := &publishers{releases: map[string]string{"acme/lib@v1.2.4": "Fixes a crash."}, files: map[string]string{"acme/tagged@v1.2.3": "1.2.3\n", "acme/tagged@v1.2.4": "1.2.4\nFixes a crash.\n1.2.3\n"}}
 			f.options.Reviews = &material.Desk{GitHub: upstream, Store: database, Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 			f.soaked(t)
 			if err := controller.New(f.options).Poll(t.Context()); err != nil {
@@ -133,13 +145,15 @@ func TestAModuleIsOfferedForReviewWhenItsNotesAreComplete(t *testing.T) {
 
 // TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags runs the controller
 // against a database that remembers what an earlier poll saw, for a module whose
-// path names its repository and for one whose repository the policy names.
+// path names its repository, for one whose repository the policy names and for
+// one with a changelog file.
 func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 	t.Parallel()
 
 	const (
-		tag  = "Acme/lib@v1.2.4"
-		list = "\nmodule_sources: [{module: go.example.org/lib, repository: Acme/lib}]\n"
+		tag   = "Acme/lib@v1.2.4"
+		named = "\nmodule_sources: [{module: go.example.org/lib, repository: Acme/lib}]\n"
+		filed = "\nmodule_sources: [{module: github.com/Acme/lib, changelog: NEWS}]\n"
 	)
 	for name, test := range map[string]struct {
 		change  func(*fixture, *fakeModules, *publishers)
@@ -158,13 +172,16 @@ func TestTheNotesOfAModuleAreTiedToItsRepositoryAndItsTags(t *testing.T) {
 			p.objects = map[string]string{tag: "second"}
 		}, policy.NeedsPerson, "source-tag-moved verdict-missing", "the git tag v1.2.4 of Acme/lib points to second"},
 	} {
-		for _, module := range []string{"github.com/Acme/lib", "go.example.org/lib"} {
-			t.Run(name+", "+module, func(t *testing.T) {
+		for _, source := range []struct{ module, list string }{{"github.com/Acme/lib", named}, {"go.example.org/lib", named}, {"github.com/Acme/lib", filed}} {
+			t.Run(name+", "+source.module+source.list, func(t *testing.T) {
 				t.Parallel()
 
-				f, modules := withModules(t, modulePolicy+list)
-				modules.result.Updates[0].Package, f.releases.release.RepositoryID = module, 7
+				f, modules := withModules(t, modulePolicy+source.list)
+				modules.result.Updates[0].Package, f.releases.release.RepositoryID = source.module, publisherNumber
 				sources := &publishers{releases: map[string]string{tag: "Fixes a crash."}}
+				if source.list == filed {
+					sources = &publishers{files: map[string]string{"Acme/lib@v1.2.3": "1.2.3\n", tag: "1.2.4\nFixes a crash.\n1.2.3\n"}}
+				}
 				f.options.Reviews = &material.Desk{GitHub: sources, Store: f.options.Store.(*store.Store), Policy: f.options.Policy, Sources: "digest", GitHubCom: true}
 				f.soaked(t)
 				if err := controller.New(f.options).Poll(t.Context()); err != nil {

@@ -111,4 +111,4 @@ A rename on the server stops `serve` at its next start and sends updates to a pe
 
 peephole now connects to hosts named in the policy. They see its address and when it reviews which project. Each review costs a handful of requests, and nothing is cached, so a server with a strict limit may refuse an installation with many such images; the update then waits.
 
-Nothing checks what kind of server answers. A Gitea server named under `forgejo` is asked the same way; that is not tested and not supported. Projects on a private server, on a server with a port or a path, and projects that only tag or only write a page still go to a person.
+Nothing checks what kind of server answers. A Gitea server named under `forgejo` is asked the same way; that is not tested and not supported. Projects on a private server, on a server with a port or a path, and projects that only write a page still go to a person. So does a project that only tags, unless it is on GitHub and the policy names its changelog file ([0018](0018-lines-a-changelog-gained-between-two-tags-are-release-notes.md)).

@@ -65,6 +65,9 @@ func blobName(content string) string {
 	return fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(content), content)))) //nolint:gosec // git names its objects this way
 }
 
+// objectAt is what a tag of an upstream repository points to.
+func objectAt(tag string) string { return blobName("tag " + tag) }
+
 const notesText = "We use ghcr.io/acme-example/tool for everything.\n"
 
 func tree(content string) object {
@@ -192,7 +195,7 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		}
 		for tag := range strings.FieldsSeq(fmt.Sprint(r["tags "+repository])) {
 			if strings.HasPrefix(tag, prefix) {
-				references = append(references, object{"ref": "refs/tags/" + tag, "object": object{"sha": "1111111111111111111111111111111111111111"}})
+				references = append(references, object{"ref": "refs/tags/" + tag, "object": object{"sha": objectAt(tag)}})
 			}
 		}
 		_ = json.NewEncoder(writer).Encode(references)
@@ -202,7 +205,11 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		log.ServeHTTP(writer, request)
 		return
 	}
-	answer, found := r[request.URL.Path]
+	address := request.URL.Path
+	if strings.Contains(address, "/contents/") {
+		address += "?ref=" + request.URL.Query().Get("ref")
+	}
+	answer, found := r[address]
 	if kind := request.URL.Query().Get("type"); kind != "" {
 		answer, found = r[advisoriesOf+kind]
 	}

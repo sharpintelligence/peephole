@@ -410,8 +410,8 @@ func TestEveryGapInTheFactsIsAFailedStep(t *testing.T) {
 		"empty file": {func(f *fixture) { f.gitHub.contents[head+" deploy/values.yaml"] = "" }, "content of deploy/values.yaml: there is none before or after the change"},
 		"list of tags": {func(f *fixture) {
 			release := &f.releases.release
-			release.TagsListed, release.TagsUnlisted, release.ListFailure = false, "it took too long", "read https://registry.example/list?last=secret: down"
-		}, "list of tags for registry.example/web 1.2.4: read https://registry.example/list?…: down"},
+			release.TagsListed, release.TagsUnlisted, release.ListFailure = false, "it took too long", `Get "https://registry.example/list?last=secret": down`
+		}, `list of tags for registry.example/web 1.2.4: Get "https://registry.example/list?…": down`},
 		"old scan":         {func(f *fixture) { f.options.Enrichers = []controller.Enricher{oldScan{}} }, "vulnerability data for registry.example/web 1.2.4: the advisory data is older than the policy allows"},
 		"too many updates": {func(f *fixture) { manyUpdates(f.gitHub) }, "registry lookups: the change has 201 updates, more than the 200 that are looked up"},
 	} {

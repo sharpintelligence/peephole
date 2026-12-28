@@ -10,24 +10,20 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/facts"
 	"github.com/sharpintelligence/peephole/internal/github"
-	"github.com/sharpintelligence/peephole/internal/version"
 )
 
 const (
-	databaseName      = "GitHub advisory database"
-	reasonNoAnswer    = "the GitHub advisory database did not answer"
-	ecosystem         = "actions"
-	reviewedType      = "reviewed"
-	malwareType       = "malware"
-	answerLifetime    = 30 * time.Minute
-	versionComponents = 3
-	rangeSeparator    = ","
+	databaseName   = "GitHub advisory database"
+	reasonNoAnswer = "the GitHub advisory database did not answer"
+	ecosystem      = "actions"
+	reviewedType   = "reviewed"
+	malwareType    = "malware"
+	answerLifetime = 30 * time.Minute
 )
 
 var (
 	errEmptyDatabase = errors.New("the list of advisories about actions is empty")
 	hostInName       = regexp.MustCompile(`^(?:https?://)?(?:www\.)?github\.com/`)
-	versionLimit     = regexp.MustCompile(`^\s*(<=|>=|<|>|=)\s*v?([0-9]+(?:\.[0-9]+)*)(\S*)\s*$`)
 	severities       = map[string]facts.Severity{"critical": facts.Critical, "high": facts.High, "medium": facts.Moderate, "low": facts.Low}
 )
 
@@ -179,17 +175,6 @@ func describe(entry github.GlobalAdvisory, name string) facts.Advisory {
 	return found
 }
 
-// reach says whether a version is in a range. A range that cannot be read is
-// unknown, and an entry with one counts as new, because nobody can say that the
-// old version had it too.
-type reach int
-
-const (
-	outside reach = iota
-	unknown
-	inside
-)
-
 func (a *Advisories) affects(entry github.GlobalAdvisory, update facts.Update, identity int64, current string) reach {
 	found := outside
 	for _, vulnerable := range entry.Vulnerabilities {
@@ -217,38 +202,4 @@ func above(listed, name string) bool {
 
 func normalized(listed string) string {
 	return strings.TrimSuffix(hostInName.ReplaceAllString(strings.ToLower(listed), ""), "/")
-}
-
-func reachOf(versions, current string) reach {
-	found := inside
-	for limit := range strings.SplitSeq(versions, rangeSeparator) {
-		match := versionLimit.FindStringSubmatch(limit)
-		if match == nil {
-			return unknown
-		}
-		found = min(found, satisfies(match[1], match[2], match[3], current))
-	}
-	return found
-}
-
-func satisfies(operator, numbers, suffix, current string) reach {
-	limit, _ := version.Parse(padded(numbers))
-	parsed, readable := version.Parse(current)
-	order := parsed.Compare(limit)
-	if !readable || order == 0 && (suffix != "" || parsed.Prerelease()) {
-		return unknown
-	}
-	holds := map[string]bool{"<": order < 0, "<=": order <= 0, ">": order > 0, ">=": order >= 0, "=": order == 0}
-	if holds[operator] {
-		return inside
-	}
-	return outside
-}
-
-// padded makes 41 and 41.0.0 the same version.
-func padded(numbers string) string {
-	for strings.Count(numbers, ".")+1 < versionComponents {
-		numbers += ".0"
-	}
-	return numbers
 }

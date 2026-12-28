@@ -161,6 +161,7 @@ func TestTimeAndOutputAreLimited(t *testing.T) {
 
 func holdOutput(t *testing.T, directory string) *os.File {
 	t.Helper()
+	failure := errors.New("no process has the directory in its command line")
 	for deadline := time.Now().Add(limits.Time); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		processes, err := filepath.Glob("/proc/[0-9]*/cmdline")
 		if err != nil {
@@ -170,12 +171,14 @@ func holdOutput(t *testing.T, directory string) *os.File {
 			if line, err := os.ReadFile(process); err != nil || !strings.Contains(string(line), directory) {
 				continue
 			}
-			if output, err := os.OpenFile(filepath.Join(filepath.Dir(process), "fd", "1"), os.O_WRONLY, 0); err == nil {
+			output, err := os.OpenFile(filepath.Join(filepath.Dir(process), "fd", "1"), os.O_WRONLY, 0)
+			if err == nil {
 				return output
 			}
+			failure = err
 		}
 	}
-	t.Fatal("the program did not start")
+	t.Fatalf("the output of the program could not be held open: %v", failure)
 	return nil
 }
 

@@ -73,8 +73,9 @@ type confinement struct {
 // Run starts the program, waits for it and returns what it wrote. The error
 // of a program that failed holds the first and the last 4 KiB of what it wrote
 // to standard error, with a line of its own between them where text is left
-// out. A program that has ended leaves its output to be read, and Run waits for
-// all of it as long as the time limit allows, so a busy machine cuts nothing off.
+// out. Once the program has ended or was stopped, Run waits for the rest of its
+// output, at most as long as the time limit once more, so a busy machine cuts
+// nothing off. Run therefore returns at the latest after twice the time limit.
 func Run(ctx context.Context, program Program, limits Limits) ([]byte, error) {
 	if information, err := os.Stat(program.Path); err != nil || information.IsDir() {
 		return nil, fmt.Errorf("%w: %s", ErrToolMissing, filepath.Base(program.Path))

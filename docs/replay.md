@@ -306,7 +306,7 @@ An entry of `releases` is needed only for a version peephole had seen before: it
 
 Under a policy without a rule for actions in the repository GitHub is asked nothing about them, so `actions/` and the entries of `releases` for actions are ignored and the workflow counts as a file that an update may not change.
 
-`cases/synthetic` has cases whose names start with `action-`. Copy one to start. `just check` and the git hooks of this repository let actionlint read the workflow of each of them, so that each is one GitHub would accept. Nothing judges the recorded answers.
+`cases/synthetic` has cases whose names start with `action-`. [`capture`](#capture-a-change-of-a-workflow) records these files from a real pull request. To write a case by hand, copy one of them. `just check` and the git hooks of this repository let actionlint read the workflow of each of them, so that each is one GitHub would accept. Nothing judges the recorded answers.
 
 **A replay does not show how peephole reads GitHub.** It runs everything that decides about an action: the lookup of the tag, the search of the branches, the comparison of the definitions, the pins inside, the search of the advisories. It leaves out the client that turns GitHub's answers into these facts. So a replay shows nothing about how a commit that only a fork has is told apart from one of the repository, how an annotated tag is followed to its commit, or how a repository is found to be public. The case states each of those, and the tests of the client cover them.
 
@@ -388,7 +388,7 @@ It reads the pull request with the token in `--token-file`, `GH_TOKEN` or `GITHU
 
 Then the new case is read back. Every date and the files are checked as for any other case, and the replay must show exactly the facts and the material that were recorded.
 
-What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, no upstream git tag had moved, upstream tags without a release already existed, a source repository that is private or has another name today was private or had that name then, and the Go vulnerability database last changed when its newest entry that is unchanged since did.
+What cannot be known is printed and kept in `gaps`, also the assumption about what the tags served. Look at each and correct the case by hand. These things are assumed without a note: the branch did not conflict, and the Go vulnerability database last changed when its newest entry that is unchanged since did. The same goes for the source repositories of images and Go modules: no git tag had moved, tags without a release already existed, and one that is private or has another name today was private or had that name then. What is assumed about the repository of an action [has its own gaps](#capture-a-change-of-a-workflow).
 
 ### Capture a change of Go modules
 
@@ -418,13 +418,33 @@ pypi.org does not date everything, and `gaps` says so:
 
 It stops and leaves no case if pypi.org does not answer, or does not have a version that the lock file moves from or to, because that does not say what it answered then. If you know it, write [`not_found` or `no_answer`](#what-a-service-does-not-have-or-does-not-answer) by hand.
 
-### What capture refuses
+### Capture a change of a workflow
 
-`capture` cannot record a change of a workflow whose actions the policy allows. If the policy has a rule for actions in the repository and the pull request changes a workflow, it stops before it downloads anything, also when the change moves no action. Write such a case [by hand](#github-actions).
+If the policy has a rule for actions in the repository and the pull request moves an action, `capture` also asks GitHub about the repository of each action, and of each action pinned inside a composite one that moves with it. It writes the directory [`actions`](#github-actions). A change of a workflow that moves no action is recorded without that directory. The replay then sends it to a person, as production does.
+
+GitHub dates little of this. What it does not date is recorded as it is today, or left out where something shows that it was not so then, and `gaps` says so for each:
+
+| What GitHub does not say | What is recorded |
+| --- | --- |
+| Which repository a name led to, its number then, and whether it was public | Those of today |
+| Which tags a repository had and where each pointed. Only an annotated tag has a date, which whoever made it wrote. | Every tag as it is today, but not one whose release or own date is later, and not one without a release that points to the commit of such a tag, as `v5` does after `v5.7.0` is out |
+| Where a tag pointed that was made again after its release and after the moment | Neither the tag nor its release |
+| Whether a release that was touched later was marked as a pre-release | What it is marked today |
+| What the notes of a release said before they were touched | The tag without the release, if the notes are asked for. The update then ends with `review-impossible`. |
+| Where a branch pointed and since when it has a commit | The default branch as it is today. If the commit is not on it, also the branches for older releases. Every other branch is left out. |
+| What the advisory database listed | The entries about the actions of the change that were reviewed by then and not changed since. One that was changed later is left out, and a gap names it: without it the replay does not see that advisory. |
+
+`seen_before` is never written, because nobody knows what peephole saw. The lists of advisories are cut down to the entries about the actions of the change. If there is none, one other reviewed entry stays, with the repository it names, because the list may not be empty.
+
+A link or a submodule in the repository of an action is left out, and an executable file is recorded as a plain one. A gap names the links, and the files that only one of the commits has as executable.
+
+It stops and leaves no case if GitHub does not answer, or no longer has a commit or its files, or if a repository has too many files to list. It also stops for a pull request on another GitHub than github.com that moves an action. If the policy has a rule for [tool versions passed to actions](architecture.md#a-tool-version-passed-to-an-action), it stops for any change of a workflow before it downloads anything, because a replay cannot judge those yet.
+
+`capture` makes one request for each annotated tag of the repository, and one for each repository that the advisory database names, so a single case can take a few hundred requests.
 
 ### Scans and privacy
 
-`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. A change of nothing but Go modules or `uv.lock` files needs none. Without it the code checks hold any other update for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
+`capture` does not scan images. `--scans` takes over a `scans.json` from a scan worker. A change of nothing but Go modules, actions or `uv.lock` files needs none. Without it the code checks hold any other update for want of a scan, and the case counts for nobody. A reviewer is then asked about it only with `--reviewer-alone`, because production asks nobody about an update that code holds.
 
 A case holds a copy of the whole repository, with its names and its encrypted secrets. Keep it as private as the repository.
 

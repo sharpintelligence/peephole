@@ -131,7 +131,7 @@ func (e *Enricher) branchWith(ctx context.Context, repository github.Repository,
 	if first != "" || err != nil {
 		return first, "", err
 	}
-	older, known, err := e.searchBranches(ctx, repository.FullName, "", commit, func(name string) bool { return name != repository.DefaultBranch && releaseBranch.MatchString(name) })
+	older, known, err := e.searchBranches(ctx, repository.FullName, "", commit, func(name string) bool { return name != repository.DefaultBranch && KeepsOlderReleases(name) })
 	if older != "" || err != nil {
 		return older, "", err
 	}
@@ -139,6 +139,12 @@ func (e *Enricher) branchWith(ctx context.Context, repository github.Repository,
 		return "", fmt.Sprintf(onSomeBranches, maxBranches, known), nil
 	}
 	return "", fmt.Sprintf(onAllBranches, known), nil
+}
+
+// KeepsOlderReleases reports whether a branch has a name that projects give to
+// the branches of their older versions, which are searched for a commit.
+func KeepsOlderReleases(branch string) bool {
+	return releaseBranch.MatchString(branch)
 }
 
 // searchBranches also returns how many branches are wanted.

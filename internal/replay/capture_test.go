@@ -180,6 +180,16 @@ type header string
 func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if repository, prefix, isTags := strings.Cut(strings.TrimPrefix(request.URL.Path, "/repos/"), "/git/matching-refs/tags/"); isTags {
 		references := list{}
+		listed, _ := r["tags "+repository].(list)
+		for _, reference := range listed {
+			if strings.HasPrefix(reference.(object)["ref"].(string), "refs/tags/"+prefix) {
+				references = append(references, reference)
+			}
+		}
+		if listed != nil {
+			_ = json.NewEncoder(writer).Encode(references)
+			return
+		}
 		for tag := range strings.FieldsSeq(fmt.Sprint(r["tags "+repository])) {
 			if strings.HasPrefix(tag, prefix) {
 				references = append(references, object{"ref": "refs/tags/" + tag, "object": object{"sha": "1111111111111111111111111111111111111111"}})
@@ -193,6 +203,9 @@ func (r recordedGitHub) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	answer, found := r[request.URL.Path]
+	if kind := request.URL.Query().Get("type"); kind != "" {
+		answer, found = r[advisoriesOf+kind]
+	}
 	if !found && strings.HasSuffix(request.URL.Path, "/tags/list") {
 		answer, found = object{"tags": list{"v1.2.4", "v2.0.1"}}, true
 	}
@@ -604,10 +617,10 @@ func TestCaptureRefusesWhatItCannotRecordFaithfully(t *testing.T) {
 			comparison := r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)
 			comparison["commits"].(list)[0].(object)["parents"] = list{object{"sha": mergeBase}, object{"sha": baseTip}}
 		}, nil, "contains a merge"},
-		"a workflow under a rule for actions, before anything is downloaded": {func(r recordedGitHub) {
+		"a workflow under a rule for tools, before anything is downloaded": {func(r recordedGitHub) {
 			r["/repos/acme/shop/compare/"+baseTip+"..."+headCommit].(object)["files"].(list)[0].(object)["filename"] = ".github/workflows/ci.yml"
 			delete(r, "/repos/acme/shop/tarball/"+headCommit)
-		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, github-actions]") }, "it changes a workflow whose actions the policy allows, and capture does not record what GitHub says about actions"},
+		}, func(r *replay.CaptureRequest) { r.Policy = policyWith(t, "[docker]", "[docker, github-releases]") }, "it changes a workflow, whose tool versions the policy allows and a replay cannot judge yet"},
 		"no files":  {without("/repos/acme/shop/tarball/" + headCommit), nil, "download files"},
 		"no checks": {without("/repos/acme/shop/commits/" + headCommit + "/check-runs"), nil, "check runs"},
 		"other commit": {func(r recordedGitHub) {

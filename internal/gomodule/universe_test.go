@@ -378,13 +378,24 @@ func newInternet(t *testing.T, override func(http.ResponseWriter, string) bool) 
 		}
 		if path, ofDatabase := strings.CutPrefix(request.URL.Path, "/sums"); ofDatabase {
 			request.URL.Path = path
-			database.ServeHTTP(writer, request)
+			serveLog(database, writer, request)
 			return
 		}
 		files.ServeHTTP(writer, request)
 	}))
 	t.Cleanup(world.server.Close)
 	return world
+}
+
+// serveLog answers that a tile is missing if the log is too short for it,
+// where the test server panics.
+func serveLog(database http.Handler, writer http.ResponseWriter, request *http.Request) {
+	defer func() {
+		if recover() != nil {
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}()
+	database.ServeHTTP(writer, request)
 }
 
 func (i *internet) options(private ...string) gomodule.Options {

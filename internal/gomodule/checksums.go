@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb"
@@ -19,16 +22,18 @@ const (
 	lookupPrefix   = "/lookup/"
 	otherHistory   = "a log that does not continue the one seen before"
 	otherRecord    = "a record of another version than the one asked for"
-	otherRecordHas = "record does not match lookup"
+	otherRecordIs  = "SECURITY ERROR\ngo.sum database record does not match lookup!\n"
 	unloggedProofs = "further records of another version are not logged"
+	proofIsLogged  = "the log has the proof"
 
 	maxReportedRecords = 16
 )
 
 // ErrMisbehaving means that the checksum database signed something that
-// cannot be true: a log that does not continue the one seen before, or a
-// record of another version than the one asked for. The answer does not
-// count, and the proof is logged.
+// cannot be true, a log that does not continue the one seen before or a
+// record of another version than the one asked for, or that it no longer
+// serves the state it signed before. The answer does not count, and what
+// shows it is logged.
 var ErrMisbehaving = errors.New("the checksum database contradicts itself")
 
 var errNotRemembered = errors.New("not remembered")
@@ -36,17 +41,27 @@ var errNotRemembered = errors.New("not remembered")
 type fetcher func(ctx context.Context, address string, limit int) ([]byte, error)
 
 // LogHeads keeps the newest signed state of the checksum database for each
-// key, so that a rewritten log is noticed also after a restart. Save reports
-// false if the state is no longer the old one.
+// key, so that a rewritten log is noticed also after a restart. SaveLogHead
+// reports false if the state is no longer the old one. SaveLogFork keeps the
+// first record of each kind, "proof" or "marker", with the state that was
+// saved at that moment. LogFork returns the proof only.
 type LogHeads interface {
 	LogHead(ctx context.Context, verifier string) ([]byte, error)
 	SaveLogHead(ctx context.Context, verifier string, old, next []byte) (saved bool, err error)
+	LogFork(ctx context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error)
+	SaveLogFork(ctx context.Context, verifier, kind string, head []byte, evidence string) error
 }
 
-// heldHeads keeps the states in memory only.
+// heldHeads keeps the states and proofs in memory only.
 type heldHeads struct {
-	mutex sync.Mutex
-	heads map[string][]byte
+	mutex  sync.Mutex
+	heads  map[string][]byte
+	proofs map[string]heldProof
+}
+
+type heldProof struct {
+	evidence string
+	seenAt   time.Time
 }
 
 func (h *heldHeads) LogHead(_ context.Context, verifier string) ([]byte, error) {
@@ -63,6 +78,22 @@ func (h *heldHeads) SaveLogHead(_ context.Context, verifier string, old, next []
 	}
 	h.heads[verifier] = next
 	return true, nil
+}
+
+func (h *heldHeads) LogFork(_ context.Context, verifier string) (evidence string, seenAt time.Time, found bool, err error) {
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	proof, found := h.proofs[verifier]
+	return proof.evidence, proof.seenAt, found, nil
+}
+
+func (h *heldHeads) SaveLogFork(_ context.Context, verifier, kind string, _ []byte, evidence string) error {
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	if _, found := h.proofs[verifier]; !found && kind == proofOfFork {
+		h.proofs[verifier] = heldProof{evidence: evidence, seenAt: time.Now()}
+	}
+	return nil
 }
 
 // checksumDatabase looks up hashes in the public log. Each key verifies every
@@ -133,7 +164,7 @@ func (l *verifiedLog) name() string {
 
 func newChecksumDatabase(fetch fetcher, address string, keys []string, heads LogHeads, logger *slog.Logger) *checksumDatabase {
 	if heads == nil {
-		heads = &heldHeads{heads: map[string][]byte{}}
+		heads = &heldHeads{heads: map[string][]byte{}, proofs: map[string]heldProof{}}
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -145,21 +176,28 @@ func newChecksumDatabase(fetch fetcher, address string, keys []string, heads Log
 	return database
 }
 
-// Hashes returns what the checksum database says about a version.
+// Hashes returns what the checksum database says about a version. Every key is
+// asked, also after one has failed, and the error names each that failed. It is
+// ErrMissing only if no key failed in another way.
 func (c *Client) Hashes(ctx context.Context, version module.Version) (Hashes, error) {
 	if c.MayBePrivate(version.Path) {
 		return Hashes{}, fmt.Errorf("%w: %s", ErrPrivate, version.Path)
 	}
 	var agreed Hashes
+	var failures []keyFailure
 	for _, log := range c.checksums.logs {
 		found, err := c.checksums.lookup(ctx, log, version)
-		if err != nil {
-			return Hashes{}, err
+		if err == nil && agreed != (Hashes{}) && agreed != found {
+			err = fmt.Errorf("the checksum database gave two answers about %s", version)
 		}
-		if agreed != (Hashes{}) && agreed != found {
-			return Hashes{}, fmt.Errorf("the checksum database gave two answers about %s", version)
+		if err != nil {
+			failures = append(failures, keyFailure{log.name(), err})
+			continue
 		}
 		agreed = found
+	}
+	if len(failures) > 0 {
+		return Hashes{}, joined(failures)
 	}
 	if agreed.Content == "" || agreed.ModuleFile == "" {
 		return Hashes{}, fmt.Errorf("the checksum database has no complete answer about %s", version)
@@ -167,30 +205,54 @@ func (c *Client) Hashes(ctx context.Context, version module.Version) (Hashes, er
 	return agreed, nil
 }
 
-func (d *checksumDatabase) lookup(ctx context.Context, log *verifiedLog, version module.Version) (Hashes, error) {
-	session := &checksumSession{verifiedLog: log, database: d, context: ctx, version: version}
-	client := sumdb.NewClient(session)
-	var found Hashes
-	for suffix, hash := range map[string]*string{"": &found.Content, moduleFileSuffix: &found.ModuleFile} {
-		lines, err := client.Lookup(version.Path, version.Version+suffix)
-		if session.contradicted {
-			proof := "the log has the proof"
-			if session.unlogged {
-				proof = "the log has the proof of earlier ones only"
-			}
-			return Hashes{}, fmt.Errorf("%w about %s: %s, and docs/configuration.md says what to do", ErrMisbehaving, version, proof)
+type keyFailure struct {
+	key string
+	err error
+}
+
+func (f keyFailure) isMissing() bool { return errors.Is(f.err, ErrMissing) }
+
+// joined keeps ErrMissing only if every failure is one, because callers take
+// it for an answer.
+func joined(failures []keyFailure) error {
+	known := slices.IndexFunc(failures, func(failure keyFailure) bool { return !failure.isMissing() })
+	if known < 0 {
+		return failures[0].err
+	}
+	var all error
+	for _, failure := range failures {
+		named := fmt.Errorf("%s: %w", failure.key, failure.err)
+		if failure.isMissing() {
+			named = errors.New(named.Error())
 		}
-		if session.missing {
-			return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, version)
-		}
-		if err != nil {
-			return Hashes{}, fmt.Errorf("checksum database: %w", err)
-		}
-		for _, line := range lines {
-			*hash = strings.TrimPrefix(line, version.Path+" "+version.Version+suffix+" ")
+		if all == nil {
+			all = named
+		} else {
+			all = fmt.Errorf("%w; %w", all, named)
 		}
 	}
-	return found, nil
+	return all
+}
+
+func (d *checksumDatabase) lookup(ctx context.Context, log *verifiedLog, version module.Version) (Hashes, error) {
+	session := &checksumSession{verifiedLog: log, database: d, context: ctx, version: version}
+	if err := session.checkFork(); err != nil {
+		return Hashes{}, err
+	}
+	found, err := session.ask()
+	switch {
+	case session.contradicted:
+		return Hashes{}, session.contradiction()
+	case session.missing:
+		return Hashes{}, fmt.Errorf("%w: the checksum database does not have %s", ErrMissing, version)
+	case err == nil:
+		return found, nil
+	}
+	err = fmt.Errorf("checksum database: %w", err)
+	if session.unanswered.Load() || len(session.head) == 0 {
+		return Hashes{}, err
+	}
+	return Hashes{}, session.examine(err)
 }
 
 // checksumSession serves one lookup. The client remembers failures for as
@@ -202,14 +264,56 @@ type checksumSession struct {
 	version  module.Version
 	missing  bool
 
+	head         []byte
+	unanswered   atomic.Bool
 	contradicted bool
 	unlogged     bool
+	proof        string
 }
 
+func (s *checksumSession) ask() (Hashes, error) {
+	client := sumdb.NewClient(s)
+	var found Hashes
+	for suffix, hash := range map[string]*string{"": &found.Content, moduleFileSuffix: &found.ModuleFile} {
+		lines, err := client.Lookup(s.version.Path, s.version.Version+suffix)
+		if err != nil {
+			return Hashes{}, err
+		}
+		for _, line := range lines {
+			*hash = strings.TrimPrefix(line, s.version.Path+" "+s.version.Version+suffix+" ")
+		}
+	}
+	return found, nil
+}
+
+func (s *checksumSession) misbehaves(why string) error {
+	return fmt.Errorf("%w about %s: %s, and docs/configuration.md says what to do", ErrMisbehaving, s.version, why)
+}
+
+func (s *checksumSession) contradiction() error {
+	switch {
+	case s.proof != "":
+		return s.saveFork(proofOfFork, s.proof, s.misbehaves(proofIsLogged))
+	case s.unlogged:
+		return s.misbehaves("the log has the proof of earlier ones only")
+	default:
+		return s.misbehaves(proofIsLogged)
+	}
+}
+
+func (s *checksumSession) fetch(path string) ([]byte, error) {
+	return s.database.fetch(s.context, s.database.address+path, maxResponseBytes)
+}
+
+// ReadRemote notes if a request failed. A partial tile does not count: it is
+// gone once the tile is full, and the client then asks for the full one.
 func (s *checksumSession) ReadRemote(path string) ([]byte, error) {
-	content, err := s.database.fetch(s.context, s.database.address+path, maxResponseBytes)
+	content, err := s.fetch(path)
 	if errors.Is(err, ErrMissing) && strings.HasPrefix(path, lookupPrefix) {
 		s.missing = true
+	}
+	if err != nil && !isPartialTile(path) {
+		s.unanswered.Store(true)
 	}
 	return content, err
 }
@@ -218,13 +322,18 @@ func (s *checksumSession) ReadConfig(file string) ([]byte, error) {
 	if file == keyFile {
 		return []byte(s.key), nil
 	}
-	return s.database.heads.LogHead(s.context, s.name())
+	head, err := s.database.heads.LogHead(s.context, s.name())
+	s.head = head
+	return head, err
 }
 
 func (s *checksumSession) WriteConfig(_ string, old, next []byte) error {
 	saved, err := s.database.heads.SaveLogHead(s.context, s.name(), old, next)
 	if err == nil && !saved {
 		return sumdb.ErrWriteConflict
+	}
+	if err == nil {
+		s.head = next
 	}
 	return err
 }
@@ -250,18 +359,23 @@ func (s *checksumSession) Log(string) {}
 // that got a wrong record, until the log says that it stops.
 func (s *checksumSession) SecurityError(proof string) {
 	s.contradicted = true
-	kind := otherHistory
-	if strings.Contains(proof, otherRecordHas) {
-		kind = otherRecord
+	if !strings.HasPrefix(proof, otherRecordIs) {
+		s.proof = proof
+		s.report(otherHistory, "proof", proof)
+		return
 	}
-	reported := s.reports(kind, s.version)
-	if reported == notReported {
-		s.unlogged = true
-	}
-	if reported == reportedNow || reported == reportedLast {
-		s.database.logger.ErrorContext(s.context, ErrMisbehaving.Error(), "verifier", s.name(), "database", s.database.address, "kind", kind, "version", s.version.String(), "proof", proof)
-	}
+	reported := s.report(otherRecord, "proof", proof)
+	s.unlogged = reported == notReported
 	if reported == reportedLast {
 		s.database.logger.ErrorContext(s.context, unloggedProofs, "verifier", s.name(), "database", s.database.address)
 	}
+}
+
+func (s *checksumSession) report(kind string, details ...any) report {
+	reported := s.reports(kind, s.version)
+	if reported == reportedNow || reported == reportedLast {
+		about := []any{"verifier", s.name(), "database", s.database.address, "kind", kind, "version", s.version.String()}
+		s.database.logger.ErrorContext(s.context, ErrMisbehaving.Error(), append(about, details...)...)
+	}
+	return reported
 }

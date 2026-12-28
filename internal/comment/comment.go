@@ -194,11 +194,11 @@ func describe(update facts.Update) string {
 	case update.Release.PublishedAt != nil:
 		dated = "published " + update.Release.PublishedAt.UTC().Format(time.DateOnly)
 	}
-	if update.Release.SoaksFromReturn() {
-		dated += ", gone for a time, nothing before " + update.Release.ReturnedAt.UTC().Format(time.DateOnly) + " counts"
-	}
 	if update.Release.UploadedAt != nil {
 		dated = "uploaded " + update.Release.UploadedAt.UTC().Format(time.DateOnly)
+	}
+	if update.Release.SoaksFromReturn() {
+		dated += ", gone for a time, nothing before " + update.Release.ReturnedAt.UTC().Format(time.DateOnly) + " counts"
 	}
 	if update.NotBuilt {
 		dated += ", not built"

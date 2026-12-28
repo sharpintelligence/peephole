@@ -40,7 +40,8 @@ func TestRender(t *testing.T) {
 		{Datasource: facts.GitHubActions, Package: "acme/kiln", OldVersion: "v2.3.0", NewVersion: "v2.3.1", OldDigest: "cccccccccccccccccccccccc", NewDigest: "dddddddddddddddddddddddd", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, PinnedAt: published, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
 		{Datasource: facts.Container, Package: "busybox", OldVersion: "1.37", NewVersion: "1.37", OldDigest: "sha256:555555555555555555555555", NewDigest: "sha256:666666666666666666666666", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, PublishedAt: &published, ReceivedAt: &published, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
 		{Datasource: facts.Container, Package: "acme/api", OldVersion: "2", NewVersion: "2", OldDigest: "sha256:777777777777777777777777", NewDigest: "sha256:888888888888888888888888", Kind: version.Digest, Release: facts.Release{Content: facts.ContentMatches, PublishedAt: &later, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
-		{Datasource: facts.PyPI, Package: "kiln", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, UploadedAt: &returned, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
+		{Datasource: facts.PyPI, Package: "kiln", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, UploadedAt: &published, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
+		{Datasource: facts.PyPI, Package: "oven", OldVersion: "1.2.3", NewVersion: "1.2.4", Kind: version.Patch, Release: facts.Release{Content: facts.ContentMatches, UploadedAt: &later, Sightings: facts.Sightings{FirstSeenAt: seen, ReturnedAt: returned}}},
 	}}
 	want := "### peephole: hold\n\n" +
 		"Shadow mode: this is only a report, peephole merges nothing. The code checks alone say: **safe to merge**.\n\n" +
@@ -56,7 +57,8 @@ func TestRender(t *testing.T) {
 		"- `acme/kiln` `v2.3.0` to `v2.3.1` (github-actions, patch, pinned 2026-04-28, first seen 2026-05-01, gone for a time, nothing before 2026-05-09 counts)\n" +
 		"- `busybox` `sha256:555555555555` to `sha256:666666666666` (docker, digest, published 2026-04-28, gone for a time, nothing before 2026-05-09 counts)\n" +
 		"- `acme/api` `sha256:777777777777` to `sha256:888888888888` (docker, digest, published 2026-05-10)\n" +
-		"- `kiln` `1.2.3` to `1.2.4` (pypi, patch, uploaded 2026-05-09, the project names it)\n\n" +
+		"- `kiln` `1.2.3` to `1.2.4` (pypi, patch, uploaded 2026-04-28, gone for a time, nothing before 2026-05-09 counts, the project names it)\n" +
+		"- `oven` `1.2.3` to `1.2.4` (pypi, patch, uploaded 2026-05-10, the project names it)\n\n" +
 		"Gone from the build: `old v1.0.0, older v2.0.0`\n\n" +
 		"<sub>Decision 12, policy sha256:0123456789ab. Replies to this comment are not read.</sub>\n"
 	if got := comment.Render(decision, snapshot).Numbered(12); got != want {

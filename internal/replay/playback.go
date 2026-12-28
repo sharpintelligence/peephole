@@ -387,6 +387,12 @@ func (p *playback) StillGone(_ context.Context, update facts.Update) (bool, erro
 	}), nil
 }
 
+// FilesReturnedAt implements controller.Ledger. A case says of a package only
+// when its version was missing, which has the same effect as a missing file.
+func (p *playback) FilesReturnedAt(context.Context, facts.Update) (time.Time, error) {
+	return time.Time{}, nil
+}
+
 // Sightings implements controller.Ledger.
 func (p *playback) Sightings(_ context.Context, update facts.Update) (facts.Sightings, error) {
 	return facts.SightingsIn(p.ledger[ledgerKey(update)], update.NewDigest, update.OldDigest), nil

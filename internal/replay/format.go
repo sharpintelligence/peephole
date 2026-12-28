@@ -198,7 +198,8 @@ type OtherTag struct {
 }
 
 // Sighting is something peephole saw the registry serve for the version before
-// AsOf. Digest is facts.VersionMissing if it did not have the version.
+// AsOf. Digest is facts.VersionMissing if it did not have the version. For a
+// package of pypi.org that had the version it is facts.VersionPublished.
 // ReturnedAt is when peephole first saw this content again after the registry
 // last did not have the version.
 type Sighting struct {

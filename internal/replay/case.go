@@ -506,7 +506,7 @@ func (r Release) problems(found *problemList) {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
 		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
 		fields := "package, version, digest and sightings"
-		if r.Datasource == facts.GitHubReleases {
+		if oneOf(r.Datasource, facts.GitHubReleases, facts.PyPI) {
 			fields = "package, version and sightings"
 		}
 		found.require(r.Datasource != facts.GitHubReleases || r.Digest == "", "releases: %s cannot have a digest, because a workflow names a tool only by its version; what its release was made of belongs in sightings", r.Package)
@@ -514,6 +514,9 @@ func (r Release) problems(found *problemList) {
 		found.require(r.Datasource != facts.GitHubReleases || !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
 			return seen.Digest != facts.VersionMissing && !fileDigest.MatchString(seen.Digest)
 		}), "releases: a sighting of %s needs as digest the sha256 of the commit and the files of its release", r.Package)
+		found.require(r.Datasource != facts.PyPI || r.Digest == "" && !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
+			return !oneOf(seen.Digest, facts.VersionPublished, facts.VersionMissing)
+		}), "releases: %s cannot have a digest, and its sightings need %s or %s as digest, because they are about the version and not about the files a lock file names", r.Package, facts.VersionPublished, facts.VersionMissing)
 		return
 	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)

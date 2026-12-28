@@ -72,6 +72,7 @@ type Ledger interface {
 	Observe(ctx context.Context, update facts.Update, answer facts.Observation) error
 	Sightings(ctx context.Context, update facts.Update) (facts.Sightings, error)
 	StillGone(ctx context.Context, update facts.Update) (bool, error)
+	FilesReturnedAt(ctx context.Context, update facts.Update) (time.Time, error)
 	DateTags(ctx context.Context, update facts.Update, line []string, age time.Duration) (map[string]facts.TagDates, error)
 }
 
@@ -587,6 +588,9 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update, wasGon
 	if release.ServedDigest == "" && release.Availability != facts.Missing && !release.NotServed {
 		return nil
 	}
+	if update.Datasource == facts.PyPI {
+		return g.addPackageSightings(ctx, update)
+	}
 	answer := facts.Observation{Digest: release.ServedDigest, PushedAt: release.PublishedAt, Age: g.ageOf(release.CheckedAt)}
 	if update.Datasource == facts.Container && (release.Content == facts.ContentDiffers || release.Content == facts.ContentMatches && wasGone) && release.Availability == facts.Available {
 		if release.Gone != "" {
@@ -615,9 +619,52 @@ func (g gatherer) addSightings(ctx context.Context, update *facts.Update, wasGon
 	case release.Content == facts.ContentDiffers:
 		release.Content, release.Sightings = facts.ContentMoved, seen
 	default:
-		release.Sightings = facts.Sightings{FirstSeenAt: seen.FirstSeenAt, LastSeenAt: seen.LastSeenAt, PushedAt: seen.PushedAt, ReplacedUnseen: seen.ReplacedUnseen, OtherContent: seen.OtherContent, OtherAnswerAt: seen.OtherAnswerAt, GoneAnswerAt: seen.GoneAnswerAt, ReturnedAt: seen.ReturnedAt}
+		release.Sightings = whileServed(seen)
 	}
 	return nil
+}
+
+// whileServed leaves out what is known only of content that moved.
+func whileServed(seen facts.Sightings) facts.Sightings {
+	seen.MovedAt, seen.MissingAt, seen.WentBack = time.Time{}, time.Time{}, false
+	return seen
+}
+
+// addPackageSightings records that pypi.org has the version and which of the
+// files that the lock file names, each on its own. The files together are not
+// the content of the version, because another lock file names others of them.
+// Only the comparison with pypi.org says whether they are genuine.
+//
+// A version that pypi.org did not have before it was first seen there counts
+// as returned at that first sighting. The soak of other kinds starts there
+// anyway, but the upload time of a package can be from before the gap.
+func (g gatherer) addPackageSightings(ctx context.Context, update *facts.Update) error {
+	release := &update.Release
+	version := *update
+	version.NewDigest, version.OldDigest = facts.VersionPublished, ""
+	answer := facts.Observation{Digest: facts.VersionPublished, Age: g.ageOf(release.CheckedAt), Files: release.Files}
+	if release.Availability == facts.Missing || release.NotServed {
+		answer.Digest = ""
+	}
+	if err := g.ledger.Observe(ctx, version, answer); err != nil {
+		return err
+	}
+	if release.Content != facts.ContentMatches {
+		return nil
+	}
+	seen, err := g.ledger.Sightings(ctx, version)
+	if err != nil {
+		return err
+	}
+	returned, err := g.ledger.FilesReturnedAt(ctx, version)
+	if returned.After(seen.ReturnedAt) {
+		seen.ReturnedAt = returned
+	}
+	if !seen.GoneAnswerAt.IsZero() && seen.ReturnedAt.Before(seen.FirstSeenAt) {
+		seen.ReturnedAt = seen.FirstSeenAt
+	}
+	release.Sightings = whileServed(seen)
+	return err
 }
 
 func (g gatherer) addReleaseSightings(ctx context.Context, update *facts.Update) error {

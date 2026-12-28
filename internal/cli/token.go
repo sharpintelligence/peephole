@@ -49,7 +49,13 @@ func runToken(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if flags.Parse(args[1:]) != nil || *path == "" || flags.NArg() != wanted {
 		return usageError(stderr, needs)
 	}
-	settings, _, err := config.Load(*path)
+	return withDatabase(ctx, *path, stderr, func(database *store.Store) error {
+		return actions[args[0]](ctx, database, flags.Arg(0), stdout, stderr)
+	})
+}
+
+func withDatabase(ctx context.Context, configFile string, stderr io.Writer, act func(*store.Store) error) int {
+	settings, _, err := config.Load(configFile)
 	if err != nil {
 		return failure(stderr, err)
 	}
@@ -58,7 +64,7 @@ func runToken(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return failure(stderr, err)
 	}
 	defer database.Close()
-	if err := actions[args[0]](ctx, database, flags.Arg(0), stdout, stderr); err != nil {
+	if err := act(database); err != nil {
 		return failure(stderr, err)
 	}
 	return ExitSuccess

@@ -109,9 +109,8 @@ func (a *Advisories) refresh(ctx context.Context) error {
 func (a *Advisories) identify(ctx context.Context, entries []github.GlobalAdvisory) (map[string]int64, error) {
 	identities := map[string]int64{}
 	for _, entry := range entries {
-		for _, vulnerable := range entry.Vulnerabilities {
-			name := facts.ActionRepository(normalized(vulnerable.Package.Name))
-			if _, known := identities[name]; known || !github.ValidRepository(name) {
+		for _, name := range AdvisedRepositories(entry) {
+			if _, known := identities[name]; known {
 				continue
 			}
 			repository, err := a.Database.Repository(ctx, name)
@@ -122,6 +121,30 @@ func (a *Advisories) identify(ctx context.Context, entries []github.GlobalAdviso
 		}
 	}
 	return identities, nil
+}
+
+// AdvisedRepositories returns the repositories an entry of the advisory
+// database names, in lower case. What is no name of a repository is left out.
+func AdvisedRepositories(entry github.GlobalAdvisory) []string {
+	var names []string
+	for _, vulnerable := range entry.Vulnerabilities {
+		if name := facts.ActionRepository(normalized(vulnerable.Package.Name)); github.ValidRepository(name) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Advises reports whether an entry of the advisory database counts for an
+// action by the names it lists alone. A listed name covers everything below
+// it, so one that is only an owner is about every action of that owner.
+func Advises(entry github.GlobalAdvisory, name string) bool {
+	for _, vulnerable := range entry.Vulnerabilities {
+		if vulnerable.Package.Ecosystem == ecosystem && above(normalized(vulnerable.Package.Name), strings.ToLower(name)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Advisories) lookUp(update facts.Update) facts.UpdateAdvisories {
@@ -185,6 +208,10 @@ func (a *Advisories) covers(listed, name string, identity int64) bool {
 	if known, resolved := a.identities[facts.ActionRepository(listed)]; resolved && known == identity && identity != 0 {
 		listed = strings.ToLower(facts.ActionRepository(name)) + strings.TrimPrefix(listed, facts.ActionRepository(listed))
 	}
+	return above(listed, name)
+}
+
+func above(listed, name string) bool {
 	return listed != "" && (name == listed || strings.HasPrefix(name, listed+"/"))
 }
 

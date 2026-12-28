@@ -43,10 +43,13 @@ Commands:
   render-worker [listen address]    render charts and kustomizations for another peephole
   report --config <file> [--week <week>]
                                     print the report of a week, like 2026-W07, "last" (the default) or "current"
-  config validate --config <file>   check the configuration and its policy file
+  config validate --config <file>   check the configuration, its policy file and its signing keys
   token create --config <file> <name>   create a runner token and print it once
   token list --config <file>        list runner tokens without their secrets
   token revoke --config <file> <id> end a runner token at once
+  checksum-log show --config <file> print the saved states of the Go checksum database and what contradicted them
+  checksum-log set-aside --config <file> <key>
+                                    stop comparing with the saved state of a key, and trust the next one
   run-reviewer --url <address> --token-file <file> -- <command>
                                     claim reviews and run a command for each
   scan-token                        create a token for a scan worker
@@ -92,6 +95,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, build bui
 		return runConfig(rest, stdout, stderr)
 	case tokenCommand:
 		return runToken(ctx, rest, stdout, stderr)
+	case checksumLogCommand:
+		return runChecksumLog(ctx, rest, stdout, stderr)
 	case reviewerCommand:
 		return runReviewer(ctx, rest, stderr)
 	case replayCommand:
@@ -127,9 +132,14 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return usageError(stderr, fmt.Sprintf("%s %s needs %s <file>", configCommand, validateAction, configFlag))
 	}
-	_, rules, err := config.Load(path)
+	settings, rules, err := config.Load(path)
 	if err != nil {
 		return failure(stderr, err)
+	}
+	if settings.Fixes.Enabled {
+		if _, err := keyrings(settings.Fixes.Keys); err != nil {
+			return failure(stderr, err)
+		}
 	}
 	return write(stdout, stderr, fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest()))
 }

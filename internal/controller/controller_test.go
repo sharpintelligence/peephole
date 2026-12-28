@@ -257,11 +257,14 @@ func (f *fixture) soaked(t *testing.T) {
 // aged makes everything the ledger knows older by some time.
 func (f *fixture) aged(t *testing.T, duration time.Duration) {
 	t.Helper()
-	_, err := f.pool.Exec(t.Context(), `
+	for _, statement := range []string{`
 		UPDATE soak_ledger SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval,
-			pushed_at = pushed_at - $1::interval, returned_at = returned_at - $1::interval`, duration)
-	if err != nil {
-		t.Fatal(err)
+			pushed_at = pushed_at - $1::interval, returned_at = returned_at - $1::interval`, `
+		UPDATE soak_ledger_gone SET first_seen_at = first_seen_at - $1::interval, last_seen_at = last_seen_at - $1::interval,
+			returned_at = returned_at - $1::interval`} {
+		if _, err := f.pool.Exec(t.Context(), statement, duration); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

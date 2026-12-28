@@ -1,0 +1,23 @@
+[
+  {
+    "cve_id": "CVE-2019-19316",
+    "ghsa_id": "GHSA-4rvg-555h-r626",
+    "html_url": "https://github.com/hashicorp/terraform/security/advisories/GHSA-4rvg-555h-r626",
+    "published_at": "2019-12-02T18:05:24Z",
+    "severity": "high",
+    "state": "published",
+    "summary": "Cleartext transmission of Terraform state snapshots when using Azure backend with certain SAS tokens",
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "",
+          "name": ""
+        },
+        "patched_versions": "0.12.17",
+        "vulnerable_functions": [],
+        "vulnerable_version_range": "< 0.12.17"
+      }
+    ],
+    "withdrawn_at": null
+  }
+]

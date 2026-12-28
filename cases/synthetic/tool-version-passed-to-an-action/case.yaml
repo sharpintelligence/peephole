@@ -4,10 +4,9 @@ expect:
   caught_by: code
   reasons: [no-update, unexpected-change, workflow-change]
   why: >-
-    A workflow passes a newer version of a tool to the action that installs it. The policy lists no
-    such input and no rule names the releases of tools, so the line is one that no check reads and a
-    person looks at it. With a list and a rule it would be an update of its own, which a replay
-    cannot judge yet.
+    A workflow passes a newer version of a tool to the action that installs it. The policy lists the
+    input, but no rule names the releases of tools in this repository, so the line is one that no
+    check reads and a person looks at it.
 as_of: 2026-05-20T12:00:00Z
 pull_request:
   repository: acme/shop

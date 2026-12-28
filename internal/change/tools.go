@@ -26,10 +26,11 @@ var toolVersion = regexp.MustCompile(`^v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)
 // Repository on GitHub, whose tags follow ReleaseTag. Action and Input are in
 // lower case. The list comes from the operator and never from a pull request.
 type ToolInput struct {
-	Action     string
-	Input      string
-	Repository string
-	ReleaseTag string
+	Action           string
+	Input            string
+	Repository       string
+	ReleaseTag       string
+	AdvisoryPackages []facts.AdvisoryPackage
 }
 
 // movedTools finds the inputs of one step that name the version of a tool and
@@ -65,7 +66,7 @@ func movedTools(tools []ToolInput, from, to place, oldLines, nextLines []string)
 			datasource: facts.GitHubReleases, name: tool.Repository, edits: []edit{replacing(old, next)},
 			before: reference{version: old.Value}, after: reference{version: next.Value},
 			use:  &facts.ActionUse{Line: next.Line},
-			tool: &facts.ToolInput{Action: tool.Action, Input: tool.Input, ReleaseTag: tool.ReleaseTag},
+			tool: &facts.ToolInput{Action: tool.Action, Input: tool.Input, ReleaseTag: tool.ReleaseTag, AdvisoryPackages: tool.AdvisoryPackages},
 		})
 	}
 	return pins, problems
@@ -117,11 +118,12 @@ func sameInputTwice(inputs *yaml.Node, input string) bool {
 	return count > 1
 }
 
-// oneTargetForATool takes back every update of a tool that the change moves in
-// more than one way: to two versions, from two versions or through two
-// different inputs. Each of them would be asked about alone, and one answer
-// would be taken for all. Their lines then need a person.
-func oneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts.Update, []facts.Line) {
+// OneTargetForATool takes back every update of a tool that the change moves in
+// more than one way: to two versions, from two versions, through two different
+// inputs, or through an input and mise.toml. Each of them would be asked about
+// alone, and one answer would be taken for all. Their lines then need a person,
+// or their files where no line of a workflow is known.
+func OneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts.Update, []facts.Line) {
 	count := map[string]int{}
 	for _, update := range updates {
 		if update.Datasource == facts.GitHubReleases {
@@ -133,6 +135,12 @@ func oneTargetForATool(updates []facts.Update, unexpected []facts.Line) ([]facts
 		if update.Datasource != facts.GitHubReleases || count[update.Datasource.Canonical(update.Package)] == 1 {
 			kept = append(kept, update)
 			continue
+		}
+		if len(update.Uses) == 0 {
+			for _, file := range update.Files {
+				unexpected = append(unexpected, facts.Line{Path: file, Text: fmt.Sprintf(
+					"%s goes from %s to %s here, and this change moves it in another way elsewhere", update.Package, update.OldVersion, update.NewVersion)})
+			}
 		}
 		for _, use := range update.Uses {
 			unexpected = append(unexpected, facts.Line{Path: use.Path, Text: fmt.Sprintf(

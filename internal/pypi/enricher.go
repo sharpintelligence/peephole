@@ -48,6 +48,9 @@ func (e *Enricher) Enrich(ctx context.Context, snapshot *facts.Snapshot) error {
 		if err != nil && failure == nil {
 			failure = err
 		}
+		if err == nil && entry.Unscanned != "" && !entry.Final {
+			snapshot.FailedSteps = append(snapshot.FailedSteps, facts.FailedStep{Step: "known vulnerabilities of " + update.Package, Cause: entry.Unscanned})
+		}
 		snapshot.Advisories.Updates = append(snapshot.Advisories.Updates, entry)
 	}
 	return failure

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/miselock/miselocktest"
 	"github.com/sharpintelligence/peephole/internal/store"
 )
 
@@ -75,6 +76,7 @@ func TestNotesOfAToolThatCannotBeComplete(t *testing.T) {
 			f.extra = []string{"acme/tool@v1.2.4"}
 		}, "a version between the old and the new one has a tag and no release (acme/tool 1.2.4)"},
 		"the policy no longer names the tool": {unlisted, func(*fakeGitHub) {}, "the policy no longer names the repository that releases a tool (acme/elsewhere v1.2.4)"},
+		"the repository was renamed":          {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.renamed = map[string]string{"acme/tool": "acme/instrument"} }, "the repository that releases a tool has another name today (acme/tool v1.2.4)"},
 		"the repository is not public":        {tool("v1.2.3", "v1.2.4"), func(f *fakeGitHub) { f.private = map[string]bool{"acme/tool": true} }, "the repository that releases a tool is not public (acme/tool v1.2.4)"},
 	} {
 		gitHub := toolPublisher(t, nil)
@@ -135,6 +137,22 @@ func TestTheAdvisoriesOfAToolAreListedByWhatTheUpdateDoes(t *testing.T) {
 	}
 }
 
+func TestTheReviewerLearnsWhichPackagesOfAToolWereSearchedFor(t *testing.T) {
+	t.Parallel()
+
+	update := tool("v1.2.3", "v1.2.4")
+	update.Tool.AdvisoryPackages = []facts.AdvisoryPackage{{Ecosystem: "go", Name: "example.org/tool"}}
+	report := &facts.AdvisoryReport{Updates: []facts.UpdateAdvisories{{Update: update.Key(), Unchanged: []facts.Advisory{{ID: "GHSA-3"}}}}}
+	prepared, err := newDesk(t, toolPublisher(t, nil), &fakeStore{}).Prepare(t.Context(), facts.Snapshot{Updates: []facts.Update{update}, Advisories: report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "tool 1: of the advisories that its repository publishes about itself and those that GitHub's global advisory database has about the packages that the operator names for the tool, the update fixes 0 and keeps 1; a repository or a package without any says nothing about the tool"
+	if found := prepared.Material.Contents[2]; found.Text != want || !slices.Equal(found.Names, []string{"go example.org/tool"}) || found.Total != 1 {
+		t.Errorf("found %+v", found)
+	}
+}
+
 // TestTheStepsOfAToolAreShownWithTheirJob shows the workflow around the step
 // that gets the version, and a line elsewhere that still has the old one.
 func TestTheStepsOfAToolAreShownWithTheirJob(t *testing.T) {
@@ -171,5 +189,40 @@ func TestAdvisoriesThatWereNotReadAreNoFactAboutATool(t *testing.T) {
 	}
 	if len(reviews.added) != 1 || len(reviews.added[0].Contents) != 2 || strings.Contains(reviews.added[0].Contents[1].Text, "advisories") {
 		t.Errorf("reviews = %+v", reviews.added)
+	}
+}
+
+// TestTheReviewerLearnsWhatWasComparedForAToolOfMise shows the line of
+// mise.toml, and of mise.lock only what names the tool.
+func TestTheReviewerLearnsWhatWasComparedForAToolOfMise(t *testing.T) {
+	t.Parallel()
+
+	quill := miselocktest.Tool{Name: "quill", Repository: "acme/tool", Version: "1.2.4"}
+	anvil := miselocktest.Tool{Name: "anvil", Repository: "acme-example/anvil", Version: "3.0.0"}
+	update := tool("1.2.3", "1.2.4")
+	update.Files, update.Uses = []string{"mise.toml", "mise.lock"}, nil
+	update.Tool = &facts.ToolInput{Manager: facts.Mise, Name: "quill", ReleaseTag: facts.DefaultToolTag}
+	update.LockedArtifacts = []facts.LockedArtifact{{Platform: "linux-x64"}, {Platform: "macos-arm64"}}
+	gitHub := toolPublisher(t, crowded("tool", map[string]string{"mise.toml": miselocktest.Config(anvil, quill), "mise.lock": miselocktest.Lock(anvil, quill)}))
+	gitHub.files = []change.File{{Path: "mise.toml", Patch: "+x"}, {Path: "mise.lock", Patch: "+y"}}
+	found := collect(t, gitHub, update)
+	var lines []string
+	for _, content := range found.Contents {
+		lines = append(lines, fmt.Sprintf("%s %v %d", content.Text, content.Names, content.Total))
+	}
+	want := []string{
+		"tool 1: mise.toml names its version, and mise.lock an address and a checksum for 2 platforms [linux-x64 macos-arm64] 2",
+		"tool 1: code asked the repository that the operator names for the release with this tag, compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before, and compared every address and checksum of mise.lock with those files as GitHub lists them; it read no file, and it did not check whether this repository installs with mise.lock [v1.2.4] 1",
+	}
+	if len(lines) < len(want) || !slices.Equal(lines[:len(want)], want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	var version, others bool
+	for _, mention := range found.Mentions {
+		version = version || mention.Path == "mise.toml" && mention.Text == "quill = \"1.2.4\""
+		others = others || mention.Path == "mise.lock" && strings.Contains(mention.Text, "anvil/releases")
+	}
+	if found.obstacles != "" || !version || others || len(found.ReleaseNotes) != 1 {
+		t.Errorf("obstacles %q, %d notes, the version is shown: %t, other tools of the lock file: %t", found.obstacles, len(found.ReleaseNotes), version, others)
 	}
 }

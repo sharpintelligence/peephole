@@ -2,6 +2,7 @@ package change_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -333,5 +334,33 @@ func TestToolsAreReadOnlyWhenListed(t *testing.T) {
 	yamlFile.Tools = judgeTools()
 	if decision, result := judge(t, []change.File{yamlFile}); decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 {
 		t.Errorf("a file that is no workflow: outcome = %s\n%s", decision.CodeOutcome, explain(result))
+	}
+}
+
+// TestAToolOfMiseHasOneTargetToo gives updates of a tool that name no line of
+// a workflow. Each file of one that is taken back is reported.
+func TestAToolOfMiseHasOneTargetToo(t *testing.T) {
+	t.Parallel()
+
+	named := func(next string) facts.Update {
+		return facts.Update{Datasource: facts.GitHubReleases, Package: "acme/tool", OldVersion: "1.2.3", NewVersion: next, Files: []string{"mise.toml", "mise.lock"}, Tool: &facts.ToolInput{Manager: facts.Mise, Name: "quill"}}
+	}
+	passed := facts.Update{Datasource: facts.GitHubReleases, Package: "Acme/Tool", OldVersion: "v1.2.3", NewVersion: "v1.2.4", Files: []string{workflowPath}, Uses: []facts.ActionUse{{Path: workflowPath, Line: 8}}}
+	other := facts.Update{Datasource: facts.GitHubReleases, Package: "acme/other", NewVersion: "2.0.0"}
+	const moved = " here, and this change moves it in another way elsewhere"
+	ofMise := []facts.Line{{Path: "mise.toml", Text: "acme/tool goes from 1.2.3 to 1.2.4" + moved}, {Path: "mise.lock", Text: "acme/tool goes from 1.2.3 to 1.2.4" + moved}}
+	for name, test := range map[string]struct {
+		updates []facts.Update
+		kept    int
+		want    []facts.Line
+	}{
+		"alone":           {[]facts.Update{named("1.2.4"), other}, 2, nil},
+		"with an input":   {[]facts.Update{passed, named("1.2.4"), other}, 1, append([]facts.Line{{Path: workflowPath, Text: "(line 8) Acme/Tool goes from v1.2.3 to v1.2.4" + moved}}, ofMise...)},
+		"under two names": {[]facts.Update{named("1.2.4"), named("1.2.4")}, 0, append(slices.Clone(ofMise), ofMise...)},
+	} {
+		kept, lines := change.OneTargetForATool(test.updates, nil)
+		if len(kept) != test.kept || !reflect.DeepEqual(lines, test.want) {
+			t.Errorf("%s: kept %+v, lines %+v", name, kept, lines)
+		}
 	}
 }

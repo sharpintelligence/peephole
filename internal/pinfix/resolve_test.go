@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/change"
@@ -66,6 +67,15 @@ func (d recordedDownloads) Digest(_ context.Context, address string, _ int64) (s
 		return "", fmt.Errorf("no file at %s", address)
 	}
 	return digest, nil
+}
+
+func (d recordedDownloads) Stream(ctx context.Context, address string, limit int64, to io.Writer) error {
+	content, err := d.Fetch(ctx, address, limit)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(to, iotest.HalfReader(bytes.NewReader(content)))
+	return err
 }
 
 func grypeRelease(t *testing.T) github.Release {
@@ -548,7 +558,13 @@ func TestHTTPDownloads(t *testing.T) {
 	if _, err := downloads.Digest(t.Context(), server.URL+"/missing", 6); !errors.As(err, &status) || status.Status != http.StatusNotFound || err.Error() != "answered 404" {
 		t.Fatalf("a missing file: %v", err)
 	}
+	var streamed bytes.Buffer
+	if err := downloads.Stream(t.Context(), server.URL+"/file", 6, &streamed); err != nil || streamed.String() != "hello\n" {
+		t.Fatalf("Stream = %q, %v", streamed.String(), err)
+	}
 	for name, call := range map[string]func() error{
+		"a stream too large":     func() error { return downloads.Stream(t.Context(), server.URL+"/file", 5, io.Discard) },
+		"a refused stream":       func() error { return downloads.Stream(t.Context(), server.URL+"/refused", 6, io.Discard) },
 		"a file too large":       func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/file", 5); return err },
 		"a digest too large":     func() error { _, err := downloads.Digest(t.Context(), server.URL+"/file", 5); return err },
 		"a refused file":         func() error { _, err := downloads.Fetch(t.Context(), server.URL+"/refused", 6); return err },

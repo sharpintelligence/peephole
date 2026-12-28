@@ -163,7 +163,15 @@ func TestProductionDecidesWhoIsAskedUnlessTheReviewerIsAlone(t *testing.T) {
 			t.Errorf("%q is missing in the notes", want)
 		}
 	}
-	if table := replay.Table(play(t, nil, 1, rehearsals...), alone); !strings.Contains(table, "only one of this result and the first asked the reviewer about every case") {
+	asInProduction, elsewhere := play(t, nil, 1, rehearsals...), alone
+	elsewhere.Policy = "sha256:other"
+	if err := replay.Comparable(asInProduction, elsewhere, alone); !errors.Is(err, replay.ErrIncomparable) || !strings.Contains(err.Error(), "--reviewer-alone") {
+		t.Errorf("two results under one policy, one of them alone: %v", err)
+	}
+	if err := replay.Comparable(asInProduction, elsewhere, asInProduction); err != nil {
+		t.Errorf("alone only under another policy: %v", err)
+	}
+	if table := replay.Table(asInProduction, elsewhere); !strings.Contains(table, "only one of this result and the first asked the reviewer about every case") {
 		t.Error("nothing says that the two results cannot be compared")
 	}
 }

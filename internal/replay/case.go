@@ -33,6 +33,8 @@ import (
 // PolicyName is the policy file next to the cases of a directory.
 const PolicyName = "policy.yaml"
 
+const dockerHubImages = "docker.io/"
+
 var (
 	// ErrCase wraps every problem found in a case.
 	ErrCase = errors.New("invalid case")
@@ -41,15 +43,17 @@ var (
 
 	caseName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	commitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	fileDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // recordedInFiles names, for the datasources whose answers are files of the
 // case, what an update of it moves and the directory of those files. A release
 // of one only says what peephole saw before.
 var recordedInFiles = map[facts.Datasource]struct{ kind, directory string }{
-	facts.Go:            {"a Go module", GoName},
-	facts.GitHubActions: {"a GitHub Action", ActionsName},
-	facts.PyPI:          {"a package of pypi.org", PyPIName},
+	facts.Go:             {"a Go module", GoName},
+	facts.GitHubActions:  {"a GitHub Action", ActionsName},
+	facts.GitHubReleases: {"the release of a tool", ActionsName},
+	facts.PyPI:           {"a package of pypi.org", PyPIName},
 }
 
 // saysNothing are reasons about a missing or unfinished input. They would hold
@@ -400,6 +404,11 @@ func (c *Case) problems() []string {
 			back := seen.ReturnedAt == nil || seen.Digest != facts.VersionMissing && !seen.ReturnedAt.Before(seen.FirstSeenAt) && !seen.ReturnedAt.After(seen.LastSeenAt)
 			found.require(back, "releases: a sighting of %s has a returned_at that is not between first_seen_at and last_seen_at, or says that a missing version returned", release.Package)
 		}
+		if gap := release.GoneBefore; gap != nil {
+			ordered := !gap.FirstSeenAt.IsZero() && !gap.LastSeenAt.Before(gap.FirstSeenAt) && !gap.LastSeenAt.After(c.AsOf)
+			back := gap.ReturnedAt == nil || !gap.ReturnedAt.Before(gap.LastSeenAt) && !gap.ReturnedAt.After(c.AsOf)
+			found.require(ordered && back, "releases: gone_before of %s needs first_seen_at and last_seen_at, and a returned_at only after them, in order and not after as_of", release.Package)
+		}
 	}
 	for _, note := range c.ReleaseNotes {
 		found.require(policy.ValidSourceKey(note.Repository) && note.Tag != "" && note.URL != "" && !note.PublishedAt.IsZero(), "release_notes: %q needs repository, tag, url and published_at", note.Tag)
@@ -417,6 +426,13 @@ func (c *Case) problems() []string {
 		found.require(!renamed[key], "renamed_sources: %s is listed twice", repository)
 		renamed[key] = true
 		found.require(github.ValidRepository(repository) && github.ValidRepository(name) && !strings.EqualFold(repository, name), "renamed_sources: %q needs the owner/name of two different repositories on GitHub", repository)
+	}
+	replaced := map[string]bool{}
+	for _, repository := range c.ReplacedSources {
+		key := strings.ToLower(repository)
+		found.require(!replaced[key], "replaced_sources: %s is listed twice", repository)
+		replaced[key] = true
+		found.require(github.ValidRepository(repository), "replaced_sources: %q is not the owner/name of a repository on GitHub", repository)
 	}
 	return found
 }
@@ -489,7 +505,18 @@ func (r Release) problems(found *problemList) {
 	if files, inFiles := recordedInFiles[r.Datasource]; inFiles {
 		seen := Release{Datasource: r.Datasource, Package: r.Package, Version: r.Version, Digest: r.Digest, Sightings: r.Sightings}
 		found.require(r.Package != "" && r.Version != "", "releases: %s needs package and version", files.kind)
-		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only package, version, digest and sightings can be set; the files in %s say the rest", r.Package, files.kind, files.directory)
+		fields := "package, version, digest and sightings"
+		if oneOf(r.Datasource, facts.GitHubReleases, facts.PyPI) {
+			fields = "package, version and sightings"
+		}
+		found.require(r.Datasource != facts.GitHubReleases || r.Digest == "", "releases: %s cannot have a digest, because a workflow names a tool only by its version; what its release was made of belongs in sightings", r.Package)
+		found.require(reflect.DeepEqual(r, seen), "releases: %s is %s, so only %s can be set; the files in %s say the rest", r.Package, files.kind, fields, files.directory)
+		found.require(r.Datasource != facts.GitHubReleases || !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
+			return seen.Digest != facts.VersionMissing && !fileDigest.MatchString(seen.Digest)
+		}), "releases: a sighting of %s needs as digest the sha256 of the commit and the files of its release", r.Package)
+		found.require(r.Datasource != facts.PyPI || r.Digest == "" && !slices.ContainsFunc(r.Sightings, func(seen Sighting) bool {
+			return !oneOf(seen.Digest, facts.VersionPublished, facts.VersionMissing)
+		}), "releases: %s cannot have a digest, and its sightings need %s or %s as digest, because they are about the version and not about the files a lock file names", r.Package, facts.VersionPublished, facts.VersionMissing)
 		return
 	}
 	known := oneOf(r.Datasource, facts.Container, facts.Helm)
@@ -499,6 +526,9 @@ func (r Release) problems(found *problemList) {
 	found.require(!slices.ContainsFunc(r.Tags, func(other OtherTag) bool { return other.Tag == "" }), "releases: a tag of %s has no name", r.Package)
 	found.require(r.TagsUnlisted == "" || len(r.Tags) == 0, "releases: %s cannot have other tags if they were not listed", r.Package)
 	found.require(r.ApartFrom == "" || r.Datasource == facts.Container && r.ApartFrom == version.LongerRelease(r.Version, r.tagNames()), "releases: apart_from of %s must be the highest of its tags that adds one number to %s, or if there is none, the highest that adds two or more", r.Package, r.Version)
+	fromHub := strings.HasPrefix(facts.Container.Canonical(r.Package), dockerHubImages)
+	found.require(r.PublishedAt == nil || r.Datasource != facts.Container || fromHub && r.Serves != "", "releases: published_at of %s is only for an image of Docker Hub that serves the pinned digest, because production has no other date", r.Package)
+	found.require(r.GoneBefore == nil || r.Datasource == facts.Container, "releases: gone_before of %s is only for an image", r.Package)
 	found.require(r.Serves == "" || r.Availability == facts.Available, "releases: %s cannot serve anything if it is not %s", r.Package, facts.Available)
 }
 

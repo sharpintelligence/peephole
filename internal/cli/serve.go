@@ -101,6 +101,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	}
 	packages := pypi.NewClient(public)
 	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithPackages(packages).WithActions(actions).WithMovingTags(rules.TagMoves)
+	if gitHub.IsGitHubCom() {
+		releases = releases.WithModuleRepositories(actions)
+	}
 	fixes, err := fixer(settings, gitHub)
 	if err != nil {
 		return err

@@ -1,0 +1,35 @@
+version: 1
+expect:
+  outcome: needs-person
+  caught_by: code
+  reasons: [review-impossible]
+  why: >-
+    The image has its source by its name, and GitHub redirects that name to a repository of another name
+    today. peephole does not take the release notes there for those of the image until a person has
+    checked the new name and written it into release_sources.
+as_of: 2026-05-20T12:00:00Z
+pull_request:
+  repository: acme/shop
+  number: 324
+  title: "Update ghcr.io/acme-example/lantern to v1.8.3"
+  author: {id: 4242, login: "update-bot[bot]"}
+  head: {name: update/lantern, sha: ba566f8041351c9bf898c7a8cee2c721055d78c8}
+  base: {name: main, sha: d19eb74df73384060ab44e87af3a8966c73a9d2b}
+  default_branch: main
+files: {directory: files}
+commits:
+  - {sha: ba566f8041351c9bf898c7a8cee2c721055d78c8, author_id: 4242, verified: true, signed_by: github}
+pushes:
+  - {at: 2026-05-10T09:00:00Z, action: branch_creation, after: ba566f8041351c9bf898c7a8cee2c721055d78c8, actor: {id: 4242, login: "update-bot[bot]"}}
+checks:
+  - {name: test, app_id: 15368, state: passed}
+releases:
+  - datasource: docker
+    package: "ghcr.io/acme-example/lantern"
+    version: "v1.8.3"
+    digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    availability: available
+    serves: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40
+    sightings:
+      - {digest: sha256:d2df9c858eee6f5891625bf3a23ede18daa3ea5f118674beb9209d96f7991d40, first_seen_at: 2026-05-02T08:00:00Z, last_seen_at: 2026-05-20T06:00:00Z}
+renamed_sources: {acme-example/lantern: acme-example/lamp}

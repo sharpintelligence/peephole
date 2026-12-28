@@ -1,4 +1,4 @@
-# 0016: Release notes of a Go module outside github.com come from a repository the policy names
+# 0017: Release notes of a Go module outside github.com come from a repository the policy names
 
 - Status: Accepted
 - Date: 2026-12-27

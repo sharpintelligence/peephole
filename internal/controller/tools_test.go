@@ -2,6 +2,7 @@ package controller_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +29,9 @@ type toolHost struct {
 	commits  map[string]string
 	releases []github.Release
 	entries  []github.RepositoryAdvisory
+	global   map[string][]github.GlobalAdvisory
 	refused  error
+	silent   error
 	noCommit error
 	away     bool
 	toolID   int64
@@ -95,6 +98,10 @@ func (h *toolHost) RepositoryAdvisories(context.Context, string) ([]github.Repos
 	return h.entries, h.refused
 }
 
+func (h *toolHost) AdvisoriesAbout(_ context.Context, ecosystem, kind, name string) ([]github.GlobalAdvisory, error) {
+	return h.global[ecosystem+" "+kind+" "+name], h.silent
+}
+
 func installing(commit, comment, value string) string {
 	return pinned(commit, comment) + "        with:\n          tool-version: " + value + "\n"
 }
@@ -134,7 +141,7 @@ func TestAToolVersionSoaksFromItsFirstSighting(t *testing.T) {
 	}
 	updates := f.stored(t)
 	if len(updates) != 1 || updates[0].Datasource != facts.GitHubReleases || updates[0].Package != toolRepository || updates[0].NewDigest != "" ||
-		updates[0].Tool == nil || *updates[0].Tool != (facts.ToolInput{Action: "acme/tools", Input: "tool-version", ReleaseTag: "v{version}"}) ||
+		updates[0].Tool == nil || !reflect.DeepEqual(*updates[0].Tool, facts.ToolInput{Action: "acme/tools", Input: "tool-version", ReleaseTag: "v{version}"}) ||
 		len(updates[0].Uses) != 1 || updates[0].Uses[0].Place() != workflowPath+":8" {
 		t.Fatalf("updates = %+v", updates)
 	}
@@ -216,6 +223,51 @@ func published(id, severity, versions string) github.RepositoryAdvisory {
 	entry.Vulnerabilities = slices.Grow(entry.Vulnerabilities, 1)[:1]
 	entry.Vulnerabilities[0].Range = versions
 	return entry
+}
+
+// TestAnEntryOfTheGlobalDatabaseHoldsATool names a package in the policy. The
+// repository of the tool publishes nothing about itself in any of the cases.
+func TestAnEntryOfTheGlobalDatabaseHoldsATool(t *testing.T) {
+	t.Parallel()
+
+	const packages = "tool_inputs:\n  - {action: acme/tools, input: tool-version, repository: acme/tool, advisory_packages: [{ecosystem: go, name: example.org/tool}]}\n"
+	entry := func(versions string) github.GlobalAdvisory {
+		found := github.GlobalAdvisory{ID: "GHSA-1", Type: "reviewed", Severity: "low"}
+		found.Vulnerabilities = slices.Grow(found.Vulnerabilities, 1)[:1]
+		found.Vulnerabilities[0].Package.Ecosystem, found.Vulnerabilities[0].Package.Name, found.Vulnerabilities[0].Range = "go", "example.org/tool", versions
+		return found
+	}
+	for name, test := range map[string]struct {
+		inputs  string
+		entries []github.GlobalAdvisory
+		silent  error
+		codes   string
+		outcome policy.Outcome
+		detail  string
+	}{
+		"new in this version":      {packages, []github.GlobalAdvisory{entry(">= 1.2.4")}, nil, "advisory-introduced verdict-missing", policy.Hold, toolSaid + ": new is GHSA-1 (low) in example.org/tool"},
+		"in both versions":         {packages, []github.GlobalAdvisory{entry("<= 1.2.4")}, nil, "verdict-missing", policy.Merge, ""},
+		"no entry":                 {packages, nil, nil, "verdict-missing", policy.Merge, ""},
+		"no answer":                {packages, nil, github.ErrIncomplete, "advisories-unscanned incomplete-data verdict-missing", policy.Hold, toolSaid + ": the GitHub advisory database did not answer"},
+		"the policy names nothing": {toolInputs, []github.GlobalAdvisory{entry(">= 1.2.4")}, github.ErrIncomplete, "verdict-missing", policy.Merge, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f, host := newToolFixture(t)
+			f.rules(t, strings.Replace(policyText, "[docker]", "[docker, github-releases]", 1)+test.inputs)
+			f.soaked(t)
+			host.global, host.silent = map[string][]github.GlobalAdvisory{"go reviewed example.org/tool": test.entries}, test.silent
+			f.ask(host)
+			if got := f.poll(t); got.codes != test.codes || got.codeOutcome != test.outcome {
+				t.Errorf("got %+v, want %s", got, test.codes)
+			}
+			details := slices.Concat(f.details(t, policy.AdvisoryIntroduced), f.details(t, policy.AdvisoriesUnscanned))
+			if strings.Join(details, "\n") != test.detail {
+				t.Errorf("details = %q", details)
+			}
+		})
+	}
 }
 
 // TestAnAdvisoryThatTheUpdateFixesHoldsNothing moves over the fix of an

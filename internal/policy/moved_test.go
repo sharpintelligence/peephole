@@ -56,7 +56,7 @@ func TestAMovedTagIsApprovedAndExplained(t *testing.T) {
 func TestAVersionThatWasGoneSoaksFromItsReturnAndSaysSo(t *testing.T) {
 	t.Parallel()
 
-	const note = "registry.example/acme/web 1.2.4: the registry did not have this version for a time after it had served the pinned content; peephole saw it serve that content again at %s, and the soak counts from then"
+	const note = "registry.example/acme/web 1.2.4: after it had served the pinned content, the registry did not have this version or could not serve that content for a time; nothing before %s counts, and the soak starts then"
 	for name, test := range map[string]struct {
 		returned time.Duration
 		change   func(*facts.Release)

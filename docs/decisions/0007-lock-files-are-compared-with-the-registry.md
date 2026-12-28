@@ -1,7 +1,7 @@
 # 0007: Lock files are compared with their old text and with the registry
 
 - Status: Accepted
-- Date: 2026-12-25
+- Date: 2026-12-28
 
 ## Context
 
@@ -57,7 +57,7 @@ Four rules hold for every lock file format:
 3. **Every package that moves is an update of its own**, with its own rule, soak, vulnerability check and bad-release check, whatever the title says and whether or not the project names it. This is the rule for Go modules.
 4. **The real package manager is the judge in tests only.** It decides there whether the list is right; it decides nothing in production.
 
-Each format gets its own list and its own judge. A format without one keeps the reason `package-file`. The first format is `uv.lock`; no other is designed here.
+Each format gets its own list and its own judge. A format without one keeps the reason `package-file`. The first format is `uv.lock`; no other is designed here. The second is `mise.lock` together with `mise.toml`, whose list and comparison are in [0013](0013-a-tool-version-passed-to-an-action-is-judged-by-releases-the-policy-names.md).
 
 ### uv.lock
 
@@ -80,6 +80,8 @@ Putting these into the old text must give the new text exactly, character by cha
 - **Every wheel of the old block must have its counterpart in the new block.** The tags of a wheel are what follows the name and the version in its file name, such as `cp313-cp313-win_amd64.whl`. They are compared exactly, also in their case and with a build number in front of them. For every wheel the old block names, the new block must name a wheel with the same tags, compared as text, and both blocks must name at least one wheel. Otherwise a person is needed, also where the new release has no such wheel. A wheel with tags the old block lacks is accepted, because it is compared with the index like every other file. A block with only an sdist runs build code, with build dependencies no lock names and no check covers. Without this rule a changed lock could keep the sdist and leave out the wheels a platform uses, and uv would build the sdist there (T9).
 - A rule must match it: `datasources: [pypi]`, the package, the kind and the path of the lock file. Nothing is allowed without a rule, also for a package that only other packages depend on: it is installed and imported like any other. Python lock files stay off until a rule names `pypi`.
 - **The soak starts at the latest upload time the index gives for the files the new block names.** The lock's own `upload-time` never counts. If the time of one named file is missing or unreadable, the soak has not started. A wheel that is added to an old release therefore soaks from its own upload.
+- **A release or a named file that was gone and came back soaks from its return**, if that is later than the upload, as [0004](0004-a-pushed-pin-dates-its-digest.md) has it for every other kind. Gone means that pypi.org answered that it did not have the version, or had it without that file, after peephole had seen it there. The return is the first time peephole saw it there again. A version that pypi.org did not have when peephole first asked for it counts as returned at the first sighting, because its upload time can be from before that gap. A file that the lock file does not name changes nothing. An index that does not answer leaves no gap.
+- **peephole remembers the version and each named file, not the set of files.** Lock files name different wheels of one version, so the set one of them names is not the content of that version. The memory only says when pypi.org had the version or the file, and when not; whether a file is genuine is decided by the comparison with the index alone.
 - **Known vulnerabilities** are the `vulnerabilities` list of the same answers. An entry marked as withdrawn is ignored. One that the new version has and the old one lacks holds the update; one that both have does not, because the update makes nothing worse; no severity is read. An entry about malware, whose name begins with `MAL-`, holds whenever the new version has it: the new version is other hostile code, also if the old one was malware too. A missing or unreadable list holds. If pypi.org does not have the old version, the two lists cannot be compared and a person is needed (`scan-impossible`).
 - **A bad release.** Later versions are taken from the index API's list: the post-releases of the new version, matched as the exact text of the version, `.post` and digits, and the higher versions of plain numbers with the same first two numbers. Every other way to write a version is left out, so no version grammar is read. Each is asked about. If one was first uploaded within 72 hours of this one, by the index's times, the update is held while it soaks (`release-superseded`) and needs a person afterwards (`quickly-replaced`), as for Go modules. A post-release counts because it is the usual sign of a broken upload, and counting it can only add a hold. Beyond 30 later versions none is asked about and the update is held (`evidence-missing`). A later version that the list names and that the index then does not have, answers about under another version, or states no file of, is not skipped: the lookup fails, the update is held as for an index that did not answer, and it is asked again at the next poll.
 
@@ -243,6 +245,59 @@ Cons:
 
 Option F was chosen: the reason Go modules count from the first sighting, a date the publisher writes, does not apply to PyPI. It goes further than 0004, which lets a registry's date start a soak only for the official images of Docker Hub. The reasons 0004 gives against such a date elsewhere are that publishers write the dates of images, that a repository can be private before it is opened, and that most registries report no time for a tag; pypi.org sets the upload time itself and reports it for every file, and a file there is public from its upload.
 
+### What the return of a release or file does to its soak
+
+#### N. The soak starts no earlier than the return (chosen)
+
+Pros:
+- One rule for every kind of update.
+- pypi.org lets nobody upload a deleted file again, so a return means that the index took the release away and gave it back. That is worth a new soak.
+- Only adds holds.
+
+Cons:
+- One false "not found" of pypi.org costs a full soak.
+- Needs a memory of each named file, because one file can be gone while the version is there.
+
+#### O. The upload time stands, whatever happened since
+
+Pros:
+- Nothing to remember, and no false answer can hold an update.
+
+Cons:
+- A release that pypi.org took away, for a reason nobody told peephole, merges at the first look after it is back.
+
+Option N was chosen: the soak is there to let others find a problem, and nobody could get the release while it was away.
+
+### What peephole remembers of a package
+
+#### P. The version, and each named file on its own (chosen)
+
+Pros:
+- True for every lock file, whichever wheels it names.
+- A gap of the version counts for every lock file, and a gap of a file for those that name it.
+
+Cons:
+- Several rows for a version, one or two for each file that was there.
+- When the comparison fails, peephole cannot say whether it saw the pinned files before.
+
+#### Q. The set of files a lock file names, as the content of the version
+
+Pros:
+- One row, as for an image.
+
+Cons:
+- Two lock files with different wheels look like a version with two contents, which is false.
+
+#### R. Nothing
+
+Pros:
+- Nothing false is stored.
+
+Cons:
+- A return cannot be noticed.
+
+Option P was chosen, because it is the only one that is true and that notices a return.
+
 ### How an operator allows Python updates
 
 #### H. A rule with `datasources: [pypi]`; every moved package needs one (chosen)
@@ -280,4 +335,5 @@ Option H was chosen, because a package nobody named is still code that runs.
 - Updates that change edges, add packages, come from another index or come with a change to `pyproject.toml` stay with a person. So do a release that drops a wheel the old one had and a version that is written in two ways.
 - A new line form in a later uv version sends every lock to a person until the patterns and the judge follow.
 - uv becomes a pinned tool of the test suite.
+- A release or a named file that pypi.org took away and gave back waits a full soak again, also after one false "not found". A gap in which peephole did not ask is not noticed. Neither is that of a single file that pypi.org did not state for a version it had before peephole first saw that file: such a file is not recorded as missing, because a lock file can name any number of files that do not exist.
 - A stolen publisher token is met by the soak, the bad-release check and the vulnerability list, as for every other update, not by the comparison: the index states what the thief uploaded.

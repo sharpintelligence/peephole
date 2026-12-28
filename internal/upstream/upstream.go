@@ -12,11 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sharpintelligence/peephole/internal/facts"
+	"github.com/sharpintelligence/peephole/internal/github"
 	"github.com/sharpintelligence/peephole/internal/gomodule"
 	"github.com/sharpintelligence/peephole/internal/pypi"
 	"github.com/sharpintelligence/peephole/internal/version"
@@ -52,6 +54,7 @@ type Resolver struct {
 	dockerHub string
 	actions   Actions
 	modules   *gomodule.Client
+	owners    Repositories
 	packages  *pypi.Client
 	moves     func(facts.Update) bool
 	now       func() time.Time
@@ -70,6 +73,19 @@ func New(client *http.Client, dockerHub string, now func() time.Time) *Resolver 
 // WithModules lets the resolver look up Go modules. Without it they are unsupported.
 func (r *Resolver) WithModules(client *gomodule.Client) *Resolver {
 	r.modules = client
+	return r
+}
+
+// Repositories says which repository a name stands for on github.com.
+type Repositories interface {
+	Repository(ctx context.Context, name string) (github.Repository, error)
+}
+
+// WithModuleRepositories has the resolver say which repository the path of a
+// Go module on github.com stands for. The answers must come from github.com
+// itself, because on another GitHub the same name is another repository.
+func (r *Resolver) WithModuleRepositories(repositories Repositories) *Resolver {
+	r.owners = repositories
 	return r
 }
 
@@ -113,7 +129,7 @@ func (r *Resolver) Resolve(ctx context.Context, update facts.Update, maxAge time
 	case errors.Is(err, errUnsupported):
 		return facts.Release{Availability: facts.Unsupported, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed}, nil
 	default:
-		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
+		return facts.Release{Availability: facts.Unreachable, Source: release.Source, Content: facts.ContentUnverified, CheckedAt: asked, ServedDigest: release.ServedDigest, NotServed: release.NotServed, Files: release.Files}, fmt.Errorf("look up %s %s: %w", update.Datasource, update.Package, err)
 	}
 	r.remember(key, release)
 	return release, nil
@@ -129,7 +145,11 @@ func (r *Resolver) remember(key string, release facts.Release) {
 }
 
 func cacheKey(update facts.Update) string {
-	return strings.Join([]string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest}, "\x00")
+	parts := []string{string(update.Datasource), update.Registry, update.Package, update.NewVersion, update.NewDigest, strconv.FormatBool(update.WasGone)}
+	for _, artifact := range update.LockedArtifacts {
+		parts = append(parts, artifact.Platform, artifact.URL, artifact.APIURL, artifact.Checksum)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func (r *Resolver) lookup(ctx context.Context, update facts.Update, maxAge time.Duration) (facts.Release, error) {

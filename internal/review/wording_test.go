@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	wordingVersion = 13
-	wordingDigest  = "844af25175638391b420c516df828b22d00e6d88d4b3159b53b06ca1581384a7"
+	wordingVersion = 14
+	wordingDigest  = "d1a4e5c94ac6b480adceeeaf5af570618cbd6de5bb68e3ab71fa215ae0235bce"
 )
 
 // tooLong does not fit a prompt.
@@ -57,7 +57,7 @@ func TestTheVersionOfTheQuestionsIsRaisedWithTheirWording(t *testing.T) {
 			addPrompts(t, sum, review.NewBundles, facts.Snapshot{Title: tooLong, Updates: updates}, review.Material{Contents: []review.Content{{Text: "something", Names: []string{tooLong}, Total: 1}}})
 		}
 	}
-	for _, update := range []facts.Update{miseTool(), toolInBoth(), builtTool(), toolEverywhere()} {
+	for _, update := range []facts.Update{miseTool(), toolInBoth(), builtTool(), toolEverywhere(), hostedTool(), toolOfTwoHosts()} {
 		addPrompts(t, sum, review.NewBundles, facts.Snapshot{Updates: []facts.Update{update}}, review.Material{})
 		addPrompts(t, sum, review.NewBundlesWithoutCode, facts.Snapshot{Updates: []facts.Update{update}}, review.Material{})
 	}

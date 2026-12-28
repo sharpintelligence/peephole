@@ -21,6 +21,9 @@ const (
 	toolBase       = "https://github.com/acme/tool/releases/download/"
 	toolAddress    = toolBase + "v${TOOL_VERSION}/tool_${TOOL_VERSION}_linux_amd64"
 	notCompared    = "the version and the checksums of TOOL_VERSION are not compared: "
+	hostedBase     = "https://dl.example.org/tool-v"
+	unlistedHost   = notCompared + "this line downloads from a host that dockerfile_args does not list for it"
+	strangePath    = notCompared + "the path on this line is not only letters, digits, dots, dashes, underscores, plus signs and tildes, or a part of it is empty or begins with a dot"
 	otherUse       = notCompared + "this line uses it in another way than in the address of an ADD with one SHA-256 and no other option"
 	otherLine      = notCompared + "between it and the FROM above it stands something else than ARG without a value and ADD with one SHA-256"
 	otherStart     = notCompared + "above the first FROM this line is neither one plain ARG nor a comment"
@@ -34,6 +37,12 @@ const (
 // addTool is a line that downloads the genuine file for a platform.
 func addTool(platform string) string {
 	return "ADD --checksum=sha256:{bare|" + toolBase + "v1.2.3/tool_1.2.3_" + platform + "} " + toolBase + "v${TOOL_VERSION}/tool_${TOOL_VERSION}_" + platform + " /tool"
+}
+
+// addHosted is a line that downloads the genuine file for a platform from the
+// host that the policy of the tests lists.
+func addHosted(platform string) string {
+	return "ADD --checksum=sha256:{bare|" + hostedBase + "1.2.3-" + platform + ".tar.gz} " + hostedBase + "${TOOL_VERSION}-" + platform + ".tar.gz /tool"
 }
 
 func lines(parts ...string) string {
@@ -53,6 +62,8 @@ func comparedDockerfiles() map[string]string {
 		"empty lines":                        lines("", valueLine, "", stageLine, "", bareLine, "", addTool("linux_amd64"), "", addTool("linux_arm64")),
 		"two files in one stage":             lines(valueLine, stageLine, bareLine, addTool("linux_amd64"), strings.Replace(addTool("linux_arm64"), " /tool", " /arm64", 1)),
 		"anything below the downloads":       lines(valueLine, stageLine, bareLine, addTool("linux_amd64"), `CMD echo \`, "  done", "FROM scratch", bareLine, `CMD ["/tool"]`),
+		"a listed host":                      lines(valueLine, stageLine, bareLine, addHosted("linux-amd64"), "", "FROM scratch AS tools-arm64", bareLine, addHosted("linux-arm64")),
+		"a listed host beside github.com":    lines(valueLine, stageLine, bareLine, addHosted("linux-amd64"), strings.Replace(addTool("linux_amd64"), " /tool", " /other", 1)),
 		"a stage above that ends":            lines(valueLine, "FROM scratch AS first", "CMD echo", "# and then", "", stageLine, bareLine, addTool("linux_amd64")),
 	}
 }
@@ -75,7 +86,11 @@ func TestVersionsInDockerfilesThatAreRead(t *testing.T) {
 				}
 				got := result.Updates[0].LockedArtifacts[want]
 				address := strings.ReplaceAll(strings.Fields(line)[2], "${TOOL_VERSION}", "1.2.4")
-				if got != (facts.LockedArtifact{File: dockerfilePath, Line: number + 1, URL: address, Checksum: genuineDigest(address)}) {
+				locked := facts.LockedArtifact{File: dockerfilePath, Line: number + 1, URL: address, Checksum: genuineDigest(address)}
+				if !strings.HasPrefix(address, "https://github.com/") {
+					locked.OldChecksum = genuineDigest(strings.ReplaceAll(address, "1.2.4", "1.2.3"))
+				}
+				if got != locked || got.Hosted() != (locked.OldChecksum != "") {
 					t.Errorf("line %d is %+v", number+1, got)
 				}
 				want++
@@ -112,6 +127,9 @@ func TestChangesOfDockerfilesThatAreNotCompared(t *testing.T) {
 
 	const doubled = "ADD --checksum=sha256:{bare|" + toolBase + "v1.2.3/tool_1.2.3_linux_amd64} "
 	add := addTool("linux_amd64")
+	onHost := func(host string) string {
+		return strings.Replace(addHosted("linux-amd64"), "} https://dl.example.org/", "} https://"+host+"/", 1)
+	}
 	plain := []string{valueLine, stageLine, bareLine, add}
 	with := func(old string, next ...string) string {
 		index := slices.Index(plain, old)
@@ -147,17 +165,33 @@ func TestChangesOfDockerfilesThatAreNotCompared(t *testing.T) {
 		"an ADD that names it without a checksum": {
 			with(add, add, "ADD "+toolAddress+".txt /notes"), "line 5: " + otherUse,
 		},
-		"no braces":                      {with(add, doubled+toolBase+"v$TOOL_VERSION/tool /tool"), "line 4: " + otherUse},
-		"a default in the address":       {with(add, doubled+toolBase+"v${TOOL_VERSION-1}/tool /tool"), "line 4: " + otherUse},
-		"another option":                 {with(add, strings.Replace(add, "ADD ", "ADD --chown=1:1 ", 1)), "line 4: " + otherUse},
-		"another option behind":          {with(add, strings.Replace(add, " https", " --link https", 1)), "line 4: " + otherUse},
-		"two addresses":                  {with(add, strings.Replace(add, " /tool", " https://github.com/acme/evil /tool", 1)), "line 4: " + otherUse},
-		"a query":                        {with(add, strings.Replace(add, " /tool", "?a=b /tool", 1)), "line 4: " + otherUse},
-		"a relative destination":         {with(add, strings.Replace(add, " /tool", " tool", 1)), "line 4: " + otherUse},
-		"a name in the destination":      {with(add, strings.Replace(add, " /tool", " /tool-${TOOL_VERSION}", 1)), "line 4: " + otherUse},
-		"the bare name in the address":   {with(add, strings.Replace(add, " /tool", "-TOOL_VERSION /tool", 1)), "line 4: " + notCompared + "this line has its name in another place than ${TOOL_VERSION}"},
-		"another host":                   {with(add, strings.Replace(add, "} https://github.com/", "} https://get.example.org/", 1)), "line 4: " + notCompared + "this line downloads from another host than github.com"},
-		"a host that starts like GitHub": {with(add, strings.Replace(add, "} https://github.com/", "} https://github.com.example.org/", 1)), "line 4: " + notCompared + "this line downloads from another host than github.com"},
+		"no braces":                               {with(add, doubled+toolBase+"v$TOOL_VERSION/tool /tool"), "line 4: " + otherUse},
+		"a default in the address":                {with(add, doubled+toolBase+"v${TOOL_VERSION-1}/tool /tool"), "line 4: " + otherUse},
+		"another option":                          {with(add, strings.Replace(add, "ADD ", "ADD --chown=1:1 ", 1)), "line 4: " + otherUse},
+		"another option behind":                   {with(add, strings.Replace(add, " https", " --link https", 1)), "line 4: " + otherUse},
+		"two addresses":                           {with(add, strings.Replace(add, " /tool", " https://github.com/acme/evil /tool", 1)), "line 4: " + otherUse},
+		"a query":                                 {with(add, strings.Replace(add, " /tool", "?a=b /tool", 1)), "line 4: " + otherUse},
+		"a relative destination":                  {with(add, strings.Replace(add, " /tool", " tool", 1)), "line 4: " + otherUse},
+		"a name in the destination":               {with(add, strings.Replace(add, " /tool", " /tool-${TOOL_VERSION}", 1)), "line 4: " + otherUse},
+		"the bare name in the address":            {with(add, strings.Replace(add, " /tool", "-TOOL_VERSION /tool", 1)), "line 4: " + notCompared + "this line has its name in another place than ${TOOL_VERSION}"},
+		"another host":                            {with(add, strings.Replace(add, "} https://github.com/", "} https://get.example.org/", 1)), "line 4: " + unlistedHost},
+		"a host that starts like GitHub":          {with(add, strings.Replace(add, "} https://github.com/", "} https://github.com.example.org/", 1)), "line 4: " + unlistedHost},
+		"a host that starts like a listed one":    {with(add, onHost("dl.example.org.evil.example")), "line 4: " + unlistedHost},
+		"a host that ends like a listed one":      {with(add, onHost("a.dl.example.org")), "line 4: " + unlistedHost},
+		"a listed host with a port":               {with(add, onHost("dl.example.org:443")), "line 4: " + unlistedHost},
+		"a listed host as a user":                 {with(add, onHost("dl.example.org@evil.example")), "line 4: " + unlistedHost},
+		"a user on a listed host":                 {with(add, onHost("me@dl.example.org")), "line 4: " + unlistedHost},
+		"a listed host in capitals":               {with(add, onHost("DL.example.org")), "line 4: " + unlistedHost},
+		"a listed host with an escape":            {with(add, onHost("dl%2Eexample.org")), "line 4: " + unlistedHost},
+		"the version in the host":                 {with(add, onHost("dl.example.org${TOOL_VERSION}")), "line 4: " + unlistedHost},
+		"a listed host that is escaped as a path": {with(add, onHost("dl.example.org%2Fa")), "line 4: " + unlistedHost},
+		"an escape in the path":                   {with(add, onHost("dl.example.org/a%2Fb")), "line 4: " + strangePath},
+		"an at sign in the path":                  {with(add, onHost("dl.example.org/a@b")), "line 4: " + strangePath},
+		"a colon in the path":                     {with(add, onHost("dl.example.org/a:b")), "line 4: " + strangePath},
+		"a directory above":                       {with(add, onHost("dl.example.org/a/..")), "line 4: " + strangePath},
+		"an empty part of the path":               {with(add, onHost("dl.example.org/")), "line 4: " + strangePath},
+		"a listed host and another argument":      {with(add, "ARG TARGETARCH", onHost("dl.example.org/${TARGETARCH}")), "line 5: " + notCompared + "the address on this line has another argument as well"},
+		"a listed host whose checksum stays":      {with(add, add, "ADD --checksum=sha256:"+strings.Repeat("a", 64)+" "+hostedBase+"${TOOL_VERSION}.tar.gz /other"), "line 5: " + notCompared + "the checksum on this line did not change with the version"},
 		"another argument in the address": {
 			with(add, "ARG TARGETARCH", strings.Replace(add, "linux_amd64 ", "linux_${TARGETARCH} ", 1)), "line 5: " + notCompared + "the address on this line has another argument as well",
 		},
@@ -296,6 +330,21 @@ func TestArgumentsAreReadOnlyWhenListed(t *testing.T) {
 	file.Arguments = nil
 	if decision, result := judge(t, []change.File{file}); decision.CodeOutcome != policy.NeedsPerson || len(result.Updates) != 0 || len(result.Unexpected) != 2 {
 		t.Errorf("outcome = %s\n%s", decision.CodeOutcome, explain(result))
+	}
+}
+
+// TestADownloadFromAnotherHostWithoutAnyListed has the answer from before the
+// policy could list one.
+func TestADownloadFromAnotherHostWithoutAnyListed(t *testing.T) {
+	t.Parallel()
+
+	file := bumped(dockerfilePath, comparedDockerfiles()["a listed host"]).file()
+	for index := range file.Arguments {
+		file.Arguments[index].Hosts = nil
+	}
+	want := facts.Line{Path: dockerfilePath, Text: "line 4: " + notCompared + "this line downloads from another host than github.com"}
+	if result := change.Analyze([]change.File{file}); len(result.Updates) != 0 || !slices.Contains(result.Unexpected, want) {
+		t.Errorf("%s", explain(result))
 	}
 }
 

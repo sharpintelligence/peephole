@@ -1,6 +1,7 @@
 package facts
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,7 +20,8 @@ const (
 	// MiseLock is the name of the lock file that mise writes beside it.
 	MiseLock = "mise.lock"
 
-	versionLetter = "v"
+	versionLetter  = "v"
+	gitHubReleases = "https://github.com/"
 )
 
 // ToolInput says how a repository names the version of a tool: a workflow as
@@ -63,14 +65,23 @@ func (t ToolInput) Built() bool {
 // address, the address of the same file at GitHub's API if there is one, and
 // its checksum with the algorithm in front. A lock file says it for a Platform.
 // A Dockerfile says it on the line Line of File, which counts from one, and the
-// address is then the one on that line with the version put in.
+// address is then the one on that line with the version put in. OldChecksum is
+// what stood on the line before, and is there only if the file is Hosted.
 type LockedArtifact struct {
-	Platform string `json:"platform,omitempty"`
-	File     string `json:"file,omitempty"`
-	Line     int    `json:"line,omitempty"`
-	URL      string `json:"url"`
-	APIURL   string `json:"api_url,omitempty"`
-	Checksum string `json:"checksum"`
+	Platform    string `json:"platform,omitempty"`
+	File        string `json:"file,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	URL         string `json:"url"`
+	APIURL      string `json:"api_url,omitempty"`
+	Checksum    string `json:"checksum"`
+	OldChecksum string `json:"old_checksum,omitempty"`
+}
+
+// Hosted reports whether a line of a Dockerfile downloads the file from another
+// host than github.com, so that GitHub states no checksum of it. No entry of a
+// lock file is Hosted, wherever its address leads.
+func (a LockedArtifact) Hosted() bool {
+	return a.File != "" && a.URL != "" && !strings.HasPrefix(a.URL, gitHubReleases)
 }
 
 // AdvisoryPackage is a package as GitHub's global advisory database names it.
@@ -123,6 +134,24 @@ func (u Update) Dockerfile() string {
 	return ""
 }
 
+// HostedArtifacts are the files of the tool that a Dockerfile downloads from
+// another host than github.com.
+func (u Update) HostedArtifacts() []LockedArtifact {
+	var hosted []LockedArtifact
+	for _, artifact := range u.LockedArtifacts {
+		if artifact.Hosted() {
+			hosted = append(hosted, artifact)
+		}
+	}
+	return hosted
+}
+
+// OnGitHub reports whether a Dockerfile downloads a file of the tool from
+// github.com. It can download others from other hosts.
+func (u Update) OnGitHub() bool {
+	return slices.ContainsFunc(u.LockedArtifacts, func(artifact LockedArtifact) bool { return artifact.File != "" && !artifact.Hosted() })
+}
+
 // LockedPlatforms are the platforms for which a lock file names a file of the tool.
 func (u Update) LockedPlatforms() []string {
 	var platforms []string
@@ -137,8 +166,18 @@ func (u Update) LockedPlatforms() []string {
 // LockedLines are the lines of a Dockerfile that download a file of the tool,
 // as path:line.
 func (u Update) LockedLines() []string {
+	return linesOf(u.LockedArtifacts)
+}
+
+// HostedLines are those of the LockedLines that download from another host than
+// github.com.
+func (u Update) HostedLines() []string {
+	return linesOf(u.HostedArtifacts())
+}
+
+func linesOf(artifacts []LockedArtifact) []string {
 	var lines []string
-	for _, artifact := range u.LockedArtifacts {
+	for _, artifact := range artifacts {
 		if artifact.File != "" {
 			lines = append(lines, artifact.File+":"+strconv.Itoa(artifact.Line))
 		}

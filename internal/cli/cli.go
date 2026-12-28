@@ -136,10 +136,8 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return failure(stderr, err)
 	}
-	if settings.Fixes.Enabled {
-		if _, err := keyrings(settings.Fixes.Keys); err != nil {
-			return failure(stderr, err)
-		}
+	if err := checkSigning(settings, rules); err != nil {
+		return failure(stderr, err)
 	}
 	return write(stdout, stderr, fmt.Sprintf("configuration is valid, policy %s\n", rules.Digest()))
 }

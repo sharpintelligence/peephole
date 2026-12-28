@@ -54,6 +54,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer, build buildi
 	if err != nil {
 		return failure(stderr, err)
 	}
+	if err := checkSigning(settings, rules); err != nil {
+		return failure(stderr, err)
+	}
 	if err := serve(ctx, settings, rules, slog.New(slog.NewJSONHandler(stderr, nil)), build); err != nil {
 		return failure(stderr, err)
 	}
@@ -103,6 +106,13 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	releases := upstream.New(public, upstream.DockerHub, time.Now).WithModules(modules).WithPackages(packages).WithActions(actions).WithMovingTags(rules.TagMoves)
 	if gitHub.IsGitHubCom() {
 		releases = releases.WithReleaseRepositories(actions, rules.ReleaseRepository)
+	}
+	judge, err := downloadJudge(settings, rules, gitHub, logger)
+	if err != nil {
+		return err
+	}
+	if judge != nil {
+		releases = releases.WithHostedDownloads(judge)
 	}
 	fixes, err := fixer(settings, gitHub)
 	if err != nil {

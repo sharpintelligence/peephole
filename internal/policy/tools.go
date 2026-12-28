@@ -17,6 +17,7 @@ var (
 	toolInputName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	packageName   = regexp.MustCompile(`^@?[A-Za-z0-9._~/:+-]+$`)
 	argumentName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	downloadHost  = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$`)
 	exactTag      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]*\{version\}[A-Za-z0-9._/@+-]*$`)
 )
 
@@ -59,12 +60,16 @@ type MiseTool struct {
 // DockerfileArg says that an argument of a Dockerfile, by the name it has on its
 // ARG line, is the version of a tool that a repository on GitHub releases. The
 // operator writes it for the same reason as a ToolInput, and the other fields
-// mean the same as there.
+// mean the same as there. Hosts are those other than github.com from which a
+// Dockerfile may download files of the tool. An approval then rests on the
+// signatures of the project, so the configuration has to name each host and the
+// keys of the project as well.
 type DockerfileArg struct {
 	Arg              string                  `yaml:"arg" json:"arg"`
 	Repository       string                  `yaml:"repository" json:"repository"`
 	ReleaseTag       string                  `yaml:"release_tag" json:"release_tag"`
 	AdvisoryPackages []facts.AdvisoryPackage `yaml:"advisory_packages" json:"advisory_packages,omitempty"`
+	Hosts            []string                `yaml:"hosts" json:"hosts,omitempty"`
 }
 
 // normal returns the entry as it is compared: names of actions and inputs do
@@ -83,7 +88,7 @@ func (t MiseTool) normal() MiseTool {
 }
 
 func (a DockerfileArg) normal() DockerfileArg {
-	a.ReleaseTag, a.AdvisoryPackages = cmp.Or(a.ReleaseTag, facts.DefaultToolTag), inOrder(a.AdvisoryPackages)
+	a.ReleaseTag, a.AdvisoryPackages, a.Hosts = cmp.Or(a.ReleaseTag, facts.DefaultToolTag), inOrder(a.AdvisoryPackages), slices.Sorted(slices.Values(a.Hosts))
 	return a
 }
 
@@ -113,7 +118,7 @@ func (p *Policy) ToolsOfMise() []MiseTool {
 }
 
 // ArgumentsOfDockerfiles returns the arguments that name the version of a tool,
-// with every pattern written out.
+// with every pattern written out and the hosts in order.
 func (p *Policy) ArgumentsOfDockerfiles() []DockerfileArg {
 	var arguments []DockerfileArg
 	for _, argument := range p.DockerfileArgs {
@@ -186,7 +191,7 @@ func (p *Policy) toolProblems(found *problemList) {
 		}
 		names[tool.Tool] = true
 	}
-	arguments := map[string]bool{}
+	arguments, publishers := map[string]bool{}, map[string]string{}
 	for _, argument := range p.DockerfileArgs {
 		if !argumentName.MatchString(argument.Arg) {
 			found.add("dockerfile_args: arg %q must be the name of one ARG as the Dockerfile has it, without a value and without a pattern", argument.Arg)
@@ -195,10 +200,31 @@ func (p *Policy) toolProblems(found *problemList) {
 			found.add("dockerfile_args: %s is listed twice", argument.Arg)
 		}
 		arguments[argument.Arg] = true
+		argument.hostProblems(found, publishers)
 	}
 	known := map[string]releasedTool{}
 	for _, tool := range p.releasedTools() {
 		tool.problems(found, known)
+	}
+}
+
+// hostProblems also compares the entry with the publishers of the hosts of the
+// entries before it, because a host belongs to one project.
+func (a DockerfileArg) hostProblems(found *problemList, publishers map[string]string) {
+	listed := map[string]bool{}
+	for _, host := range a.Hosts {
+		if host == gitHubHost || !downloadHost.MatchString(host) {
+			found.add("dockerfile_args of %s: %q of hosts must be a host name in lowercase, without a port, other than github.com", a.Arg, host)
+		}
+		if listed[host] {
+			found.add("dockerfile_args of %s: hosts lists %s twice", a.Arg, host)
+		}
+		listed[host] = true
+		repository := facts.GitHubReleases.Canonical(a.Repository)
+		if other, known := publishers[host]; known && other != repository {
+			found.add("dockerfile_args: the host %s is listed for %s and for %s, and it can belong to one of them only", host, other, repository)
+		}
+		publishers[host] = repository
 	}
 }
 

@@ -1,6 +1,7 @@
 package facts_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -100,5 +101,37 @@ func TestWhatALockFileAndADockerfileSayAboutATool(t *testing.T) {
 	}
 	if (facts.ToolInput{}).Built() || !(facts.ToolInput{Argument: "TOOL_VERSION"}).Built() {
 		t.Error("a tool with an argument is not told apart")
+	}
+}
+
+func TestFilesFromAnotherHostAreToldApart(t *testing.T) {
+	t.Parallel()
+
+	const released, elsewhere = "https://github.com/acme/tool/releases/download/v1.2.4/tool", "https://get.example.org/tool-1.2.4"
+	gitHub := facts.LockedArtifact{File: "web/Dockerfile", Line: 4, URL: released, Checksum: "sha256:aa"}
+	hosted := facts.LockedArtifact{File: "web/Dockerfile", Line: 9, URL: elsewhere, Checksum: "sha256:bb", OldChecksum: "sha256:cc"}
+	locked := facts.LockedArtifact{Platform: "linux-x64", URL: elsewhere, Checksum: "sha256:bb"}
+	like := facts.LockedArtifact{File: "web/Dockerfile", Line: 11, URL: "https://github.com.example.org/tool"}
+	for name, test := range map[string]struct {
+		artifacts []facts.LockedArtifact
+		hosted    []facts.LockedArtifact
+		lines     []string
+		onGitHub  bool
+	}{
+		"nothing":                  {},
+		"a lock file":              {artifacts: []facts.LockedArtifact{locked}},
+		"github.com":               {artifacts: []facts.LockedArtifact{gitHub, locked}, onGitHub: true},
+		"another host":             {artifacts: []facts.LockedArtifact{hosted, locked}, hosted: []facts.LockedArtifact{hosted}, lines: []string{"web/Dockerfile:9"}},
+		"both":                     {artifacts: []facts.LockedArtifact{gitHub, hosted}, hosted: []facts.LockedArtifact{hosted}, lines: []string{"web/Dockerfile:9"}, onGitHub: true},
+		"a name that starts alike": {artifacts: []facts.LockedArtifact{like}, hosted: []facts.LockedArtifact{like}, lines: []string{"web/Dockerfile:11"}},
+	} {
+		update := facts.Update{LockedArtifacts: test.artifacts}
+		if !slices.Equal(update.HostedArtifacts(), test.hosted) || !slices.Equal(update.HostedLines(), test.lines) || update.OnGitHub() != test.onGitHub {
+			t.Errorf("%s: %+v, %q, %t", name, update.HostedArtifacts(), update.HostedLines(), update.OnGitHub())
+		}
+	}
+	const stored = `{"file":"web/Dockerfile","line":4,"url":"` + released + `","checksum":"sha256:aa"}`
+	if encoded, err := json.Marshal(gitHub); err != nil || string(encoded) != stored {
+		t.Errorf("a file of a release is stored as %s, %v", encoded, err)
 	}
 }

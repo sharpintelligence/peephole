@@ -283,6 +283,15 @@ func TestTheReviewerLearnsWhatWasComparedForAToolOfADockerfile(t *testing.T) {
 	alone.Files, alone.Uses = []string{path}, nil
 	alone.Tool = &facts.ToolInput{Argument: "TOOL_VERSION", ReleaseTag: facts.DefaultToolTag}
 	alone.LockedArtifacts = []facts.LockedArtifact{{File: path, Line: 4}}
+	hosted, both := alone, alone
+	const elsewhere = "https://get.example.org/tool-1.2.4"
+	hosted.LockedArtifacts = []facts.LockedArtifact{{File: path, Line: 4, URL: elsewhere}}
+	both.LockedArtifacts = []facts.LockedArtifact{{File: path, Line: 3}, {File: path, Line: 4, URL: elsewhere}}
+	const (
+		signed     = " of these lines download from another host than github.com; code compared each checksum with the notes of the release, with the checksum files beside the download, which the release signs with a key that the operator lists, and with the file itself, which it downloaded for this and did not look into [web/Dockerfile:4] 1"
+		askedOnly  = "tool 1: code asked the repository that the operator names for the release with this tag, and compared the commit of the tag and the name, size and checksum of its files with what it saw of this release before"
+		lookedInto = "; it looked into no file, and it did not check how the image is built or whether a build gives the argument another value [v1.2.4] 1"
+	)
 	everywhere := tool("1.2.3", "1.2.4")
 	everywhere.Files = append(everywhere.Files, path, "mise.toml", "mise.lock")
 	everywhere.Tool.Argument, everywhere.Tool.Manager, everywhere.Tool.Name = "TOOL_VERSION", facts.Mise, "quill"
@@ -291,7 +300,11 @@ func TestTheReviewerLearnsWhatWasComparedForAToolOfADockerfile(t *testing.T) {
 		update facts.Update
 		want   []string
 	}{
-		"alone": {alone, []string{built, asked + "the downloads of this version in the Dockerfile" + readNone + " [v1.2.4] 1"}},
+		"alone":        {alone, []string{built, asked + "the downloads of this version in the Dockerfile" + readNone + " [v1.2.4] 1"}},
+		"another host": {hosted, []string{built, "tool 1: 1" + signed, askedOnly + lookedInto}},
+		"both hosts": {both, []string{
+			"tool 1: 1" + signed, asked + "the downloads of this version from github.com in the Dockerfile with those files as GitHub lists them" + lookedInto,
+		}},
 		"everywhere": {everywhere, []string{
 			built, "tool 1: mise.toml names its version, and mise.lock an address and a checksum for 1 platforms [linux-x64] 1",
 			asked + "the downloads of this version in the Dockerfile and of mise.lock" + readNone + ", and it did not check whether this repository installs with mise.lock, and it did not check what the action downloads [v1.2.4] 1",

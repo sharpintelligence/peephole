@@ -30,7 +30,7 @@ tool_inputs:
   - {action: golangci/golangci-lint-action, input: version, repository: golangci/golangci-lint}
   - {action: anchore/sbom-action, input: syft-version, repository: anchore/syft}
 dockerfile_args:
-  - {arg: TOOL_VERSION, repository: acme/tool}
+  - {arg: TOOL_VERSION, repository: acme/tool, hosts: [dl.example.org]}
   - {arg: CUTTER_VERSION, repository: acme/cutter}
 `
 
@@ -86,7 +86,7 @@ func judgeArguments() []change.ToolArgument {
 	}
 	var arguments []change.ToolArgument
 	for _, listed := range rules.ArgumentsOfDockerfiles() {
-		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages})
+		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages, Hosts: listed.Hosts})
 	}
 	return arguments
 }

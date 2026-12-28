@@ -406,7 +406,7 @@ func (g gatherer) toolArguments(repository string) []change.ToolArgument {
 	}
 	var arguments []change.ToolArgument
 	for _, listed := range g.policy.ArgumentsOfDockerfiles() {
-		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages})
+		arguments = append(arguments, change.ToolArgument{Argument: listed.Arg, Repository: listed.Repository, ReleaseTag: listed.ReleaseTag, AdvisoryPackages: listed.AdvisoryPackages, Hosts: listed.Hosts})
 	}
 	return arguments
 }

@@ -65,8 +65,11 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	}
 	release.ServedDigest = releaseFingerprint(commit, published.Assets)
 	if len(update.LockedArtifacts) > 0 {
+		if release.LockProblem, err = r.lockedProblem(ctx, update, published.Assets); err != nil {
+			return release, err
+		}
 		release.Lock = facts.ContentMatches
-		if release.LockProblem = lockProblem(update.LockedArtifacts, published.Assets); release.LockProblem != "" {
+		if release.LockProblem != "" {
 			release.Lock = facts.ContentDiffers
 		}
 	}
@@ -99,6 +102,21 @@ func (r *Resolver) tool(ctx context.Context, update facts.Update) (facts.Release
 	follower, at := replacement(facts.ToolVersion(update.NewVersion), *release.PublishedAt, others)
 	release.SupersededBy, release.SupersededAt = written[follower], at
 	return release, nil
+}
+
+// lockedProblem compares every locked file by its own means: one that a
+// Dockerfile downloads from another host with what the project of the tool
+// states and signs, and every other one with the files of the release.
+func (r *Resolver) lockedProblem(ctx context.Context, update facts.Update, assets []github.Asset) (string, error) {
+	released := slices.DeleteFunc(slices.Clone(update.LockedArtifacts), facts.LockedArtifact.Hosted)
+	hosted := update.HostedArtifacts()
+	if problem := lockProblem(released, assets); problem != "" || len(hosted) == 0 {
+		return problem, nil
+	}
+	if r.hosted == nil {
+		return fmt.Sprintf("line %d of %s: no configuration says how a download from another host than github.com is compared", hosted[0].Line, hosted[0].File), nil
+	}
+	return r.hosted.JudgeDownloads(ctx, update, hosted)
 }
 
 // lockProblem says what the first entry of a lock file, or the first line of a

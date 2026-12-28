@@ -2,6 +2,7 @@ package comment
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,8 +47,10 @@ const (
 		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared every address and checksum of mise.lock with the files of the release and the checksums that GitHub states for them. " +
 		"It did not download a file, and it did not check whether this repository installs with mise.lock or has other configuration of mise.\n\n"
 	builtTools = "\n**Tool versions in an ARG of a Dockerfile**\n\n" +
-		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared the checksum of every download that has the version in its address with the one that GitHub states for the file of the release at this address. " +
-		"It did not download a file. It did not check how the image is built, whether a build gets another value with --build-arg, or what a program does that reads the argument in a step of the build.\n\n"
+		"The policy says which repository releases each tool. peephole asked that repository for the release, compared it with what it saw of it before, and compared the checksum of every download that has the version in its address with "
+	stated         = "the one that GitHub states for the file of the release at this address. "
+	signed         = "those in the notes of the release and in the checksum files beside the download, which the release has to sign with a key that the configuration lists for the project, and with that of the file itself, which it downloaded for this. It did not look at what the file does. "
+	builtUnchecked = "It did not check how the image is built, whether a build gets another value with --build-arg, or what a program does that reads the argument in a step of the build.\n\n"
 )
 
 // renderTools says what was compared for the version of a tool, and what was
@@ -69,7 +72,20 @@ func renderTools(updates []facts.Update) string {
 			built = append(built, update)
 		}
 	}
-	return listTools(passedTools, passed, placesOfInput) + listTools(managedTools, managed, platformsLocked) + listTools(builtTools, built, downloads)
+	return listTools(passedTools, passed, placesOfInput) + listTools(managedTools, managed, platformsLocked) + listTools(builtHeading(built), built, downloads)
+}
+
+// builtHeading says what the checksums of downloads were compared with, which
+// depends on the hosts that they come from.
+func builtHeading(updates []facts.Update) string {
+	compared := stated + "It did not download a file. "
+	if slices.ContainsFunc(updates, func(update facts.Update) bool { return len(update.HostedArtifacts()) > 0 }) {
+		compared = signed
+		if slices.ContainsFunc(updates, facts.Update.OnGitHub) {
+			compared = "what others say about it. For a file on github.com that is " + stated + "The checksum of a file on another host was compared with " + signed
+		}
+	}
+	return builtTools + compared + builtUnchecked
 }
 
 func placesOfInput(update facts.Update) string {

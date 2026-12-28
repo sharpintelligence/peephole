@@ -34,6 +34,7 @@ type fakeGitHub struct {
 	releases map[string]string
 	extra    []string
 	objects  map[string]string
+	contents map[string]string
 	archive  []byte
 	private  map[string]bool
 	renamed  map[string]string
@@ -150,6 +151,19 @@ func (f *fakeGitHub) Release(_ context.Context, _, upstream, tag string) (github
 		return github.Release{}, github.ErrNotFound
 	}
 	return github.Release{Tag: tag, Body: body}, nil
+}
+
+// File answers from contents by "owner/name@object:path".
+func (f *fakeGitHub) File(_ context.Context, _, upstream, object, path string) (github.File, error) {
+	f.reads = append(f.reads, "file "+upstream+" "+object+" "+path)
+	if err := cmp.Or(f.failures["file "+object], f.failures["file"]); err != nil {
+		return github.File{}, err
+	}
+	content, found := f.contents[upstream+"@"+object+":"+path]
+	if !found {
+		return github.File{}, github.ErrNotFound
+	}
+	return github.File{Content: []byte(content), URL: "https://github.com/" + upstream + "/blob/" + object + "/" + path}, nil
 }
 
 type fakeStore struct {
@@ -314,6 +328,11 @@ func collectInto(t *testing.T, reviews *fakeStore, gitHub *fakeGitHub, updates .
 	if err != nil {
 		t.Fatal(err)
 	}
+	return resultOf(t, reviews, decision)
+}
+
+func resultOf(t *testing.T, reviews *fakeStore, decision policy.Decision) result {
+	t.Helper()
 	var details []string
 	for _, obstacle := range reviews.obstacles {
 		details = append(details, obstacle.Detail)

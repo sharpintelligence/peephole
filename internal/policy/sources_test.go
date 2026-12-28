@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -88,10 +89,43 @@ func TestReleaseSourcesAreValidated(t *testing.T) {
 		"host that is numbers": {forgejoEntry("192.0.2.7"), "is an address"},
 		"host of GitHub":       {forgejoEntry("github.com"), "not a Forgejo server"},
 		"host below GitHub":    {forgejoEntry("api.github.com"), "not a Forgejo server"},
+		"changelog and a host": {"[{image: quay.io/acme/web, repository: acme/web, forgejo: codeberg.org, changelog: NEWS}]", "changelog and forgejo exclude each other"},
+		"changelog no path":    {"[{image: quay.io/acme/web, repository: acme/web, changelog: ../NEWS}]", "release_sources of quay.io/acme/web: changelog \"../NEWS\" must be the path of one file"},
 		"host and a full path": {"[{image: quay.io/acme/web, repository: codeberg.org/acme/web, forgejo: codeberg.org}]", "not owner/name"},
 	} {
 		if _, err := policy.Parse([]byte(policyText + "release_sources: " + test.entries + "\n")); !errors.Is(err, policy.ErrInvalid) || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+func TestAChangelogIsThePathOfOneFile(t *testing.T) {
+	t.Parallel()
+
+	longest := strings.Repeat("a", 200)
+	for path, valid := range map[string]bool{
+		"CHANGELOG.md": true, "docs/changes/v1.x_notes-2.md": true, "NEWS": true, ".github/CHANGES": true, "a..b/c": true, longest: true,
+		longest + "a": false, "/CHANGELOG.md": false, "docs/": false, "docs//NEWS": false, "./NEWS": false, "docs/./NEWS": false, "docs/../NEWS": false, "..": false, ".": false,
+		`docs\NEWS`: false, "docs/*.md": false, "NEWS?ref=main": false, "NEWS#1": false, "NEWS%2e": false, "my notes.md": false, "NEWS\n": false, "https://example.com/NEWS": false, "Änderungen": false,
+	} {
+		for list, entry := range map[string]string{
+			"release_sources": "{image: quay.io/acme/web, repository: acme/web, changelog: %q}",
+			"module_sources":  "{module: github.com/acme/web, changelog: %q}",
+		} {
+			parsed, err := policy.Parse([]byte(policyText + list + ": [" + fmt.Sprintf(entry, path) + "]\n"))
+			if valid && err != nil || !valid && (!errors.Is(err, policy.ErrInvalid) || !strings.Contains(err.Error(), "must be the path of one file")) {
+				t.Errorf("%s, %q: error = %v", list, path, err)
+			}
+			if !valid {
+				continue
+			}
+			source, known := parsed.ReleaseSource("quay.io/acme/web")
+			if list == "module_sources" {
+				source, known = parsed.ModuleSource("github.com/acme/web")
+			}
+			if !known || source.Changelog != path {
+				t.Errorf("%s, %q: source = %+v, %t", list, path, source, known)
+			}
 		}
 	}
 }
@@ -135,9 +169,13 @@ func TestReleaseSourcesDigestStaysForListsWithoutAHost(t *testing.T) {
 	if err != nil || found != before {
 		t.Errorf("digest = %s, %v, want %s", found, err, before)
 	}
+	named, err := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api, changelog: NEWS}\n").ReleaseSourcesDigest()
+	if other, otherErr := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api, changelog: OLDS}\n").ReleaseSourcesDigest(); err != nil || otherErr != nil || named == other {
+		t.Errorf("two changelog files have the digests %s and %s, %v, %v", named, other, err, otherErr)
+	}
 	onForgejo, err := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api, forgejo: codeberg.org}\n").ReleaseSourcesDigest()
 	onGitHub, other := parse(t, sourcesText+"  - {image: quay.io/acme/api, repository: acme/api}\n").ReleaseSourcesDigest()
-	if err != nil || other != nil || onForgejo == onGitHub || onForgejo == found {
+	if err != nil || other != nil || onForgejo == onGitHub || onGitHub == named || onForgejo == found {
 		t.Errorf("digest with a host = %s, without = %s, %v, %v", onForgejo, onGitHub, err, other)
 	}
 }

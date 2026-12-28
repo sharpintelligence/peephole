@@ -1,0 +1,3 @@
+services:
+  gauge:
+    image: docker.io/acmeexample/gauge:3.4.1@sha256:a773409e55a55b4b78287dc00bce03adb30a404c6a993cecfbda3c662417d0b0

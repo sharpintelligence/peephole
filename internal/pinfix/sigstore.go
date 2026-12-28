@@ -2,6 +2,7 @@ package pinfix
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -22,11 +23,12 @@ const (
 	branchRefPrefix = "refs/heads/"
 	rootLifetime    = 24 * time.Hour
 	requiredWitness = 1
+	sha256Algorithm = "sha256"
 )
 
-// ErrSignature means that a Sigstore bundle does not prove that the release
-// workflow of the project signed the checksum file.
-var ErrSignature = errors.New("the signature of the checksum file does not verify")
+// ErrSignature means that a file of a release lacks a signature it needs, or
+// has one that does not prove that the project signed the file.
+var ErrSignature = errors.New("the signature does not verify")
 
 var errNoTrust = errors.New("no Sigstore trust root")
 
@@ -46,6 +48,19 @@ type Sigstore struct {
 // Verify checks that signature is a bundle that signs file, made by a workflow
 // of repository that ran for tag or on branch.
 func (s Sigstore) Verify(file, signature []byte, repository, tag, branch string) (Signer, error) {
+	return s.verify(verify.WithArtifact(bytes.NewReader(file)), signature, repository, tag, branch)
+}
+
+// VerifyDigest is Verify for a file of which only the SHA-256 in hex is known.
+func (s Sigstore) VerifyDigest(sum string, signature []byte, repository, tag, branch string) (Signer, error) {
+	digest, err := hex.DecodeString(sum)
+	if err != nil {
+		return Signer{}, fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+	return s.verify(verify.WithArtifactDigest(sha256Algorithm, digest), signature, repository, tag, branch)
+}
+
+func (s Sigstore) verify(signed verify.ArtifactPolicyOption, signature []byte, repository, tag, branch string) (Signer, error) {
 	material, err := s.Trust()
 	if err != nil {
 		return Signer{}, fmt.Errorf("%w: %w: %w", ErrSignature, errNoTrust, err)
@@ -72,15 +87,15 @@ func (s Sigstore) Verify(file, signature []byte, repository, tag, branch string)
 	if err != nil {
 		return Signer{}, fmt.Errorf("%w: %w", ErrSignature, err)
 	}
-	result, err := verifier.Verify(&parsed, verify.NewPolicy(verify.WithArtifact(bytes.NewReader(file)), verify.WithCertificateIdentity(identity)))
+	result, err := verifier.Verify(&parsed, verify.NewPolicy(signed, verify.WithCertificateIdentity(identity)))
 	if err != nil {
 		return Signer{}, fmt.Errorf("%w: %w", ErrSignature, err)
 	}
-	signed := result.Signature.Certificate
-	if signed.SourceRepositoryRef != tagRefPrefix+tag && signed.SourceRepositoryRef != branchRefPrefix+branch {
-		return Signer{}, fmt.Errorf("%w: signed for %s", ErrSignature, signed.SourceRepositoryRef)
+	by := result.Signature.Certificate
+	if by.SourceRepositoryRef != tagRefPrefix+tag && by.SourceRepositoryRef != branchRefPrefix+branch {
+		return Signer{}, fmt.Errorf("%w: signed for %s", ErrSignature, by.SourceRepositoryRef)
 	}
-	return Signer{Workflow: signed.SubjectAlternativeName, Ref: signed.SourceRepositoryRef}, nil
+	return Signer{Workflow: by.SubjectAlternativeName, Ref: by.SourceRepositoryRef}, nil
 }
 
 // PublicTrust returns the trust root of Sigstore's public-good instance,

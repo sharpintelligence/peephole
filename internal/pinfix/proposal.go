@@ -457,7 +457,11 @@ func describeEvidence(evidence Evidence) string {
 	if evidence.GitHubDigest {
 		text.WriteString("  - GitHub's digest of the file\n")
 	}
-	text.WriteString("  - the SHA-256 of the downloaded file\n")
+	text.WriteString("  - the SHA-256 of the downloaded file")
+	if len(evidence.DownloadKeys) > 0 {
+		text.WriteString(", and its " + strings.Join(evidence.describeKeys(evidence.DownloadKeys, code), ", and its "))
+	}
+	text.WriteString("\n")
 	return text.String()
 }
 
@@ -468,12 +472,17 @@ func (e Evidence) signed() bool {
 // signatures says, for each verified signature of the checksum file, what it
 // verifies against. quote marks the values that come from outside.
 func (e Evidence) signatures(quote func(string) string) []string {
-	var described []string
-	for _, key := range e.Keys {
-		described = append(described, fmt.Sprintf("OpenPGP signature %s verifies against key %s, which the configuration lists for %s", quote(key.Asset.Name), quote(key.Fingerprint), quote(e.Download.Repository)))
-	}
+	described := e.describeKeys(e.Keys, quote)
 	if e.Signer != nil {
 		described = append(described, "Sigstore bundle verifies against "+quote(e.Signer.Workflow))
+	}
+	return described
+}
+
+func (e Evidence) describeKeys(keys []KeySignature, quote func(string) string) []string {
+	var described []string
+	for _, key := range keys {
+		described = append(described, fmt.Sprintf("OpenPGP signature %s verifies against key %s, which the configuration lists for %s", quote(key.Asset.Name), quote(key.Fingerprint), quote(e.Download.Repository)))
 	}
 	return described
 }

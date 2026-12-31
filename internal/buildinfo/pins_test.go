@@ -117,10 +117,15 @@ type rule struct {
 	UpdateNotScheduled *bool    `json:"updateNotScheduled"`
 }
 
+type dashboard struct {
+	Enabled bool `json:"enabled"`
+}
+
 type settings struct {
 	Enabled      []string  `json:"enabledManagers"`
 	Age          string    `json:"minimumReleaseAge"`
 	ChecksFilter string    `json:"internalChecksFilter"`
+	Dashboard    dashboard `json:"dependencyDashboard"`
 	Rules        []rule    `json:"packageRules"`
 	Managers     []manager `json:"customManagers"`
 }
@@ -517,6 +522,21 @@ func TestRenovateWaitsAsLongAsDependabot(t *testing.T) {
 	}
 
 	setInOnePlace(t, "minimumReleaseAge", "internalChecksFilter")
+}
+
+func TestRenovateListsHeldUpdatesWithoutAskingForApproval(t *testing.T) {
+	t.Parallel()
+
+	if !renovate(t).Dashboard.Enabled {
+		t.Error("the dependency dashboard is off: an update that Renovate holds would show only in its log")
+	}
+	text, err := os.ReadFile(root + "renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(text), `"dependencyDashboardApproval"`) {
+		t.Error("renovate.json sets dependencyDashboardApproval: Renovate could wait for a tick on the dashboard before it opens a pull request")
+	}
 }
 
 func TestRenovateChangesMiseOnceAWeek(t *testing.T) {

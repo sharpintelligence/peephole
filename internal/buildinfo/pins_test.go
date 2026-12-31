@@ -534,8 +534,10 @@ func TestRenovateListsHeldUpdatesWithoutAskingForApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(text), `"dependencyDashboardApproval"`) {
-		t.Error("renovate.json sets dependencyDashboardApproval: Renovate could wait for a tick on the dashboard before it opens a pull request")
+	for _, setting := range []string{"dependencyDashboardApproval", "extends", "mode", "prCreation"} {
+		if strings.Contains(string(text), `"`+setting+`"`) {
+			t.Errorf("renovate.json sets %s: with it, Renovate could wait for a tick on the dashboard before it opens a pull request", setting)
+		}
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	wordingVersion = 15
+	wordingVersion = 16
 	wordingDigest  = "a8ad0d1ccf3846d9181479a9cf8bc388b037ecaa5c372ced73f485a5c2482d8b"
 )
 

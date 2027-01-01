@@ -320,7 +320,7 @@ reviewers_judge_unread_changes:
   - {repository: acme/scripts, deploys_nothing: true}
 ```
 
-- The reviewer gets one more question, `unread_changes`: does anything speak against merging this pull request? It is shown every changed line, the reasons why code could not judge the change, and the text of the bot, which usually holds the release notes.
+- The reviewer gets one more question, `unread_changes`: does anything speak against merging this pull request? It is shown every changed line, the reasons why code could not judge the change, the hosts of addresses that are new in it, and the text of the bot, which usually holds the release notes.
 - This settles the reasons `package-file`, `unexpected-change`, `no-update`, `workflow-change`, `not-allowed`, `unknown-kind` and `title-mismatch`. So a rule does not limit such a repository any more: list what must stay with a person under `never_approve_paths`, which also covers the old path of a renamed file. `never_approve_packages` only knows the updates that code recognised, so it does not stop a package in a file that code cannot read. Every other reason holds as before, and an objection of the reviewer too.
 - Release notes that code did not find, and lines of the repository that were too many to show, do not send an update to a person here either, also one that a rule allows. The reviewer is told what is missing in every question, and decides with the text of the bot.
 - The soak is the longest of your rules. For what code could not read, it counts from the last push to the pull request.

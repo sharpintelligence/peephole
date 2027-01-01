@@ -331,7 +331,13 @@ func leaveToReviewer(material *review.Material, snapshot facts.Snapshot, reasons
 			return false
 		}
 	})
-	if len(material.Unread) == 0 || !described {
+	if len(material.Unread) == 0 {
+		return
+	}
+	if hosts := hostsAdded(material.Diff); len(hosts) > 0 {
+		material.Unread = slices.Insert(material.Unread, 0, newHosts+strings.Join(hosts, ", "))
+	}
+	if !described {
 		return
 	}
 	if len(snapshot.Description) >= facts.MaxDescription-utf8.UTFMax {

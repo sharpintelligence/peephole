@@ -24,9 +24,10 @@ const (
 )
 
 const (
-	fileName       = "uv.lock"
-	registrySource = `source = { registry = "https://pypi.org/simple" }`
-	wheelSuffix    = ".whl"
+	fileName          = "uv.lock"
+	registrySource    = `source = { registry = "https://pypi.org/simple" }`
+	wheelSuffix       = ".whl"
+	compatibilityTags = 3
 
 	nameSeparator    = "-"
 	fileSeparators   = "-_."
@@ -343,7 +344,7 @@ func fileProblems(name, oldVersion string, old []File, newVersion string, next [
 	has, more := tagsOf(name, newVersion, next)
 	problems = append(problems, more...)
 	for _, tags := range had {
-		if !slices.Contains(has, tags) {
+		if !namesTags(has, tags) {
 			problems = append(problems, fmt.Sprintf("the old version has a wheel for %s and the new block names none, so the sdist could be built there", strings.TrimSuffix(tags, wheelSuffix)))
 		}
 	}
@@ -351,14 +352,12 @@ func fileProblems(name, oldVersion string, old []File, newVersion string, next [
 }
 
 // tagsOf returns what follows the name and the version in the file name of
-// each wheel, such as cp313-cp313-win_amd64.whl, in one order.
+// each wheel, such as cp313-cp313-win_amd64.whl.
 func tagsOf(name, release string, files []File) (tags, problems []string) {
 	urls := map[string]bool{}
 	for _, file := range files {
 		named := file.URL[strings.LastIndexByte(file.URL, '/')+1:]
-		found, isWheel := afterNameAndVersion(named, name, release)
-		found = inOneOrder(found)
-		switch {
+		switch found, isWheel := afterNameAndVersion(named, name, release); {
 		case file.URL == "":
 			problems = append(problems, "a file is not written as uv writes a file of pypi.org")
 		case urls[file.URL]:
@@ -366,7 +365,7 @@ func tagsOf(name, release string, files []File) (tags, problems []string) {
 		case !file.Wheel:
 		case !isWheel || !strings.HasSuffix(found, wheelSuffix):
 			problems = append(problems, fmt.Sprintf("the wheel %s is not named %s-%s- and its tags, with the name in any case and any of - _ . between its words", named, strings.ReplaceAll(name, nameSeparator, "_"), release))
-		case slices.Contains(tags, found):
+		case namesTags(tags, found):
 			problems = append(problems, "two wheels are for "+strings.TrimSuffix(found, wheelSuffix))
 		default:
 			tags = append(tags, found)
@@ -376,21 +375,23 @@ func tagsOf(name, release string, files []File) (tags, problems []string) {
 	return tags, problems
 }
 
-// inOneOrder sorts the tags between the dots of each part of a wheel's name. A
+// namesTags reports whether one of the wheels is for the same tags.
+func namesTags(wheels []string, tags string) bool {
+	return slices.ContainsFunc(wheels, func(other string) bool { return inOneOrder(other) == inOneOrder(tags) })
+}
+
+// inOneOrder sorts the alternatives between the dots of the last three parts,
+// which are the tags for the interpreter, its interface and the platform. A
 // wheel fits if any combination of them does, so their order says nothing, and
-// publishers' tools write it differently.
+// publishers' tools write it differently. A build number in front stays as it is.
 func inOneOrder(tags string) string {
-	tags, isWheel := strings.CutSuffix(tags, wheelSuffix)
-	if !isWheel {
-		return tags
-	}
-	parts := strings.Split(tags, versionSeparator)
-	for index, part := range parts {
-		alternatives := strings.Split(part, ".")
+	parts := strings.Split(strings.TrimSuffix(tags, wheelSuffix), versionSeparator)
+	for index := max(0, len(parts)-compatibilityTags); index < len(parts); index++ {
+		alternatives := strings.Split(parts[index], ".")
 		slices.Sort(alternatives)
 		parts[index] = strings.Join(alternatives, ".")
 	}
-	return strings.Join(parts, versionSeparator) + wheelSuffix
+	return strings.Join(parts, versionSeparator)
 }
 
 // afterNameAndVersion returns what follows the name of a package, a hyphen,

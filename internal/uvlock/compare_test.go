@@ -575,12 +575,13 @@ func TestTheOrderOfWheelTagsSaysNothing(t *testing.T) {
 		"interpreters in another order": {had: "py2.py3-none-any.whl", has: "py3.py2-none-any.whl"},
 		"one platform fewer": {
 			had: "cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", has: "cp39-abi3-manylinux_2_17_x86_64.whl",
-			problem: "the old version has a wheel for cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64 and the new block names none",
+			problem: "the old version has a wheel for cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64 and the new block names none",
 		},
 		"another platform": {
 			had: "cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", has: "cp39-abi3-manylinux2014_x86_64.manylinux_2_28_x86_64.whl",
-			problem: "the old version has a wheel for cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64 and the new block names none",
+			problem: "the old version has a wheel for cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64 and the new block names none",
 		},
+		"another build number":               {had: "1.2-py3-none-any.whl", has: "2.1-py3-none-any.whl", problem: "the old version has a wheel for 1.2-py3-none-any and the new block names none"},
 		"interpreter and platform exchanged": {had: "a.b-none-c.whl", has: "c-none-a.b.whl", problem: "the old version has a wheel for a.b-none-c and the new block names none"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,6 @@ import (
 )
 
 const (
-	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
 	maxLeftBehindLines = 100
@@ -223,6 +223,9 @@ func (g gatherer) addChange(ctx context.Context, pull github.PullRequest, snapsh
 	snapshot.Commits = comparison.Commits
 	for _, file := range comparison.Files {
 		snapshot.Files = append(snapshot.Files, file.Path)
+		if file.Previous != "" && file.Previous != file.Path {
+			snapshot.Files = append(snapshot.Files, file.Previous)
+		}
 	}
 	found, err := g.analyze(ctx, snapshot.Subject, comparison)
 	snapshot.PackageFiles, snapshot.Removed = found.packageFiles, found.removed
@@ -348,13 +351,17 @@ func (g gatherer) analyze(ctx context.Context, subject facts.Subject, comparison
 		}
 	}
 	var known trees
-	if len(moduleFiles)+len(lockFiles)+len(toolFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
+	judged := g.policy != nil && g.policy.ReviewersJudge(subject.Repository)
+	if judged || len(moduleFiles)+len(lockFiles)+len(toolFiles) > 0 || slices.ContainsFunc(files, change.NeedsContent) {
 		var err error
 		if known, err = g.readTrees(ctx, subject, comparison.MergeBase); err != nil {
 			return result, err
 		}
 	}
 	for index := range files {
+		if judged {
+			files[index].Mode = modeOf(known, files[index])
+		}
 		if change.NeedsContent(files[index]) {
 			if err := g.readFile(ctx, subject.Repository, known, &files[index]); err != nil {
 				return result, err
@@ -473,6 +480,19 @@ func (g gatherer) readFile(ctx context.Context, repository string, known trees, 
 	}
 	file.After, err = g.gitHub.Blob(ctx, repository, next.SHA)
 	return err
+}
+
+// modeOf says what a diff does not show: that a file is no plain file, or that
+// it is or was a program.
+func modeOf(known trees, file change.File) string {
+	before, after := entryAt(known.before, cmp.Or(file.Previous, file.Path)).Mode, entryAt(known.after, file.Path).Mode
+	if after == "" || after == github.ModeFile && (before == "" || before == after) {
+		return ""
+	}
+	if before == "" {
+		return "new with the git mode " + after
+	}
+	return "git mode " + before + " before and " + after + " now"
 }
 
 // entryAt returns the entry of a path, or one without a mode when there is none.
@@ -777,5 +797,5 @@ func (g gatherer) repositoryOf(update facts.Update) facts.Update {
 
 // shorten keeps the beginning of a text.
 func shorten(text string) string {
-	return strings.ToValidUTF8(text[:min(len(text), maxDescription)], "")
+	return strings.ToValidUTF8(text[:min(len(text), facts.MaxDescription)], "")
 }

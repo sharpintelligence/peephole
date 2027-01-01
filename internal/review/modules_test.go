@@ -25,7 +25,7 @@ func written(t *testing.T, material review.Material, updates ...facts.Update) ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.Questions) != len(review.Questions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != review.QuestionsVersion {
+	if len(bundle.Questions) != len(usualQuestions()) || len(bundle.Obstacles()) != 0 || bundle.QuestionsVersion != review.QuestionsVersion {
 		t.Fatalf("%d prompts of version %d, obstacles %+v", len(bundle.Questions), bundle.QuestionsVersion, bundle.Obstacles())
 	}
 	own := map[review.Question]string{}
@@ -99,7 +99,7 @@ func TestPromptsAboutModulesBesideOtherUpdates(t *testing.T) {
 
 			own := written(t, review.Material{}, test.updates...)
 			var all strings.Builder
-			for _, question := range review.Questions() {
+			for _, question := range usualQuestions() {
 				all.WriteString(own[question])
 			}
 			for _, text := range test.want {

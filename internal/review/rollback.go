@@ -56,5 +56,8 @@ func (v *Verdict) migrations() Reply {
 			return established
 		}
 	}
+	if v.JudgedUnread() {
+		return No
+	}
 	return Unknown
 }

@@ -113,7 +113,11 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 {{end}}{{end}}
 {{define "answer"}}
-{{if .Findings}}Code has also established:
+{{if and .Unread .Alone}}What code could not judge or did not find, which may concern this question. Answer "unknown" if you need it for the answer:
+BEGIN UNTRUSTED {{.Fence}}
+{{.Unread}}
+END UNTRUSTED {{.Fence}}
+{{end}}{{if .Findings}}Code has also established:
 {{range .Findings}}- {{.}}
 {{end}}
 {{end}}{{if .Incomplete}}Something is missing from the text above:

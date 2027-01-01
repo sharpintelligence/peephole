@@ -26,6 +26,9 @@ type Account struct {
 	Login string `json:"login"`
 }
 
+// MaxDescription is how many bytes of the text of a pull request are kept.
+const MaxDescription = 16 << 10
+
 // Snapshot is everything known about a Subject when it was examined.
 // SearchedBase is set in the log of an approval: the commit of the base branch
 // whose merge was searched. BaseSHA is the one the pull request names.

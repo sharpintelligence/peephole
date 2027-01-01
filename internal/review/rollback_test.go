@@ -32,6 +32,7 @@ func TestAVerdictOnlyRaisesTheRiskOfARollback(t *testing.T) {
 		"code explained one of two":     {verdict(review.LowRisk, nil, review.Finding{Question: review.Migrations, Answer: review.No}, review.Finding{Question: review.Migrations, Answer: review.Explained}), []facts.RollbackCode{facts.MigrationUnclear}},
 		"nobody answered it":            {verdict(review.LowRisk, nil), []facts.RollbackCode{facts.MigrationUnclear}},
 		"another question is answered":  {verdict(review.LowRisk, nil, review.Finding{Question: review.CompanionPins, Answer: review.No}), []facts.RollbackCode{facts.MigrationUnclear}},
+		"the whole change was judged":   {&review.Verdict{Risk: review.LowRisk, Report: &review.Report{Answers: map[review.Question]review.Answer{review.UnreadChanges: *no}}}, nil},
 		"a migration":                   {verdict(review.LowRisk, &review.Answer{Reply: review.Yes, Claims: sourced}), []facts.RollbackCode{facts.RaisedByReviewer}},
 		"a migration that is elsewhere": {verdict(review.LowRisk, &review.Answer{Reply: review.NotHere, Claims: sourced}), []facts.RollbackCode{facts.MigrationUnclear}},
 		"a migration without a source":  {verdict(review.LowRisk, &review.Answer{Reply: review.Yes}), []facts.RollbackCode{facts.RaisedByReviewer}},

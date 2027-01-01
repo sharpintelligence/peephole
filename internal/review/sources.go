@@ -9,9 +9,11 @@ import (
 )
 
 var (
-	lineOrRange  = regexp.MustCompile(`^([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$`)
-	placeInList  = regexp.MustCompile(`^(.+?):([1-9][0-9-]*(?:\s*,\s*[1-9][0-9-]*)*)$`)
-	placeToPlace = regexp.MustCompile(`^(.+):([1-9][0-9]*)-(.+):([1-9][0-9]*)$`)
+	lineOrRange = regexp.MustCompile(`^([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$`)
+	placeInList = regexp.MustCompile(`^(.+?):([1-9][0-9-]*(?:\s*,\s*[1-9][0-9-]*)*)$`)
+	// addressInText ends where the punctuation of Markdown or HTML does.
+	addressInText = regexp.MustCompile("https://[^\\s<>\"'`()\\[\\]]*[^\\s<>\"'`()\\[\\].,;:!?*]")
+	placeToPlace  = regexp.MustCompile(`^(.+):([1-9][0-9]*)-(.+):([1-9][0-9]*)$`)
 )
 
 // find returns what a source points to among what the prompt shows, each in the
@@ -28,6 +30,9 @@ func (b Brief) find(source string, exact bool) []string {
 	if exact {
 		return nil
 	}
+	if found := b.noteWith(source); found != "" {
+		return []string{found}
+	}
 	if lines := b.linesOf(source); len(lines) > 0 {
 		return places(source, lines)
 	}
@@ -38,6 +43,20 @@ func (b Brief) find(source string, exact bool) []string {
 		return b.findLines(match[1], strings.Split(match[2], ","))
 	}
 	return nil
+}
+
+// noteWith returns the address of the release note in which an address stands.
+// Whoever cites a link of a note has read the note and not what is behind it.
+func (b Brief) noteWith(address string) string {
+	if !strings.Contains(address, "://") || !ValidSource(address) {
+		return ""
+	}
+	for _, note := range b.notes {
+		if b.shown[note.URL] && slices.Contains(addressInText.FindAllString(note.Text, -1), address) {
+			return note.URL
+		}
+	}
+	return ""
 }
 
 // findLines returns nothing unless each of the entries has a line that is shown.

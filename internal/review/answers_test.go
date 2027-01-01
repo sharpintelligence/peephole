@@ -152,7 +152,7 @@ func TestATaskIsTheSameEachTimeButForItsFence(t *testing.T) {
 
 func allFine() map[review.Question]review.Outcome {
 	outcomes := map[review.Question]review.Outcome{}
-	for _, question := range review.Questions() {
+	for _, question := range usualQuestions() {
 		outcomes[question] = review.Outcome{Answer: review.Answer{Reply: question.AllowsMerge(), Claims: []review.Claim{{Text: "1.2.4 is fine.", Sources: []string{notesURL}}}}}
 	}
 	return outcomes

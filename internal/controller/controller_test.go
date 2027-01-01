@@ -527,7 +527,7 @@ func TestPackageFilesAreLoggedWithTheBotsWordsAsEvidence(t *testing.T) {
 
 	f := newFixture(t)
 	f.soaked(t)
-	f.gitHub.pulls[0].Title, f.gitHub.pulls[0].Description = "Update ui to v1.2.4", "Moves **ui**. "+strings.Repeat("é", 5000)
+	f.gitHub.pulls[0].Title, f.gitHub.pulls[0].Description = "Update ui to v1.2.4", "Moves **ui**. "+strings.Repeat("é", facts.MaxDescription)
 	f.gitHub.comparison.Files = []change.File{{Path: "web/package-lock.json", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"}}
 	f.gitHub.comparison.MergeBase = "another"
 	f.options.Verdicts = verdicts{recommendation: review.Approve}
@@ -538,7 +538,7 @@ func TestPackageFilesAreLoggedWithTheBotsWordsAsEvidence(t *testing.T) {
 		t.Errorf("decision = %+v", got)
 	}
 	var files, description string
-	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files', facts->>'unverified_description' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files, &description); err != nil || files != `["web/package-lock.json"]` || !strings.HasPrefix(description, "Moves **ui**. é") || len(description) > 4000 {
+	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files', facts->>'unverified_description' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files, &description); err != nil || files != `["web/package-lock.json"]` || !strings.HasPrefix(description, "Moves **ui**. é") || len(description) > facts.MaxDescription {
 		t.Errorf("files %s, description of %d bytes, %v", files, len(description), err)
 	}
 	if text := f.gitHub.comments[101]; !strings.Contains(text, "package-file (needs a person): `web/package-lock.json: no check covers this lock file yet: a person has to see which packages it moves, where each comes from, how old each release is and whether it has known vulnerabilities`") || !strings.Contains(text, "not verified") {
@@ -961,5 +961,20 @@ func TestAChangeThatCannotBeReviewedIsRecordedForAPerson(t *testing.T) {
 	}
 	if text := f.gitHub.comments[101]; !strings.Contains(text, "none are known") {
 		t.Errorf("comment = %s", text)
+	}
+}
+
+func TestARenamedFileKeepsItsOldPath(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.soaked(t)
+	f.gitHub.comparison.Files = []change.File{{Path: "notes/a.txt", Previous: "deploy/secret/a.txt", Status: "renamed", Patch: "@@ -1 +1 @@\n-a\n+b"}}
+	if err := controller.New(f.options).Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var files string
+	if err := f.pool.QueryRow(t.Context(), `SELECT facts->>'files' FROM decisions ORDER BY id DESC LIMIT 1`).Scan(&files); err != nil || files != `["notes/a.txt", "deploy/secret/a.txt"]` {
+		t.Errorf("files %s, %v", files, err)
 	}
 }

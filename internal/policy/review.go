@@ -22,6 +22,7 @@ func (d Decision) AwaitsReview() bool {
 		switch {
 		case slices.Contains(endsWithVerdict, reason.Code):
 			needed = true
+		case reason.Outcome == Hold && slices.Contains(judgeable, reason.Code):
 		case !slices.Contains(endsByWaiting, reason.Code):
 			return false
 		}

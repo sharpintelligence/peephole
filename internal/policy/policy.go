@@ -41,6 +41,7 @@ type Policy struct {
 	Advisories     Advisories                 `yaml:"advisories"`
 	Rules          []Rule                     `yaml:"rules"`
 	UnbuiltPass    []string                   `yaml:"unbuilt_modules_need_no_rule"`
+	AgentsJudge    []JudgedRepository         `yaml:"reviewers_judge_unread_changes"`
 	MovingTags     []string                   `yaml:"two_number_tags_move"`
 	BotWaits       *strictyaml.Duration       `yaml:"update_bot_waits"`
 	ReleaseSources []ReleaseSource            `yaml:"release_sources"`
@@ -188,6 +189,7 @@ func (p *Policy) problems() []string {
 	p.moduleSourceProblems(&found)
 	p.packageSourceProblems(&found)
 	p.Advisories.problems(&found)
+	p.judgedProblems(&found)
 	for _, repository := range p.UnbuiltPass {
 		if !github.ValidRepository(repository) {
 			found.add("unbuilt_modules_need_no_rule: %q is not owner/name", repository)

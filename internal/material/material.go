@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -36,6 +37,7 @@ const (
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 	noUpdate        = "no update is recognised in this change, so it is not known which releases it brings"
 	partNotRead     = "a part of this change is not recognised as an update, so it is not known which releases it brings"
+	descriptionCut  = "the text of the bot is longer than what is shown of it"
 	factsIncomplete = "not everything about this change could be read, so it is not known which releases it brings"
 )
 
@@ -177,6 +179,9 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	}
 	material.Mentions, material.OtherLines, material.NotShown, material.Mounted = found.Mentions, found.OtherLines, found.NotShown, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
+	if d.Policy.ReviewersJudge(snapshot.Subject.Repository) {
+		leaveToReviewer(&material, snapshot, d.Policy.LeftToReviewer(snapshot))
+	}
 	bundles, err := review.NewBundles(snapshot, material)
 	if err != nil {
 		return Preparation{}, err
@@ -297,6 +302,48 @@ func addUnread(material *review.Material, snapshot facts.Snapshot) {
 	for _, missing := range snapshot.Incomplete {
 		material.Miss(review.NotesSection, factsIncomplete, missing)
 	}
+}
+
+// leaveToReviewer hands over what code could not judge. Lines of the repository
+// that were left out are named, and where no update is recognised they were
+// found for nothing in particular, so none are shown. The bot's own description
+// stands for release notes that code did not find. Without one those gaps stay.
+func leaveToReviewer(material *review.Material, snapshot facts.Snapshot, reasons []string) {
+	material.Unread = reasons
+	nameless := len(snapshot.Updates) == 0
+	if nameless {
+		material.Mentions, material.OtherLines, material.NotShown = []review.Mention{}, []review.Mention{}, []review.NotShown{}
+	}
+	described := strings.TrimSpace(snapshot.Description) != ""
+	material.Gaps = slices.DeleteFunc(material.Gaps, func(gap review.Gap) bool {
+		switch {
+		case gap.Section == review.NotesSection && described:
+			if gap.Reason != noUpdate && gap.Reason != partNotRead {
+				material.Unread = append(material.Unread, strings.TrimSpace("release notes: "+gap.Reason+" "+gap.Detail))
+			}
+			return true
+		case gap.Section == review.MentionsSection:
+			if !nameless {
+				material.Unread = append(material.Unread, strings.TrimSpace("lines of the repository: "+gap.Reason+" "+gap.Detail))
+			}
+			return true
+		default:
+			return false
+		}
+	})
+	if len(material.Unread) == 0 {
+		return
+	}
+	if hosts := hostsAdded(material.Diff); len(hosts) > 0 {
+		material.Unread = slices.Insert(material.Unread, 0, newHosts+strings.Join(hosts, ", "))
+	}
+	if !described {
+		return
+	}
+	if len(snapshot.Description) >= facts.MaxDescription-utf8.UTFMax {
+		material.Unread = append(material.Unread, descriptionCut)
+	}
+	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{Package: "what the bot wrote about this pull request", URL: snapshot.URL, Text: review.Visible(snapshot.Description)})
 }
 
 // searched is what the repository says about the updates once they are merged.

@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -24,10 +25,11 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 16
+	QuestionsVersion = 17
 
 	promptSectionLimit = 48 << 10
 	paragraphsLimit    = 84 << 10
+	changedLimit       = 84 << 10
 	maxParts           = 10
 	maxNoteParts       = 4
 	moreAbove          = "[more lines stand directly above and are not shown]\n"
@@ -189,7 +191,9 @@ type NotShown struct {
 // for them. Mounted is nil if nobody looked for such files. Rebuilt has the
 // numbers of the images, counted from 1 as in the facts, that have Contents in
 // place of release notes. Unbuilt has the numbers of the Go modules that need
-// no release notes, because no code of them gets into the build.
+// no release notes, because no code of them gets into the build. Unread says
+// what code could not judge and leaves to the reviewer, who is then asked about
+// the change as a whole.
 type Material struct {
 	Diff         []FileDiff    `json:"diff"`
 	ReleaseNotes []ReleaseNote `json:"release_notes"`
@@ -202,6 +206,7 @@ type Material struct {
 	Contents     []Content     `json:"contents"`
 	Rebuilt      []int         `json:"rebuilt,omitempty"`
 	Unbuilt      []int         `json:"unbuilt,omitempty"`
+	Unread       []string      `json:"unread,omitempty"`
 }
 
 // Miss records a gap.
@@ -347,6 +352,8 @@ func NewBundlesWithoutCode(snapshot facts.Snapshot, material Material) ([]Bundle
 }
 
 func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundle, error) {
+	unread := len(material.Unread) > 0
+	alone = alone || unread
 	notes := divide(material.ReleaseNotes, describeNote)
 	var lines [][]Mention
 	if len(material.OtherLines) > 0 {
@@ -374,7 +381,10 @@ func newBundles(snapshot facts.Snapshot, material Material, alone bool) ([]Bundl
 	for index, part := range notes {
 		material.ReleaseNotes = part
 		questions := slices.DeleteFunc(Questions(), func(question Question) bool {
-			return material.answered(question) || index > 0 && !slices.Contains(sectionsOf[question], NotesSection)
+			if question == UnreadChanges {
+				return !unread
+			}
+			return material.answered(question) || unread && len(snapshot.Updates) == 0 || index > 0 && !slices.Contains(sectionsOf[question], NotesSection)
 		})
 		if err := add(material, questions); err != nil {
 			return nil, err
@@ -453,6 +463,7 @@ var sectionsOf = map[Question][]Section{
 	Migrations:      {NotesSection, MentionsSection},
 	BreakingChanges: {NotesSection, MentionsSection, MountedSection},
 	CompanionPins:   {DiffSection, MentionsSection},
+	UnreadChanges:   {DiffSection, NotesSection, MentionsSection},
 }
 
 // withoutSettings are the questions about what texts and versions in the
@@ -505,6 +516,10 @@ type promptData struct {
 	Findings   []string
 	Contents   []string
 	Names      string
+
+	Unread   string
+	Unjudged string
+	Changed  string
 
 	BuiltAndMore bool
 	Released     bool
@@ -566,7 +581,7 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 			}
 		}
 		text, whole := fit(texts[section])
-		if !whole {
+		if !whole && (question != UnreadChanges || section != DiffSection) {
 			miss(section, sectionCut)
 		}
 		texts[section] = text
@@ -581,6 +596,20 @@ func newPromptData(question Question, snapshot facts.Snapshot, material Material
 	data.Rebuilt = describeNumbered(imageNoun, material.Rebuilt)
 	data.Unbuilt = describeNumbered(moduleNoun, material.Unbuilt)
 	data.Newer = describeNewer(snapshot)
+	if len(material.Unread) > 0 {
+		text, whole := fit(strings.Join(material.Unread, "\n"))
+		if !whole {
+			data.Incomplete = append(data.Incomplete, "what code could not judge: "+sectionCut)
+		}
+		if question == UnreadChanges {
+			data.Unjudged = text
+			if data.Changed, whole = fitWithin(describeChanged(material), changedLimit); !whole {
+				miss(DiffSection, sectionCut)
+			}
+		} else {
+			data.Unread = text
+		}
+	}
 	if question == BreakingChanges {
 		data.Looked, data.Mounted = material.Mounted != nil && data.Images, texts[MountedSection]
 		withheld, whole := fit(describeWithheld(material))
@@ -775,6 +804,41 @@ func describeDiff(material Material) string {
 	var text strings.Builder
 	for _, file := range material.Diff {
 		_, _ = fmt.Fprintf(&text, "file: %s\n%s\n", file.Path, file.Patch)
+	}
+	return text.String()
+}
+
+var hunkStart = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// changedLines gives every line of a diff, with its sign, its place in the new
+// file. A removed line has that of the line after it.
+func changedLines(file FileDiff) []Mention {
+	var lines []Mention
+	number := 1
+	for line := range strings.Lines(file.Patch) {
+		line = strings.TrimSuffix(line, "\n")
+		if start := hunkStart.FindStringSubmatch(line); start != nil {
+			number, _ = strconv.Atoi(start[1])
+			number = max(1, number)
+			continue
+		}
+		if strings.HasPrefix(line, `\`) {
+			continue
+		}
+		lines = append(lines, Mention{Path: file.Path, Line: number, Text: line})
+		if !strings.HasPrefix(line, "-") {
+			number++
+		}
+	}
+	return lines
+}
+
+func describeChanged(material Material) string {
+	var text strings.Builder
+	for _, file := range material.Diff {
+		for _, line := range changedLines(file) {
+			_, _ = text.WriteString(describeLine(line))
+		}
 	}
 	return text.String()
 }

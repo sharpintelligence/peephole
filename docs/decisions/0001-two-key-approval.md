@@ -1,11 +1,11 @@
 # 0001: Two independent keys approve a merge
 
 - Status: Accepted
-- Date: 2026-12-31
+- Date: 2027-01-01
 
 ## Context
 
-Dependency update bots open more pull requests than a maintainer can review well. Most are safe, but some leave a companion pin behind, change an immutable field, carry a withdrawn release or should not exist at all, and CI often passes anyway. peephole reviews these pull requests and decides which are safe to merge without a person. The goal is that its decision is the one a senior engineer would make. That comes from checks and guardrails, not from a person in the loop, and it depends on a language model as little as possible.
+Dependency update bots open more pull requests than a maintainer can review well. Most are safe, but some leave a companion pin behind, change an immutable field, carry a withdrawn release or should not exist at all, and CI often passes anyway. peephole reviews these pull requests and decides which are safe to merge without a person. The goal is that its decision is the one a senior engineer would make. Almost every update is expected to go through without a person: code decides what it can establish, an agent judges what code cannot, and a person gets the small rest.
 
 A merge is the gate to production. Whatever approves it in a person's place is a target and a single point of failure, so the approval model comes before any feature. These inputs cannot be trusted:
 
@@ -23,11 +23,12 @@ peephole decides; it never merges. An approval is a request to a separate merger
 
 Code checks are: the soak period has passed, no known advisory or bad-release signal, every check run and status finished and green, the origin of every commit, the paths and lines changed, and whether the pinned content is what the named version published. Nothing shortens the soak: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
 
-1. **Code checks carry the decision, and a reviewer verdict is required as well** before peephole asks for a merge. Whatever code can establish is a check, not a question for the reviewer. A verdict can hold a pull request and never overrides a failed check. A reviewer can raise the risk of an update and never lower it.
-2. **Absence is refusal.** A missing, stale, malformed or unsourced input means no approval. An update that no rule allows goes to a person.
+1. **Code checks carry the decision, and a reviewer verdict is required as well** before peephole asks for a merge. Whatever code can establish is a check, not a question for the reviewer. A verdict can hold a pull request and never overrides a check that found something. A reviewer can raise the risk of an update and never lower it. That code has no check for a change is not a failed check, see point 5.
+2. **Absence is refusal.** A missing, stale, malformed or unsourced input means no approval. An update that no rule allows goes to a person, except where point 5 leaves it to a reviewer.
 3. **An approval names one change.** It is bound to the exact head SHA and the base branch, and it expires. A push or a new base branch voids the approval, the pending review and the review's token. Every fact that can change is read again immediately before the merge is requested, and the merger gives the forge the same head SHA to merge, so a head that moves in between is refused.
 4. **Only a configured update bot's work qualifies.** The pull request and every commit on its branch must come from the same one, established by what the forge verifies. The author field of a commit can be written by anyone and proves nothing.
-5. **What the checks cannot judge yet goes to a person.** Today that includes most changes to CI workflows, encrypted secrets and most package lock files. No kind of change is excluded for good: a kind becomes approvable once a check exists that would catch its known failures. What is approvable is compiled in as a list of what is known to be safe, so an unknown kind is never approved by default.
+5. **What the checks cannot judge goes to a reviewer where the operator says so, and to a person elsewhere.** The policy lists the repositories. In them a reviewer is shown the whole change, what code could not judge about it and what the bot wrote, and decides about it as a whole. The approval settles only that code had no answer or did not find all there is to read. What code did establish still holds: whose work it is, the required checks, secrets, the paths kept for people, the packages kept for people where code recognised them, content that differs from what was published, and known vulnerabilities in what it recognised. Code does not know how old an unread release is, so the soak counts from the push that proposed it, because a release is at least as old as its proposal.
+   Without that, what goes to a person includes most changes to CI workflows, encrypted secrets and most package lock files. No kind of change is excluded for good: a kind becomes approvable once a check exists that would catch its known failures. What code alone may find safe is compiled in as a list, so an unknown kind is never approved by default.
    peephole and the merger are held to the same rules as everything else. The released version that is running judges its own update, with its own rules and configuration, never those of the candidate. The merger then deploys it behind health checks and rolls it back if they fail.
 6. **Reviewers plug in through a runner interface.** A runner lists pending reviews, claims one and submits a verdict. Its credential allows nothing else. Each claim issues a one-time token, bound to one review and one head SHA, with an expiry. peephole can also be its own runner and hand the questions to agents that a job service runs. It then takes nothing but answers from them: code checks each answer, builds the verdict from them and delivers it under the same rules. Pull request comments are never read as verdicts. Text a reviewer writes is escaped and limited in length before it reaches a comment or a commit message.
 7. **The agent that reads untrusted text holds nothing worth stealing.** It may hold its one-time token, and in a job of peephole it holds none. It never holds a runner credential, a GitHub credential that can merge, or the merger's token.
@@ -39,6 +40,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 | Threat | What stops it | What remains |
 | --- | --- | --- |
 | A changelog tells the reviewer to approve | The verdict cannot override code checks, and the agent holds no merge credential | A hold that should have happened is missed; the merger's limits and rollback remain |
+| A change that code cannot read brings something else than its title says | Only the bot's own verified commits qualify, the tests pass, a reviewer reads every changed line, and the soak counts from the push | A reviewer misses it. Its origin and known vulnerabilities are not checked by code, so a repository is listed only where that is acceptable; the merger's own list of paths still applies |
 | An upstream release is malicious | Soak period, advisory and bad-release checks | A malicious release that stays unnoticed through the soak |
 | The update bot is compromised | Only expected pin lines may change, and the pinned content is compared with what the named version published | Pins whose registry offers nothing to compare with; those are not approved |
 | Someone else pushes to the bot's branch | Every commit must be verifiably the bot's; a new head voids the approval | Someone with push access restores an older genuine bot commit, which then faces every check again |
@@ -119,6 +121,19 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 - A prompt injection becomes a merge.
 - The same input can give different answers.
 - Soak, advisories and check results are facts that code establishes more reliably.
+
+### Every change that code does not recognise goes to a person
+
+**Pros**
+
+- No merge ever rests on a judgment that no check backs.
+- A new kind of change cannot pass before somebody has thought about it.
+
+**Cons**
+
+- Most open updates were of such a kind: of 59 in nine repositories, 45 went to a person without a reviewer being asked.
+- A check has to be written for each format before anything of it can merge, also where tests and a careful reader would do.
+- The reviewer is there to generalise, and is not asked where that is needed most.
 
 ### Code checks alone, without a reviewer
 

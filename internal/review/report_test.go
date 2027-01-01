@@ -57,8 +57,8 @@ func refusalCode(err error) review.RefusalCode {
 func TestParseReportAcceptsASupportedMerge(t *testing.T) {
 	t.Parallel()
 
-	report, err := review.ParseReport(encode(t, document()), review.Questions())
-	if err != nil || report.Recommendation != review.Approve || len(report.Unchecked) != 0 || len(report.Answers) != len(review.Questions()) {
+	report, err := review.ParseReport(encode(t, document()), usualQuestions())
+	if err != nil || report.Recommendation != review.Approve || len(report.Unchecked) != 0 || len(report.Answers) != len(usualQuestions()) {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 }
@@ -72,7 +72,7 @@ func TestDocumentedVerdictIsValid(t *testing.T) {
 	}
 	_, example, _ := strings.Cut(string(documentation), "## Verdict\n\n```json\n")
 	example, _, _ = strings.Cut(example, "```")
-	if report, err := review.ParseReport([]byte(example), review.Questions()); err != nil || report.Recommendation != review.Hold {
+	if report, err := review.ParseReport([]byte(example), usualQuestions()); err != nil || report.Recommendation != review.Hold {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 }
@@ -119,7 +119,7 @@ func TestMalformedReportIsRefused(t *testing.T) {
 
 			changed := document()
 			change(changed)
-			if _, err := review.ParseReport(encode(t, changed), review.Questions()); refusalCode(err) != review.Malformed {
+			if _, err := review.ParseReport(encode(t, changed), usualQuestions()); refusalCode(err) != review.Malformed {
 				t.Errorf("error = %v, want malformed", err)
 			}
 		})
@@ -131,11 +131,11 @@ func TestMalformedReportIsRefused(t *testing.T) {
 		"trailing text":  string(encode(t, document())) + "{}",
 		"repeated field": strings.Replace(string(encode(t, document())), `"risk":"low"`, `"risk":"high","risk":"low"`, 1),
 	} {
-		if _, err := review.ParseReport([]byte(text), review.Questions()); refusalCode(err) != review.Malformed {
+		if _, err := review.ParseReport([]byte(text), usualQuestions()); refusalCode(err) != review.Malformed {
 			t.Errorf("%s: error = %v, want malformed", name, err)
 		}
 	}
-	if _, err := review.ParseReport(make([]byte, review.MaxReportBytes+1), review.Questions()); refusalCode(err) != review.TooLarge {
+	if _, err := review.ParseReport(make([]byte, review.MaxReportBytes+1), usualQuestions()); refusalCode(err) != review.TooLarge {
 		t.Errorf("error = %v, want too large", err)
 	}
 }
@@ -144,7 +144,7 @@ func TestMergeNeedsEveryQuestionAnsweredWithSources(t *testing.T) {
 	t.Parallel()
 
 	good := claims("https://example.com/notes")
-	for _, question := range review.Questions() {
+	for _, question := range usualQuestions() {
 		against := map[review.Question]string{review.ShouldExist: "no"}[question]
 		if against == "" {
 			against = "yes"
@@ -160,12 +160,12 @@ func TestMergeNeedsEveryQuestionAnsweredWithSources(t *testing.T) {
 		for name, reply := range refusals {
 			changed := document()
 			answersOf(changed)[string(question)] = reply
-			_, err := review.ParseReport(encode(t, changed), review.Questions())
+			_, err := review.ParseReport(encode(t, changed), usualQuestions())
 			if refusalCode(err) != review.UnsupportedMerge || !strings.Contains(err.Error(), string(question)) {
 				t.Errorf("%s, %s: error = %v, want an unsupported merge", question, name, err)
 			}
 			changed["recommendation"] = "hold"
-			if _, err := review.ParseReport(encode(t, changed), review.Questions()); err != nil {
+			if _, err := review.ParseReport(encode(t, changed), usualQuestions()); err != nil {
 				t.Errorf("%s, %s: a hold was refused: %v", question, name, err)
 			}
 		}
@@ -178,7 +178,7 @@ func TestClaimsWithoutASourceBecomeUnchecked(t *testing.T) {
 	held := document()
 	held["recommendation"], held["summary"], held["unchecked"] = "hold", "Two\nlines\u202e\u0000", []string{"did not start it"}
 	answersOf(held)["migrations"] = answer("no", claims("the changelog", "http://example.com"))
-	report, err := review.ParseReport(encode(t, held), review.Questions())
+	report, err := review.ParseReport(encode(t, held), usualQuestions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +239,9 @@ func TestSchemaNamesTheSameFields(t *testing.T) {
 	}{"verdict": {schema, document()}, "answers": {answers, answersOf(document())}} {
 		fields := slices.Sorted(maps.Keys(pair.document))
 		required := name == "answers" || slices.Equal(slices.Sorted(slices.Values(pair.schema.Required)), fields)
+		if name == "answers" {
+			fields = slices.Sorted(slices.Values(append(fields, string(review.UnreadChanges))))
+		}
 		if !required || !slices.Equal(slices.Sorted(maps.Keys(pair.schema.Properties)), fields) {
 			t.Errorf("%s: the schema lists %v, the parser needs %v", name, pair.schema.Required, fields)
 		}
@@ -258,7 +261,7 @@ func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
 	} {
 		changed := document()
 		answersOf(changed)["migrations"] = answer("no", claims(source))
-		report, err := review.ParseReport(encode(t, changed), review.Questions())
+		report, err := review.ParseReport(encode(t, changed), usualQuestions())
 		if err != nil || len(report.Answers[review.Migrations].Claims[0].Sources) != 1 || report.Answers[review.Migrations].Claims[0].Sources[0] != want {
 			t.Errorf("%q: %+v, %v", source, report.Answers[review.Migrations].Claims, err)
 		}
@@ -267,7 +270,7 @@ func TestASourceWithTheSpaceThatPeepholeAddedIsRestored(t *testing.T) {
 		changed := document()
 		changed["recommendation"] = "hold"
 		answersOf(changed)["migrations"] = answer("no", claims(source))
-		report, err := review.ParseReport(encode(t, changed), review.Questions())
+		report, err := review.ParseReport(encode(t, changed), usualQuestions())
 		if err != nil || len(report.Answers[review.Migrations].Claims[0].Sources) != 0 {
 			t.Errorf("%q must stay refused: %+v, %v", source, report.Answers[review.Migrations].Claims, err)
 		}

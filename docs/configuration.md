@@ -281,6 +281,7 @@ rules:
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
 | `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. It applies to every bot, so with several enter the longest wait: with a shorter one, updates of the slower bot can be held for good. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
+| `reviewers_judge_unread_changes` | Optional, off by default. Repositories in which a reviewer decides about changes that no check covers and updates that no rule allows, in place of a person, see [below](#changes-that-no-check-covers). Example: `[{repository: acme/shop, deploys_nothing: true}]`. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module, action, tool version or package changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.
@@ -308,6 +309,25 @@ Rules can only allow updates of container images pinned by tag and digest, of Go
 - `kinds`: `digest`, `patch`, `minor`, `major`. While the major version is 0, a new minor version counts as `major`. So does a Go module version without a tag. A patch release of an image whose suffix has a number that rises with it, such as `1.2.3-alpine3.22` to `1.2.4-alpine3.23` or `1.2.3-ls43` to `1.2.4-ls50`, counts as `minor`, unless that number is a build revision such as `-r5`; see [is it newer](architecture.md#is-it-newer).
 - Image names are compared in one spelling: `postgres`, `library/postgres` and `docker.io/library/postgres` are the same image. This applies to `rules`, `never_approve_packages` and advisories.
 - In patterns, `*` stays within one path segment and `**` spans any number. A pattern that ends in a plain name also covers everything below it.
+
+### Changes that no check covers
+
+Code can judge only what it has a check for. Everything else, such as a `package-lock.json` or a `pyproject.toml`, goes to a person. In a repository under `reviewers_judge_unread_changes` it goes to a reviewer instead:
+
+```yaml
+reviewers_judge_unread_changes:
+  - {repository: acme/shop}
+  - {repository: acme/scripts, deploys_nothing: true}
+```
+
+- The reviewer gets one more question, `unread_changes`: does anything speak against merging this pull request? It is shown every changed line, the reasons why code could not judge the change, the hosts of addresses that are new in it, and the text of the bot, which usually holds the release notes.
+- This settles the reasons `package-file`, `unexpected-change`, `no-update`, `workflow-change`, `not-allowed`, `unknown-kind` and `title-mismatch`. So a rule does not limit such a repository any more: list what must stay with a person under `never_approve_paths`, which also covers the old path of a renamed file. `never_approve_packages` only knows the updates that code recognised, so it does not stop a package in a file that code cannot read. Every other reason holds as before, and an objection of the reviewer too.
+- Release notes that code did not find, and lines of the repository that were too many to show, do not send an update to a person here either, also one that a rule allows. The reviewer is told what is missing in every question, and decides with the text of the bot.
+- The soak is the longest of your rules. For what code could not read, it counts from the last push to the pull request.
+- **Code does not check where such a release comes from or whether it has known vulnerabilities.** List a repository only if its tests and the reviewer are enough for you.
+- `deploys_nothing: true` says that no running program comes from the repository. It works for all of it like [the same key of a rule](#the-policy-file).
+- The merger has its own list of what it merges, and needs these paths too.
+- A change with more than 84 KiB of changed lines still goes to a person, because the reviewer could not see all of it.
 
 ### Release sources
 

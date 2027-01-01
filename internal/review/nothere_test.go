@@ -72,7 +72,7 @@ func TestAMigrationThatDoesNotApplyNeedsALineOfTheRepository(t *testing.T) {
 func TestOnlyAMigrationCanBeElsewhere(t *testing.T) {
 	t.Parallel()
 
-	for _, question := range review.Questions() {
+	for _, question := range usualQuestions() {
 		changed := document()
 		answersOf(changed)[string(question)] = answer("not-here", claims(noteAddress, "deploy/web.yaml:20"))
 		_, err := usesPostgres(t).Receive(encode(t, changed))

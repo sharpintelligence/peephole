@@ -80,6 +80,8 @@ Report vulnerabilities privately per [SECURITY.md](SECURITY.md). Contributions a
 
 A release tag publishes three images for linux/amd64 and linux/arm64: `ghcr.io/sharpintelligence/peephole`, `ghcr.io/sharpintelligence/peephole-render-worker` (helm and kustomize) and `ghcr.io/sharpintelligence/peephole-scan-worker` (Syft and Grype). Each has an SBOM and a build provenance attestation per platform, and a cosign signature. The release notes list the digest of every image, and the commands below are repeated there.
 
+CI also publishes the three images for every commit on `main`, tagged with the full commit SHA. An install that follows `main` uses these. They have no SBOM, attestation or signature. The job that publishes runs only on `main`, so no pull request gets a token that can write packages.
+
 ## Verifying a release image
 
 ```sh

@@ -43,6 +43,7 @@ var (
 	anyWord       = regexp.MustCompile(`[\pL\pN_]+`)
 	nameLike      = regexp.MustCompile(`[\pL\pN_@./+-]+`)
 	versionPrefix = regexp.MustCompile(`^v([0-9])`)
+	statedReply   = regexp.MustCompile(`"answer"\s*:\s*"([^"]*)"`)
 	abbreviations = []string{"e.g", "i.e", "a.k.a", "and/or", "either/or", "yes/no", "n/a", "w/o"}
 )
 
@@ -59,7 +60,8 @@ type Brief struct {
 	mentions     []Mention
 }
 
-// RefusedAnswer says why an answer does not count, and what it replied.
+// RefusedAnswer says why an answer does not count, and what it replied, or
+// nothing if that is not one of the replies to the question.
 type RefusedAnswer struct {
 	Problem string
 	Reply   Reply
@@ -207,20 +209,23 @@ func (b Brief) Schema() ([]byte, error) {
 func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 	var answer Answer
 	if err := json.Unmarshal(data, &answer, json.RejectUnknownMembers(true)); err != nil {
-		return Answer{}, &RefusedAnswer{Problem: "it is not the JSON object that was asked for"}
+		return Answer{}, &RefusedAnswer{Problem: "it is not the JSON object that was asked for", Reply: b.stated(data)}
 	}
 	refuse := func(problem string) (Answer, *RefusedAnswer) {
 		return Answer{}, &RefusedAnswer{Problem: problem, Reply: answer.Reply}
 	}
 	if !slices.Contains(b.Question.replies(), answer.Reply) {
-		return refuse("it has an answer that this question does not have")
+		return Answer{}, &RefusedAnswer{Problem: "it has an answer that this question does not have"}
+	}
+	allows := answer.Reply == b.Question.AllowsMerge() || answer.Reply == NotHere
+	if !allows {
+		answer.Claims = readableClaims(answer.Claims)
 	}
 	if len(answer.Claims) > maxClaims || slices.ContainsFunc(answer.Claims, func(claim Claim) bool {
 		return safetext.Line(claim.Text, maxClaimLength) == "" || len([]rune(claim.Text)) > maxClaimLength || len(claim.Sources) > maxSources
 	}) {
 		return refuse("it has too many claims or sources, or a claim that is empty or too long")
 	}
-	allows := answer.Reply == b.Question.AllowsMerge() || answer.Reply == NotHere
 	kept := []Claim{}
 	for _, claim := range answer.Claims {
 		shown := slices.DeleteFunc(append([]string{}, claim.Sources...), func(source string) bool { return !b.shows(RestoreSource(source)) })
@@ -251,6 +256,38 @@ func (b Brief) Read(data []byte) (Answer, *RefusedAnswer) {
 		}
 	}
 	return answer, nil
+}
+
+// stated finds the reply in an answer that is not valid. One that speaks
+// against the update goes before any other.
+func (b Brief) stated(data []byte) Reply {
+	var found Reply
+	for _, match := range statedReply.FindAllSubmatch(data, -1) {
+		reply := Reply(match[1])
+		if reply == b.Question.SpeaksAgainst() {
+			return reply
+		}
+		if slices.Contains(b.Question.replies(), reply) {
+			found = reply
+		}
+	}
+	return found
+}
+
+// readableClaims drops empty claims and shortens what is too long.
+func readableClaims(claims []Claim) []Claim {
+	var readable []Claim
+	for _, claim := range claims {
+		if safetext.Line(claim.Text, maxClaimLength) == "" || len(readable) == maxClaims {
+			continue
+		}
+		if text := []rune(claim.Text); len(text) > maxClaimLength {
+			claim.Text = string(text[:maxClaimLength])
+		}
+		claim.Sources = claim.Sources[:min(len(claim.Sources), maxSources)]
+		readable = append(readable, claim)
+	}
+	return readable
 }
 
 // shows reports whether the prompt shows a source, or both ends of a range of lines.

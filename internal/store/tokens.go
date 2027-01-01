@@ -83,13 +83,21 @@ func (s *Store) CreateRunnerToken(ctx context.Context, name string) (Token, stri
 // refuses its name, which has a space. Revoking it works as for any other
 // runner: its approvals stop counting, and it gets a new number.
 func (s *Store) BuiltInRunner(ctx context.Context, name string) (int64, error) {
-	_, digest := newSecret(runnerTokenPrefix)
+	const find = `SELECT id FROM api_tokens WHERE name = $1 AND revoked_at IS NULL`
 	var id int64
-	err := s.write(ctx, func(transaction pgx.Tx) error {
+	err := s.pool.QueryRow(ctx, find, name).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("find built-in runner: %w", err)
+	}
+	_, digest := newSecret(runnerTokenPrefix)
+	err = s.write(ctx, func(transaction pgx.Tx) error {
 		if _, err := transaction.Exec(ctx, `INSERT INTO api_tokens (kind, name, digest) VALUES ('runner', $1, $2) ON CONFLICT (name) WHERE revoked_at IS NULL DO NOTHING`, name, digest); err != nil {
 			return err
 		}
-		return transaction.QueryRow(ctx, `SELECT id FROM api_tokens WHERE name = $1 AND revoked_at IS NULL`, name).Scan(&id)
+		return transaction.QueryRow(ctx, find, name).Scan(&id)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("find built-in runner: %w", err)

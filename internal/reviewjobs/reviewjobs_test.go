@@ -49,11 +49,12 @@ func (f *fakeJobs) List(context.Context) ([]jobs.Job, error) {
 func (f *fakeJobs) Get(_ context.Context, id string) (jobs.Job, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
-	index, err := strconv.Atoi(id)
-	if err != nil {
-		return jobs.Job{}, err
+	for _, job := range f.jobs {
+		if job.ID == id {
+			return job, nil
+		}
 	}
-	return f.jobs[index], nil
+	return jobs.Job{}, errors.New("no such job")
 }
 
 func (f *fakeJobs) Start(_ context.Context, request jobs.Request) (jobs.Job, error) {
@@ -69,7 +70,14 @@ func (f *fakeJobs) Start(_ context.Context, request jobs.Request) (jobs.Job, err
 }
 
 func (f *fakeJobs) Cancel(_ context.Context, id string) error {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
 	f.cancelled = append(f.cancelled, id)
+	for index := range f.jobs {
+		if f.jobs[index].ID == id {
+			f.jobs[index].State = jobs.Cancelled
+		}
+	}
 	return nil
 }
 
@@ -213,7 +221,13 @@ func TestAnAnswerThatDoesNotCountIsAskedForOnceMore(t *testing.T) {
 	}{
 		"better":        {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, allow, true},
 		"still no good": {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, false},
-		"contradictory": {func(_ string, j *jobs.Job) { answered(j, "maybe", fine) }, allow, false},
+		"not an answer": {func(_ string, j *jobs.Job) { answered(j, "maybe", fine) }, allow, true},
+		"unreadable":    {func(_ string, j *jobs.Job) { j.State, j.Result = jobs.Succeeded, []byte(`"sorry"`) }, allow, true},
+		"an unreadable objection": {func(q string, j *jobs.Job) {
+			reply := string(review.Question(q).SpeaksAgainst())
+			j.State, j.Result = jobs.Succeeded, []byte(`{"answer": "`+reply+`", "claims": "none"}`)
+		}, allow, false},
+		"then unknown": {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, func(_ string, j *jobs.Job) { answered(j, string(review.Unknown), fine) }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -259,6 +273,72 @@ func TestJobsNobodyWaitsForAreCancelled(t *testing.T) {
 	b.once()
 	if len(b.jobs.cancelled) != 4 {
 		t.Errorf("cancelled = %v", b.jobs.cancelled)
+	}
+	if _, err := b.pool.Exec(t.Context(), `UPDATE reviews SET offered = true`); err != nil {
+		t.Fatal(err)
+	}
+	b.once()
+	if len(b.jobs.requests) != 8 {
+		t.Fatalf("%d jobs after the review was offered again", len(b.jobs.requests))
+	}
+	b.jobs.jobs = append(b.jobs.jobs[:4], b.jobs.jobs[5:]...)
+	b.jobs.finish(allow)
+	b.once()
+	if verdict := b.verdict(); verdict == nil || verdict.Recommendation != review.Approve {
+		t.Errorf("verdict = %+v", verdict)
+	}
+}
+
+type failingStore struct {
+	*store.Store
+	failures int
+}
+
+func (f *failingStore) SubmitVerdict(ctx context.Context, secret string, reviewID int64, report review.Report, live store.LiveHead, lifetime time.Duration) (store.Recorded, error) {
+	if f.failures > 0 {
+		f.failures--
+		return store.Recorded{}, errors.New("the database is away")
+	}
+	return f.Store.SubmitVerdict(ctx, secret, reviewID, report, live, lifetime)
+}
+
+func TestAnObjectionOutlivesAVerdictThatCouldNotBeStored(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.desk.Store = &failingStore{Store: b.database, failures: 1}
+	b.once()
+	b.jobs.finish(func(question string, job *jobs.Job) {
+		answered(job, string(review.Question(question).SpeaksAgainst()), " ")
+	})
+	b.once()
+	if b.verdict() != nil {
+		t.Fatal("the verdict was stored")
+	}
+	storetest.ExpireClaims(t, b.pool)
+	b.now = b.now.Add(16 * time.Minute)
+	for range 2 {
+		b.once()
+		b.jobs.finish(allow)
+	}
+	if verdict := b.verdict(); verdict == nil || verdict.Recommendation != review.Hold {
+		t.Errorf("verdict = %+v", verdict)
+	}
+}
+
+func TestTheBuiltInRunnerUsesUpNoNumbers(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	for range 5 {
+		b.once()
+	}
+	runner, err := b.database.BuiltInRunner(t.Context(), reviewjobs.RunnerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, _, err := b.database.CreateRunnerToken(t.Context(), "next"); err != nil || token.ID != runner+1 {
+		t.Errorf("token = %+v after runner %d, %v", token, runner, err)
 	}
 }
 

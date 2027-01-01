@@ -36,7 +36,7 @@ An agent gets the text of one question and can reach nothing but its model. It a
 - "unknown" holds the update as well.
 - A job that fails, runs out of time or gives no answer that counts is no verdict, because a hold is final for its commit. Unless another question speaks against the update, peephole tries again after 15 minutes, then after 30, up to `reviews.max_attempts`, and then after a day.
 
-Waiting for a free place in the service is not a failure. At most `reviews.claims_per_runner` reviews are worked on at once. Jobs are cancelled when the pull request moves or closes. A question of more than about 99 KB is not handed out and waits for a runner; the log says so.
+Waiting for a free place in the service is not a failure. At most `reviews.claims_per_runner` reviews are worked on at once. Jobs are cancelled when the pull request moves or closes. A question of more than about 99 KB is not handed out. It counts as an attempt without a verdict and waits for another runner; the log says so.
 
 The verdicts stand under the runner `agent jobs` in `token list`. Revoking it ends its approvals, as for every runner, and the updates are reviewed again. Other runners can work beside it.
 
@@ -271,7 +271,7 @@ Lines with a name or the word are shown whole, whatever their length. A line aro
 Two things are divided into parts when they do not fit one prompt (48 KiB):
 
 - <a id="long-release-notes"></a>**Long release notes**, by whole releases. The new lines of a changelog file are never divided. Every part has the questions about release notes. `companion_pins` is asked only with the first.
-- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 96 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before. A part that begins in the middle of a section repeats its heading and those of a higher level above it. If there is no room for all of them, the highest are left out first and `more` says so.
+- **Paragraphs of the repository** in which the name of an update or a word of it stands. These parts come last and ask only `should_exist`: does anything there speak against the update, or ask for something before, with or after it? They have up to 92 KiB of paragraphs each, and neither `mentions` nor release notes. Every line of `mentions` is in the parts before. A part that begins in the middle of a section repeats its heading and those of a higher level above it. If there is no room for all of them, the highest are left out first and `more` says so.
 
 Each part is a review of its own for the runner: it claims the same review again and gets a bundle with the next part, a new token and its questions. `part` and `parts` say where a bundle stands, and so does the prompt. `parts_left` in the receipt is how many parts still need a verdict.
 

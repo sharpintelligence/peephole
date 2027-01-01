@@ -34,9 +34,11 @@ const (
 	keyPrefix     = "review-"
 	digestInKey   = 16
 	tries         = 2
+	replacements  = 5
 
 	recorded = "recorded"
 	fault    = "fault"
+	failed   = "error"
 )
 
 var errMoved = errors.New("the review is no longer about what was asked")
@@ -155,6 +157,7 @@ func (d *Desk) Once(ctx context.Context) error {
 		})
 		if err != nil {
 			keep[offer.ID] = true
+			d.results.Increment(failed)
 			d.Logger.WarnContext(ctx, "review by jobs not moved on", "review", offer.ID, "repository", offer.Subject.Repository, "number", offer.Subject.Number, "error", err)
 		}
 		if occupies {
@@ -194,7 +197,9 @@ func (d *Desk) advance(ctx context.Context, current *round, offer review.Offer) 
 	briefs := bundle.Briefs()
 	for _, brief := range briefs {
 		if size := len(brief.Task(nil)); size > jobs.MaxTaskBytes-review.MaxRefusalBytes {
-			return false, fmt.Errorf("the question %s has %d bytes, which is too much for one task, so another runner has to review this", brief.Question, size)
+			d.results.Increment(fault)
+			return false, errors.Join(fmt.Errorf("the question %s has %d bytes, which is too much for one task, so another runner has to review this", brief.Question, size),
+				d.countAttempt(ctx, current.runner, offer.ID))
 		}
 	}
 	outcomes := map[review.Question]review.Outcome{}
@@ -220,12 +225,16 @@ func (d *Desk) advance(ctx context.Context, current *round, offer review.Offer) 
 
 // ask looks for the answer to one question and has it asked if there is none
 // yet. An answer that does not count is asked for once more, with the reason.
+// An objection from an earlier attempt still holds, because that attempt may
+// have ended before its verdict was recorded.
 func (d *Desk) ask(ctx context.Context, current *round, offer review.Offer, brief review.Brief) (outcome review.Outcome, settled bool, err error) {
+	attempt := fmt.Sprintf("%s%d-%d-%d-%s-%s-", keyPrefix, offer.ID, current.runner, offer.Attempts, lastAttempt(offer), brief.Digest()[:digestInKey])
+	if outcome.Answer, settled, err = d.objection(ctx, current, offer, brief, attempt); err != nil || settled {
+		return outcome, settled, err
+	}
 	var refused *review.RefusedAnswer
 	for try := 1; try <= tries; try++ {
-		key := fmt.Sprintf("%s%d-%d-%d-%s-%s-%d", keyPrefix, offer.ID, current.runner, offer.Attempts, lastAttempt(offer), brief.Digest()[:digestInKey], try)
-		current.wanted[key] = true
-		job, known := current.known[key]
+		key, job, known := current.find(attempt + strconv.Itoa(try))
 		if !known {
 			return outcome, false, d.start(ctx, current, offer, brief, key, refused)
 		}
@@ -244,8 +253,8 @@ func (d *Desk) ask(ctx context.Context, current *round, offer review.Offer, brie
 		case problem != nil:
 			outcome.Discarded = append(outcome.Discarded, fmt.Sprintf("%s: %s", problem.Problem, job.Result))
 			refused = problem
-		case refused != nil && refused.Reply != answer.Reply && !objects && answer.Reply != review.Unknown:
-			outcome.Fault = "an answer that did not count said something else than the one that lets the update pass"
+		case refused != nil && refused.Reply != "" && refused.Reply != answer.Reply && !objects:
+			outcome.Fault = "an answer that did not count said something else than the one after it"
 			return outcome, true, nil
 		default:
 			outcome.Answer = answer
@@ -254,6 +263,42 @@ func (d *Desk) ask(ctx context.Context, current *round, offer review.Offer, brie
 	}
 	outcome.Fault = "no answer counted, the last because " + refused.Problem
 	return outcome, true, nil
+}
+
+// find returns the job for a question. One that was cancelled, as when its
+// review was withdrawn for a while, is replaced by another.
+func (r *round) find(first string) (key string, job jobs.Job, known bool) {
+	for number := range replacements {
+		key = first
+		if number > 0 {
+			key = fmt.Sprintf("%s-%d", first, number)
+		}
+		r.wanted[key] = true
+		if job, known = r.known[key]; !known || job.State != jobs.Cancelled {
+			break
+		}
+	}
+	return key, job, known
+}
+
+// objection looks for a job that spoke against the update when it was asked the
+// same in another attempt, or before it was cancelled.
+func (d *Desk) objection(ctx context.Context, current *round, offer review.Offer, brief review.Brief, attempt string) (review.Answer, bool, error) {
+	ofReview, question := fmt.Sprintf("%s%d-", keyPrefix, offer.ID), "-"+brief.Digest()[:digestInKey]+"-"
+	for key, job := range current.known {
+		same := strings.HasPrefix(key, ofReview) && strings.Contains(key, question)
+		if !same || !job.State.Ended() || strings.HasPrefix(key, attempt) && job.State != jobs.Cancelled {
+			continue
+		}
+		job, err := d.Jobs.Get(ctx, job.ID)
+		if err != nil {
+			return review.Answer{}, false, err
+		}
+		if answer, problem := brief.Read(job.Result); problem == nil && answer.Reply == brief.Question.SpeaksAgainst() {
+			return answer, true, nil
+		}
+	}
+	return review.Answer{}, false, nil
 }
 
 // countAttempt leaves a claim that has expired, so that the attempt counts like

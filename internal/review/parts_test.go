@@ -631,3 +631,25 @@ func TestAHeadingWithoutRoomIsMarked(t *testing.T) {
 		t.Errorf("the last part has %d lines", len(shown))
 	}
 }
+
+func TestAFullPartFitsIntoATask(t *testing.T) {
+	t.Parallel()
+
+	lines := make([]review.Mention, 8000)
+	for index := range lines {
+		lines[index] = review.Mention{Path: "docs/web.md", Line: 2*index + 1, Text: "web is used here"}
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	largest := 0
+	for _, bundle := range bundles {
+		for _, brief := range bundle.Briefs() {
+			largest = max(largest, len(brief.Task(nil)))
+		}
+	}
+	if limit := 100<<10 - review.MaxRefusalBytes; len(bundles) < 3 || largest > limit {
+		t.Errorf("%d parts, the largest task has %d bytes, want at most %d", len(bundles), largest, limit)
+	}
+}

@@ -803,7 +803,7 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
 | `peephole_reviews_without_verdict` | Updates in a `repository` that wait for a verdict although runners [claimed their review again and again](runners.md#claims-without-a-verdict). Alert when this is above 0. |
 | `peephole_verdicts_total` | Verdicts submitted by runners by `result`: `recorded` or the code of the refusal |
-| `peephole_review_jobs_total` | Reviews by a [job service](runners.md#reviews-by-a-job-service) by `result`: `recorded`, or `fault` if no verdict came of it. Only with `reviews.jobs`. |
+| `peephole_review_jobs_total` | Reviews by a [job service](runners.md#reviews-by-a-job-service) by `result`: `recorded`, `fault` if no verdict came of it, or `error` each time a review could not be moved on. Only with `reviews.jobs`. |
 | `peephole_image_scans_total` | Answers of scan workers by `result` |
 | `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_fixes_waiting` | [Fixes](fixes.md) that wait to be proposed, closed or marked. Only with fixes on. They are worked off one at a time, so it rises with each poll and falls to 0 again. Alert when it stays above 0 for hours. |

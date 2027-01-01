@@ -24,10 +24,10 @@ const (
 	BundleVersion = 1
 	// QuestionsVersion identifies the wording of the prompts. It is raised with
 	// every change of it, because a replay compares results that have the same.
-	QuestionsVersion = 14
+	QuestionsVersion = 15
 
 	promptSectionLimit = 48 << 10
-	paragraphsLimit    = 2 * promptSectionLimit
+	paragraphsLimit    = 92 << 10
 	maxParts           = 10
 	maxNoteParts       = 4
 	moreAbove          = "[more lines stand directly above and are not shown]\n"

@@ -8,7 +8,7 @@ import (
 	"github.com/sharpintelligence/peephole/internal/review"
 )
 
-const newHosts = "ATTENTION: the new lines have addresses at hosts that no old or unchanged line of the diff has, so find out what each is there for: "
+const newHosts = "hosts of addresses in the new lines that no old or unchanged line of the diff has: "
 
 var hostInText = regexp.MustCompile(`(?i)\b(?:https?|ssh|git|oci|ftp)(?:\+[a-z]+)?://(?:[^\s/"'<>@]*@)?([a-z0-9.-]+)`)
 

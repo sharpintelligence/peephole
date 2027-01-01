@@ -351,12 +351,14 @@ func fileProblems(name, oldVersion string, old []File, newVersion string, next [
 }
 
 // tagsOf returns what follows the name and the version in the file name of
-// each wheel, such as cp313-cp313-win_amd64.whl.
+// each wheel, such as cp313-cp313-win_amd64.whl, in one order.
 func tagsOf(name, release string, files []File) (tags, problems []string) {
 	urls := map[string]bool{}
 	for _, file := range files {
 		named := file.URL[strings.LastIndexByte(file.URL, '/')+1:]
-		switch found, isWheel := afterNameAndVersion(named, name, release); {
+		found, isWheel := afterNameAndVersion(named, name, release)
+		found = inOneOrder(found)
+		switch {
 		case file.URL == "":
 			problems = append(problems, "a file is not written as uv writes a file of pypi.org")
 		case urls[file.URL]:
@@ -372,6 +374,23 @@ func tagsOf(name, release string, files []File) (tags, problems []string) {
 		urls[file.URL] = true
 	}
 	return tags, problems
+}
+
+// inOneOrder sorts the tags between the dots of each part of a wheel's name. A
+// wheel fits if any combination of them does, so their order says nothing, and
+// publishers' tools write it differently.
+func inOneOrder(tags string) string {
+	tags, isWheel := strings.CutSuffix(tags, wheelSuffix)
+	if !isWheel {
+		return tags
+	}
+	parts := strings.Split(tags, versionSeparator)
+	for index, part := range parts {
+		alternatives := strings.Split(part, ".")
+		slices.Sort(alternatives)
+		parts[index] = strings.Join(alternatives, ".")
+	}
+	return strings.Join(parts, versionSeparator) + wheelSuffix
 }
 
 // afterNameAndVersion returns what follows the name of a package, a hyphen,

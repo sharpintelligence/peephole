@@ -565,3 +565,40 @@ func TestEveryByteCounts(t *testing.T) {
 		})
 	}
 }
+
+func TestTheOrderOfWheelTagsSaysNothing(t *testing.T) {
+	t.Parallel()
+
+	const tags = "cp39-abi3-win_amd64.whl"
+	for name, test := range map[string]struct{ had, has, problem string }{
+		"platforms in another order":    {had: "cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", has: "cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"},
+		"interpreters in another order": {had: "py2.py3-none-any.whl", has: "py3.py2-none-any.whl"},
+		"one platform fewer": {
+			had: "cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", has: "cp39-abi3-manylinux_2_17_x86_64.whl",
+			problem: "the old version has a wheel for cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64 and the new block names none",
+		},
+		"another platform": {
+			had: "cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", has: "cp39-abi3-manylinux2014_x86_64.manylinux_2_28_x86_64.whl",
+			problem: "the old version has a wheel for cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64 and the new block names none",
+		},
+		"interpreter and platform exchanged": {had: "a.b-none-c.whl", has: "c-none-a.b.whl", problem: "the old version has a wheel for a.b-none-c and the new block names none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			before, after := lockOf(t, attacked, oldLocked...), lockOf(t, attacked, moving(fast+" 1.1.0")...)
+			before = swap(t, before, "acme_example_fast-1.0.0-"+tags, "acme_example_fast-1.0.0-"+test.had)
+			after = swap(t, after, "acme_example_fast-1.1.0-"+tags, "acme_example_fast-1.1.0-"+test.has)
+			result := uvlock.Compare([]byte(before), []byte(after))
+			if test.problem == "" {
+				if len(result.Problems) > 0 || !slices.Equal(summary(result), []string{"fast 1.0.0->1.1.0 direct"}) {
+					t.Errorf("result = %+v, want fast to move", result)
+				}
+				return
+			}
+			if !strings.Contains(strings.Join(result.Problems, "\n"), test.problem) || len(result.Moved) > 0 {
+				t.Errorf("result = %+v, want the problem %q", result, test.problem)
+			}
+		})
+	}
+}

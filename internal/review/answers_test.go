@@ -160,6 +160,13 @@ func TestTheVerdictFollowsFromTheAnswers(t *testing.T) {
 		})
 	}
 	outcomes := allFine()
+	refused := outcomes[review.BreakingChanges]
+	refused.Discarded = []string{"a claim has a source that is not shown: " + strings.Repeat("long ", 400)}
+	outcomes[review.BreakingChanges] = refused
+	if report, err := askedBundle(t).Conclude("pi", outcomes); err != nil || report.Recommendation != review.Approve || !strings.Contains(strings.Join(report.Unchecked, " "), "breaking_changes: an answer did not count: a claim has a source") {
+		t.Errorf("after a long answer that did not count: %+v, %v", report, err)
+	}
+	outcomes = allFine()
 	delete(outcomes, review.CompanionPins)
 	if _, err := askedBundle(t).Conclude("pi", outcomes); !errors.Is(err, review.ErrNoVerdict) {
 		t.Errorf("a question that was not asked: %v", err)

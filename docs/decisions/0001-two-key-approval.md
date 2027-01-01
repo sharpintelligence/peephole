@@ -1,7 +1,7 @@
 # 0001: Two independent keys approve a merge
 
 - Status: Accepted
-- Date: 2026-12-20
+- Date: 2026-12-31
 
 ## Context
 
@@ -26,7 +26,7 @@ Code checks are: the soak period has passed, no known advisory or bad-release si
 1. **Code checks carry the decision, and a reviewer verdict is required as well** before peephole asks for a merge. Whatever code can establish is a check, not a question for the reviewer. A verdict can hold a pull request and never overrides a failed check. A reviewer can raise the risk of an update and never lower it.
 2. **Absence is refusal.** A missing, stale, malformed or unsourced input means no approval. An update that no rule allows goes to a person.
 3. **An approval names one change.** It is bound to the exact head SHA and the base branch, and it expires. A push or a new base branch voids the approval, the pending review and the review's token. Every fact that can change is read again immediately before the merge is requested, and the merger gives the forge the same head SHA to merge, so a head that moves in between is refused.
-4. **Only the configured update bot's work qualifies.** The pull request and every commit on its branch must come from it, established by what the forge verifies. The author field of a commit can be written by anyone and proves nothing.
+4. **Only a configured update bot's work qualifies.** The pull request and every commit on its branch must come from the same one, established by what the forge verifies. The author field of a commit can be written by anyone and proves nothing.
 5. **What the checks cannot judge yet goes to a person.** Today that includes most changes to CI workflows, encrypted secrets and most package lock files. No kind of change is excluded for good: a kind becomes approvable once a check exists that would catch its known failures. What is approvable is compiled in as a list of what is known to be safe, so an unknown kind is never approved by default.
    peephole and the merger are held to the same rules as everything else. The released version that is running judges its own update, with its own rules and configuration, never those of the candidate. The merger then deploys it behind health checks and rolls it back if they fail.
 6. **Reviewers plug in through a runner interface.** A runner lists pending reviews, claims one and submits a verdict. Its credential allows nothing else. Each claim issues a one-time token, bound to one review and one head SHA, with an expiry. Pull request comments are never read as verdicts. Text a reviewer writes is escaped and limited in length before it reaches a comment or a commit message.

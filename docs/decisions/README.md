@@ -6,7 +6,7 @@ Architecture decision records (ADRs): one decision each that is expensive to rev
 
 | ADR | Title | Status | Date |
 | --- | --- | --- | --- |
-| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-20 |
+| [0001](0001-two-key-approval.md) | Two independent keys approve a merge | Accepted | 2026-12-31 |
 | [0002](0002-fixes-on-own-branches.md) | Fixes go on peephole's own branches, with a credential of their own | Accepted | 2026-12-28 |
 | [0003](0003-sigstore-for-checksum-files.md) | Checksum files are trusted through Sigstore bundles, verified with sigstore-go | Accepted | 2026-12-25 |
 | [0004](0004-a-pushed-pin-dates-its-digest.md) | What can start the soak of a pinned digest or of the pinned commit of an action | Accepted | 2026-12-28 |

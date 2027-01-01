@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,6 +88,8 @@ type Options struct {
 type Desk struct {
 	Options
 	results *metrics.Metric
+	// silent are ended jobs of earlier attempts that were read and do not object.
+	silent map[string]bool
 }
 
 // New returns a Desk.
@@ -94,7 +97,7 @@ func New(options Options) *Desk {
 	if options.Tick == 0 {
 		options.Tick = defaultTick
 	}
-	return &Desk{Options: options, results: options.Metrics.NewCounter("peephole_review_jobs_total", "Reviews by agent jobs by result.", "result")}
+	return &Desk{Options: options, silent: map[string]bool{}, results: options.Metrics.NewCounter("peephole_review_jobs_total", "Reviews by agent jobs by result.", "result")}
 }
 
 // Run works until ctx ends.
@@ -137,8 +140,12 @@ func (d *Desk) Once(ctx context.Context) error {
 	}
 	listed, err := d.Jobs.List(ctx)
 	if err != nil {
+		d.results.Increment(failed)
 		return err
 	}
+	maps.DeleteFunc(d.silent, func(id string, _ bool) bool {
+		return !slices.ContainsFunc(listed, func(job jobs.Job) bool { return job.ID == id })
+	})
 	current := &round{runner: runner, known: map[string]jobs.Job{}, wanted: map[string]bool{}}
 	for _, job := range listed {
 		current.known[job.Key] = job
@@ -157,7 +164,9 @@ func (d *Desk) Once(ctx context.Context) error {
 		})
 		if err != nil {
 			keep[offer.ID] = true
-			d.results.Increment(failed)
+			if !errors.Is(err, review.ErrNoVerdict) {
+				d.results.Increment(failed)
+			}
 			d.Logger.WarnContext(ctx, "review by jobs not moved on", "review", offer.ID, "repository", offer.Subject.Repository, "number", offer.Subject.Number, "error", err)
 		}
 		if occupies {
@@ -197,9 +206,7 @@ func (d *Desk) advance(ctx context.Context, current *round, offer review.Offer) 
 	briefs := bundle.Briefs()
 	for _, brief := range briefs {
 		if size := len(brief.Task(nil)); size > jobs.MaxTaskBytes-review.MaxRefusalBytes {
-			d.results.Increment(fault)
-			return false, errors.Join(fmt.Errorf("the question %s has %d bytes, which is too much for one task, so another runner has to review this", brief.Question, size),
-				d.countAttempt(ctx, current.runner, offer.ID))
+			return false, fmt.Errorf("the question %s has %d bytes, which is too much for one task, so another runner has to review this", brief.Question, size)
 		}
 	}
 	outcomes := map[review.Question]review.Outcome{}
@@ -287,7 +294,7 @@ func (d *Desk) objection(ctx context.Context, current *round, offer review.Offer
 	ofReview, question := fmt.Sprintf("%s%d-", keyPrefix, offer.ID), "-"+brief.Digest()[:digestInKey]+"-"
 	for key, job := range current.known {
 		same := strings.HasPrefix(key, ofReview) && strings.Contains(key, question)
-		if !same || !job.State.Ended() || strings.HasPrefix(key, attempt) && job.State != jobs.Cancelled {
+		if !same || d.silent[job.ID] || !job.State.Ended() || strings.HasPrefix(key, attempt) && job.State != jobs.Cancelled {
 			continue
 		}
 		job, err := d.Jobs.Get(ctx, job.ID)
@@ -297,6 +304,7 @@ func (d *Desk) objection(ctx context.Context, current *round, offer review.Offer
 		if answer, problem := brief.Read(job.Result); problem == nil && answer.Reply == brief.Question.SpeaksAgainst() {
 			return answer, true, nil
 		}
+		d.silent[job.ID] = true
 	}
 	return review.Answer{}, false, nil
 }

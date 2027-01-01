@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,11 +35,16 @@ type fakeJobs struct {
 	jobs      []jobs.Job
 	room      int
 	cancelled []string
+	reads     int
+	away      error
 }
 
 func (f *fakeJobs) List(context.Context) ([]jobs.Job, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	if f.away != nil {
+		return nil, f.away
+	}
 	listed := make([]jobs.Job, len(f.jobs))
 	for index, job := range f.jobs {
 		job.Result = nil
@@ -49,6 +56,7 @@ func (f *fakeJobs) List(context.Context) ([]jobs.Job, error) {
 func (f *fakeJobs) Get(_ context.Context, id string) (jobs.Job, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	f.reads++
 	for _, job := range f.jobs {
 		if job.ID == id {
 			return job, nil
@@ -134,6 +142,26 @@ func (b *bench) once() {
 	}
 }
 
+func TestAServiceThatIsAwayIsCounted(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t)
+	b.jobs.away = errors.New("connection refused")
+	if err := b.desk.Once(t.Context()); !errors.Is(err, b.jobs.away) {
+		t.Errorf("error = %v", err)
+	}
+	if text := b.metrics(); !strings.Contains(text, `{result="error"} 1`) {
+		t.Errorf("metrics = %s", text)
+	}
+}
+
+func (b *bench) metrics() string {
+	b.Helper()
+	recorder := httptest.NewRecorder()
+	b.desk.Metrics.ServeHTTP(recorder, httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/metrics", nil))
+	return recorder.Body.String()
+}
+
 func (b *bench) verdict() *review.Verdict {
 	b.Helper()
 	verdict, err := b.database.Verdict(b.Context(), storetest.Snapshot(7).Subject)
@@ -204,6 +232,14 @@ func TestAFailedJobIsNoVerdictAndRests(t *testing.T) {
 	b.once()
 	if len(b.jobs.requests) != 8 {
 		t.Fatalf("%d jobs after the rest", len(b.jobs.requests))
+	}
+	reads := b.jobs.reads
+	b.once()
+	if b.jobs.reads != reads {
+		t.Errorf("%d jobs of the earlier attempt were read again", b.jobs.reads-reads)
+	}
+	if text := b.metrics(); !strings.Contains(text, `{result="fault"} 1`) || strings.Contains(text, `{result="error"}`) {
+		t.Errorf("metrics = %s", text)
 	}
 	b.jobs.finish(allow)
 	b.once()

@@ -294,7 +294,7 @@ func (c *Controller) retire(ctx context.Context, job leftoverJob) {
 	defer cancel()
 	err := c.panics.Call(budget, fmt.Sprintf("retire fix %d of %s#%d", left.Number, left.Repository, left.Carried), func() error {
 		carried, err := c.options.GitHub.PullRequest(budget, left.Repository, left.Carried)
-		if errors.Is(err, github.ErrNotFound) || err == nil && (carried.Open || carried.ClosedAt == nil || carried.Author.ID != c.options.Policy.UpdateBot.ID) {
+		if errors.Is(err, github.ErrNotFound) || err == nil && (carried.Open || carried.ClosedAt == nil || !c.options.Policy.IsBot(carried.Author.ID)) {
 			c.options.Logger.InfoContext(budget, "fix left open, it carries no closed pull request of the update bot", described...)
 			return nil
 		}

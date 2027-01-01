@@ -261,12 +261,25 @@ func (e examination) conflict() []string {
 	return one(!*e.snapshot.Mergeable, "the branch conflicts with its base")
 }
 
+// isBot reports whether an account is the bot that opened the pull request. The
+// work of another bot on it is as foreign as that of anyone else.
 func (e examination) isBot(id int64) bool {
-	return id == e.policy.UpdateBot.ID
+	return id == e.snapshot.Author.ID && e.policy.IsBot(id)
+}
+
+func (e examination) botNames() string {
+	var names []string
+	for _, bot := range e.policy.Bots() {
+		if bot.ID == e.snapshot.Author.ID {
+			return bot.Login
+		}
+		names = append(names, bot.Login)
+	}
+	return strings.Join(names, " or ")
 }
 
 func (e examination) foreignAuthor() []string {
-	return one(!e.isBot(e.snapshot.Author.ID), "opened by %s, not by %s", e.snapshot.Author.Login, e.policy.UpdateBot.Login)
+	return one(!e.isBot(e.snapshot.Author.ID), "opened by %s, not by %s", e.snapshot.Author.Login, e.botNames())
 }
 
 func (e examination) foreignRepository() []string {
@@ -296,7 +309,7 @@ func (e examination) unverifiedCommit() []string {
 	var found []string
 	for _, commit := range e.snapshot.Commits {
 		if !commit.Verified || commit.Origin == facts.OriginNone || !e.isBot(commit.Author) {
-			found = append(found, fmt.Sprintf("commit %s is not verifiably from %s", commit.SHA, e.policy.UpdateBot.Login))
+			found = append(found, fmt.Sprintf("commit %s is not verifiably from %s", commit.SHA, e.botNames()))
 		}
 	}
 	if len(e.snapshot.Commits) == 0 {

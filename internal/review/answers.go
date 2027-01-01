@@ -58,6 +58,7 @@ type Brief struct {
 	material     string
 	shown        map[string]bool
 	mentions     []Mention
+	notes        []ReleaseNote
 }
 
 // RefusedAnswer says why an answer does not count, and what it replied, or
@@ -86,7 +87,7 @@ var ErrNoVerdict = errors.New("no verdict")
 func (b Bundle) Briefs() []Brief {
 	briefs := make([]Brief, len(b.Questions))
 	for index, prompt := range b.Questions {
-		brief := Brief{Question: prompt.Question, prompt: prompt.Text, shown: map[string]bool{}, mentions: b.Material.Mentions}
+		brief := Brief{Question: prompt.Question, prompt: prompt.Text, shown: map[string]bool{}, mentions: b.Material.Mentions, notes: b.Material.ReleaseNotes}
 		places := brief.readSections()
 		for _, source := range b.Material.sources() {
 			if places[readable(source)] {

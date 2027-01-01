@@ -7,7 +7,7 @@ BEGIN UNTRUSTED {{.Fence}}
 END UNTRUSTED {{.Fence}}
 
 Look for:
-- a changed line that does not belong to the update that the title names. In a lock file, other packages that the updated one needs can move with it, and their addresses and hashes change too. That is normal. A package from another registry or address than before is not.
+- a changed line that does not belong to the update that the title names. In a lock file, other packages that the updated one needs can move with it, and their addresses and hashes change too. That is normal. A package from another registry or address than before is not. An unfamiliar name alone is no reason to object, because projects are renamed and replaced, and you may not know the latest ones.
 - a removal, a changed default, a new requirement or a manual step in the release notes that concerns how this repository uses what is updated.
 - a part that was left behind, such as a manifest and a lock file that name different versions.
 - a release that is withdrawn, a pre-release, or a lower version than before.

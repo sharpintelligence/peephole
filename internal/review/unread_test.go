@@ -18,7 +18,7 @@ func unreadMaterial() review.Material {
 	return review.Material{
 		Unread:       []string{"uv.lock: no check covers this change yet"},
 		Diff:         []review.FileDiff{{Path: "uv.lock", Patch: "@@ -10,3 +10,3 @@ [[package]]\n name = \"httpx\"\n-version = \"0.28.1\"\n+version = \"0.29.0\"\n source = { registry = \"https://pypi.org/simple\" }\n\\ No newline at end of file"}},
-		ReleaseNotes: []review.ReleaseNote{{Package: "what the bot wrote", URL: "https://github.com/acme/shop/pull/7", Text: "httpx 0.29.0 drops Python 3.8."}},
+		ReleaseNotes: []review.ReleaseNote{{Package: "what the bot wrote", URL: "https://github.com/acme/shop/pull/7", Text: "httpx 0.29.0 drops Python 3.8. See [the notes](https://example.com/httpx/releases)."}},
 	}
 }
 
@@ -43,6 +43,14 @@ func TestAChangeThatCodeCannotReadIsAskedAboutAsAWhole(t *testing.T) {
 	}
 	if _, refused := bundles[0].Briefs()[0].Read(reply("no", "Only httpx moved to 0.29.0.", "uv.lock:40")); refused == nil {
 		t.Error("a line that is not shown counts as a source")
+	}
+	if answer, refused := bundles[0].Briefs()[0].Read(reply("no", "Only httpx moved to 0.29.0.", "https://example.com/httpx/releases")); refused != nil || !slices.Equal(answer.Claims[0].Sources, []string{"https://github.com/acme/shop/pull/7"}) {
+		t.Errorf("a link in a note: %+v, %v", answer, refused)
+	}
+	for _, address := range []string{"https://example.com/httpx", "https://example.com/httpx/releases/2", "https://example.com"} {
+		if _, refused := bundles[0].Briefs()[0].Read(reply("no", "Only httpx moved to 0.29.0.", address)); refused == nil {
+			t.Errorf("%s counts as a source", address)
+		}
 	}
 }
 

@@ -88,7 +88,7 @@ func TestAForgejoSourceIsReadLikeOneOnGitHub(t *testing.T) {
 		"skipped release in between":   {"1.2.3", "1.2.5", fakeGitHub{releases: five, extra: []string{"acme/web@v1.2.4"}}, "has a tag and no release (IMAGE 1.2.4)", 0, 0},
 		"only with a suffix":           {"1.2.3", "1.2.5", fakeGitHub{releases: five, extra: []string{"acme/web@v1.2.4-hotfix1"}}, "only with a suffix", 0, 0},
 		"notes are empty":              {"1.2.4", "1.2.5", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": " "}}, "a release has no notes", 0, 0},
-		"notes are cut":                {"1.2.4", "1.2.5", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 40<<10)}}, "the notes of a release are cut", 0, 0},
+		"notes are cut":                {"1.2.4", "1.2.5", fakeGitHub{releases: map[string]string{"acme/web@v1.2.5": strings.Repeat("x", 45<<10)}}, "the notes of a release are cut", 0, 0},
 		"too many releases":            {"1.2.1", "1.2.19", fakeGitHub{releases: many}, "too many releases", 0, 0},
 		"list is not complete":         {"1.2.4", "1.2.5", fakeGitHub{releases: five, failures: map[string]error{"tags": github.ErrIncomplete}}, "too many tags", 0, 0},
 		"repository is private":        {"1.2.4", "1.2.5", fakeGitHub{releases: five, private: map[string]bool{"acme/web": true}}, "not public", 0, 0},

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxNoteBytes      = 32 << 10
+	maxNoteBytes      = 44 << 10
 	maxNotesPerUpdate = 12
 	maxAllNotesBytes  = 128 << 10
 	gitHubRegistry    = "ghcr.io/"

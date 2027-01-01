@@ -342,7 +342,7 @@ func TestAChangelogThatCannotBeUsedNeedsAPerson(t *testing.T) {
 		"a directory":                  {libChangelog, module, failing("v1.2.3", github.ErrNoFile), "is not a regular text file"},
 		"no text":                      {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.5\x00\n" + three}, nil), "is not a regular text file"},
 		"another encoding":             {libChangelog, module, with(atTags{"v1.2.3": "\xe9\n", "v1.2.5": "1.2.5\n\xe9\n"}, nil), "is not a regular text file"},
-		"many lines":                   {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.5\n" + strings.Repeat("new line\n", 4<<10) + three}, nil), "the notes of a release are cut (github.com/acme/lib v1.2.5)\nthe release notes: it was cut to fit this prompt"},
+		"many lines":                   {libChangelog, module, with(atTags{"v1.2.3": three, "v1.2.5": "1.2.5\n" + strings.Repeat("new line\n", 5<<10) + three}, nil), "the notes of a release are cut (github.com/acme/lib v1.2.5)\nthe release notes: it was cut to fit this prompt"},
 		"too many tags":                {libChangelog, module, with(good, func(gitHub *fakeGitHub) { gitHub.failures = map[string]error{"tags": github.ErrIncomplete} }), "too many tags"},
 		"a pre-release":                {libChangelog, lib("github.com/acme/lib", "v1.2.3", "v1.2.5-rc.1"), with(good, nil), "is not a plain release"},
 		"private":                      {libChangelog, module, with(good, func(gitHub *fakeGitHub) { gitHub.private = map[string]bool{"acme/lib": true} }), "is not public"},

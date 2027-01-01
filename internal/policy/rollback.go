@@ -6,10 +6,13 @@ import (
 	"github.com/sharpintelligence/peephole/internal/facts"
 )
 
+var settledByPolicy = []facts.RollbackCode{facts.NotCovered, facts.MajorVersion, facts.VersionUnclear}
+
 // SettleRollback says that a change can be rolled back if a rule with
-// deploys_nothing allows each of its updates. Only the lack of a rendering is
-// settled by that: any other reason stays, a change of something that was
-// rendered is left alone, and a reviewer can still raise the risk afterwards.
+// deploys_nothing allows each of its updates. That settles the lack of a
+// rendering and what the version number alone says about a deployment. Any other
+// reason stays, a change of something that was rendered is left alone, and a
+// reviewer can still raise the risk afterwards.
 func (p *Policy) SettleRollback(snapshot *facts.Snapshot) {
 	if len(snapshot.Updates) == 0 || slices.ContainsFunc(snapshot.Updates, func(update facts.Update) bool {
 		rule, allowed := p.ruleFor(snapshot.Subject.Repository, update)
@@ -22,7 +25,7 @@ func (p *Policy) SettleRollback(snapshot *facts.Snapshot) {
 		if len(known.Rendered) > 0 {
 			return
 		}
-		settled.Raise(slices.DeleteFunc(slices.Clone(known.Reasons), func(reason facts.RollbackReason) bool { return reason.Code == facts.NotCovered })...)
+		settled.Raise(slices.DeleteFunc(slices.Clone(known.Reasons), func(reason facts.RollbackReason) bool { return slices.Contains(settledByPolicy, reason.Code) })...)
 		settled.Tools = known.Tools
 	}
 	settled.DeploysNothing = true

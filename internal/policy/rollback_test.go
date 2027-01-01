@@ -29,6 +29,7 @@ func TestSettleRollback(t *testing.T) {
 	}{
 		"no analysis":                      {[]facts.Update{slow}, nil, true, true},
 		"nothing was rendered":             {[]facts.Update{slow}, facts.NewRollbackReport(uncovered), true, true},
+		"a major version":                  {[]facts.Update{slow}, facts.NewRollbackReport(uncovered, facts.RollbackReason{Code: facts.MajorVersion, Detail: "1 to 2"}), true, true},
 		"a label raises the risk":          {[]facts.Update{slow}, facts.NewRollbackReport(uncovered, label), true, false},
 		"something was rendered":           {[]facts.Update{slow}, rendered, false, false},
 		"another update is deployed":       {[]facts.Update{slow, deployed}, nil, false, false},

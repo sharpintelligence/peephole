@@ -41,6 +41,10 @@ comments:
 | `reviews.verdict_lifetime` | `14d` | How long an approval counts, `1h` to `60d`. It should outlast your longest soak. A hold never expires. |
 | `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
+| `reviews.jobs.url` | none | A [job service](runners.md#reviews-by-a-job-service) whose agents answer the questions of each review, so that no runner is needed. `https`, or `http` to a cluster Service. |
+| `reviews.jobs.token_file` | required with `reviews.jobs` | File with the bearer token for the job service, read again for every request |
+| `reviews.jobs.agent` | `pi` | Agent that the job service starts |
+| `reviews.jobs.time_limit` | `20m` | How long one question may take once its job runs, `1m` to `2h` |
 | `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
 | `report.*` | off | The weekly report: an issue and a webhook, `https` or `http` to a cluster Service. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server. With any other address, [images on `ghcr.io`](#release-sources) and [Go modules](architecture.md#go-modules) have no release notes by their name. |
@@ -262,7 +266,8 @@ rules:
 
 | Field | Meaning |
 | --- | --- |
-| `update_bot` | The only account whose work qualifies. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
+| `update_bot` | The only account whose work qualifies, unless there is `update_bots`. `id` is compared, `login` is for people. Find it with `gh api 'users/renovate[bot]' --jq .id`. |
+| `update_bots` | In place of `update_bot`: a list of such accounts, if more than one bot updates your repositories. Every commit and push of a pull request must be from the bot that opened it, so one bot's commit on the other's branch is refused like anyone else's. Example: `[{id: 29139614, login: "renovate[bot]"}, {id: 49699333, login: "dependabot[bot]"}]`. |
 | `required_checks` | For each repository, the check runs that must have passed and the `app_id` of the App that must have reported them. GitHub Actions is `15368`. With `paths`, the check is required only when a matching file changed. A pull request to which no required check applies is held. |
 | `ignored_statuses` | Optional, off by default. Commit statuses that do not hold a pull request while they are pending, each with its exact `context` and the account in `set_by` (`id` is compared, `login` is for people) that must have set it. Failed still holds, and so does the same context set by another account. A required check can never be listed. See [checks](architecture.md#checks). |
 | `never_approve_paths`, `never_approve_packages` | Optional. Paths, images, modules and packages that should always go to a person in your installation. |
@@ -275,7 +280,7 @@ rules:
 | `package_sources` | Optional. Where the releases of packages of pypi.org are published, see [below](#packages-of-pypiorg) |
 | `rules` | What may merge. The default is nothing. |
 | `two_number_tags_move` | Optional. Images whose tags of two numbers, such as `3.12`, move with their releases, as patterns like those of `never_approve_packages`. Needed only if peephole holds one with `newer-release` and [cannot tell](architecture.md#is-there-a-newer-release-already): nothing in the list shows that the tag moves, for example because the tags with one number more are written differently, such as `v1.31.0` beside `v1.31-latest`, or its publisher builds it apart from the tags with numbers added, such as `3.12.4` or `9.8.20260525.0`, so that it never serves the content of the one that is compared. Nothing counts as newer for such a tag then, and the registry is not asked for the content of a tag with numbers added, so a `tags-unlisted` hold for such a tag that is not served or cannot be compared ends too. The setting only takes holds away: it never makes peephole see a newer release that it misses. |
-| `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
+| `update_bot_waits` | Optional. How long your update bot waits before it proposes a release, `0d` to `60d`. It applies to every bot, so with several enter the longest wait: with a shorter one, updates of the slower bot can be held for good. The soak of the matching rule by default. A [newer release](architecture.md#is-there-a-newer-release-already) holds an update only after this time and the soak together. |
 | `unbuilt_modules_need_no_rule` | Optional. Repositories in which Go modules that are not built need no rule and no release notes, see [below](#modules-that-are-not-built). Off by default. |
 
 A rule matches an update when its `datasources`, `packages`, `kinds`, `paths` and, if set, `repositories` all match. `paths` must cover every file in which this image, module, action, tool version or package changes. The first match counts. Every update in a pull request needs a rule. `soak` is at least `24h`, and nothing shortens it: what an update is said to fix comes from its own publisher. A person can merge an urgent fix early.

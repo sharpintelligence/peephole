@@ -608,7 +608,7 @@ func TestTheHighestHeadingIsLeftOutFirst(t *testing.T) {
 	title := func(number, level, size int) review.Mention {
 		return review.Mention{Path: "a.md", Line: number, Text: strings.Repeat("w", size), Heading: true, Level: level}
 	}
-	lines := []review.Mention{title(1, 1, 30<<10), title(3, 2, 100), {Path: "a.md", Line: 5, Text: strings.Repeat("w", 60<<10)}, {Path: "a.md", Line: 7, Text: strings.Repeat("w", 80<<10)}}
+	lines := []review.Mention{title(1, 1, 24<<10), title(3, 2, 100), {Path: "a.md", Line: 5, Text: strings.Repeat("w", 56<<10)}, {Path: "a.md", Line: 7, Text: strings.Repeat("w", 80<<10)}}
 	bundles, err := review.NewBundles(facts.Snapshot{}, review.Material{OtherLines: lines})
 	if err != nil || len(bundles) != 3 || len(review.Obstacles(bundles)) != 0 {
 		t.Fatalf("%d parts, %v, %v", len(bundles), review.Obstacles(bundles), err)
@@ -629,5 +629,31 @@ func TestAHeadingWithoutRoomIsMarked(t *testing.T) {
 	}
 	if shown := bundles[2].Material.OtherLines; len(shown) != 1 || !shown[0].More.Above || lines[1].More.Above {
 		t.Errorf("the last part has %d lines", len(shown))
+	}
+}
+
+func TestAFullPartFitsIntoATask(t *testing.T) {
+	t.Parallel()
+
+	lines := make([]review.Mention, 8000)
+	for index := range lines {
+		lines[index] = review.Mention{Path: "docs/web.md", Line: 2*index + 1, Text: "web is used here"}
+	}
+	updates := make([]facts.Update, 50)
+	for index := range updates {
+		updates[index] = facts.Update{Package: fmt.Sprintf("registry.example/acme/service-%d", index), OldVersion: "1.2.3", NewVersion: "1.2.4", Files: []string{fmt.Sprintf("deploy/service-%d.yaml", index)}}
+	}
+	bundles, err := review.NewBundles(facts.Snapshot{Updates: updates}, review.Material{OtherLines: lines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	largest := 0
+	for _, bundle := range bundles {
+		for _, brief := range bundle.Briefs() {
+			largest = max(largest, len(brief.Task(nil)))
+		}
+	}
+	if limit := 100<<10 - review.MaxRefusalBytes; len(bundles) < 3 || largest > limit {
+		t.Errorf("%d parts, the largest task has %d bytes, want at most %d", len(bundles), largest, limit)
 	}
 }

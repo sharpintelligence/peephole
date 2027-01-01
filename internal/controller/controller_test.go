@@ -364,6 +364,22 @@ func TestBothKeysAreRecordedButNothingIsMerged(t *testing.T) {
 	}
 }
 
+func TestAnUpdateOfTheSecondBotIsJudged(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	other := facts.Account{ID: 778, Login: "other-bot[bot]"}
+	f.options.Policy.UpdateBots, f.options.Policy.UpdateBot = []policy.Bot{*f.options.Policy.UpdateBot, {ID: other.ID, Login: other.Login}}, nil
+	f.gitHub.pulls = f.gitHub.pulls[:1]
+	f.gitHub.pulls[0].Author, f.gitHub.pushes[0].Actor, f.gitHub.comparison.Commits[0].Author = other, other, other.ID
+	f.soaked(t)
+	f.options.Verdicts = verdicts{recommendation: review.Approve}
+	mustPoll(t, controller.New(f.options))
+	if got := f.latest(t); got.outcome != policy.Merge {
+		t.Errorf("decision = %+v, want merge", got)
+	}
+}
+
 type rollback struct{}
 
 func (rollback) Name() string { return "rollback analysis" }

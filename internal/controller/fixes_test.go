@@ -475,6 +475,13 @@ func TestAFixIsRetiredWhenItsPullRequestIsNoLongerOpen(t *testing.T) {
 		warned  bool
 	}{
 		"closed without a merge": {change: func(*fixture, *fakeFixes) {}, retired: []pinfix.Leftover{left}, logged: `msg="closed a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was closed without a merge"`},
+		"closed, of another bot": {
+			change: func(f *fixture, _ *fakeFixes) {
+				f.options.Policy.UpdateBots, f.options.Policy.UpdateBot = []policy.Bot{*f.options.Policy.UpdateBot, {ID: 778, Login: "other-bot[bot]"}}, nil
+				f.gitHub.gone[0].Author = facts.Account{ID: 778, Login: "other-bot[bot]"}
+			},
+			retired: []pinfix.Leftover{left}, logged: `msg="closed a fix"`,
+		},
 		"merged without the fix": {
 			change:  func(f *fixture, _ *fakeFixes) { f.gitHub.gone[0].MergedAt = &merged },
 			retired: []pinfix.Leftover{leftMerged}, logged: `msg="marked a fix" repository=acme/shop fix=20 number=5 reason="the pull request it carries was merged without it"`,

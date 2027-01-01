@@ -42,6 +42,8 @@ peephole cannot merge. If you [switch it on](merging.md), it asks doorstep to me
 | `material` | Collects the diff, release notes and mentions for that bundle |
 | `forgejo` | Reads the repository, tags and releases of a [release source on a Forgejo server](configuration.md#sources-on-a-forgejo-server), without credentials |
 | `runnerapi` | HTTP interface for runners |
+| `reviewjobs` | Has the questions of reviews answered by [agents of a job service](runners.md#reviews-by-a-job-service) |
+| `jobs` | Client of that service |
 | `merger` | Asks doorstep to [merge](merging.md) and sorts its answers |
 | `pinfix` | Finds checksums an update left behind, works out the new ones from the checksum file its project published, and proposes the [fix](fixes.md) |
 | `runner` | Reference runner behind `peephole run-reviewer` |
@@ -58,6 +60,8 @@ Anyone can write any name and email address into a git commit, and GitHub shows 
 - **The author of the pull request**, by numeric account id.
 - **Every push to the branch** since it was created, from the repository activity log. GitHub records the account that authenticated each push, so a push by anyone else is seen even if the commit looks like the bot's. The newest entry must be the head commit, and the log must reach back to the creation of the branch.
 - **The signature of every commit.** It must be verified, and made either by GitHub for the bot's account or with a key registered to the bot's account. GitHub signs what an App commits through its API.
+
+If the policy names several bots, all of this must point to the one that opened the pull request.
 
 Signatures alone are not enough: when someone squash merges one of the bot's pull requests into another branch of the bot, GitHub signs the result with the bot as author. The activity log shows who did it.
 
@@ -801,6 +805,7 @@ peephole stores the identifier of the comment it created and edits only that one
 | `peephole_decisions_recorded_total` | Entries added to the log by `outcome` |
 | `peephole_reviews_without_verdict` | Updates in a `repository` that wait for a verdict although runners [claimed their review again and again](runners.md#claims-without-a-verdict). Alert when this is above 0. |
 | `peephole_verdicts_total` | Verdicts submitted by runners by `result`: `recorded` or the code of the refusal |
+| `peephole_review_jobs_total` | Reviews by a [job service](runners.md#reviews-by-a-job-service) by `result`: `recorded`, `fault` if no verdict came of it, or `error` each time a review could not be moved on. Only with `reviews.jobs`. |
 | `peephole_image_scans_total` | Answers of scan workers by `result` |
 | `peephole_last_successful_image_scan_timestamp_seconds` | When a scan worker last delivered a result |
 | `peephole_fixes_waiting` | [Fixes](fixes.md) that wait to be proposed, closed or marked. Only with fixes on. They are worked off one at a time, so it rises with each poll and falls to 0 again. Alert when it stays above 0 for hours. |

@@ -303,7 +303,7 @@ func (c *Controller) pollRepository(ctx context.Context, repository string) (res
 	var numbers []int
 	var ours []github.PullRequest
 	for _, pull := range pulls {
-		if pull.Author.ID == c.options.Policy.UpdateBot.ID {
+		if c.options.Policy.IsBot(pull.Author.ID) {
 			numbers, ours = append(numbers, pull.Number), append(ours, pull)
 		}
 	}

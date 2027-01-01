@@ -25,7 +25,7 @@ With `reviews.jobs`, peephole needs no runner. It hands each question of a revie
 reviews:
   enabled: true
   jobs:
-    url: http://agent-jobs.agent-jobs.svc.cluster.local:8080
+    url: http://agent-jobs.agent-jobs.svc.cluster.local
     token_file: /var/run/secrets/agent-jobs/token
 ```
 

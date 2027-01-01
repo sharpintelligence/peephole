@@ -264,7 +264,7 @@ func readVerdict(ctx context.Context, from querier, subject facts.Subject) (foun
 // Offers lists the reviews a runner can claim now, oldest first.
 func (s *Store) Offers(ctx context.Context, limits ClaimLimits) ([]review.Offer, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, p.repository, p.number, r.head_sha, r.base_branch, r.created_at, r.attempts
+		SELECT r.id, p.repository, p.number, r.head_sha, r.base_branch, r.created_at, r.attempts, coalesce(r.last_claimed_at, r.created_at)
 		FROM reviews r JOIN pull_requests p ON p.id = r.pull_request_id
 		WHERE r.state = 'pending' AND r.offered AND (r.attempts < $1 OR r.last_claimed_at <= clock_timestamp() - $2::interval)
 			AND NOT EXISTS (SELECT 1 FROM review_claims c WHERE c.review_id = r.id AND `+activeClaim+`)
@@ -274,7 +274,7 @@ func (s *Store) Offers(ctx context.Context, limits ClaimLimits) ([]review.Offer,
 	}
 	offers, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (review.Offer, error) {
 		var offer review.Offer
-		err := row.Scan(&offer.ID, &offer.Subject.Repository, &offer.Subject.Number, &offer.Subject.HeadSHA, &offer.Subject.BaseBranch, &offer.CreatedAt, &offer.Attempts)
+		err := row.Scan(&offer.ID, &offer.Subject.Repository, &offer.Subject.Number, &offer.Subject.HeadSHA, &offer.Subject.BaseBranch, &offer.CreatedAt, &offer.Attempts, &offer.LastAttempt)
 		return offer, err
 	})
 	if err != nil {
@@ -296,25 +296,12 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		if err != nil {
 			return err
 		}
-		snapshot, material, err := readMaterial(ctx, transaction, reviewID)
+		next, err := nextPart(ctx, transaction, reviewID, limits.VerdictLifetime)
 		if err != nil {
 			return err
 		}
-		bundles, err := review.NewBundles(snapshot, material)
-		if err != nil {
-			return err
-		}
-		keys, err := partKeys(bundles)
-		if err != nil {
-			return err
-		}
-		approved, err := approvedParts(ctx, transaction, reviewID, limits.VerdictLifetime)
-		if err != nil {
-			return err
-		}
-		next := max(0, slices.IndexFunc(keys, func(key string) bool { return !approved.has(key) }))
-		bundle := bundles[next]
-		findings, err := encode(append([]review.Finding{}, material.Findings...))
+		bundle := next.bundle
+		findings, err := encode(append([]review.Finding{}, bundle.Material.Findings...))
 		if err != nil {
 			return err
 		}
@@ -323,12 +310,49 @@ func (s *Store) Claim(ctx context.Context, runner, reviewID int64, limits ClaimL
 		return transaction.QueryRow(ctx, `
 			INSERT INTO review_claims (review_id, token_id, digest, head_sha, base_branch, questions_version, asked, findings, incomplete_questions, part, parts, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp() + $12::interval) RETURNING expires_at`,
-			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), keys[next], keys, limits.Lifetime).Scan(&assignment.ExpiresAt)
+			reviewID, runner, digest, subject.HeadSHA, subject.BaseBranch, bundle.QuestionsVersion, bundle.Asked(), findings, bundle.IncompleteQuestions(), next.key, next.keys, limits.Lifetime).Scan(&assignment.ExpiresAt)
 	})
 	if err != nil {
 		return review.Assignment{}, fmt.Errorf("claim review: %w", err)
 	}
 	return assignment, nil
+}
+
+type reviewPart struct {
+	bundle review.Bundle
+	key    string
+	keys   []string
+}
+
+func nextPart(ctx context.Context, from rowsQuerier, reviewID int64, lifetime time.Duration) (reviewPart, error) {
+	snapshot, material, err := readMaterial(ctx, from, reviewID)
+	if err != nil {
+		return reviewPart{}, err
+	}
+	bundles, err := review.NewBundles(snapshot, material)
+	if err != nil {
+		return reviewPart{}, err
+	}
+	keys, err := partKeys(bundles)
+	if err != nil {
+		return reviewPart{}, err
+	}
+	approved, err := approvedParts(ctx, from, reviewID, lifetime)
+	if err != nil {
+		return reviewPart{}, err
+	}
+	next := max(0, slices.IndexFunc(keys, func(key string) bool { return !approved.has(key) }))
+	return reviewPart{bundle: bundles[next], key: keys[next], keys: keys}, nil
+}
+
+// NextBundle returns what Claim would hand out for an offered review, without
+// claiming it.
+func (s *Store) NextBundle(ctx context.Context, reviewID int64, lifetime time.Duration) (review.Bundle, error) {
+	next, err := nextPart(ctx, s.pool, reviewID, lifetime)
+	if err != nil {
+		return review.Bundle{}, fmt.Errorf("read review: %w", err)
+	}
+	return next.bundle, nil
 }
 
 func checkRunnerCanClaim(ctx context.Context, transaction pgx.Tx, runner int64, limits ClaimLimits) error {
@@ -374,10 +398,10 @@ func takeReview(ctx context.Context, transaction pgx.Tx, reviewID int64, limits 
 	return subject, err
 }
 
-func readMaterial(ctx context.Context, transaction pgx.Tx, reviewID int64) (facts.Snapshot, review.Material, error) {
+func readMaterial(ctx context.Context, from querier, reviewID int64) (facts.Snapshot, review.Material, error) {
 	var snapshot facts.Snapshot
 	var material review.Material
-	err := transaction.QueryRow(ctx, `
+	err := from.QueryRow(ctx, `
 		SELECT h.snapshot, r.material FROM reviews r
 		JOIN heads h ON h.pull_request_id = r.pull_request_id AND h.head_sha = r.head_sha AND h.base_branch = r.base_branch
 		WHERE r.id = $1`, reviewID).Scan(&snapshot, &material)
@@ -410,6 +434,11 @@ func errVoid() error {
 
 type querier interface {
 	QueryRow(ctx context.Context, sql string, arguments ...any) pgx.Row
+}
+
+type rowsQuerier interface {
+	querier
+	Query(ctx context.Context, sql string, arguments ...any) (pgx.Rows, error)
 }
 
 // CheckVerdictToken returns what a token may deliver a verdict for, or

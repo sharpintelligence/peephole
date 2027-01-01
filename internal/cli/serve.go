@@ -163,6 +163,9 @@ func serve(ctx context.Context, settings *config.Config, rules *policy.Policy, l
 	if settings.Report.Enabled {
 		running.Go(func() { reporter(settings, database, gitHub, owner, logger).Run(ctx) })
 	}
+	if settings.Reviews.Jobs != nil {
+		running.Go(func() { reviewJobs(settings.Reviews, database, gitHub, owner, registry, logger).Run(ctx) })
+	}
 	running.Wait()
 	if cause := context.Cause(ctx); errors.Is(cause, store.ErrNewerSchema) {
 		failures = append(failures, cause)

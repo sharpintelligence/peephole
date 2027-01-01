@@ -41,6 +41,10 @@ comments:
 | `reviews.verdict_lifetime` | `14d` | How long an approval counts, `1h` to `60d`. It should outlast your longest soak. A hold never expires. |
 | `reviews.max_attempts` | `3` | Claims of one review before it rests for a day, at most `20` |
 | `reviews.claims_per_runner` | `4` | Reviews one runner may hold at once, at most `100` |
+| `reviews.jobs.url` | none | A [job service](runners.md#reviews-by-a-job-service) whose agents answer the questions of each review, so that no runner is needed. `https`, or `http` to a cluster Service. |
+| `reviews.jobs.token_file` | required with `reviews.jobs` | File with the bearer token for the job service, read again for every request |
+| `reviews.jobs.agent` | `pi` | Agent that the job service starts |
+| `reviews.jobs.time_limit` | `20m` | How long one question may take once its job runs, `1m` to `2h` |
 | `rendering` | none | Which charts and kustomizations to render, and where the render worker is. See [Which updates cannot be rolled back](rollback.md#configuration). |
 | `report.*` | off | The weekly report: an issue and a webhook, `https` or `http` to a cluster Service. See [the weekly report](report.md). |
 | `github.api_url` | `https://api.github.com` | For GitHub Enterprise Server. With any other address, [images on `ghcr.io`](#release-sources) and [Go modules](architecture.md#go-modules) have no release notes by their name. |

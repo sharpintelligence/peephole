@@ -187,3 +187,28 @@ func TestReviewSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewJobSettings(t *testing.T) {
+	t.Parallel()
+
+	const service = "http://agent-jobs.agent-jobs.svc.cluster.local:8080"
+	parsed, err := config.Parse([]byte(configText + "reviews: {enabled: true, jobs: {url: '" + service + "', token_file: /token}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs := parsed.Reviews.Jobs; jobs.URL != service || jobs.Agent != "pi" || time.Duration(*jobs.TimeLimit) != 20*time.Minute {
+		t.Errorf("jobs = %+v", jobs)
+	}
+	for reviews, problem := range map[string]string{
+		"jobs: {url: 'https://jobs.example', token_file: /token}":                                  "needs reviews.enabled",
+		"enabled: true, jobs: {url: 'https://jobs.example'}":                                       "needs token_file",
+		"enabled: true, jobs: {url: 'http://jobs.example', token_file: /token}":                    "jobs.url",
+		"enabled: true, jobs: {token_file: /token}":                                                "jobs.url",
+		"enabled: true, jobs: {url: 'https://jobs.example', token_file: /token, time_limit: 3h}":   "jobs.time_limit",
+		"enabled: true, jobs: {url: 'https://jobs.example', token_file: /token, model: something}": "model",
+	} {
+		if _, err := config.Parse([]byte(configText + "reviews: {" + reviews + "}\n")); err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("%s: error = %v", reviews, err)
+		}
+	}
+}

@@ -248,6 +248,12 @@ func TestAFailedJobIsNoVerdictAndRests(t *testing.T) {
 	}
 }
 
+// unsupported lets the update pass and cites nothing that was shown.
+func unsupported(question string, job *jobs.Job) {
+	reply := string(review.Question(question).AllowsMerge())
+	job.State, job.Result = jobs.Succeeded, []byte(`{"answer": "`+reply+`", "claims": [{"text": "Looks fine.", "sources": ["Release notes"]}]}`)
+}
+
 func TestAnAnswerThatDoesNotCountIsAskedForOnceMore(t *testing.T) {
 	t.Parallel()
 
@@ -255,15 +261,15 @@ func TestAnAnswerThatDoesNotCountIsAskedForOnceMore(t *testing.T) {
 		first, second func(string, *jobs.Job)
 		approved      bool
 	}{
-		"better":        {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, allow, true},
-		"still no good": {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, false},
+		"better":        {unsupported, allow, true},
+		"still no good": {unsupported, unsupported, false},
 		"not an answer": {func(_ string, j *jobs.Job) { answered(j, "maybe", fine) }, allow, true},
 		"unreadable":    {func(_ string, j *jobs.Job) { j.State, j.Result = jobs.Succeeded, []byte(`"sorry"`) }, allow, true},
 		"an unreadable objection": {func(q string, j *jobs.Job) {
 			reply := string(review.Question(q).SpeaksAgainst())
 			j.State, j.Result = jobs.Succeeded, []byte(`{"answer": "`+reply+`", "claims": "none"}`)
 		}, allow, false},
-		"then unknown": {func(q string, j *jobs.Job) { answered(j, string(review.Question(q).AllowsMerge()), "Looks fine.") }, func(_ string, j *jobs.Job) { answered(j, string(review.Unknown), fine) }, false},
+		"then unknown": {unsupported, func(_ string, j *jobs.Job) { answered(j, string(review.Unknown), fine) }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

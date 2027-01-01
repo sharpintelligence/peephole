@@ -31,7 +31,7 @@ reviews:
 
 An agent gets the text of one question and can reach nothing but its model. It answers in the form [the question asks for](#verdict). What counts is decided by code:
 
-- An answer that lets the update pass is judged as a whole. It needs at least one claim that names something from the text and has a source, and everything it cites has to have been shown. How its other claims are worded does not matter, and a source may name several lines, a range or a whole file. Otherwise the question is asked once more, with the reason. If the second answer contradicts the first, neither counts.
+- An answer that lets the update pass is judged as a whole. It needs at least one claim with a source that was shown, and that claim names something from the text or cites a line of a file. Sources that were not shown, such as "release notes", are dropped, and so are claims without any other. How its other claims are worded does not matter, and a source may name several lines, a range or a whole file. Otherwise the question is asked once more, with the reason. If the second answer contradicts the first, neither counts.
 - An answer that speaks against the update counts however it is worded, and holds it.
 - "unknown" holds the update as well.
 - A job that fails, runs out of time or gives no answer that counts is no verdict, because a hold is final for its commit. Unless another question speaks against the update, peephole tries again after 15 minutes, then after 30, up to `reviews.max_attempts`, and then after a day.

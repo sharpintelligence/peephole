@@ -52,18 +52,20 @@ var (
 // Question is something a reviewer is asked because code cannot answer it.
 type Question string
 
-// The questions, in the order they are asked. ShouldExist is always asked.
-// The others are left out of a review in which code can answer them.
+// The questions, in the order they are asked. Those that code can answer are
+// left out of a review. UnreadChanges is asked only about a change that code
+// could not judge as a whole, and alone if code recognised no update in it.
 const (
 	ShouldExist     Question = "should_exist"
 	Migrations      Question = "migrations"
 	BreakingChanges Question = "breaking_changes"
 	CompanionPins   Question = "companion_pins"
+	UnreadChanges   Question = "unread_changes"
 )
 
 // Questions lists every question in the order they are asked.
 func Questions() []Question {
-	return []Question{ShouldExist, Migrations, BreakingChanges, CompanionPins}
+	return []Question{ShouldExist, Migrations, BreakingChanges, CompanionPins, UnreadChanges}
 }
 
 // Reply is the short form of an answer.
@@ -88,6 +90,7 @@ var replyThatAllowsMerge = map[Question]Reply{
 	Migrations:      No,
 	BreakingChanges: No,
 	CompanionPins:   No,
+	UnreadChanges:   No,
 }
 
 // AllowsMerge is the reply to the question that does not stand in the way of a merge.

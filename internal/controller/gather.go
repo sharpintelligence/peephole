@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	maxDescription     = 4000
 	maxUpdates         = 200
 	maxRememberedDiffs = 1000
 	maxLeftBehindLines = 100
@@ -777,5 +776,5 @@ func (g gatherer) repositoryOf(update facts.Update) facts.Update {
 
 // shorten keeps the beginning of a text.
 func shorten(text string) string {
-	return strings.ToValidUTF8(text[:min(len(text), maxDescription)], "")
+	return strings.ToValidUTF8(text[:min(len(text), facts.MaxDescription)], "")
 }

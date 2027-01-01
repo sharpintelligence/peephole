@@ -69,3 +69,9 @@ func (v *Verdict) EndedComparisons(report *facts.AdvisoryReport) []string {
 	}
 	return ended
 }
+
+// JudgedUnread reports whether the verdict answers the question about a change
+// that code could not judge as a whole.
+func (v *Verdict) JudgedUnread() bool {
+	return v != nil && v.Report != nil && v.Report.Answers[UnreadChanges].Reply == UnreadChanges.AllowsMerge()
+}

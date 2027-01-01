@@ -110,6 +110,13 @@ func (m Material) sources() []string {
 			found = append(found, fmt.Sprintf("%s:%d", line.Path, line.Line))
 		}
 	}
+	for _, file := range m.Diff {
+		for _, line := range changedLines(file) {
+			if strings.TrimSpace(strings.TrimLeft(line.Text, "+- ")) != "" {
+				found = append(found, fmt.Sprintf("%s:%d", line.Path, line.Line))
+			}
+		}
+	}
 	for _, file := range m.Mounted {
 		number := 0
 		for line := range strings.Lines(file.Text) {

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	wordingVersion = 16
+	wordingVersion = 17
 	wordingDigest  = "2ba75a42aea2bca499fca14b3b3a01c7942ce5b84e1343575ecc39cd0951484c"
 )
 
@@ -64,6 +64,9 @@ func TestTheVersionOfTheQuestionsIsRaisedWithTheirWording(t *testing.T) {
 	for _, material := range everyMaterial() {
 		addPrompts(t, sum, review.NewBundles, everyUpdate(), material)
 		addPrompts(t, sum, review.NewBundlesWithoutCode, everyUpdate(), material)
+		material.Unread = []string{"uv.lock: not read", tooLong}
+		addPrompts(t, sum, review.NewBundles, everyUpdate(), material)
+		addPrompts(t, sum, review.NewBundles, facts.Snapshot{}, material)
 	}
 	if digest := hex.EncodeToString(sum.Sum(nil)); review.QuestionsVersion != wordingVersion || digest != wordingDigest {
 		t.Errorf("The wording of the prompts or their version changed. A replay takes results of one version for answers to the same prompts, "+

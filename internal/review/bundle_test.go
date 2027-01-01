@@ -34,12 +34,12 @@ func TestEveryPromptAsksOneQuestionAndFencesUntrustedText(t *testing.T) {
 	t.Parallel()
 
 	bundle := hostileBundle(t)
-	if len(bundle.Questions) != len(review.Questions()) {
+	if len(bundle.Questions) != len(usualQuestions()) {
 		t.Fatalf("%d prompts", len(bundle.Questions))
 	}
 	fences := map[string]bool{}
 	for index, prompt := range bundle.Questions {
-		if prompt.Question != review.Questions()[index] || strings.Count(prompt.Text, "\nQuestion: ") != 1 {
+		if prompt.Question != usualQuestions()[index] || strings.Count(prompt.Text, "\nQuestion: ") != 1 {
 			t.Errorf("prompt %d asks %s:\n%s", index, prompt.Question, prompt.Text)
 		}
 		fence := regexp.MustCompile(`(?m)^BEGIN UNTRUSTED ([A-Z2-7]{20,})$`).FindStringSubmatch(prompt.Text)
@@ -158,11 +158,11 @@ func strangerBundle(t *testing.T, text string) review.Bundle {
 	for _, section := range []review.Section{review.DiffSection, review.NotesSection, review.MentionsSection, review.MountedSection} {
 		material.Miss(section, "something is missing", text)
 	}
-	for _, question := range review.Questions() {
+	for _, question := range usualQuestions() {
 		material.Establish(review.Finding{Question: question, Text: "something is known", Detail: text})
 	}
 	bundle, err := newBundle(snapshot, material)
-	if err != nil || len(bundle.Questions) != len(review.Questions()) {
+	if err != nil || len(bundle.Questions) != len(usualQuestions()) {
 		t.Fatalf("%d prompts, %v", len(bundle.Questions), err)
 	}
 	return bundle

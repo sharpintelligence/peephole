@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sharpintelligence/peephole/internal/change"
 	"github.com/sharpintelligence/peephole/internal/facts"
@@ -36,6 +37,7 @@ const (
 	tooManyUpdates  = "there are too many updates to fetch release notes for all of them"
 	noUpdate        = "no update is recognised in this change, so it is not known which releases it brings"
 	partNotRead     = "a part of this change is not recognised as an update, so it is not known which releases it brings"
+	descriptionCut  = "the text of the bot is longer than what is shown of it"
 	factsIncomplete = "not everything about this change could be read, so it is not known which releases it brings"
 )
 
@@ -274,6 +276,9 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 	}
 	establishRebuilds(&material, same, snapshot)
 	addContents(&material, snapshot)
+	if d.Policy.ReviewersJudge(snapshot.Subject.Repository) {
+		leaveToReviewer(&material, snapshot, d.Policy.LeftToReviewer(snapshot))
+	}
 	return material, proofs, nil
 }
 
@@ -297,6 +302,32 @@ func addUnread(material *review.Material, snapshot facts.Snapshot) {
 	for _, missing := range snapshot.Incomplete {
 		material.Miss(review.NotesSection, factsIncomplete, missing)
 	}
+}
+
+// leaveToReviewer hands over what code could not judge, and with the bot's own
+// description as release notes also those that code did not find. Without a
+// description nothing takes their place, and the gaps stay.
+func leaveToReviewer(material *review.Material, snapshot facts.Snapshot, reasons []string) {
+	material.Unread = reasons
+	if strings.TrimSpace(snapshot.Description) == "" {
+		return
+	}
+	material.Gaps = slices.DeleteFunc(material.Gaps, func(gap review.Gap) bool {
+		if gap.Section != review.NotesSection {
+			return false
+		}
+		if gap.Reason != noUpdate && gap.Reason != partNotRead {
+			material.Unread = append(material.Unread, strings.TrimSpace("release notes: "+gap.Reason+" "+gap.Detail))
+		}
+		return true
+	})
+	if len(material.Unread) == 0 {
+		return
+	}
+	if len(snapshot.Description) >= facts.MaxDescription-utf8.UTFMax {
+		material.Unread = append(material.Unread, descriptionCut)
+	}
+	material.ReleaseNotes = append(material.ReleaseNotes, review.ReleaseNote{Package: "what the bot wrote about this pull request", URL: snapshot.URL, Text: review.Visible(snapshot.Description)})
 }
 
 // searched is what the repository says about the updates once they are merged.

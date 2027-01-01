@@ -62,6 +62,7 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 			decision.Reasons = append(decision.Reasons, Reason{Code: check.code, Outcome: check.outcome, Detail: detail})
 		}
 	}
+	input.leaveToReviewer(&decision, verdict)
 	decision.CodeOutcome = worst(decision.Reasons)
 	if refusal, refused := refuseVerdict(verdict, snapshot.Subject, now); refused {
 		decision.Reasons = append(decision.Reasons, refusal)
@@ -71,9 +72,11 @@ func (p *Policy) Evaluate(snapshot facts.Snapshot, verdict *review.Verdict, now 
 	decision.Outcome = worst(decision.Reasons)
 	if decision.Outcome == Merge {
 		expiry := oldestAnswer(snapshot, now).Add(approvalLifetime)
-		for _, scan := range snapshot.Advisories.Updates {
-			if outdated := scan.DataFrom.Add(p.MaxDatabaseAge()); outdated.Before(expiry) {
-				expiry = outdated
+		if snapshot.Advisories != nil {
+			for _, scan := range snapshot.Advisories.Updates {
+				if outdated := scan.DataFrom.Add(p.MaxDatabaseAge()); outdated.Before(expiry) {
+					expiry = outdated
+				}
 			}
 		}
 		if verdict.ExpiresAt.Before(expiry) {

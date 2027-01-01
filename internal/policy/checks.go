@@ -577,6 +577,10 @@ func (e examination) soakFor(update facts.Update) time.Duration {
 	if rule, allowed := e.policy.ruleFor(e.snapshot.Subject.Repository, update); allowed {
 		return time.Duration(*rule.Soak)
 	}
+	return e.longestSoak()
+}
+
+func (e examination) longestSoak() time.Duration {
 	longest := minimumSoak
 	for _, rule := range e.policy.Rules {
 		longest = max(longest, time.Duration(*rule.Soak))

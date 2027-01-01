@@ -94,7 +94,7 @@ func TestOnlyQuestionsAboutReleaseNotesAreAskedAgain(t *testing.T) {
 	t.Parallel()
 
 	bundles := bundlesFor(t, releases(noteBytes*2, noteBytes*2))
-	if len(bundles) != 2 || !slices.Equal(bundles[0].Asked(), review.Questions()) || !slices.Equal(bundles[1].Asked(), []review.Question{review.ShouldExist, review.Migrations, review.BreakingChanges}) {
+	if len(bundles) != 2 || !slices.Equal(bundles[0].Asked(), usualQuestions()) || !slices.Equal(bundles[1].Asked(), []review.Question{review.ShouldExist, review.Migrations, review.BreakingChanges}) {
 		t.Errorf("%d parts, asked %v", len(bundles), bundles[len(bundles)-1].Asked())
 	}
 }
@@ -188,7 +188,7 @@ func TestAnyObjectionCountsWhereverItStands(t *testing.T) {
 	fine := func(question review.Question) review.Report {
 		return part(review.Approve, review.LowRisk, question, question.AllowsMerge(), "fine")
 	}
-	for _, question := range review.Questions() {
+	for _, question := range usualQuestions() {
 		for _, test := range []struct {
 			odd            review.Report
 			reply          review.Reply

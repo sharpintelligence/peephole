@@ -45,12 +45,13 @@ func reply(answer, text string, sources ...string) []byte {
 	return document
 }
 
-// replies says no with two claims, each a text and its source, or "" for none.
-func replies(first, firstSource, second, secondSource string) []byte {
+// replies says no with two claims, of which the second is specific. A source of
+// "" is none.
+func replies(first, firstSource, secondSource string) []byte {
 	claim := func(text, source string) any {
 		return map[string]any{"text": text, "sources": slices.DeleteFunc([]string{source}, func(source string) bool { return source == "" })}
 	}
-	document, _ := json.Marshal(map[string]any{"answer": "no", "claims": []any{claim(first, firstSource), claim(second, secondSource)}})
+	document, _ := json.Marshal(map[string]any{"answer": "no", "claims": []any{claim(first, firstSource), claim("cache.size is not set.", secondSource)}})
 	return document
 }
 
@@ -73,10 +74,10 @@ func TestAnswersThatCount(t *testing.T) {
 		"without a source":           {review.BreakingChanges, reply("no", "cache.size is not used."), "no source", 0},
 		"names nothing":              {review.BreakingChanges, reply("no", "All of it looks fine to me.", notesURL), "names anything", 0},
 		"repeats the example":        {review.BreakingChanges, reply("no", "One short sentence.", notesURL), "repeats", 0},
-		"one claim is specific":      {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, "cache.size is not set.", notesURL), "", 2},
-		"one claim has a source":     {review.BreakingChanges, replies("Nothing else uses it.", "", "cache.size is not set.", notesURL), "", 1},
-		"only together":              {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, "cache.size is not set.", ""), "no source", 0},
-		"a vague claim cites more":   {review.BreakingChanges, replies("All of it looks fine to me.", "docs/fake.md:9", "cache.size is not set.", notesURL), "not shown", 0},
+		"one claim is specific":      {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, notesURL), "", 2},
+		"one claim has a source":     {review.BreakingChanges, replies("Nothing else uses it.", "", notesURL), "", 1},
+		"only together":              {review.BreakingChanges, replies("All of it looks fine to me.", notesURL, ""), "no source", 0},
+		"a vague claim cites more":   {review.BreakingChanges, replies("All of it looks fine to me.", "docs/fake.md:9", notesURL), "not shown", 0},
 		"lines in a list":            {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,2"), "", 2},
 		"a list with another line":   {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1,9"), "not shown", 0},
 		"from place to place":        {review.BreakingChanges, reply("no", "cache.size is not used.", "app/[ID]/web.yaml:1-app/[ID]/web.yaml:2"), "", 1},

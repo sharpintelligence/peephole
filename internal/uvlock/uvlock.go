@@ -47,7 +47,8 @@ type File struct {
 // nothing but its version and its files changed. Files are those of the new
 // block. Direct and Requires are advice read from the unchanged edges: whether
 // the project itself names the package, and which other moved packages it
-// depends on.
+// depends on. Raised says that the project now asks for the new version in its
+// pyproject.toml.
 type Package struct {
 	Name       string
 	OldVersion string
@@ -55,6 +56,7 @@ type Package struct {
 	Files      []File
 	Direct     bool
 	Requires   []string
+	Raised     bool
 }
 
 // Update describes the package as an update of the lock file at a path. Its
@@ -103,6 +105,21 @@ func Digest(files []File) string {
 // stay the same, and only its version, its sdist and its wheels may differ:
 // with those taken out, both texts must be equal byte for byte.
 func Compare(before, after []byte) Result {
+	return compare(before, after, nil)
+}
+
+// CompareWithProject is Compare for a change of the pyproject.toml beside the
+// lock file as well. That file may only raise the versions in requirements, and
+// the lock file has to say the same about the project.
+func CompareWithProject(before, after []byte, project Project) Result {
+	raises, err := project.raises()
+	if err != nil {
+		return Result{Problems: []string{bounded(err.Error())}}
+	}
+	return compare(before, after, raises)
+}
+
+func compare(before, after []byte, raises []raise) Result {
 	if len(before) > MaxBytes || len(after) > MaxBytes {
 		return Result{Problems: []string{fmt.Sprintf("the lock file is larger than %d bytes", MaxBytes)}}
 	}
@@ -111,7 +128,7 @@ func Compare(before, after []byte) Result {
 	if problems = append(problems, more...); len(problems) > 0 {
 		return Result{Problems: problems[:min(len(problems), maxProblems)]}
 	}
-	comparison := comparison{old: old, next: next}
+	comparison := comparison{old: old, next: next, wanted: raises}
 	if comparison.sameBlocks() {
 		comparison.findMoved()
 		comparison.compareTheRest()
@@ -123,6 +140,7 @@ func Compare(before, after []byte) Result {
 		return Result{Problems: comparison.problems}
 	}
 	moved := comparison.packages()
+	comparison.compareRaises(moved)
 	if len(comparison.problems) > 0 {
 		return Result{Problems: comparison.problems}
 	}
@@ -134,6 +152,8 @@ type comparison struct {
 	next     document
 	moved    []int
 	problems []string
+	wanted   []raise
+	raised   []raise
 }
 
 func (c *comparison) refuse(format string, values ...any) {
@@ -235,7 +255,7 @@ func (c *comparison) compareTheRest() {
 	was, _ := c.withoutMoved(c.old)
 	is, numbers := c.withoutMoved(c.next)
 	for index := range min(len(was), len(is)) {
-		if was[index] != is[index] {
+		if was[index] != is[index] && !c.raisesHere(was[index], is[index], numbers[index]) {
 			c.refuse("new file, line %d%s: %s, and this line was %q", numbers[index]+1, c.next.packageAt(numbers[index]), rule, was[index])
 			return
 		}

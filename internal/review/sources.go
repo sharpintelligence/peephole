@@ -17,30 +17,25 @@ var (
 // find returns what a source points to among what the prompt shows, each in the
 // form of a source. Agents write the same place in several ways: several lines
 // of one file in a list, a range that begins or ends at a line that is not
-// shown, words after the place, or only the name of the file. The last one
-// stands for all of its lines that are shown, and is left out if exact is set.
-// Nothing is found if the source points to something that is not shown.
+// shown, or only the name of the file. With exact set
+// only a source as it was shown is found. Nothing is found if any of it points
+// to something that is not shown.
 func (b Brief) find(source string, exact bool) []string {
 	source = RestoreSource(strings.TrimSpace(source))
 	if b.shows(source) {
 		return []string{source}
 	}
-	place, _, _ := strings.Cut(source, " ")
-	for _, candidate := range slices.Compact([]string{source, place}) {
-		if b.shows(candidate) {
-			return []string{candidate}
-		}
-		if match := placeToPlace.FindStringSubmatch(candidate); match != nil && match[1] == match[3] {
-			candidate = match[1] + ":" + match[2] + "-" + match[4]
-		}
-		if match := placeInList.FindStringSubmatch(candidate); match != nil {
-			if found := b.findLines(match[1], strings.Split(match[2], ",")); found != nil {
-				return found
-			}
-		}
-		if lines := b.linesOf(candidate); len(lines) > 0 && !exact {
-			return []string{span(candidate, lines)}
-		}
+	if exact {
+		return nil
+	}
+	if lines := b.linesOf(source); len(lines) > 0 {
+		return places(source, lines)
+	}
+	if match := placeToPlace.FindStringSubmatch(source); match != nil && match[1] == match[3] {
+		source = match[1] + ":" + match[2] + "-" + match[4]
+	}
+	if match := placeInList.FindStringSubmatch(source); match != nil {
+		return b.findLines(match[1], strings.Split(match[2], ","))
 	}
 	return nil
 }
@@ -63,13 +58,16 @@ func (b Brief) findLines(file string, entries []string) []string {
 		if len(inside) == 0 {
 			return nil
 		}
-		found = append(found, span(file, inside))
+		found = append(found, places(file, inside)...)
 	}
 	return found
 }
 
 // linesOf returns the lines of a file that the prompt shows, in order.
 func (b Brief) linesOf(file string) []int {
+	if strings.Contains(file, "://") {
+		return nil
+	}
 	var lines []int
 	for source := range b.shown {
 		if rest, found := strings.CutPrefix(source, file+":"); found {
@@ -82,9 +80,21 @@ func (b Brief) linesOf(file string) []int {
 	return lines
 }
 
-func span(file string, lines []int) string {
-	if first, last := lines[0], lines[len(lines)-1]; first != last {
-		return fmt.Sprintf("%s:%d-%d", file, first, last)
+// places names lines of a file, those without a gap between them together. What
+// would be too long for a source is named by its first line.
+func places(file string, lines []int) []string {
+	var found []string
+	for start := 0; start < len(lines); {
+		end := start
+		for end+1 < len(lines) && lines[end+1] == lines[end]+1 {
+			end++
+		}
+		first := fmt.Sprintf("%s:%d", file, lines[start])
+		if together := fmt.Sprintf("%s-%d", first, lines[end]); end > start && ValidSource(together) {
+			first = together
+		}
+		found = append(found, first)
+		start = end + 1
 	}
-	return fmt.Sprintf("%s:%d", file, lines[0])
+	return found
 }

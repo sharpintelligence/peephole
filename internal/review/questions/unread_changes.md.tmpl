@@ -18,4 +18,4 @@ Lines of this repository that the pull request changes, as path:line: text. "+" 
 BEGIN UNTRUSTED {{.Fence}}
 {{.Changed}}
 END UNTRUSTED {{.Fence}}
-{{template "notes" .}}{{template "mentions" .}}{{template "answer" .}}
+{{template "notes" .}}{{if ne .Mentions "(nothing)"}}{{template "mentions" .}}{{end}}{{template "answer" .}}

@@ -49,7 +49,7 @@ func TestAReviewerDecidesWhatCodeDoesNotRecognise(t *testing.T) {
 		"another commit": {judgedText, func(s *facts.Snapshot) {
 			s.Subject.HeadSHA = strings.Repeat("2", 40)
 			s.Pushes[0].After = s.Subject.HeadSHA
-		}, judgedVerdict(review.No), policy.NeedsPerson, false},
+		}, judgedVerdict(review.No), policy.Hold, true},
 		"proposed a week ago": {judgedText, func(s *facts.Snapshot) { s.Pushes[0].At = now.Add(-7 * day) }, judgedVerdict(review.No), policy.Hold, false},
 		"failed check":        {judgedText, func(s *facts.Snapshot) { s.Checks[0].State = facts.CheckFailed }, judgedVerdict(review.No), policy.Hold, false},
 		"secret":              {judgedText, func(s *facts.Snapshot) { s.SecretFiles = []string{"uv.lock"} }, judgedVerdict(review.No), policy.NeedsPerson, false},

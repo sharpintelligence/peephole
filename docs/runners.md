@@ -143,10 +143,11 @@ What code can prove is a check and not a question. These remain:
 
 | Question | Asked | Allows a merge | Why code cannot answer it |
 | --- | --- | --- | --- |
-| `should_exist`: should this update be made at all? | always | `yes` | Comments and documents say in words that a version is held back or follows something else |
-| `companion_pins`: must something else move with it and was left behind? | always | `no` | Which things belong together is said in words or known from their names |
+| `should_exist`: should this update be made at all? | if code recognised an update | `yes` | Comments and documents say in words that a version is held back or follows something else |
+| `companion_pins`: must something else move with it and was left behind? | if code recognised an update | `no` | Which things belong together is said in words or known from their names |
 | `migrations`: does it need a migration here, or another step that cannot be undone? | unless every image provably stays at its release, or is a rebuild that newer packages explain | `no`, `not-here` | Only release notes or the names of changed packages say so, and only the configuration shows whether it concerns this repository |
 | `breaking_changes`: can this update break how this repository uses the image, action or module? | unless every image is a plain rebuild, or one that newer packages explain | `no` | It takes release notes or the changes inside the image together with this repository's configuration |
+| `unread_changes`: does anything speak against merging this pull request? | only about a change that code could not judge as a whole, where the policy [leaves it to a reviewer](configuration.md#changes-that-no-check-covers), and alone if code recognised no update | `no` | It takes a reader for what no check covers |
 
 The prompts speak of images, actions, Go modules, tools or packages of pypi.org, whichever the update has. For [the version of a tool that a workflow passes to an action](architecture.md#a-tool-version-passed-to-an-action) they say what a tool is here, that code compared its release with what it saw of it before, and that code did not check what the action downloads and read none of the files. For [a tool of mise](architecture.md#tools-of-mise) they also say that every address and checksum of `mise.lock` was compared with the release, and that code did not check whether the repository installs with it. For [a tool that a Dockerfile downloads](architecture.md#tools-that-a-dockerfile-downloads) they say that the address and the checksum of every download with the version were compared with the release, and that code did not check how the image is built or what a program does with the argument. For [a tool in several places](architecture.md#one-tool-in-several-places) they say all that applies, and that it is one tool at one version. For [a Go module](architecture.md#go-modules) they say that code compared `go.mod` and `go.sum` and the checksum database, that the operator is expected to require checks that build and test the repository, so that nobody asks the reviewer whether it still compiles, and that `breaking_changes` is about behaviour that no test looks at. All four questions are always asked about modules.
 
@@ -306,6 +307,7 @@ When the base branch moves, the repository is searched again: at the next poll f
 | `should_exist`, `migrations` | `release_notes`, `mentions` |
 | `breaking_changes` | `release_notes`, `mentions`, `mounted` |
 | `companion_pins` | `diff`, `mentions` |
+| `unread_changes` | `diff`, `release_notes`, `mentions` |
 
 `findings` lists what code established about a question. With an `answer` the question is not asked, and the verdict must not answer it. Findings are stored with the verdict. They are answered, for example, when every image provably stays at its release. The answer is `no`, or `explained` if something stays unknown that `text` names.
 

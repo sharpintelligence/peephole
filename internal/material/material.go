@@ -179,6 +179,9 @@ func (d *Desk) Prepare(ctx context.Context, snapshot facts.Snapshot) (Preparatio
 	}
 	material.Mentions, material.OtherLines, material.NotShown, material.Mounted = found.Mentions, found.OtherLines, found.NotShown, found.Mounted
 	material.Gaps = append(material.Gaps, found.Gaps...)
+	if d.Policy.ReviewersJudge(snapshot.Subject.Repository) {
+		leaveToReviewer(&material, snapshot, d.Policy.LeftToReviewer(snapshot))
+	}
 	bundles, err := review.NewBundles(snapshot, material)
 	if err != nil {
 		return Preparation{}, err
@@ -276,9 +279,6 @@ func (d *Desk) collect(ctx context.Context, snapshot facts.Snapshot) (review.Mat
 	}
 	establishRebuilds(&material, same, snapshot)
 	addContents(&material, snapshot)
-	if d.Policy.ReviewersJudge(snapshot.Subject.Repository) {
-		leaveToReviewer(&material, snapshot, d.Policy.LeftToReviewer(snapshot))
-	}
 	return material, proofs, nil
 }
 
@@ -304,24 +304,34 @@ func addUnread(material *review.Material, snapshot facts.Snapshot) {
 	}
 }
 
-// leaveToReviewer hands over what code could not judge, and with the bot's own
-// description as release notes also those that code did not find. Without a
-// description nothing takes their place, and the gaps stay.
+// leaveToReviewer hands over what code could not judge. Lines of the repository
+// that were left out are named, and where no update is recognised they were
+// found for nothing in particular, so none are shown. The bot's own description
+// stands for release notes that code did not find. Without one those gaps stay.
 func leaveToReviewer(material *review.Material, snapshot facts.Snapshot, reasons []string) {
 	material.Unread = reasons
-	if strings.TrimSpace(snapshot.Description) == "" {
-		return
+	nameless := len(snapshot.Updates) == 0
+	if nameless {
+		material.Mentions, material.OtherLines, material.NotShown = []review.Mention{}, []review.Mention{}, []review.NotShown{}
 	}
+	described := strings.TrimSpace(snapshot.Description) != ""
 	material.Gaps = slices.DeleteFunc(material.Gaps, func(gap review.Gap) bool {
-		if gap.Section != review.NotesSection {
+		switch {
+		case gap.Section == review.NotesSection && described:
+			if gap.Reason != noUpdate && gap.Reason != partNotRead {
+				material.Unread = append(material.Unread, strings.TrimSpace("release notes: "+gap.Reason+" "+gap.Detail))
+			}
+			return true
+		case gap.Section == review.MentionsSection:
+			if !nameless {
+				material.Unread = append(material.Unread, strings.TrimSpace("lines of the repository: "+gap.Reason+" "+gap.Detail))
+			}
+			return true
+		default:
 			return false
 		}
-		if gap.Reason != noUpdate && gap.Reason != partNotRead {
-			material.Unread = append(material.Unread, strings.TrimSpace("release notes: "+gap.Reason+" "+gap.Detail))
-		}
-		return true
 	})
-	if len(material.Unread) == 0 {
+	if len(material.Unread) == 0 || !described {
 		return
 	}
 	if len(snapshot.Description) >= facts.MaxDescription-utf8.UTFMax {
